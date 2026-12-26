@@ -1002,12 +1002,10 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	    assertNear(row('item-17').getBoundingClientRect().top, beforeBelow, 'deletion below viewport');
 	    if (document.getElementById('main-content').scrollTop < 100) fail('off-viewport deletion reset the scrollport');
 
-	    root = document.getElementById('alerts-container');
 	    document.getElementById('main-content').scrollTop = document.getElementById('main-content').scrollHeight;
 	    await wait(50);
 	    await remove('item-28');
 	    await waitForAlertsSettled('item-28 deletion');
-	    root = document.getElementById('alerts-container');
 	    if (Math.abs((document.getElementById('main-content').scrollHeight - document.getElementById('main-content').clientHeight) - document.getElementById('main-content').scrollTop) > 3) fail('deleting the last visible item did not preserve the end-of-list anchor');
 	    if (document.activeElement !== row('item-27').querySelector('[data-alert-delete]')) fail('deleting the last visible item did not focus the previous delete control');
 	    if (document.getElementById('main-content').scrollTop < 100) fail('deleting the last visible item reset the scrollport');

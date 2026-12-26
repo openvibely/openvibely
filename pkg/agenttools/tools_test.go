@@ -133,7 +133,6 @@ func TestProviderWrappersShareLocalToolBehavior(t *testing.T) {
 			setup: func(t *testing.T, dir string) {
 				writeTestFile(t, filepath.Join(dir, "main.go"), "package main\n// target "+strings.Repeat("x", 220)+"\n")
 				writeTestFile(t, filepath.Join(dir, "note.txt"), "target in text\n")
-				writeTestFile(t, filepath.Join(dir, "image.png"), "target in binary extension\n")
 				writeTestFile(t, filepath.Join(dir, ".hidden", "hidden.go"), "target hidden\n")
 				writeTestFile(t, filepath.Join(dir, "vendor", "vend.go"), "target vend\n")
 			},

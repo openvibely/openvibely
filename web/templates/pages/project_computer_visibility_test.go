@@ -53,19 +53,16 @@ func TestComputerVisibilityReconnectsWithoutTakeover(t *testing.T) {
   assert.equal(timers.size,0);assert.equal(hiddenTimer,null);
   assert.equal(disconnections,before);assert.ok(refreshes>refreshed);
   assert.equal(requests,0);
-  // Staying hidden until the grace period ends disconnects once.
   document.hidden=true;visibilityChanged();expire();
   assert.equal(disconnections,before+1);assert.equal(hiddenTimer,null);
   document.hidden=false;visibilityChanged();assert.equal(requests,0);
  }
- // Leaving the computer panel disconnects immediately.
  shown=false;const before=disconnections;visibilityChanged();
  assert.equal(disconnections,before+1);assert.equal(timers.size,0);
  shown=true;visibilityChanged();assert.equal(requests,0);
  // Closing fullscreen must not schedule another takeover.
  dialog.open=true;closing=true;shown=false;visibilityChanged();
  assert.equal(takeoverRequested,false);
- // Removed previews ignore late visibility events.
  const stopped=disconnections;closed=true;visibilityChanged();
  closed=false;previewDeleted=true;visibilityChanged();
  assert.equal(disconnections,stopped);

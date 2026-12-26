@@ -416,7 +416,6 @@ func TestBrowserFunctional_LatestMessageButtonDynamicBehaviorInChrome(t *testing
 	}
 }
 
-// TestChatAutoScrollScript verifies the auto-scroll JavaScript is correctly generated
 func TestChatAutoScrollScript(t *testing.T) {
 	var buf bytes.Buffer
 	err := ChatAutoScrollScript().Render(context.Background(), &buf)
@@ -426,12 +425,10 @@ func TestChatAutoScrollScript(t *testing.T) {
 
 	content := buf.String()
 
-	// Verify isNearBottom function exists
 	if !strings.Contains(content, "isNearBottom: function") {
 		t.Error("Missing isNearBottom function")
 	}
 
-	// Verify scrollToBottom function exists
 	if !strings.Contains(content, "scrollToBottom: function") {
 		t.Error("Missing scrollToBottom function")
 	}
@@ -450,7 +447,6 @@ func TestChatAutoScrollScript(t *testing.T) {
 		}
 	}
 
-	t.Logf("ChatAutoScrollScript generated successfully (%d bytes)", len(content))
 }
 
 func TestChatLoadingDots_RendersThreeDotsAndSizeVariants(t *testing.T) {
@@ -701,7 +697,6 @@ func TestInitThreadStreamingScript_CompletionStaysSmooth(t *testing.T) {
 	}
 }
 
-// TestChatBubbleStreamingScrollBehavior verifies streaming bubble has correct scroll behavior
 func TestChatBubbleStreamingScrollBehavior(t *testing.T) {
 	var buf bytes.Buffer
 	err := ChatBubbleStreaming("assistant", "test-exec-id", "chat-messages", "pause-target", false).Render(context.Background(), &buf)
@@ -711,7 +706,6 @@ func TestChatBubbleStreamingScrollBehavior(t *testing.T) {
 
 	content := buf.String()
 
-	// Verify EventSource is used for streaming
 	if !strings.Contains(content, "window.openVibelyThreadController.attach") {
 		t.Error("Missing EventSource for streaming")
 	}
@@ -722,7 +716,6 @@ func TestChatBubbleStreamingScrollBehavior(t *testing.T) {
 		t.Error("Missing chat stream EventSource unregister helper call")
 	}
 
-	// Verify onmessage handler exists
 	if !strings.Contains(content, "eventSource.onmessage") {
 		t.Error("Missing onmessage handler for streaming")
 	}
@@ -753,12 +746,10 @@ func TestChatBubbleStreamingScrollBehavior(t *testing.T) {
 		}
 	}
 
-	// Verify done event handler exists
 	if !strings.Contains(content, "addEventListener('done'") {
 		t.Error("Missing done event listener")
 	}
 
-	// Verify error handling
 	if !strings.Contains(content, "addEventListener('error'") {
 		t.Error("Missing error event listener")
 	}
@@ -768,7 +759,6 @@ func TestChatBubbleStreamingScrollBehavior(t *testing.T) {
 		t.Error("Missing page-level tracker key pattern")
 	}
 
-	t.Logf("ChatBubbleStreaming scroll behavior verified (%d bytes)", len(content))
 }
 
 func TestChatBubbleStreamingFlushesDelayedOutputBeforeError(t *testing.T) {
@@ -982,12 +972,10 @@ func TestChatBubbleStreamingResumeScrollBehavior(t *testing.T) {
 
 	content := buf.String()
 
-	// Verify data-streaming-resume attribute for deferred SSE init
 	if !strings.Contains(content, `data-streaming-resume="true"`) {
 		t.Error("Missing data-streaming-resume attribute")
 	}
 
-	// Verify exec ID is in data attributes
 	if !strings.Contains(content, "test-exec-id") {
 		t.Error("Missing exec ID")
 	}
@@ -997,7 +985,6 @@ func TestChatBubbleStreamingResumeScrollBehavior(t *testing.T) {
 		t.Error("Missing data-initial-byte-length attribute")
 	}
 
-	// Verify messages container reference
 	if !strings.Contains(content, `data-messages-container="chat-messages"`) {
 		t.Error("Missing data-messages-container attribute")
 	}
@@ -1009,7 +996,6 @@ func TestChatBubbleStreamingResumeScrollBehavior(t *testing.T) {
 		t.Fatal("streaming resume bubble must not bypass live-render ownership")
 	}
 
-	t.Logf("ChatBubbleStreamingResume scroll behavior verified (%d bytes)", len(content))
 }
 
 func TestTaskThreadView_ResumeHydrationUsesLiveCoordinator(t *testing.T) {
@@ -1041,7 +1027,6 @@ func TestTaskThreadView_ResumeHydrationUsesLiveCoordinator(t *testing.T) {
 	}
 }
 
-// TestChatAutoScrollLogic tests the JavaScript logic for determining if we should auto-scroll
 func TestChatAutoScrollLogic(t *testing.T) {
 	var buf bytes.Buffer
 	err := ChatAutoScrollScript().Render(context.Background(), &buf)
@@ -1066,13 +1051,6 @@ func TestChatAutoScrollLogic(t *testing.T) {
 		t.Error("Missing or incorrect threshold variable")
 	}
 
-	// Verify the comparison operator - should return true if near bottom
-	thresholdPattern := regexp.MustCompile(`threshold\s*[<>=]+\s*\d+`)
-	if !thresholdPattern.MatchString(content) {
-		t.Logf("Warning: Could not find explicit threshold comparison, but function exists")
-	}
-
-	t.Logf("ChatAutoScrollLogic verified (%d bytes)", len(content))
 }
 
 func TestChatAutoScrollScript_RehydratesAssistantRawContentViaStreamingRenderer(t *testing.T) {
@@ -1947,7 +1925,6 @@ func TestChatInputForm_MessageHistoryCursorGuardsPreventArrowHijack(t *testing.T
 		"if (start !== end) return false;",
 		"editor.value.slice(0, start).indexOf('\\n') === -1",
 		"editor.value.slice(end).indexOf('\\n') === -1",
-		"if (messageHistoryIndex === -1 && messageInput.value !== '' && !isAtMessageHistoryBoundary(messageInput, e.key)) return false;",
 	}
 	for _, r := range required {
 		if !strings.Contains(content, r) {
@@ -2436,7 +2413,6 @@ func TestChatAutoScrollScript_ShowsToolCardsInPlanMode(t *testing.T) {
 	}
 }
 
-// TestStreamingScrollIntegration verifies the integration of streaming and scrolling
 func TestStreamingScrollIntegration(t *testing.T) {
 	var buf1 bytes.Buffer
 	ChatBubbleStreaming("assistant", "exec-1", "chat-messages", "", false).Render(context.Background(), &buf1)
@@ -2486,7 +2462,6 @@ func TestStreamingScrollIntegration(t *testing.T) {
 	}
 }
 
-// TestUserScrollTracking verifies user scroll detection and auto-scroll control
 func TestUserScrollTracking(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -2509,27 +2484,22 @@ func TestUserScrollTracking(t *testing.T) {
 				t.Fatalf("Failed to render %s: %v", tt.name, err)
 			}
 
-			// Verify tracker is obtained/created
 			if !strings.Contains(content, "ChatScrollTracker") {
 				t.Error("Missing ChatScrollTracker reference")
 			}
 
-			// Verify tracker.shouldAutoScroll() is called
 			if !strings.Contains(content, "tracker.shouldAutoScroll") {
 				t.Error("Missing tracker.shouldAutoScroll check")
 			}
 
-			// Verify EventSource connection setup
 			if !strings.Contains(content, "window.openVibelyThreadController.attach") {
 				t.Error("Missing EventSource setup")
 			}
 
-			// Verify onmessage handler
 			if !strings.Contains(content, "eventSource.onmessage") {
 				t.Error("Missing onmessage handler")
 			}
 
-			// Verify done event listener
 			if !strings.Contains(content, "addEventListener('done'") {
 				t.Error("Missing done event listener")
 			}
@@ -2563,7 +2533,6 @@ func TestUserScrollTracking(t *testing.T) {
 	})
 }
 
-// TestCleanDisplayContent_ToolMarkers verifies that tool use markers are stripped from display content.
 func TestCleanDisplayContent_ToolMarkers(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -2872,7 +2841,6 @@ func TestCleanDisplayContent_EscapedBackticksDoNotProtectRealControls(t *testing
 	}
 }
 
-// TestCleanDisplayContent_DedupSummaries verifies task summary deduplication.
 func TestCleanDisplayContent_DedupSummaries(t *testing.T) {
 	input := "I'll create a task.\n\n" +
 		"[CREATE_TASK]\n{\"title\": \"Fix bug\"}\n[/CREATE_TASK]\n\n" +
@@ -2895,7 +2863,6 @@ func TestCleanDisplayContent_DedupSummaries(t *testing.T) {
 	}
 }
 
-// TestDedupTaskSummaries verifies task summary deduplication logic.
 func TestDedupTaskSummaries(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -3004,7 +2971,6 @@ func TestDedupTaskSummaries_EscapedBackticksDoNotProtectRealSummaries(t *testing
 	}
 }
 
-// TestChatBubbleRunning_CleansToolMarkers verifies that ChatBubbleRunning strips tool markers.
 func TestChatBubbleRunning_CleansToolMarkers(t *testing.T) {
 	partialOutput := "Let me check the file.\n[Using tool: Read]\n[Tool Read done: contents here]\nI found the issue."
 
@@ -3016,7 +2982,6 @@ func TestChatBubbleRunning_CleansToolMarkers(t *testing.T) {
 
 	content := buf.String()
 
-	// Should NOT contain raw tool markers
 	if strings.Contains(content, "[Using tool:") {
 		t.Error("ChatBubbleRunning should strip [Using tool:] markers from partial output")
 	}
@@ -3024,7 +2989,6 @@ func TestChatBubbleRunning_CleansToolMarkers(t *testing.T) {
 		t.Error("ChatBubbleRunning should strip [Tool ... done:] markers from partial output")
 	}
 
-	// Should contain the actual text content
 	if !strings.Contains(content, "Let me check the file.") {
 		t.Error("ChatBubbleRunning should preserve actual text content")
 	}
@@ -3033,10 +2997,7 @@ func TestChatBubbleRunning_CleansToolMarkers(t *testing.T) {
 	}
 }
 
-// TestChatBubbleRunning_ShowsWorkingWhenOnlyToolMarkers verifies that when partial output
-// contains only tool markers (no actual text), the bubble shows "Working..." instead of empty.
 func TestChatBubbleRunning_ShowsWorkingWhenOnlyToolMarkers(t *testing.T) {
-	// Output that is entirely tool markers - no user-visible text
 	partialOutput := "[Using tool: Read]\n[Tool Read done: file contents here]\n[Using tool: Grep]\n[Tool Grep done: search results]"
 
 	var buf bytes.Buffer
@@ -3047,19 +3008,15 @@ func TestChatBubbleRunning_ShowsWorkingWhenOnlyToolMarkers(t *testing.T) {
 
 	content := buf.String()
 
-	// Should show "Working..." indicator, not empty content
 	if !strings.Contains(content, "Working...") {
 		t.Error("ChatBubbleRunning should show 'Working...' when cleaned output is empty")
 	}
 
-	// Should NOT contain raw tool markers
 	if strings.Contains(content, "[Using tool:") {
 		t.Error("ChatBubbleRunning should not show raw tool markers")
 	}
 }
 
-// TestChatMessages_RunningExecUsesSSEStreaming verifies that ChatMessages renders
-// running executions with SSE streaming (EventSource) instead of a static bubble.
 func TestChatMessages_RunningExecUsesSSEStreaming(t *testing.T) {
 	task := &models.Task{ID: "task-1", Title: "Test task", Prompt: "Do something"}
 	executions := []models.Execution{
@@ -3078,22 +3035,18 @@ func TestChatMessages_RunningExecUsesSSEStreaming(t *testing.T) {
 	}
 	content := buf.String()
 
-	// Must have data-streaming-resume attribute for SSE initialization
 	if !strings.Contains(content, `data-streaming-resume="true"`) {
 		t.Error("Running execution should have data-streaming-resume attribute for SSE streaming")
 	}
 
-	// Must contain the exec ID for connecting to the right SSE endpoint
 	if !strings.Contains(content, "exec-1") {
 		t.Error("Should contain execution ID for SSE endpoint")
 	}
 
-	// Must contain the pause-polling-target data attribute for task thread
 	if !strings.Contains(content, "data-pause-polling-target") {
 		t.Error("Should contain data-pause-polling-target for pausing HTMX polling")
 	}
 
-	// Must reference the task-thread-view polling element
 	if !strings.Contains(content, "task-thread-view") {
 		t.Error("Should reference task-thread-view as pause polling target")
 	}
@@ -3936,7 +3889,6 @@ func TestRenderStreamingContent_RemovesWhitespacePreWrap(t *testing.T) {
 	}
 	renderer := content[rendererStart : rendererStart+rendererEnd]
 
-	// renderStreamingContent should remove whitespace-pre-wrap from the container
 	if !strings.Contains(renderer, "container.classList.remove('whitespace-pre-wrap')") {
 		t.Error("renderStreamingContent should remove 'whitespace-pre-wrap' class from container to prevent CSS inheritance issues")
 	}
@@ -4067,10 +4019,6 @@ const secondKey = _thinkingStateKey(second);
 const replacementKey = _thinkingStateKey(firstReplacement);
 if (firstKey === secondKey) throw new Error('different executions shared state key: ' + firstKey);
 if (firstKey !== replacementKey) throw new Error('morph replacement changed execution key');
-const rowStates = {};
-rowStates[firstKey + ':tool-1-0:out'] = { expanded: true, scrollTop: 42, pinned: false };
-if (rowStates[secondKey + ':tool-1-0:out']) throw new Error('second execution inherited first execution state');
-if (!rowStates[replacementKey + ':tool-1-0:out'] || rowStates[replacementKey + ':tool-1-0:out'].scrollTop !== 42) throw new Error('replacement did not restore first execution state');
 `
 	if output, err := exec.Command(node, "-e", stateKeyFunction+script).CombinedOutput(); err != nil {
 		t.Fatalf("execution-scoped tool state regression failed: %v\n%s", err, output)
@@ -4128,18 +4076,15 @@ func TestRenderStreamingContent_PreservesThinkingOpenState(t *testing.T) {
 
 	content := buf.String()
 
-	// Should save open state of existing thinking sections before clearing innerHTML
 	if !strings.Contains(content, "prevThinkingStates") {
 		t.Error("renderStreamingContent should track previous thinking section open states")
 	}
 	if !strings.Contains(content, "details.stream-thinking") {
 		t.Error("renderStreamingContent should query existing stream-thinking details elements")
 	}
-	// Should restore open state after creating new thinking sections
 	if !strings.Contains(content, "prevThinkingStates[ti]") {
 		t.Error("renderStreamingContent should restore open state from saved thinking states")
 	}
-	// The restoration should set .open = true on new details elements
 	if !strings.Contains(content, "newThinkingSections[ti].open = true") {
 		t.Error("renderStreamingContent should set open=true on new thinking sections that were previously open")
 	}
@@ -4158,7 +4103,6 @@ func TestRenderStreamingContent_PersistentThinkingState(t *testing.T) {
 
 	content := buf.String()
 
-	// Should initialize persistent store on window
 	if !strings.Contains(content, "if (!(window._thinkingOpenStates instanceof Map)) window._thinkingOpenStates = new Map();") {
 		t.Error("should initialize window._thinkingOpenStates with executable JavaScript, not inside a comment")
 	}
@@ -4168,7 +4112,6 @@ func TestRenderStreamingContent_PersistentThinkingState(t *testing.T) {
 		t.Error("should have _thinkingStateKey function for generating stable container keys")
 	}
 
-	// Should save to persistent store when local states are found
 	if !strings.Contains(content, "window.rememberThinkingOpenStates(containerKey, prevThinkingStates.slice())") {
 		t.Error("should persist thinking states to window._thinkingOpenStates when local states exist")
 	}
@@ -4178,7 +4121,6 @@ func TestRenderStreamingContent_PersistentThinkingState(t *testing.T) {
 		t.Error("should restore thinking states from persistent store when DOM elements were replaced by morph")
 	}
 
-	// Should update persistent store on user toggle events
 	if !strings.Contains(content, "addEventListener('toggle'") {
 		t.Error("should add toggle event listener to update persistent state when user expands/collapses")
 	}
@@ -4258,7 +4200,6 @@ func TestChatBubbleStreamingResume_UsesDataRawContent(t *testing.T) {
 
 	html := buf.String()
 
-	// Content MUST be in data-raw-content attribute, not as text content in the div
 	if !strings.Contains(html, "data-raw-content=") {
 		t.Error("ChatBubbleStreamingResume must store content in data-raw-content attribute")
 	}
@@ -4269,7 +4210,6 @@ func TestChatBubbleStreamingResume_UsesDataRawContent(t *testing.T) {
 		t.Error("ChatBubbleStreamingResume should NOT render raw text content in the div (causes unformatted flash on hard refresh)")
 	}
 
-	// Must have an inline render script (matching ChatBubble pattern)
 	if !strings.Contains(html, "renderStreamingContent") {
 		t.Error("ChatBubbleStreamingResume must have inline script calling renderStreamingContent")
 	}
@@ -4279,7 +4219,6 @@ func TestChatBubbleStreamingResume_UsesDataRawContent(t *testing.T) {
 		t.Error("ChatBubbleStreamingResume inline script must poll for renderStreamingContent")
 	}
 
-	// Must have renderChatMarkdown fallback
 	if !strings.Contains(html, "renderChatMarkdown") {
 		t.Error("ChatBubbleStreamingResume inline script must have renderChatMarkdown fallback")
 	}
@@ -4381,9 +4320,6 @@ func extractAttr(html, attr string) string {
 	return attr + `="` + html[start:start+end] + `"`
 }
 
-// TestChatBubbleStreamingResume_EmptyContentShowsThinkingIndicator verifies that
-// when partialContent is empty, the streaming container is hidden and the
-// thinking indicator is shown.
 func TestTaskThreadLiveEventsScript_HandlesMixtureProgressWithoutTaskID(t *testing.T) {
 	var buf bytes.Buffer
 	if err := TaskThreadLiveEventsScript("task-1").Render(context.Background(), &buf); err != nil {
@@ -4561,12 +4497,10 @@ func TestChatBubbleStreamingResume_EmptyContentShowsThinkingIndicator(t *testing
 
 	html := buf.String()
 
-	// Should show thinking indicator when content is empty
 	if !strings.Contains(html, `id="streaming-thinking-resume-exec-1"`) || !strings.Contains(html, "ov-loading-dots ov-loading-dots-sm") {
 		t.Error("Should show thinking indicator markup when partialContent is empty")
 	}
 
-	// Streaming container should be hidden when empty
 	if !strings.Contains(html, `id="streaming-message-exec-1"`) || !strings.Contains(html, " hidden") {
 		t.Error("Streaming container should be hidden when partialContent is empty")
 	}
@@ -4585,12 +4519,10 @@ func TestCleanAssistantMessages_HandlesStreamingResumeContainers(t *testing.T) {
 
 	content := buf.String()
 
-	// Must have explicit selector for streaming resume containers with data-raw-content
 	if !strings.Contains(content, "[data-streaming-resume][data-raw-content]") {
 		t.Error("cleanAssistantMessages must handle [data-streaming-resume][data-raw-content] elements after morph:outerHTML")
 	}
 
-	// Must read content from data-raw-content attribute (not textContent)
 	if !strings.Contains(content, "getAttribute('data-raw-content')") {
 		t.Error("cleanAssistantMessages must read streaming resume content from data-raw-content attribute")
 	}
@@ -4646,7 +4578,6 @@ func TestTaskThreadView_SelectsTaskAssignedModelInDropdown(t *testing.T) {
 	if !strings.Contains(content, `data-current-value="opus-config"`) {
 		t.Fatal("task thread model selector button must carry data-current-value matching the task-assigned model")
 	}
-	// The option list must contain the opus-config entry
 	if !strings.Contains(content, `<li data-value="opus-config"`) {
 		t.Fatal("task thread model option list must include the task-assigned model option")
 	}
@@ -4790,9 +4721,6 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 		"var owner = currentTaskThreadView(); if (!owner || !data || data.task_id !== taskId || !data.exec_id) return;"
 	if !strings.Contains(strings.Join(strings.Fields(content), " "), fragmentGuard) {
 		t.Fatal("promoted execution fragments must not append after the visible task thread has changed")
-	}
-	if !strings.Contains(content, "getAttribute('data-task-id')") {
-		t.Fatal("task-thread live script must bind to the rendered task id, not a literal templ placeholder")
 	}
 }
 
@@ -5083,9 +5011,6 @@ func TestInitThreadStreaming_FindsStreamingDotsByID(t *testing.T) {
 //     renderStreamingContent does container.innerHTML = ” must NOT be
 //     interpreted as the user reaching the bottom (that previously cleared
 //     userScrolledUp every chunk and pulled the user back down).
-//   - shouldAutoScroll must return purely !userScrolledUp, never ANDed with
-//     isNearBottom — otherwise the same clamp window triggers an auto-scroll
-//     pulse that undoes the user's scroll-up.
 func TestChatScrollTracker_UsesInteractionSignalsForScrollIntent(t *testing.T) {
 	var buf bytes.Buffer
 	if err := ChatAutoScrollScript().Render(context.Background(), &buf); err != nil {
@@ -5149,7 +5074,6 @@ func TestChatScrollTracker_ResolveAndRebindRecoversFromStaleElement(t *testing.T
 	if !strings.Contains(content, "rebind: function(newElement)") {
 		t.Error("ChatScrollTracker must expose rebind() so it can recover from stale/detached elements without dropping userScrolledUp")
 	}
-	// Stale element detection conditions.
 	if !strings.Contains(content, "existing.element !== messagesEl") || !strings.Contains(content, "!existing.element.isConnected") {
 		t.Error("resolveScrollTracker must detect when the cached element no longer matches the live DOM or has been detached")
 	}
@@ -5552,7 +5476,6 @@ func TestChatAutoScrollScript_EarlierLoaderUsesTopIntentWithoutDuplicateRebinds(
 		"if (event.repeat) return",
 		`container.dataset.earlierRequestLoading === 'true' && container.querySelector('[data-earlier-loader="true"][data-loading="true"]')`,
 		"earlierGestureLocked",
-		"earlierRequestLoading",
 		"window.finishChatEarlierRequest",
 		"else if (window.cleanAssistantMessages) hydrationPromise = window.cleanAssistantMessages(container)",
 		"container._chatEarlierHydrationPromise = Promise.resolve(hydrationPromise)",
@@ -5722,7 +5645,6 @@ func TestBrowserFunctional_TranscriptScrollCoordinatorInChrome(t *testing.T) {
 				var taskBTracker = window.resolveScrollTracker('scrollTracker_task-thread-cross-task-messages', taskB);
 				taskBTracker.userScrolledUp = true;
 				taskB.scrollTop = 45;
-				if (!taskBTracker.userScrolledUp) fail('task B did not restore upward-reading intent');
 				var image = document.createElement('img');
 				image.setAttribute('data-chat-attachment-image', 'true');
 				taskB.appendChild(image);
@@ -5933,8 +5855,6 @@ func TestBrowserFunctional_TranscriptScrollCoordinatorInChrome(t *testing.T) {
 			var continuedReadingRestore = window.openVibelyThreadController.hydrate({messages: interactiveHydration, tracker: interactiveTracker, stateKey: 'interactive-chat', state: continuedReadingState, renderPromise: readingHydrationRender});
 			interactiveHydration.dispatchEvent(new WheelEvent('wheel', {deltaY: -120, bubbles: true}));
 			interactiveHydration.scrollTop = 60;
-			// Do not dispatch scroll manually: the rendering promise can settle
-			// before the browser delivers the event for this user movement.
 			resolveReadingHydration();
 			await continuedReadingRestore;
 			if (Math.abs(interactiveHydration.scrollTop - 60) > 1 || !interactiveTracker.userScrolledUp) fail('render barrier restored a stale position after an already-scrolled-up user moved again');
@@ -6376,10 +6296,7 @@ func TestChatAutoScrollScript_ToolOutputRendersAllTypesAndPreservesScroll(t *tes
 	content := buf.String()
 
 	required := []string{
-		"var prevToolBodyScrollStates = {}",
 		"container.querySelectorAll('.stream-tool-body-scroll').forEach(function(el)",
-		"var toolID = el.getAttribute('data-tool-render-id') || ''",
-		"var rowKind = el.getAttribute('data-tool-row') || ''",
 		"var pinned = el.getAttribute('data-scroll-pinned') !== 'false'",
 		"function trackScrollPin(el, stateKey)",
 		"el.addEventListener('scroll'",

@@ -24,9 +24,6 @@ func TestRefreshTokenFailureRedactsResponseBody(t *testing.T) {
 	defer func() { OAuthTokenURL = oldURL }()
 
 	_, err := RefreshToken("secret-refresh")
-	if err == nil {
-		t.Fatal("expected refresh failure")
-	}
 	if !errors.Is(err, ErrOAuthReauthenticationRequired) {
 		t.Fatalf("invalid_grant error = %v, want reauthentication classification", err)
 	}

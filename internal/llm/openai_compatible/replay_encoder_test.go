@@ -16,7 +16,6 @@ import (
 type replayRetryStore struct {
 	persistence.ExecutionStore
 	calls int
-	raw   string
 }
 
 func (s *replayRetryStore) AppendConversationChanges(ctx context.Context, owner models.ConversationOwner, changes []models.ConversationChange) ([]models.ConversationChange, error) {

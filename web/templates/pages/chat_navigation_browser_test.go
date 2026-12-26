@@ -358,13 +358,7 @@ html, body, #main-content { height: 100%; margin: 0; }
 	}))
 	defer server.Close()
 
-	stdoutPath := filepath.Join(t.TempDir(), "chat-navigation.html")
 	stderrPath := filepath.Join(t.TempDir(), "chat-navigation.stderr")
-	stdoutFile, err := os.Create(stdoutPath)
-	if err != nil {
-		t.Fatalf("create Chrome stdout: %v", err)
-	}
-	defer stdoutFile.Close()
 	stderrFile, err := os.Create(stderrPath)
 	if err != nil {
 		t.Fatalf("create Chrome stderr: %v", err)
@@ -384,7 +378,6 @@ html, body, #main-content { height: 100%; margin: 0; }
 
 		server.URL+"/chat?project_id=project-browser",
 	)
-	cmd.Stdout = stdoutFile
 	cmd.Stderr = stderrFile
 	if err := startBrowserProcess(t, cmd); err != nil {
 		t.Fatalf("start Chrome Chat navigation fixture: %v", err)
@@ -431,7 +424,6 @@ func TestBrowserFunctional_ChatActionsDropdownRuntimeInChrome(t *testing.T) {
 	}
 
 	for _, runtime := range []string{"web", "desktop"} {
-		runtime := runtime
 		t.Run(runtime, func(t *testing.T) {
 			runChatActionsDropdownInChrome(t, chrome, htmxJS, runtime)
 		})

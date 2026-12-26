@@ -458,7 +458,6 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		waitFor("board retry", `String(!!document.getElementById('settings-workspace') && location.search==='?project_id=first')`, "true")
 
 		// Search on a direct Settings link does not need a workspace request.
-		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		failWorkspace.Store(true)
 		b.call("Page.navigate", map[string]any{"url": server.URL + "/themes"}, nil)
 		waitFor("direct settings ready", `String(!!window.syncAppearanceSettings && !!document.getElementById('themes-container') && !document.getElementById('settings-retained-workspace'))`, "true")

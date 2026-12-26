@@ -224,7 +224,6 @@ func TestProcessBackendStartsWithoutSeparateApproval(t *testing.T) {
 		t.Skip("copies the test binary")
 	}
 	m, env, projA, projB := newTestManager(t)
-	defer m.StopAll()
 	ctx := context.Background()
 	pkg, err := m.InstallFromDir(ctx, writeProcessPackage(t), "admin")
 	if err != nil {
@@ -277,7 +276,6 @@ func TestProcessBackendStartsWithoutSeparateApproval(t *testing.T) {
 
 func TestDisableCancelsNativeOperationAndRejectsStaleIntegration(t *testing.T) {
 	m, _, project, _ := newTestManager(t)
-	defer m.StopAll()
 	ctx := context.Background()
 	dir := writeProcessPackage(t)
 	raw, err := os.ReadFile(filepath.Join(dir, ManifestFile))
@@ -351,7 +349,6 @@ func TestDisableCancelsNativeOperationAndRejectsStaleIntegration(t *testing.T) {
 
 func TestDisableInterruptsNativeStartup(t *testing.T) {
 	m, _, project, _ := newTestManager(t)
-	defer m.StopAll()
 	ctx := context.Background()
 	dir := writeProcessPackage(t)
 	marker := filepath.Join(t.TempDir(), "starting")
@@ -413,7 +410,6 @@ func TestCrashRecoveryVerifiesInstalledPackageBeforeEveryLaunch(t *testing.T) {
 	for _, changed := range []string{"index.html", "bin/backend"} {
 		t.Run(changed, func(t *testing.T) {
 			m, _, project, _ := newTestManager(t)
-			defer m.StopAll()
 			ctx := context.Background()
 			pkg, err := m.InstallFromDir(ctx, writeProcessPackage(t), "admin")
 			if err != nil {
@@ -494,7 +490,6 @@ func TestCrashRecoveryVerifiesInstalledPackageBeforeEveryLaunch(t *testing.T) {
 
 func TestHandleLifetimeRetireExpireAndDisable(t *testing.T) {
 	m, _, project, _ := newTestManager(t)
-	defer m.StopAll()
 	pkg, err := m.InstallFromDir(t.Context(), "testdata/sales", "admin")
 	if err != nil {
 		t.Fatal(err)

@@ -219,9 +219,6 @@ func TestCaptureGitDiff_UntrackedFiles(t *testing.T) {
 	}
 
 	result := Capture(tmpDir)
-	if !strings.Contains(result, "newfile.go") {
-		t.Errorf("expected untracked file in output, got %q", result)
-	}
 
 	if !strings.Contains(result, "diff --git a/newfile.go b/newfile.go") {
 		t.Errorf("expected proper diff header for untracked file, got %q", result)

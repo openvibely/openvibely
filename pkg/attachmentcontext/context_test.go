@@ -13,16 +13,6 @@ type message struct{ role, text string }
 func read(m message) (string, string) { return m.role, m.text }
 func makeMessage(s string) message    { return message{"user", s} }
 
-func countContexts(items []message) int {
-	n := 0
-	for _, m := range items {
-		if isContext(m.role, m.text) {
-			n++
-		}
-	}
-	return n
-}
-
 func TestRestoreAndUpdate(t *testing.T) {
 	ctx := With(context.Background(), "/uploads/report.docx")
 	history := []message{{"assistant", "Compacted summary"}, {"user", "Edit it"}}

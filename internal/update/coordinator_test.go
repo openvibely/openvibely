@@ -1285,12 +1285,6 @@ func (i *definitiveAcceptanceInstaller) Stage(context.Context, VerifiedRelease) 
 	return "staged", nil
 }
 
-func (i *definitiveAcceptanceInstaller) setError(err error) {
-	i.mu.Lock()
-	i.err = err
-	i.mu.Unlock()
-}
-
 func waitForCoordinatorState(t *testing.T, coordinator *Coordinator, want string) {
 	t.Helper()
 	deadline := time.Now().Add(time.Second)

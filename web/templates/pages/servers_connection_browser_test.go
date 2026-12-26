@@ -136,7 +136,6 @@ func TestBrowserFunctional_ServerConnectionUpdateDuringReconnect(t *testing.T) {
 		finish()
 		b.waitFor("connected after concurrent event", badge, "Connected")
 		b.evaluate(`openServerModal();document.getElementById('server_password').value='keep draft';'editor'`)
-		phase.Store(3)
 		b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed')); 'updated'`)
 		b.waitFor("connected live", badge, "Connected")
 		b.waitFor("editor preserved", `String(document.getElementById('server_modal').open && document.getElementById('server_password').value==='keep draft')`, "true")

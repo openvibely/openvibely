@@ -61,9 +61,6 @@ func TestNormalizeRequest_WorkDirAbsolutePreservedWithoutRepoPrefixing(t *testin
 	if out.WorkDir != selectedPath {
 		t.Fatalf("expected WorkDir=%q, got %q", selectedPath, out.WorkDir)
 	}
-	if strings.Contains(out.WorkDir, "/openvibely/openvibely/") {
-		t.Fatalf("work dir should not be prefixed by app repository root: %q", out.WorkDir)
-	}
 }
 
 func TestNormalizeRequest_WorkDirRelativeUsesCurrentWorkingDirectory(t *testing.T) {

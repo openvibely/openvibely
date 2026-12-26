@@ -24,7 +24,6 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 	var once sync.Once
 	var history atomic.Bool
 	unblock := func() { once.Do(func() { close(release) }) }
-	defer unblock()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return

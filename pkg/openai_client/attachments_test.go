@@ -159,11 +159,9 @@ func TestNewFileAttachment(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for unsupported type")
 		}
-		var ute *UnsupportedFileTypeError
 		if !isUnsupportedFileTypeError(err) {
 			t.Errorf("expected UnsupportedFileTypeError, got %T: %v", err, err)
 		}
-		_ = ute
 	})
 
 	t.Run("missing file", func(t *testing.T) {
@@ -339,11 +337,7 @@ func TestToInputContent_UnsupportedMediaType(t *testing.T) {
 
 func TestSupportedExtensions(t *testing.T) {
 	exts := SupportedExtensions()
-	if len(exts) == 0 {
-		t.Fatal("expected at least one supported extension")
-	}
 
-	// Check a few key ones
 	found := make(map[string]bool)
 	for _, ext := range exts {
 		found[ext] = true

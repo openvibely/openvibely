@@ -129,7 +129,6 @@ func TestBrowserFunctional_TaskDetailLifecyclePaginationInChrome(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		case "/api/tasks/task-lifecycle-browser/lifecycle-executions":
-			// Continue below with the deterministic pagination fixture.
 		default:
 			http.NotFound(w, r)
 			return
@@ -1326,7 +1325,6 @@ func TestBrowserFunctional_TaskDetailLifecycleFullInvalidationDuringNewerFailure
 
 	runner := `<script>
 window.addEventListener('DOMContentLoaded', function() {
-  function wait(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); }
   function waitFor(check, label, timeout) {
     var started = performance.now();
     return new Promise(function(resolve, reject) {
@@ -1764,7 +1762,6 @@ func TestBrowserFunctional_TaskDetailLifecycleFullInvalidationDuringOlderFailure
 
 	runner := `<script>
 window.addEventListener('DOMContentLoaded', function() {
-  function wait(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); }
   function waitFor(check, label, timeout) {
     var started = performance.now();
     return new Promise(function(resolve, reject) {

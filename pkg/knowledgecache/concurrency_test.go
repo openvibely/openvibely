@@ -93,7 +93,6 @@ func TestCoalescingAndBound(t *testing.T) {
 	wg.Wait()
 	require.EqualValues(t, 8, builds.Load())
 	require.EqualValues(t, maxBuilders, peak.Load())
-	t.Logf("peak builders=%d", peak.Load())
 }
 
 func TestInvalidationDuringBuild(t *testing.T) {

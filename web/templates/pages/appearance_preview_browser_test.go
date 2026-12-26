@@ -404,7 +404,6 @@ func TestBrowserFunctional_UsageMeterAppearance(t *testing.T) {
                 return String(light?left<used:left>used);
             })()`, "true")
 		}
-		b.evaluate(`selectOpenVibelyDisplay('meters','logos');'reset'`)
 	})
 }
 

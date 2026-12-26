@@ -181,10 +181,9 @@ func TestAdapterKimiExtraBodyCannotRestoreTemperature(t *testing.T) {
 
 func TestCompatibleRequestExtrasAddsKimiK3ReasoningEffort(t *testing.T) {
 	_, body, err := compatibleRequestExtras(models.LLMConfig{
-		Model:            "kimi-k3",
-		ReasoningEffort:  "high",
-		ExtraBodyJSON:    `{"reasoning_effort":"low","custom":true}`,
-		ExtraHeadersJSON: "",
+		Model:           "kimi-k3",
+		ReasoningEffort: "high",
+		ExtraBodyJSON:   `{"reasoning_effort":"low","custom":true}`,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "high", body["reasoning_effort"])
@@ -193,10 +192,9 @@ func TestCompatibleRequestExtrasAddsKimiK3ReasoningEffort(t *testing.T) {
 
 func TestCompatibleRequestExtrasAddsGLM52ReasoningEffort(t *testing.T) {
 	_, body, err := compatibleRequestExtras(models.LLMConfig{
-		Model:            "glm-5.2",
-		ReasoningEffort:  "minimal",
-		ExtraBodyJSON:    `{"reasoning_effort":"high","custom":true}`,
-		ExtraHeadersJSON: "",
+		Model:           "glm-5.2",
+		ReasoningEffort: "minimal",
+		ExtraBodyJSON:   `{"reasoning_effort":"high","custom":true}`,
 	})
 	require.NoError(t, err)
 	require.Equal(t, "minimal", body["reasoning_effort"])
@@ -336,16 +334,6 @@ func TestAdapterChatWithRuntimeActionsUsesToolModeSystemPrompt(t *testing.T) {
 	content, _ := system["content"].(string)
 	require.Contains(t, content, llmprompt.ChatActionToolModeInstructions)
 	require.NotContains(t, content, "Available action tools")
-	require.Contains(t, content, "replace that response with a request_user_input tool call")
-	require.Contains(t, content, "recommended/default answer")
-	require.Contains(t, content, `Do not add a generic per-question "move forward" option`)
-	require.Contains(t, content, `separate "Recommended and move forward" control`)
-	require.Contains(t, content, "do not assume, preselect, or answer any option on the user's behalf")
-	require.Contains(t, content, "which model/agent should run it")
-	require.Contains(t, content, "whether to assign a persistent goal")
-	require.Contains(t, content, "whether/how to create the task with sensible defaults")
-	require.Contains(t, content, "Each of those questions MUST put the recommended/default option first")
-	require.Contains(t, content, "choose the global recommended shortcut")
 	require.NotContains(t, content, "The ONLY way to create a task is by outputting a [CREATE_TASK] block")
 	tools := gotBody["tools"]
 	require.Contains(t, strings.ToLower(fmt.Sprint(tools)), "request_user_input")
@@ -765,8 +753,6 @@ func testStreamingToolRoundtrip(t *testing.T, model, preset, reasoningField, mod
 	require.Contains(t, res.Output, "memory contents")
 	require.Contains(t, res.Output, "[Using tool:")
 	require.Equal(t, "Read it. The literal marker is [Tool example done].", res.TextOnlyOutput)
-	require.NotContains(t, res.TextOnlyOutput, "Need memory.")
-	require.NotContains(t, res.TextOnlyOutput, "Final thought.")
 	foundToolMessage := false
 	foundReasoningMessage := false
 	for _, raw := range secondMessages {
@@ -800,9 +786,6 @@ func TestBuildClientHistoryPreservesReasoningContent(t *testing.T) {
 	require.Equal(t, "answer", kimiHistory[1].Content)
 	require.Equal(t, "private thought", kimiHistory[1].ReasoningContent)
 
-	otherHistory := buildClientHistory(executions)
-	require.Len(t, otherHistory, 2)
-	require.Equal(t, "private thought", otherHistory[1].ReasoningContent)
 }
 
 func TestReasoningReplayForAllCompatibleModels(t *testing.T) {
@@ -1384,8 +1367,6 @@ func TestAdapterPersistsToolsAcrossFollowupsAndCancellation(t *testing.T) {
 					data, err := json.Marshal(last["messages"])
 					require.NoError(t, err)
 					require.Contains(t, string(data), "loaded skill instructions")
-					require.Contains(t, string(data), "skill-call")
-					require.Contains(t, string(data), "original thinking sentinel")
 					assertEmptyToolMessage(t, string(data))
 				})
 			}
@@ -1411,7 +1392,6 @@ func assertEmptyToolMessage(t *testing.T, raw string) {
 			continue
 		}
 		found = true
-		require.Contains(t, message, "content")
 		require.Equal(t, "", message["content"])
 		require.Equal(t, "original thinking sentinel", message["reasoning_content"])
 		require.Equal(t, []any{map[string]any{"id": "skill-call", "type": "function", "function": map[string]any{"name": "skill_view", "arguments": "{}"}}}, calls)

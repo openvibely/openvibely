@@ -32,9 +32,6 @@ func BenchmarkGrepSearchFixture(b *testing.B) {
 	const fileSize = 72 * 1024
 	line := strings.Repeat("a", 1023) + "\n"
 	payload := []byte(strings.Repeat(line, fileSize/len(line)))
-	if len(payload) < fileSize {
-		payload = append(payload, []byte(strings.Repeat("a", fileSize-len(payload)))...)
-	}
 	for i := 0; i < fileCount; i++ {
 		path := filepath.Join(root, fmt.Sprintf("text-%04d.txt", i))
 		if err := os.WriteFile(path, payload, 0o644); err != nil {

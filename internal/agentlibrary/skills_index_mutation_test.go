@@ -238,9 +238,6 @@ func TestRenderSkillsIndexContent_EmptyMeta(t *testing.T) {
 	meta := agentskills.SkillsIndexMeta{}
 	body := "## skill_a\n"
 	got := renderSkillsIndexContent(meta, body)
-	if strings.HasPrefix(got, "---") {
-		t.Fatalf("expected no frontmatter for empty meta, got:\n%s", got)
-	}
 	if got != body {
 		t.Fatalf("expected body unchanged, got %q", got)
 	}

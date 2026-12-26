@@ -256,9 +256,6 @@ func assertRenderedTagBadge(t *testing.T, body, label, class string) {
 		t.Fatalf("expected tag label %q to be inside a span: %s", label, body)
 	}
 	spanOpenEnd := strings.Index(body[spanStart:], ">")
-	if spanOpenEnd == -1 {
-		t.Fatalf("expected opening span for tag label %q: %s", label, body)
-	}
 	spanOpen := body[spanStart : spanStart+spanOpenEnd]
 	for _, want := range []string{"badge", "badge-sm", class} {
 		if !strings.Contains(spanOpen, want) {

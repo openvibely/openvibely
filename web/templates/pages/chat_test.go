@@ -350,7 +350,6 @@ func TestChatContent_LiveBubbleErrorClearsStreamingFlag(t *testing.T) {
 	}
 	bubbleSection := content[bubbleStart : bubbleStart+sectionEnd]
 
-	// Find the createStreamingBubble function's error handler
 	errIdx := strings.Index(bubbleSection, "eventSource.addEventListener('error', function(event) {")
 	if errIdx == -1 {
 		t.Fatal("expected error event listener in createStreamingBubble")

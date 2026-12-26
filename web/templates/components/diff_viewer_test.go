@@ -532,7 +532,6 @@ rename to new.txt
 	if !strings.Contains(body, `data-diff-status="renamed"`) {
 		t.Error("expected data-diff-status=renamed on file header")
 	}
-	// No mis-rendered hunk header in a pure rename.
 	if strings.Contains(body, "diff-hunk-header") {
 		t.Error("did not expect any diff-hunk-header rows for pure rename body")
 	}
@@ -756,17 +755,14 @@ func TestBuildSplitLines(t *testing.T) {
 		t.Fatalf("expected 3 pairs, got %d", len(pairs))
 	}
 
-	// First pair: context line
 	if pairs[0].Left.Content != "line1" || pairs[0].Right.Content != "line1" {
 		t.Errorf("expected context pair, got left=%q right=%q", pairs[0].Left.Content, pairs[0].Right.Content)
 	}
 
-	// Second pair: del on left, add on right
 	if pairs[1].Left.Type != "del" || pairs[1].Right.Type != "add" {
 		t.Errorf("expected del/add pair, got left=%q right=%q", pairs[1].Left.Type, pairs[1].Right.Type)
 	}
 
-	// Third pair: context line
 	if pairs[2].Left.Content != "line3" || pairs[2].Right.Content != "line3" {
 		t.Errorf("expected context pair, got left=%q right=%q", pairs[2].Left.Content, pairs[2].Right.Content)
 	}
@@ -846,18 +842,15 @@ diff --git a/file2.go b/file2.go
 	}
 	body := buf.String()
 
-	// Chevron should have rotate-90 class (expanded state)
 	if !strings.Contains(body, "diff-chevron-0") {
 		t.Error("expected diff-chevron-0 element")
 	}
 	if !strings.Contains(body, "rotate-90") {
 		t.Error("expected rotate-90 class for expanded state with few files")
 	}
-	// Body should NOT have max-height:0 (expanded)
 	if strings.Contains(body, `style="max-height: 0;"`) {
 		t.Error("expected no max-height:0 for expanded state with few files")
 	}
-	// Toggle function should be present
 	if !strings.Contains(body, "toggleDiffFile") {
 		t.Error("expected toggleDiffFile function in output")
 	}
@@ -904,7 +897,6 @@ diff --git a/d.go b/d.go
 	if !strings.Contains(body, "rotate-90") {
 		t.Error("expected rotate-90 class for expanded state")
 	}
-	// Body should NOT have max-height:0 (expanded)
 	if strings.Contains(body, `style="max-height: 0;"`) {
 		t.Error("expected no max-height:0 for expanded state")
 	}
@@ -1183,13 +1175,11 @@ func TestLineHasComment(t *testing.T) {
 	}
 	m := buildCommentMap(comments)
 
-	// Line with comment
 	addLine := DiffLine{Type: "add", NewNum: 10}
 	if !lineHasComment(m, "main.go", addLine) {
 		t.Error("expected lineHasComment=true for add line with NewNum=10")
 	}
 
-	// Line without comment
 	noCommentLine := DiffLine{Type: "add", NewNum: 20}
 	if lineHasComment(m, "main.go", noCommentLine) {
 		t.Error("expected lineHasComment=false for line without comment")
@@ -1251,11 +1241,9 @@ func TestDiffViewerWithReview_WithComments(t *testing.T) {
 	}
 	body := buf.String()
 
-	// Should contain the review toolbar
 	if !strings.Contains(body, "review-toolbar") {
 		t.Error("expected review-toolbar")
 	}
-	// Should contain the comment text
 	if !strings.Contains(body, "Why import fmt?") {
 		t.Error("expected comment text in rendered output")
 	}
@@ -1266,19 +1254,15 @@ func TestDiffViewerWithReview_WithComments(t *testing.T) {
 	if strings.Contains(body, "badge badge-warning badge-sm gap-1") {
 		t.Error("did not expect review comment count badge markup")
 	}
-	// Should contain submit review button
 	if !strings.Contains(body, "Submit Review") {
 		t.Error("expected Submit Review button")
 	}
-	// Should contain inline comment JavaScript
 	if !strings.Contains(body, "openInlineCommentForm") {
 		t.Error("expected openInlineCommentForm function")
 	}
-	// Should contain diff-review-line class for commentable lines
 	if !strings.Contains(body, "diff-review-line") {
 		t.Error("expected diff-review-line class for interactive lines")
 	}
-	// Should contain data attributes for review
 	if !strings.Contains(body, `data-task-id="task123"`) {
 		t.Error("expected data-task-id attribute")
 	}
@@ -1330,19 +1314,14 @@ func TestDiffViewerWithReview_NoComments_ShowsAddCommentButtons(t *testing.T) {
 	}
 	body := buf.String()
 
-	// Should NOT have the old Start Review button
 	if strings.Contains(body, "Start Review") {
 		t.Error("should not show 'Start Review' button — inline commenting is always active")
 	}
-	// Should have inline '+' add-comment buttons on diff lines
 	if !strings.Contains(body, "diff-add-comment-btn") {
 		t.Error("expected '+' add-comment buttons on diff lines")
 	}
 	if !strings.Contains(body, "review-comment-shell rounded-lg border border-base-300 bg-base-100 p-3") {
 		t.Error("expected inline review shell with single merged border")
-	}
-	if !strings.Contains(body, "requestAnimationFrame(function()") {
-		t.Error("expected add-comment flow to autofocus after form row is inserted")
 	}
 	if !strings.Contains(body, "review-comment-actions mt-3 flex items-center justify-end gap-2") {
 		t.Error("expected inline review buttons below the textarea but visually inside the shell")
@@ -1395,7 +1374,6 @@ func TestDiffViewerWithReview_WithComments_ShowsSubmitAndAddButtons(t *testing.T
 	}
 	body := buf.String()
 
-	// Submit Review should appear when there are comments
 	if !strings.Contains(body, "Submit Review") {
 		t.Error("expected 'Submit Review' button when comments exist")
 	}
@@ -1403,7 +1381,6 @@ func TestDiffViewerWithReview_WithComments_ShowsSubmitAndAddButtons(t *testing.T
 	if !strings.Contains(body, "diff-add-comment-btn") {
 		t.Error("expected '+' add-comment buttons even when comments exist")
 	}
-	// Should NOT have Start Review
 	if strings.Contains(body, "Start Review") {
 		t.Error("should not show 'Start Review' button")
 	}

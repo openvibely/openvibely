@@ -48,10 +48,6 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		var component templ.Component
 		switch r.URL.Path {
 		case "/events/ws":
-			if !liveSavedTask.Load() {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
 			serveBrowserLiveSnapshots(w, r, events, false, true, nil)
 			return
 		case "/api/tasks/tags":
@@ -890,7 +886,6 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			b.waitFor("new task never restores the previous message", `document.getElementById('task-message-input').value`, "")
 			b.click("#task-message-input")
 			b.typeText("Implement this feature")
-			// Catalog and model fetches settle independently of the HTMX page swap.
 			b.waitFor("composer destination ready", `(function(){var data=document.getElementById('task-thread-form').dataset;return String(data.destinationCatalogPending==='false' && data.destinationModelsPending==='false');})()`, "true")
 			if attempt == 1 {
 				b.click(`#task-thread-form .chat-send-button`)

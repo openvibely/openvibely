@@ -122,7 +122,6 @@ func TestIncrementalDisplayExperiment(t *testing.T) {
 			}
 			runtime.GC()
 			runtime.ReadMemStats(&live)
-			runtime.KeepAlive(writer)
 			finishStart := time.Now()
 			if writer != nil {
 				writer.Flush()

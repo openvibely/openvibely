@@ -180,7 +180,6 @@ func pdfTraceScrollP95(path string) (float64, int, error) {
 	var trace struct {
 		Events []struct {
 			Name string  `json:"name"`
-			TS   float64 `json:"ts"`
 			Dur  float64 `json:"dur"`
 			Args struct {
 				Data struct {

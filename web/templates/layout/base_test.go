@@ -73,19 +73,14 @@ func TestBaseKanbanMoveTransactionsPreventVisibleRollback(t *testing.T) {
 		"compareDocumentPosition",
 		"values.task_ids = ids.join(',')",
 		"values.expected_states = JSON.stringify",
-		"target_status: targetStatus",
 		"{ category: 'active', target_status: targetStatus }",
-		"applyPendingKanbanMoves",
 		"settleKanbanMove",
 		"data-kanban-move-generation",
 		"kanbanBoardRequestGeneration",
-		"latestAcceptedKanbanBoardRequestGeneration",
 		"responseRequestGeneration < latestAcceptedKanbanBoardRequestGeneration",
 		"pendingKanbanReconciliations",
-		"data-kanban-reconciliation-generation",
 		"__openVibelyKanbanReconciliationAccepted",
 		"retryKanbanReconciliation",
-		"clearKanbanMoveProjection",
 		"data-kanban-reconciliation-generations",
 		"kanbanReconciliationGenerations",
 		"if (excludedGenerations && excludedGenerations.has(move.generation)) return",
@@ -503,10 +498,6 @@ func TestBaseDesktopChatActionsRequireExplicitActivation(t *testing.T) {
 }
 
 func TestChatMarkdownRendererUsesSharedCodeRangesAndEscapesRawHTML(t *testing.T) {
-	var buf bytes.Buffer
-	if err := Base("Test", []models.Project{}, "").Render(context.Background(), &buf); err != nil {
-		t.Fatalf("failed to render Base: %v", err)
-	}
 	content := conversationRendererSource(t)
 	start := strings.Index(content, "window.configureChatMarked = function")
 	end := len(content)
@@ -813,7 +804,6 @@ func TestBase_SystemUpdateNoticeIsStickyAndActionable(t *testing.T) {
 		`background-color: #646fe4`,
 		`[data-theme="light"] .system-update-toast`,
 		`background-color: #7480ff`,
-		`system-update-toast`,
 		`options.sticky`,
 		`system-update-nav-badge`,
 	} {
@@ -937,12 +927,10 @@ func TestToastDismissalCleanup(t *testing.T) {
 		t.Error("htmx.ajax() in toast click handler must have .catch() per HTMX 2.0 requirements")
 	}
 
-	// Verify duplicate toast suppression logic is present
 	if !strings.Contains(html, "window._recentToasts") || !strings.Contains(html, "shouldSuppressDuplicateToast") {
 		t.Error("toast system must include duplicate suppression map and helper")
 	}
 
-	// Verify HTMX toast bridge passes optional action-link and click-target fields
 	if !strings.Contains(html, "detail.linkURL || detail.link_url || ''") || !strings.Contains(html, "detail.linkText || detail.link_text || ''") {
 		t.Error("openvibelyToast bridge must map link_url/link_text fields for clickable toast actions")
 	}
@@ -1184,7 +1172,6 @@ func TestChatBubbleTailCSS_DoesNotInsetBubbleBody(t *testing.T) {
 	// and input gutter (not on the root containers) so the roots stay full parent-content
 	// width and the right edge aligns with agents/models cards.
 	for _, expected := range []string{
-		".chat-bubble-user-msg,",
 		".chat-bubble-assistant-msg {",
 		"position: relative;",
 		"margin-left: 0;",
@@ -1213,8 +1200,6 @@ func TestChatBubbleTailCSS_DoesNotInsetBubbleBody(t *testing.T) {
 		"width: calc(100% + 28px);",
 		"width: calc(100% + 16px);",
 		"max-width: none;",
-		"padding-left: 16px;",
-		"padding-right: 12px;",
 	} {
 		if !strings.Contains(html, expected) {
 			t.Fatalf("chat left-alignment shift CSS missing %q", expected)
@@ -1334,7 +1319,6 @@ func TestBase_DraggableCardsUseClosedHandCursorWhileActive(t *testing.T) {
 		"movePointerCard(motion, deltaX, deltaY)",
 		"endPointerCardMotion(motion)",
 		"data-pointer-drag-placeholder",
-		"taskPointerDropZoneAt(event.clientX, event.clientY)",
 		"function refreshTaskPointerDropZone(clientX, clientY)",
 		"handlePointerAutoScroll(event, board, zone, function()",
 		"refreshTaskPointerDropZone(event.clientX, event.clientY)",

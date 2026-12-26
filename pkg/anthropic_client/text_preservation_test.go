@@ -40,7 +40,6 @@ func TestTextBlocksPreserveVerbatimContent(t *testing.T) {
 				require.NoError(t, err)
 				var blocks []map[string]any
 				require.NoError(t, json.Unmarshal(raw, &blocks))
-				require.Contains(t, blocks[0], "text")
 				require.Equal(t, expected, blocks[0]["text"])
 				replay := Message{Role: "assistant", ContentBlocks: raw}
 				messages := appendHistoryMessage(nil, replay)
@@ -68,7 +67,6 @@ func TestAgenticBlockTextFieldOnlyOnText(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &fields))
 		if block.Type == "text" {
 			require.Equal(t, "", fields["text"])
-			require.Contains(t, fields, "text")
 		} else {
 			require.NotContains(t, fields, "text")
 		}

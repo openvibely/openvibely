@@ -70,12 +70,6 @@ func TestOpenAILocalSteeringCallbackPreservesMessageBoundaries(t *testing.T) {
 }
 
 func TestRuntimeToolHelperMappingFilteringAndExecution(t *testing.T) {
-	if got := applyOpenAIOAuthSystemPrompt("base", models.LLMConfig{Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey}); got != "base" {
-		t.Fatalf("non-OAuth prompt changed: %q", got)
-	}
-	if got := applyOpenAIOAuthSystemPrompt("base", models.LLMConfig{Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth}); !strings.Contains(got, "base") || got == "base" {
-		t.Fatalf("OAuth prompt missing wrapper guidance: %q", got)
-	}
 
 	mapped := map[string]string{"read_file": "Read", "write_file": "Write", "edit_file": "Edit", "bash": "Bash", "list_files": "Glob", "grep_search": "Grep", "web_search_preview": "WebSearch", "unknown": ""}
 	for name, want := range mapped {

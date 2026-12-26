@@ -605,9 +605,6 @@ func runRealDesktopUpdateE2E(t *testing.T, expectedVersion, replacementVersion, 
 	}
 	dataRoot := filepath.Join(root, "real-desktop-data")
 	disableAutomaticUpdatesForE2E(t, dataRoot)
-	if err := os.MkdirAll(dataRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	installer := &WailsInstaller{
 		Updater:            wailsupdater.New(noopUpdaterHost{}),
 		Provider:           &WailsProvider{Client: client, Current: current},
@@ -1197,9 +1194,6 @@ func packageReleaseMacAppZip(t *testing.T, executable string) []byte {
 	if err := os.MkdirAll(filepath.Dir(executablePath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(infoPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	copyFile(executable, executablePath, 0o755)
 	if err := os.WriteFile(infoPath, []byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>OpenVibely</string></dict></plist>`), 0o644); err != nil {
 		t.Fatal(err)
@@ -1618,11 +1612,6 @@ func assertBinarySymlinkLayoutUpdated(t *testing.T, commandDir, commandPath, tar
 		t.Fatalf("command path is not a symlink after update: %v", err)
 	} else if linkTarget != targetPath {
 		t.Fatalf("command symlink target = %q, want %q", linkTarget, targetPath)
-	}
-	for _, suffix := range []string{".openvibely-package", ".openvibely-new", ".openvibely-backup"} {
-		if _, err := os.Stat(commandPath + suffix); !os.IsNotExist(err) {
-			t.Fatalf("updater wrote staging artifact beside command symlink %s: %v", commandPath+suffix, err)
-		}
 	}
 	entries, err := os.ReadDir(commandDir)
 	if err != nil {

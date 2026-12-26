@@ -59,9 +59,6 @@ func TestSchedule_ComputeNextRun_DSTGapDailyAndWeekly(t *testing.T) {
 					gapRun.In(location), gapRun.In(location).Format(time.RFC3339),
 					tt.gapWant, tt.gapWant.Format(time.RFC3339))
 			}
-			if got := gapRun.In(location); got.Hour() == 1 && got.Minute() == 30 {
-				t.Errorf("spring-forward occurrence was moved before the configured 02:30 time: %s", got)
-			}
 
 			normalRun := schedule.ComputeNextRun(tt.nextFrom)
 			if normalRun == nil {

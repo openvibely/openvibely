@@ -92,7 +92,6 @@ func TestBrowserFunctional_BreadcrumbSelectorKeyboardFocusAndContainmentInChrome
 		t.Fatal(err)
 	}
 	runner := `<script>
-	window.openVibelyNavigate = function(url) { window.__selectedURL = url; return Promise.resolve(); };
 	window.addEventListener('DOMContentLoaded', function() {
 	  (async function() {
 	    function waitFor(check) { return new Promise(function(resolve, reject) { var started=Date.now(); (function poll(){ if(check()) return resolve(); if(Date.now()-started>5000) return reject(new Error('timeout')); setTimeout(poll,20); })(); }); }

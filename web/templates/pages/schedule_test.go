@@ -221,10 +221,8 @@ func TestBuildTaskOccurrenceMap_MonthlyMonthEndProjectionAndRewind(t *testing.T)
 // the timeline uses NextRun as the starting point for generating occurrences.
 // After rescheduling, both RunAt and NextRun are updated to the new time.
 func TestBuildTaskOccurrenceMap_UsesNextRunForRecurring(t *testing.T) {
-	// Setup: Create a daily recurring task that has been rescheduled
 	startOfWeek := time.Date(2026, 2, 16, 0, 0, 0, 0, time.Local) // Sunday
 
-	// After user rescheduled via drag-and-drop to Wednesday 6:31 PM local
 	rescheduledTime := time.Date(2026, 2, 19, 18, 31, 0, 0, time.Local)
 	rescheduledUTC := rescheduledTime.UTC()
 
@@ -247,7 +245,6 @@ func TestBuildTaskOccurrenceMap_UsesNextRunForRecurring(t *testing.T) {
 
 	occurrenceMap := buildTaskOccurrenceMap([]persistence.TaskWithSchedule{task}, startOfWeek)
 
-	// Should appear at the rescheduled local time
 	key := localKey(rescheduledUTC)
 	occurrences := occurrenceMap[key]
 
@@ -296,11 +293,6 @@ func TestBuildTaskOccurrenceMap_RecurringWithoutNextRun(t *testing.T) {
 
 	key := localKey(runAtUTC)
 	occurrences := occurrenceMap[key]
-
-	if len(occurrences) == 0 {
-		t.Errorf("Expected task occurrence at %s, but found none", key)
-		return
-	}
 
 	if len(occurrences) != 1 {
 		t.Errorf("Expected 1 occurrence, got %d", len(occurrences))
@@ -417,7 +409,6 @@ func TestBuildTaskOccurrenceMap_ShowsTodayAfterExecution(t *testing.T) {
 
 	occurrenceMap := buildTaskOccurrenceMap([]persistence.TaskWithSchedule{task}, startOfWeek)
 
-	// Verify all 7 days of the week are included
 	for i := 0; i < 7; i++ {
 		dayTime := time.Date(2026, 2, 22+i, 14, 0, 0, 0, time.Local)
 		key := fmt.Sprintf("%s-%02d", dayTime.Format("2006-01-02"), dayTime.Hour())
@@ -430,7 +421,6 @@ func TestBuildTaskOccurrenceMap_ShowsTodayAfterExecution(t *testing.T) {
 
 // Weeks before the configured start must not contain invented occurrences.
 func TestBuildTaskOccurrenceMap_PastWeek(t *testing.T) {
-	// Viewing previous week (Feb 15-21)
 	startOfWeek := time.Date(2026, 2, 15, 0, 0, 0, 0, time.Local) // Sunday
 
 	// Task was created for 11 PM local, RunAt and NextRun are in the FUTURE (current week)
@@ -458,7 +448,6 @@ func TestBuildTaskOccurrenceMap_PastWeek(t *testing.T) {
 
 	occurrenceMap := buildTaskOccurrenceMap([]persistence.TaskWithSchedule{task}, startOfWeek)
 
-	// Verify there are no occurrences before RunAt.
 	total := 0
 	for _, v := range occurrenceMap {
 		total += len(v)
@@ -508,7 +497,6 @@ func TestBuildTaskOccurrenceMap_FutureWeek(t *testing.T) {
 	// Viewing a future week (Mar 15-21, well past any DST change)
 	startOfWeek := time.Date(2026, 3, 15, 0, 0, 0, 0, time.Local) // Sunday
 
-	// Task scheduled for 11 PM local
 	runAt := time.Date(2026, 2, 23, 23, 0, 0, 0, time.Local)
 	runAtUTC := runAt.UTC()
 	nextRun := time.Date(2026, 2, 24, 23, 0, 0, 0, time.Local)
@@ -623,7 +611,6 @@ func TestBuildTaskOccurrenceMap_SortedByTimeWithinHour(t *testing.T) {
 			occurrences[1].Task.Task.Title, occurrences[1].OccurrenceTime.Format("3:04 PM"))
 	}
 
-	// Verify times are actually ordered
 	if !occurrences[0].OccurrenceTime.Before(occurrences[1].OccurrenceTime) {
 		t.Errorf("Tasks not sorted by time: %s should be before %s",
 			occurrences[0].OccurrenceTime.Format("3:04 PM"),
@@ -634,7 +621,6 @@ func TestBuildTaskOccurrenceMap_SortedByTimeWithinHour(t *testing.T) {
 // TestBuildTaskOccurrenceMap_WeeklyPastWeek verifies that weekly tasks show correctly
 // when viewing a past week.
 func TestBuildTaskOccurrenceMap_WeeklyPastWeek(t *testing.T) {
-	// Viewing the week of Feb 8-14
 	startOfWeek := time.Date(2026, 2, 8, 0, 0, 0, 0, time.Local)
 
 	// Weekly task started before this week; NextRun has advanced beyond it.
@@ -673,7 +659,6 @@ func TestBuildTaskOccurrenceMap_WeeklyPastWeek(t *testing.T) {
 		}
 	}
 
-	// Should be exactly 1 occurrence for the whole week (weekly task)
 	total := 0
 	for _, v := range occurrenceMap {
 		total += len(v)
@@ -743,24 +728,6 @@ func TestBuildTaskOccurrenceMap_ProductionData(t *testing.T) {
 
 	occurrenceMap := buildTaskOccurrenceMap(tasks, startOfWeek)
 
-	// Log all generated keys for debugging
-	t.Log("=== All occurrence map entries ===")
-	for _, day := range []int{22, 23, 24, 25, 26, 27, 28} {
-		for hour := 0; hour < 24; hour++ {
-			key := fmt.Sprintf("2026-02-%02d-%02d", day, hour)
-			if occs, ok := occurrenceMap[key]; ok {
-				for _, occ := range occs {
-					dayTime := time.Date(2026, 2, day, 0, 0, 0, 0, time.Local)
-					t.Logf("  %s %s hour=%d: %s at %s",
-						dayTime.Weekday().String()[:3],
-						key, hour,
-						occ.Task.Task.Title,
-						occ.OccurrenceTime.Format("3:04 PM"))
-				}
-			}
-		}
-	}
-
 	// Expected for local time (EST = UTC-5):
 	// "dail" run_at=Feb 27 04:01 UTC = Feb 26 11:01 PM EST → Thu–Sat at 11 PM
 	// "week" next_run=Mar 2 17:00 UTC = Mar 2 12:00 PM EST → rewind to Feb 23 12 PM (Mon)
@@ -768,7 +735,6 @@ func TestBuildTaskOccurrenceMap_ProductionData(t *testing.T) {
 	// "Run Tests" next_run=Feb 27 02:05 UTC = Feb 26 9:05 PM EST → sub-daily from Thu 9 PM
 	// "Interval" next_run=Feb 28 02:26 UTC = Feb 27 9:26 PM EST → Wed/Fri at 9 PM
 
-	// Check "week" is on the correct day
 	weekLocalTime := weekNextRun.Local() // Mar 2 local
 	// Rewind by 7 days should give Feb 23 local
 	weekExpectedLocal := weekLocalTime.AddDate(0, 0, -7)
@@ -788,7 +754,6 @@ func TestBuildTaskOccurrenceMap_ProductionData(t *testing.T) {
 		}
 	}
 
-	// Check "dail" has 3 occurrences (from Thursday onward at 11 PM)
 	dailLocal := dailRunAt.Local()
 	dailCount := 0
 	for day := 22; day <= 28; day++ {
@@ -824,21 +789,18 @@ func TestBuildTaskOccurrenceMap_ProductionData(t *testing.T) {
 	rtSatCount := 0
 	rtThuCount := 0
 	for hour := 0; hour < 24; hour++ {
-		// Thu Feb 26
 		thuKey := fmt.Sprintf("2026-02-26-%02d", hour)
 		for _, occ := range occurrenceMap[thuKey] {
 			if occ.Task.Task.Title == "Run Tests" {
 				rtThuCount++
 			}
 		}
-		// Fri Feb 27
 		friKey := fmt.Sprintf("2026-02-27-%02d", hour)
 		for _, occ := range occurrenceMap[friKey] {
 			if occ.Task.Task.Title == "Run Tests" {
 				rtFriCount++
 			}
 		}
-		// Sat Feb 28
 		satKey := fmt.Sprintf("2026-02-28-%02d", hour)
 		for _, occ := range occurrenceMap[satKey] {
 			if occ.Task.Task.Title == "Run Tests" {
@@ -871,7 +833,6 @@ func TestBuildTaskOccurrenceMap_ProductionData(t *testing.T) {
 // that has been active (LastRun is set) shows entries from RunAt, including
 // eligible hours before NextRun but excluding days before the schedule started.
 func TestBuildTaskOccurrenceMap_SubDailyWithLastRun(t *testing.T) {
-	// Week of Feb 22-28, 2026
 	startOfWeek := time.Date(2026, 2, 22, 0, 0, 0, 0, time.Local)
 
 	// Hourly schedule that has been running — RunAt is when it was originally created,
@@ -1026,7 +987,6 @@ func TestBuildTaskOccurrenceMap_SubDailyWithoutLastRun(t *testing.T) {
 		t.Errorf("Thu: expected 3 entries (9-11 PM), got %d", thuCount)
 	}
 
-	// Fri should have all 24 hours
 	if friCount != 24 {
 		t.Errorf("Fri: expected 24 entries, got %d", friCount)
 	}
@@ -1036,7 +996,6 @@ func TestBuildTaskOccurrenceMap_SubDailyWithoutLastRun(t *testing.T) {
 // every 2 hours only shows cards at the correct 2-hour intervals, not every hour.
 // This was a bug where "every 2 hours" tasks appeared in every hour slot.
 func TestBuildTaskOccurrenceMap_SubDailyEveryTwoHours(t *testing.T) {
-	// Week of Feb 22-28, 2026
 	startOfWeek := time.Date(2026, 2, 22, 0, 0, 0, 0, time.Local)
 
 	// Task runs every 2 hours, starting at 9 AM local. Schedule has been active.
@@ -1082,7 +1041,6 @@ func TestBuildTaskOccurrenceMap_SubDailyEveryTwoHours(t *testing.T) {
 		t.Errorf("Sun: expected no entries before RunAt, got %d", sunCount)
 	}
 
-	// Also check another day
 	wedCount := 0
 	for hour := 0; hour < 24; hour++ {
 		wedKey := fmt.Sprintf("2026-02-25-%02d", hour)
@@ -1291,7 +1249,6 @@ func TestBuildTaskOccurrenceMap_SubDailyElapsedIntervals(t *testing.T) {
 func TestBuildTaskOccurrenceMap_ExcludesTasksWithoutSchedule(t *testing.T) {
 	startOfWeek := time.Date(2026, 2, 22, 0, 0, 0, 0, time.Local)
 
-	// Task with schedule (should appear)
 	runAt := time.Date(2026, 2, 25, 14, 0, 0, 0, time.Local)
 	runAtUTC := runAt.UTC()
 
@@ -1326,7 +1283,6 @@ func TestBuildTaskOccurrenceMap_ExcludesTasksWithoutSchedule(t *testing.T) {
 
 	occurrenceMap := buildTaskOccurrenceMap(tasks, startOfWeek)
 
-	// Only the scheduled task should appear
 	totalOccurrences := 0
 	for _, occs := range occurrenceMap {
 		for _, occ := range occs {
@@ -1342,9 +1298,7 @@ func TestBuildTaskOccurrenceMap_ExcludesTasksWithoutSchedule(t *testing.T) {
 	}
 }
 
-// TestGetScheduleID_EdgeCases verifies the getScheduleID helper returns correct values.
 func TestGetScheduleID_EdgeCases(t *testing.T) {
-	// Task with schedule
 	withSchedule := persistence.TaskWithSchedule{
 		Task: models.Task{ID: "t1"},
 		Schedule: &models.Schedule{
@@ -1356,7 +1310,6 @@ func TestGetScheduleID_EdgeCases(t *testing.T) {
 		t.Errorf("getScheduleID with schedule: expected 'sched-123', got '%s'", got)
 	}
 
-	// Task without schedule
 	withoutSchedule := persistence.TaskWithSchedule{
 		Task:     models.Task{ID: "t2"},
 		Schedule: nil,
@@ -1372,7 +1325,6 @@ func TestGetScheduleID_EdgeCases(t *testing.T) {
 func TestBuildTaskOccurrenceMap_RepeatOnceExecuted(t *testing.T) {
 	startOfWeek := time.Date(2026, 2, 22, 0, 0, 0, 0, time.Local)
 
-	// RepeatOnce task that has already executed — NextRun is nil
 	runAt := time.Date(2026, 2, 24, 10, 0, 0, 0, time.Local)
 	runAtUTC := runAt.UTC()
 	lastRun := runAtUTC
@@ -1397,7 +1349,6 @@ func TestBuildTaskOccurrenceMap_RepeatOnceExecuted(t *testing.T) {
 
 	occurrenceMap := buildTaskOccurrenceMap([]persistence.TaskWithSchedule{task}, startOfWeek)
 
-	// Should appear at RunAt time (falls back to RunAt when NextRun is nil)
 	key := localKey(runAtUTC)
 	occurrences := occurrenceMap[key]
 
@@ -1448,7 +1399,6 @@ func TestBuildTaskOccurrenceMap_MixedScheduleTypes(t *testing.T) {
 
 	occurrenceMap := buildTaskOccurrenceMap(tasks, startOfWeek)
 
-	// Verify all occurrences have valid schedule data
 	scheduledTasks := map[string]bool{"t-once": false, "t-daily": false, "t-hourly": false}
 	for _, occs := range occurrenceMap {
 		for _, occ := range occs {
@@ -1463,7 +1413,6 @@ func TestBuildTaskOccurrenceMap_MixedScheduleTypes(t *testing.T) {
 		}
 	}
 
-	// Verify all scheduled tasks have at least one occurrence
 	for taskID, found := range scheduledTasks {
 		if !found {
 			t.Errorf("Scheduled task %s not found in occurrence map", taskID)
@@ -1641,7 +1590,6 @@ func TestScheduleContent_DisabledScheduleRenderedWithGreyedStyle(t *testing.T) {
 
 	currentProject := &models.Project{ID: "p1", Name: "P1"}
 	var buf bytes.Buffer
-	// weekOffset=1 targets next week where our Wednesday occurrence lives.
 	err := ScheduleContent(currentProject, []persistence.TaskWithSchedule{disabledTask}, 1, nil, nil).Render(context.Background(), &buf)
 	if err != nil {
 		t.Fatalf("render: %v", err)

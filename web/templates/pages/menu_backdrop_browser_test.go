@@ -78,7 +78,6 @@ func TestBrowserFunctional_MenuBackdropCornersAndKeyboard(t *testing.T) {
 					tab(true)
 					b.waitFor("Shift+Tab wraps to last menu control", `String(document.activeElement===window.menuTabs.at(-1))`, "true")
 				}
-				// Escape dismisses the model picker and restores the composer trigger.
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape"}, nil)
 				b.waitFor("Escape releases boundary and restores focus", `String(document.getElementById('conversation-model-picker').hidden && !document.querySelector('#ov-menu-backdrop')?.getClientRects().length && document.activeElement===document.querySelector('.chat-model-select'))`, "true")

@@ -38,7 +38,6 @@ func TestConcurrentDistinctSchemaMissesCompileInParallel(t *testing.T) {
 	}
 	results := make(chan result, len(raws))
 	for _, raw := range raws {
-		raw := raw
 		go func() {
 			schema, err := cachedValidatorWithCompiler(raw, func(raw []byte) (*jsonschema.Schema, error) {
 				started <- struct{}{}

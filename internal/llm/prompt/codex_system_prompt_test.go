@@ -66,9 +66,6 @@ func TestCodexPromptContextAndModes(t *testing.T) {
 			t.Fatalf("ordinary chat changed for %s", mode)
 		}
 	}
-	if BuildAgentSystemPrompt("") != AgentSystemPrompt+recurringTaskInstructions {
-		t.Fatal("other providers changed")
-	}
 }
 
 func TestCodexPromptUsesOpenVibelyTools(t *testing.T) {

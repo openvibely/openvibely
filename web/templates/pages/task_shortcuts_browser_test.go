@@ -27,7 +27,6 @@ func TestBrowserFunctional_TaskShortcuts(t *testing.T) {
 func testTaskShortcuts(t *testing.T, threadDelay time.Duration) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "shortcuts", Name: "Shortcuts"}
-	var lists atomic.Int32
 	var holdCachedC atomic.Bool
 	releaseCachedC := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +45,6 @@ func testTaskShortcuts(t *testing.T, threadDelay time.Duration) {
 				{Label: "Completed", Tasks: []models.Task{{ID: "b", Title: "B"}}},
 			})
 		case r.URL.Path == "/breadcrumb-selectors/tasks":
-			lists.Add(1)
 			items := []models.BreadcrumbSelectorItem{}
 			for _, id := range []string{"a", "b", "c"} {
 				items = append(items, models.BreadcrumbSelectorItem{ID: id, Name: id, URL: "/tasks/" + id + "?project_id=shortcuts"})

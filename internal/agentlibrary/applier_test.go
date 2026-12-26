@@ -544,8 +544,6 @@ func TestRepoApplier_ImportDefaultsToEnabledWhenFieldAbsent(t *testing.T) {
 	ap := NewRepoApplier(agents, newMemHookStore())
 
 	decl := newTestDeclaration()
-	// Ensure the field is nil (the default for newTestDeclaration already is nil,
-	// but be explicit for test readability).
 	decl.Agent.Enabled = nil
 
 	if _, err := ap.ApplyDeclaration(context.Background(), decl); err != nil {

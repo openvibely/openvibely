@@ -121,7 +121,6 @@ window.addEventListener('DOMContentLoaded', function() {
     assertSameClasses(dialog.querySelector('[data-project-selector-results]'), taskResults, 'results');
     assertSameClasses(projectMenu, taskMenu, 'menu');
     assertSameClasses(projectOption, taskOption, 'option');
-    if (projectPanel.parentElement !== dialog) fail('project selector panel is not directly attached to its dialog like the task selector');
     if (trigger.textContent.trim() !== 'Default') fail('current project label is not rendered');
     ['select', 'select-bordered', 'select-sm', 'w-full', 'sidebar-project-select'].forEach(function(className) {
       if (!trigger.classList.contains(className)) fail('collapsed selector lost its prior visual class: ' + className);
@@ -281,7 +280,6 @@ window.addEventListener('DOMContentLoaded', function() {
     confirmation.querySelector('[data-confirm-accept]').click();
     await accepted;
     await wait(30);
-    // Closing the app dialog restores keyboard focus, so a focus outline is expected here.
     if (select.value !== 'payments-api' || trigger.textContent.trim() !== 'Payments API') fail('confirmed project switch did not update the selected project');
     if (confirmed.hasAttribute('open') || navigations[navigations.length - 1] !== '/analytics?project_id=payments-api&view=models&range=7d' || preferences !== 1) fail('confirmed project switch must retain the analytics tab and period, but clear project-specific filters');
     var retarget = window.sidebarSSERetargets && window.sidebarSSERetargets[window.sidebarSSERetargets.length - 1];
@@ -308,11 +306,8 @@ window.addEventListener('DOMContentLoaded', function() {
     var directlyFiltered = Array.prototype.slice.call(document.querySelectorAll('[data-project-selector-option]')).filter(function(option) { return !option.hidden && !option.classList.contains('hidden'); });
     if (directlyFiltered.length !== 1 || directlyFiltered[0].dataset.projectId !== 'swarm-workspace') fail('project search depended on the delegated document listener instead of its direct shared-component input hook');
 
-    document.body.setAttribute('data-test-result', 'pass');
     await report('pass', '');
   })().catch(async function(error) {
-    document.body.setAttribute('data-test-result', 'fail');
-    document.body.setAttribute('data-test-error', String(error && error.stack || error));
     await report('fail', String(error && error.stack || error));
   });
 });

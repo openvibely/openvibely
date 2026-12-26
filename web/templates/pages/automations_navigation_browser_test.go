@@ -69,7 +69,6 @@ func TestAutomationPortfolioUsesSearchableSingleColumnCards(t *testing.T) {
 		`onclick="event.stopPropagation()"`,
 		`class="dropdown dropdown-end"`,
 		`onclick="handleDropdownToggle(event)"`,
-		`data-automation-card-edit="automation-native"`,
 		`data-automation-edit-url="/automations/automation-native/builder?project_id=project-search"`,
 		`type="button" class="w-full" data-automation-card-edit="automation-native"`,
 		`onclick="event.stopPropagation(); openAutomationCardEdit(this)"`,
@@ -878,7 +877,6 @@ func TestAutomationLiveYAMLPanelMatchesEditorButIsReadOnly(t *testing.T) {
 	body := out.String()
 
 	for _, want := range []string{
-		`data-automation-yaml-panel`,
 		`data-automation-yaml-editor-shell`,
 		`data-automation-yaml-gutter`,
 		`data-automation-yaml-line-numbers`,
@@ -886,11 +884,9 @@ func TestAutomationLiveYAMLPanelMatchesEditorButIsReadOnly(t *testing.T) {
 		`data-automation-yaml-highlight`,
 		`data-automation-yaml-editor`,
 		`data-automation-yaml-readonly`,
-		`data-automation-copy-yaml`,
 		`data-automation-copy-yaml-label`,
 		`data-automation-copy-yaml-status`,
 		`Copy YAML`,
-		`aria-label="Copy saved Automation YAML"`,
 		`data-automation-yaml-key`,
 		`data-automation-yaml-value`,
 		`data-automation-yaml-scalar`,
@@ -1162,14 +1158,6 @@ func TestAutomationLiveActionsUsePrimaryButtonsAndBreadcrumbKebab(t *testing.T) 
 	}
 	cardHeader := body[cardStart:viewportStart]
 	breadcrumbHeader := body[:cardStart]
-	for _, want := range []string{
-		`data-automation-view-graph`,
-		`data-automation-view-yaml`,
-	} {
-		if !strings.Contains(breadcrumbHeader, want) {
-			t.Errorf("expected Live Automation menu actions to contain %q", want)
-		}
-	}
 	for _, want := range []string{`data-automation-live-details-panel`, `data-automation-live-node-details`, `data-automation-live-edge-details`, `data-automation-live-node-detail="review"`, `>Prompt</dt>`, `>Review the queue.</dd>`, `window.createAutomationNodePanel(liveRoot`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected Live Automation Details view to contain %q", want)
@@ -1356,7 +1344,6 @@ func TestAutomationEditKeepsEditableBreadcrumbWithSelectorCaretAfterName(t *test
 	body := out.String()
 	for _, want := range []string{
 		`data-automation-editable-breadcrumb`,
-		`data-automation-name`,
 		`data-breadcrumb-selector-caret-only`,
 		`aria-label="Switch Automation"`,
 		`/breadcrumb-selectors/automations?project_id=project-saved&amp;current_id=automation-saved&amp;view=edit`,

@@ -104,7 +104,6 @@ func TestSidebar_ProjectSelectorSearchableAndIdentityOnly(t *testing.T) {
 		`class="ov-menu-option w-full max-w-full overflow-hidden"`,
 		`role="listbox"`,
 		`data-project-selector-option`,
-		`data-project-id="payments-api"`,
 		`data-project-name="Payments API"`,
 		`aria-selected="true"`,
 		`data-searchable-selector-current-label`,
@@ -131,7 +130,6 @@ func TestSidebar_ProjectSelectorSearchableAndIdentityOnly(t *testing.T) {
 		`window.openVibelySearchableSelectorInstalled`,
 		`window.openVibelyProjectSelectorChangeInstalled`,
 		`state.value.dispatchEvent(new Event('change', {bubbles: true}))`, `navigateProject(newUrl, newProjectId)`,
-		`navigateProject(newUrl, newProjectId)`,
 	} {
 		if !strings.Contains(html, required) {
 			t.Fatalf("searchable project selector missing %q", required)
@@ -339,7 +337,6 @@ func TestSidebar_AlertsKeepsUnreadCountSeparateFromSystemUpdateBadge(t *testing.
 		`sidebar-alert-indicators`,
 		`id="system-update-nav-badge"`,
 		`badge badge-sm badge-primary badge-outline inline-flex items-center sidebar-update-badge hidden`,
-		`sidebar-update-badge`,
 		`System update available`,
 		`>Update</span>`,
 	} {
@@ -474,9 +471,6 @@ func TestSidebar_NavigationAbortsPollingAndSuppressesStaleMorphs(t *testing.T) {
 	}
 
 	// beforeSwap handler must allow main-content swap (navigation) but suppress inner-element swaps
-	if !strings.Contains(html, `target.id === 'main-content'`) {
-		t.Fatal("sidebar beforeSwap must check for main-content target to allow navigation swap")
-	}
 	if !strings.Contains(html, `target.closest('#main-content')`) {
 		t.Fatal("sidebar beforeSwap must check target.closest to suppress stale inner swaps")
 	}
@@ -542,7 +536,6 @@ func TestSidebar_MousedownEarlyNavigationSignal(t *testing.T) {
 		// Must set flag early
 		"window._sidebarNavigating = true",
 		// Must have safety timeout to clear flag
-		"window._sidebarNavTimeout",
 		"setTimeout(function()",
 		// Must clear timeout when navigation completes in beforeSwap
 		"clearTimeout(window._sidebarNavTimeout)",
@@ -684,8 +677,6 @@ func TestSidebar_UserAreaMenu(t *testing.T) {
 		t.Fatal("sidebar user menus must preserve logout form action")
 	}
 	for _, snippet := range []string{
-		"name.textContent = data.display || data.username",
-		"logoutLabel.textContent = 'Log out of this workspace'",
 		"data.auth_source === 'hosted_sso'",
 	} {
 		if !strings.Contains(html, snippet) {

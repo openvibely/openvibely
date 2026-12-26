@@ -524,7 +524,6 @@ func TestAnalyticsContent_KPICardsShareLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := rendered.String()
-	// Four visible tabs, three compact cards each, without reserved sample rows.
 	if got := strings.Count(content, `data-analytics-kpi`); got != 13 {
 		t.Fatalf("KPI cards = %d, want 13", got)
 	}
@@ -1058,7 +1057,6 @@ func TestBrowserFunctional_AnalyticsContent_WorkflowPerformanceRendersInvocation
   function wait(attempt) {
     var text = document.getElementById('workflowPerformanceTable').textContent;
     if (text.indexOf('Workflow One') >= 0) {
-      if (text.indexOf('1 / 2 (50.0%)') < 0) fail('workflow completion did not use invocation denominator: ' + text);
       if (text.indexOf('1 / 1 (100.0%)') >= 0) fail('workflow completion regressed to successful-terminal denominator: ' + text);
       var cells = Array.prototype.map.call(document.querySelectorAll('#workflowPerformanceTable td'), function(cell) { return cell.textContent.trim(); });
       if (cells.join('|') !== 'Workflow One|2|1 / 2 (50.0%)|0|1|0|0|1m 0s · n=2|3 / 4|degraded') fail('workflow status cells missing cancelled/skipped/open accounting: ' + cells.join('|'));
@@ -1412,8 +1410,6 @@ func TestAnalyticsContent_HasPersistentViewsDefinitionsAndSafeRendering(t *testi
 	for _, expected := range []string{
 		`data-analytics-view="agents"`,
 		`data-analytics-view="learning"`, `data-analytics-view="usage"`,
-		`data-analytics-section="overview"`, `data-analytics-section="outcomes"`,
-		`data-analytics-section="agents"`, `data-analytics-section="automations"`,
 		`Run success rate`, `Goal achievement rate`, `First-run success rate`,
 		`Follow-up run rate`, `Median task duration`, `Cost per achieved goal`,
 		`Outcome funnel`, `Supporting task evidence`, `Agent outcome comparison`, `Automation comparison`, `id="outcomeReadout"`,

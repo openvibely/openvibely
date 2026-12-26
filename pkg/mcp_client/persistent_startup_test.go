@@ -10,8 +10,6 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
-// TestEnsurePersistentServers_StartsColdServersConcurrently verifies that independent
-// cold persistent servers are started in parallel rather than one after another.
 func TestEnsurePersistentServers_StartsColdServersConcurrently(t *testing.T) {
 	resetSharedStateForTests()
 	t.Cleanup(resetSharedStateForTests)

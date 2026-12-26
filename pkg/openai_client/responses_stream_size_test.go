@@ -89,9 +89,6 @@ func TestResponsesStreamParsersRejectEventAboveConfiguredLimit(t *testing.T) {
 		t.Fatal("configured event limit is too small for test payload")
 	}
 	event += strings.Repeat(" ", payloadSize-len(event))
-	if len(event) != payloadSize {
-		t.Fatalf("event size = %d, want %d", len(event), payloadSize)
-	}
 	stream := "data: " + event + "\n\n"
 
 	_, standardErr := parseStreamingResponse(strings.NewReader(stream), nil, false)

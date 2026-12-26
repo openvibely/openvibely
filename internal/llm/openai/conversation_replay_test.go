@@ -149,7 +149,6 @@ func TestOrdinaryFollowupRetainsSkillResults(t *testing.T) {
 					}
 					cancel()
 					if cancelled && phase == 0 {
-						require.Error(t, err)
 						var failure recovery.Failure
 						require.True(t, errors.As(err, &failure))
 						rows, snapshotErr := failure.RecoveryRows()

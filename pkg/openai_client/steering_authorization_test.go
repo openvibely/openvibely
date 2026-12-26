@@ -39,7 +39,6 @@ func TestSteeringAuthorizationFailureStopsProviderContinuation(t *testing.T) {
 			OpenAIAPIBaseURL = srv.URL + "/"
 			defer func() { OpenAIAPIBaseURL = oldURL }()
 			client := newHTTPTestAPIKeyClient("test-key")
-			client.responsesTransportState.websocketDisabled.Store(true)
 			denied := errors.New("sender no longer has project access")
 			commits := 0
 			_, err := client.SendAgentic(context.Background(), "original", &AgenticOptions{

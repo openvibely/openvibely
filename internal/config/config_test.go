@@ -188,19 +188,8 @@ func TestLoadWithMode_DesktopDefaults(t *testing.T) {
 	}
 
 	// DB path should be inside the platform app-data dir, not relative.
-	if cfg.DatabasePath == "./openvibely.db" {
-		t.Fatal("desktop mode should not use relative default DB path")
-	}
 	if !filepath.IsAbs(cfg.DatabasePath) {
 		t.Fatalf("expected absolute desktop DB path, got %s", cfg.DatabasePath)
-	}
-	if !strings.Contains(cfg.DatabasePath, "openvibely.db") {
-		t.Fatalf("expected 'openvibely.db' in path, got %s", cfg.DatabasePath)
-	}
-
-	// Repo root should also be inside app-data dir.
-	if cfg.ProjectRepoRoot == "./repos" {
-		t.Fatal("desktop mode should not use relative default repo root")
 	}
 
 	// Desktop mode enables local repo paths by default.

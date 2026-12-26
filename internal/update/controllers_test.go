@@ -980,7 +980,6 @@ func TestHostedNoDirectiveReplaysRestoredClaimingReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = drain.Status()
-	_ = drain.Status()
 	if !drain.TakeOwnership(status.Generation) {
 		t.Fatal("take Hosted drain ownership")
 	}
@@ -1021,7 +1020,6 @@ func TestHostedNoDirectiveReplaysExpiredClaimUntilDefinitiveRejection(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = drain.Status()
 	_ = drain.Status()
 	if !drain.TakeOwnership(status.Generation) {
 		t.Fatal("take Hosted drain ownership")
@@ -1148,7 +1146,6 @@ func TestHostedRepeatedDirectiveMustMatchDurableAssignment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_ = drain.Status()
 			_ = drain.Status()
 			controller := NewHostedController(api, drain, CurrentBuild{Build: buildinfo.Build{Version: "0.5.0"}}, filepath.Join(t.TempDir(), "hosted.json"))
 			tt.active.UpdateID = "assigned"
@@ -1407,7 +1404,6 @@ func TestHostedReadyClaimReplaysDurableIdempotencyAfterAcceptedResponseCrash(t *
 		t.Fatal(err)
 	}
 	_ = drain.Status()
-	_ = drain.Status()
 	statePath := filepath.Join(root, "hosted.json")
 	state := hostedPersistentState{UpdateID: "assigned", DesiredVersion: "0.6.0", DrainGeneration: status.Generation, LeaseExpiresAt: status.ExpiresAt, Phase: StateWaitingForIdle}
 	data, _ := json.Marshal(state)
@@ -1606,7 +1602,6 @@ func TestDockerAgentReplaysDurableCreateIdempotencyAfterAcceptedResponseCrash(t 
 	if _, err := drain.BeginDrain(DrainRequest{Lease: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	_ = drain.Status()
 	_ = drain.Status()
 	statePath := filepath.Join(root, "docker.json")
 	writes := 0

@@ -179,7 +179,6 @@ html, body { margin: 0; height: 100%; width: 100%; overflow: hidden; font-family
 .pb-2 { padding-bottom: 0.5rem; }
 .mb-3 { margin-bottom: 0.75rem; }
 .mt-2 { margin-top: 0.5rem; }
-.flex-shrink-0 { flex-shrink: 0; }
 .grid { display: grid; }
 .relative { position: relative; }
 .absolute { position: absolute; }

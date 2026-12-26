@@ -819,7 +819,6 @@ func BenchmarkEncodeJPEGOpaqueNRGBAAttachment(b *testing.B) {
 		src.Pix[i] = byte(s >> 24)
 	}
 	b.ReportAllocs()
-	b.ResetTimer()
 	for b.Loop() {
 		if _, err := encodeJPEG(discardAlpha(src), 78); err != nil {
 			b.Fatal(err)

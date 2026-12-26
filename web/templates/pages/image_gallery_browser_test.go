@@ -275,7 +275,6 @@ func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 		b.waitFor("icon toolbar", `String(document.querySelectorAll('.image-gallery-tools svg').length===4 && !!document.querySelector('.image-gallery-tools [data-gallery-download][download] svg') && document.querySelector('.image-gallery-tools').textContent.trim()==='')`, "true")
 		b.waitFor("zoom", `document.querySelector('[data-gallery-fit]').getAttribute('aria-label')`, "Fit image (150%)")
 		b.waitFor("arrows fixed after navigation and zoom", `String(JSON.stringify(Array.from(document.querySelectorAll('.image-gallery-arrow'),el=>{const r=el.getBoundingClientRect();return [r.x,r.y]}))===JSON.stringify(window.galleryArrowPositions))`, "true")
-		b.evaluate(`window.galleryBoundaryImage=document.querySelector('[data-gallery-image]');window.galleryBoundaryTransform=window.galleryBoundaryImage.style.transform;'saved'`)
 
 		var point struct {
 			X float64 `json:"x"`
@@ -355,7 +354,6 @@ func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 		b.waitFor("composer gallery", `String(document.getElementById('image-gallery').open)`, "true")
 		b.click(`[data-gallery-close]`)
 		b.waitFor("draft preserved", `document.getElementById('task-message-input').value+':'+document.querySelector('#task-thread-form input[name=attachment_session_id]').value`, "Keep my draft:01234567890123456789012345678901")
-		b.evaluate(`window.draftRowSpacing = getComputedStyle(document.querySelector('#draft-panel-attachments .attachment-gallery-open')).gap; 'measured'`)
 		b.evaluate(`htmx.ajax('GET','/gallery',{target:'#main-content',swap:'innerHTML'});'away'`)
 		b.waitFor("left creation page", `String(!document.getElementById('task-message-input'))`, "true")
 		b.evaluate(`htmx.ajax('GET','/tasks/new?tab=attachments',{target:'#main-content',swap:'innerHTML'});'new'`)
