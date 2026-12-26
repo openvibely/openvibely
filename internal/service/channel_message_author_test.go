@@ -25,7 +25,7 @@ func TestChannelMessageAuthor(t *testing.T) {
 		t.Run(tc.source, func(t *testing.T) {
 			env := teststores.New(t)
 			const uid = models.BootstrapUserID
-			owner := models.WithPrincipal(t.Context(), models.Principal{UserID: uid, Username: "sam@ov.test"})
+			owner := models.WithPrincipal(t.Context(), models.Principal{UserID: uid, OrgID: models.DefaultOrgID, Username: "sam@ov.test"})
 			ctx := owner
 			binding := models.ChannelSenderMapping{ApplicationUserID: uid}
 			switch tc.source {
@@ -112,7 +112,7 @@ func TestChannelIngressMessageAuthor(t *testing.T) {
 		for _, enabled := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/auth=%t", tc.source, enabled), func(t *testing.T) {
 				env := teststores.New(t)
-				owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+				owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 				member := discordTestMember(t, env, "teammate")
 				binding := models.ChannelSenderMapping{ApplicationUserID: member}
 				require.NoError(t, env.LLMConfigs.Create(owner, &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test", IsDefault: true}))

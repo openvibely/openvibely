@@ -177,7 +177,7 @@ func testPageSideChatQuestion(t *testing.T, analyze bool) {
 				ID: "continue", Question: "Continue?", Options: []chatInputRequestOption{{Label: "Yes", Description: "Continue"}, {Label: "No", Description: "Stop"}},
 			}})
 			if err == nil {
-				err = env.h.persistChatInputRequest(r.Context(), pending)
+				err = env.h.persistChatInputRequest(bootstrapRequest(r).Context(), pending)
 			}
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)

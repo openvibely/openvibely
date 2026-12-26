@@ -16,7 +16,7 @@ func TestFilesExposeSkillsWithoutChatCurator(t *testing.T) {
 			name := "report." + format
 			root := t.TempDir()
 			writeLifecycleStandaloneSkill(t, root, format, "Render and inspect with available image tools.")
-			ctx := WithAttachedFiles(context.Background(), []models.Attachment{{FileName: name, FilePath: "/files/" + name, MediaType: "application/test"}})
+			ctx := WithAttachedFiles(testOrgContext(t), []models.Attachment{{FileName: name, FilePath: "/files/" + name, MediaType: "application/test"}})
 			store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "route", When: models.LifecycleRouteTask, SkillKey: "route_task", OutputContract: models.OutputContractSelectedSkills, Blocking: true, Enabled: true}}}
 			called := false
 			runner := lifecycle.NewRunner(store, routeHookInvokerFunc(func(_ context.Context, _ models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {

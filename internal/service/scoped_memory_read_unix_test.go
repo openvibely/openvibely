@@ -16,7 +16,7 @@ import (
 func TestScopedFilesMemoryReadRejectsNamedPipe(t *testing.T) {
 	repo := t.TempDir()
 	const dir = ".openvibely/memories"
-	_, rt, err := buildScopedFilesRuntimeTools(t.Context(), "p1", repo, models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: dir, Permissions: []string{"read"}}}})
+	_, rt, err := buildScopedFilesRuntimeTools(testOrgContext(t), "p1", repo, models.AgentToolConfig{ScopedFiles: []models.ScopedFilesConfig{{Directory: dir, Permissions: []string{"read"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

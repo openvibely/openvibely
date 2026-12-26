@@ -25,9 +25,13 @@ func (r *LLMConfigRepo) BootstrapManagedProvider(ctx context.Context, allowGuest
 	if err := requireCredentialActor(ctx, tx); err != nil {
 		return err
 	}
+	// The built-in connection is owned by the original installation.
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return persistence.ErrOrgDenied
+	}
 	// Reuse a stable existing connection without changing its credentials or models.
 	var existing string
-	err = tx.QueryRowContext(ctx, `SELECT p.id FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE a.preset_slug='openvibely' ORDER BY (p.id=COALESCE((SELECT value FROM app_settings WHERE key='builtin_openvibely_provider'),'')) DESC,p.created_at,p.id LIMIT 1`).Scan(&existing)
+	err = tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT p.id FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE a.preset_slug='openvibely' ORDER BY (p.id=COALESCE((SELECT value FROM app_settings WHERE key='builtin_openvibely_provider'),'')) DESC,p.created_at,p.id LIMIT 1`).Scan(&existing)
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
@@ -69,7 +73,7 @@ func (r *LLMConfigRepo) BootstrapManagedProvider(ctx context.Context, allowGuest
 // Bind revocation to the actual bearer, not merely the provider generation. An
 // older in-flight response must not revoke a replacement token or signed-in account.
 func (r *LLMConfigRepo) MarkManagedGuestRevoked(ctx context.Context, id string, revision int64, token string) (bool, error) {
-	result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_needs_reauth=1 WHERE id=`+customOAuthOwnerSQL+` AND oauth_scopes='openvibely:guest' AND oauth_config_revision=? AND oauth_access_token=?`, id, revision, token)
+	result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_needs_reauth=1 WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id=`+customOAuthOwnerSQL+` AND oauth_scopes='openvibely:guest' AND oauth_config_revision=? AND oauth_access_token=?`, id, revision, token)
 	if err != nil {
 		return false, err
 	}

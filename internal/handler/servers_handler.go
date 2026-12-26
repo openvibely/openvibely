@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
@@ -177,7 +178,7 @@ func (h *Handler) SaveServer(c echo.Context) error {
 	// Sign-out follows the write so a concurrent sign-in either sees the new
 	// settings or is removed here.
 	if previous.URL != form.url || previous.Username != form.username || !form.enabled {
-		h.remoteSessions.dropServer(servers[index].ID)
+		h.remoteSessions.dropServer(ctx, servers[index].ID)
 	}
 	saved := servers[index]
 	if form.enabled && (form.password != "" || form.username == "") {
@@ -211,7 +212,7 @@ func (h *Handler) connectServer(c echo.Context, server pages.SavedServer, passwo
 		saved, err := h.findSavedServer(ctx, server.ID)
 		return err == nil && saved != nil && saved.Enabled && saved.URL == server.URL && saved.Username == server.Username
 	}
-	if !h.remoteSessions.connect(principalUserID(ctx), server.ID, session, current) {
+	if !h.remoteSessions.connect(remote.SessionOwner(ctx), server.ID, session, current) {
 		go h.remoteSessions.logout(session)
 		return errors.New("the server was changed while signing in; try again")
 	}
@@ -273,7 +274,7 @@ func (h *Handler) ConnectServer(c echo.Context) error {
 	}
 
 	if server.Enabled {
-		if conn := h.remoteHub().Get(principalUserID(c.Request().Context()), server.ID); conn != nil && conn.Down() && conn.ReconnectNow() {
+		if conn := h.remoteHub().Get(remote.SessionOwner(c.Request().Context()), server.ID); conn != nil && conn.Down() && conn.ReconnectNow() {
 			return h.renderServersList(c, http.StatusOK)
 		}
 	}
@@ -325,10 +326,10 @@ func (h *Handler) DisconnectServer(c echo.Context) error {
 			return err
 		}
 	}
-	if session := h.remoteSessions.get(principalUserID(ctx), id); session != nil {
+	if session := h.remoteSessions.get(remote.SessionOwner(ctx), id); session != nil {
 		go h.remoteSessions.logout(session)
 	}
-	h.remoteSessions.put(principalUserID(ctx), id, nil)
+	h.remoteSessions.put(remote.SessionOwner(ctx), id, nil)
 	return h.renderServersList(c, http.StatusOK)
 }
 
@@ -362,7 +363,7 @@ func (h *Handler) DeleteServer(c echo.Context) error {
 	if err := h.storeSavedServers(ctx, kept); err != nil {
 		return err
 	}
-	h.remoteSessions.dropServer(id)
+	h.remoteSessions.dropServer(ctx, id)
 	return h.renderServersList(c, http.StatusOK)
 }
 

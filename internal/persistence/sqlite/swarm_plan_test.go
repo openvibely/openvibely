@@ -12,7 +12,7 @@ import (
 
 func TestApplySwarmPlanRejectsStaleOrForeignWritesWithoutPartialState(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	tasks := NewTaskRepo(db, nil)
 	parent := models.Task{ProjectID: "default", Title: "Parent", Prompt: "p", Priority: 2, Category: models.CategoryActive, Status: models.StatusBlocked, SwarmRole: models.SwarmRoleParent, SwarmStatus: "planning"}

@@ -59,7 +59,7 @@ func TestWorktreeDiffIsEmpty(t *testing.T) {
 }
 
 func TestManagedFinalizationInvalidatesRevertedDiff(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repo := createTestGitRepo(t)
 	target := GetCurrentBranch(repo)
 	worktree := filepath.Join(t.TempDir(), "worktree")

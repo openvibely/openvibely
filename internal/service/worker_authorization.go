@@ -2,11 +2,25 @@ package service
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
+
+// CloseExecutionOnAccessError is restricted to local admission cleanup. The
+// unverified request cannot authorize a general task update or completion hook.
+func CloseExecutionOnAccessError(actor context.Context, tasks persistence.TaskStore, task, execution string, expected models.ExecutionStatus, cause error) (bool, error) {
+	store, ok := tasks.(persistence.ExecutionAdmissionFinalizer)
+	if !ok {
+		return false, errors.New("task store does not support admission cleanup")
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(actor), 30*time.Second)
+	defer cancel()
+	return store.CloseExecutionOnAccessError(ctx, task, execution, expected, cause)
+}
 
 // SetRunAuthorization enables durable identity checks on production workers.
 // Tests and embedded users without an authorization store retain legacy behavior.
@@ -35,6 +49,10 @@ func (w *WorkerService) userRunPrincipalContext(ctx context.Context, task models
 	}
 	if userID == "" {
 		return ctx, authz.ErrDenied
+	}
+	ctx, err := resourceActor(ctx, w.runIdentities, "task", task.ID, task.ProjectID, userID)
+	if err != nil {
+		return ctx, err
 	}
 	user, err := w.runOrganizations.UserByID(ctx, userID)
 	if err != nil {
@@ -125,6 +143,15 @@ func (w *WorkerService) schedulePrincipalContext(ctx context.Context, task model
 	if w.runIdentities == nil {
 		return ctx, nil
 	}
+	if resolver, ok := w.runIdentities.(runScopeStore); ok {
+		saved, _, err := resolver.RunScope(ctx, "schedule_task", scheduleID)
+		if err != nil {
+			return ctx, err
+		}
+		if saved != task.ID {
+			return ctx, authz.ErrDenied
+		}
+	}
 	userID, err := w.runIdentities.ScheduleUser(ctx, scheduleID)
 	if err != nil {
 		return ctx, err
@@ -155,7 +182,7 @@ func (w *WorkerService) automationPrincipalContext(ctx context.Context, envelope
 	// Capacity waits can outlive the original dispatch check. Reload the durable
 	// envelope so revoked invocation bindings cannot use a cached admission.
 	if executionID == "" && w.runIdentities != nil && w.automationRepo != nil {
-		fresh, err := w.automationRepo.GetDispatchEnvelope(ctx, envelope.DispatchID)
+		fresh, err := w.automationRepo.GetDispatchEnvelope(persistence.WithServerMaintenance(ctx), envelope.DispatchID)
 		if err != nil {
 			return ctx, err
 		}
@@ -179,3 +206,6 @@ func (w *WorkerService) reviewerRecoveryContext(ctx context.Context) context.Con
 	}
 	return ctx
 }
+
+// The guard belongs to a worker admission and never travels over RPC.
+type runGuardKey struct{}

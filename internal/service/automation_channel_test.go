@@ -17,7 +17,7 @@ import (
 )
 
 func TestPublicationCustomYAML(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	h := newAutomationSaveStoreHarness(t, "Custom graph")
 	s := h.drafts
 	c := automationfixture.Publication()
@@ -126,7 +126,7 @@ func TestPublicationInboxClearsPreviousImplementationGoal(t *testing.T) {
 		{name: "preserve replacement across both saves", replace: true, twoStep: true, want: models.TaskGoalStatusActive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			h := newAutomationSaveStoreHarness(t, "Switch inbox")
 			c := customNativeMailboxCandidate("Switch inbox")
 			const key = "custom_approved_inbox"
@@ -197,9 +197,9 @@ func TestPublicationInboxReconnectedToImplementation(t *testing.T) {
 	inbox, _ = findDraftNode(candidate, "custom_approved_inbox")
 	require.Equal(t, "", inbox.Config["prompt"])
 	inbox.Config["prompt"] = "Process approved requests"
-	saved, err := h.compiler.Save(t.Context(), AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
+	saved, err := h.compiler.Save(testOrgContext(t), AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 	require.NoError(t, err)
-	task, err := h.taskRepo.GetByID(t.Context(), automationResourceID(t, saved.Definition, "custom_approved_inbox", "task"))
+	task, err := h.taskRepo.GetByID(testOrgContext(t), automationResourceID(t, saved.Definition, "custom_approved_inbox", "task"))
 	require.NoError(t, err)
 	require.Contains(t, task.Prompt, "Process approved requests")
 }
@@ -267,7 +267,7 @@ func (m *publicationMock) SendOutboundMessage(_ context.Context, to, subject, bo
 
 func TestPublicationLifecycle(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Publish")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := h.project.ID
 	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
@@ -659,7 +659,7 @@ func scheduledPublication() models.AutomationDraftCandidate {
 
 func TestPublicationWorkerDispatch(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Publish worker")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := h.project.ID
 	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
@@ -923,7 +923,7 @@ func TestPublicationScheduledSourceRegeneration(t *testing.T) {
 
 func TestPublicationMatching(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Replies")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := h.project.ID
 	c := scheduledPublication()
 	node := publicationTargetForTask(c, "schedule")
@@ -1052,7 +1052,7 @@ func TestPublicationMatching(t *testing.T) {
 }
 
 func TestPublicationAndImplementationInboxIsolation(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h := newAutomationSaveStoreHarness(t, "Mixed approvals")
 	project := h.project.ID
 	target := models.ChannelTarget{ID: "news", ProjectID: project, Platform: "email", Name: "news", TargetKind: "email", TargetID: "team@example.org"}
@@ -1105,7 +1105,7 @@ func TestPublicationAndImplementationInboxIsolation(t *testing.T) {
 }
 
 func TestPublicationXRequiresManagedAccount(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h := newAutomationSaveStoreHarness(t, "X approvals")
 	project := h.project.ID
 	target := models.ChannelTarget{ID: "posts", ProjectID: project, Name: "posts", Platform: "x", TargetKind: "account", TargetID: "me"}
@@ -1172,7 +1172,7 @@ func TestPublicationStandaloneDraftDispatch(t *testing.T) {
 
 func testPublicationDraftDispatch(t *testing.T, scheduledRounds int, dragToRunning bool) {
 	h := newAutomationSaveStoreHarness(t, "Publish worker")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := h.project.ID
 	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
@@ -1345,7 +1345,7 @@ func testPublicationDraftDispatch(t *testing.T, scheduledRounds int, dragToRunni
 
 func TestPublicationDispatchWithBusyModel(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Publish worker")
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 	project := h.project.ID
 	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
@@ -1420,7 +1420,7 @@ func TestPublicationInboxScheduleEdit(t *testing.T) {
 }
 
 func testPublicationInboxScheduleEdit(t *testing.T, matching bool) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h := newAutomationSaveStoreHarness(t, "Publish edit")
 	project := h.project.ID
 	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
@@ -1502,7 +1502,7 @@ func testPublicationInboxScheduleEdit(t *testing.T, matching bool) {
 func TestPublicationSchedulePauseResume(t *testing.T) {
 	for _, mode := range []string{"manual", "scheduled"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			h := newAutomationSaveStoreHarness(t, "Resume publication")
 			project := h.project.ID
 			c := scheduledPublication()

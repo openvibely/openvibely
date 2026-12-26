@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,7 +11,7 @@ import (
 
 func TestTasksPage_NoImportExportControls(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -90,7 +89,7 @@ func TestTasksImportExportRoutes_NotAccessible(t *testing.T) {
 
 func TestTasksFlowsRemainStableWithoutImportExport(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	task := &models.Task{
 		ProjectID: "default",
