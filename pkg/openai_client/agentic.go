@@ -570,6 +570,12 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 	appendMail(opts.Mailbox.Initial)
 
 	var allText strings.Builder
+	startRevisedAnswer := func() {
+		allText.Reset()
+		if opts.OnResponseBoundary != nil {
+			opts.OnResponseBoundary()
+		}
+	}
 	persistSteeringHistory := opts.InitialInputCommit
 	firstChanged := 0
 	persistedGeneration := compactionGeneration
@@ -789,6 +795,9 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 					return nil, mailErr
 				}
 				appendMail(mail)
+				if len(mail) > 0 {
+					startRevisedAnswer()
+				}
 				// A user follow-up does not consume the agentic tool-loop budget.
 				turn--
 				continue
@@ -798,10 +807,7 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 				return nil, err
 			}
 			if more {
-				allText.Reset()
-				if opts.OnResponseBoundary != nil {
-					opts.OnResponseBoundary()
-				}
+				startRevisedAnswer()
 				continue
 			}
 			break

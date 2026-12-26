@@ -5858,6 +5858,12 @@ func TestMailboxResponsesBoundaries(t *testing.T) {
 }
 
 func TestMailboxRevisesResponsesAnswer(t *testing.T) {
+	t.Run("mail only", func(t *testing.T) { testMailboxRevision(t, false) })
+	t.Run("mail with steering", func(t *testing.T) { testMailboxRevision(t, true) })
+}
+
+func testMailboxRevision(t *testing.T, steer bool) {
+	t.Helper()
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		text := "original"
@@ -5865,6 +5871,9 @@ func TestMailboxRevisesResponsesAnswer(t *testing.T) {
 			body, _ := io.ReadAll(r.Body)
 			if !bytes.Contains(body, []byte("original")) || !bytes.Contains(body, []byte("worker report")) {
 				t.Errorf("missing previous answer or mail: %s", body)
+			}
+			if steer && !bytes.Contains(body, []byte("check again")) {
+				t.Errorf("missing steering: %s", body)
 			}
 			text = "revised"
 		}
@@ -5881,7 +5890,17 @@ func TestMailboxRevisesResponsesAnswer(t *testing.T) {
 	box := llmcontracts.MailboxInput{AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
 		return []llmcontracts.AgentMessage{{Text: "worker report"}}, nil
 	}}
-	result, err := client.SendAgentic(t.Context(), "start", &AgenticOptions{Model: "gpt-5.6-luna", MaxTurns: 2, DisableTools: true, Mailbox: box, OnResponseBoundary: func() { boundaries++ }})
+	opts := &AgenticOptions{Model: "gpt-5.6-luna", MaxTurns: 2, DisableTools: true, Mailbox: box, OnResponseBoundary: func() { boundaries++ }}
+	if steer {
+		opts.MaxTurns = 1 // Steering extends the turn even at the request limit.
+		opts.OnLocalSteering = func(context.Context) (LocalSteeringInput, error) {
+			if calls.Load() == 1 {
+				return LocalSteeringInput{Text: "check again"}, nil
+			}
+			return LocalSteeringInput{}, nil
+		}
+	}
+	result, err := client.SendAgentic(t.Context(), "start", opts)
 	require.NoError(t, err)
 	require.Equal(t, 1, boundaries)
 	require.Equal(t, "revised", result.Text)
