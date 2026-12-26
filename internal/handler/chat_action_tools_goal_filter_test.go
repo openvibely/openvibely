@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
@@ -77,7 +76,7 @@ func TestFilterTaskThreadRuntimeToolDefs_GoalStatusToolsRequireExplicitGrant(t *
 
 func TestFilterTaskThreadRuntimeToolDefs_CreateNotificationDispatchUsesPersistedTaskContext(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Task Thread Notification Project")
 	task := createTask(t, h, project.ID, "Task Thread Notification Source", func(task *models.Task) {
 		task.Category = models.CategoryBacklog

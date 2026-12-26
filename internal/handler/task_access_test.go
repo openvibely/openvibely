@@ -10,6 +10,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/stretchr/testify/require"
@@ -26,7 +27,7 @@ func TestTaskResourcePermissionMatrix(t *testing.T) {
 	bob, err := org.Accept(ctx, invite, "bob", "bob-password-long", "")
 	require.NoError(t, err)
 	project := createProject(t, h, "Permission fixture")
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -35,9 +36,9 @@ func TestTaskResourcePermissionMatrix(t *testing.T) {
 	agent := createAgent(t, h.llmConfigRepo)
 	execution := createExec(t, h, task.ID, agent.ID)
 	attachment := &models.Attachment{TaskID: task.ID, FileName: "test.txt", FilePath: "/not-opened", MediaType: "text/plain"}
-	require.NoError(t, tc.stores.Attachments.Create(ctx, attachment))
+	require.NoError(t, tc.stores.Attachments.Create(targetOwnerContext(t), attachment))
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, Content: "queued"}
-	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(ctx, input))
+	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(targetOwnerContext(t), input))
 	cases := []struct {
 		method, route, path string
 		form                url.Values
@@ -96,14 +97,14 @@ func TestTaskResourcePermissionMatrix(t *testing.T) {
 
 func TestTaskHTTPViewerCannotDeleteOrEnableAutoMerge(t *testing.T) {
 	tc, e := organizationTestApp(t, true)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	org := tc.handler.organizationSvc
 	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
 	require.NoError(t, err)
 	bob, err := org.Accept(ctx, invite, "bob", "bob-password-long", "")
 	require.NoError(t, err)
-	policy, err := tc.stores.ProjectAccess.Get(ctx, "default")
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "default")
 	require.NoError(t, err)
 	require.Equal(t, "editor", policy.OrgRole, "legacy baseline must not override the explicit viewer grant")
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", bob.UserID, "viewer"))
@@ -139,7 +140,7 @@ func TestTaskHTTPAuthOffCanEditPriority(t *testing.T) {
 	task := createTask(t, tc.handler, "default", "Local task", func(t *models.Task) { t.Category = models.CategoryBacklog })
 	result := orgRequest(e, http.MethodPatch, "/tasks/"+task.ID+"/details/property?project_id=default", url.Values{"field": {"priority"}, "value": {"4"}}, nil)
 	require.Equal(t, http.StatusOK, result.Code, result.Body.String())
-	saved, err := tc.stores.Tasks.GetByID(t.Context(), task.ID)
+	saved, err := tc.stores.Tasks.GetByID(targetOwnerContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, 4, saved.Priority)
 }

@@ -70,7 +70,7 @@ func (r *AutomationRepo) ListAutomationInvocations(ctx context.Context, projectI
 	query := `SELECT id, project_id, automation_id, version_id, trigger_node_id, trigger_resource_type,
 		trigger_resource_id, occurrence_key, scheduled_for, status, skipped_reason, started_at, completed_at,
 		created_at, updated_at, error_message
-		FROM automation_invocations WHERE project_id = ? AND automation_id = ?`
+		FROM automation_invocations WHERE project_id = ? AND ` + accessibleProjectPredicate(ctx, "project_id", false) + ` AND automation_id = ?`
 	args := []any{projectID, automationID}
 	if cursor != nil {
 		query += ` AND (datetime(COALESCE(scheduled_for, started_at, created_at)) < datetime(?) OR
@@ -127,7 +127,7 @@ func (r *AutomationRepo) GetAutomationInvocation(ctx context.Context, projectID,
 	err := scanAutomationInvocationHistoryRow(r.db.QueryRowContext(ctx, `SELECT id, project_id, automation_id, version_id,
 		trigger_node_id, trigger_resource_type, trigger_resource_id, occurrence_key, scheduled_for, status,
 		skipped_reason, started_at, completed_at, created_at, updated_at, error_message
-		FROM automation_invocations WHERE project_id = ? AND automation_id = ? AND id = ?`, projectID, automationID, invocationID), &invocation)
+		FROM automation_invocations WHERE project_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false)+` AND automation_id = ? AND id = ?`, projectID, automationID, invocationID), &invocation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -140,13 +140,13 @@ func (r *AutomationRepo) ListAutomationInvocationNodeIDs(ctx context.Context, pr
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT node_id FROM (
 		SELECT node_id FROM automation_activities
-		WHERE project_id = ? AND automation_id = ? AND invocation_id = ?
+		WHERE project_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false)+` AND automation_id = ? AND invocation_id = ?
 		UNION
 		SELECT from_node_id FROM automation_transitions
-		WHERE project_id = ? AND automation_id = ? AND invocation_id = ? AND from_node_id IS NOT NULL
+		WHERE project_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false)+` AND automation_id = ? AND invocation_id = ? AND from_node_id IS NOT NULL
 		UNION
 		SELECT to_node_id FROM automation_transitions
-		WHERE project_id = ? AND automation_id = ? AND invocation_id = ?
+		WHERE project_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false)+` AND automation_id = ? AND invocation_id = ?
 	) ORDER BY node_id LIMIT ?`, projectID, automationID, invocationID,
 		projectID, automationID, invocationID, projectID, automationID, invocationID, limit)
 	if err != nil {
@@ -186,7 +186,7 @@ func (r *AutomationRepo) ListAutomationWorkItems(ctx context.Context, projectID,
 	}
 	query := `SELECT id, project_id, automation_id, origin_version_id, COALESCE(origin_invocation_id, ''),
 		COALESCE(parent_work_item_id, ''), work_item_key, kind, title, status, created_at, updated_at, completed_at
-		FROM automation_work_items WHERE project_id = ? AND automation_id = ?`
+		FROM automation_work_items WHERE project_id = ? AND ` + accessibleProjectPredicate(ctx, "project_id", false) + ` AND automation_id = ?`
 	args := []any{projectID, automationID}
 	if status != "" {
 		query += ` AND status = ?`
@@ -233,7 +233,7 @@ func (r *AutomationRepo) GetAutomationWorkItem(ctx context.Context, projectID, a
 	err := scanAutomationWorkItemHistoryRow(r.db.QueryRowContext(ctx, `SELECT id, project_id, automation_id, origin_version_id,
 		COALESCE(origin_invocation_id, ''), COALESCE(parent_work_item_id, ''), work_item_key, kind, title,
 		status, created_at, updated_at, completed_at FROM automation_work_items
-		WHERE project_id = ? AND automation_id = ? AND id = ?`, projectID, automationID, workItemID), &item)
+		WHERE project_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false)+` AND automation_id = ? AND id = ?`, projectID, automationID, workItemID), &item)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -249,7 +249,7 @@ func (r *AutomationRepo) ListAutomationActivities(ctx context.Context, projectID
 	}
 	query := `SELECT id, project_id, automation_id, version_id, node_id, COALESCE(invocation_id, ''),
 		COALESCE(work_item_id, ''), activity_key, activity_type, status, started_at, completed_at, error_message
-		FROM automation_activities WHERE project_id = ? AND automation_id = ?`
+		FROM automation_activities WHERE project_id = ? AND ` + accessibleProjectPredicate(ctx, "project_id", false) + ` AND automation_id = ?`
 	args := []any{projectID, automationID}
 	if invocationID != "" {
 		query += ` AND invocation_id = ?`
@@ -302,7 +302,7 @@ func (r *AutomationRepo) ListAutomationTransitions(ctx context.Context, projectI
 	query := `SELECT id, project_id, automation_id, version_id, work_item_id, COALESCE(invocation_id, ''),
 		COALESCE(activity_id, ''), COALESCE(from_node_id, ''), to_node_id, COALESCE(edge_id, ''),
 		event_key, state, metadata_json, occurred_at FROM automation_transitions
-		WHERE project_id = ? AND automation_id = ?`
+		WHERE project_id = ? AND ` + accessibleProjectPredicate(ctx, "project_id", false) + ` AND automation_id = ?`
 	args := []any{projectID, automationID}
 	if invocationID != "" {
 		query += ` AND invocation_id = ?`
@@ -349,7 +349,7 @@ func (r *AutomationRepo) GetDefinitionVersion(ctx context.Context, projectID, au
 	var automation models.Automation
 	err := scanAutomation(r.db.QueryRowContext(ctx, `SELECT id, project_id, stable_key, name, description,
 		automation_type, lifecycle_state, health_state, health_reason, health_evaluated_at, published_version_id, template_revision,
-		created_via, created_at, updated_at, archived_at FROM automations WHERE project_id = ? AND id = ?`, projectID, automationID), &automation)
+		created_via, created_at, updated_at, archived_at FROM automations WHERE project_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false)+` AND id = ?`, projectID, automationID), &automation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -415,14 +415,14 @@ func (r *AutomationRepo) ReplayAutomationTransitionPage(ctx context.Context, pro
 	rows, err := r.db.QueryContext(ctx, `WITH events AS (
 		SELECT from_node_id AS node_id, 0 AS active, '' AS state, occurred_at, id, 0 AS sequence
 		FROM automation_transitions
-		WHERE project_id = ? AND automation_id = ? AND work_item_id = ? AND from_node_id IS NOT NULL
+		WHERE project_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false)+` AND automation_id = ? AND work_item_id = ? AND from_node_id IS NOT NULL
 			AND (datetime(occurred_at) < datetime(?) OR (datetime(occurred_at) = datetime(?) AND id <= ?))
 		UNION ALL
 		SELECT to_node_id, CASE WHEN state IN ('completed','cancelled') THEN 0 ELSE 1 END,
 			CASE state WHEN 'waiting' THEN 'waiting' WHEN 'blocked' THEN 'blocked' WHEN 'failed' THEN 'failed' ELSE 'active' END,
 			occurred_at, id, 1
 		FROM automation_transitions
-		WHERE project_id = ? AND automation_id = ? AND work_item_id = ?
+		WHERE project_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false)+` AND automation_id = ? AND work_item_id = ?
 			AND (datetime(occurred_at) < datetime(?) OR (datetime(occurred_at) = datetime(?) AND id <= ?))
 	), ranked AS (
 		SELECT node_id, active, state, ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY datetime(occurred_at) DESC, id DESC, sequence DESC) AS rank
@@ -453,7 +453,7 @@ func (r *AutomationRepo) GetAutomationMetrics(ctx context.Context, projectID, au
 	rows, err := r.db.QueryContext(ctx, `SELECT n.id, n.name, COUNT(DISTINCT CASE WHEN t.state = 'entered' THEN t.work_item_id END)
 		FROM automation_nodes n LEFT JOIN automation_transitions t ON t.project_id = n.project_id
 			AND t.automation_id = n.automation_id AND t.version_id = n.version_id AND t.to_node_id = n.id
-		WHERE n.project_id = ? AND n.automation_id = ? AND n.version_id = ?
+		WHERE n.project_id = ? AND `+accessibleProjectPredicate(ctx, "n.project_id", false)+` AND n.automation_id = ? AND n.version_id = ?
 		GROUP BY n.id, n.name, n.position_x, n.position_y, n.node_key
 		ORDER BY n.position_x, n.position_y, n.node_key`, projectID, automationID, versionID)
 	if err != nil {
@@ -486,7 +486,7 @@ func (r *AutomationRepo) GetAutomationMetrics(ctx context.Context, projectID, au
 	rows, err = r.db.QueryContext(ctx, `WITH ordered AS (
 		SELECT work_item_id, to_node_id, occurred_at, id,
 			LEAD(occurred_at) OVER (PARTITION BY work_item_id ORDER BY datetime(occurred_at), id) AS next_at
-		FROM automation_transitions WHERE project_id = ? AND automation_id = ? AND version_id = ?
+		FROM automation_transitions WHERE project_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false)+` AND automation_id = ? AND version_id = ?
 	), entries AS (
 		SELECT work_item_id, to_node_id, occurred_at, next_at,
 			ROW_NUMBER() OVER (PARTITION BY work_item_id, to_node_id ORDER BY datetime(occurred_at), id) AS entry_rank
@@ -513,10 +513,10 @@ func (r *AutomationRepo) GetAutomationMetrics(ctx context.Context, projectID, au
 	failureCutoff := now.UTC().AddDate(0, 0, -30)
 	rows, err = r.db.QueryContext(ctx, `WITH failures AS (
 		SELECT node_id, completed_at AS failed_at FROM automation_activities
-		WHERE project_id = ? AND automation_id = ? AND status = 'failed' AND completed_at >= ?
+		WHERE project_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false)+` AND automation_id = ? AND status = 'failed' AND completed_at >= ?
 		UNION ALL
 		SELECT trigger_node_id, completed_at FROM automation_invocations
-		WHERE project_id = ? AND automation_id = ? AND status = 'failed' AND completed_at >= ?
+		WHERE project_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false)+` AND automation_id = ? AND status = 'failed' AND completed_at >= ?
 	) SELECT n.id, n.name, COUNT(*), MAX(f.failed_at) FROM failures f JOIN automation_nodes n ON n.id = f.node_id
 		GROUP BY n.id, n.name ORDER BY COUNT(*) DESC, MAX(f.failed_at) DESC LIMIT 10`, projectID, automationID, failureCutoff, projectID, automationID, failureCutoff)
 	if err != nil {
@@ -544,7 +544,7 @@ func (r *AutomationRepo) GetAutomationMetrics(ctx context.Context, projectID, au
 		SUM(CASE WHEN p.state = 'waiting' THEN 1 ELSE 0 END),
 		SUM(CASE WHEN p.state = 'blocked' THEN 1 ELSE 0 END)
 		FROM automation_work_item_positions p JOIN automation_nodes n ON n.id = p.node_id AND n.version_id = p.version_id
-		WHERE p.project_id = ? AND p.automation_id = ?
+		WHERE p.project_id = ? AND `+accessibleProjectPredicate(ctx, "p.project_id", false)+` AND p.automation_id = ?
 		GROUP BY n.id, n.name HAVING COUNT(*) > 0 ORDER BY 3 DESC, 4 DESC, n.name LIMIT 10`, projectID, automationID)
 	if err != nil {
 		return metrics, err

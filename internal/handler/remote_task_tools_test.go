@@ -64,7 +64,7 @@ func TestPeerTaskTools(t *testing.T) {
 		x.PromptSent = "Remote conversation text"
 		x.Status = models.ExecCompleted
 	})
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	old := taskmention.Link(there.Title, peer.ID+"/"+remoteid.ID("0123456789abcdef", there.ID))
 	moved := models.TaskMoveSnapshot{
 		Task: models.Task{ProjectID: "other-source", Prompt: old},

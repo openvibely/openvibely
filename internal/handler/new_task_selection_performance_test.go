@@ -51,7 +51,7 @@ func TestHandler_NewTaskFirstMessageReusesPreflightSelection(t *testing.T) {
 				selectionAgentID = catalog[1].ID
 			}
 			message := "build endpoint handler service database integration test"
-			selectedBefore, err := env.Handler.selectTaskAgent(context.Background(), project.ID, selectionAgentID, message, scenario.images)
+			selectedBefore, err := env.Handler.selectTaskAgent(targetOwnerContext(t), project.ID, selectionAgentID, message, scenario.images)
 			require.NoError(t, err)
 			require.NotNil(t, selectedBefore)
 			require.Equal(t, scenario.images, selectedBefore.Provider == models.ProviderAnthropic, "fixture should exercise image-aware model selection")
@@ -70,15 +70,15 @@ func TestHandler_NewTaskFirstMessageReusesPreflightSelection(t *testing.T) {
 			require.Contains(t, rec.Body.String(), `data-loaded="true"`)
 			require.Contains(t, rec.Body.String(), message)
 			require.NotContains(t, rec.Body.String(), "Thread is loading...")
-			task, err := env.TaskRepo.GetByID(context.Background(), taskID)
+			task, err := env.TaskRepo.GetByID(targetOwnerContext(t), taskID)
 			require.NoError(t, err)
 			require.NotNil(t, task)
-			executions, err := env.ExecRepo.ListByTask(context.Background(), taskID)
+			executions, err := env.ExecRepo.ListByTask(targetOwnerContext(t), taskID)
 			require.NoError(t, err)
 			require.Len(t, executions, 1)
 			require.Equal(t, selectedBefore.ID, executions[0].AgentConfigID)
 			require.Equal(t, message, executions[0].PromptSent)
-			inputs, err := env.Handler.threadInputRepo.ListPendingForTask(context.Background(), taskID)
+			inputs, err := env.Handler.threadInputRepo.ListPendingForTask(targetOwnerContext(t), taskID)
 			require.NoError(t, err)
 			require.Empty(t, inputs, "a direct first-turn admission must not also create a queued input")
 		})
@@ -131,7 +131,7 @@ func TestHandler_NewTaskSelectionHandoffDoesNotRepeatModelLookups(t *testing.T) 
 			require.NoError(t, err)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			require.Equal(t, scenario.expectedSQL, counter.Snapshot().NewTaskSelectionReads, "physical selection requests")
-			executions, err := env.ExecRepo.ListByTask(context.Background(), rec.Header().Get("X-Created-Task-ID"))
+			executions, err := env.ExecRepo.ListByTask(targetOwnerContext(t), rec.Header().Get("X-Created-Task-ID"))
 			require.NoError(t, err)
 			require.Len(t, executions, 1)
 			if scenario.vision {
@@ -165,7 +165,7 @@ func TestHandler_NewTaskModelSelectionFailuresAreRejectedBeforePersistence(t *te
 			rec := httptest.NewRecorder()
 			env.Echo.ServeHTTP(rec, req)
 			require.Equal(t, http.StatusBadRequest, rec.Code)
-			tasks, err := env.TaskRepo.ListByProject(context.Background(), project.ID, "")
+			tasks, err := env.TaskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 			require.NoError(t, err)
 			require.Empty(t, tasks)
 		})
@@ -186,7 +186,7 @@ func TestHandler_DirectTaskThreadStillSelectsFromRequest(t *testing.T) {
 	clearModelConfigs(t, env.LLMConfigRepo)
 	model := seedNewTaskSelectionModels(t, env.LLMConfigRepo, 1, false)[0]
 	task := &models.Task{ProjectID: project.ID, Title: "Direct follow-up", Prompt: "initial", Category: models.CategoryCompleted, Status: models.StatusCompleted}
-	require.NoError(t, env.TaskRepo.Create(context.Background(), task))
+	require.NoError(t, env.TaskRepo.Create(targetOwnerContext(t), task))
 	form := url.Values{"message": {"Follow up"}, "agent_id": {model.ID}}
 	req := httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/thread?project_id="+project.ID, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -198,7 +198,7 @@ func TestHandler_DirectTaskThreadStillSelectsFromRequest(t *testing.T) {
 	counter.SetEnabled(false)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, 1, counter.Snapshot().NewTaskSelectionReads, "direct follow-up must make its own explicit model lookup")
-	executions, err := env.ExecRepo.ListByTask(context.Background(), task.ID)
+	executions, err := env.ExecRepo.ListByTask(targetOwnerContext(t), task.ID)
 	require.NoError(t, err)
 	require.Len(t, executions, 1)
 	require.Equal(t, model.ID, executions[0].AgentConfigID)
@@ -346,7 +346,7 @@ func newTaskCreateEchoContext(e *echo.Echo, projectID string, form url.Values, f
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
-	ctx := e.NewContext(req, rec)
+	ctx := e.NewContext(bootstrapRequest(req), rec)
 	if forceReselection {
 		ctx.Set(newTaskThreadForceReselectionContextKey, true)
 	}
@@ -387,7 +387,7 @@ func seedNewTaskSelectionModels(tb testing.TB, repo persistence.LLMConfigStore, 
 			config.APIKey = "test-api-key"
 			config.AuthMethod = models.AuthMethodAPIKey
 		}
-		if err := repo.Create(context.Background(), config); err != nil {
+		if err := repo.Create(targetOwnerContext(tb), config); err != nil {
 			tb.Fatalf("create selection model %d: %v", i, err)
 		}
 		catalog = append(catalog, config)

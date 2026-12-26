@@ -186,15 +186,20 @@ func (r *ChannelMessageRouter) SetProjectAuthorization(access *ProjectAccessServ
 	r.access, r.authOff = access, authOff
 }
 
+func (r *ChannelMessageRouter) projectContext(ctx context.Context) context.Context {
+	if _, ok := models.PrincipalFromContext(ctx); !ok && r.authOff {
+		return models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	}
+	return ctx
+}
+
 func (r *ChannelMessageRouter) requireProject(ctx context.Context, projectID string, permission authz.Permission) error {
 	if r.access == nil {
 		return nil
 	}
+	ctx = r.projectContext(ctx)
 	if p, ok := models.PrincipalFromContext(ctx); !ok || p.UserID == "" {
-		if !r.authOff {
-			return authz.ErrDenied
-		}
-		ctx = withChannelActor(ctx, models.BootstrapUserID)
+		return authz.ErrDenied
 	}
 	return r.access.Require(ctx, projectID, permission)
 }
@@ -213,6 +218,7 @@ func (r *ChannelMessageRouter) ListTargets(ctx context.Context, projectID string
 	if r == nil || r.targets == nil {
 		return ChannelTargetListPage{}, fmt.Errorf("channel message router is not configured")
 	}
+	ctx = r.projectContext(ctx)
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return ChannelTargetListPage{}, fmt.Errorf("project id is required")
@@ -258,6 +264,7 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 	if r == nil {
 		return beforeSendError("channel message router is not configured")
 	}
+	ctx = r.projectContext(ctx)
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return beforeSendError("project id is required")
@@ -330,6 +337,7 @@ func (r *ChannelMessageRouter) SendDirectTarget(ctx context.Context, projectID s
 	if r == nil {
 		return beforeSendError("channel message router is not configured")
 	}
+	ctx = r.projectContext(ctx)
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return beforeSendError("project id is required")

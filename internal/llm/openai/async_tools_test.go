@@ -51,7 +51,7 @@ func TestAsyncRuntimeToolCallbacksRecoverAndTerminalizeDurableRows(t *testing.T)
 		t.Run(topology.name, func(t *testing.T) {
 			opts := topology.opts
 			stores := teststores.New(t, opts...)
-			ctx := context.Background()
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 			project := &models.Project{Name: "Async Recover Project"}
 			if err := stores.Projects.Create(ctx, project); err != nil {
 				t.Fatalf("insert project: %v", err)

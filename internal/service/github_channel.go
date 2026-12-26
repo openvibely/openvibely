@@ -42,6 +42,9 @@ func (s *GitHubService) managedOperation(ctx context.Context, repo *GitHubRepoRe
 		return true, err
 	}
 	a := channel.Action{Origin: o, Operation: op, Kind: "repository", Target: strings.ToLower(host + "/" + repo.FullName), Subject: method, Body: string(body)}
+	if err := checkTaskGitGrant(ctx); err != nil {
+		return true, err
+	}
 	result := r.sendBound(ctx, a, nil)
 	if result.PendingReview {
 		return true, channel.ErrReview

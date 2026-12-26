@@ -8,7 +8,7 @@ import (
 )
 
 func (r *ProjectComputerRepo) ThreadAttachments(ctx context.Context, projectID string) ([]models.ChatAttachment, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT a.id,a.execution_id,a.file_name,a.file_path,a.media_type,a.file_size,a.created_at FROM chat_attachments a JOIN executions e ON e.id=a.execution_id JOIN tasks t ON t.id=e.task_id WHERE t.id=? AND t.project_id=? ORDER BY a.created_at DESC LIMIT 200`, r.taskID, projectID)
+	rows, err := r.db.QueryContext(ctx, `SELECT a.id,a.execution_id,a.file_name,a.file_path,a.media_type,a.file_size,a.created_at FROM chat_attachments a JOIN executions e ON e.id=a.execution_id JOIN tasks t ON t.id=e.task_id WHERE t.id=? AND t.project_id=? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+` ORDER BY a.created_at DESC LIMIT 200`, r.taskID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -25,7 +25,7 @@ func (r *ProjectComputerRepo) ThreadAttachments(ctx context.Context, projectID s
 }
 func (r *ProjectComputerRepo) ThreadAttachment(ctx context.Context, projectID, attachmentID string) (*models.ChatAttachment, error) {
 	var a models.ChatAttachment
-	err := r.db.QueryRowContext(ctx, `SELECT a.id,a.execution_id,a.file_name,a.file_path,a.media_type,a.file_size,a.created_at FROM chat_attachments a JOIN executions e ON e.id=a.execution_id JOIN tasks t ON t.id=e.task_id WHERE t.id=? AND t.project_id=? AND a.id=?`, r.taskID, projectID, attachmentID).Scan(&a.ID, &a.ExecutionID, &a.FileName, &a.FilePath, &a.MediaType, &a.FileSize, &a.CreatedAt)
+	err := r.db.QueryRowContext(ctx, `SELECT a.id,a.execution_id,a.file_name,a.file_path,a.media_type,a.file_size,a.created_at FROM chat_attachments a JOIN executions e ON e.id=a.execution_id JOIN tasks t ON t.id=e.task_id WHERE t.id=? AND t.project_id=? AND a.id=? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id"), r.taskID, projectID, attachmentID).Scan(&a.ID, &a.ExecutionID, &a.FileName, &a.FilePath, &a.MediaType, &a.FileSize, &a.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -38,7 +38,7 @@ func (r *ProjectComputerRepo) CreateThreadAttachment(ctx context.Context, projec
 	var taskAttachment bool
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var category string
-		if err := tx.QueryRowContext(ctx, `SELECT t.category FROM executions e JOIN tasks t ON t.id=e.task_id WHERE e.id=? AND t.id=? AND t.project_id=? AND e.status='running'`, a.ExecutionID, r.taskID, projectID).Scan(&category); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT t.category FROM executions e JOIN tasks t ON t.id=e.task_id WHERE e.id=? AND t.id=? AND t.project_id=? AND e.status='running' AND `+scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true), a.ExecutionID, r.taskID, projectID).Scan(&category); err != nil {
 			return err
 		}
 		taskAttachment = category != string(models.CategoryChat)

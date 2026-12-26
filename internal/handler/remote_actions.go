@@ -99,6 +99,10 @@ func (h *Handler) runRemoteAction(ctx context.Context, action remote.Action) rem
 		err = h.requireActionProject(ctx, projectID, permission)
 	}
 	if err != nil {
+		var httpErr *echo.HTTPError
+		if errors.As(err, &httpErr) {
+			err = &remote.StatusError{Status: httpErr.Code, Message: fmt.Sprint(httpErr.Message)}
+		}
 		return remote.EncodeResult(nil, err, nil)
 	}
 	res, err := a.run(h, models.WithUserAction(ctx), args.Elem().Interface())
