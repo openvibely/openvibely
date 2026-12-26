@@ -473,7 +473,7 @@ func TestBreadcrumbSelectorResultsMarksCurrentAndUsesAuthoritativeURLs(t *testin
 	}
 }
 
-func TestBreadcrumbPreviewOnlyForCompleteTaskLists(t *testing.T) {
+func TestBreadcrumbPreviewOnlyForCompleteLists(t *testing.T) {
 	for _, tc := range []struct {
 		kind, project         string
 		more, active, preview bool
@@ -482,14 +482,100 @@ func TestBreadcrumbPreviewOnlyForCompleteTaskLists(t *testing.T) {
 		{"Task", "p", true, false, false},
 		{"Task", "p", false, true, false},
 		{"Task", models.AllProjectsID, false, false, false},
-		{"Automation", "p", false, false, false},
+		{"Automation", "p", false, false, true},
+		{"Automation", "p", true, false, false},
+		{"Automation", "p", false, true, false},
+		{"Automation", models.AllProjectsID, false, false, false},
+		{"Custom page", "p", false, false, true},
+		{"Custom page", "p", true, false, false},
+		{"Custom page", "p", false, true, false},
+		{"Custom page", models.AllProjectsID, false, false, false},
 	} {
 		var out bytes.Buffer
 		if err := BreadcrumbSelectorResults(tc.kind, "", []models.BreadcrumbSelectorItem{{ID: "1", Name: "one"}}, tc.more, tc.active, tc.project).Render(context.Background(), &out); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(out.String(), "data-complete-task-list") != tc.preview {
+		if strings.Contains(out.String(), "data-complete-task-list") != (tc.preview && tc.kind == "Task") ||
+			strings.Contains(out.String(), "data-complete-automation-list") != (tc.preview && tc.kind == "Automation") ||
+			strings.Contains(out.String(), "data-complete-page-list") != (tc.preview && tc.kind == "Custom page") {
 			t.Errorf("unexpected preview marker for %+v", tc)
 		}
 	}
+}
+
+func TestBrowserFunctional_BreadcrumbAutomationPreview(t *testing.T) {
+	testUngroupedBreadcrumbPreview(t, "Automation", "/automations/")
+}
+
+func TestBrowserFunctional_BreadcrumbCustomPagePreview(t *testing.T) {
+	testUngroupedBreadcrumbPreview(t, "Custom page", "/p/")
+}
+
+func testUngroupedBreadcrumbPreview(t *testing.T, kind, prefix string) {
+	chrome := testChromePath(t)
+	var selector bytes.Buffer
+	if err := BreadcrumbSelector(models.BreadcrumbSelector{ID: "automation-selector", Kind: kind, CurrentID: "today", CurrentName: "Daily", SearchURL: "/results"}).Render(t.Context(), &selector); err != nil {
+		t.Fatal(err)
+	}
+	items := []models.BreadcrumbSelectorItem{
+		{ID: "today", Name: "Daily", URL: prefix + "today"},
+		{ID: "post", Name: "Post build", URL: prefix + "post"},
+		{ID: "docs", Name: "Build docs", URL: prefix + "docs"},
+		{ID: "build", Name: "Build", URL: prefix + "build"},
+	}
+	runner := `<script>
+	window.openVibelyNavigate = url => { window.selected = url; };
+	document.addEventListener('htmx:afterSettle', function(event) {
+		const results = document.querySelector('[data-breadcrumb-selector-results]');
+		const input = document.querySelector('[data-breadcrumb-selector-search]');
+		function filter(value) {
+			input.value = value;
+			input.dispatchEvent(new Event('input', {bubbles:true}));
+			return Array.from(results.querySelectorAll('[role=option]'), e => e.dataset.searchableSelectorId).join(',');
+		}
+		try {
+			if (results.querySelector('[data-breadcrumb-selector-empty]')) {
+				if (results.querySelector('[role=option]')) throw Error('removed item still visible');
+				document.body.dataset.testResult='pass';
+				return;
+			}
+			if (filter('BUILD') !== 'build,docs,post') throw Error('wrong order');
+			if (filter('') !== 'today,post,docs,build') throw Error('clear did not restore list');
+			if (!window.selected) {
+				filter('Build docs');
+				input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
+				if (window.selected !== '` + prefix + `docs') throw Error('Enter selected wrong item');
+				document.querySelector('[data-breadcrumb-selector-button]').click();
+			} else {
+				if (filter('Post') !== 'post') throw Error('missing preview');
+			}
+		} catch (e) {
+			document.body.dataset.testResult='fail';
+			document.body.dataset.testError=e.message;
+		}
+	});
+	window.addEventListener('DOMContentLoaded', () => document.querySelector('[data-breadcrumb-selector-button]').click());
+	</script>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprint(w, `<!doctype html><script src="/htmx.js"></script><body data-test-result="pending">`+selector.String()+runner+`</body>`)
+		case "/htmx.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			w.Write(htmx2011)
+		case "/results":
+			list := items
+			if r.URL.Query().Get("search") == "Post" {
+				list = nil
+			}
+			_ = BreadcrumbSelectorResults(kind, "today", list, false, false, "project-1").Render(r.Context(), w)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	runHeadlessChromeFixture(t, chrome, server.URL+"/", kind+" preview", 3500, 20*time.Second)
 }
