@@ -292,6 +292,7 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 	var last map[string]liveTask
 	var dirty map[string]string
 	var seq uint64
+	var lastBatch time.Time
 	pending := map[string]events.TaskEvent{}
 	actors := map[string]string{}
 	sorts := taskSortPreferences{Backlog: cmd.BacklogSort, Completed: cmd.CompletedSort}
@@ -411,6 +412,8 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 				dirty[ev.TaskID] = ev.ProjectID
 			}
 		}
+		const batchWindow = 65 * time.Millisecond
+		immediate := false
 		select {
 		case <-ctx.Done():
 			return
@@ -421,14 +424,20 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 			dirty = nil
 		case ev := <-cmd.updates:
 			record(ev)
+			// Publish an isolated priority edit without waiting for a burst.
+			// Still drain queued changes together, including mixed actors.
+			immediate = ev.PriorityChanged && dirty != nil && time.Since(lastBatch) >= batchWindow
 		case <-cmd.changed:
 			dirty = nil
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(65 * time.Millisecond):
+		if !immediate {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(batchWindow):
+			}
 		}
+		lastBatch = time.Now()
 	drain:
 		for {
 			select {
