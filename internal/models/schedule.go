@@ -275,6 +275,17 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 // that still belong to the edited series.
 func (s Schedule) WithExplicitStart(previous Schedule, now time.Time) Schedule {
 	s.MonthlyDay = 0
+	return s.withEditedStart(previous, now)
+}
+
+// WithMonthlyClock changes the time of a monthly series without choosing a
+// new day. Keep the rule even when the start falls in a shorter month.
+func (s Schedule) WithMonthlyClock(previous Schedule, now time.Time) Schedule {
+	s.MonthlyDay = previous.MonthlyDay
+	return s.withEditedStart(previous, now)
+}
+
+func (s Schedule) withEditedStart(previous Schedule, now time.Time) Schedule {
 	if previous.Timezone != s.Timezone && previous.RepeatType != RepeatOnce {
 		previous = previous.WithRecurringTimezone(s.Timezone, now)
 	}
