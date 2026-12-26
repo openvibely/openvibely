@@ -126,7 +126,7 @@ setTimeout(async()=>{try{
  };
  form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:true,xhr:{_chatSubmittedPayload:payload,status:200,responseText:'',getResponseHeader:key=>key==='X-Task-Handoff-URL'?'/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat':key==='X-Task-Handoff-Accepted'?String(accepted):key==='X-Task-Handoff-Draft-Session'&&mini?'unsent-session':key==='X-Task-Handoff-Session'?'new-session':key==='X-Task-Handoff-Project'?'new-project':null}}}));
  if(navigations!==1)throw Error('duplicate navigation');
- if(accepted && sessionStorage.getItem(recoveryKey))throw Error('handoff recovery not cleared');
+ if(sessionStorage.getItem(recoveryKey))throw Error('handoff recovery not cleared');
  const targetKey='openvibely-task-thread-attachments-'+target;
  if(sessionStorage.getItem(targetKey)||sessionStorage.getItem('ov.task-handoff.'+root.dataset.taskId))throw Error('unscoped handoff');
  if(mini||!accepted){

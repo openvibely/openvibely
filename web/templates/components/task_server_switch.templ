@@ -71,20 +71,36 @@ templ TaskServerSwitch(taskID, projectID string) {
      const drafts=window._taskThreadDrafts=window._taskThreadDrafts||{};
      const key='task-thread-draft-'+target;
      const storageKey=workspacePrefix+'openvibely-'+key;
-     if(alreadyOpen&&drafts[key]===undefined){
+     if(drafts[key]===undefined){
       try{drafts[key]=sessionStorage.getItem(storageKey)??undefined;}catch(_){}
      }
-     if(!alreadyOpen||!(input?.value??drafts[key])){
-      const text=form?.querySelector('[name="message"]')?.value||'';
+     // Cleanup can recapture edits made while the destination loads. Only
+     // replace our own earlier copy, never an independent destination draft.
+     const existing=input?.value||drafts[key];
+     const prior=root._copiedReply;
+     const text=form?.querySelector('[name="message"]')?.value||'';
+     const sourceKey='task-thread-draft-'+root.dataset.taskId;
+     const sourceStorageKey=workspacePrefix+'openvibely-'+sourceKey;
+     function retireReply(){
+      const saved=drafts[sourceKey]??sessionStorage.getItem(sourceStorageKey);
+      if(sourceKey===key||(saved&&saved!==text&&saved!==sentText))return;
+      sessionStorage.removeItem(sourceStorageKey);
+      delete drafts[sourceKey];
+     }
+     if(!existing||(prior?.target===target&&prior.text===existing)){
       drafts[key]=text===sentText?'':text;
+      root._copiedReply={target,text:drafts[key]};
       try{
        if(drafts[key])sessionStorage.setItem(storageKey,drafts[key]);
        else sessionStorage.removeItem(storageKey);
+       retireReply();
       }catch(_){}
       if(input&&input.value!==drafts[key]){
        input.value=drafts[key];
        input.dispatchEvent(new Event('input',{bubbles:true}));
       }
+     }else if(text===sentText){
+      try{retireReply();}catch(_){}
      }
      const scope=form?.getAttribute('data-attachment-state-key');
      const targetKey='openvibely-task-thread-attachments-'+target+'-pasted-text';
@@ -303,11 +319,8 @@ templ TaskServerSwitch(taskID, projectID string) {
        }
       }
      }
-     if(accepted){
-      const sourceKey='task-thread-draft-'+root.dataset.taskId;
-      window._taskThreadDrafts[sourceKey]='';
-      try{sessionStorage.removeItem(pendingKey);sessionStorage.removeItem(workspacePrefix+'openvibely-'+sourceKey);}catch(_){}
-     }
+     // The handoff URL confirms the move even when the message needs retrying.
+     try{sessionStorage.removeItem(pendingKey);}catch(_){}
      const inPane=root.closest('[data-task-pane]');
      const updated=window.openVibelyTaskTabs?.moveTask(root.dataset.taskId,id,xhr.getResponseHeader('X-Task-Handoff-Project'));
      if(inPane){

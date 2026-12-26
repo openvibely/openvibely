@@ -891,6 +891,7 @@
             for (const [id, previous] of [...moves]) {
                 const task = tasks[id];
                 if (task?.project_id && !tasks[previous.task_id] && !model.owner(previous.task_id)) {
+                    transferStoredDraft(previous.task_id, id);
                     rememberMove(previous.task_id, id, task.project_id);
                 }
             }
