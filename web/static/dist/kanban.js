@@ -123,20 +123,23 @@
                 search();
             }).catch(() => { /* The board already supplied the available card tags. */ });
     });
+    function reconcileServers(stateKey, scope) {
+        const filter = filters.get(stateKey);
+        if (!filter?.server) return;
+        const available = boardServers(scope);
+        for (const id of filter.server) {
+            if (!available.has(id)) filter.server.delete(id);
+        }
+        if (available.size < 2 || !filter.server.size) delete filter.server;
+        if (!Object.keys(filter).length) filters.delete(stateKey);
+    }
     function catalogChanged() {
         const menu = document.querySelector('#kanban-board [data-kanban-menu-key^="column-"][data-kanban-menu-open="true"]');
         const openKey = menu && filterKey(menu.closest('[data-kanban-category]'));
         const selected = filters.get(openKey)?.server?.size;
         // Include saved filters on other tabs so reconnecting never revives a stale selection.
-        for (const [stateKey, filter] of filters) {
-            if (!filter.server) continue;
-            const scope = stateKey.slice(0, stateKey.lastIndexOf(':'));
-            const available = boardServers(scope);
-            for (const id of filter.server) {
-                if (!available.has(id)) filter.server.delete(id);
-            }
-            if (available.size < 2 || !filter.server.size) delete filter.server;
-            if (!Object.keys(filter).length) filters.delete(stateKey);
+        for (const stateKey of filters.keys()) {
+            reconcileServers(stateKey, stateKey.slice(0, stateKey.lastIndexOf(':')));
         }
         // Don't leave bulk actions open with a different set of targets.
         if (selected && selected !== filters.get(openKey)?.server?.size) closeChoiceMenu(menu);
@@ -457,6 +460,10 @@
     document.addEventListener('htmx:historyRestore', () => {
         const search = document.querySelector('[data-kanban-search]');
         if (search) setSearchOpen(search, false);
+        // A restored board can cover just one copy of a shared repository tab.
+        document.querySelectorAll('#kanban-board [data-kanban-category]').forEach(col => {
+            reconcileServers(filterKey(col), col.dataset.projectId);
+        });
         refresh();
     });
     document.addEventListener('task-pointer-dragend', refresh);
