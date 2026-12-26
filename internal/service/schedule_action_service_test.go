@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -1322,6 +1323,60 @@ func TestScheduleActionModifyRecurringToOnceWithTimezone(t *testing.T) {
 			require.Equal(t, tc.to, saved.Timezone)
 			require.Equal(t, tc.want, saved.RunAt)
 			require.Equal(t, tc.want, *saved.NextRun)
+		})
+	}
+}
+
+func TestModifyScheduleClockPreservesClampedMonthlyDay(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+	project := &models.Project{Name: "Monthly clock edits"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Month end", Prompt: "prompt", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	opts := channelUtilityActionHandlerOptions{ProjectID: project.ID, TaskRepo: env.Tasks, ScheduleRepo: env.Schedules}
+	// Use future dates because the runtime tool reads the system clock.
+	leap := time.Now().UTC().Year() + 2
+	for time.Date(leap, time.March, 0, 0, 0, 0, 0, time.UTC).Day() != 29 {
+		leap++
+	}
+	for _, tc := range []struct{ year, febDay int }{{leap - 1, 28}, {leap, 29}} {
+		t.Run(fmt.Sprint(tc.year), func(t *testing.T) {
+			start := time.Date(tc.year-1, time.December, 31, 9, 0, 0, 0, time.UTC)
+			s := &models.Schedule{TaskID: task.ID, Timezone: "UTC", Enabled: true, RepeatType: models.RepeatMonthly, RepeatInterval: 2, RunAt: start}
+			s.NextRun = s.ComputeNextRun(start)
+			require.NoError(t, env.Schedules.Create(ctx, s))
+			modify := func(change string) *models.Schedule {
+				t.Helper()
+				input := fmt.Sprintf(`{"schedule_id":%q,%s}`, s.ID, change)
+				require.Contains(t, runChannelModifySchedule(ctx, opts, []byte(input)), "Updated schedule")
+				row, err := env.Schedules.GetByID(ctx, s.ID)
+				require.NoError(t, err)
+				return row
+			}
+			feb := time.Date(tc.year, time.February, tc.febDay, 9, 0, 0, 0, time.UTC)
+			monthly := modify(`"interval":1`)
+			require.Equal(t, &feb, monthly.NextRun)
+			require.Equal(t, 31, monthly.MonthlyDay)
+			saved := modify(`"time":"10:00"`)
+			feb = feb.Add(time.Hour)
+			march := time.Date(tc.year, time.March, 31, 10, 0, 0, 0, time.UTC)
+			april := time.Date(tc.year, time.April, 30, 10, 0, 0, 0, time.UTC)
+			require.Equal(t, &feb, saved.NextRun)
+			require.Equal(t, &march, saved.ComputeNextRun(feb))
+			require.Equal(t, &april, saved.ComputeNextRun(march))
+
+			// A new start date intentionally replaces the 31st.
+			newStart := time.Date(tc.year, time.March, 15, 10, 0, 0, 0, time.UTC)
+			_, err := NewScheduleActionService(env.Tasks, env.Schedules).ModifyAbsolute(ctx, ModifyAbsoluteScheduleRequest{
+				ProjectID: project.ID, ScheduleID: s.ID, ExplicitStart: true, RunAt: newStart, Timezone: "UTC", RepeatType: models.RepeatMonthly, RepeatInterval: 1,
+			})
+			require.NoError(t, err)
+			reset, err := env.Schedules.GetByID(ctx, s.ID)
+			require.NoError(t, err)
+			require.Equal(t, &newStart, reset.NextRun)
+			next := newStart.AddDate(0, 1, 0)
+			require.Equal(t, &next, reset.ComputeNextRun(newStart))
 		})
 	}
 }
