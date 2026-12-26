@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -15,8 +16,42 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 )
 
+// These tests exercise independent file-backed connections, not schema
+// upgrades. Migrate once, then reopen a private copy through the production
+// pool constructors so each test gets its own locks, WAL and busy handlers.
+var poolSnapshot = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "pool-schema-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "schema.db")
+	db, err := database.New(path)
+	if err != nil {
+		return nil, err
+	}
+	// Checkpoint the WAL before copying the main file.
+	if err := db.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
+
+func poolTestPath(t *testing.T, name string) string {
+	t.Helper()
+	data, err := poolSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestDedicatedWriterDoesNotWaitForReaderPool(t *testing.T) {
-	connections, err := database.NewReadWrite(filepath.Join(t.TempDir(), "reader-saturation.db"))
+	connections, err := database.NewReadWrite(poolTestPath(t, "reader-saturation.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +104,7 @@ func TestDedicatedWriterDoesNotWaitForReaderPool(t *testing.T) {
 }
 
 func TestDedicatedWriterDoesNotConsumeReaderCapacity(t *testing.T) {
-	connections, err := database.NewReadWrite(filepath.Join(t.TempDir(), "dedicated.db"))
+	connections, err := database.NewReadWrite(poolTestPath(t, "dedicated.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +176,7 @@ func TestDedicatedWriterDoesNotConsumeReaderCapacity(t *testing.T) {
 }
 
 func TestLLMConfigRepoConcurrentFirstCreatesChooseOneDefault(t *testing.T) {
-	db, err := database.New(filepath.Join(t.TempDir(), "models.db"))
+	db, err := database.New(poolTestPath(t, "models.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +216,7 @@ func TestLLMConfigRepoConcurrentFirstCreatesChooseOneDefault(t *testing.T) {
 }
 
 func TestBoundSQLiteBusyTimeoutToContextRestoresSameConnection(t *testing.T) {
-	db, err := database.New(filepath.Join(t.TempDir(), "busy-timeout.db"))
+	db, err := database.New(poolTestPath(t, "busy-timeout.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +265,7 @@ func TestImmediateRepositoryOperationsHonorContextDeadline(t *testing.T) {
 	tests := lockedWriterRepositoryOperations()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := database.New(filepath.Join(t.TempDir(), "deadline.db"))
+			db, err := database.New(poolTestPath(t, "deadline.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -382,7 +417,7 @@ func lockedWriterRepositoryOperations() []struct {
 func TestImmediateRepositoryOperationsHonorEarlyCancellationWithDeadline(t *testing.T) {
 	for _, tt := range lockedWriterRepositoryOperations() {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := database.New(filepath.Join(t.TempDir(), "early-cancellation.db"))
+			db, err := database.New(poolTestPath(t, "early-cancellation.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -423,7 +458,7 @@ func TestImmediateRepositoryOperationsHonorEarlyCancellationWithDeadline(t *test
 func TestImmediateRepositoryOperationsHonorCancellationWithoutDeadline(t *testing.T) {
 	for _, tt := range lockedWriterRepositoryOperations() {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := database.New(filepath.Join(t.TempDir(), "cancellation.db"))
+			db, err := database.New(poolTestPath(t, "cancellation.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -502,7 +537,7 @@ func assertEveryPooledConnectionBusyTimeout(t *testing.T, db *sql.DB, want int) 
 
 func TestSuccessfulAutomationOperationsRestoreBusyTimeoutBeforePoolRelease(t *testing.T) {
 	t.Run("audited returning writes", func(t *testing.T) {
-		db, err := database.New(filepath.Join(t.TempDir(), "audited-returning-restore.db"))
+		db, err := database.New(poolTestPath(t, "audited-returning-restore.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -543,7 +578,7 @@ func TestSuccessfulAutomationOperationsRestoreBusyTimeoutBeforePoolRelease(t *te
 	})
 
 	t.Run("direct exec and returning writes", func(t *testing.T) {
-		db, err := database.New(filepath.Join(t.TempDir(), "direct-write-restore.db"))
+		db, err := database.New(poolTestPath(t, "direct-write-restore.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -561,7 +596,7 @@ func TestSuccessfulAutomationOperationsRestoreBusyTimeoutBeforePoolRelease(t *te
 	})
 
 	t.Run("resume", func(t *testing.T) {
-		db, err := database.New(filepath.Join(t.TempDir(), "resume-restore.db"))
+		db, err := database.New(poolTestPath(t, "resume-restore.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -579,7 +614,7 @@ func TestSuccessfulAutomationOperationsRestoreBusyTimeoutBeforePoolRelease(t *te
 	})
 
 	t.Run("dispatch claim", func(t *testing.T) {
-		db, err := database.New(filepath.Join(t.TempDir(), "claim-restore.db"))
+		db, err := database.New(poolTestPath(t, "claim-restore.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -608,7 +643,7 @@ func TestSuccessfulAutomationOperationsRestoreBusyTimeoutBeforePoolRelease(t *te
 }
 
 func TestExecutionRepoPeriodicOutputCannotOverwriteTerminalOutput(t *testing.T) {
-	db, err := database.New(filepath.Join(t.TempDir(), "stream-output.db"))
+	db, err := database.New(poolTestPath(t, "stream-output.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,7 +679,7 @@ func TestExecutionRepoPeriodicOutputCannotOverwriteTerminalOutput(t *testing.T) 
 }
 
 func TestAutomationRepoConcurrentLeaseAdmitsExactlyOnceWithFilePool(t *testing.T) {
-	db, err := database.New(filepath.Join(t.TempDir(), "automation-claim.db"))
+	db, err := database.New(poolTestPath(t, "automation-claim.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -694,7 +729,7 @@ func TestAutomationRepoConcurrentLeaseAdmitsExactlyOnceWithFilePool(t *testing.T
 }
 
 func TestThreadInputSteeringPreparationAndPromotionAreAtomicWithFilePool(t *testing.T) {
-	db, err := database.New(filepath.Join(t.TempDir(), "thread-input.db"))
+	db, err := database.New(poolTestPath(t, "thread-input.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -783,7 +818,7 @@ func TestThreadInputSteeringPreparationAndPromotionAreAtomicWithFilePool(t *test
 }
 
 func TestTaskRepoConcurrentClaimAdmitsExactlyOnceWithFilePool(t *testing.T) {
-	db, err := database.New(filepath.Join(t.TempDir(), "task-claim.db"))
+	db, err := database.New(poolTestPath(t, "task-claim.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
