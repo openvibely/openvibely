@@ -244,7 +244,7 @@ jobs:
           disable_search: true
 
   packaged-update:
-    name: Packaged update (${{ matrix.os }}, ${{ matrix.arch }})
+    name: Packaged update (${{ matrix.os }}, ${{ matrix.arch }})${{ matrix.binary_only && ' - binary' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -255,6 +255,10 @@ jobs:
             arch: arm64
           - os: macos-15-intel
             arch: amd64
+            desktop_only: true
+          - os: macos-15-intel
+            arch: amd64
+            binary_only: true
           - os: macos-latest
             arch: arm64
           - os: windows-latest
@@ -265,8 +269,31 @@ jobs:
     steps:
       - name: Check out repo
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+
+      - name: Check whether packaged apps or update tests could have changed
+        id: scope
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Compare the actual merge tree to its base, including both sides of
+          # renames. Any missing history or unexpected path keeps full coverage.
+          if [[ "$(git rev-parse HEAD^1)" == "$BASE_SHA" ]] &&
+            git diff --quiet --no-renames "$BASE_SHA" HEAD -- . \
+              ':(exclude,glob)web/templates/pages/*_test.go' \
+              ':(exclude,glob)web/templates/components/*_test.go' \
+              ':(exclude,glob)internal/handler/*_test.go' \
+              ':(exclude,glob)internal/service/*_test.go' \
+              ':(exclude,glob)internal/persistence/sqlite/*_test.go' \
+              ':(exclude,glob)internal/persistence/sqlite/database/*_test.go'; then
+            echo "tests_only=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Go
+        if: steps.scope.outputs.tests_only != 'true' || !matrix.binary_only
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
@@ -306,12 +333,13 @@ jobs:
         run: dbus-run-session -- go test ./cmd/desktop -run '^TestNativeDesktopNavigation$' -v -count=1 -timeout 900s
 
       - name: Test native desktop navigation and authentication on macOS and Windows
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && !matrix.binary_only
         env:
           OPENVIBELY_RUN_NATIVE_UI: "1"
         run: go test ./cmd/desktop -run '^TestNativeDesktopNavigation$' -v -count=1 -timeout 900s
 
       - name: Test native Wails desktop scrolling and alignment
+        if: ${{ !matrix.binary_only }}
         env:
           OPENVIBELY_RUN_NATIVE_UI: "1"
         run: go test ./internal/handler -run '^(TestTaskNativeWheelPagingInWails|TestNativePanelScrollIsolationInWails|TestNativeDesktopTaskListAlignment)$' -count=1 -timeout 1020s
@@ -323,19 +351,19 @@ jobs:
         run: go test -tags gtk3 ./cmd/desktop -run '^TestNativeLinuxComposerPNGDrop$' -count=1 -timeout 180s
 
       - name: Test native composer file drops on macOS and Windows
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && !matrix.binary_only
         env:
           OPENVIBELY_RUN_NATIVE_UI: "1"
         run: go test ./internal/handler -run '^TestNativeComposerFileDropsInWails$' -count=1 -timeout 300s
 
       - name: Test native WebKit storage isolation
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !matrix.binary_only
         env:
           OPENVIBELY_RUN_NATIVE_UI: "1"
         run: go test -tags=openvibely_native_ui ./web/templates/pages -run '^TestNativeWebKitStorageIsolation$' -count=1 -timeout=120s
 
       - name: Test native macOS desktop authentication and zoom
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !matrix.binary_only
         env:
           OPENVIBELY_RUN_NATIVE_UI: "1"
         run: go test -tags=openvibely_native_ui ./cmd/desktop -run '^TestDesktop(Authentication|CommandMinus)InNativeWebView$' -count=1 -timeout=120s
@@ -351,11 +379,13 @@ jobs:
         run: go test ./internal/handler -run '^TestNativeWindowsStorageIsolation$' -count=1 -timeout=180s
 
       - name: Test native shell selection and execution
+        if: ${{ !matrix.binary_only }}
         run: |
           go test ./pkg/executionenv -count=1 -timeout 60s
           go test ./pkg/agenttools -run "TestNativeShellToolAndLegacyAlias|TestProcess" -count=1 -timeout 60s
 
       - name: Run native packaged-update tests
+        if: ${{ !matrix.binary_only }}
         shell: bash
         run: go test ./internal/update -count=1 -timeout 120s -coverpkg=./internal/update -coverprofile=coverage.update-native.out
 
@@ -363,6 +393,7 @@ jobs:
       # slow Windows ARM64 runners to finish individual recovery deadlines, and
       # report subtest durations so aggregate timeouts remain diagnosable.
       - name: Run binary packaged update E2E
+        if: ${{ !matrix.desktop_only && steps.scope.outputs.tests_only != 'true' }}
         shell: bash
         env:
           OPENVIBELY_UPDATE_E2E: "1"
@@ -372,6 +403,7 @@ jobs:
         run: go test ./internal/update -run '^TestPackagedUpdateE2E$' -v -count=1 -timeout 1200s -coverpkg=./internal/update -coverprofile=coverage.update-binary.out
 
       - name: Run desktop packaged update E2E
+        if: ${{ !matrix.binary_only && steps.scope.outputs.tests_only != 'true' }}
         shell: bash
         env:
           OPENVIBELY_UPDATE_E2E: "1"
@@ -382,7 +414,7 @@ jobs:
         run: go test ./internal/update -run '^TestPackagedUpdateE2E$' -v -count=1 -timeout 1200s -coverpkg=./internal/update -coverprofile=coverage.update-desktop.out
 
       - name: Run automatic binary update scenarios
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !matrix.desktop_only && steps.scope.outputs.tests_only != 'true' }}
         shell: bash
         env:
           OPENVIBELY_UPDATE_E2E: "1"
@@ -392,7 +424,7 @@ jobs:
         run: go test ./internal/update -run '^TestAutomaticPackagedUpdateE2E$' -v -count=1 -timeout 2400s -coverpkg=./internal/update -coverprofile=coverage.update-auto-binary.out
 
       - name: Run automatic desktop update scenarios
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !matrix.binary_only && steps.scope.outputs.tests_only != 'true' }}
         shell: bash
         env:
           OPENVIBELY_UPDATE_E2E: "1"
@@ -403,10 +435,15 @@ jobs:
         run: go test ./internal/update -run '^TestAutomaticPackagedUpdateE2E$' -v -count=1 -timeout 2400s -coverpkg=./internal/update -coverprofile=coverage.update-auto-desktop.out
 
       - name: Upload packaged-update coverage reports to Codecov
+        if: steps.scope.outputs.tests_only != 'true' || !matrix.binary_only
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: coverage.update-native.out,coverage.update-binary.out,coverage.update-desktop.out,coverage.update-auto-binary.out,coverage.update-auto-desktop.out
+          files: >-
+            ${{ steps.scope.outputs.tests_only == 'true' && 'coverage.update-native.out' ||
+                matrix.binary_only && 'coverage.update-binary.out,coverage.update-auto-binary.out' ||
+                matrix.desktop_only && 'coverage.update-native.out,coverage.update-desktop.out,coverage.update-auto-desktop.out' ||
+                'coverage.update-native.out,coverage.update-binary.out,coverage.update-desktop.out,coverage.update-auto-binary.out,coverage.update-auto-desktop.out' }}
           disable_search: true
           flags: packaged-update-${{ matrix.os }}-${{ matrix.arch }}
 
