@@ -20,6 +20,7 @@ type AutomationDispatcher struct {
 	taskRepo       persistence.TaskStore
 	workerSvc      *WorkerService
 	claimant       string
+	wake           chan struct{}
 	interval       time.Duration
 	lease          time.Duration
 	cancel         context.CancelFunc
@@ -33,6 +34,7 @@ func NewAutomationDispatcher(automationRepo persistence.AutomationStore, taskRep
 		taskRepo:       taskRepo,
 		workerSvc:      workerSvc,
 		claimant:       "automation-dispatcher-" + persistence.NewID(),
+		wake:           make(chan struct{}, 1),
 		interval:       time.Second,
 		lease:          time.Minute,
 	}
@@ -65,6 +67,15 @@ func (d *AutomationDispatcher) Stop() {
 	d.wg.Wait()
 }
 
+// Wake requests another drain after a manual run commits. One pending signal
+// covers any number of new rows, including rows added during a drain.
+func (d *AutomationDispatcher) Wake() {
+	select {
+	case d.wake <- struct{}{}:
+	default:
+	}
+}
+
 func (d *AutomationDispatcher) run(ctx context.Context) {
 	d.drain(ctx)
 	ticker := time.NewTicker(d.interval)
@@ -74,8 +85,9 @@ func (d *AutomationDispatcher) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			d.drain(ctx)
+		case <-d.wake:
 		}
+		d.drain(ctx)
 	}
 }
 
