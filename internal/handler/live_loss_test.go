@@ -16,7 +16,7 @@ func TestLiveNotificationLossTriggersReconcile(t *testing.T) {
 			tc, _ := liveTestServer(t)
 			h := tc.handler
 			h.computerSvc = service.NewProjectComputerService(h.projectRepo, liveComputerFixture{})
-			ctx, cancel := context.WithCancel(t.Context())
+			ctx, cancel := context.WithCancel(targetOwnerContext(t))
 			defer cancel()
 			subscribed := make(chan struct{})
 			release := make(chan struct{})

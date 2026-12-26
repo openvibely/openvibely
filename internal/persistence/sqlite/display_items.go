@@ -22,11 +22,12 @@ const displayItemTextSQL = displayindex.ItemTextSQL
 
 // Execution reads and text exports project current display items into the output
 // string expected by existing callers. Live reconnects use ReadOutputAfter.
-const finalizedDisplayOutputSQL = `COALESCE((SELECT group_concat(rendered, '') FROM (
- SELECT head.position, head.item_id, ` + displayItemTextSQL + ` AS rendered
+const orderedDisplayItemsSQL = `SELECT head.position, head.item_id, ` + displayItemTextSQL + ` AS rendered
  FROM conversation_items head JOIN conversation_items base ON base.sequence=COALESCE(NULLIF(head.snapshot_sequence,0),head.sequence)
  WHERE head.execution_id=executions.id AND head.generation=0 AND head.lane='display' AND head.is_current=1 AND head.operation!='remove'
- ORDER BY head.position,head.item_id)), '')`
+ ORDER BY head.position,head.item_id`
+
+const finalizedDisplayOutputSQL = `COALESCE((SELECT group_concat(rendered, '') FROM (` + orderedDisplayItemsSQL + `)), '')`
 
 const streamOutputSQL = `COALESCE((SELECT group_concat(text,'') FROM (
  SELECT text FROM execution_stream_text WHERE execution_id=executions.id ORDER BY end_offset)), '')`
@@ -86,6 +87,9 @@ func (r *ExecutionRepo) AppendOutput(ctx context.Context, id, output string) err
 		return nil
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			return err
+		}
 		for rest := output; len(rest) > 0; {
 			n := min(32<<10, len(rest))
 			for n < len(rest) && !utf8.RuneStart(rest[n]) {
@@ -125,6 +129,9 @@ func (r *ExecutionRepo) FinalizeOutput(ctx context.Context, id, output string) e
 }
 func (r *ExecutionRepo) replaceRunningOutput(ctx context.Context, id, output, operation string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			return err
+		}
 		var state models.ExecutionStatus
 		err := tx.QueryRowContext(ctx, `SELECT status FROM executions WHERE id=?`, id).Scan(&state)
 		if err == sql.ErrNoRows {

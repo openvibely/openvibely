@@ -7,14 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-
-	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"strings"
 	"testing"
 	"time"
 
+	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
 	"github.com/stretchr/testify/assert"
@@ -26,11 +26,12 @@ type guestTestTransport func(*http.Request) (*http.Response, error)
 func (f guestTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestManagedGuestChatToolCallAndRevocation(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := teststores.New(t).Stores.LLMConfigs
 	cfg := models.LLMConfig{Name: "Guest", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, PresetSlug: "openvibely", BaseURL: managedinference.Origin + "/inference/v1", OAuthScopes: "openvibely:guest", Model: "free", Transport: "chat_completions", OAuthAccessToken: "ovg_" + strings.Repeat("t", 43), OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
-	require.NoError(t, repo.Create(t.Context(), &cfg))
+	require.NoError(t, repo.Create(ctx, &cfg))
 	adapter := NewWithConfigRepo(repo, nil, nil)
-	client, finalize, err := adapter.client(t.Context(), cfg)
+	client, finalize, err := adapter.client(ctx, cfg)
 	require.NoError(t, err)
 	calls, tools := 0, 0
 	revoked := false
@@ -54,20 +55,20 @@ func TestManagedGuestChatToolCallAndRevocation(t *testing.T) {
 		tools++
 		return "checked", false, nil
 	}}
-	_, err = client.SendCompletions(t.Context(), "inspect", opts)
+	_, err = client.SendCompletions(ctx, "inspect", opts)
 	require.NoError(t, err)
 	require.Equal(t, 1, tools)
 	require.Equal(t, 2, calls)
 	revoked = true
-	_, err = client.SendCompletions(t.Context(), "again", opts)
+	_, err = client.SendCompletions(ctx, "again", opts)
 	require.Error(t, err)
 	require.Equal(t, 3, calls, "revocation must not retry or mint another guest")
-	_, _, err = adapter.client(t.Context(), cfg)
+	_, _, err = adapter.client(ctx, cfg)
 	require.Error(t, err)
 }
 
 func TestManagedGuestUpgradeRefreshesExistingModel(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := teststores.New(t).Stores.LLMConfigs
 	guest := &models.LLMConfig{Name: "Guest owner", Model: "pending-discovery", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, PresetSlug: "openvibely", BaseURL: managedinference.Origin + "/inference/v1", OAuthScopes: "openvibely:guest"}
 	p, err := repo.CreateProviderConnection(ctx, guest, "OpenVibely")
@@ -127,7 +128,7 @@ func TestManagedGuestUpgradeRefreshesExistingModel(t *testing.T) {
 func TestManagedGuestExpirationBetweenToolCalls(t *testing.T) {
 	for _, failure := range []string{"expired", "expiring", "revoked", "unexpired", "retry-revoked"} {
 		t.Run(failure, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			repo := teststores.New(t).Stores.LLMConfigs
 			cfg := models.LLMConfig{Name: "Guest", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, PresetSlug: "openvibely", BaseURL: managedinference.Origin + "/inference/v1", OAuthScopes: "openvibely:guest", Model: "free", Transport: "chat_completions", OAuthAccessToken: "ovg_" + strings.Repeat("a", 43), OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 			require.NoError(t, repo.Create(ctx, &cfg))

@@ -64,7 +64,7 @@ func newUpcomingBenchmarkDB(b *testing.B, taskCount, promptSize int) (*sql.DB, s
 	taskRepo := NewTaskRepo(db, nil)
 
 	project := &models.Project{Name: "Benchmark Project", RepoPath: "/tmp/bench"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		b.Fatalf("creating benchmark project: %v", err)
 	}
 
