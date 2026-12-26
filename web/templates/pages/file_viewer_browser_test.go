@@ -94,6 +94,9 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 			name := strings.TrimPrefix(r.URL.Path, "/fixture/")
 			kind := components.FilePreviewKind(name)
 			text := map[string]string{"access.LOG": accessLog, "example.txt": "const sample = 42;", "labels.json": splitEmoji, "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
+			if name == "bundle.min.js" {
+				text = strings.Repeat("a('<b>');", 8000)
+			}
 			if r.URL.Query().Get("view") == "1" {
 				w.Header().Set("Content-Type", "text/html")
 				if name == "document.docx" {
@@ -188,6 +191,12 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 		if got := b.evaluate(`String(typeof window.hljs === 'undefined' && !document.querySelector('#image-gallery [data-file-code] *'))`); got != "true" {
 			t.Fatal("log preview loaded the highlighter or interpreted log text as markup")
 		}
+		b.click("[data-file-close]")
+		b.evaluate(`window.OVFileViewer.open('/fixture/bundle.min.js'); 'open'`)
+		b.waitFor("large minified bundle preserves literal source without highlighting", `(() => {
+			const code = document.querySelector('#image-gallery [data-file-code]');
+			return String(code?.textContent === "a('<b>');".repeat(8000) && !code.children.length && typeof window.hljs === 'undefined');
+		})()`, "true")
 		b.click("[data-file-close]")
 		b.evaluate(`window.OVFileViewer.open('/fixture/example.txt'); 'open'`)
 		b.waitFor("text file highlighted on demand", `document.querySelector('#image-gallery [data-file-code][data-highlighted]')?.textContent||''`, "const sample = 42;")
