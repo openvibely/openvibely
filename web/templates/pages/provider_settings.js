@@ -377,7 +377,7 @@
       if (invalid === workers && workers.validity.rangeOverflow) {
         error.textContent = 'Max workers cannot exceed the global worker limit of ' + workers.max + '.';
       } else if (invalid.dataset.setting === 'temperature') {
-        error.textContent = 'Enter a temperature from 0 to 2 in steps of 0.1.';
+        error.textContent = 'Enter a temperature from 0 to 2.';
       } else {
         error.textContent = label + ' must be a whole number of 0 or more.';
       }
