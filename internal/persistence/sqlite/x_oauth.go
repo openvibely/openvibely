@@ -124,9 +124,6 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 				if err = channelChange(q.ExecContext(ctx, `INSERT INTO channel_runtime(connection_id,checkpoint) SELECT ?,coalesce((SELECT value FROM app_settings WHERE key='x_mentions_since_id'),'') FROM app_settings WHERE key='x_account_id' AND value=?`, c.ID, c.Account)); err != nil {
 					return err
 				}
-				if _, err = q.ExecContext(ctx, `INSERT INTO app_settings(key,value) VALUES('x_configuration_id',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "managed:"+c.ID); err != nil {
-					return err
-				}
 				if _, err = q.ExecContext(ctx, `UPDATE channel_targets SET connection_id=? WHERE platform='x' AND project_id=? AND connection_id IN ('','legacy:x') AND target_id='me' AND NOT EXISTS(SELECT 1 FROM channel_connections WHERE id='legacy:x' AND account<>?)`, c.ID, project, c.Account); err != nil {
 					return err
 				}

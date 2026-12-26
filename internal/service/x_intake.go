@@ -427,7 +427,7 @@ func (x *XAccounts) adapter(c channel.Connection, e channel.Event) *XService {
 	s.SetRuntime(b.agentRepo, b.chatBroadcaster, b.executionStreamHub, b.channelChatRunner, b.channelTaskRunner, b.queuedTurnPromoter, b.queuedTaskThreadPromoter, x.router)
 	s.workerSvc = b.workerSvc
 	s.managed = &e
-	s.me = XUser{ID: c.Account, Username: c.DisplayName}
+	s.me = XUser{ID: c.Account}
 	return s
 }
 
