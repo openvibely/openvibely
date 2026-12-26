@@ -34,7 +34,7 @@ func TestModelActivityAttributesSharedTaskEffortWithoutDuplicatingCombinedTasks(
 		t.Fatal(err)
 	}
 	filter := persistence.AnalyticsDashboardFilter{ProjectID: "p", View: "models", GroupBy: "month", DateFrom: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), DateTo: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)}
-	dashboard, err := NewExecutionRepo(db).GetAnalyticsDashboard(context.Background(), filter)
+	dashboard, err := NewExecutionRepo(db).GetAnalyticsDashboard(persistence.WithServerMaintenance(context.Background()), filter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestModelEffortTrendsUseActivityDates(t *testing.T) {
 	}
 	filter := persistence.AnalyticsDashboardFilter{ProjectID: "p", View: "models", GroupBy: "day", DateFrom: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), DateTo: time.Date(2026, 9, 5, 0, 0, 0, 0, time.UTC)}
 	repo := NewExecutionRepo(db)
-	dashboard, err := repo.GetAnalyticsDashboard(context.Background(), filter)
+	dashboard, err := repo.GetAnalyticsDashboard(persistence.WithServerMaintenance(context.Background()), filter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestModelEffortTrendsUseActivityDates(t *testing.T) {
 		t.Fatalf("period comparison changed: %+v", a)
 	}
 	filter.GroupBy = "month"
-	monthly, err := repo.GetAnalyticsDashboard(context.Background(), filter)
+	monthly, err := repo.GetAnalyticsDashboard(persistence.WithServerMaintenance(context.Background()), filter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestModelEffortTrendsUseActivityDates(t *testing.T) {
 	filter.GroupBy = "day"
 	filter.DateFrom = time.Date(2026, 9, 2, 0, 0, 0, 0, time.UTC)
 	filter.DateTo = time.Date(2026, 9, 3, 0, 0, 0, 0, time.UTC)
-	narrowed, err := repo.GetAnalyticsDashboard(context.Background(), filter)
+	narrowed, err := repo.GetAnalyticsDashboard(persistence.WithServerMaintenance(context.Background()), filter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestModelAnalyticsIncludesUsageWithoutConfigurationOrExecution(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	dashboard, err := NewExecutionRepo(db).GetAnalyticsDashboard(context.Background(), persistence.AnalyticsDashboardFilter{ProjectID: "p", View: "models", GroupBy: "day"})
+	dashboard, err := NewExecutionRepo(db).GetAnalyticsDashboard(persistence.WithServerMaintenance(context.Background()), persistence.AnalyticsDashboardFilter{ProjectID: "p", View: "models", GroupBy: "day"})
 	if err != nil {
 		t.Fatal(err)
 	}

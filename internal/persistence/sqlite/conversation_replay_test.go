@@ -12,7 +12,7 @@ import (
 
 func TestRecorderPreservesMetadataAndDurableRecoveryOnFailure(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	recorder := transcript.NewRecorder(repo, owner)
 	header := transcript.ReplayHeader{Format: "array", UserContent: "user", AssistantContent: "answer", ReasoningContent: "reason", ReasoningAuthoritative: true}
 	require.NoError(t, recorder.Save(ctx, header, []any{"<>& café\n"}))
@@ -48,12 +48,13 @@ func TestRecorderPreservesMetadataAndDurableRecoveryOnFailure(t *testing.T) {
 
 func TestRowReplayMatchesLegacyAndCheckpoint(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	recorder := transcript.NewRecorder(repo, owner)
 	header := transcript.ReplayHeader{Format: "envelope", ItemsKey: "responses_input", UserContent: "user"}
-	require.NoError(t, recorder.Save(t.Context(), header, []any{map[string]any{"role": "user", "content": "hello"}, map[string]any{"type": "reasoning", "encrypted_content": "private"}}))
-	rows, err := repo.ReplayRowsByExecutionIDs(t.Context(), []string{owner.ExecutionID})
+	require.NoError(t, recorder.Save(ctx, header, []any{map[string]any{"role": "user", "content": "hello"}, map[string]any{"type": "reasoning", "encrypted_content": "private"}}))
+	rows, err := repo.ReplayRowsByExecutionIDs(ctx, []string{owner.ExecutionID})
 	require.NoError(t, err)
-	legacy, err := repo.ReplayMessagesByExecutionIDs(t.Context(), []string{owner.ExecutionID})
+	legacy, err := repo.ReplayMessagesByExecutionIDs(ctx, []string{owner.ExecutionID})
 	require.NoError(t, err)
 	got := rows[owner.ExecutionID][0]
 	require.Empty(t, got.TranscriptJSON)

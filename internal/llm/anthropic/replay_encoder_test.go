@@ -1,7 +1,6 @@
 package anthropic
 
 import (
-	"context"
 	"encoding/json"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -12,18 +11,19 @@ import (
 )
 
 func TestReplayEncodingReflectsContentChanges(t *testing.T) {
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "Replay mutation", Category: models.CategoryChat, Status: models.StatusCompleted}
-	require.NoError(t, stores.Tasks.Create(context.Background(), task))
+	require.NoError(t, stores.Tasks.Create(ctx, task))
 	execution := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
-	require.NoError(t, stores.Executions.Create(context.Background(), execution))
+	require.NoError(t, stores.Executions.Create(ctx, execution))
 	recorder := transcript.NewRecorder(stores.Executions, models.ConversationOwner{ExecutionID: execution.ID})
 	save := func(history anthropicEnvironmentReplay) (string, error) {
 		env, _ := json.Marshal(history.Environment)
-		if err := recorder.Save(context.Background(), transcript.ReplayHeader{Format: "envelope", ItemsKey: "messages", Envelope: map[string]json.RawMessage{"anthropic_execution_environment": env}}, transcript.Values(history.Messages)); err != nil {
+		if err := recorder.Save(ctx, transcript.ReplayHeader{Format: "envelope", ItemsKey: "messages", Envelope: map[string]json.RawMessage{"anthropic_execution_environment": env}}, transcript.Values(history.Messages)); err != nil {
 			return "", err
 		}
-		saved, err := stores.Executions.ReplayMessagesByExecutionIDs(context.Background(), []string{execution.ID})
+		saved, err := stores.Executions.ReplayMessagesByExecutionIDs(ctx, []string{execution.ID})
 		if err != nil {
 			return "", err
 		}

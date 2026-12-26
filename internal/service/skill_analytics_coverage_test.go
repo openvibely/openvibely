@@ -14,7 +14,7 @@ import (
 
 func TestSkillAnalyticsInstrumentationRecordsSelectionViewAndEditEvents(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	repo := storeEnv.Stores.SkillAnalytics
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks

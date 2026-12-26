@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -12,7 +13,7 @@ import (
 // Exact projection checks belong to the backend; application tests measure physical reads.
 func TestTaskDetailReadShapes(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	checks := []struct {
 		name      string
 		read      func() error

@@ -15,7 +15,7 @@ func (r *ExecutionRepo) StartStructuredOutput(ctx context.Context, id string) (i
 	err := r.db.QueryRowContext(ctx, `SELECT status,
  COALESCE((SELECT max(position)+1 FROM conversation_items WHERE execution_id=executions.id AND generation=0 AND lane='display' AND is_current=1),0),
  EXISTS(SELECT 1 FROM execution_stream_text WHERE execution_id=executions.id)
- FROM executions WHERE id=?`, id).Scan(&status, &position, &raw)
+ FROM executions WHERE id=? AND `+executionAccessPredicate(ctx, true), id).Scan(&status, &position, &raw)
 	if err != nil {
 		return 0, err
 	}
@@ -29,6 +29,9 @@ func (r *ExecutionRepo) StartStructuredOutput(ctx context.Context, id string) (i
 // completion calls supplying the same text can skip legacy parsing/replacement.
 func (r *ExecutionRepo) SealStructuredOutput(ctx context.Context, id string, digest []byte, total int) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireExecutionEdit(ctx, tx, id); err != nil {
+			return err
+		}
 		result, err := tx.ExecContext(ctx, `UPDATE executions SET display_digest=?,display_has_plan=EXISTS(SELECT 1 FROM execution_display_plans WHERE execution_id=executions.id AND content!='') WHERE id=? AND status='running'
  AND NOT EXISTS(SELECT 1 FROM execution_stream_text WHERE execution_id=executions.id)
  AND COALESCE((SELECT sum(display_bytes) FROM conversation_items WHERE execution_id=executions.id AND generation=0 AND lane='display' AND is_current=1 AND operation!='remove'),0)=?`, digest, id, total)

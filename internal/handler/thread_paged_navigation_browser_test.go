@@ -118,7 +118,7 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
 			ex.StartedAt = time.Unix(int64(i+1), 0)
 			ex.IsFollowup = i > 0
 		})
-		require.NoError(t, h.execRepo.Complete(t.Context(), ex.ID, models.ExecCompleted, s.Output, "", 0, 0))
+		require.NoError(t, h.execRepo.Complete(testOrgContext(t), ex.ID, models.ExecCompleted, s.Output, "", 0, 0))
 	}
 	path := "/tasks/" + task.ID
 	runner := fmt.Sprintf(`<script>

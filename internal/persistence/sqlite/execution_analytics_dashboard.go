@@ -1673,5 +1673,9 @@ func analyticsProjectPredicate(ctx context.Context, column, projectID string) st
 	if models.IsAggregateProject(projectID) {
 		return "(? != '' AND " + aggregateProjectPredicate(ctx, column, projectID, false) + ")"
 	}
-	return column + " = ?"
+	scope := accessibleProjectPredicate(ctx, column, false)
+	if scope == "1=1" {
+		return column + " = ?"
+	}
+	return "(" + column + " = ? AND " + scope + ")"
 }

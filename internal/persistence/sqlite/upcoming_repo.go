@@ -142,10 +142,8 @@ func (r *UpcomingRepo) ListUpcomingScheduledTasks(ctx context.Context, projectID
 }
 
 func (r *UpcomingRepo) listUpcomingTasks(ctx context.Context, query string, args ...any) ([]models.UpcomingTask, error) {
-	if aggregate := stringArg(args, 1); models.IsAggregateProject(aggregate) {
-		query = strings.ReplaceAll(query, "t.project_id = ?", analyticsProjectPredicate(ctx, "t.project_id", aggregate))
-	}
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	query = strings.ReplaceAll(query, "t.project_id = ?", analyticsProjectPredicate(ctx, "t.project_id", stringArg(args, 1)))
+	rows, err := r.db.QueryContext(ctx, catalogScope(ctx)+query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -153,13 +151,13 @@ func (r *UpcomingRepo) listUpcomingTasks(ctx context.Context, query string, args
 	return r.scanUpcomingTasks(rows)
 }
 
-// historyOutputPreviewLen is the maximum bytes of e.output fetched for the
+// historyOutputPreviewLen is the maximum characters of output fetched for the
 // Reflection/History page. The template renders at most 300 chars via
 // truncatePrompt, so selecting the full output column (50–500 KB) wastes
 // bandwidth and memory. SUBSTR always returns at most this many characters.
 const historyOutputPreviewLen = 400
 
-// historyErrorPreviewLen is the maximum bytes of e.error_message fetched.
+// historyErrorPreviewLen is the maximum characters of e.error_message fetched.
 // The template renders at most 200 chars, so we cap at 250 to leave a margin.
 const historyErrorPreviewLen = 250
 
@@ -167,11 +165,22 @@ const historyErrorPreviewLen = 250
 // multi-MB reads on high-volume projects.
 const historyExecutionLimit = 200
 
+// Render a few ordered display items first. If fewer than four exist, only
+// pending stream text can follow them. If four short items do not cover the
+// preview, fall back to the complete projection. SQLite length and substr
+// both count characters, unlike the byte offsets used for reconnects.
+var historyOutputSQL = strings.ReplaceAll(`(SELECT CASE
+ WHEN n < 4 THEN prefix || `+streamOutputSQL+`
+ WHEN length(prefix) >= ? THEN prefix
+ ELSE `+displayOutputSQL+` END
+ FROM (SELECT count(*) AS n, COALESCE(group_concat(rendered, ''), '') AS prefix
+ FROM (`+orderedDisplayItemsSQL+` LIMIT 4)))`, "executions.id", "e.id")
+
 // ListRecentExecutions returns executions completed within the given time range
 func (r *UpcomingRepo) ListRecentExecutions(ctx context.Context, projectID string, since time.Time) ([]models.HistoryExecution, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT e.id, e.task_id, COALESCE(e.agent_config_id, ''), e.status,
-			SUBSTR(`+executionOutputSelectAlias+`, 1, ?),
+			SUBSTR(`+historyOutputSQL+`, 1, ?),
 			SUBSTR(e.error_message, 1, ?),
 			e.tokens_used, e.duration_ms, e.started_at, e.completed_at,
 			t.title as task_title, t.project_id,
@@ -182,7 +191,7 @@ func (r *UpcomingRepo) ListRecentExecutions(ctx context.Context, projectID strin
 		 WHERE `+analyticsProjectPredicate(ctx, "t.project_id", projectID)+` AND t.category NOT IN ('chat','page_chat') AND e.started_at >= ?
 		 ORDER BY e.started_at DESC
 		 LIMIT ?`,
-		historyOutputPreviewLen, historyErrorPreviewLen, projectID, since, historyExecutionLimit)
+		historyOutputPreviewLen, historyOutputPreviewLen, historyErrorPreviewLen, projectID, since, historyExecutionLimit)
 	if err != nil {
 		return nil, fmt.Errorf("listing recent executions: %w", err)
 	}

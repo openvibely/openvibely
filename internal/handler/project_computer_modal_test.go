@@ -17,7 +17,7 @@ func TestProjectModalComputerPreference(t *testing.T) {
 	rec := tc.HTTP().Post("/projects").WithForm(form).Execute()
 	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
 	id := strings.TrimPrefix(rec.Header().Get("Location"), "/tasks?project_id=")
-	state, err := tc.handler.computerSvc.Get(t.Context(), id)
+	state, err := tc.handler.computerSvc.Get(targetOwnerContext(t), id)
 	require.NoError(t, err)
 	require.False(t, state.Enabled)
 	rec = tc.HTTP().Get("/projects/" + id + "/edit").Execute()
@@ -28,7 +28,7 @@ func TestProjectModalComputerPreference(t *testing.T) {
 	form.Set("computer_enabled", "on")
 	rec = tc.HTTP().Put("/projects/" + id).WithForm(form).Execute()
 	require.Less(t, rec.Code, 400, rec.Body.String())
-	state, err = tc.handler.computerSvc.Get(t.Context(), id)
+	state, err = tc.handler.computerSvc.Get(targetOwnerContext(t), id)
 	require.NoError(t, err)
 	require.True(t, state.Enabled)
 	rec = tc.HTTP().Get("/projects/new").Execute()
@@ -39,7 +39,7 @@ func TestProjectModalComputerPreference(t *testing.T) {
 func TestProjectModalComputerSaveOrder(t *testing.T) {
 	tc, app := organizationTestApp(t, false)
 	tc.echo = app
-	h, ctx := tc.handler, t.Context()
+	h, ctx := tc.handler, targetOwnerContext(t)
 	h.computerSvc = service.NewProjectComputerService(h.projectRepo, liveComputerFixture{})
 	project := createProject(t, h, "Original")
 	path := "/projects/" + project.ID

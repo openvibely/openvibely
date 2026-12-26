@@ -22,11 +22,13 @@ func (r *TaskCommitStatRepo) UpsertProducedCommitStat(ctx context.Context, stat 
 	if stat == nil {
 		return fmt.Errorf("task commit stat is nil")
 	}
-	_, err := execBoundSQLite(ctx, r.db, `
+	result, err := execBoundSQLite(ctx, r.db, `
 		INSERT INTO task_commit_stats (
 			project_id, task_id, execution_id, commit_sha, short_sha, subject, author,
 			produced_at, insertions, deletions, files_changed, changed_files_json
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) SELECT t.project_id, t.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		FROM tasks t WHERE t.project_id=? AND t.id=? AND `+scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true)+`
+		AND (? IS NULL OR EXISTS (SELECT 1 FROM executions e WHERE e.id=? AND e.task_id=t.id))
 		ON CONFLICT(task_id, commit_sha) DO UPDATE SET
 			execution_id = excluded.execution_id,
 			short_sha = excluded.short_sha,
@@ -38,12 +40,17 @@ func (r *TaskCommitStatRepo) UpsertProducedCommitStat(ctx context.Context, stat 
 			files_changed = excluded.files_changed,
 			changed_files_json = excluded.changed_files_json,
 			updated_at = datetime('now')`,
-		stat.ProjectID, stat.TaskID, stat.ExecutionID, stat.CommitSHA, stat.ShortSHA, stat.Subject, stat.Author,
-		stat.ProducedAt, stat.Insertions, stat.Deletions, stat.FilesChanged, stat.ChangedFilesJSON)
+		stat.ExecutionID, stat.CommitSHA, stat.ShortSHA, stat.Subject, stat.Author,
+		stat.ProducedAt, stat.Insertions, stat.Deletions, stat.FilesChanged, stat.ChangedFilesJSON,
+		stat.ProjectID, stat.TaskID, stat.ExecutionID, stat.ExecutionID)
 	if err != nil {
 		return fmt.Errorf("upserting task commit stat: %w", err)
 	}
-	return nil
+	updated, err := result.RowsAffected()
+	if err == nil && updated == 0 {
+		return persistence.ErrProjectDenied
+	}
+	return err
 }
 
 func (r *TaskCommitStatRepo) FirstProducedCommitStatTime(ctx context.Context, projectID string) (time.Time, error) {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,7 +21,7 @@ func runningWindowFixture(n int) string {
 
 func TestRunningDisplayWindowsRoundTrip(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	source := "[Using tool: read_file | pending]\n" + runningWindowFixture(5000)
 	require.NoError(t, repo.AppendOutput(ctx, owner.ExecutionID, source))
 	initial, err := repo.GetDisplayExecutionTail(ctx, owner.ExecutionID)
@@ -107,7 +108,7 @@ func TestRunningWindowContextToolOffsets(t *testing.T) {
 
 func TestRunningWindowKeepsMainPlanProjection(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	plan := "<proposed_plan>keep approval</proposed_plan>\n"
 	source := plan + runningWindowFixture(200)
 	require.NoError(t, repo.AppendOutput(ctx, owner.ExecutionID, source))

@@ -32,6 +32,7 @@ func setupReviewHandlerForStores(t *testing.T, stores *teststores.Env, broadcast
 
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: broadcaster})
 	h, e := env.Handler, env.Echo
+	wireStreamingIdentity(h, stores.Stores)
 	projectSvc, llmConfigRepo, taskRepo, execRepo, mockLLM := env.ProjectSvc, env.LLMConfigRepo, env.TaskRepo, env.ExecRepo, env.LLM
 	env.WorkerSvc.SetProjectRepo(env.ProjectRepo)
 	env.WorkerSvc.SetTaskRepo(taskRepo)
@@ -43,9 +44,8 @@ func setupReviewHandlerForStores(t *testing.T, stores *teststores.Env, broadcast
 	env.LLMSvc.SetThreadInputRepo(threadInputRepo)
 
 	// Create a project and task
-	ctx := context.Background()
 	project := &models.Project{Name: "Review Test"}
-	if err := projectSvc.Create(ctx, project); err != nil {
+	if err := projectSvc.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
@@ -57,7 +57,7 @@ func setupReviewHandlerForStores(t *testing.T, stores *teststores.Env, broadcast
 		IsDefault:  true,
 		MaxWorkers: 0,
 	}
-	if err := llmConfigRepo.Create(ctx, agent); err != nil {
+	if err := llmConfigRepo.Create(testOrgContext(t), agent); err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 
@@ -69,7 +69,7 @@ func setupReviewHandlerForStores(t *testing.T, stores *teststores.Env, broadcast
 		Prompt:    "test prompt",
 		AgentID:   &agent.ID,
 	}
-	if err := taskRepo.Create(ctx, task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 
@@ -142,7 +142,7 @@ func TestAddReviewComment_MissingFields(t *testing.T) {
 
 func TestUpdateReviewComment(t *testing.T) {
 	h, e, reviewRepo, _, _, taskID := setupReviewHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	task, lookupErr := h.taskRepo.GetByID(ctx, taskID)
 	require.NoError(t, lookupErr)
 
@@ -183,7 +183,7 @@ func TestUpdateReviewComment(t *testing.T) {
 
 func TestDeleteReviewComment(t *testing.T) {
 	h, e, reviewRepo, _, _, taskID := setupReviewHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	task, lookupErr := h.taskRepo.GetByID(ctx, taskID)
 	require.NoError(t, lookupErr)
 
@@ -219,7 +219,7 @@ func TestDeleteReviewComment(t *testing.T) {
 
 func TestUpdateReviewComment_MissingText(t *testing.T) {
 	_, e, reviewRepo, _, _, taskID := setupReviewHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	comment := &models.ReviewComment{
 		TaskID:      taskID,
@@ -280,7 +280,7 @@ func TestSubmitReview_UsesBoundedChronologicalHistory(t *testing.T) {
 	stores := teststores.New(t, teststores.WithIOCounting(), teststores.WithBroadcaster(broadcaster))
 	counter := stores.IO
 	h, e, reviewRepo, execRepo, mockLLM, taskID := setupReviewHandlerForStores(t, stores, broadcaster)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	task, err := h.taskRepo.GetByID(ctx, taskID)
 	require.NoError(t, err)
@@ -341,7 +341,7 @@ func TestSubmitReview_UsesBoundedChronologicalHistory(t *testing.T) {
 
 func TestAddMultipleComments_SameFile(t *testing.T) {
 	_, e, reviewRepo, _, _, taskID := setupReviewHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Add two comments to different lines
 	for _, lineNum := range []string{"10", "20"} {
@@ -372,7 +372,7 @@ func TestAddMultipleComments_SameFile(t *testing.T) {
 
 func TestSubmitReview_WorktreeFailurePreservesExistingQueuedFIFO(t *testing.T) {
 	h, e, reviewRepo, execRepo, _, taskID := setupReviewHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := t.TempDir()
 	cmd := exec.Command("git", "init", "-b", "main")
@@ -423,7 +423,7 @@ func TestSubmitReview_WorktreeFailurePreservesExistingQueuedFIFO(t *testing.T) {
 
 func TestSubmitReview_RejectsForeignProjectTaskBeforeSideEffects(t *testing.T) {
 	h, e, reviewRepo, execRepo, mockLLM, foreignTaskID := setupReviewHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	foreignTask, err := h.taskRepo.GetByID(ctx, foreignTaskID)
 	require.NoError(t, err)
@@ -476,7 +476,7 @@ func TestSubmitReview_RejectsForeignProjectTaskBeforeSideEffects(t *testing.T) {
 
 func TestSubmitReview_CreatesFollowupExecutionAndClearsComments(t *testing.T) {
 	h, e, reviewRepo, execRepo, mockLLM, taskID := setupReviewHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	reviewGoal := "Review follow-ups must preserve the persisted task goal context"
 	goal, err := h.taskGoalSvc.SetGoal(ctx, taskID, reviewGoal, service.GoalOptions{})
 	if err != nil {
@@ -602,7 +602,7 @@ func TestSubmitReview_ConcurrentSaveAndEditSurviveSubmission(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, e, reviewRepo, execRepo, _, taskID := setupReviewHandler(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 
 			if tc.queued {
 				task, err := h.taskRepo.GetByID(ctx, taskID)
@@ -668,7 +668,7 @@ func TestSubmitReview_ConcurrentSaveAndEditSurviveSubmission(t *testing.T) {
 
 func TestReviewCommentsWithAllProjectsSelected(t *testing.T) {
 	h, app, repo, _, _, taskID := setupReviewHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	task, err := h.taskSvc.GetByID(ctx, taskID)
 	require.NoError(t, err)
 	require.NoError(t, h.settingsRepo.Set(ctx, uiPreferenceSelectedProjectIDKey, models.AllProjectsID))

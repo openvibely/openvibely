@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +29,7 @@ func TestConnectedFreshContextCheckpointMatrix(t *testing.T) {
 			}
 			for _, kind := range kinds {
 				t.Run(string(source)+"/"+string(target)+"/"+kind, func(t *testing.T) {
-					ctx := compactionTestContext()
+					ctx := models.WithPrincipal(compactionTestContext(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 					stores := teststores.New(t).Stores
 					task := &models.Task{ProjectID: "default", Title: "fresh context", Status: models.StatusCompleted, Category: models.CategoryBacklog}
 					require.NoError(t, stores.Tasks.Create(ctx, task))
@@ -129,7 +128,7 @@ func TestConnectedFreshContextCheckpointMatrix(t *testing.T) {
 					request.Message = last.PromptSent
 					send()
 					require.Equal(t, 3, calls)
-					saved, err := stores.Executions.GetChatCompactionCheckpoint(context.Background(), "task", task.ID)
+					saved, err := stores.Executions.GetChatCompactionCheckpoint(ctx, "task", task.ID)
 					require.NoError(t, err)
 					require.NotNil(t, saved)
 					require.True(t, strings.Contains(saved.History[len(saved.History)-1].PromptSent, "NEW_CONTEXT_SUMMARY"))
