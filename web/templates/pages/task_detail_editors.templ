@@ -549,7 +549,8 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     // correction must still be able to supersede that destructive write.
     var saveAuto = name === 'git_auto_action' && !(choice.value === 'off' && propertyRow('merge_target_branch')?.dataset.value);
     // Explicit choices keep the promise chain so writes stay ordered.
-    if (name === 'priority' || name === 'tag' || name === 'category' || name === 'agent_definition_id' || saveAuto) edit.flush();
+    var explicitGit = saveAuto || name === 'git_auto_trigger' || name === 'merge_target_branch';
+    if (name === 'priority' || name === 'tag' || name === 'category' || name === 'agent_definition_id' || explicitGit) edit.flush();
     else edit.timer = setTimeout(edit.flush,320);
    }
   }

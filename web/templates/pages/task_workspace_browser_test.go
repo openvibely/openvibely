@@ -409,6 +409,20 @@ String([...window.ovTaskPropertyEdits.values()].some(edit=>edit.name==='git_auto
 				t.Fatal("Git action was not saved")
 			}
 			if action == "merge" {
+				b.waitFor("Auto selection persisted", `String(window.ovTaskPropertyEdits.size===0)`, "true")
+				if got := b.evaluate(`(()=>{
+ const fetch=window.fetch, toast=window.showToast;
+ window.fetch=async()=>new Response('Rejected',{status:403});
+ window.showToast=()=>{};
+ document.querySelector('[data-detail-property="git_auto_trigger"]').click();
+ document.querySelector('[data-options="git_auto_trigger"] [data-value="goal_achieved"]').click();
+ window.restoreTrigger=()=>{window.fetch=fetch;window.showToast=toast};
+ return String([...window.ovTaskPropertyEdits.values()].some(edit=>edit.name==='git_auto_trigger'&&!edit.flush));
+})()`); got != "true" {
+					t.Fatal("Trigger save still waiting for debounce")
+				}
+				b.waitFor("rejected Trigger rolled back", `String(window.ovTaskPropertyEdits.size===0 && document.querySelector('[data-detail-property="git_auto_trigger"]').dataset.value==='completion')`, "true")
+				b.evaluate(`window.restoreTrigger();'restored'`)
 				b.evaluate(`window.originalBranchFetch=window.fetch; window.branchSaves=0;
 window.fetch=(url,...args)=>{
  if(String(url).includes('/api/tasks/git-branches?')) return new Promise(resolve=>window.loadBranches=()=>resolve(window.originalBranchFetch(url,...args)));
@@ -462,6 +476,9 @@ window.fetch=async(url,options)=>{
  return window.originalBranchFetch(url,options);
 };'hold target'`)
 				b.click(`[data-options="merge_target_branch"] [data-value="release"]`)
+				if got := b.evaluate(`String([...window.ovTaskPropertyEdits.values()].some(edit=>edit.name==='merge_target_branch'&&!edit.flush))`); got != "true" {
+					t.Fatal("Target save still waiting for debounce")
+				}
 			} else {
 				b.waitFor("Auto saved after Target", `window.gitWrites.join(',')`, "merge_target_branch,git_auto_action")
 				b.evaluate(`window.fetch=window.originalBranchFetch;'restored'`)
