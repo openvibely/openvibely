@@ -1519,7 +1519,7 @@ func TestXCombinedLimitAndAccountSave(t *testing.T) {
 	ctx, x, api, g, _ := setupXRefresh(t, time.Hour)
 	o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
 	require.NoError(t, err)
-	in := XConnect{Client: g.C.Scope, Connection: g.C.ID, Revision: g.C.Revision, AppRevision: xAppRevision(g), AppCap: 900, Cap: 100, Estimate: 1}
+	in := XConnect{Client: g.C.Scope, Connection: g.C.ID, Revision: g.C.Revision, AppRevision: xAppRevision(g), AppCap: 900, Cap: 850, Estimate: 800}
 	begin := func() string {
 		t.Helper()
 		link, err := x.Begin(ctx, o.Project, "browser", in)
@@ -1537,6 +1537,11 @@ func TestXCombinedLimitAndAccountSave(t *testing.T) {
 		require.Equal(t, account, saved.Cap)
 		require.Equal(t, revision, saved.C.Revision)
 	}
+	// The new estimate exceeds the old shared limit, but fits both proposed limits.
+	invalid := in
+	invalid.AppCap = in.Estimate - 1
+	_, err = x.Begin(ctx, o.Project, "browser", invalid)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
 	state := begin()
 	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, "")
 	require.Error(t, err)
@@ -1552,6 +1557,19 @@ func TestXCombinedLimitAndAccountSave(t *testing.T) {
 	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, g.C.Account)
 	require.NoError(t, err)
 	check(in.AppCap, in.Cap, g.C.Revision+1)
+	saved, err := x.db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, in.Estimate, saved.Estimate)
+	require.Equal(t, g.Used+g.Estimate, saved.Used, "verification uses the active estimate")
+
+	// A proposed increase cannot fund verification when the active budget is exhausted.
+	require.NoError(t, x.db.XReserve(ctx, saved, saved.Cap-saved.Used))
+	in.Revision, in.AppRevision = saved.C.Revision, xAppRevision(saved)
+	in.Cap, in.AppCap, in.Estimate = 1000, 1200, 1
+	state = begin()
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, g.C.Account)
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+	check(saved.AppCap, saved.Cap, saved.C.Revision)
 }
 
 func TestXOverlappingAppSetup(t *testing.T) {
