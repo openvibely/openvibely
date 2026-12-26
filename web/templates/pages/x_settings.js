@@ -63,7 +63,7 @@
   function notify(text, failed = false) {
     message.textContent = text;
     message.classList.toggle('text-error', failed);
-    if (text) message.scrollIntoView({ block: 'nearest' });
+    if (text) window.openVibelyScrollIntoPanel?.(message);
   }
   async function api(path, body) {
     const res = await fetch(
