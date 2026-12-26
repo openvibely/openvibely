@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -1239,5 +1240,44 @@ func TestScheduleTimezoneGroupedSkipAcrossDST(t *testing.T) {
 		skipped, _, err := repo.SuppressedOccurrence(ctx, s.ID, at)
 		require.NoError(t, err)
 		require.Equal(t, i < 2, skipped, at.String())
+	}
+}
+
+func TestScheduleMonthlyIntervalRoundTripKeepsPendingFebruary(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewScheduleRepo(db)
+	ctx := context.Background()
+	task := createTestTask(t, NewTaskRepo(db, nil))
+	for _, year := range []int{2027, 2028} {
+		t.Run(fmt.Sprint(year), func(t *testing.T) {
+			now := time.Date(year, time.January, 10, 12, 0, 0, 0, time.UTC)
+			feb := time.Date(year, time.March, 0, 9, 0, 0, 0, time.UTC)
+			s := &models.Schedule{TaskID: task.ID, Timezone: "UTC", Enabled: true,
+				RunAt:      time.Date(year-1, time.December, 31, 9, 0, 0, 0, time.UTC),
+				RepeatType: models.RepeatMonthly, RepeatInterval: 2}
+			s.NextRun = s.ComputeNextRun(now)
+			require.NoError(t, repo.Create(ctx, s))
+			for _, interval := range []int{1, 2} {
+				edit := *s
+				edit.RepeatInterval = interval
+				edit = edit.ResolveTimingEdit(*s, false, now)
+				require.NoError(t, repo.UpdateForTask(ctx, &edit, task.ID))
+				reloaded, err := repo.GetByID(ctx, s.ID)
+				require.NoError(t, err)
+				s = reloaded
+				require.Equal(t, interval, s.RepeatInterval)
+				require.Equal(t, &feb, s.NextRun)
+				require.Equal(t, &feb, s.ComputeNextRun(now))
+				after := time.Date(year, time.May, 0, 9, 0, 0, 0, time.UTC)
+				if interval == 1 {
+					march := time.Date(year, time.March, 31, 9, 0, 0, 0, time.UTC)
+					require.Equal(t, &march, s.ComputeNextRun(feb))
+					require.Equal(t, &after, s.ComputeNextRun(march))
+				} else {
+					require.Equal(t, &after, s.ComputeNextRun(feb))
+				}
+				now = now.Add(time.Hour)
+			}
+		})
 	}
 }

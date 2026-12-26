@@ -201,3 +201,36 @@ func TestScheduleCardIndividualSkipInsideGroupedUnskip(t *testing.T) {
 		require.Equal(t, "partial", scheduleCardSkipStatus(card, window, states))
 	}
 }
+
+func TestScheduleMonthlyIntervalEditCalendar(t *testing.T) {
+	for _, year := range []int{2027, 2028} {
+		t.Run(fmt.Sprint(year), func(t *testing.T) {
+			now := time.Date(year, time.January, 10, 12, 0, 0, 0, time.UTC)
+			s := models.Schedule{Timezone: "UTC", Enabled: true, RepeatType: models.RepeatMonthly, RepeatInterval: 2,
+				RunAt: time.Date(year-1, time.December, 31, 9, 0, 0, 0, time.UTC)}
+			s.NextRun = s.ComputeNextRun(now)
+			for _, interval := range []int{1, 2} {
+				s = s.WithCadence(models.RepeatMonthly, interval, now)
+				tasks := []persistence.TaskWithSchedule{{Schedule: &s}}
+				first := time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC)
+				end := first.AddDate(0, 4, 0)
+				var got []time.Time
+				for week := first; week.Before(end); week = week.AddDate(0, 0, 7) {
+					for _, cards := range buildTaskOccurrenceMap(tasks, week) {
+						for _, card := range cards {
+							if card.OccurrenceTime.Before(end) {
+								got = append(got, card.OccurrenceTime)
+							}
+						}
+					}
+				}
+				want := []time.Time{time.Date(year, time.March, 0, 9, 0, 0, 0, time.UTC), time.Date(year, time.April, 30, 9, 0, 0, 0, time.UTC)}
+				if interval == 1 {
+					want = append(want, time.Date(year, time.March, 31, 9, 0, 0, 0, time.UTC))
+				}
+				require.ElementsMatch(t, want, got)
+				now = now.Add(time.Hour)
+			}
+		})
+	}
+}

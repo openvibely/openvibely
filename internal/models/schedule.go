@@ -64,9 +64,13 @@ func ScheduleLocalTime(rt RepeatType, requested string, first time.Time) string 
 	return ""
 }
 
+// suppressedSlot is outside the supported calendar range. It records a slot
+// excluded from the series without assigning it a replacement instant.
+const suppressedSlot int64 = -1 << 63
+
 type Schedule struct {
 	LocalTime string `json:"local_time,omitempty"`
-	// OccurrenceMoves maps original UTC Unix seconds to their replacement instants.
+	// OccurrenceMoves maps original UTC Unix seconds to replacement instants or suppressedSlot.
 	OccurrenceMoves     map[int64]int64 `json:"occurrence_moves,omitempty"`
 	Timezone            string          `json:"timezone,omitempty"`
 	ID                  string          `json:"id"`
@@ -193,6 +197,10 @@ func (s Schedule) WithCalendarTimezone(zone string, now time.Time) Schedule {
 	}
 	for original, actual := range moves {
 		slot := regularSlot(time.Unix(original, 0).In(oldLoc), loc)
+		if actual == suppressedSlot {
+			s.OccurrenceMoves[slot.Unix()] = suppressedSlot
+			continue
+		}
 		moved := time.Unix(actual, 0)
 		if moved.After(now) {
 			moved = ResolveScheduleWallTime(moved.In(oldLoc), loc)
@@ -223,7 +231,13 @@ func (s Schedule) WithCadence(repeat RepeatType, interval int, now time.Time) Sc
 	moves := s.OccurrenceMoves
 	// Without moves, the saved next run is already the exact start to keep.
 	if repeat != RepeatOnce && len(moves) > 0 {
-		if regular := s.nextRegularRun(now); regular != nil {
+		regular := s.nextRegularRun(now)
+		// An excluded slot has no occurrence to re-anchor. A real drag still
+		// anchors the series at its original time, even when moved earlier.
+		for regular != nil && moves[regular.Unix()] == suppressedSlot {
+			regular = s.nextRegularRun(*regular)
+		}
+		if regular != nil {
 			anchor = regular.UTC()
 		}
 		// A delayed run can still be pending after its original slot has
@@ -264,13 +278,13 @@ func (s Schedule) withClampedMonthlyCadence(pending time.Time, interval int, now
 	s.LocalTime = ScheduleLocalTime(RepeatMonthly, rule.Format("15:04"), s.RunAt.In(loc))
 	s.RepeatInterval = interval
 	updated := s.WithMatchingMoves(s.OccurrenceMoves, now)
-	// As with a westward timezone change, suppress newly exposed slots
-	// before the pending start so neither execution nor the calendar adds runs.
+	// The earlier anchor supplies the day only. Exclude any new slots
+	// before the pending start without moving them to the edit time.
 	for slot := updated.nextRegularRun(now); slot != nil && slot.Before(pending); slot = updated.nextRegularRun(*slot) {
 		if updated.OccurrenceMoves == nil {
 			updated.OccurrenceMoves = make(map[int64]int64)
 		}
-		updated.OccurrenceMoves[slot.Unix()] = now.Unix()
+		updated.OccurrenceMoves[slot.Unix()] = suppressedSlot
 	}
 	updated.NextRun = updated.ComputeNextRun(now)
 	return updated
@@ -307,7 +321,7 @@ func (s Schedule) withMatchingMoves(moves map[int64]int64, now time.Time, explic
 			}
 			// Keep a non-nil map even if the last move is removed so an
 			// unchanged rule can still persist the reset.
-			if explicitStart && actual > now.Unix() && (original == start || actual < start) {
+			if explicitStart && (actual == suppressedSlot || (actual > now.Unix() && (original == start || actual < start))) {
 				continue
 			}
 			s.OccurrenceMoves[original] = actual
@@ -333,6 +347,9 @@ func (s *Schedule) ComputeNextRun(from time.Time) *time.Time {
 		next = s.nextRegularRun(*next)
 	}
 	for _, stamp := range s.OccurrenceMoves {
+		if stamp == suppressedSlot {
+			continue
+		}
 		moved := time.Unix(stamp, 0).UTC()
 		if moved.After(from) && (next == nil || moved.Before(*next)) {
 			next = &moved
@@ -351,7 +368,9 @@ func (s *Schedule) MoveOccurrences(sources []int64, move func(time.Time) time.Ti
 	originals := make(map[int64][]int64, len(s.OccurrenceMoves))
 	for original, actual := range s.OccurrenceMoves {
 		moves[original] = actual
-		originals[actual] = append(originals[actual], original)
+		if actual != suppressedSlot {
+			originals[actual] = append(originals[actual], original)
+		}
 	}
 	targets := make(map[int64]bool, len(sources)) // true when restoring a slot to its original time
 	for _, source := range sources {
