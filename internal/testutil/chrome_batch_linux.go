@@ -74,6 +74,18 @@ func (b *ChromeBatch) start(t *testing.T, cmd *exec.Cmd) {
 // batch for each set of launch flags and call Close after m.Run returns.
 func (b *ChromeBatch) WithPage(t *testing.T, cmd *exec.Cmd, run func(string)) {
 	t.Helper()
+	b.withTarget(t, cmd, "about:blank", run)
+}
+
+// WithURL opens a new isolated target directly on the fixture URL for tests
+// that report results over HTTP instead of driving the page through CDP.
+func (b *ChromeBatch) WithURL(t *testing.T, cmd *exec.Cmd, url string, run func()) {
+	t.Helper()
+	b.withTarget(t, cmd, url, func(string) { run() })
+}
+
+func (b *ChromeBatch) withTarget(t *testing.T, cmd *exec.Cmd, url string, run func(string)) {
+	t.Helper()
 	// Nested or parallel fixtures must never wait for their own caller.
 	if !b.mu.TryLock() {
 		var private ChromeBatch
@@ -82,7 +94,7 @@ func (b *ChromeBatch) WithPage(t *testing.T, cmd *exec.Cmd, run func(string)) {
 				t.Error(err)
 			}
 		}()
-		private.WithPage(t, cmd, run)
+		private.withTarget(t, cmd, url, run)
 		return
 	}
 	defer b.mu.Unlock()
@@ -135,7 +147,7 @@ func (b *ChromeBatch) WithPage(t *testing.T, cmd *exec.Cmd, run func(string)) {
 	if id == "" {
 		t.Fatal("Chrome returned an empty context ID")
 	}
-	target := call(2, "Target.createTarget", map[string]any{"browserContextId": id, "url": "about:blank"})
+	target := call(2, "Target.createTarget", map[string]any{"browserContextId": id, "url": url})
 	if target == "" {
 		t.Fatal("Chrome returned an empty target ID")
 	}
