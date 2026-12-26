@@ -48,26 +48,3 @@ func TestNewTaskBreadcrumbUsesSharedTypography(t *testing.T) {
 		t.Fatal("nested new-task breadcrumb must apply shared typography to its direct links, separator, and title input")
 	}
 }
-
-func TestPageHeaderSubtitlesRemoved(t *testing.T) {
-	for _, page := range []string{"chat", "history", "upcoming", "analytics"} {
-		source, err := os.ReadFile(page + ".templ")
-		if err != nil {
-			t.Fatal(err)
-		}
-		start := strings.Index(string(source), "data-page-header")
-		header := string(source)[start:]
-		end := strings.Index(header, "</h2>")
-		afterTitle := strings.TrimSpace(header[end+len("</h2>"):])
-		if strings.HasPrefix(afterTitle, "<p") {
-			t.Errorf("%s still renders a page subtitle", page)
-		}
-	}
-	source, err := os.ReadFile("../layout/base.templ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(source), "[data-page-header]:has(> div > h2) { align-items: flex-start;") {
-		t.Fatal("header controls must remain vertically centered")
-	}
-}

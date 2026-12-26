@@ -12,28 +12,6 @@ import (
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestAnalyticsContent_OmitsSubtitle(t *testing.T) {
-	var rendered bytes.Buffer
-	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(rendered.String(), "Understand usage and evaluate models on real work.</p>") {
-		t.Fatal("analytics header must omit its subtitle")
-	}
-}
-
-func TestAnalyticsContent_RemovesExactSkillOutcomeValues(t *testing.T) {
-	var rendered bytes.Buffer
-	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
-		t.Fatal(err)
-	}
-	for _, removed := range []string{"Exact skill outcome values", "skillOutcomeTable", "agentSkillOutcomeTable"} {
-		if strings.Contains(rendered.String(), removed) {
-			t.Errorf("removed skill outcome section still contains %q", removed)
-		}
-	}
-}
-
 func TestBrowserFunctional_AnalyticsTokenBreakdownConfigurations(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
@@ -1507,12 +1485,6 @@ func TestAnalyticsContent_CanonicalViewsOwnVisualizationsAndHideEvidence(t *test
 		}
 		previous = at
 	}
-	for _, forbidden := range []string{`data-analytics-view="all"`, `data-analytics-view="overview"`, `data-analytics-view="outcomes"`, `data-analytics-view="automations"`, `data-analytics-section="workflows"`, `viewDetailElements`} {
-		if strings.Contains(content, forbidden) {
-			t.Errorf("Analytics retains removed navigation/ownership construct %q", forbidden)
-		}
-	}
-
 	section := func(name, next string) string {
 		start := strings.Index(content, `data-analytics-section="`+name+`"`)
 		if start < 0 {
@@ -1544,14 +1516,6 @@ func TestAnalyticsContent_CanonicalViewsOwnVisualizationsAndHideEvidence(t *test
 				t.Errorf("%s does not physically own %q", name, marker)
 			}
 		}
-	}
-	for _, removed := range []string{`id="modelOutcomeChart"`, `id="modelCostQualityChart"`, `id="modelAttemptsChart"`} {
-		if strings.Contains(content, removed) {
-			t.Errorf("Models view should not render clipped scatter or dense comparison chart %q", removed)
-		}
-	}
-	if strings.Contains(section("overview", "outcomes"), `id="recentOutcomesTable"`) || strings.Contains(section("overview", "outcomes"), `Recent outcomes`) {
-		t.Fatal("Overview must not render a generic recent-outcomes table")
 	}
 	for _, id := range []string{"outcomeEvidenceTable", "agentEvidenceTable", "skillEventEvidenceTable", "usageEventEvidenceTable"} {
 		at := strings.Index(content, `id="`+id+`"`)

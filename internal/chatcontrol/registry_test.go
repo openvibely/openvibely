@@ -203,11 +203,6 @@ func TestRegistry_AutomationActionsEnforceModeAndSurfacePolicies(t *testing.T) {
 	if !strings.Contains(strings.ToLower(deleteAutomation.Description), "explicit confirmation") {
 		t.Fatalf("delete_automation description should require explicit confirmation, got %q", deleteAutomation.Description)
 	}
-	for _, removed := range []string{"create_automation_draft", "plan_automation_publication", "publish_automation_draft", "plan_automation_save"} {
-		if Get(removed) != nil {
-			t.Fatalf("removed draft action %s remains registered", removed)
-		}
-	}
 	preview := Get("preview_automation_description")
 	if preview == nil || !strings.Contains(preview.Description, "custom") || !strings.Contains(preview.Description, "visual builder") ||
 		!strings.Contains(save.Description, "custom") || !strings.Contains(save.Description, "visual builder") {

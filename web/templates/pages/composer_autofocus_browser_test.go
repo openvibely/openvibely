@@ -385,8 +385,11 @@ func runComposerFocusCDP(t *testing.T, chrome, targetURL, profileName string, ru
 		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 	}
 	var target debugTarget
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && target.WebSocketDebuggerURL == ""; {
-		resp, requestErr := http.Get(fmt.Sprintf("http://127.0.0.1:%d/json/list", debugPort))
+	// A cold hosted runner can spend most of ten seconds starting Chrome.
+	// Bound each probe too, so a stalled response cannot bypass the startup budget.
+	probe := &http.Client{Timeout: 2 * time.Second}
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline) && target.WebSocketDebuggerURL == ""; {
+		resp, requestErr := probe.Get(fmt.Sprintf("http://127.0.0.1:%d/json/list", debugPort))
 		if requestErr == nil {
 			var targets []debugTarget
 			decodeErr := json.NewDecoder(resp.Body).Decode(&targets)
@@ -552,6 +555,12 @@ func TestBrowserFunctional_ComposerAutoFocusProductionNavigationInChrome(t *test
 
 		browser.click(`[data-nav-base="/chat"]`)
 		browser.waitFor("sidebar HTMX return to Chat focus", `location.pathname+':'+(document.activeElement&&document.activeElement.id)`, "/chat:message-input")
+		// HTMX can restore focus before the new editor restores its draft and caret.
+		browser.waitFor("restored Chat draft and caret", `(() => {
+			const input = document.getElementById('message-input');
+			return String(input === document.activeElement && input.value === 'direct chat' &&
+				input.selectionStart === input.value.length && input.selectionEnd === input.value.length);
+		})()`, "true")
 		browser.typeText("return chat")
 		browser.waitFor("native returned Chat typing with restored draft", `document.getElementById('message-input').value`, "direct chatreturn chat")
 

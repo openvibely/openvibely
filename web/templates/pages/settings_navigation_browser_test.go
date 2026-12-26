@@ -106,7 +106,8 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 			return
 		}
 		if r.Header.Get("HX-Request") == "true" {
-			if err := content.Render(r.Context(), w); err != nil {
+			// Navigating away can cancel an in-flight fragment response.
+			if err := content.Render(r.Context(), w); err != nil && r.Context().Err() == nil {
 				t.Error(err)
 			}
 			return
