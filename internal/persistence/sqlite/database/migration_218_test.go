@@ -10,7 +10,7 @@ import (
 )
 
 func TestMigration218CombinesOverridesWithoutLosingUnsetFields(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "overrides.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "overrides.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 217))

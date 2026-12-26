@@ -19,7 +19,7 @@ func TestMigration222TaskCheckpointCleanup(t *testing.T) {
 		{"project cascade", `DELETE FROM projects WHERE id='delete-project'`, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "cleanup.db"))
+			db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "cleanup.db"))
 			goose.SetBaseFS(migrations.FS)
 			require.NoError(t, goose.SetDialect("sqlite3"))
 			require.NoError(t, goose.UpTo(db, ".", 221))
@@ -64,7 +64,7 @@ SELECT scope_type,scope_id,0,'provider','item',0,'put','{}','initial' FROM chat_
 }
 
 func TestMigration222CheckpointOwnerGuards(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "owners.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "owners.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 222))

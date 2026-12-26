@@ -10,7 +10,7 @@ import (
 )
 
 func TestMigration214MovesTaskThreadAttachmentsPreservingIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "migration-214.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "migration-214.db"))
 	goose.SetBaseFS(migrations.FS)
 	if err := goose.SetDialect("sqlite3"); err != nil {
 		t.Fatal(err)

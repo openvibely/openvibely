@@ -10,7 +10,7 @@ import (
 )
 
 func TestMigration265ServerAdmin(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "admin.db"))
+	db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "admin.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 264))

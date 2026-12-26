@@ -10,7 +10,7 @@ import (
 )
 
 func TestMigration251TaskModelSelection(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "model-selection.db"))
+	db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "model-selection.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 250))
@@ -39,7 +39,7 @@ func TestMigration251TaskModelSelection(t *testing.T) {
 }
 
 func TestMigration251PinsOnlyRegularDefaults(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "pin.db"))
+	db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "pin.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 250))
@@ -71,7 +71,7 @@ func TestMigration251SkipsUnsupportedModels(t *testing.T) {
 			name = "supported fallback"
 		}
 		t.Run(name, func(t *testing.T) {
-			db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "pin.db"))
+			db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "pin.db"))
 			goose.SetBaseFS(migrations.FS)
 			require.NoError(t, goose.SetDialect("sqlite3"))
 			require.NoError(t, goose.UpTo(db, ".", 250))

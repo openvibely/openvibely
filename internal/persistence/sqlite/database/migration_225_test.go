@@ -16,7 +16,7 @@ func TestMigration225RepairsPreviouslyApplied224(t *testing.T) {
 			name = "original224"
 		}
 		t.Run(name, func(t *testing.T) {
-			db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "migration-225.db"))
+			db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "migration-225.db"))
 			goose.SetBaseFS(migrations.FS)
 			require.NoError(t, goose.SetDialect("sqlite3"))
 			require.NoError(t, goose.UpTo(db, ".", 224))
