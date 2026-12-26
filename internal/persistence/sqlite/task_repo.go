@@ -1139,7 +1139,11 @@ func (r *TaskRepo) invalidateBoardProperty(ctx context.Context, id, field string
 	}
 	var project string
 	if err := r.db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=? AND category NOT IN ('chat','page_chat')`, id).Scan(&project); err == nil {
-		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id, ClassificationChanged: field == "priority" || field == "tag" || field == "agent_definition_id"})
+		explicit := field == "priority" || field == "tag" || field == "agent_definition_id" || field == "git_auto_action"
+		r.broadcaster.Publish(events.TaskEvent{
+			ActorUserID: models.ActorUserID(ctx), Type: events.TaskProjectionChanged,
+			ProjectID: project, TaskID: id, ClassificationChanged: explicit,
+		})
 	}
 }
 

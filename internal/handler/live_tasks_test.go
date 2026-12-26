@@ -733,11 +733,17 @@ func TestLiveTasksPriorityBatching(t *testing.T) {
 			case 6:
 				require.Zero(t, time.Since(start))
 				require.Equal(t, agent.ID, patch.Tasks[task.ID].AgentID)
+				time.Sleep(100 * time.Millisecond)
+				start = time.Now()
+				require.NoError(t, stores.Stores.Tasks.UpdateDetailProperty(ctx, task.ID, "git_auto_action", models.GitMerge))
+			case 7:
+				require.Zero(t, time.Since(start))
+				require.Equal(t, models.GitMerge, patch.Tasks[task.ID].GitAutoAction)
 				return false
 			}
 			return true
 		})
-		require.Equal(t, 6, frames)
+		require.Equal(t, 7, frames)
 	})
 }
 
