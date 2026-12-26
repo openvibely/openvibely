@@ -489,6 +489,19 @@
       ({ a }) => a.id && (!a.values[key].inherits_mode || (f.list && !a.values[key].inherits_list)),
     );
     const customLists = targets.filter((r) => r.a.id && f.list && !r.a.values[key].inherits_list);
+    const original = multi ? [] : v.members || [];
+    const members = original.slice();
+    function listEdits() {
+      // Leave unchanged members and their verified assignments untouched.
+      const before = new Set(original.map((m) => m.id));
+      const after = new Set(members.map((m) => m.id));
+      const edits = [];
+      for (const [operation, from, to] of [['remove', before, after], ['add', after, before]]) {
+        const delta = [...from].filter((id) => !to.has(id)).map((id) => ({ id }));
+        if (delta.length) edits.push({ p, edit: { ids: [a.id], field: key, op: operation, members: delta } });
+      }
+      return edits;
+    }
     if (multi) {
       const title = (text, rows) => text + (rows.length < targets.length ? ` (${rows.length} eligible)` : '');
       const sameProvider = targets.every((r) => r.p === p);
@@ -540,16 +553,18 @@
       stage('defaults', {}, t),
     );
     for (const mode of f.modes) {
-      const b = operation(label(mode), targets, (t) => stage('mode', { mode }, t), mode === v.mode);
+      const b = operation(label(mode), targets, () => {
+        const edits = listEdits();
+        edits.push({ p, edit: { ids: [a.id], field: key, op: 'mode', mode } });
+        update(edits);
+      }, mode === v.mode);
       if (mode === v.mode && a.id && !v.inherits_mode) b.classList.add('cp-custom');
     }
     if (f.list) {
       operation(`Reset list to default (${base.count})`, customLists, (t) => stage('reset_list', {}, t));
-      listEditor(null, targets, items);
+      listEditor(null, targets, items, members);
     } else show(anchor, ...items);
-    function listEditor(op, subset, prefix) {
-      const original = multi ? [] : v.members || [];
-      const members = original.slice();
+    function listEditor(op, subset, prefix, members = []) {
       const input = el('input', null, 'input input-sm input-bordered');
       input.placeholder = 'External ID';
       input.setAttribute('aria-label', 'External ID');
@@ -646,14 +661,7 @@
         'Done',
         async () => {
           if (!multi) {
-            // Leave unchanged members and their verified assignments untouched.
-            const before = new Set(original.map((m) => m.id));
-            const after = new Set(members.map((m) => m.id));
-            const edits = [];
-            for (const [operation, from, to] of [['remove', before, after], ['add', after, before]]) {
-              const delta = [...from].filter((id) => !to.has(id)).map((id) => ({ id }));
-              if (delta.length) edits.push({ p, edit: { ids: [a.id], field: key, op: operation, members: delta } });
-            }
+            const edits = listEdits();
             if (edits.length) return update(edits);
           }
           if (!multi || (op !== 'replace' && !members.length)) {

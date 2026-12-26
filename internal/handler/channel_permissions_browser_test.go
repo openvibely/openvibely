@@ -89,13 +89,15 @@ func TestChannelPermissionsBrowser(t *testing.T) {
 	require.Len(t, snapshots[0].Accounts, 24)
 	for _, a := range snapshots[0].Accounts {
 		v := a.Values["inbound.sender"]
-		require.True(t, v.InheritsMode)
+		require.Equal(t, a.ID != "account04", v.InheritsMode)
 		require.False(t, v.InheritsList)
-		require.Equal(t, "off", v.Mode)
+		mode := "off"
 		want := []channel.Member{{ID: "100", RunAs: actor.UserID}}
 		if a.ID == "account04" {
+			mode = "list"
 			want = append(want, channel.Member{ID: "300", RunAs: actor.UserID}, channel.Member{ID: "400", RunAs: actor.UserID})
 		}
+		require.Equal(t, mode, v.Mode)
 		require.ElementsMatch(t, want, v.Members)
 	}
 }
@@ -182,7 +184,12 @@ const permissionBrowserChecks = `<script>
   assert(filter.value==='20'&&otherHidden(),'removal lost the list filter');
   filter.value='';filter.dispatchEvent(new Event('input'));assert(!otherHidden(),'clearing filter did not restore entries');
   q('.cp-popup input').value='400';click('Add');
-  assert(heading()==='Access list (3)','stale count after addition');click('Done');
+  assert(heading()==='Access list (3)','stale count after addition');
+  filter.value='999';click('Add');click('Access list');
+  await wait(()=>!root.inert);
+  assert(q('.cp-popup:popover-open [role=alert]')?.textContent.includes('unverified') && q('[data-save]').hidden,'invalid list staged mode');
+  assert(q('[aria-label="Remove 400"]')&&!q('[aria-label="Remove 200"]'),'failed mode change lost pending edits');
+  q('[aria-label="Remove 999"]').click();click('Access list');
   await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
   click('Actions');q('.cp-field').click();click('Allow');await wait(()=>!q('[data-save]').hidden);
   const [p]=await (await fetch(location.href+'&provider=discord')).json();
