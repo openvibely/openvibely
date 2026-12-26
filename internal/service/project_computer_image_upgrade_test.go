@@ -45,19 +45,19 @@ func (p *upgradeComputerFixture) Start(ctx context.Context, id string) (Computer
 func TestComputerAutomaticStartUpgradesHealthyOldImage(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "Upgrade"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"ready":true}`)) }))
 	defer server.Close()
 	provider := &upgradeComputerFixture{startingComputerFixture: startingComputerFixture{endpoint: server.URL, running: true}}
 	svc := NewProjectComputerService(db.Projects, provider)
-	require.NoError(t, db.Projects.Computers().Configure(t.Context(), project.ID, "local"))
-	if err := db.Projects.Computers().SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, db.Projects.Computers().Configure(testOrgContext(t), project.ID, "local"))
+	if err := db.Projects.Computers().SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.False(t, svc.Ready(t.Context(), project.ID))
-	require.NoError(t, svc.EnsureStarted(t.Context(), project.ID))
+	require.False(t, svc.Ready(testOrgContext(t), project.ID))
+	require.NoError(t, svc.EnsureStarted(testOrgContext(t), project.ID))
 	require.Equal(t, 1, provider.starts)
-	require.True(t, svc.Ready(t.Context(), project.ID))
-	require.NoError(t, svc.EnsureStarted(t.Context(), project.ID))
+	require.True(t, svc.Ready(testOrgContext(t), project.ID))
+	require.NoError(t, svc.EnsureStarted(testOrgContext(t), project.ID))
 	require.Equal(t, 1, provider.starts)
 }

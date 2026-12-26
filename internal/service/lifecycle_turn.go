@@ -14,6 +14,7 @@ import (
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/memory"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/pkg/agenttools"
 )
 
@@ -89,11 +90,11 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 		afterCompleteRuntimeTools = llmcontracts.CompositeRuntimeTools(afterCompleteRuntimeTools, w.afterCompleteRuntimeToolProvider(ctx, task))
 	}
 	ctx = withLifecycleTurnContext(ctx, lifecycleTurnContext{Catalog: catalog, SkillIndex: fullSkillIndex, AssignedAgent: assignedAgent, AfterCompleteRuntimeTools: afterCompleteRuntimeTools, TaskThreadTurn: incomingTurn.TaskThreadTurn, TurnPrompt: incomingTurn.TurnPrompt, TaskRunID: runID})
-	hookReadTools := w.buildLifecycleReadRuntimeTools(task, catalog)
+	hookReadTools := w.buildLifecycleReadRuntimeTools(ctx, task, catalog)
 	if hookReadTools != nil {
 		ctx = llmcontracts.WithRuntimeTools(ctx, hookReadTools)
 	}
-	hookMutationTools := w.buildLifecycleRuntimeTools(task, catalog)
+	hookMutationTools := w.buildLifecycleRuntimeTools(ctx, task, catalog)
 	applog.Debugf("[lifecycle-turn] prepared task=%s catalog_skills=%d runtime_tools=%t", task.ID, len(catalog.Entries()), hookReadTools != nil)
 	effectiveTask := task
 	if incomingTurn.TaskThreadTurn && incomingTurn.TurnPrompt != "" {
@@ -167,7 +168,8 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 	// top-level standalone always_use settings.
 	var selectedSkillsProvenance agentskills.SkillSelectionProvenance
 	if !catalog.IsAgentOwned() {
-		selectedSkillHandles, selectedSkillsProvenance = agentskills.MergeAlwaysUseIntoSelected(catalog, w.globalSkillRoot, projectRoot, selectedSkillHandles)
+		roots := AgentFileRoots(ctx, w.globalSkillRoot, projectRoot)
+		selectedSkillHandles, selectedSkillsProvenance = agentskills.MergeAlwaysUseIntoSelected(catalog, roots.Global, roots.Project, selectedSkillHandles)
 		logAlwaysUseProvenance(task.ID, selectedSkillsProvenance)
 		// Patch the stored route_task output_json so the Lifecycle tab reflects
 		// the full merged skill list (always-use + skill_curator) rather than
@@ -255,9 +257,11 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 			defer cancel()
 			// Completion runs independently of request cancellation, but still
 			// needs the caller identity for goal and project authorization.
-			// Copy only the principal, not request-scoped tools or hook state.
+			// Copy the caller's identity or explicit organization scope.
 			if principal, ok := models.PrincipalFromContext(ctx); ok {
 				bgCtx = models.WithPrincipal(bgCtx, principal)
+			} else if orgID, ok := persistence.MaintenanceOrg(ctx); ok {
+				bgCtx = persistence.WithMaintenanceOrg(bgCtx, orgID)
 			}
 			if baseline != nil {
 				turn.TaskExecutionID = baseline.executionID

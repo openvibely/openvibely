@@ -33,7 +33,7 @@ func TestAgentEditModalIgnoresOutOfOrderLifecycleResponsesInChrome(t *testing.T)
 	tc.handler.SetAgentRepo(agentRepo)
 	tc.handler.SetLifecycleRepo(lifecycleRepo)
 
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	projects, err := tc.projectRepo.List(ctx)
 	if err != nil {
 		t.Fatalf("list test projects: %v", err)
@@ -358,7 +358,7 @@ func TestAgentEditModalIgnoresOutOfOrderLifecycleResponsesInChrome(t *testing.T)
 
 func createAgentEditModalTestHook(t *testing.T, repo persistence.LifecycleStore, agentID, skillKey string) {
 	t.Helper()
-	if err := repo.CreateHook(t.Context(), &models.AgentLifecycleHook{
+	if err := repo.CreateHook(testOrgContext(t), &models.AgentLifecycleHook{
 		AgentID:        agentID,
 		When:           models.LifecycleBeforeRun,
 		SkillKey:       skillKey,

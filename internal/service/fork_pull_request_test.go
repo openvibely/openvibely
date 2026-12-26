@@ -24,7 +24,7 @@ func (p *forkPRProvider) RepositoryBranches(context.Context, *GitHubRepoRef, int
 }
 
 func TestForkPullRequestPublishesToForkAndKeepsLinkedDestination(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Fork", RepoPath: t.TempDir(), RepoURL: "https://github.com/contributor/fork"}
 	if err := env.Stores.Projects.Create(ctx, project); err != nil {
@@ -133,7 +133,7 @@ func TestForkPullRequestRejectsUnrelatedTargetBeforePublishing(t *testing.T) {
 }
 
 func TestAutomaticForkPullRequestKeepsLinkedDestination(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Fork", RepoPath: t.TempDir(), RepoURL: "https://github.com/maintainer/original"}
 	if err := env.Stores.Projects.Create(ctx, project); err != nil {
@@ -238,7 +238,7 @@ func (p *automaticForkPRProvider) ValidatePublicationRepository(_ context.Contex
 func TestManualForkPullRequestRecreatesDeletedBranch(t *testing.T) {
 	for _, state := range []string{"closed", "merged", "open"} {
 		t.Run(state, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			db := teststores.New(t).Stores
 			source, _ := ParseGitHubRepoURL("https://github.com/contributor/fork")
 			target, _ := ParseGitHubRepoURL("https://github.com/maintainer/original")

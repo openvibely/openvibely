@@ -24,13 +24,13 @@ func TestRemoteAlertActionKeepsAllProjects(t *testing.T) {
 	h, e := env.Handler, env.Echo
 	h.SetRemote(hub, nil)
 	p := &models.Project{Name: "Project 1"}
-	require.NoError(t, local.Stores.Projects.Create(context.Background(), p))
-	require.NoError(t, local.Stores.Alerts.Create(context.Background(), &models.Alert{ProjectID: p.ID, Title: "Local alert", Type: models.AlertCustom, Severity: models.SeverityInfo}))
+	require.NoError(t, local.Stores.Projects.Create(targetOwnerContext(t), p))
+	require.NoError(t, local.Stores.Alerts.Create(targetOwnerContext(t), &models.Alert{ProjectID: p.ID, Title: "Local alert", Type: models.AlertCustom, Severity: models.SeverityInfo}))
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	rp := &models.Project{Name: "Project 2"}
-	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(context.Background(), rp))
+	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(targetOwnerContext(t), rp))
 	a := &models.Alert{ProjectID: rp.ID, Title: "Remote alert", Type: models.AlertCustom, Severity: models.SeverityInfo}
-	require.NoError(t, owner.remoteExecutor.Stores.Alerts.Create(context.Background(), a))
+	require.NoError(t, owner.remoteExecutor.Stores.Alerts.Create(targetOwnerContext(t), a))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Remote 1"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code)
@@ -60,9 +60,9 @@ func TestRemoteTaskSubscriptionUsesOwnerSession(t *testing.T) {
 	h.SetRemote(hub, nil)
 	server, _, owner := fakeRemoteOV(t, "secret")
 	project := &models.Project{Name: "Remote subscriptions"}
-	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(t.Context(), project))
+	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(preferenceOwnerContext(t), project))
 	task := &models.Task{ProjectID: project.ID, Title: "Subscribe remotely", Prompt: "test", Category: models.CategoryActive, Status: models.StatusPending}
-	require.NoError(t, owner.remoteExecutor.Stores.Tasks.Create(t.Context(), task))
+	require.NoError(t, owner.remoteExecutor.Stores.Tasks.Create(preferenceOwnerContext(t), task))
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Remote"}, "url": {server.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code)

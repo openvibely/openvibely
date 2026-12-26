@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,7 +13,7 @@ import (
 
 func TestTaskChainPanelSavesOnlyPanelAndPreservesConfiguration(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	task := &models.Task{ProjectID: "default", Title: "Chain panel", Category: models.CategoryBacklog, Prompt: "Parent"}
 	require.NoError(t, setTaskPanelChainConfig(task, &models.ChainConfiguration{Trigger: "on_completion", ChildTitle: "Keep title", ChildPromptPrefix: "Keep instructions", ChildChainConfig: &models.ChainConfiguration{Enabled: true, Trigger: "on_completion"}}))
 	require.NoError(t, h.taskSvc.Create(ctx, task))
@@ -59,14 +58,14 @@ func TestNewTaskStoresDraftChainWithoutRunning(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	require.Equal(t, 200, rec.Code, rec.Body.String())
-	tasks, err := h.taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, err := h.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 	config, err := tasks[0].ParseChainConfig()
 	require.NoError(t, err)
 	require.True(t, config.Enabled)
 	require.Equal(t, "backlog", config.ChildCategory)
-	executions, err := h.execRepo.ListByTask(context.Background(), tasks[0].ID)
+	executions, err := h.execRepo.ListByTask(targetOwnerContext(t), tasks[0].ID)
 	require.NoError(t, err)
 	require.Empty(t, executions)
 }

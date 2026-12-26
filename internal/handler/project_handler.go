@@ -19,6 +19,7 @@ import (
 	"github.com/openvibely/openvibely/internal/cardcursor"
 	"github.com/openvibely/openvibely/internal/config"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
@@ -546,7 +547,7 @@ func (h *Handler) DeleteProject(c echo.Context) error {
 		return err
 	}
 	if server, ok := remoteid.ServerOf(projectID); ok {
-		h.remoteSessions.serverChanged(principalUserID(ctx), server)
+		h.remoteSessions.serverChanged(remote.SessionOwner(ctx), server)
 	}
 	h.unpinDeletedProject(ctx, projectID, tab)
 
@@ -641,7 +642,7 @@ func (h *Handler) withTaskMachineContext(ctx context.Context) context.Context {
 		saved, _ := h.loadSavedServers(ctx)
 		for _, server := range saved {
 			kind := "server"
-			if conn := h.remoteHub().Get(principalUserID(ctx), server.ID); conn != nil {
+			if conn := h.remoteHub().Get(remote.SessionOwner(ctx), server.ID); conn != nil {
 				kind = conn.MachineType()
 			}
 			machines[server.ID] = layout.TaskMachine{Name: server.Name, Kind: kind, Icon: server.Icon}

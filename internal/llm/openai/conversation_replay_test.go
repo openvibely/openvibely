@@ -57,7 +57,7 @@ func TestOrdinaryFollowupRetainsSkillResults(t *testing.T) {
 	for _, transport := range []string{"http", "websocket", "completions"} {
 		for _, cancelled := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/cancelled=%v", transport, cancelled), func(t *testing.T) {
-				ctx := retrytest.Context()
+				ctx := models.WithPrincipal(retrytest.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 				stores := teststores.New(t).Stores
 				task := &models.Task{ProjectID: "default", Title: "Replay", Category: models.CategoryChat, Status: models.StatusCompleted}
 				require.NoError(t, stores.Tasks.Create(ctx, task))
@@ -207,7 +207,7 @@ func TestReplaySurvivesTransportSwitchAndNativeCompaction(t *testing.T) {
 }
 
 func TestMainChatSavesOnlyNewExchange(t *testing.T) {
-	ctx := retrytest.Context()
+	ctx := models.WithPrincipal(retrytest.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	stores := teststores.New(t).Stores
 	turn := 0
 	serve := func(raw []byte) string {

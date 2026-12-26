@@ -21,12 +21,12 @@ type SelectedMemory struct {
 	Snippet string
 }
 
-// SelectedMemoryRuntimeTools returns memory_view scoped to the already selected
+// SelectedMemoryRuntimeToolsForDir returns memory_view scoped to the already selected
 // memory handles for this turn. It intentionally omits list/search tools so the
 // task cannot discover or load memories the lifecycle router did not select.
-func SelectedMemoryRuntimeTools(repoPath string, memories []SelectedMemory) *llmcontracts.RuntimeTools {
+func SelectedMemoryRuntimeToolsForDir(memoryDir string, memories []SelectedMemory) *llmcontracts.RuntimeTools {
 	authorized := authorizedMemoryMap(memories)
-	if strings.TrimSpace(repoPath) == "" || len(authorized) == 0 {
+	if strings.TrimSpace(memoryDir) == "" || len(authorized) == 0 {
 		return nil
 	}
 
@@ -43,7 +43,7 @@ func SelectedMemoryRuntimeTools(repoPath string, memories []SelectedMemory) *llm
 			if !isMemoryViewToolName(name) {
 				return "", false, false, nil
 			}
-			body, err := resolveMemoryView(repoPath, authorized, input)
+			body, err := resolveMemoryView(memoryDir, authorized, input)
 			if err != nil {
 				return err.Error(), true, true, nil
 			}
@@ -62,7 +62,7 @@ func isMemoryViewToolName(name string) bool {
 	return strings.EqualFold(strings.TrimSpace(name), "memory_view")
 }
 
-func resolveMemoryView(repoPath string, authorized map[string]SelectedMemory, input json.RawMessage) (string, error) {
+func resolveMemoryView(memoryDir string, authorized map[string]SelectedMemory, input json.RawMessage) (string, error) {
 	var params struct {
 		Handle string `json:"handle"`
 	}
@@ -75,10 +75,6 @@ func resolveMemoryView(repoPath string, authorized map[string]SelectedMemory, in
 	}
 	if _, ok := authorized[handle]; !ok {
 		return "", fmt.Errorf("memory_view: handle %q is not in this turn's authorized memory index", handle)
-	}
-	memoryDir, err := SharedRepoMemoryDir(repoPath)
-	if err != nil {
-		return "", fmt.Errorf("memory_view: %w", err)
 	}
 	resolver, err := NewPathResolver("", "")
 	if err != nil {

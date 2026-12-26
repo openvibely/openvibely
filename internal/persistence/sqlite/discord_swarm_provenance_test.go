@@ -12,7 +12,7 @@ func TestDiscordSwarmChildInheritsDurableIdentity(t *testing.T) {
 	for _, role := range []models.SwarmRole{models.SwarmRolePlanner, models.SwarmRoleWorker, models.SwarmRoleReviewer, models.SwarmRoleMerger} {
 		t.Run(string(role), func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 			auth := NewDiscordAuthRepo(db)
 			entry := &models.DiscordAuthorizedUser{ProjectID: "default", DiscordUserID: "123456789"}

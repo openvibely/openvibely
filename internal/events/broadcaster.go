@@ -84,6 +84,7 @@ type GitPreferences struct {
 
 // TaskEvent represents a task state change event
 type TaskEvent struct {
+	AudienceOrgID  string             `json:"-"`
 	ActorUserID    string             `json:"actor_user_id,omitempty" remote:"raw"` // verified actor on the originating server
 	GitPreferences *GitPreferences    `json:"preferences,omitempty"`
 	Merge          *MergeNotification `json:"merge,omitempty"`
@@ -223,10 +224,10 @@ func (e TaskEvent) ToSSE() string {
 // Missed signals that this subscriber lost one or more events.
 func (b *Broadcaster) Missed(sub Subscriber) <-chan struct{} { return b.core.Missed(sub) }
 
-// SubscribeAccountUsage receives only global account-usage invalidations.
-func (b *Broadcaster) SubscribeAccountUsage() (Subscriber, error) {
+// SubscribeAccountUsage receives only account-usage invalidations for this organization.
+func (b *Broadcaster) SubscribeAccountUsage(org string) (Subscriber, error) {
 	return b.core.subscribeFiltered("", func(event TaskEvent) bool {
-		return event.Type == AccountUsageUpdated && event.ProjectID == ""
+		return org != "" && event.AudienceOrgID == org && event.Type == AccountUsageUpdated && event.ProjectID == ""
 	})
 }
 

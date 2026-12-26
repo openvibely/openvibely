@@ -44,6 +44,7 @@ func (r *xRuntime) Close()                     { r.leaveStream() }
 
 // Intake can degrade independently of the account's outbound runtime.
 func (r *xRuntime) Run(ctx context.Context, gen channel.Generation) error {
+	ctx = persistence.WithMaintenanceOrg(ctx, r.c.OwnerID)
 	r.lease = gen.Lease
 	if r.opts.Intake {
 		defer func() { _ = r.db.XGap(context.WithoutCancel(ctx), r.c) }()
