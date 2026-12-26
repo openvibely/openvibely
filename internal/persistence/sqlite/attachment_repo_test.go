@@ -13,7 +13,7 @@ import (
 )
 
 func TestAttachmentRepo_CreateUsesDedicatedWriter(t *testing.T) {
-	connections, err := database.NewReadWrite(filepath.Join(t.TempDir(), "attachments.db"))
+	connections, err := database.NewReadWrite(poolTestPath(t, "attachments.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

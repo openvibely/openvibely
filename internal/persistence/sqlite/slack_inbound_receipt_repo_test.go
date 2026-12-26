@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,7 +13,7 @@ import (
 )
 
 func TestSlackInboundReceiptHandoffCommitHonorsContextDeadline(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "slack-receipt-deadline.db")
+	dbPath := poolTestPath(t, "slack-receipt-deadline.db")
 	db, err := database.New(dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
@@ -48,7 +47,7 @@ func TestSlackInboundReceiptHandoffCommitHonorsContextDeadline(t *testing.T) {
 }
 
 func TestSlackInboundReceiptHandoffRollbackHonorsContextDeadline(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "slack-receipt-rollback-deadline.db")
+	dbPath := poolTestPath(t, "slack-receipt-rollback-deadline.db")
 	db, err := database.New(dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })

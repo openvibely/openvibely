@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -86,7 +85,7 @@ func TestInterruptedStreamCompletesWithoutReturnedOutput(t *testing.T) {
 }
 
 func TestRawStreamUsesDedicatedWriter(t *testing.T) {
-	connections, err := database.NewReadWrite(filepath.Join(t.TempDir(), "stream.db"))
+	connections, err := database.NewReadWrite(poolTestPath(t, "stream.db"))
 	require.NoError(t, err)
 	defer connections.Close()
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)

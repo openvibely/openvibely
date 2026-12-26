@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -12,7 +11,7 @@ import (
 )
 
 func TestTaskModelEffort_UsesDedicatedWriter(t *testing.T) {
-	connections, err := database.NewReadWrite(filepath.Join(t.TempDir(), "task-effort.db"))
+	connections, err := database.NewReadWrite(poolTestPath(t, "task-effort.db"))
 	require.NoError(t, err)
 	defer connections.Close()
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -114,7 +113,7 @@ func TestAutomationDispatchOrderAndEligibility(t *testing.T) {
 
 func TestAutomationDispatchConcurrentMixedLeases(t *testing.T) {
 	const n = 80
-	path := filepath.Join(t.TempDir(), "dispatch.db")
+	path := poolTestPath(t, "dispatch.db")
 	first, err := database.New(path)
 	require.NoError(t, err)
 	defer first.Close()
