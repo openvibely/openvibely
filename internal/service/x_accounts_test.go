@@ -1515,6 +1515,45 @@ func TestXVideoFinalStatus(t *testing.T) {
 	}
 }
 
+func TestXCombinedLimitAndAccountSave(t *testing.T) {
+	ctx, x, api, g, _ := setupXRefresh(t, time.Hour)
+	o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
+	require.NoError(t, err)
+	in := XConnect{Client: g.C.Scope, Connection: g.C.ID, Revision: g.C.Revision, AppRevision: xAppRevision(g), AppCap: 900, Cap: 100, Estimate: 1}
+	begin := func() string {
+		t.Helper()
+		link, err := x.Begin(ctx, o.Project, "browser", in)
+		require.NoError(t, err)
+		u, err := url.Parse(link)
+		require.NoError(t, err)
+		api.Bind(g.C.Account, u.Query().Get("code_challenge"))
+		return u.Query().Get("state")
+	}
+	check := func(limit, account, revision int64) {
+		t.Helper()
+		saved, err := x.db.XLoad(ctx, g.C.ID)
+		require.NoError(t, err)
+		require.Equal(t, limit, saved.AppCap)
+		require.Equal(t, account, saved.Cap)
+		require.Equal(t, revision, saved.C.Revision)
+	}
+	state := begin()
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, "")
+	require.Error(t, err)
+	check(g.AppCap, g.Cap, g.C.Revision)
+	state = begin()
+	require.NoError(t, x.db.XSetAppCap(ctx, o.Project, g, 700))
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, g.C.Account)
+	require.ErrorIs(t, err, channel.ErrConflict)
+	check(700, g.Cap, g.C.Revision)
+	g.AppCap = 700
+	in.AppRevision = xAppRevision(g)
+	state = begin()
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, g.C.Account)
+	require.NoError(t, err)
+	check(in.AppCap, in.Cap, g.C.Revision+1)
+}
+
 func TestXOverlappingAppSetup(t *testing.T) {
 	ctx, x, api, existing, _ := setupXRefresh(t, time.Hour)
 	o, err := x.db.Inbound(ctx, existing.C.ID, "", existing.C.Account)

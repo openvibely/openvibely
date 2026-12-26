@@ -5,7 +5,7 @@ import "github.com/openvibely/openvibely/web/templates/components"
 
 templ xConsentForm(project string, projects []models.Project) {
 	<div class="text-sm mb-3" aria-live="polite" data-x-message></div>
-	<form data-x-form class="space-y-3 text-sm" autocomplete="off" method="post">
+	<form id="x-consent" data-x-form class="space-y-3 text-sm" autocomplete="off" method="post">
 		<label>
 			Project
 			<select class="select select-bordered select-sm w-full" name="project" required disabled?={ !models.IsAggregateProject(project) && project!="" }>
@@ -52,7 +52,6 @@ templ xConsentForm(project string, projects []models.Project) {
 			for _,field:=range []struct{Name,Label string}{{"Estimate","Estimated cost per request"},{"Cap","Account limit"},{"AppCap","Shared app limit"}} {
 				<label class="block">{ field.Label }<input class="input input-bordered input-sm w-full" name={ field.Name } type="number" min="1" max="1000000000000" required/></label>
 			}
-			<button type="button" class="btn btn-sm" data-op="set_app_cap">Save shared limit</button>
 			<div class="divider">Consent</div>
 			<div class="flex flex-wrap gap-3">
 				for _,field:=range []struct{Name,Label string}{{"AutomationConsent","Automation consent"},{"Intake","Mentions"},{"Responses","Send responses"},{"WrittenApproval","Written X approval"},{"Default","Project default"}} {
@@ -66,7 +65,6 @@ templ xConsentForm(project string, projects []models.Project) {
 			</div>
 			<label class="block">Reply opt-in IDs<input class="input input-bordered input-sm w-full" name="ReplyOptIn"/></label>
 			<label class="block">DM opt-in IDs<input class="input input-bordered input-sm w-full" name="DMOptIn"/></label>
-			<div class="modal-action"><button class="btn btn-ghost" type="button" onclick="closeXConfigModal()">Cancel</button><button type="submit" class="btn btn-primary">Connect X</button></div>
 		</fieldset>
 	</form>
 	<div class="flex flex-wrap gap-2 mt-3" data-x-verify>
@@ -126,5 +124,9 @@ templ xAuthorizedAuthors(view ChannelsSettingsView) {
 				<p class="text-sm opacity-60">No users authorized.</p>
 			}
 		</div>
+	</div>
+	<div class="modal-action">
+		<button class="btn btn-ghost" type="button" onclick="closeXConfigModal()">Cancel</button>
+		<button type="submit" form="x-consent" class="btn btn-primary" disabled>Save</button>
 	</div>
 }

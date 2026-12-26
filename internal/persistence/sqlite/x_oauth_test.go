@@ -147,6 +147,15 @@ func TestXRotateSharedApp(t *testing.T) {
 		return g
 	}
 	a, b, other := connect("app", "11"), connect("app", "22"), connect("other", "33")
+	// A rejected shared limit must roll back the new account grant too.
+	combined := a
+	combined.PendingAppCap = 1
+	combined.Estimate = 2
+	combined.Token = []byte("replacement")
+	require.ErrorIs(t, s.XCommit(ctx, project, combined, false, false), channel.ErrConflict)
+	unchanged, err := s.XLoad(ctx, a.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, a, unchanged)
 	require.Error(t, s.XRotateApp(context.Background(), project, a, []byte("denied")))
 	require.Error(t, s.XRotateApp(ctx, "wrong", a, []byte("denied")))
 	require.NoError(t, s.XReserve(ctx, a, 1))

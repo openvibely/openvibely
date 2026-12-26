@@ -41,6 +41,7 @@
   async function run(fn) {
     const token = ++generation;
     fields.disabled = true;
+    save.disabled = true;
     project.disabled = true;
     op('verify').disabled = true;
     try {
@@ -52,17 +53,27 @@
         project.disabled = project.options.length === 1 && !!project.value;
         fields.disabled = !project.value || (!current && !!account.value);
         op('verify').disabled = !current;
+        updateSave();
       }
     }
   }
-  const connect = form.querySelector('[type=submit]');
+  const save = $('[form="x-consent"]');
+  let originalAccount, checkingApp = false;
+  function updateSave() {
+    save.disabled = fields.disabled || fields.hidden || checkingApp;
+    const unchanged = current && f.AppCap.valueAsNumber === current.AppCap &&
+      JSON.stringify(accountSettings()) === originalAccount;
+    save.textContent = unchanged ? 'Reconnect X' : 'Save';
+  }
+  form.addEventListener('input', updateSave);
   let appTimer, appRequest = 0;
   function showApp(limit) {
     $('[data-x-secrets]').hidden = !!limit;
     if (limit) f.Secret.value = f.AppBearer.value = '';
-    f.AppCap.readOnly = !!limit && op('set_app_cap').hidden;
+    f.AppCap.readOnly = !!limit && (!current || current.Problem === 'disconnected');
     f.AppCap.value = limit || '';
-    connect.disabled = false;
+    checkingApp = false;
+    updateSave();
   }
   function app() {
     clearTimeout(appTimer);
@@ -71,7 +82,8 @@
     const existing = accounts.find((a) => a.Connection.Scope === client);
     if (!client || existing) return showApp(existing?.AppCap);
     // The project account list cannot identify apps used only in other projects.
-    connect.disabled = true;
+    checkingApp = true;
+    updateSave();
     f.AppCap.value = '';
     f.AppCap.readOnly = true;
     $('[data-x-secrets]').hidden = true;
@@ -91,7 +103,6 @@
     current = a;
     const off = !a || a.Problem === 'disconnected';
     for (const name of ['controls', 'assignment', 'verify', 'authors']) $(`[data-x-${name}]`).hidden = off;
-    op('set_app_cap').hidden = off;
     f.destination.value = '';
     op('assign').disabled = true;
     for (const option of f.destination.options) option.hidden = option.value === project.value;
@@ -106,7 +117,8 @@
     for (const box of form.querySelectorAll('input[type=checkbox]'))
       box.checked = box.name === 'Scopes' ? !!a?.Options.Scopes?.includes(box.value) : !!a?.Options[box.name];
     f.Default.parentElement.hidden = !!a;
-    connect.textContent = a ? 'Reconnect X' : 'Connect X';
+    originalAccount = JSON.stringify(accountSettings());
+    updateSave();
     op('toggle').textContent = a?.Connection.Enabled ? 'Disable' : 'Enable';
     op('default').textContent = a?.Assignment.Default ? 'Unset default' : 'Make default';
     $('[data-x-usage]').textContent = a ? `Account ${a.Used} · App ${a.AppUsed}` : '';
@@ -126,6 +138,7 @@
     accounts = [];
     $('[data-x-account]').hidden = true;
     fields.hidden = true;
+    save.disabled = true;
     if (!project.value) return;
     run(async (active) => {
       const rows = await api('accounts');
@@ -167,9 +180,7 @@
     f.Secret.value = f.AppBearer.value = '';
     project.disabled = project.options.length === 1 && !!project.value;
   });
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    if (connect.disabled) return;
+  function accountSettings() {
     const payload = {
       ...identity(),
       Client: f.Client.value.trim(),
@@ -178,14 +189,22 @@
         .map((b) => b.value),
     };
     for (const name of ['Secret', 'AppBearer']) if (f[name].value) payload[name] = f[name].value;
-    for (const name of ['Estimate', 'Cap', 'AppCap']) payload[name] = f[name].valueAsNumber;
+    for (const name of ['Estimate', 'Cap']) payload[name] = f[name].valueAsNumber;
     for (const name of ['Intake', 'Responses', 'WrittenApproval', 'AutomationConsent', 'Default'])
       payload[name] = f[name].checked;
     for (const name of ['ReplyOptIn', 'DMOptIn'])
       payload[name] = f[name].value.split(/[\s,]+/).filter(Boolean);
+    return payload;
+  }
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (save.disabled) return;
+    const payload = accountSettings();
+    const accountChanged = JSON.stringify(payload) !== originalAccount;
+    payload.AppCap = f.AppCap.valueAsNumber;
+    const limitChanged = current && payload.AppCap !== current.AppCap;
     if (payload.Cap < payload.Estimate || payload.AppCap < payload.Estimate)
       return notify('Limits must cover one request.', true);
-    if (current && payload.AppCap !== current.AppCap) return notify('Save the shared limit first.', true);
     if (!payload.AutomationConsent && (payload.Intake || payload.Scopes.length))
       return notify('Automation consent required.', true);
     if (
@@ -194,6 +213,19 @@
     )
       return notify('Responses require mentions, written approval and tweet.write.', true);
     run(async (active) => {
+      if (limitChanged) {
+        if (!(await window.openVibelyConfirm('Change the limit for every account using this app?')) || !active()) return;
+        if (!accountChanged) {
+          const result = await manage('set_app_cap', { AppRevision: current.AppRevision, AppCap: payload.AppCap });
+          if (!active()) return;
+          for (const a of accounts) {
+            if (a.Connection.Scope === current.Connection.Scope) Object.assign(a, result);
+          }
+          notify('Shared limit saved.');
+          return;
+        }
+        payload.AppRevision = current.AppRevision;
+      }
       const result = await api('oauth/start', payload);
       if (!active()) return;
       const redirect = new URL(result.url),
@@ -231,20 +263,16 @@
             Active: !assignment.Active,
             AssignmentRevision: assignment.Revision,
           };
-        if (operation === 'set_app_cap')
-          extra = { AppRevision: current.AppRevision, AppCap: f.AppCap.valueAsNumber };
         if (operation === 'verify')
           extra = {
             Field: $('[data-x-verify] select').value,
             Handle: $('[data-x-verify] input').value.trim(),
           };
-        if (['disable', 'set_app_cap', 'assign'].includes(operation)) {
+        if (['disable', 'assign'].includes(operation)) {
           const text =
-            operation === 'set_app_cap'
-              ? 'Change the limit for every account using this app?'
-              : operation === 'assign'
-                ? `${b.textContent} @${current.Connection.DisplayName} · ${f.destination.selectedOptions[0].text}?`
-                : `Disable @${current.Connection.DisplayName} for all projects?`;
+            operation === 'assign'
+              ? `${b.textContent} @${current.Connection.DisplayName} · ${f.destination.selectedOptions[0].text}?`
+              : `Disable @${current.Connection.DisplayName} for all projects?`;
           if (!(await window.openVibelyConfirm(text)) || !active()) return;
         }
         const result = await manage(operation, extra);

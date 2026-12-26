@@ -41,6 +41,7 @@ type xAccountConfig struct {
 	ConnectedAt time.Time
 }
 type XConnect struct {
+	AppRevision                           string // Present only when changing the shared limit with the grant.
 	Client, Secret, AppBearer, Connection string
 	Revision, AppCap, Cap, Estimate       int64
 	Default, Migrate                      bool
@@ -155,7 +156,7 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 	c := channel.Connection{ID: persistence.NewID(), Provider: "x", OwnerKind: "organization", OwnerID: org, Scope: in.Client, Enabled: true}
 	if in.Connection != "" {
 		old, err := x.db.XLoad(ctx, in.Connection)
-		if err != nil || old.C.Revision != in.Revision || old.C.Scope != in.Client {
+		if err != nil || old.C.Revision != in.Revision || old.C.Scope != in.Client || in.AppRevision != "" && len(old.Token) == 0 {
 			return "", channel.ErrConflict
 		}
 		c = old.C
@@ -175,6 +176,15 @@ func (x *XAccounts) Begin(ctx context.Context, project, browser string, in XConn
 		return "", channel.ErrInvalidPolicy
 	}
 	g := persistence.XGrant{C: c, App: app, AppCap: cap, Cap: in.Cap, Estimate: in.Estimate}
+	if in.AppRevision != "" {
+		if in.Connection == "" || in.AppRevision != xAppRevision(g) {
+			return "", channel.ErrConflict
+		}
+		if in.AppCap < in.Estimate || in.AppCap > 1e12 {
+			return "", channel.ErrInvalidPolicy
+		}
+		g.PendingAppCap = in.AppCap
+	}
 	state := rand.Text()
 	verifier := rand.Text() + rand.Text()
 	sum := sha256.Sum256([]byte(verifier))
@@ -242,6 +252,9 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 			return false, err
 		}
 		changed := !bytes.Equal(current, g.App)
+		if g.PendingAppCap != 0 && (changed || limit != g.AppCap) {
+			return false, channel.ErrConflict
+		}
 		if changed && !x.reuseInitialApp(&g, current, limit) {
 			return false, channel.ErrConflict
 		}

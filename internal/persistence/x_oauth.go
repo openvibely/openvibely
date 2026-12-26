@@ -11,6 +11,7 @@ const XCleanupRejected = "X rejected subscription removal"
 
 // Only ciphertext crosses the storage boundary. Amounts are micro-USD.
 type XGrant struct {
+	PendingAppCap                                          int64 `json:"-"` // Optional shared limit change committed with reauthorization.
 	C                                                      channel.Connection
 	App, Token                                             []byte `json:"-"`
 	Version, AppCap, Cap, Estimate, Used, AppUsed, LastGap int64

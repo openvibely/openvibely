@@ -45,14 +45,19 @@ func (s *ChannelStore) XSetAppCap(ctx context.Context, project string, g persist
 		if err != nil {
 			return err
 		}
-		if cap < 1 || cap > 1e12 {
-			return channel.ErrInvalidPolicy
-		}
-		return channelChange(q.ExecContext(ctx, `UPDATE x_apps SET cap=? WHERE client=? AND owner=? AND sealed=? AND cap=?
+		return setXAppCap(ctx, q, org, g, cap)
+	})
+}
+
+func setXAppCap(ctx context.Context, q sqlExecutor, org string, g persistence.XGrant, cap int64) error {
+	c := g.C
+	if cap < 1 || cap > 1e12 {
+		return channel.ErrInvalidPolicy
+	}
+	return channelChange(q.ExecContext(ctx, `UPDATE x_apps SET cap=? WHERE client=? AND owner=? AND sealed=? AND cap=?
  AND EXISTS(SELECT 1 FROM channel_connections c JOIN x_grants g ON g.connection=c.id
  WHERE c.id=? AND c.revision=? AND g.client=x_apps.client AND length(g.sealed)>0)
  AND NOT EXISTS(SELECT 1 FROM x_grants g WHERE g.client=x_apps.client AND length(g.sealed)>0 AND g.estimate>?)`, cap, c.Scope, org, g.App, g.AppCap, c.ID, c.Revision, cap))
-	})
 }
 
 // Compare the shared ciphertext as well as the selected connection revision.
@@ -145,7 +150,15 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 				return err
 			}
 		}
-		return channelChange(q.ExecContext(ctx, `INSERT INTO x_grants(connection,client,sealed,cap,estimate) VALUES(?,?,?,?,?) ON CONFLICT(connection) DO UPDATE SET sealed=excluded.sealed,version=version+1,cap=excluded.cap,estimate=excluded.estimate,problem=''`, c.ID, c.Scope, g.Token, g.Cap, g.Estimate))
+		if err := channelChange(q.ExecContext(ctx, `INSERT INTO x_grants(connection,client,sealed,cap,estimate) VALUES(?,?,?,?,?) ON CONFLICT(connection) DO UPDATE SET sealed=excluded.sealed,version=version+1,cap=excluded.cap,estimate=excluded.estimate,problem=''`, c.ID, c.Scope, g.Token, g.Cap, g.Estimate)); err != nil {
+			return err
+		}
+		if g.PendingAppCap != 0 {
+			// Validate all estimates against the updated grant in this transaction.
+			g.C.Revision++
+			return setXAppCap(ctx, q, org, g, g.PendingAppCap)
+		}
+		return nil
 	})
 }
 

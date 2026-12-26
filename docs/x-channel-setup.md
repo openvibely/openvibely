@@ -14,7 +14,7 @@ OpenVibely checks enabled accounts at startup and every 15 minutes, including ac
 
 ## Authorize an account
 
-Choose **Add Channel → X (formerly Twitter)**. Enter the client ID, optional app credentials and estimated costs in micro-US dollars. Select only the scopes and automation options you intend to authorize. Choose **Connect X**, grant consent in the same browser and check the returned account name. Repeat Add Channel to connect another identity. To renew consent, open the existing card and choose **Reconnect X**. The account must match.
+Choose **Add Channel → X (formerly Twitter)**. Enter the client ID, optional app credentials and estimated costs in micro-US dollars. Select only the scopes and automation options you intend to authorize. Choose **Save**, grant consent in the same browser and check the returned account name. Repeat Add Channel to connect another identity. To renew consent, open the existing card and choose **Reconnect X**. The account must match. Editing account settings changes **Reconnect X** to **Save**. Changing only the shared app limit requires confirmation without OAuth. If you edit both, the shared limit and account settings take effect together after authorization.
 
 Use **Project assignments** to grant or revoke access for another project. Mention intake requires exactly one active project assignment. To move a receiver, assign the new project, open the account there and unassign the original project. Review permissions and verify senders in the new project.
 

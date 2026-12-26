@@ -27,26 +27,46 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
  const assertOnlyClosed = id => allDialogs.forEach(other => assert(field(other).open === (other !== id), 'Wrong dialog state: ' + other + ' after ' + id));
  try {
    const x = field('x_config_modal'), form = x.querySelector('[data-x-form]').elements;
-   const saveLimit = x.querySelector('[data-op="set_app_cap"]');
-   const account = {Connection:{ID:'one', Scope:'app', DisplayName:'company'}, Options:{}, Assignment:{}, AppCap:1000, Problem:'disconnected'};
+   const connect = x.querySelector('[form="x-consent"]');
+   assert(!x.querySelector('[data-op="set_app_cap"]'), 'Duplicate limit save');
+   const account = {Connection:{ID:'one', Scope:'app', DisplayName:'company'}, Options:{}, Assignment:{}, Cap:100, Estimate:1, AppRevision:"original", AppCap:1000, Problem:'disconnected'};
    const originalFetch = window.fetch;
    window.fetch = async () => Response.json([account]);
    x.openAccount();await wait();
    form.account.value = 'one';form.account.dispatchEvent(new Event('change'));
-   assert(form.AppCap.value === '1000' && form.AppCap.readOnly && saveLimit.hidden, 'Disconnected shared limit must be read-only');
+   assert(form.AppCap.value === '1000' && form.AppCap.readOnly, 'Disconnected shared limit must be read-only');
    x.close();await wait();
    account.Problem = '';
    x.openAccount('one','connected');await wait();
-   assert(!form.AppCap.readOnly && !saveLimit.hidden, 'Reconnect did not restore shared limit editing');
+   assert(!form.AppCap.readOnly && connect.textContent==='Reconnect X', 'Reconnect did not restore shared limit editing');
+   const requests=[];
+   window.fetch = async (url, options) => {
+     const body=JSON.parse(options.body);requests.push({url,body});
+     if(body.Operation==='set_app_cap')return Response.json({AppCap:body.AppCap, AppRevision:'updated'});
+     return Response.json({message:'Simulated cancellation'},{status:403});
+   };
+   const change=(input,value)=>{input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));};
+   const confirm=window.openVibelyConfirm;
+   window.openVibelyConfirm=async()=>false;
+   change(form.AppCap,'1500');assert(connect.textContent==='Save','Missing global Save');
+   connect.click();await wait();assert(!requests.length,'Canceled change saved');
+   window.openVibelyConfirm=async()=>true;
+   connect.click();await wait();
+   assert(x.open && requests.length===1 && requests[0].body.Operation==='set_app_cap' && requests[0].body.AppCap===1500,'Limit-only save started OAuth or closed modal');
+   change(form.Cap,'200');connect.click();await wait();
+   assert(requests[1].url.includes('oauth/start') && !requests[1].body.AppRevision,'Account-only save changed shared limit');
+   change(form.AppCap,'2000');connect.click();await wait();
+   assert(requests.length===3 && requests[2].url.includes('oauth/start') && requests[2].body.AppRevision==='updated' && requests[2].body.AppCap===2000 && requests[2].body.Cap===200,'Combined save failed');
+   assert(form.AppCap.value==='2000' && form.Cap.value==='200','Failed request erased draft');
+   window.openVibelyConfirm=confirm;
    x.close();await wait();
    window.fetch = async (_, options) => {
-     if (!options) return Response.json([]);
+     if (!options?.body) return Response.json([]);
      const body = JSON.parse(options.body);
      assert(body.Operation === 'lookup_app', 'Unexpected app operation');
      return Response.json({AppCap:body.Client === 'shared' ? 5000 : 0});
    };
    x.openAccount();await wait();
-   const connect = x.querySelector('[data-x-form] [type=submit]');
    const enterClient = async client => {
      form.Client.value = client;form.Client.dispatchEvent(new Event('input'));
      assert(connect.disabled, 'Can submit before app lookup');
