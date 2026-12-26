@@ -582,6 +582,10 @@
         multi ? `${label(op)} · ${subset.length} eligible` : null,
         !multi && a.id && !v.inherits_list ? 'cp-custom' : '',
       );
+      const header = [...prefix, heading];
+      if (p.provider === 'github' && key === 'outbound.repository') {
+        header.push(el('small', 'In Access list mode, GitHub channel actions are limited to these repositories. Project cloning and syncing are unaffected.', 'block'));
+      }
       // Add preserves existing bindings. Replace resolves each sender again.
       const bindings = new Map();
       function userLabel(id) {
@@ -689,14 +693,14 @@
               `Replace access lists for ${subset.length} accounts?`,
             );
             if (!root.isConnected) return;
-            show(anchor, ...prefix, heading, line, entries, done);
+            show(anchor, ...header, line, entries, done);
             if (!confirmed) return;
           }
           stage(op, { members, confirm: confirmReplace }, subset);
         },
         'btn btn-sm btn-primary',
       );
-      show(anchor, ...prefix, heading, line, entries, done);
+      show(anchor, ...header, line, entries, done);
     }
   }
   for (const b of $('.cp-tabs').children)
