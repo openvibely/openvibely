@@ -1167,10 +1167,15 @@ func TestChannelsPageTelegramMenuShowsDeleteAndNoChannelMenuUsesRemove(t *testin
 		if card == "" {
 			t.Fatalf("expected %s card to render", channelType)
 		}
-		if !strings.Contains(card, "Delete") {
+		_, content, found := strings.Cut(card, "data-menu-content")
+		menu, _, closed := strings.Cut(content, "</ul>")
+		if !found || !closed {
+			t.Fatalf("expected %s card menu to render", channelType)
+		}
+		if !strings.Contains(menu, ">Delete</button>") {
 			t.Fatalf("expected %s card menu to contain Delete action", channelType)
 		}
-		if strings.Contains(card, "Remove") {
+		if strings.Contains(menu, ">Remove</button>") {
 			t.Fatalf("did not expect %s card menu to contain Remove action", channelType)
 		}
 	}

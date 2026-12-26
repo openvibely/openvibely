@@ -105,29 +105,41 @@ func (s *ChannelStore) Assignment(ctx context.Context, project, id string) (chan
 // Tombstones prevent falling back to a singleton after the last revocation.
 func (s *ChannelStore) Assign(ctx context.Context, project, id string, active, def bool, expected int64) error {
 	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
-		var ownerKind, ownerID string
-		if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID); err != nil {
+		return assignChannel(ctx, q, files, project, id, active, def, expected)
+	})
+}
+
+func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, project, id string, active, def bool, expected int64) error {
+	var ownerKind, ownerID, provider string
+	if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id,provider FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID, &provider); err != nil {
+		return err
+	}
+	if err := authorizeChannelOwner(ctx, q, ownerKind, ownerID, project); err != nil {
+		return err
+	}
+	if active && def && provider == "x" {
+		// Move the default within this transaction without revoking the previous account's grant.
+		if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET is_default=0, revision=revision+1
+			WHERE project_id=? AND provider='x' AND active=1 AND is_default=1 AND connection_id<>?`, project, id); err != nil {
 			return err
 		}
-		if err := authorizeChannelOwner(ctx, q, ownerKind, ownerID, project); err != nil {
-			return err
-		}
-		if expected == 0 {
-			return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default) SELECT ?,id,provider,?,? FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, project, active, def, id))
-		}
-		// Fence stale edits on every save, but only invalidate work when access changes.
-		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_assignments
+	}
+	if expected == 0 {
+		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default) SELECT ?,id,provider,?,? FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0
+			ON CONFLICT(project_id,connection_id) DO NOTHING`, project, active, def, id))
+	}
+	// Fence stale edits on every save, but only invalidate work when access changes.
+	if err := channelChange(q.ExecContext(ctx, `UPDATE channel_assignments
 			SET active=?1, is_default=?2, revision=revision+1,
 			    grant_revision=CASE WHEN active<>?1 THEN revision+1 ELSE grant_revision END
 			WHERE project_id=?3 AND connection_id=?4 AND revision=?5
 			AND connection_id IN (SELECT id FROM channel_connections WHERE legacy=0)`, active, def, project, id, expected)); err != nil {
-			return err
-		}
-		if !active {
-			return files.recheckX(ctx, q, project, id, 0, 0)
-		}
-		return nil
-	})
+		return err
+	}
+	if !active {
+		return files.recheckX(ctx, q, project, id, 0, 0)
+	}
+	return nil
 }
 
 func (s *ChannelStore) Bind(ctx context.Context, project, id, kind, native string) error {

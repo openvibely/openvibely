@@ -1515,6 +1515,84 @@ func TestXVideoFinalStatus(t *testing.T) {
 	}
 }
 
+func TestXCombinedLimitAndAccountSave(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx, x, api, g, _ := setupXGrant(t, env, base, project.ID, time.Hour)
+	o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
+	require.NoError(t, err)
+	in := XConnect{Client: g.C.Scope, Connection: g.C.ID, Revision: g.C.Revision, AppRevision: xAppRevision(g), AppCap: 900, Cap: 850, Estimate: 800}
+	enabled := false
+	in.Settings = &persistence.XSettings{Enabled: &enabled,
+		AddAuthors:  []persistence.XAuthor{{XUserID: "77", ApplicationUserID: models.BootstrapUserID}},
+		Assignments: []persistence.XAssignmentEdit{{Project: o.Project, Active: true, Default: true, Revision: 1}}}
+	begin := func() string {
+		t.Helper()
+		link, err := x.Begin(ctx, o.Project, "browser", in)
+		require.NoError(t, err)
+		u, err := url.Parse(link)
+		require.NoError(t, err)
+		api.Bind(g.C.Account, u.Query().Get("code_challenge"))
+		return u.Query().Get("state")
+	}
+	check := func(limit, account, revision int64) {
+		t.Helper()
+		saved, err := x.db.XLoad(ctx, g.C.ID)
+		require.NoError(t, err)
+		require.Equal(t, limit, saved.AppCap)
+		require.Equal(t, account, saved.Cap)
+		require.Equal(t, revision, saved.C.Revision)
+		a, err := x.db.Assignment(ctx, o.Project, g.C.ID)
+		require.NoError(t, err)
+		require.Equal(t, revision == g.C.Revision, saved.C.Enabled)
+		require.Equal(t, revision != g.C.Revision, a.Default)
+		authors, err := env.XAuth.ListByProject(ctx, o.Project)
+		require.NoError(t, err)
+		if revision == g.C.Revision {
+			require.Empty(t, authors)
+		} else {
+			require.Len(t, authors, 1)
+			require.Equal(t, "77", authors[0].XUserID)
+		}
+	}
+	// The new estimate exceeds the old shared limit, but fits both proposed limits.
+	invalid := in
+	invalid.AppCap = in.Estimate - 1
+	_, err = x.Begin(ctx, o.Project, "browser", invalid)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	state := begin()
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, "")
+	require.Error(t, err)
+	check(g.AppCap, g.Cap, g.C.Revision)
+	state = begin()
+	require.NoError(t, x.db.XSetAppCap(ctx, o.Project, g, 700))
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, g.C.Account)
+	require.ErrorIs(t, err, channel.ErrConflict)
+	check(700, g.Cap, g.C.Revision)
+	g.AppCap = 700
+	in.AppRevision = xAppRevision(g)
+	state = begin()
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, g.C.Account)
+	require.NoError(t, err)
+	check(in.AppCap, in.Cap, g.C.Revision+1)
+	saved, err := x.db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.Equal(t, in.Estimate, saved.Estimate)
+	require.Equal(t, g.Used+g.Estimate, saved.Used, "verification uses the active estimate")
+
+	// A proposed increase cannot fund verification when the active budget is exhausted.
+	probe := saved
+	probe.C.Revision = 0 // OAuth verification also runs on disabled accounts.
+	require.NoError(t, x.db.XReserve(ctx, probe, saved.Cap-saved.Used))
+	in.Settings = nil
+	in.Revision, in.AppRevision = saved.C.Revision, xAppRevision(saved)
+	in.Cap, in.AppCap, in.Estimate = 1000, 1200, 1
+	state = begin()
+	_, err = x.Callback(ctx, "browser", "127.0.0.1:9111", state, g.C.Account)
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+	check(saved.AppCap, saved.Cap, saved.C.Revision)
+}
+
 func TestXOverlappingAppSetup(t *testing.T) {
 	ctx, x, api, existing, _ := setupXRefresh(t, time.Hour)
 	o, err := x.db.Inbound(ctx, existing.C.ID, "", existing.C.Account)
