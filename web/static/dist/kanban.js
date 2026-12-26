@@ -8,8 +8,6 @@
     // Repository tabs stay stable when connecting a copy changes the board's page ID.
     const filterKey = col => (window.openVibelyProjectTab?.(col.dataset.projectId) || col.dataset.projectId) + ':' + col.dataset.kanbanCategory;
     const projectServer = id => id?.match(/^r-([0-9a-f]{16})-/)?.[1] || 'local';
-    // Keep names and icons for selected servers when the catalog drops them.
-    const lastServers = new Map();
     function boardServers(scope) {
         const members = window.openVibelySharedProjects?.[scope] || [scope];
         const ids = new Set(members.map(projectServer));
@@ -46,7 +44,7 @@
             const count = filter[label.dataset.filterCount]?.size;
             label.textContent = count || '';
             if (label.dataset.filterCount === 'server') {
-                label.closest('li').hidden = !count && boardServers(col.dataset.projectId).size < 2;
+                label.closest('li').hidden = boardServers(col.dataset.projectId).size < 2;
             }
         });
     }
@@ -94,21 +92,13 @@
         if (kind === 'server') {
             panel.refreshServers = () => {
                 const available = boardServers(col.dataset.projectId);
-                const selected = filters.get(filterKey(col))?.server || new Set();
-                if (!selected.size && available.size < 2) return closeChoiceMenu(panel);
+                if (available.size < 2) return closeChoiceMenu(panel);
                 const focusedID = list.contains(document.activeElement) ? document.activeElement.dataset.value : null;
                 options.clear();
                 list.replaceChildren();
-                for (const id of new Set([...available.keys(), ...selected])) {
-                    const source = available.get(id) || lastServers.get(id);
+                for (const [id, source] of available) {
                     const button = addOption(source.dataset.serverName, id);
                     button.prepend(source.firstElementChild.cloneNode(true));
-                    if (available.has(id)) lastServers.set(id, source);
-                    else {
-                        const offline = textElement('span', 'Offline');
-                        offline.className = 'ml-auto text-xs opacity-60';
-                        button.appendChild(offline);
-                    }
                 }
                 search();
                 if (focusedID && document.activeElement === document.body) {
@@ -134,6 +124,17 @@
             }).catch(() => { /* The board already supplied the available card tags. */ });
     });
     function catalogChanged() {
+        // Include saved filters on other tabs so reconnecting never revives a stale selection.
+        for (const [stateKey, filter] of filters) {
+            if (!filter.server) continue;
+            const scope = stateKey.slice(0, stateKey.lastIndexOf(':'));
+            const available = boardServers(scope);
+            for (const id of filter.server) {
+                if (!available.has(id)) filter.server.delete(id);
+            }
+            if (available.size < 2 || !filter.server.size) delete filter.server;
+            if (!Object.keys(filter).length) filters.delete(stateKey);
+        }
         refresh();
         document.querySelector('[data-menu-submenu-portaled][data-filter-panel="server"]')?.refreshServers?.();
     }
@@ -279,13 +280,6 @@
             else filters.delete(stateKey);
         }
         window.kanbanClearSelection(); refresh();
-        if (name === 'server') {
-            const available = boardServers(col.dataset.projectId);
-            // Keep keyboard focus on the toggled row unless an offline option or the menu disappears.
-            if (!available.has(button.dataset.value) || available.size < 2 && !filter.server) {
-                button.closest('[data-filter-panel]')?.refreshServers?.();
-            }
-        }
     };
     async function request(path, options, mode, taskID) {
         const response = await (mode && window.openVibelyJSON ? window.openVibelyJSON(mode,path,options,{task_id:taskID}) : fetch(path, options));
