@@ -821,6 +821,14 @@
             try { frame = JSON.parse(event.data); } catch (_) { ws.close(); return; }
             if (frame.event === 'ui_result') { uiPending.get(frame.id)?.(frame.data); return; }
             if (frame.event === 'ready') {
+                // A different window may have switched this cookie's organization
+                // while disconnected. Never replay the old subscriptions there.
+                const org = document.documentElement.dataset.preferenceOrgId;
+                if (org && frame.data?.org_id && frame.data.org_id !== org) {
+                    ws.close();
+                    window.refreshAccount?.();
+                    return;
+                }
                 uiCommands = frame.data?.ui_commands === '1';
                 gitProperties = frame.data?.git_properties === '1';
                 gitActions = frame.data?.git_actions === '1';

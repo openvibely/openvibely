@@ -29,6 +29,9 @@ type OrganizationStore interface {
 	ServerAccounts(ctx context.Context, actorID string) ([]models.ServerAccount, error)
 	SetServerAdmin(ctx context.Context, actorID, userID string, enabled bool) error
 	Bootstrap(context.Context, string, string) error
+	Memberships(context.Context) ([]models.OrganizationMembership, error)
+	SelectOrganization(ctx context.Context, sessionHash, orgID, createName string) error
+	InvitationOrganization(ctx context.Context, hash string, now int64) (*models.Organization, error)
 	Organization(context.Context) (*models.Organization, error)
 	RenameOrganization(context.Context, string, string) error
 	SaveOrganizationSettings(ctx context.Context, actor, orgID, originalName, name string, roles map[string]OrgRoleEdit) error

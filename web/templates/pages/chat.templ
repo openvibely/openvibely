@@ -333,7 +333,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					window.chatDraftStorageKey = function(root) {
 						root = root || document.getElementById('chat-page-root');
 						var pid = root ? (root.getAttribute('data-project-id') || '') : '';
-						return pid ? 'chat-draft-' + pid : '';
+						return pid ? (window.openVibelyWorkspacePrefix || '') + 'chat-draft-' + pid : '';
 					};
 					window.saveChatDraftState = function(root) {
 						root = root || document.getElementById('chat-page-root');

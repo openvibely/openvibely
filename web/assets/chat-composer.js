@@ -407,12 +407,13 @@
 				};
 			}
 			// Pasted text is draft content, kept separate from uploaded files.
-			var pasteScope = form.getAttribute('data-attachment-state-key');
+			var workspacePrefix = window.openVibelyWorkspacePrefix || '';
+            var pasteScope = form.getAttribute('data-attachment-state-key');
 			var pasteKey = pasteScope ? pasteScope + '-pasted-text' : '';
 			window._ovPasteDrafts = window._ovPasteDrafts || {};
 			var pastedTexts = pasteKey ? window._ovPasteDrafts[pasteKey] : [];
 			if (!pastedTexts) {
-				try { pastedTexts = JSON.parse(sessionStorage.getItem(pasteKey) || '[]'); } catch (_) {}
+				try { pastedTexts = JSON.parse(sessionStorage.getItem(workspacePrefix + pasteKey) || '[]'); } catch (_) {}
 				if (!Array.isArray(pastedTexts)) pastedTexts = [];
 				pastedTexts = pastedTexts.filter(function(item) { return item && typeof item.text === 'string' && typeof item.id === 'string'; });
 			}
@@ -424,7 +425,7 @@
 			function savePastes() {
 				if (!pasteKey) return;
 				window._ovPasteDrafts[pasteKey] = pastedTexts;
-				try { sessionStorage.setItem(pasteKey, JSON.stringify(pastedTexts)); } catch (_) {}
+				try { sessionStorage.setItem(workspacePrefix + pasteKey, JSON.stringify(pastedTexts)); } catch (_) {}
 			}
 			form._refreshPastedTextDraft = function() {
 				if (pasteKey) pastedTexts = window._ovPasteDrafts[pasteKey] || [];
@@ -1098,7 +1099,7 @@
                     if (!entries || !entries.length) {
                         entries = [];
                         try {
-                            var raw = localStorage.getItem(messageHistoryStorageKey);
+                            var raw = localStorage.getItem(workspacePrefix + messageHistoryStorageKey);
                             var parsed = raw ? JSON.parse(raw) : [];
                             if (Array.isArray(parsed)) {
                                 entries = parsed.filter(function(entry) { return typeof entry === 'string' && entry.trim() !== ''; }).slice(-messageHistoryLimit);
@@ -1113,7 +1114,7 @@
 				function saveMessageHistory(entries) {
 					if (!messageHistoryStorageKey) return;
 					try {
-						localStorage.setItem(messageHistoryStorageKey, JSON.stringify(entries.slice(-messageHistoryLimit)));
+						localStorage.setItem(workspacePrefix + messageHistoryStorageKey, JSON.stringify(entries.slice(-messageHistoryLimit)));
 						delete window._chatMessageHistories[messageHistoryStorageKey];
 					} catch (e) {
 						// Prefer this newer session copy over a stale cache when storage is full.
@@ -1284,7 +1285,7 @@
 				function storeAttachments(key, state) {
                     if (!key) return;
                     window._chatPendingAttachmentStates[key] = state;
-                    try { sessionStorage.setItem(key, JSON.stringify(state)); } catch (_) {}
+                    try { sessionStorage.setItem(workspacePrefix + key, JSON.stringify(state)); } catch (_) {}
                 }
                 window.saveChatPendingAttachmentState = function(formOrID) {
 					var targetForm = typeof formOrID === 'string' ? document.getElementById(formOrID) : formOrID;
@@ -1311,7 +1312,7 @@
                     var state = window._chatPendingAttachmentStates[key] || null;
 					if (!state) {
 						try {
-							var stored = sessionStorage.getItem(key);
+							var stored = sessionStorage.getItem(workspacePrefix + key);
 							state = stored ? JSON.parse(stored) : null;
 						} catch (_) { state = null; }
 					}
@@ -1348,7 +1349,7 @@
 					if (fileInput) fileInput.value = '';
 					if (attachmentStateKey) {
 						delete window._chatPendingAttachmentStates[attachmentStateKey];
-						try { sessionStorage.removeItem(attachmentStateKey); } catch (_) {}
+						try { sessionStorage.removeItem(workspacePrefix + attachmentStateKey); } catch (_) {}
 					}
 				};
 				window.restoreChatPendingAttachmentState(form);
@@ -1958,13 +1959,13 @@
                             // last completed upload as the recoverable draft until it finishes.
                             var savedAttachments = readPendingAttachmentState(form) || window._chatPendingAttachmentStates[oldAttachmentKey];
                             if (!savedAttachments) {
-                                try { savedAttachments = JSON.parse(sessionStorage.getItem(oldAttachmentKey) || 'null'); } catch (_) {}
+                                try { savedAttachments = JSON.parse(sessionStorage.getItem(workspacePrefix + oldAttachmentKey) || 'null'); } catch (_) {}
                             }
                             var attachmentsStored = false;
                             if (savedAttachments && savedAttachments.sessionID) {
                                 window._chatPendingAttachmentStates[attachmentStateKey] = savedAttachments;
                                 try {
-                                    sessionStorage.setItem(attachmentStateKey, JSON.stringify(savedAttachments));
+                                    sessionStorage.setItem(workspacePrefix + attachmentStateKey, JSON.stringify(savedAttachments));
                                     attachmentsStored = true;
                                 } catch (_) {}
                             }
@@ -1974,10 +1975,10 @@
                             if (oldAttachmentKey && oldAttachmentKey !== attachmentStateKey) {
                                 if (attachmentsStored) {
                                     delete window._chatPendingAttachmentStates[oldAttachmentKey];
-                                    try { sessionStorage.removeItem(oldAttachmentKey); } catch (_) {}
+                                    try { sessionStorage.removeItem(workspacePrefix + oldAttachmentKey); } catch (_) {}
                                 }
                                 delete window._ovPasteDrafts[oldPasteKey];
-                                try { sessionStorage.removeItem(oldPasteKey); } catch (_) {}
+                                try { sessionStorage.removeItem(workspacePrefix + oldPasteKey); } catch (_) {}
                             }
                         }
                         projectSelect.dataset.destinationScope = scope;

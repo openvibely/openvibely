@@ -18,33 +18,31 @@ import (
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
-// Search appears for multiple memberships. Leave CreatePath empty until
-// the user can create an organization on this instance.
 type organizationMenu struct {
-	CreatePath  string                       `json:"create_path"`
-	Memberships []organizationMenuMembership `json:"memberships,omitempty"`
-}
-
-type organizationMenuMembership struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Role string `json:"role"`
+	CreatePath  string                          `json:"create_path"`
+	Memberships []models.OrganizationMembership `json:"memberships,omitempty"`
 }
 
 func (h *Handler) accountIdentity(c echo.Context, p models.Principal, extra map[string]any) error {
-	ctx := c.Request().Context()
-	org, err := h.organizationSvc.Store.Organization(ctx)
+	ctx := models.WithPrincipal(c.Request().Context(), p)
+	memberships, err := h.organizationSvc.Store.Memberships(ctx)
 	if err != nil {
 		return err
 	}
+	if len(memberships) == 0 || memberships[0].ID != p.OrgID {
+		return orgActionError(persistence.ErrOrgDenied)
+	}
+	org := memberships[0]
 	prefs, err := h.organizationSvc.Store.Preferences(ctx, p.UserID, []string{persistence.ProfilePhotoKey})
 	if err != nil {
 		return err
 	}
-	data := map[string]any{"authenticated": h.authEnabled(), "user_id": p.UserID, "org_id": p.OrgID, "org_name": org.Name, "role": p.Role, "username": p.Username, "display": p.DisplayName, "photo": prefs[persistence.ProfilePhotoKey]}
-	data["org_menu"] = organizationMenu{
-		Memberships: []organizationMenuMembership{{ID: p.OrgID, Name: org.Name, Role: string(p.Role)}},
+	data := map[string]any{"authenticated": h.authEnabled(), "user_id": p.UserID, "org_id": p.OrgID, "org_name": org.Name, "role": org.Role, "username": p.Username, "display": p.DisplayName, "photo": prefs[persistence.ProfilePhotoKey]}
+	menu := organizationMenu{Memberships: memberships}
+	if c.Request().Header.Get("Authorization") == "" {
+		menu.CreatePath = "/organization/create"
 	}
+	data["org_menu"] = menu
 	for k, v := range extra {
 		data[k] = v
 	}

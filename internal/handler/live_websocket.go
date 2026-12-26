@@ -237,15 +237,26 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	conn.SetReadLimit(8 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	principal, _ := models.PrincipalFromContext(ctx)
+	sameWorkspace := func(user *models.OrgUser) bool {
+		return user != nil && user.UserID == principal.UserID && user.OrgID == principal.OrgID
+	}
 	socketAuth := h.newHostedSocketAuth(r)
 	authorized := func() bool {
 		if socketAuth != nil {
 			return socketAuth.valid()
 		}
 		if !h.authEnabled() {
-			return true
+			if _, err := r.Cookie(workspaceCookie); err != nil || h.organizationSvc == nil {
+				return true
+			}
+			user, err := h.localWorkspace(r)
+			return err == nil && sameWorkspace(user)
 		}
 		session := h.recognizeSession(r, time.Now())
+		if h.organizationSvc != nil {
+			return sameWorkspace(session.orgUser)
+		}
 		return session.localUser != nil || session.hostedClaims != nil
 	}
 	visible := liveProjectVisibility{}
@@ -427,7 +438,6 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	ticks := 0
 	// Access is checked when a subscription starts and again only when a change
 	// names this user (or a project policy). Frames are never rechecked.
-	principal, _ := models.PrincipalFromContext(ctx)
 	var projectWatch, userWatch *service.AccessWatch
 	var projectChanges, userChanges <-chan struct{}
 	if h.projectAccessSvc != nil {
@@ -572,7 +582,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		writeFrame(liveFrame{Event: "servers_changed", Data: data})
 	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"ui_commands": "1", "git_properties": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"org_id": principal.OrgID, "ui_commands": "1", "git_properties": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():

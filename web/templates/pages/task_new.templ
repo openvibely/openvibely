@@ -353,13 +353,13 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      return candidate && candidate.getAttribute('data-task-id') === '' ? candidate : null;
     }
     function titleDraftKey(pageRoot) {
-     return 'openvibely.new-task-title.' + pageRoot.getAttribute('data-project-id');
+     return (window.openVibelyWorkspacePrefix || '') + 'openvibely.new-task-title.' + pageRoot.getAttribute('data-project-id');
     }
     function titleDraftInput(pageRoot) {
      return pageRoot && pageRoot.querySelector('input[name="title"][form="task-thread-form"]');
     }
     function composerDraftKey(pageRoot) {
-     return 'openvibely.new-task-composer.' + pageRoot.getAttribute('data-project-id');
+     return (window.openVibelyWorkspacePrefix || '') + 'openvibely.new-task-composer.' + pageRoot.getAttribute('data-project-id');
     }
     function saveComposerDraft(pageRoot) {
      if (!pageRoot || pageRoot.__openVibelyTaskCreationSucceeded) return;

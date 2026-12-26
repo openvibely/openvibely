@@ -8,11 +8,9 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-// Until other organizations are publicly accessible, only default members
-// can sign in with a password. Auth-off uses only the bootstrap
-// account, which may have no password and cannot delegate while auth is off.
+// A local password account can sign in through any remaining membership.
 const usableLocalAccount = `u.disabled=0 AND u.password_hash<>'' AND EXISTS
- (SELECT 1 FROM org_memberships WHERE org_id='` + models.DefaultOrgID + `' AND user_id=u.id)`
+ (SELECT 1 FROM org_memberships WHERE user_id=u.id)`
 
 func (r *OrganizationRepo) InitializeServerAdmin(ctx context.Context, authOff bool) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {

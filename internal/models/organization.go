@@ -57,6 +57,11 @@ func ActorUserID(ctx context.Context) string {
 	return v.principal.UserID
 }
 
+type OrganizationMembership struct {
+	Organization
+	Role string `json:"role"`
+}
+
 type Organization struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`

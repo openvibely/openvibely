@@ -82,14 +82,17 @@ var paramNames = map[string]map[string][]string{
 		"CreateSession":            {"tokenHash", "userID", "expiresAt", "verifiedHash"},
 		"ExtendSession":            {"tokenHash", "now", "expiresAt"},
 		"InitializeServerAdmin":    {"authOff"},
+		"InvitationOrganization":   {"hash", "now"},
 		"Invitations":              {},
 		"Members":                  {},
+		"Memberships":              {},
 		"Organization":             {},
 		"Preferences":              {"userID", "keys"},
 		"RenameOrganization":       {"actor", "name"},
 		"RevokeInvitation":         {"actorID", "id"},
 		"RevokeSession":            {"hash"},
 		"SaveOrganizationSettings": {"actor", "orgID", "originalName", "name", "roles"},
+		"SelectOrganization":       {"sessionHash", "orgID", "createName"},
 		"ServerAccounts":           {"actorID"},
 		"SessionUser":              {"tokenHash", "now"},
 		"SetPreferences":           {"userID", "values"},
@@ -1017,6 +1020,13 @@ func (s *OrganizationStore) InitializeServerAdmin(ctx context.Context, a1 bool) 
 	return s.local.InitializeServerAdmin(ctx, a1)
 }
 
+func (s *OrganizationStore) InvitationOrganization(ctx context.Context, a1 string, a2 int64) (r0 *models.Organization, r1 error) {
+	if s.r.Remote(ctx, "Organizations", "InvitationOrganization", []any{a1, a2}, func() []any { r0, r1 = s.local.InvitationOrganization(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.InvitationOrganization(ctx, a1, a2)
+}
+
 func (s *OrganizationStore) Invitations(ctx context.Context) (r0 []models.OrgInvitation, r1 error) {
 	if s.r.Remote(ctx, "Organizations", "Invitations", []any{}, func() []any { r0, r1 = s.local.Invitations(ctx); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -1029,6 +1039,13 @@ func (s *OrganizationStore) Members(ctx context.Context) (r0 []models.OrgUser, r
 		return
 	}
 	return s.local.Members(ctx)
+}
+
+func (s *OrganizationStore) Memberships(ctx context.Context) (r0 []models.OrganizationMembership, r1 error) {
+	if s.r.Remote(ctx, "Organizations", "Memberships", []any{}, func() []any { r0, r1 = s.local.Memberships(ctx); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.Memberships(ctx)
 }
 
 func (s *OrganizationStore) Organization(ctx context.Context) (r0 *models.Organization, r1 error) {
@@ -1071,6 +1088,13 @@ func (s *OrganizationStore) SaveOrganizationSettings(ctx context.Context, a1 str
 		return
 	}
 	return s.local.SaveOrganizationSettings(ctx, a1, a2, a3, a4, a5)
+}
+
+func (s *OrganizationStore) SelectOrganization(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "Organizations", "SelectOrganization", []any{a1, a2, a3}, func() []any { r0 = s.local.SelectOrganization(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SelectOrganization(ctx, a1, a2, a3)
 }
 
 func (s *OrganizationStore) ServerAccounts(ctx context.Context, a1 string) (r0 []models.ServerAccount, r1 error) {

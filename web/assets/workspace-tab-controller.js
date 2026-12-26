@@ -4,6 +4,8 @@
     'use strict';
     // Capture bare launch routes before the sidebar adds project_id. Explicit
     // Tasks links must retain their requested project, search and filters.
+    const resumingOrganization = location.pathname === '/tasks' && location.search === '?resume=organization';
+    if (resumingOrganization) history.replaceState(history.state, '', '/tasks');
     const bareTasksLaunch = !location.search && (location.pathname === '/tasks' || location.pathname === '/');
     const desktopLaunch = location.pathname === '/tasks/new' && !location.search &&
         !document.referrer && document.documentElement.dataset.openvibelyRuntime === 'desktop';
@@ -21,10 +23,11 @@
         }
         let model, host = null, hostElement = null, rendering = false, restoring = false, mounting = false, structure = "";
         // Old browser history entries can still reference the source server.
+        const workspaceKey = window.openVibelyWorkspacePrefix || '';
         const moves = new Map();
-        try { for (const [id, target] of JSON.parse(sessionStorage.getItem('workspace-task-moves') || '[]')) moves.set(id, target); } catch (_) {}
+        try { for (const [id, target] of JSON.parse(sessionStorage.getItem(workspaceKey + 'workspace-task-moves') || '[]')) moves.set(id, target); } catch (_) {}
         const deletedTasks = new Set();
-        try { for (const id of JSON.parse(sessionStorage.getItem('workspace-deleted-tasks') || '[]')) if (typeof id === 'string') deletedTasks.add(id); } catch (_) {}
+        try { for (const id of JSON.parse(sessionStorage.getItem(workspaceKey + 'workspace-deleted-tasks') || '[]')) if (typeof id === 'string') deletedTasks.add(id); } catch (_) {}
         function withoutDeleted(state) {
             if (!window.openVibelyWorkspaceTabs.validate(state)) return state;
             const clean = window.openVibelyWorkspaceTabs.create(state);
@@ -38,7 +41,21 @@
         function initial() {
             let saved = window.openVibelyRecoveredProjectPreferences?.workspace_tabs;
             if (!saved) { try { saved = JSON.parse(document.documentElement.dataset.workspaceTabs || 'null'); } catch (_) {} }
-            if (window.openVibelyWorkspaceTabs.validate(saved)) return saved;
+            if (window.openVibelyWorkspaceTabs.validate(saved)) {
+                if (!resumingOrganization) return saved;
+                // Reconcile cached titles and references against the new catalog.
+                // Remote projects can be temporarily absent while reconnecting.
+                const projects = new Set(Array.from(select.options, option => option.value));
+                const available = id => projects.has(id) || /^r-[0-9a-f]{16}-/.test(id);
+                const clean = window.openVibelyWorkspaceTabs.create(saved);
+                for (const tab of saved.tabs) for (const ref of tab.tasks || []) {
+                    if (!available(ref.project_id)) clean.close(tab.id, ref.task_id);
+                }
+                const state = clean.snapshot();
+                state.tabs = state.tabs.filter(tab => tab.kind !== 'project' || available(tab.project_id));
+                if (!state.tabs.some(tab => tab.id === state.selected)) state.selected = state.tabs.find(tab => tab.project_id === options.project())?.id;
+                if (window.openVibelyWorkspaceTabs.validate(state)) return state;
+            }
             const ids = options.projects();
             if (!ids.length) ids.push(options.project());
             return {version: 1, selected: 'project:' + options.project(), tabs: ids.map(id => ({id: 'project:' + id, kind: 'project', project_id: id}))};
@@ -128,7 +145,7 @@
         }
         const paneViews = new Map();
         const viewNames = new Set(['chat', 'changes', 'details', 'schedules', 'chaining', 'attachments', 'lifecycle', 'computer']);
-        function viewKey(ref) { return 'task-pane-view-' + ref.project_id + ':' + ref.task_id; }
+        function viewKey(ref) { return workspaceKey + 'task-pane-view-' + ref.project_id + ':' + ref.task_id; }
         function viewsFor(entry, fromURL) {
             let requested = {};
             if (fromURL) { try { requested = JSON.parse(new URLSearchParams(location.search).get('pane_views') || '{}') || {}; } catch (_) {} }
@@ -385,7 +402,7 @@
             }
             deletedTasks.add(data.task_id);
             invalidateDrag(data.task_id, owner?.id);
-            try { sessionStorage.setItem('workspace-deleted-tasks', JSON.stringify([...deletedTasks])); } catch (_) {}
+            try { sessionStorage.setItem(workspaceKey + 'workspace-deleted-tasks', JSON.stringify([...deletedTasks])); } catch (_) {}
             if (!owner) {
                 const fromSchedule = host?.origin(data.task_id)?.get('from') === 'schedule';
                 host?.discard(data.task_id);
@@ -854,7 +871,7 @@
             for (const [id, prior] of moves) if (prior.task_id === taskID) moves.set(id, target);
             moves.set(taskID, target);
             invalidateDrag(taskID, tabID);
-            try { sessionStorage.setItem('workspace-task-moves', JSON.stringify([...moves])); } catch (_) {}
+            try { sessionStorage.setItem(workspaceKey + 'workspace-task-moves', JSON.stringify([...moves])); } catch (_) {}
         }
         window.addEventListener('live-task-state', event => {
             const {tasks, snapshot} = event.detail;
@@ -895,15 +912,15 @@
             const pastes = window._ovPasteDrafts ||= {};
             function read(key) {
                 if (pastes[key]) return pastes[key];
-                try { return JSON.parse(sessionStorage.getItem(key) || '[]'); } catch (_) { return []; }
+                try { return JSON.parse(sessionStorage.getItem(workspaceKey + key) || '[]'); } catch (_) { return []; }
             }
             const items = read(oldKey), existing = read(newKey);
             if (!Array.isArray(items) || !items.length || !Array.isArray(existing) || existing.length) return;
             pastes[newKey] = items;
             delete pastes[oldKey];
             try {
-                sessionStorage.setItem(newKey, JSON.stringify(items));
-                sessionStorage.removeItem(oldKey);
+                sessionStorage.setItem(workspaceKey + newKey, JSON.stringify(items));
+                sessionStorage.removeItem(workspaceKey + oldKey);
             } catch (_) { /* In-memory drafts still work when session storage is unavailable. */ }
             destination?._refreshPastedTextDraft?.();
         }

@@ -391,6 +391,9 @@ func (s *OrganizationService) Accept(ctx context.Context, token, username, passw
 	// Keep the verified hash even if the store reloaded a newer one after joining.
 	joined.PasswordHash = user.PasswordHash
 	s.joins.notify(AccessChange{OrgID: joined.OrgID})
+	if p, ok := models.PrincipalFromContext(ctx); ok && sessionToken != "" && p.OrgID != joined.OrgID {
+		s.NotifyMembership(p.UserID, p.OrgID)
+	}
 	return joined, nil
 }
 
@@ -448,4 +451,38 @@ func (s *OrganizationService) ChangePassword(ctx context.Context, p models.Princ
 	}
 	s.changes.notify(AccessChange{UserID: p.UserID, CloseConnections: true})
 	return nil
+}
+
+func (s *OrganizationService) InvitationOrganization(ctx context.Context, token string) (*models.Organization, error) {
+	return s.Store.InvitationOrganization(ctx, s.tokenHash(token), time.Now().Unix())
+}
+
+func (s *OrganizationService) SelectOrganization(ctx context.Context, token, id, createName string) (string, error) {
+	if createName != "" {
+		var err error
+		id, err = orgToken()
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := s.Store.SelectOrganization(ctx, s.tokenHash(token), id, createName); err != nil {
+		return "", err
+	}
+	p, _ := models.PrincipalFromContext(ctx)
+	s.NotifyMembership(p.UserID, p.OrgID)
+	return id, nil
+}
+
+func (s *OrganizationService) NewWorkspaceSession(ctx context.Context, ttl time.Duration) (string, error) {
+	value, err := orgToken()
+	if err != nil {
+		return "", err
+	}
+	return value, s.Store.CreateSession(ctx, s.tokenHash("workspace:"+value), models.BootstrapUserID, time.Now().Add(ttl).Unix(), nil)
+}
+func (s *OrganizationService) WorkspaceSession(ctx context.Context, value string) (*models.OrgUser, error) {
+	if len(value) != 43 {
+		return nil, nil
+	}
+	return s.Store.SessionUser(ctx, s.tokenHash("workspace:"+value), time.Now().Unix())
 }

@@ -116,8 +116,12 @@ func (r *OrganizationRepo) Members(ctx context.Context) ([]models.OrgUser, error
 	return out, rows.Err()
 }
 func memberRole(ctx context.Context, tx sqlExecutor, id string) (string, error) {
+	return membershipRole(ctx, tx, activeOrg(ctx), id)
+}
+
+func membershipRole(ctx context.Context, tx sqlExecutor, org, id string) (string, error) {
 	var role string
-	err := tx.QueryRowContext(ctx, `SELECT m.role FROM org_memberships m JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND u.id=? AND u.disabled=0`, activeOrg(ctx), id).Scan(&role)
+	err := tx.QueryRowContext(ctx, `SELECT m.role FROM org_memberships m JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND u.id=? AND u.disabled=0`, org, id).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", persistence.ErrOrgDenied
 	}
@@ -234,8 +238,11 @@ func changeOrgMember(ctx context.Context, tx sqlExecutor, actor, actorRole, id, 
 		}
 	}
 	if remove {
-		// Public local sign-in still requires the default membership.
-		if activeOrg(ctx) == models.DefaultOrgID {
+		var other bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM org_memberships WHERE user_id=? AND org_id<>?)`, id, activeOrg(ctx)).Scan(&other); err != nil {
+			return err
+		}
+		if !other {
 			if err := protectLastServerAdmin(ctx, tx, id); err != nil {
 				return err
 			}
@@ -325,21 +332,22 @@ func (r *OrganizationRepo) RevokeInvitation(ctx context.Context, actor, id strin
 	})
 }
 func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, now int64, newUser models.Account, existingID, sessionHash string) (*models.OrgUser, error) {
+	var target string
 	id := existingID
 	if id == "" {
 		id = newUser.UserID
 	}
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var role, issuer string
-		err := tx.QueryRowContext(ctx, `SELECT role,created_by FROM org_invitations WHERE token_hash=? AND org_id=? AND used=0 AND revoked=0 AND expires_at>?`, hash, activeOrg(ctx), now).Scan(&role, &issuer)
+		err := tx.QueryRowContext(ctx, `SELECT role,created_by,org_id FROM org_invitations WHERE token_hash=? AND used=0 AND revoked=0 AND expires_at>?`, hash, now).Scan(&role, &issuer, &target)
 		if errors.Is(err, sql.ErrNoRows) {
 			return persistence.ErrInvitationInvalid
 		}
 		if err != nil {
 			return err
 		}
-		issuerRole, err := orgAdminRole(ctx, tx, issuer)
-		if err != nil {
+		issuerRole, err := membershipRole(ctx, tx, target, issuer)
+		if err != nil || (issuerRole != "admin" && issuerRole != "owner") {
 			return persistence.ErrInvitationInvalid
 		}
 		if role == "admin" && issuerRole != "owner" {
@@ -382,16 +390,21 @@ func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, no
 			}
 		}
 		// Joining twice must never change an existing member's role.
-		if _, err := tx.ExecContext(ctx, `INSERT INTO org_memberships(org_id,user_id,role) VALUES(?,?,?) ON CONFLICT(org_id,user_id) DO NOTHING`, activeOrg(ctx), id, role); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO org_memberships(org_id,user_id,role) VALUES(?,?,?) ON CONFLICT(org_id,user_id) DO NOTHING`, target, id, role); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE org_invitations SET used=1 WHERE token_hash=? AND org_id=?`, hash, activeOrg(ctx))
+		if sessionHash != "" {
+			if err := moveSession(ctx, tx, sessionHash, target); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE org_invitations SET used=1 WHERE token_hash=? AND org_id=?`, hash, target)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	joined, err := r.UserByID(ctx, id)
+	joined, err := scanOrgUser(r.db.QueryRowContext(ctx, orgUserSelect+`WHERE m.org_id=? AND u.id=?`, target, id))
 	if err == nil && joined == nil {
 		return nil, persistence.ErrOrgDenied
 	}
@@ -399,7 +412,23 @@ func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, no
 }
 func (r *OrganizationRepo) CreateSession(ctx context.Context, hash, id string, expires int64, verifiedHash *string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		result, err := tx.ExecContext(ctx, `INSERT INTO user_sessions(token_hash,user_id,expires_at,org_id) SELECT ?,u.id,?,m.org_id FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id=? AND (? IS NULL OR u.password_hash=?)`, hash, expires, id, activeOrg(ctx), verifiedHash, verifiedHash)
+		// Password login can start in any remaining membership. Internal and
+		// hosted sessions always bind to the explicitly trusted scope.
+		org := activeOrg(ctx)
+		_, scoped := models.PrincipalFromContext(ctx)
+		_, maintenance := persistence.MaintenanceOrg(ctx)
+		if verifiedHash != nil && !scoped && !maintenance {
+			err := tx.QueryRowContext(ctx, `SELECT m.org_id FROM org_memberships m
+ LEFT JOIN user_preferences p ON p.user_id=m.user_id AND p.key='account.last_org'
+ WHERE m.user_id=? ORDER BY (m.org_id=p.value) DESC,(m.org_id='default') DESC,m.org_id LIMIT 1`, id).Scan(&org)
+			if errors.Is(err, sql.ErrNoRows) {
+				return persistence.ErrOrgDenied
+			}
+			if err != nil {
+				return err
+			}
+		}
+		result, err := tx.ExecContext(ctx, `INSERT INTO user_sessions(token_hash,user_id,expires_at,org_id) SELECT ?,u.id,?,m.org_id FROM users u JOIN org_memberships m ON m.user_id=u.id WHERE u.id=? AND u.disabled=0 AND m.org_id=? AND (? IS NULL OR u.password_hash=?)`, hash, expires, id, org, verifiedHash, verifiedHash)
 		if err != nil {
 			return err
 		}

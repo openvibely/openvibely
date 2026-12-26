@@ -221,6 +221,9 @@ func TestOrganizationHostedLogoutRevokesSignedCookie(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, orgRequest(e, http.MethodGet, "/auth/me", nil, cookie).Code)
 	require.NoError(t, h.organizationSvc.RegisterHostedSession(t.Context(), token, models.BootstrapUserID, claims.ExpiresAt))
 	require.Equal(t, http.StatusOK, orgRequest(e, http.MethodGet, "/auth/me", nil, cookie).Code)
+	created := orgRequest(e, "POST", "/organization/create", url.Values{"name": {"Hosted studio"}}, cookie)
+	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
+	require.Contains(t, orgRequest(e, "GET", "/auth/me", nil, cookie).Body.String(), `"org_name":"Hosted studio"`)
 	// This fixture switched from local to hosted with a persisted local grant.
 	page := orgRequest(e, "GET", "/settings/account", nil, cookie)
 	require.Equal(t, http.StatusOK, page.Code)
@@ -739,10 +742,10 @@ func TestOrganizationPublicRequestsCannotSelectOrganization(t *testing.T) {
 	require.Equal(t, "other", session.OrgID)
 	require.Equal(t, models.BootstrapUserID, session.UserID)
 
-	// A valid internal session must not authenticate public HTTP requests.
+	// The stored session selects the organization. Untrusted request hints cannot.
 	secondary := &http.Cookie{Name: auth.DefaultCookieName, Value: token}
-	require.Equal(t, http.StatusUnauthorized, orgRequest(e, http.MethodGet, "/auth/me", nil, secondary).Code)
-	require.Equal(t, http.StatusFound, orgRequest(e, http.MethodGet, "/organization", nil, secondary).Code)
+	require.Equal(t, http.StatusOK, orgRequest(e, http.MethodGet, "/auth/me", nil, secondary).Code)
+	require.Equal(t, http.StatusOK, orgRequest(e, http.MethodGet, "/organization", nil, secondary).Code)
 
 	login := orgRequest(e, http.MethodPost, "/login?org_id=other", url.Values{"username": {"alice"}, "password": {"alice-password-long"}, "org_id": {"other"}}, nil)
 	cookie := orgCookie(t, login)
@@ -758,10 +761,10 @@ func TestOrganizationPublicRequestsCannotSelectOrganization(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &identity))
 	require.Equal(t, models.DefaultOrgID, identity.OrgID)
-	require.Empty(t, identity.Menu.CreatePath)
-	require.Len(t, identity.Menu.Memberships, 1)
+	require.Equal(t, "/organization/create", identity.Menu.CreatePath)
+	require.Len(t, identity.Menu.Memberships, 2)
 	require.Equal(t, models.DefaultOrgID, identity.Menu.Memberships[0].ID)
-	for _, path := range []string{"/organizations", "/organization/switch", "/api/organizations", "/api/organizations/switch"} {
+	for _, path := range []string{"/organizations", "/api/organizations", "/api/organizations/switch"} {
 		require.Equal(t, http.StatusNotFound, orgRequest(e, http.MethodPost, path, url.Values{"org_id": {"other"}}, cookie).Code, path)
 	}
 }

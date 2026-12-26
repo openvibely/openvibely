@@ -75,6 +75,11 @@ func uiPreferences(ctx context.Context) UIPreferences {
 	return prefs
 }
 
+func preferenceOrgID(ctx context.Context) string {
+ if p, ok := models.PrincipalFromContext(ctx); ok && p.OrgID != "" { return p.OrgID }
+ return models.DefaultOrgID
+}
+
 func preferenceUserID(ctx context.Context) string {
  if p, ok := models.PrincipalFromContext(ctx); ok { return p.UserID }
  return models.BootstrapUserID
@@ -104,6 +109,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 		data-openvibely-native-window={ nativeWindowMarker(ctx) }
 		data-build-version={ pageBuildVersion(ctx) }
  data-preference-user-id={ preferenceUserID(ctx) }
+ data-preference-org-id={ preferenceOrgID(ctx) }
 		data-runtime={ serverRuntimeMode(ctx) }
 		data-project-locations={ uiPreferences(ctx).ProjectLocations }
  data-workspace-tabs={ uiPreferences(ctx).WorkspaceTabs }
@@ -119,6 +125,22 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 			<link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=2"/>
 			<title>{ documentTitle(title) }</title>
 			<meta id="ov-theme-catalog" data-catalog={ themes.RuntimeCatalogJSON() }/>
+            <script>
+                // Keep the original installation's keys for existing local drafts.
+                (function() {
+                    const {preferenceUserId:user, preferenceOrgId:org} = document.documentElement.dataset;
+                    window.openVibelyWorkspacePrefix = user === 'local-owner' && org === 'default' ? '' : JSON.stringify([user, org]) + ':';
+                    // Invites and sign-ins also change scope without using the picker.
+                    try {
+                        const workspace = JSON.stringify([user, org]);
+                        if (sessionStorage.getItem('openvibely.history-owner') !== workspace) {
+                            sessionStorage.removeItem('htmx-history-cache');
+                            sessionStorage.removeItem('htmx-current-path-for-history');
+                            sessionStorage.setItem('openvibely.history-owner', workspace);
+                        }
+                    } catch (_) {}
+                })();
+            </script>
 			@AggregateProjectHelpers()
 			<script id="file-drop-navigation-guard">
 				// Every full page load needs this guard, including pages without a composer.

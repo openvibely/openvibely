@@ -1,0 +1,248 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/stretchr/testify/require"
+)
+
+func TestOrganizationSwitchAndInvite(t *testing.T) {
+	tc, e := organizationTestApp(t, true)
+	s := tc.handler.organizationSvc
+	invite, err := s.Invite(t.Context(), models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	bob := orgCookie(t, orgRequest(e, "POST", "/invite", url.Values{"token": {invite}, "username": {"bob"}, "password": {"bobs-long-password"}}, nil))
+	session := func(c *http.Cookie) *models.OrgUser {
+		u, err := s.Session(t.Context(), c.Value)
+		require.NoError(t, err)
+		require.NotNil(t, u)
+		return u
+	}
+	first := session(bob)
+	require.Equal(t, "member", first.Role)
+	firstCtx := models.WithPrincipal(t.Context(), first.Principal)
+	require.NoError(t, tc.settingsRepo.SetMany(firstCtx, map[string]string{"ui.theme": "dark", "ui.selected_project_id": "removed", "ui.workspace_tabs": "old"}))
+	otherToken, err := s.NewSession(firstCtx, first.UserID, time.Hour)
+	require.NoError(t, err)
+	post := func(path string, form url.Values) *httptest.ResponseRecorder {
+		return orgRequest(e, "POST", path, form, bob)
+	}
+	crossOrigin := httptest.NewRequest("POST", "http://example.com/organization/create?name=wrong", nil)
+	crossOrigin.Header.Set("Origin", "https://other.example.com")
+	crossOrigin.AddCookie(bob)
+	denied := httptest.NewRecorder()
+	e.ServeHTTP(denied, crossOrigin)
+	require.Equal(t, 403, denied.Code)
+	require.Equal(t, 400, post("/organization/create", url.Values{"name": {"  "}}).Code)
+	create := post("/organization/create", url.Values{"name": {" Studio "}, "role": {"admin"}})
+	require.Equal(t, 200, create.Code, create.Body.String())
+	second := session(bob)
+	require.NotEqual(t, first.OrgID, second.OrgID)
+	require.False(t, second.IsServerAdmin)
+	require.Equal(t, "owner", second.Role)
+	require.Equal(t, first.OrgID, session(&http.Cookie{Value: otherToken}).OrgID)
+	secondCtx := models.WithPrincipal(t.Context(), second.Principal)
+	prefs, err := tc.settingsRepo.GetMany(secondCtx, []string{"ui.theme", "ui.workspace_tabs", "ui.selected_project_id"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"ui.theme": "dark"}, prefs)
+	// A late create from the first workspace must roll back both rows.
+	_, err = s.SelectOrganization(firstCtx, bob.Value, "", "Stale")
+	require.ErrorIs(t, err, persistence.ErrOrgDenied)
+	memberships, err := s.Store.Memberships(secondCtx)
+	require.NoError(t, err)
+	require.Len(t, memberships, 2)
+	req := httptest.NewRequest("POST", "/ui/preferences", strings.NewReader(`{"pinned_project_ids":[]}`))
+	req.AddCookie(bob)
+	req.Header.Set("X-Preference-User-ID", first.UserID)
+	req.Header.Set("X-Workspace-Org-ID", first.OrgID)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, 409, rec.Code)
+	project := &models.Project{Name: "Studio project"}
+	require.NoError(t, tc.projectRepo.Create(secondCtx, project))
+	save := httptest.NewRequest("POST", "/ui/preferences", strings.NewReader(`{"project_id":"`+project.ID+`","workspace_tabs":{"version":1,"selected":"studio-tab","tabs":[{"id":"studio-tab","kind":"project","project_id":"`+project.ID+`"}]}}`))
+	save.Header.Set("X-Preference-User-ID", first.UserID)
+	save.Header.Set("X-Workspace-Org-ID", second.OrgID)
+	save.AddCookie(bob)
+	saved := httptest.NewRecorder()
+	e.ServeHTTP(saved, save)
+	require.Equal(t, 204, saved.Code, saved.Body.String())
+	switchTo := func(id string) int { return post("/organization/switch", url.Values{"org_id": {id}}).Code }
+	require.NoError(t, tc.stores.Fixtures.SeedOrganizationOwner(t.Context(), "private", models.BootstrapUserID))
+	for _, id := range []string{"private", "missing"} {
+		require.Equal(t, 403, switchTo(id))
+		require.Equal(t, second.OrgID, session(bob).OrgID)
+	}
+	require.Equal(t, 200, switchTo(first.OrgID))
+	require.Equal(t, "member", session(bob).Role)
+	require.Equal(t, 403, post("/organization", url.Values{"name": {"No"}}).Code)
+	fallback := orgRequest(e, "GET", "/tasks?resume=organization", nil, bob)
+	require.Equal(t, 200, fallback.Code)
+	require.NotContains(t, fallback.Body.String(), "studio-tab")
+	require.NotContains(t, fallback.Body.String(), project.ID)
+	require.Equal(t, 200, switchTo(second.OrgID))
+	restored := orgRequest(e, "GET", "/tasks?resume=organization", nil, bob)
+	require.Equal(t, 200, restored.Code)
+	require.Contains(t, restored.Body.String(), "studio-tab")
+	require.Contains(t, restored.Body.String(), project.ID)
+	login := func(name, password string) *http.Cookie {
+		return orgCookie(t, orgRequest(e, "POST", "/login", url.Values{"username": {name}, "password": {password}}, nil))
+	}
+	require.Equal(t, second.OrgID, session(login("bob", "bobs-long-password")).OrgID)
+	alice := login("alice", "alice-password-long")
+	for _, existing := range []bool{false, true} {
+		token, err := s.Invite(secondCtx, second.UserID, "admin")
+		require.NoError(t, err)
+		form := url.Values{"token": {token}, "org_id": {"default"}}
+		var cookie *http.Cookie
+		if existing {
+			cookie = alice
+		} else {
+			form.Set("username", "casey")
+			form.Set("password", "casey-long-password")
+		}
+		page := orgRequest(e, "GET", "/invite?token="+token, nil, cookie)
+		require.Contains(t, page.Body.String(), "Join Studio")
+		join := orgRequest(e, "POST", "/invite", form, cookie)
+		require.Equal(t, 303, join.Code, join.Body.String())
+		if !existing {
+			cookie = orgCookie(t, join)
+			require.Equal(t, second.OrgID, session(login("casey", "casey-long-password")).OrgID)
+		}
+		joined := session(cookie)
+		require.Equal(t, second.OrgID, joined.OrgID)
+		require.Equal(t, "admin", joined.Role)
+		require.Equal(t, 400, orgRequest(e, "POST", "/invite", form, cookie).Code)
+		if existing {
+			require.Equal(t, 200, orgRequest(e, "POST", "/organization/switch", url.Values{"org_id": {"default"}}, alice).Code)
+			require.Equal(t, "owner", session(alice).Role)
+			require.NoError(t, s.Store.ChangeMember(secondCtx, second.UserID, joined.UserID, "", true))
+			require.Equal(t, 403, orgRequest(e, "POST", "/organization/switch", url.Values{"org_id": {second.OrgID}}, alice).Code)
+			require.Equal(t, first.OrgID, session(alice).OrgID)
+		}
+	}
+}
+
+func TestOrganizationAuthOffSelection(t *testing.T) {
+	tc, e := organizationTestApp(t, false)
+	result := orgRequest(e, "POST", "/organization/create", url.Values{"name": {"Local studio"}}, nil)
+	require.Equal(t, 200, result.Code)
+	cookie := result.Result().Cookies()[0]
+	require.Equal(t, workspaceCookie, cookie.Name)
+	require.Contains(t, orgRequest(e, "GET", "/auth/me", nil, cookie).Body.String(), `"org_name":"Local studio"`)
+	require.NotContains(t, orgRequest(e, "GET", "/auth/me", nil, nil).Body.String(), `"org_name":"Local studio"`)
+	u, err := tc.handler.organizationSvc.Session(t.Context(), cookie.Value)
+	require.NoError(t, err)
+	require.Nil(t, u)
+	require.Equal(t, 200, orgRequest(e, "POST", "/organization/switch", url.Values{"org_id": {"default"}}, cookie).Code)
+}
+
+func TestOrganizationSwitchBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	tc, e := organizationTestApp(t, true)
+	s := tc.handler.organizationSvc
+	token, err := s.Invite(t.Context(), models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := s.Accept(t.Context(), token, "bob", "bob-long-password", "")
+	require.NoError(t, err)
+	ctx := models.WithPrincipal(t.Context(), user.Principal)
+	project := &models.Project{Name: "First workspace project"}
+	require.NoError(t, tc.projectRepo.Create(ctx, project))
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, "default", user.UserID, "viewer"))
+	invite, err := s.Invite(t.Context(), models.BootstrapUserID, "admin")
+	require.NoError(t, err)
+	login, err := s.NewSession(ctx, user.UserID, time.Hour)
+	require.NoError(t, err)
+	state, err := json.Marshal(models.WorkspaceTabs{Version: 1, Selected: "restored", Tabs: []models.WorkspaceTab{
+		{ID: "restored", Kind: "project", ProjectID: project.ID},
+		{ID: "another", Kind: "project", ProjectID: "default"},
+		{ID: "stale", Kind: "task", Tasks: []models.WorkspaceTaskRef{{TaskID: "old", ProjectID: "removed", Title: "Revoked task"}}},
+	}})
+	require.NoError(t, err)
+	require.NoError(t, tc.settingsRepo.SetMany(ctx, map[string]string{"ui.selected_project_id": project.ID, "ui.workspace_tabs": string(state), "ui.pinned_project_ids": `["` + project.ID + `","default"]`}))
+	runLiveBrowser(t, handlerTestChromePath(t), "/fixture", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/fixture" {
+			e.ServeHTTP(w, r)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: auth.DefaultCookieName, Value: login, Path: "/", HttpOnly: true})
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<!doctype html><iframe width="1200" height="780" src="/tasks?resume=organization"></iframe><script>
+ (async()=>{
+ const f=document.querySelector('iframe'),win=()=>f.contentWindow,q=s=>f.contentDocument.querySelector(s);
+ const wait=async (fn,label)=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,35))}throw Error(label+' '+win().location.href+' '+f.contentDocument.body.innerText.slice(0,300))};
+ const ready=async name=>wait(()=>win().currentAccount?.org_name===name && q('#account-org-list button'),'account '+name);
+ const assert=(v,m)=>{if(!v)throw Error(m)};
+ const open=()=>q('#sidebar-user-menu-trigger').click();
+ const project='`+project.ID+`';
+ try {
+ await ready('My Organization');open();assert(q('#account-org-search').hidden,'single search');
+ assert(q('#project-selector').value===project,'initial project');
+ await wait(()=>win().openVibelyTaskTabs,'initial tabs');
+ assert(!win().openVibelyTaskTabs.snapshot().tabs.some(t=>t.id==='stale'),'revoked task');
+ q('#account-org-create').click();const input=q('#account-org-dialog input');input.value='Team Two';input.form.requestSubmit();
+ await ready('Team Two');await wait(()=>win().openVibelyTaskTabs,'empty tabs');open();assert(q('#sidebar-org-badge').textContent==='TT','badge');
+ assert(q('[aria-current=true] .account-menu-role')?.textContent==='owner','owner');
+ assert(!q('#account-org-search').hidden && q('[data-org-id=default] .account-menu-role').textContent==='member','membership');
+ assert(!q('#project-selector').innerText.includes('First workspace project')&&!JSON.stringify(win().openVibelyTaskTabs?.snapshot()).includes(project),'stale workspace');
+ const invalid=await fetch('/organization/switch',{method:'POST',body:new URLSearchParams({org_id:'missing'})});assert(invalid.status===403,'invalid switch');
+ q('[data-org-id=default]').click();await ready('My Organization');
+ assert(q('#project-selector').value===project,'saved project');
+ await wait(()=>win().openVibelyTaskTabs?.snapshot().tabs.some(t=>t.id==='another'),'saved tabs');
+ open();q('#account-org-list button:not([aria-current=true])').click();await ready('Team Two');
+ f.src='/invite?token=`+invite+`';await wait(()=>q('#org-join-submit'),'invite');assert(q('h3').textContent.includes('My Organization'),'destination');q('#org-join-submit').click();
+ await ready('My Organization');assert(win().currentAccount.role==='member' && win().currentAccount.org_menu.memberships.length===2,'rejoin changed role');
+ await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e)+' '+e.stack})}
+ })()</script>`)
+	}))
+}
+
+func TestOrganizationSwitchClosesOldLiveView(t *testing.T) {
+	tc, e := organizationTestApp(t, true)
+	token, err := tc.handler.organizationSvc.NewSession(t.Context(), models.BootstrapUserID, time.Hour)
+	require.NoError(t, err)
+	cookie := &http.Cookie{Name: auth.DefaultCookieName, Value: token}
+	server := httptest.NewServer(e)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	dial := func(org string) *websocket.Conn {
+		conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/events/ws", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {server.URL}, "Cookie": {cookie.String()}}})
+		require.NoError(t, err)
+		var frame struct {
+			Event string            `json:"event"`
+			Data  map[string]string `json:"data"`
+		}
+		require.NoError(t, wsjson.Read(ctx, conn, &frame))
+		require.Equal(t, "ready", frame.Event)
+		require.Equal(t, org, frame.Data["org_id"])
+		return conn
+	}
+	first := dial(models.DefaultOrgID)
+	defer first.CloseNow()
+	result := orgRequest(e, "POST", "/organization/create", url.Values{"name": {"Second"}}, cookie)
+	require.Equal(t, 200, result.Code)
+	var created map[string]string
+	require.NoError(t, json.Unmarshal(result.Body.Bytes(), &created))
+	_, _, err = first.Read(ctx)
+	require.Error(t, err)
+	require.NoError(t, ctx.Err())
+	second := dial(created["org_id"])
+	second.CloseNow()
+}

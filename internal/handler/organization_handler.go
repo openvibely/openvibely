@@ -69,7 +69,10 @@ func (h *Handler) organizationAuth(c echo.Context, next echo.HandlerFunc) error 
 	var session sessionRecognition
 	if !h.authEnabled() {
 		var err error
-		principal, err = h.organizationSvc.Store.UserByID(c.Request().Context(), models.BootstrapUserID)
+		principal, err = h.localWorkspace(c.Request())
+		if principal != nil && principal.SessionExpiresAt != 0 {
+			c.Set("workspace_session", true)
+		}
 		if err != nil {
 			return err
 		}
@@ -89,6 +92,9 @@ func (h *Handler) organizationAuth(c echo.Context, next echo.HandlerFunc) error 
 		if h.hostedServer() {
 			principal.IsServerAdmin = false
 		}
+		if expected := c.Request().Header.Get("X-Workspace-Org-ID"); expected != "" && expected != principal.OrgID {
+			return echo.NewHTTPError(http.StatusConflict, "Organization changed. Refresh the workspace.")
+		}
 		ctx := models.WithPrincipal(c.Request().Context(), principal.Principal)
 		// A WebSocket listener is a viewer. Mark its individual actions at dispatch.
 		switch c.Request().Method {
@@ -96,6 +102,9 @@ func (h *Handler) organizationAuth(c echo.Context, next echo.HandlerFunc) error 
 			ctx = models.WithUserAction(ctx)
 		}
 		c.SetRequest(c.Request().WithContext(ctx))
+		if path == "/tasks" && c.Request().Method == http.MethodGet && c.QueryParam("resume") == "organization" && c.QueryParam("project_id") == "" {
+			h.resumeOrganization(c)
+		}
 		if session.localToken != "" {
 			h.renewLocalSession(c, session.localToken, principal)
 		}
@@ -175,7 +184,7 @@ func (h *Handler) organizationMe(c echo.Context) error {
 	p, ok := models.PrincipalFromContext(c.Request().Context())
 	if !ok {
 		if !h.authEnabled() {
-			u, err := h.organizationSvc.Store.UserByID(c.Request().Context(), models.BootstrapUserID)
+			u, err := h.localWorkspace(c.Request())
 			if err != nil {
 				return err
 			}
@@ -546,7 +555,10 @@ func (h *Handler) OrgInvitePage(c echo.Context) error {
 	if h.organizationSvc == nil || h.authMode != auth.AuthModeLocal {
 		return echo.NewHTTPError(http.StatusForbidden, "local authentication is required to join")
 	}
-	org, err := h.organizationSvc.Store.Organization(c.Request().Context())
+	org, err := h.organizationSvc.InvitationOrganization(c.Request().Context(), c.QueryParam("token"))
+	if errors.Is(err, persistence.ErrInvitationInvalid) {
+		return h.invitationError(c, http.StatusBadRequest, err.Error())
+	}
 	if err != nil {
 		return err
 	}
@@ -554,8 +566,10 @@ func (h *Handler) OrgInvitePage(c echo.Context) error {
 	return h.renderOrganization(c, organizationPageData{Org: org, Principal: p, SignedIn: ok, Joining: true, Token: c.QueryParam("token")})
 }
 func (h *Handler) invitationError(c echo.Context, status int, message string) error {
-	org, err := h.organizationSvc.Store.Organization(c.Request().Context())
-	if err != nil {
+	org, err := h.organizationSvc.InvitationOrganization(c.Request().Context(), c.FormValue("token"))
+	if errors.Is(err, persistence.ErrInvitationInvalid) {
+		org = &models.Organization{Name: "organization"}
+	} else if err != nil {
 		return err
 	}
 	p, signedIn := models.PrincipalFromContext(c.Request().Context())
@@ -607,7 +621,7 @@ func (h *Handler) AcceptOrgInvitation(c echo.Context) error {
 		// A signed-in member already has a session. Do not replace a revoked one.
 		return c.Redirect(http.StatusSeeOther, "/organization")
 	}
-	token, err := h.organizationSvc.NewPasswordSession(c.Request().Context(), user.UserID, user.PasswordHash, h.authCfg.SessionTTL)
+	token, err := h.organizationSvc.NewPasswordSession(models.WithPrincipal(c.Request().Context(), user.Principal), user.UserID, user.PasswordHash, h.authCfg.SessionTTL)
 	if errors.Is(err, service.ErrOrgLogin) {
 		return c.Redirect(http.StatusSeeOther, "/login")
 	}
