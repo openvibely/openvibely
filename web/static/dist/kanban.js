@@ -96,6 +96,7 @@
                 const available = boardServers(col.dataset.projectId);
                 const selected = filters.get(filterKey(col))?.server || new Set();
                 if (!selected.size && available.size < 2) return closeChoiceMenu(panel);
+                const focusedID = list.contains(document.activeElement) ? document.activeElement.dataset.value : null;
                 options.clear();
                 list.replaceChildren();
                 for (const id of new Set([...available.keys(), ...selected])) {
@@ -110,6 +111,10 @@
                     }
                 }
                 search();
+                if (focusedID && document.activeElement === document.body) {
+                    const row = options.get(focusedID)?.button;
+                    (row && !row.hidden ? row : input).focus({preventScroll: true});
+                }
             };
             panel.refreshServers();
             return;
