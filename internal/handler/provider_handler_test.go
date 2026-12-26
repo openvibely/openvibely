@@ -488,6 +488,51 @@ func TestProviderCatalogStartupRefreshesFreshConnections(t *testing.T) {
 	}
 }
 
+func TestProviderCatalogBackgroundRefreshByOrganization(t *testing.T) {
+	for _, name := range []string{"startup", "scheduled", "scoped"} {
+		t.Run(name, func(t *testing.T) {
+			h, _, repo, env := setupTestHandlerWithStores(t)
+			require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+			first := targetOwnerContext(t)
+			second := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+			api, err := repo.CreateProviderConnection(first, &models.LLMConfig{Name: "API", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "cached"}, "API")
+			require.NoError(t, err)
+			oauth, err := repo.CreateProviderConnection(second, &models.LLMConfig{Name: "OAuth", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, Model: "cached"}, "OAuth")
+			require.NoError(t, err)
+			owners := map[string]context.Context{api.ID: first, oauth.ID: second}
+			if name == "startup" {
+				for id, owner := range owners {
+					require.NoError(t, repo.SaveProviderCatalog(owner, id, []models.DiscoveredModel{{ID: "cached", Visible: true}}, "live"))
+				}
+			}
+			h.providerCatalogFetch = func(ctx context.Context, _ models.LLMConfig) ([]models.DiscoveredModel, error) {
+				org, _ := persistence.MaintenanceOrg(ctx)
+				return []models.DiscoveredModel{{ID: "model-" + org, Visible: true}}, nil
+			}
+			run := t.Context()
+			if name == "scoped" {
+				run = persistence.WithMaintenanceOrg(run, "second")
+				delete(owners, api.ID)
+			}
+			h.RefreshProviderCatalogs(run, name == "startup")
+			require.Len(t, h.providerRefreshDone, len(owners))
+			for id, owner := range owners {
+				select {
+				case <-h.providerRefreshDone[id]:
+				case <-time.After(3 * time.Second):
+					t.Fatal("catalog refresh timed out")
+				}
+				p, err := repo.GetProviderConnection(owner, id)
+				require.NoError(t, err)
+				require.NotNil(t, p)
+				require.Len(t, p.Catalog, 1)
+				actor, _ := models.PrincipalFromContext(owner)
+				require.Equal(t, "model-"+actor.OrgID, p.Catalog[0].ID)
+			}
+		})
+	}
+}
+
 func TestProviderCatalogExpiresAfterOneHour(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
 	fresh := time.Now().Add(-59 * time.Minute)
