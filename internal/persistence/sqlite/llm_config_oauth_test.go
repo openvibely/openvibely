@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -21,7 +22,7 @@ func findLLMConfigByID(configs []models.LLMConfig, id string) *models.LLMConfig 
 func TestLLMConfigRepo_VerifiedPrincipalAdoptionPreservesConnections(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	canonical := &models.LLMConfig{Name: "Canonical", Provider: models.ProviderAnthropic, Model: "claude-one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access-a", OAuthRefreshToken: "refresh-a"}
 	source := &models.LLMConfig{Name: "Source", Provider: models.ProviderAnthropic, Model: "claude-two", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access-b", OAuthRefreshToken: "refresh-b"}
 	if err := repo.Create(ctx, canonical); err != nil {
@@ -80,7 +81,7 @@ func TestLLMConfigRepo_VerifiedPrincipalAdoptionPreservesConnections(t *testing.
 func TestLLMConfigRepo_DoesNotAdoptLegacyUnverifiedPrincipalHash(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	canonical := &models.LLMConfig{Name: "Canonical", Provider: models.ProviderOpenAI, Model: "codex-current", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "current-access", OAuthRefreshToken: "current-refresh", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 	legacy := &models.LLMConfig{Name: "Legacy", Provider: models.ProviderOpenAI, Model: "codex-legacy", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "legacy-access", OAuthRefreshToken: "legacy-refresh", OAuthNeedsReauth: true}
 	for _, cfg := range []*models.LLMConfig{canonical, legacy} {
@@ -114,7 +115,7 @@ func TestLLMConfigRepo_DoesNotAdoptLegacyUnverifiedPrincipalHash(t *testing.T) {
 func TestLLMConfigRepo_AdoptsExpiredOpenAIConnectionThatStillHasRefreshToken(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	canonical := &models.LLMConfig{Name: "Codex 5.5", Provider: models.ProviderOpenAI, Model: "gpt-5.5-codex", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "healthy-access", OAuthRefreshToken: "healthy-refresh", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 	expired := &models.LLMConfig{Name: "Codex Luna", Provider: models.ProviderOpenAI, Model: "codex-luna", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "expired-jwt", OAuthRefreshToken: "present-but-old-refresh", OAuthExpiresAt: time.Now().Add(-time.Hour).UnixMilli()}
 	for _, cfg := range []*models.LLMConfig{canonical, expired} {
@@ -155,7 +156,7 @@ func TestLLMConfigRepo_AdoptsExpiredOpenAIConnectionThatStillHasRefreshToken(t *
 func TestLLMConfigRepo_DoesNotAdoptIntoExpiredOpenAIConnection(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	target := &models.LLMConfig{Name: "Expired target", Provider: models.ProviderOpenAI, Model: "codex-target", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "expired-target", OAuthRefreshToken: "target-refresh", OAuthExpiresAt: time.Now().Add(-time.Hour).UnixMilli()}
 	source := &models.LLMConfig{Name: "Expired source", Provider: models.ProviderOpenAI, Model: "codex-source", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "expired-source", OAuthRefreshToken: "source-refresh", OAuthExpiresAt: time.Now().Add(-time.Hour).UnixMilli()}
 	for _, cfg := range []*models.LLMConfig{target, source} {
@@ -179,7 +180,7 @@ func TestLLMConfigRepo_DoesNotAdoptIntoExpiredOpenAIConnection(t *testing.T) {
 func TestLLMConfigRepo_CreateWithOAuthFields(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	a := &models.LLMConfig{
 		Name:       "OAuth Model",
@@ -208,7 +209,7 @@ func TestLLMConfigRepo_CreateWithOAuthFields(t *testing.T) {
 func TestLLMConfigRepo_CreateDefaultAuthMethod(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	a := &models.LLMConfig{
 		Name:      "API Key Model",
@@ -234,7 +235,7 @@ func TestLLMConfigRepo_CreateDefaultAuthMethod(t *testing.T) {
 func TestLLMConfigRepo_UpdateOAuthAccountIDPreservesCredentialsAndReauthState(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	cfg := &models.LLMConfig{Name: "OAuth", Provider: models.ProviderOpenAI, Model: "gpt", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: "refresh", OAuthExpiresAt: 1900000000000}
 	if err := repo.Create(ctx, cfg); err != nil {
 		t.Fatalf("Create: %v", err)
@@ -276,7 +277,7 @@ func TestLLMConfigRepo_UpdateOAuthAccountIDPreservesCredentialsAndReauthState(t 
 func TestLLMConfigRepo_UpdateStandardOAuthConnectionAdvancesGenerationAtomically(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	cfg := &models.LLMConfig{
 		Name:              "OAuth reconnect",
 		Provider:          models.ProviderOpenAI,
@@ -318,7 +319,7 @@ func TestLLMConfigRepo_UpdateStandardOAuthConnectionAdvancesGenerationAtomically
 func TestLLMConfigRepo_SharedOAuthConnectionUpdatesLinkedModelsOnly(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	first := &models.LLMConfig{Name: "OpenAI first", Provider: models.ProviderOpenAI, Model: "gpt-one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "shared-old-access", OAuthRefreshToken: "shared-old-refresh", OAuthExpiresAt: 1}
 	second := &models.LLMConfig{Name: "OpenAI second", Provider: models.ProviderOpenAI, Model: "gpt-two", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "private-access", OAuthRefreshToken: "private-refresh", OAuthExpiresAt: 2}
@@ -378,7 +379,7 @@ func TestLLMConfigRepo_SharedOAuthConnectionUpdatesLinkedModelsOnly(t *testing.T
 func TestLLMConfigRepo_ListOAuthConnectionsReturnsSafeSummaries(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	cfg := &models.LLMConfig{
 		Name:              "Safe OAuth summary",
 		Provider:          models.ProviderAnthropic,
@@ -447,7 +448,7 @@ func TestLLMConfigRepo_ListOAuthConnectionsReturnsSafeSummaries(t *testing.T) {
 func TestLLMConfigRepo_MoveModelsToOAuthConnectionIsAtomicAndProviderScoped(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	target := &models.LLMConfig{Name: "OpenAI target", Provider: models.ProviderOpenAI, Model: "gpt-target", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "target-access", OAuthRefreshToken: "target-refresh"}
 	first := &models.LLMConfig{Name: "OpenAI first move", Provider: models.ProviderOpenAI, Model: "gpt-one", AuthMethod: models.AuthMethodOAuth}
 	second := &models.LLMConfig{Name: "OpenAI second move", Provider: models.ProviderOpenAI, Model: "gpt-two", AuthMethod: models.AuthMethodOAuth}
@@ -499,7 +500,7 @@ func TestLLMConfigRepo_MoveModelsToOAuthConnectionIsAtomicAndProviderScoped(t *t
 func TestLLMConfigRepo_OAuthConnectionDeletionRequiresNoLinkedModels(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	cfg := &models.LLMConfig{Name: "Deletable OAuth model", Provider: models.ProviderOpenAI, Model: "gpt-test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: "refresh"}
 	if err := repo.Create(ctx, cfg); err != nil {
 		t.Fatalf("Create: %v", err)
@@ -529,7 +530,7 @@ func TestLLMConfigRepo_OAuthConnectionDeletionRequiresNoLinkedModels(t *testing.
 func TestLLMConfigRepo_UpdateOAuthTokens(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	a := &models.LLMConfig{
 		Name:       "OAuth Model",
@@ -578,7 +579,7 @@ func TestLLMConfigRepo_UpdateOAuthTokensMissingConfigFails(t *testing.T) {
 func TestLLMConfigRepo_UpdateClearsOAuthTokens(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	a := &models.LLMConfig{
 		Name:              "OAuth Model",
@@ -619,7 +620,7 @@ func TestLLMConfigRepo_UpdateClearsOAuthTokens(t *testing.T) {
 func TestLLMConfigRepo_SeededDefaultHasAPIKeyAuthMethod(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Test databases seed a default API-key model config.
 	def, err := repo.GetDefault(ctx)
@@ -637,7 +638,7 @@ func TestLLMConfigRepo_SeededDefaultHasAPIKeyAuthMethod(t *testing.T) {
 func TestLLMConfigRepo_ListIncludesOAuthFields(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create an OAuth config
 	a := &models.LLMConfig{

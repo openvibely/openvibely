@@ -46,7 +46,7 @@ func testThreadNavigationToListPages(t *testing.T, outputMode string) {
 		ex.PromptSent = "Read tool output"
 	})
 	output := "[Using tool: shell | echo example]\n[Tool shell done]\n" + strings.Repeat("line of tool output\n", 200) + "[/Tool]\n"
-	require.NoError(t, h.execRepo.Complete(t.Context(), ex.ID, models.ExecCompleted, output, "", 0, 0))
+	require.NoError(t, h.execRepo.Complete(testOrgContext(t), ex.ID, models.ExecCompleted, output, "", 0, 0))
 	chatTask := createTask(t, h, project.ID, "Project chat history", func(task *models.Task) {
 		task.Status = models.StatusCompleted
 		task.Category = models.CategoryChat
@@ -55,7 +55,7 @@ func testThreadNavigationToListPages(t *testing.T, outputMode string) {
 		ex.Status = models.ExecCompleted
 		ex.PromptSent = "Read project chat output"
 	})
-	require.NoError(t, h.execRepo.Complete(t.Context(), chatExec.ID, models.ExecCompleted, output, "", 0, 0))
+	require.NoError(t, h.execRepo.Complete(testOrgContext(t), chatExec.ID, models.ExecCompleted, output, "", 0, 0))
 	path := "/tasks/" + task.ID
 	runner := fmt.Sprintf(`<script>
 const requests=[]; document.addEventListener('htmx:afterRequest',e=>requests.push([e.detail.requestConfig?.path,e.detail.xhr?.status]));

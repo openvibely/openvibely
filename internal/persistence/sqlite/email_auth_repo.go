@@ -43,7 +43,7 @@ func (r *EmailAuthRepo) ListByProject(ctx context.Context, projectID string) ([]
 
 // CountByProject returns the authorized email-sender count for one project.
 func (r *EmailAuthRepo) CountByProject(ctx context.Context, projectID string) (int, error) {
-	return countRows(ctx, r.allowlist.db, "email_authorized_senders", "email authorized senders")
+	return countLegacySenders(ctx, r.allowlist.db, "email_authorized_senders", "email authorized senders")
 }
 
 // IsAuthorized checks whether an email address is authorized at the system channel level.

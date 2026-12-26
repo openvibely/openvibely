@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,7 +14,7 @@ import (
 func TestHandlerGetTaskDetailActionsUsesCompactTaskMetadata(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	const (
 		promptBytes = 4 * 1024 * 1024

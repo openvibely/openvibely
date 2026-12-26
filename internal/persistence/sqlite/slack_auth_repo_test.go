@@ -17,7 +17,7 @@ func TestSlackAuthRepo_CRUD(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Slack Auth Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 
 	users, err := repo.ListByProject(ctx, project.ID)
 	require.NoError(t, err)
@@ -59,8 +59,8 @@ func TestSlackAuthRepo_CreateRefreshesDuplicateUser(t *testing.T) {
 
 	project := &models.Project{Name: "Slack Duplicate"}
 	otherProject := &models.Project{Name: "Slack Duplicate Other"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 
 	original := &models.SlackAuthorizedUser{ProjectID: project.ID, SlackUserID: "U123", DisplayName: "Alice", AddedBy: "first"}
 	require.NoError(t, repo.Create(ctx, original))
@@ -100,7 +100,7 @@ func TestSlackAuthRepo_AuthorizationChecks(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Slack Auth Check"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 
 	hasAny, err := repo.HasAnyAuthorizedUsers(ctx, project.ID)
 	require.NoError(t, err)
@@ -154,8 +154,8 @@ func TestSlackAuthRepo_SystemAuthorizationAcrossProjects(t *testing.T) {
 
 	project := &models.Project{Name: "Slack Unique"}
 	otherProject := &models.Project{Name: "Slack Other"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-	require.NoError(t, projectRepo.Create(ctx, otherProject))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), otherProject))
 
 	require.NoError(t, repo.Create(ctx, &models.SlackAuthorizedUser{
 		ProjectID:   project.ID,

@@ -23,6 +23,9 @@ func (r *ExecutionRepo) UpsertChatCompactionCheckpoint(ctx context.Context, c mo
 }
 
 func upsertChatCompactionCheckpoint(ctx context.Context, tx sqlExecutor, c models.ChatCompactionCheckpoint) error {
+	if err := requireCheckpointEdit(ctx, tx, c.ScopeType, c.ScopeID); err != nil {
+		return err
+	}
 	// Serialized writes preserve the digest/storage contract for row-backed reads.
 	if c.ProviderStateJSON == "" && c.ProviderStateRows != nil {
 		c.ProviderStateJSON = c.NativeState().FullTranscriptJSON()
@@ -102,7 +105,7 @@ func (r *ExecutionRepo) GetChatCompactionCheckpointIfChanged(ctx context.Context
 	}
 	defer tx.Rollback()
 	var c models.ChatCompactionCheckpoint
-	err = tx.QueryRowContext(ctx, `SELECT scope_type,scope_id,model_config_id,compatibility_key,source_execution_id,summary,strategy,provider_session_state_json,created_at,updated_at FROM chat_compaction_checkpoints WHERE scope_type=? AND scope_id=?`, scopeType, scopeID).Scan(&c.ScopeType, &c.ScopeID, &c.ModelConfigID, &c.CompatibilityKey, &c.SourceExecutionID, &c.Summary, &c.Strategy, &c.ProviderSessionStateJSON, &c.CreatedAt, &c.UpdatedAt)
+	err = tx.QueryRowContext(ctx, `SELECT scope_type,scope_id,model_config_id,compatibility_key,source_execution_id,summary,strategy,provider_session_state_json,created_at,updated_at FROM chat_compaction_checkpoints WHERE scope_type=? AND scope_id=? AND `+checkpointAccess(ctx, scopeType, scopeID, false), scopeType, scopeID).Scan(&c.ScopeType, &c.ScopeID, &c.ModelConfigID, &c.CompatibilityKey, &c.SourceExecutionID, &c.Summary, &c.Strategy, &c.ProviderSessionStateJSON, &c.CreatedAt, &c.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, "", nil
 	}
@@ -177,6 +180,9 @@ func (r *ExecutionRepo) UpsertChatProviderSessionState(ctx context.Context, c mo
 		return nil
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireCheckpointEdit(ctx, tx, c.ScopeType, c.ScopeID); err != nil {
+			return err
+		}
 		var native bool
 		var key, model string
 		err := tx.QueryRowContext(ctx, `SELECT native_state_exists,compatibility_key,model_config_id FROM chat_compaction_checkpoints WHERE scope_type=? AND scope_id=?`, c.ScopeType, c.ScopeID).Scan(&native, &key, &model)
@@ -242,7 +248,9 @@ func checkpointReferences(ctx context.Context, tx sqlExecutor, checkpoint models
 		batch := hashes[start:min(start+128, len(hashes))]
 		hashMarks := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
 		queryArgs := append(append([]any(nil), args...), batch...)
-		rows, err := tx.QueryContext(ctx, `SELECT sequence,payload FROM conversation_items WHERE execution_id IN (`+strings.Join(placeholders, ",")+`) AND generation=0 AND lane='provider' AND is_current=1 AND operation='put' AND payload_hash IN (`+hashMarks+`) AND item_id LIKE 'replay:%'`, queryArgs...)
+		rows, err := tx.QueryContext(ctx, `SELECT sequence,payload FROM conversation_items WHERE execution_id IN (`+strings.Join(placeholders, ",")+`) AND EXISTS (
+            SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+            WHERE e.id=conversation_items.execution_id AND `+checkpointSourceTask(ctx, checkpoint)+`) AND generation=0 AND lane='provider' AND is_current=1 AND operation='put' AND payload_hash IN (`+hashMarks+`) AND item_id LIKE 'replay:%'`, queryArgs...)
 		if err != nil {
 			return nil, err
 		}

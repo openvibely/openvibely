@@ -134,7 +134,7 @@ func TestScheduleMutationRoutesRejectForeignProjectContext(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("expected 404, got %d body=%s", rec.Code, rec.Body.String())
 		}
-		schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+		schedules, err := tc.scheduleRepo.ListByTask(targetOwnerContext(t), task.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -151,7 +151,7 @@ func TestScheduleMutationRoutesRejectForeignProjectContext(t *testing.T) {
 			task := tc.CreateTask(projectA.ID).Build()
 			originalRunAt := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
 			schedule := tc.CreateSchedule(task.ID).WithRunAt(originalRunAt).WithRepeatType(models.RepeatOnce).Build()
-			before, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+			before, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -166,7 +166,7 @@ func TestScheduleMutationRoutesRejectForeignProjectContext(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("expected 400, got %d body=%s", rec.Code, rec.Body.String())
 			}
-			after, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+			after, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -196,11 +196,11 @@ func TestScheduleMutationRoutesRejectForeignProjectContext(t *testing.T) {
 			task := tc.CreateTask(projectA.ID).Build()
 			schedule := tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(time.Hour)).Build()
 			if endpoint.useSelectedProject {
-				if err := tc.settingsRepo.Set(context.Background(), uiPreferenceSelectedProjectIDKey, projectB.ID); err != nil {
+				if err := tc.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, projectB.ID); err != nil {
 					t.Fatal(err)
 				}
 			}
-			before, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+			before, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -209,7 +209,7 @@ func TestScheduleMutationRoutesRejectForeignProjectContext(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("expected 400, got %d body=%s", rec.Code, rec.Body.String())
 			}
-			after, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+			after, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -223,7 +223,7 @@ func TestScheduleMutationRoutesRejectForeignProjectContext(t *testing.T) {
 		projectB := tc.CreateProject().WithName("Project B").Build()
 		task := tc.CreateTask(projectA.ID).Build()
 		schedule := tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(time.Hour)).Build()
-		before, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+		before, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -232,7 +232,7 @@ func TestScheduleMutationRoutesRejectForeignProjectContext(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400, got %d body=%s", rec.Code, rec.Body.String())
 		}
-		after, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+		after, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +246,7 @@ func TestScheduleMutationRoutesRejectForeignProjectContext(t *testing.T) {
 		task := tc.CreateTask(projectA.ID).Build()
 		originalRunAt := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
 		schedule := tc.CreateSchedule(task.ID).WithRunAt(originalRunAt).WithRepeatType(models.RepeatDaily).Build()
-		before, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+		before, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -258,7 +258,7 @@ func TestScheduleMutationRoutesRejectForeignProjectContext(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400, got %d body=%s", rec.Code, rec.Body.String())
 		}
-		after, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+		after, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -327,7 +327,7 @@ func TestCreateSchedule_Success_Redirect(t *testing.T) {
 		t.Fatalf("expected 303 redirect, got %d", rec.Code)
 	}
 
-	schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+	schedules, err := tc.scheduleRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list schedules: %v", err)
 	}
@@ -366,7 +366,7 @@ func TestCreateSchedule_OneTimeResetsCompletedScheduledTask(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303 redirect, got %d body=%s", rec.Code, rec.Body.String())
 	}
-	schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+	schedules, err := tc.scheduleRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list schedules: %v", err)
 	}
@@ -376,7 +376,7 @@ func TestCreateSchedule_OneTimeResetsCompletedScheduledTask(t *testing.T) {
 	if schedules[0].RepeatType != models.RepeatOnce || schedules[0].NextRun == nil {
 		t.Fatalf("expected runnable one-time schedule, got repeat=%s next_run=%v", schedules[0].RepeatType, schedules[0].NextRun)
 	}
-	stored, err := tc.taskRepo.GetByID(context.Background(), task.ID)
+	stored, err := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("get task: %v", err)
 	}
@@ -408,7 +408,7 @@ func TestCreateSchedule_HTMX_Success(t *testing.T) {
 
 func TestCreateSchedule_HTMX_UsesMainTaskDetailExecutionOrdering(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
 	task := tc.CreateTask(project.ID).
@@ -478,7 +478,7 @@ func TestCreateSchedule_DefaultRepeatType(t *testing.T) {
 		t.Fatalf("expected 303, got %d", rec.Code)
 	}
 
-	schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+	schedules, err := tc.scheduleRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("list schedules: %v", err)
 	}
@@ -514,7 +514,7 @@ func TestViewSchedule_UsesCompactAgentScheduleProjection(t *testing.T) {
 		Enabled:             true,
 		SelectableAsPrimary: true,
 	}
-	if err := agentRepo.Create(context.Background(), agent); err != nil {
+	if err := agentRepo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create rich schedule agent: %v", err)
 	}
 
@@ -554,7 +554,7 @@ func TestViewSchedule_UsesCompactAgentScheduleProjection(t *testing.T) {
 		})
 	}
 
-	full, err := agentRepo.GetByID(context.Background(), agent.ID)
+	full, err := agentRepo.GetByID(targetOwnerContext(t), agent.ID)
 	if err != nil {
 		t.Fatalf("get full schedule agent: %v", err)
 	}
@@ -573,7 +573,7 @@ func TestCreateScheduledTaskFromScheduleUsesCompactAgentProjection(t *testing.T)
 	h.SetAgentRepo(agentRepo)
 	agent := createScheduleTestAgent(t, agentRepo, "Schedule Create Runner", models.AgentScopeGlobal, "", true)
 	agent.Model = "opus"
-	if err := agentRepo.Update(context.Background(), agent); err != nil {
+	if err := agentRepo.Update(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("update schedule create agent: %v", err)
 	}
 
@@ -608,11 +608,12 @@ func TestCreateScheduledTaskFromScheduleUsesCompactAgentProjection(t *testing.T)
 }
 
 func BenchmarkScheduleAgentOptionProjectionAndContent(b *testing.B) {
+	ctx := testOrgContext(b)
 	env := teststores.New(b)
 	agentRepo := env.Agents
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Schedule Benchmark Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(ctx, project); err != nil {
 		b.Fatalf("create benchmark project: %v", err)
 	}
 	teststores.ClearAgents(b, env.Agents)
@@ -632,12 +633,11 @@ func BenchmarkScheduleAgentOptionProjectionAndContent(b *testing.B) {
 			Enabled:             true,
 			SelectableAsPrimary: true,
 		}
-		if err := agentRepo.Create(context.Background(), agent); err != nil {
+		if err := agentRepo.Create(ctx, agent); err != nil {
 			b.Fatalf("create benchmark agent %d: %v", i, err)
 		}
 	}
 
-	ctx := context.Background()
 	renderScheduleContent := func(options []persistence.AgentScheduleOption) error {
 		return pages.ScheduleContent(project, nil, 0, nil, options).Render(ctx, io.Discard)
 	}
@@ -684,7 +684,7 @@ func createScheduleTestAgent(t *testing.T, repo persistence.AgentStore, name str
 		SelectableAsPrimary: selectable,
 		GeneratedStatus:     models.AgentStatusUserEdited,
 	}
-	if err := repo.Create(context.Background(), agent); err != nil {
+	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
 		t.Fatalf("create agent %q: %v", name, err)
 	}
 	return agent
@@ -710,7 +710,7 @@ func TestCreateSchedule_AssignsPrimaryAgent(t *testing.T) {
 		t.Fatalf("expected 303, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	stored, err := tc.taskRepo.GetByID(context.Background(), task.ID)
+	stored, err := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -726,7 +726,7 @@ func TestCreateSchedule_ExplicitNoAgentClearsPrimaryAgent(t *testing.T) {
 	tc.handler.agentRepo = agentRepo
 	agent := createScheduleTestAgent(t, agentRepo, "Existing Runner", models.AgentScopeGlobal, "", true)
 	task := tc.CreateTask(project.ID).Build()
-	if err := tc.taskRepo.UpdateAgentDefinition(context.Background(), task.ID, &agent.ID); err != nil {
+	if err := tc.taskRepo.UpdateAgentDefinition(targetOwnerContext(t), task.ID, &agent.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -741,7 +741,7 @@ func TestCreateSchedule_ExplicitNoAgentClearsPrimaryAgent(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303, got %d body=%s", rec.Code, rec.Body.String())
 	}
-	stored, _ := tc.taskRepo.GetByID(context.Background(), task.ID)
+	stored, _ := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if stored.AgentDefinitionID != nil {
 		t.Fatalf("expected no primary agent, got %v", *stored.AgentDefinitionID)
 	}
@@ -771,7 +771,7 @@ func TestUpdateSchedule_PersistsAndClearsPrimaryAgentWithoutChangingModel(t *tes
 		if rec.Code != http.StatusSeeOther {
 			t.Fatalf("agent %q: expected 303, got %d body=%s", agentID, rec.Code, rec.Body.String())
 		}
-		stored, err := tc.taskRepo.GetByID(context.Background(), task.ID)
+		stored, err := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -811,7 +811,7 @@ func TestUpdateSchedule_RejectsIneligibleAndCrossProjectAgents(t *testing.T) {
 			t.Fatalf("agent %s: expected 400, got %d body=%s", agentID, rec.Code, rec.Body.String())
 		}
 	}
-	stored, _ := tc.taskRepo.GetByID(context.Background(), task.ID)
+	stored, _ := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if stored.AgentDefinitionID != nil {
 		t.Fatalf("rejected assignment must not persist, got %v", *stored.AgentDefinitionID)
 	}
@@ -927,7 +927,7 @@ func TestCreateScheduledTask_AutoMergeIntent(t *testing.T) {
 				t.Fatalf("expected %d, got %d body=%s", tcse.wantStatus, rec.Code, rec.Body.String())
 			}
 
-			tasks, err := tc.taskRepo.ListByProject(context.Background(), project.ID, "")
+			tasks, err := tc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 			if err != nil {
 				t.Fatalf("list tasks: %v", err)
 			}
@@ -942,7 +942,7 @@ func TestCreateScheduledTask_AutoMergeIntent(t *testing.T) {
 				t.Fatalf("AutoMergeOnGoalAchieved = %t, want %t", created.AutoMergeOnGoalAchieved, tcse.autoMergeOnGoalAchieved)
 			}
 
-			schedules, err := tc.scheduleRepo.ListByTask(context.Background(), created.ID)
+			schedules, err := tc.scheduleRepo.ListByTask(targetOwnerContext(t), created.ID)
 			if err != nil {
 				t.Fatalf("list schedules: %v", err)
 			}
@@ -1013,11 +1013,11 @@ func TestCreateScheduledTask_NativeFormRedirectsToProjectSchedule(t *testing.T) 
 	if location := rec.Header().Get("Location"); location != "/schedule?project_id="+project.ID {
 		t.Fatalf("native redirect lost project scope: %q", location)
 	}
-	tasks, err := tc.taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, err := tc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("list tasks: count=%d err=%v", len(tasks), err)
 	}
-	schedules, err := tc.scheduleRepo.ListByTask(context.Background(), tasks[0].ID)
+	schedules, err := tc.scheduleRepo.ListByTask(targetOwnerContext(t), tasks[0].ID)
 	if err != nil || len(schedules) != 1 {
 		t.Fatalf("list schedules: count=%d err=%v", len(schedules), err)
 	}
@@ -1070,7 +1070,7 @@ func TestCreateScheduledTask_PersistsPrimaryAgentAndExplicitNoAgent(t *testing.T
 			if rec.Code != http.StatusOK {
 				t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
 			}
-			tasks, err := tc.taskRepo.ListByProject(context.Background(), project.ID, "")
+			tasks, err := tc.taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 			if err != nil || len(tasks) != 1 {
 				t.Fatalf("list tasks: count=%d err=%v", len(tasks), err)
 			}
@@ -1119,7 +1119,7 @@ func TestUpdateSchedule_RejectsOversizedIntervalWithoutPersistence(t *testing.T)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for oversized interval, got %d body=%s", rec.Code, rec.Body.String())
 	}
-	persisted, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+	persisted, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1153,7 +1153,7 @@ func TestUpdateSchedule_ClearsCancellationRequestWhenResettingScheduledTaskPendi
 	if tc.handler.workerSvc.IsCancellationRequested(task.ID) {
 		t.Fatal("schedule edit pending reset should clear stale cancellation marker")
 	}
-	updated, err := tc.taskRepo.GetByID(context.Background(), task.ID)
+	updated, err := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1188,7 +1188,7 @@ func TestUpdateSchedule_WithoutAgentFieldPreservesExistingAssignment(t *testing.
 	tc.handler.agentRepo = agentRepo
 	protected := createScheduleTestAgent(t, agentRepo, "Protected Scheduled Maintenance", models.AgentScopeGlobal, "", false)
 	task := tc.CreateTask(project.ID).Build()
-	if err := tc.taskRepo.UpdateAgentDefinition(context.Background(), task.ID, &protected.ID); err != nil {
+	if err := tc.taskRepo.UpdateAgentDefinition(targetOwnerContext(t), task.ID, &protected.ID); err != nil {
 		t.Fatal(err)
 	}
 	schedule := tc.CreateSchedule(task.ID).Build()
@@ -1202,7 +1202,7 @@ func TestUpdateSchedule_WithoutAgentFieldPreservesExistingAssignment(t *testing.
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303, got %d body=%s", rec.Code, rec.Body.String())
 	}
-	stored, _ := tc.taskRepo.GetByID(context.Background(), task.ID)
+	stored, _ := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if stored.AgentDefinitionID == nil || *stored.AgentDefinitionID != protected.ID {
 		t.Fatalf("timing-only update changed protected assignment: got %v, want %s", stored.AgentDefinitionID, protected.ID)
 	}
@@ -1259,7 +1259,7 @@ func TestUpdateSchedule_NativeFormMethodOverridePersistsPrimaryAgent(t *testing.
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303 from native form fallback, got %d body=%s", rec.Code, rec.Body.String())
 	}
-	stored, _ := tc.taskRepo.GetByID(context.Background(), task.ID)
+	stored, _ := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if stored.AgentDefinitionID == nil || *stored.AgentDefinitionID != agent.ID {
 		t.Fatalf("native form primary agent = %v, want %s", stored.AgentDefinitionID, agent.ID)
 	}
@@ -1301,7 +1301,7 @@ func TestDeleteSchedule_HTMXFromScheduleRefreshesSchedulePage(t *testing.T) {
 	if strings.Contains(body, task.Title) {
 		t.Fatalf("deleted schedule card still rendered in refreshed Schedule page fragment: %s", body)
 	}
-	stored, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+	stored, err := tc.scheduleRepo.GetByID(testOrgContext(t), schedule.ID)
 	if err != nil {
 		t.Fatalf("get deleted schedule: %v", err)
 	}
@@ -1340,14 +1340,14 @@ func TestDeleteSchedule_BrowserDeletePreservesScheduledTaskCategory(t *testing.T
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303 for non-HTMX delete, got %d", rec.Code)
 	}
-	stored, err := tc.taskRepo.GetByID(context.Background(), task.ID)
+	stored, err := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if stored.Category != models.CategoryScheduled {
 		t.Fatalf("browser delete changed category to %s, want %s", stored.Category, models.CategoryScheduled)
 	}
-	schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+	schedules, err := tc.scheduleRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1411,7 +1411,7 @@ func TestGetExecution_Success(t *testing.T) {
 		WithStatus(models.ExecRunning).
 		WithPromptSent("same-project prompt sent").
 		Build()
-	if err := tc.execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "same-project output", "", 0, 0); err != nil {
+	if err := tc.execRepo.Complete(targetOwnerContext(t), exec.ID, models.ExecCompleted, "same-project output", "", 0, 0); err != nil {
 		t.Fatalf("complete execution: %v", err)
 	}
 
@@ -1437,7 +1437,7 @@ func TestGetExecution_RejectsForeignProjectExecution(t *testing.T) {
 		WithStatus(models.ExecRunning).
 		WithPromptSent("foreign prompt sentinel").
 		Build()
-	if err := tc.execRepo.Complete(context.Background(), exec.ID, models.ExecFailed, "foreign output sentinel", "foreign error sentinel", 0, 0); err != nil {
+	if err := tc.execRepo.Complete(targetOwnerContext(t), exec.ID, models.ExecFailed, "foreign output sentinel", "foreign error sentinel", 0, 0); err != nil {
 		t.Fatalf("complete foreign execution: %v", err)
 	}
 
@@ -1539,7 +1539,7 @@ func TestToggleScheduleEnabled_DisableAndEnable(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
-	got, _ := tc.scheduleRepo.GetByID(context.Background(), s.ID)
+	got, _ := tc.scheduleRepo.GetByID(targetOwnerContext(t), s.ID)
 	if got.Enabled {
 		t.Error("expected schedule to be disabled")
 	}
@@ -1549,7 +1549,7 @@ func TestToggleScheduleEnabled_DisableAndEnable(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303, got %d", rec.Code)
 	}
-	got, _ = tc.scheduleRepo.GetByID(context.Background(), s.ID)
+	got, _ = tc.scheduleRepo.GetByID(targetOwnerContext(t), s.ID)
 	if !got.Enabled {
 		t.Error("expected schedule to be enabled")
 	}
@@ -1634,10 +1634,10 @@ func TestToggleScheduleEnabled_FiredOneTimeReturnsBadRequestWithoutMutation(t *t
 	project := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).Build()
 	s := tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(-time.Hour)).Build()
-	if err := tc.stores.Fixtures.SetScheduleRunTimes(context.Background(), s.ID, time.Now(), nil); err != nil {
+	if err := tc.stores.Fixtures.SetScheduleRunTimes(targetOwnerContext(t), s.ID, time.Now(), nil); err != nil {
 		t.Fatalf("mark one-time schedule ran: %v", err)
 	}
-	if _, err := tc.scheduleRepo.SetEnabledForTask(context.Background(), s.ID, s.TaskID, false); err != nil {
+	if _, err := tc.scheduleRepo.SetEnabledForTask(targetOwnerContext(t), s.ID, s.TaskID, false); err != nil {
 		t.Fatalf("pause one-time schedule: %v", err)
 	}
 
@@ -1661,7 +1661,7 @@ func TestToggleScheduleEnabled_FiredOneTimeReturnsBadRequestWithoutMutation(t *t
 	if trigger.Toast.Message != "one-time schedule has already run; supply a new time before resuming" || trigger.Toast.Status != "failed" {
 		t.Fatalf("unexpected fired-schedule toast: %#v", trigger.Toast)
 	}
-	stored, err := tc.scheduleRepo.GetByID(context.Background(), s.ID)
+	stored, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), s.ID)
 	if err != nil {
 		t.Fatalf("get schedule after rejected HTMX resume: %v", err)
 	}
@@ -1703,7 +1703,7 @@ func TestToggleScheduleEnabled_DisabledExcludedFromListDue(t *testing.T) {
 	s := tc.CreateSchedule(task.ID).WithRunAt(past).Build()
 
 	// Confirm it's due while enabled
-	due, _ := tc.scheduleRepo.ListDue(context.Background(), time.Now())
+	due, _ := tc.scheduleRepo.ListDue(targetOwnerContext(t), time.Now())
 	found := false
 	for _, d := range due {
 		if d.ID == s.ID {
@@ -1721,7 +1721,7 @@ func TestToggleScheduleEnabled_DisabledExcludedFromListDue(t *testing.T) {
 	}
 
 	// Confirm it's no longer due
-	due, _ = tc.scheduleRepo.ListDue(context.Background(), time.Now())
+	due, _ = tc.scheduleRepo.ListDue(targetOwnerContext(t), time.Now())
 	for _, d := range due {
 		if d.ID == s.ID {
 			t.Error("expected disabled schedule to be excluded from ListDue")
@@ -1759,7 +1759,7 @@ func TestScheduleToggleEndpoints_StaleNextRunParity(t *testing.T) {
 			if rec.Code != endpoint.statusCode {
 				t.Fatalf("disable: expected %d, got %d (body: %s)", endpoint.statusCode, rec.Code, rec.Body.String())
 			}
-			disabled, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+			disabled, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 			if err != nil {
 				t.Fatalf("disable: get schedule: %v", err)
 			}
@@ -1774,7 +1774,7 @@ func TestScheduleToggleEndpoints_StaleNextRunParity(t *testing.T) {
 			if rec.Code != endpoint.statusCode {
 				t.Fatalf("re-enable: expected %d, got %d (body: %s)", endpoint.statusCode, rec.Code, rec.Body.String())
 			}
-			reEnabled, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+			reEnabled, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 			if err != nil {
 				t.Fatalf("re-enable: get schedule: %v", err)
 			}
@@ -1845,7 +1845,7 @@ func TestDeleteSchedule_TaskPanelRestoresEmptyState(t *testing.T) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	stored, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+	stored, err := tc.scheduleRepo.GetByID(testOrgContext(t), schedule.ID)
 	if err != nil || stored != nil {
 		t.Fatalf("delete failed: %v, %v", stored, err)
 	}
@@ -1883,7 +1883,7 @@ func TestTaskPanelScheduleEditPreservesNextRun(t *testing.T) {
 	anchor := time.Now().Add(-7 * 24 * time.Hour).Truncate(time.Minute)
 	next := time.Now().Add(time.Hour).Truncate(time.Minute)
 	schedule := &models.Schedule{TaskID: task.ID, RunAt: anchor, NextRun: &next, RepeatType: models.RepeatWeekly, RepeatInterval: 1, Enabled: true, ClearContextOnStart: true}
-	if err := tc.scheduleRepo.Create(context.Background(), schedule); err != nil {
+	if err := tc.scheduleRepo.Create(targetOwnerContext(t), schedule); err != nil {
 		t.Fatal(err)
 	}
 	endpoint := "/schedules/" + schedule.ID + "?project_id=" + project.ID + "&from=task-panel"
@@ -1892,7 +1892,7 @@ func TestTaskPanelScheduleEditPreservesNextRun(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("edit failed: %d %s", rec.Code, rec.Body.String())
 	}
-	saved, err := tc.scheduleRepo.GetByID(context.Background(), schedule.ID)
+	saved, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), schedule.ID)
 	if err != nil || saved.NextRun == nil || !saved.NextRun.Equal(next) || saved.ClearContextOnStart {
 		t.Fatalf("edit reset occurrence: %v %v", saved, err)
 	}
@@ -1904,7 +1904,7 @@ func TestTaskPanelScheduleEditPreservesNextRun(t *testing.T) {
 }
 
 func TestTaskPanelPreservesConcurrentScheduleEdits(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).Build()
@@ -1950,7 +1950,7 @@ func TestTaskPanelPreservesConcurrentScheduleEdits(t *testing.T) {
 }
 
 func TestTaskPanelScheduleHiddenSeconds(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).Build()
@@ -2003,11 +2003,11 @@ func TestConversationScheduleFormsCreateRunnableSchedules(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("expected saved schedule, got %d: %s", rec.Code, rec.Body.String())
 			}
-			schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+			schedules, err := tc.scheduleRepo.ListByTask(targetOwnerContext(t), task.ID)
 			if err != nil || len(schedules) != 1 {
 				t.Fatalf("unexpected schedules: %v, %v", schedules, err)
 			}
-			stored, err := tc.taskRepo.GetByID(context.Background(), task.ID)
+			stored, err := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 			if err != nil || stored.Category != models.CategoryScheduled {
 				t.Fatalf("task not scheduled: %+v %v", stored, err)
 			}
@@ -2020,7 +2020,7 @@ func TestConversationScheduleEditAndResume(t *testing.T) {
 	project := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).Build()
 	schedule := tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(time.Hour)).Build()
-	if err := tc.taskRepo.UpdateCategory(context.Background(), task.ID, models.CategoryChat); err != nil {
+	if err := tc.taskRepo.UpdateCategory(targetOwnerContext(t), task.ID, models.CategoryChat); err != nil {
 		t.Fatal(err)
 	}
 	rec := tc.HTMX().Post("/schedules/" + schedule.ID).WithForm(url.Values{
@@ -2029,10 +2029,10 @@ func TestConversationScheduleEditAndResume(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("edit: %d %s", rec.Code, rec.Body.String())
 	}
-	if _, err := tc.scheduleRepo.SetEnabledForTask(context.Background(), schedule.ID, schedule.TaskID, false); err != nil {
+	if _, err := tc.scheduleRepo.SetEnabledForTask(targetOwnerContext(t), schedule.ID, schedule.TaskID, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := tc.taskRepo.UpdateCategory(context.Background(), task.ID, models.CategoryChat); err != nil {
+	if err := tc.taskRepo.UpdateCategory(targetOwnerContext(t), task.ID, models.CategoryChat); err != nil {
 		t.Fatal(err)
 	}
 	rec = tc.HTTP().Post("/schedules/" + schedule.ID + "/toggle").Execute()
@@ -2047,7 +2047,7 @@ func TestUpdateSchedule_OneTimeRunValidation(t *testing.T) {
 			for _, edit := range []string{"past", "future", "unchanged historical"} {
 				t.Run(fmt.Sprintf("%s/%s/%s", source, status, edit), func(t *testing.T) {
 					tc := NewStoreTestContext(t)
-					ctx := context.Background()
+					ctx := targetOwnerContext(t)
 					project := tc.CreateProject().Build()
 					task := tc.CreateTask(project.ID).WithCategory(models.CategoryScheduled).WithStatus(status).Build()
 					// Keep form values outside the repeated hour at DST fall-back.
@@ -2144,7 +2144,7 @@ func TestScheduleTimezoneCreateEditAndDrag(t *testing.T) {
 	form := url.Values{"run_at": {"2040-01-02T09:15"}, "repeat_type": {"daily"}, "repeat_interval": {"1"}, "timezone": {"America/New_York"}}
 	rec := tc.HTTP().Post("/tasks/" + task.ID + "/schedule").WithForm(form).Execute()
 	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
-	schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+	schedules, err := tc.scheduleRepo.ListByTask(targetOwnerContext(t), task.ID)
 	require.NoError(t, err)
 	require.Len(t, schedules, 1)
 	sched := schedules[0]
@@ -2158,7 +2158,7 @@ func TestScheduleTimezoneCreateEditAndDrag(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
 	checkRun := func(want string) {
 		t.Helper()
-		saved, err := tc.scheduleRepo.GetByID(context.Background(), sched.ID)
+		saved, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), sched.ID)
 		require.NoError(t, err)
 		require.Equal(t, "America/Los_Angeles", saved.Timezone)
 		require.Equal(t, want, saved.NextRun.UTC().Format(time.RFC3339))
@@ -2196,7 +2196,7 @@ func TestRescheduleTask_SpringForwardGap(t *testing.T) {
 			rec := tc.HTMX().Patch("/schedules/" + id + "/reschedule?project_id=" + project.ID).WithForm(form).Execute()
 			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 			for _, scheduleID := range ids {
-				saved, err := tc.scheduleRepo.GetByID(context.Background(), scheduleID)
+				saved, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), scheduleID)
 				require.NoError(t, err)
 				require.Equal(t, "2036-03-09T03:30", saved.RunAt.In(zone).Format("2006-01-02T15:04"))
 				require.NotNil(t, saved.NextRun)
@@ -2208,7 +2208,7 @@ func TestRescheduleTask_SpringForwardGap(t *testing.T) {
 
 func TestRescheduleSelectedOccurrences(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).Build()
 	start := time.Date(2036, 1, 7, 12, 15, 0, 0, time.UTC)
@@ -2286,7 +2286,7 @@ func TestRescheduleTask_RejectPastOneTimeDrop(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 		require.Contains(t, rec.Body.String(), "Run at must be in the future")
 		for key, want := range map[string]time.Time{id: start, other: later} {
-			saved, err := tc.scheduleRepo.GetByID(context.Background(), key)
+			saved, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), key)
 			require.NoError(t, err)
 			require.True(t, saved.RunAt.Equal(want))
 			require.NotNil(t, saved.NextRun)
@@ -2313,7 +2313,7 @@ func TestSchedulePickerFirstRunInDSTGap(t *testing.T) {
 	form := url.Values{"run_at": {"2036-03-09T02:30"}, "repeat_type": {"daily"}, "timezone": {"America/New_York"}}
 	rec := tc.HTTP().Post("/tasks/" + task.ID + "/schedule?from=task-panel").WithForm(form).Execute()
 	require.Less(t, rec.Code, 400, rec.Body.String())
-	schedules, err := tc.scheduleRepo.ListByTask(context.Background(), task.ID)
+	schedules, err := tc.scheduleRepo.ListByTask(targetOwnerContext(t), task.ID)
 	require.NoError(t, err)
 	require.Len(t, schedules, 1)
 	s := schedules[0]
@@ -2325,7 +2325,7 @@ func TestSchedulePickerFirstRunInDSTGap(t *testing.T) {
 	form.Set("run_at", "2036-03-09T03:30")
 	rec = tc.HTTP().Put("/schedules/" + s.ID).WithForm(form).Execute()
 	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
-	edited, err := tc.scheduleRepo.GetByID(context.Background(), s.ID)
+	edited, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), s.ID)
 	require.NoError(t, err)
 	require.Empty(t, edited.LocalTime)
 	require.Equal(t, "2036-03-10T07:30:00Z", edited.ComputeNextRun(*edited.NextRun).UTC().Format(time.RFC3339))
@@ -2356,7 +2356,7 @@ func TestRescheduleTask_RejectStaleOneTimeDrop(t *testing.T) {
 	form.Set("occurrences", fmt.Sprintf(`{"%s":[%d],"%s":[%d]}`, other, noon.Add(time.Hour).Unix(), id, noon.Unix()))
 	drop(other, http.StatusConflict)
 	for key, want := range map[string]time.Time{id: noon.Add(2 * time.Hour), other: noon.Add(time.Hour)} {
-		saved, err := tc.scheduleRepo.GetByID(context.Background(), key)
+		saved, err := tc.scheduleRepo.GetByID(targetOwnerContext(t), key)
 		require.NoError(t, err)
 		require.Equal(t, want, saved.RunAt)
 		require.Equal(t, want, *saved.NextRun)
@@ -2364,7 +2364,7 @@ func TestRescheduleTask_RejectStaleOneTimeDrop(t *testing.T) {
 }
 
 func TestScheduleExplicitStartExcludesEarlierPendingMoves(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	start := time.Date(2040, 1, 9, 9, 0, 0, 0, time.UTC)
 	early := start.AddDate(0, 0, -7).Add(2 * time.Hour)
 	original := start.AddDate(0, 0, 7)
@@ -2399,7 +2399,7 @@ func TestScheduleExplicitStartExcludesEarlierPendingMoves(t *testing.T) {
 
 func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 	scheduletest.CheckEdits(t, func(t *testing.T, initial models.Schedule) (persistence.ScheduleStore, string, string, func(string, string, models.RepeatType, int)) {
-		ctx := t.Context()
+		ctx := targetOwnerContext(t)
 		tc := NewStoreTestContext(t)
 		project := tc.CreateProject().Build()
 		initial.TaskID = tc.CreateTask(project.ID).Build().ID
@@ -2419,7 +2419,7 @@ func TestScheduleExplicitStartAfterOccurrenceMove(t *testing.T) {
 }
 
 func TestScheduleCadenceAfterOccurrenceMove(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
 	eleven := nine.Add(2 * time.Hour)
 	tc := NewStoreTestContext(t)
@@ -2481,7 +2481,7 @@ func TestScheduleTimezoneAfterOccurrenceMove(t *testing.T) {
 }
 
 func testScheduleTimezoneAfterMove(t *testing.T, repeat, newRepeat models.RepeatType, interval int, step time.Duration) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	nine := time.Date(2040, 1, 2, 9, 0, 0, 0, time.UTC)
 	eleven := nine.Add(2 * time.Hour)
 	tc := NewStoreTestContext(t)
@@ -2511,7 +2511,7 @@ func testScheduleTimezoneAfterMove(t *testing.T, repeat, newRepeat models.Repeat
 }
 
 func TestScheduleDragAfterSavedTimezoneChange(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).Build()
@@ -2534,7 +2534,7 @@ func TestScheduleDragAfterSavedTimezoneChange(t *testing.T) {
 }
 
 func TestRescheduleTask_UndoGroupedDragPreservesSkip(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
 	zone, err := time.LoadLocation("America/New_York")

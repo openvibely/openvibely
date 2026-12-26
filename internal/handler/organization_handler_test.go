@@ -136,10 +136,10 @@ func TestOrganizationHTTPJoinRolesPreferencesAndRemoval(t *testing.T) {
 	}
 	bob, err := tc.stores.Organizations.UserByID(t.Context(), identity.UserID)
 	require.NoError(t, err)
-	ownPrefs, err := tc.stores.Organizations.Preferences(t.Context(), models.BootstrapUserID, []string{"ui.theme"})
+	ownPrefs, err := tc.stores.Organizations.Preferences(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), models.BootstrapUserID, []string{"ui.theme"})
 	require.NoError(t, err)
 	require.Equal(t, "dark", ownPrefs["ui.theme"])
-	bobPrefs, err := tc.stores.Organizations.Preferences(t.Context(), bob.UserID, []string{"ui.theme"})
+	bobPrefs, err := tc.stores.Organizations.Preferences(models.WithPrincipal(t.Context(), bob.Principal), bob.UserID, []string{"ui.theme"})
 	require.NoError(t, err)
 	require.Equal(t, "light", bobPrefs["ui.theme"])
 	lastOwner := orgRequest(e, http.MethodPost, "/organization/members/"+models.BootstrapUserID, url.Values{"action": {"remove"}}, ownerCookie)
@@ -177,6 +177,7 @@ func TestOrganizationMemberRemovalClosesWebSocket(t *testing.T) {
 	require.NoError(t, err)
 	member, err := s.Accept(t.Context(), invite, "socket-user", "socket-password-long", "")
 	require.NoError(t, err)
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, "default", member.UserID, "viewer"))
 	token, err := s.NewSession(t.Context(), member.UserID, time.Hour)
 	require.NoError(t, err)
 	server := httptest.NewServer(e)
@@ -475,7 +476,7 @@ func TestOrganizationPendingPreferencesRequireMatchingAccount(t *testing.T) {
 				}
 				rec := httptest.NewRecorder()
 				e.ServeHTTP(rec, req)
-				prefs, err := tc.stores.Organizations.Preferences(t.Context(), id, []string{"ui.project_locations"})
+				prefs, err := tc.stores.Organizations.Preferences(models.WithPrincipal(t.Context(), models.Principal{UserID: id, OrgID: models.DefaultOrgID}), id, []string{"ui.project_locations"})
 				require.NoError(t, err)
 				if expected != id {
 					require.Equal(t, http.StatusConflict, rec.Code)

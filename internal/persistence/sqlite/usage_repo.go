@@ -581,7 +581,7 @@ func (r *UsageRepo) GetEvidence(ctx context.Context, filter persistence.UsageFil
 }
 
 func usageWhere(ctx context.Context, filter persistence.UsageFilter) (string, []any) {
-	clauses := []string{"1=1"}
+	clauses := []string{accessibleProjectPredicate(ctx, "project_id", false)}
 	if models.IsAggregateProject(filter.ProjectID) {
 		clauses = append(clauses, aggregateProjectPredicate(ctx, "project_id", filter.ProjectID, false))
 	}

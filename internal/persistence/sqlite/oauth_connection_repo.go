@@ -54,7 +54,7 @@ const oauthConnectionSummaryColumns = `c.id, c.provider, ` + oauthConnectionAcco
 
 func (r *LLMConfigRepo) GetOAuthConnectionByID(ctx context.Context, id string) (*models.OAuthConnection, error) {
 	var connection models.OAuthConnection
-	err := scanOAuthConnection(r.db.QueryRowContext(ctx, `SELECT `+oauthConnectionColumns+` FROM oauth_connections c WHERE c.id = ?`, id), &connection)
+	err := scanOAuthConnection(r.db.QueryRowContext(ctx, catalogScope(ctx)+`SELECT `+oauthConnectionColumns+` FROM oauth_connections c WHERE c.id = ?`, id), &connection)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -72,7 +72,7 @@ func (r *LLMConfigRepo) ListOAuthConnections(ctx context.Context, provider model
 		args = append(args, provider)
 	}
 	query += ` ORDER BY c.provider, c.name COLLATE NOCASE, c.id`
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := r.db.QueryContext(ctx, catalogScope(ctx)+query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing OAuth connections: %w", err)
 	}
@@ -90,7 +90,7 @@ func (r *LLMConfigRepo) ListOAuthConnections(ctx context.Context, provider model
 
 // OAuthConnectionSnapshots retains only fingerprints, never a second copy of tokens.
 func (r *LLMConfigRepo) OAuthConnectionSnapshots(ctx context.Context, provider models.LLMProvider) (map[string]models.OAuthCredentialSnapshot, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, oauth_revision, oauth_access_token, oauth_refresh_token, oauth_expires_at, oauth_account_id FROM oauth_connections WHERE provider = ?`, provider)
+	rows, err := r.db.QueryContext(ctx, catalogScope(ctx)+`SELECT id, oauth_revision, oauth_access_token, oauth_refresh_token, oauth_expires_at, oauth_account_id FROM oauth_connections WHERE provider = ?`, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func validateOAuthConnectionLinkTx(ctx context.Context, tx sqlExecutor, connecti
 		return nil
 	}
 	var storedProvider models.LLMProvider
-	if err := tx.QueryRowContext(ctx, `SELECT provider FROM oauth_connections WHERE id = ?`, connectionID).Scan(&storedProvider); err != nil {
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT provider FROM oauth_connections WHERE id = ?`, connectionID).Scan(&storedProvider); err != nil {
 		if err == sql.ErrNoRows {
 			return fmt.Errorf("OAuth connection not found")
 		}
@@ -144,10 +144,10 @@ func createPrivateOAuthConnectionTx(ctx context.Context, tx sqlExecutor, cfg *mo
 		return nil
 	}
 	return tx.QueryRowContext(ctx, `
-		INSERT INTO oauth_connections (
+		INSERT INTO oauth_connections (org_id,
 			provider, name, oauth_access_token, oauth_refresh_token, oauth_expires_at,
 			oauth_account_id, oauth_needs_reauth, oauth_revision, oauth_account_type
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (`+catalogWriteOrgSQL(ctx)+`,?, ?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING id`, cfg.Provider, cfg.Name, cfg.OAuthAccessToken, cfg.OAuthRefreshToken,
 		cfg.OAuthExpiresAt, cfg.OAuthAccountID, cfg.OAuthNeedsReauth, cfg.OAuthConfigRevision, oauthAccountType(cfg.Provider, cfg.OAuthRefreshToken),
 	).Scan(&cfg.OAuthConnectionID)
@@ -162,7 +162,7 @@ func (r *LLMConfigRepo) LinkOAuthConnection(ctx context.Context, modelID, connec
 	var provider models.LLMProvider
 	var auth models.AuthMethod
 	var preset, baseURL string
-	if err := tx.QueryRowContext(ctx, `SELECT provider, auth_method, preset_slug, base_url FROM agent_configs WHERE id = ?`, modelID).Scan(&provider, &auth, &preset, &baseURL); err != nil {
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT provider, auth_method, preset_slug, base_url FROM agent_configs WHERE id = ?`, modelID).Scan(&provider, &auth, &preset, &baseURL); err != nil {
 		return fmt.Errorf("loading model for OAuth link: %w", err)
 	}
 	if auth != models.AuthMethodOAuth || !(models.LLMConfig{Provider: provider, PresetSlug: preset, BaseURL: baseURL}).SupportsSharedOAuth() {
@@ -176,7 +176,7 @@ func (r *LLMConfigRepo) LinkOAuthConnection(ctx context.Context, modelID, connec
 		SET oauth_connection_id = ?, oauth_access_token = '', oauth_refresh_token = '',
 			oauth_expires_at = 0, oauth_account_id = '', oauth_needs_reauth = 0,
 			updated_at = datetime('now')
-		WHERE id = ?`, connectionID, modelID); err != nil {
+		WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ?`, connectionID, modelID); err != nil {
 		return fmt.Errorf("linking OAuth connection: %w", err)
 	}
 	return tx.Commit()
@@ -214,10 +214,10 @@ func replaceLinkedOAuthConnectionTx(ctx context.Context, tx *manualTx, modelID, 
 			SET oauth_account_type = ?, oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?,
 				oauth_provider_display_name = ?, oauth_principal_hash = ?, oauth_principal_verified = CASE WHEN ? != '' THEN 1 ELSE 0 END,
 			oauth_needs_reauth = 0, oauth_revision = oauth_revision + 1, updated_at = datetime('now')
-		WHERE id = ? AND provider = ? AND oauth_revision = ?
+		WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND provider = ? AND oauth_revision = ?
 		  AND EXISTS (
 			SELECT 1 FROM agent_configs
-			WHERE id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
+			WHERE org_id=oauth_connections.org_id AND id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
 		  )`, oauthAccountType(provider, refreshToken), accessToken, refreshToken, expiresAt, accountID, displayName, principalHash,
 		principalHash, connectionID, provider, expectedRevision, modelID, provider, models.AuthMethodOAuth)
 	if err != nil {
@@ -252,10 +252,10 @@ func (r *LLMConfigRepo) UpdateLinkedOAuthConnectionProfileIfRevision(ctx context
 		UPDATE oauth_connections
 			SET oauth_account_id = ?, oauth_provider_display_name = ?, oauth_principal_hash = ?,
 				oauth_principal_verified = CASE WHEN ? != '' THEN 1 ELSE 0 END, updated_at = datetime('now')
-		WHERE id = ? AND provider = ? AND oauth_revision = ?
+		WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND provider = ? AND oauth_revision = ?
 		  AND EXISTS (
 			SELECT 1 FROM agent_configs
-			WHERE id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
+			WHERE org_id=oauth_connections.org_id AND id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
 			  )`, accountID, displayName, principalHash, principalHash, connectionID, provider, expectedRevision,
 		modelID, provider, models.AuthMethodOAuth)
 	if err != nil {
@@ -277,7 +277,7 @@ func (r *LLMConfigRepo) UpdateLinkedOAuthConnectionProfileIfRevision(ctx context
 }
 
 func adoptVerifiedOAuthPrincipalTx(ctx context.Context, tx *manualTx, canonicalID string, provider models.LLMProvider, principalHash string) error {
-	rows, err := tx.QueryContext(ctx, `
+	rows, err := tx.QueryContext(ctx, catalogScope(ctx)+`
 		SELECT id
 		FROM oauth_connections
 			WHERE provider = ? AND oauth_principal_hash = ? AND oauth_principal_verified = 1 AND id != ?
@@ -307,10 +307,10 @@ func adoptVerifiedOAuthPrincipalTx(ctx context.Context, tx *manualTx, canonicalI
 	for _, source := range sources {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE agent_configs SET oauth_connection_id = ?, updated_at = datetime('now')
-			WHERE provider = ? AND auth_method = ? AND oauth_connection_id = ?`, canonicalID, provider, models.AuthMethodOAuth, source.id); err != nil {
+			WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND provider = ? AND auth_method = ? AND oauth_connection_id = ?`, canonicalID, provider, models.AuthMethodOAuth, source.id); err != nil {
 			return fmt.Errorf("moving verified OAuth principal models: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_connections WHERE id = ? AND provider = ?`, source.id, provider); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_connections WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND provider = ?`, source.id, provider); err != nil {
 			return fmt.Errorf("deleting adopted OAuth principal connection: %w", err)
 		}
 	}
@@ -332,16 +332,16 @@ func (r *LLMConfigRepo) AdoptUnrefreshableOpenAIConnectionIfPrincipalMatches(ctx
 	defer cleanup()
 
 	var sourceRevision int64
-	err = tx.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, catalogScope(ctx)+`
 		SELECT oauth_revision
 		FROM oauth_connections
-		WHERE id = ? AND provider = ? AND oauth_revision = ?
+		WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND provider = ? AND oauth_revision = ?
 		  AND oauth_access_token != ''
 		  AND (oauth_needs_reauth = 1 OR oauth_refresh_token = '' OR
 		       (oauth_expires_at > 0 AND oauth_expires_at <= CAST(strftime('%s', 'now') AS INTEGER) * 1000))
 		  AND EXISTS (
 			SELECT 1 FROM agent_configs
-			WHERE id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
+			WHERE org_id=oauth_connections.org_id AND id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
 		  )`, sourceID, models.ProviderOpenAI, expectedRevision,
 		modelID, models.ProviderOpenAI, models.AuthMethodOAuth).Scan(&sourceRevision)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -353,14 +353,14 @@ func (r *LLMConfigRepo) AdoptUnrefreshableOpenAIConnectionIfPrincipalMatches(ctx
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE oauth_connections
 		SET oauth_principal_hash = ?, oauth_principal_verified = 1, updated_at = datetime('now')
-		WHERE id = ? AND provider = ? AND oauth_revision = ?`, principalHash, sourceID, models.ProviderOpenAI, sourceRevision); err != nil {
+		WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND provider = ? AND oauth_revision = ?`, principalHash, sourceID, models.ProviderOpenAI, sourceRevision); err != nil {
 		return false, fmt.Errorf("persisting verified OpenAI OAuth principal: %w", err)
 	}
 
 	type targetConnection struct {
 		id string
 	}
-	rows, err := tx.QueryContext(ctx, `
+	rows, err := tx.QueryContext(ctx, catalogScope(ctx)+`
 		SELECT id
 		FROM oauth_connections
 			WHERE provider = ? AND id != ? AND oauth_principal_hash = ? AND oauth_principal_verified = 1
@@ -395,10 +395,10 @@ func (r *LLMConfigRepo) AdoptUnrefreshableOpenAIConnectionIfPrincipalMatches(ctx
 	target := targets[0]
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE agent_configs SET oauth_connection_id = ?, updated_at = datetime('now')
-		WHERE provider = ? AND auth_method = ? AND oauth_connection_id = ?`, target.id, models.ProviderOpenAI, models.AuthMethodOAuth, sourceID); err != nil {
+		WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND provider = ? AND auth_method = ? AND oauth_connection_id = ?`, target.id, models.ProviderOpenAI, models.AuthMethodOAuth, sourceID); err != nil {
 		return false, fmt.Errorf("moving matched OpenAI OAuth models: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_connections WHERE id = ? AND provider = ?`, sourceID, models.ProviderOpenAI); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_connections WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND provider = ?`, sourceID, models.ProviderOpenAI); err != nil {
 		return false, fmt.Errorf("deleting matched expired OpenAI OAuth connection: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -419,10 +419,10 @@ func (r *LLMConfigRepo) UpdateLinkedOAuthConnectionTokensIfRevision(ctx context.
 		UPDATE oauth_connections
 		SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?`+identityAssignment+`,
 			oauth_needs_reauth = 0, updated_at = datetime('now')
-		WHERE id = ? AND provider = ? AND oauth_revision = ?
+		WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND provider = ? AND oauth_revision = ?
 		  AND EXISTS (
 			SELECT 1 FROM agent_configs
-			WHERE id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
+			WHERE org_id=oauth_connections.org_id AND id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
 		  )`, args...)
 	if err != nil {
 		return false, fmt.Errorf("conditionally updating linked OAuth connection tokens: %w", err)
@@ -434,10 +434,10 @@ func (r *LLMConfigRepo) UpdateLinkedOAuthConnectionTokensIfRevision(ctx context.
 func (r *LLMConfigRepo) UpdateLinkedOAuthConnectionAccountIDIfRevision(ctx context.Context, modelID, connectionID string, expectedRevision int64, provider models.LLMProvider, accountID string) (bool, error) {
 	result, err := execBoundSQLite(ctx, r.db, `
 		UPDATE oauth_connections SET oauth_account_id = ?, updated_at = datetime('now')
-		WHERE id = ? AND provider = ? AND oauth_revision = ?
+		WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND provider = ? AND oauth_revision = ?
 		  AND EXISTS (
 			SELECT 1 FROM agent_configs
-			WHERE id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
+			WHERE org_id=oauth_connections.org_id AND id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
 		  )`, accountID, connectionID, provider, expectedRevision, modelID, provider, models.AuthMethodOAuth)
 	if err != nil {
 		return false, fmt.Errorf("conditionally updating linked OAuth connection account identity: %w", err)
@@ -449,10 +449,10 @@ func (r *LLMConfigRepo) UpdateLinkedOAuthConnectionAccountIDIfRevision(ctx conte
 func (r *LLMConfigRepo) MarkLinkedOAuthConnectionNeedsReauthIfRevision(ctx context.Context, modelID, connectionID string, expectedRevision int64, provider models.LLMProvider) (bool, error) {
 	result, err := execBoundSQLite(ctx, r.db, `
 		UPDATE oauth_connections SET oauth_needs_reauth = 1, updated_at = datetime('now')
-		WHERE id = ? AND provider = ? AND oauth_revision = ?
+		WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND provider = ? AND oauth_revision = ?
 		  AND EXISTS (
 			SELECT 1 FROM agent_configs
-			WHERE id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
+			WHERE org_id=oauth_connections.org_id AND id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
 		  )`, connectionID, provider, expectedRevision, modelID, provider, models.AuthMethodOAuth)
 	if err != nil {
 		return false, fmt.Errorf("marking linked OAuth connection reauthentication required: %w", err)
@@ -482,10 +482,10 @@ func (r *LLMConfigRepo) DisconnectLinkedOAuthConnection(ctx context.Context, mod
 			SET oauth_account_type = ?, oauth_access_token = '', oauth_refresh_token = '', oauth_expires_at = 0,
 			oauth_needs_reauth = 1,
 			oauth_revision = oauth_revision + 1, updated_at = datetime('now')
-		WHERE id = ? AND provider = ? AND oauth_revision = ?
+		WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ? AND provider = ? AND oauth_revision = ?
 		  AND EXISTS (
 			SELECT 1 FROM agent_configs
-			WHERE id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
+			WHERE org_id=oauth_connections.org_id AND id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
 		  )`, accountType, connectionID, provider, expectedRevision, modelID, provider, models.AuthMethodOAuth)
 	if err != nil {
 		return false, fmt.Errorf("disconnecting linked OAuth connection: %w", err)
@@ -507,7 +507,7 @@ func (r *LLMConfigRepo) RenameOAuthConnection(ctx context.Context, connectionID,
 		return fmt.Errorf("OAuth connection name must be at most 200 characters")
 	}
 	result, err := execBoundSQLite(ctx, r.db,
-		`UPDATE oauth_connections SET name = ?, updated_at = datetime('now') WHERE id = ?`, name, connectionID)
+		`UPDATE oauth_connections SET name = ?, updated_at = datetime('now') WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ?`, name, connectionID)
 	if err != nil {
 		return fmt.Errorf("renaming OAuth connection: %w", err)
 	}
@@ -549,7 +549,7 @@ func (r *LLMConfigRepo) MoveModelsToOAuthConnection(ctx context.Context, modelID
 	}
 	defer cleanup()
 	var provider models.LLMProvider
-	if err := tx.QueryRowContext(ctx, `SELECT provider FROM oauth_connections WHERE id = ?`, connectionID).Scan(&provider); err != nil {
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT provider FROM oauth_connections WHERE id = ?`, connectionID).Scan(&provider); err != nil {
 		if err == sql.ErrNoRows {
 			return persistence.ErrOAuthConnectionNotFound
 		}
@@ -561,7 +561,7 @@ func (r *LLMConfigRepo) MoveModelsToOAuthConnection(ctx context.Context, modelID
 		args[i] = id
 	}
 	var compatible int
-	if err := tx.QueryRowContext(ctx, `
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`
 		SELECT COUNT(*) FROM agent_configs
 		WHERE id IN (`+placeholders+`) AND provider = ? AND auth_method = ? AND (provider != 'openai_compatible' OR (preset_slug = 'openvibely' AND base_url = 'https://openvibely.ai/inference/v1'))`,
 		append(args, provider, models.AuthMethodOAuth)...,
@@ -576,7 +576,7 @@ func (r *LLMConfigRepo) MoveModelsToOAuthConnection(ctx context.Context, modelID
 		SET oauth_connection_id = ?, oauth_access_token = '', oauth_refresh_token = '',
 			oauth_expires_at = 0, oauth_account_id = '', oauth_needs_reauth = 0,
 			updated_at = datetime('now')
-		WHERE id IN (`+placeholders+`)`, append([]any{connectionID}, args...)...); err != nil {
+		WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id IN (`+placeholders+`)`, append([]any{connectionID}, args...)...); err != nil {
 		return fmt.Errorf("moving models to OAuth connection: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -592,13 +592,13 @@ func (r *LLMConfigRepo) DeleteOAuthConnection(ctx context.Context, connectionID 
 	}
 	defer cleanup()
 	var linked int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_configs WHERE oauth_connection_id = ?`, connectionID).Scan(&linked); err != nil {
+	if err := tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT COUNT(*) FROM agent_configs WHERE oauth_connection_id = ?`, connectionID).Scan(&linked); err != nil {
 		return fmt.Errorf("counting linked OAuth models: %w", err)
 	}
 	if linked != 0 {
 		return fmt.Errorf("%w: %d model(s)", persistence.ErrOAuthConnectionLinked, linked)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_connections WHERE id = ?`, connectionID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_connections WHERE org_id=`+catalogWriteOrgSQL(ctx)+` AND id = ?`, connectionID); err != nil {
 		return fmt.Errorf("deleting OAuth connection: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -621,7 +621,7 @@ func applyPendingModelOAuthTx(ctx context.Context, tx *manualTx, cfg *models.LLM
 	// writer transaction as the save. A new draft's own revision cannot guard
 	// accounts authorized or refreshed since this sign-in began.
 	if principal := strings.TrimSpace(draft.PrincipalHash); principal != "" || draft.ID != "" {
-		rows, err := tx.QueryContext(ctx, `SELECT id, oauth_revision, oauth_access_token, oauth_refresh_token, oauth_expires_at, oauth_account_id FROM oauth_connections
+		rows, err := tx.QueryContext(ctx, catalogScope(ctx)+`SELECT id, oauth_revision, oauth_access_token, oauth_refresh_token, oauth_expires_at, oauth_account_id FROM oauth_connections
    WHERE provider = ? AND (id = ? OR (oauth_principal_hash = ? AND oauth_principal_verified = 1 AND id != ?))`, cfg.Provider, draft.ID, principal, cfg.OAuthConnectionID)
 		if err != nil {
 			return err

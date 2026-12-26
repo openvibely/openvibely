@@ -20,7 +20,7 @@ import (
 func TestInitialTaskRuntimeMatchesFollowupPolicy(t *testing.T) {
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Runtime parity")
 	foreignProject := createProject(t, h, "Foreign runtime")
 	foreign := createTask(t, h, foreignProject.ID, "Foreign", func(task *models.Task) { task.Category = models.CategoryBacklog })
@@ -128,7 +128,7 @@ func TestInitialTaskRuntimeMatchesFollowupPolicy(t *testing.T) {
 
 func TestTaskFollowupAppliesSharedAuditorPolicy(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Auditor policy")
 	task := createTask(t, h, project.ID, "Auditor", func(task *models.Task) {
 		task.Category = models.CategoryBacklog
@@ -160,7 +160,7 @@ func TestTaskFollowupCombinedRuntimeCannotRestoreAuditorTools(t *testing.T) {
 	})
 	for _, source := range []string{"channel", "context"} {
 		t.Run(source, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			calls := []string{}
 			injected := &llmcontracts.RuntimeTools{
 				Definitions: chatcontrol.ToolDefsForContext(models.ChatModeOrchestrate, chatcontrol.SurfaceX, true),

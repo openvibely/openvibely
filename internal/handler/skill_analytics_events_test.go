@@ -71,6 +71,42 @@ func TestCreateSkillRecordsCreatedThenEditedEvents(t *testing.T) {
 	}
 }
 
+func TestSharedSkillEditRecordsOnlyAccessibleProjectContext(t *testing.T) {
+	h, app, _, stores := setupTestHandlerWithStores(t)
+	root := t.TempDir()
+	h.SetAgentSkillRoot(root)
+	ctx := targetOwnerContext(t)
+	website := createProject(t, h, "Website")
+	require.NoError(t, stores.Fixtures.SeedOrganizationOwner(ctx, "other", models.BootstrapUserID))
+	otherCtx := models.WithPrincipal(ctx, models.Principal{OrgID: "other", UserID: models.BootstrapUserID})
+	billing := &models.Project{Name: "Billing"}
+	require.NoError(t, stores.Projects.Create(otherCtx, billing))
+
+	for _, tc := range []struct{ name, query, projectID string }{
+		{"active_project", "?project_id=" + website.ID, website.ID},
+		{"foreign_project", "?project_id=" + billing.ID, ""},
+		{"no_project", "", ""},
+		{"all_projects", "?project_id=" + models.AllProjectsID + "&skill_project_id=" + website.ID, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeStandaloneSkill(t, root, tc.name, "Shared skill", "Before edit", "global")
+			payload, err := json.Marshal(skillSaveRequest{Handle: tc.name, Name: "Shared skill", Scope: "global", Body: "Updated shared skill body."})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPut, "/skills/"+tc.name+tc.query, bytes.NewReader(payload)).WithContext(ctx)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("HX-Request", "true")
+			rec := httptest.NewRecorder()
+			app.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			events := skillAnalyticsEventsForTest(t, stores, tc.name)
+			require.Len(t, events, 1)
+			require.Equal(t, models.SkillEventEdited, events[0].EventType)
+			require.Equal(t, models.SkillScopeGlobal, events[0].SkillScope)
+			require.Equal(t, tc.projectID, events[0].ProjectID)
+		})
+	}
+}
+
 func TestImportSkillPackageRecordsCreatedThenEditedEvents(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	root := t.TempDir()
@@ -99,9 +135,9 @@ func TestCreateAgentOwnedSkillRecordsCreatedEvent(t *testing.T) {
 	projectRepo := db.Projects
 	skillAnalyticsRepo := db.SkillAnalytics
 	agent := &models.Agent{Name: "Reviewer", Key: "reviewer", Scope: models.AgentScopeProject, Enabled: true}
-	require.NoError(t, agentRepo.Create(t.Context(), agent))
+	require.NoError(t, agentRepo.Create(targetOwnerContext(t), agent))
 	project := &models.Project{Name: "Agent Skill Analytics Project", RepoPath: t.TempDir()}
-	require.NoError(t, projectRepo.Create(t.Context(), project))
+	require.NoError(t, projectRepo.Create(targetOwnerContext(t), project))
 
 	h := &Handler{
 		agentRepo:          agentRepo,
@@ -133,7 +169,7 @@ func TestEditedAgentOwnedSkillFlowsKeepEditedEvents(t *testing.T) {
 	db := teststores.New(t)
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Edited Agent Skill Analytics Project", RepoPath: t.TempDir()}
-	require.NoError(t, projectRepo.Create(t.Context(), project))
+	require.NoError(t, projectRepo.Create(targetOwnerContext(t), project))
 	agentRepo := db.Agents
 	agent := &models.Agent{
 		Name:      "Reviewer",
@@ -142,7 +178,7 @@ func TestEditedAgentOwnedSkillFlowsKeepEditedEvents(t *testing.T) {
 		ProjectID: project.ID,
 		Enabled:   true,
 	}
-	require.NoError(t, agentRepo.Create(t.Context(), agent))
+	require.NoError(t, agentRepo.Create(targetOwnerContext(t), agent))
 	lifecycleRepo := db.Lifecycle
 	h := &Handler{
 		agentRepo:          agentRepo,
@@ -209,4 +245,62 @@ Imported analytics body.
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestStandaloneSkillsIndependentAcrossOrganizations(t *testing.T) {
+	h, app, _, stores := setupTestHandlerWithStores(t)
+	h.SetAgentSkillRoot(t.TempDir())
+	require.NoError(t, stores.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	checkout := t.TempDir()
+	project := func(org, repo, name string) echo.Context {
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org, Role: "owner"})
+		p := &models.Project{Name: name, RepoPath: repo}
+		require.NoError(t, stores.Projects.Create(ctx, p))
+		return app.NewContext(httptest.NewRequest("GET", "/skills?project_id="+p.ID, nil).WithContext(ctx), httptest.NewRecorder())
+	}
+	a, b := project(models.DefaultOrgID, checkout, "First"), project("second", checkout, "Second")
+	other := project("second", t.TempDir(), "Separate checkout")
+	save := func(c echo.Context, body string) {
+		for _, scope := range []string{"global", "project"} {
+			_, err := h.writeStandaloneSkillFromDialog(c, skillSaveRequest{Handle: "custom_" + scope, Name: "Custom skill", Scope: scope, Body: body}, false)
+			require.NoError(t, err)
+		}
+	}
+	check := func(c echo.Context, want ...string) {
+		t.Helper()
+		cards, err := h.listStandaloneSkills(c)
+		require.NoError(t, err)
+		var listed, analytics []string
+		for _, card := range cards {
+			listed = append(listed, card.Handle)
+		}
+		for _, skill := range h.enabledSkillsForAnalytics(c) {
+			analytics = append(analytics, skill.Handle)
+		}
+		require.ElementsMatch(t, want, listed)
+		require.ElementsMatch(t, want, analytics)
+	}
+	save(a, "First instructions")
+	check(a, "custom_global", "custom_project")
+	check(b)
+	check(other)
+	save(b, "Second instructions")
+	check(b, "custom_global", "custom_project")
+	check(other, "custom_global")
+	for _, scope := range []string{"global", "project"} {
+		args := skillOperationArgs{Operation: "detail", Scope: scope, Handle: "custom_" + scope, ProjectID: b.QueryParam("project_id")}
+		got, err := h.executeSkillOperation(b.Request().Context(), args)
+		require.NoError(t, err)
+		require.Contains(t, got.Detail.Content, "Second instructions")
+		args.Operation = "delete"
+		_, err = h.executeSkillOperation(b.Request().Context(), args)
+		require.NoError(t, err)
+		args.Operation = "detail"
+		args.ProjectID = a.QueryParam("project_id")
+		got, err = h.executeSkillOperation(a.Request().Context(), args)
+		require.NoError(t, err)
+		require.Contains(t, got.Detail.Content, "First instructions")
+	}
+	check(b)
+	check(a, "custom_global", "custom_project")
 }
