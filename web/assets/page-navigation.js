@@ -1,5 +1,17 @@
 (function () {
     const chatVersion = document.currentScript?.dataset?.chatVersion;
+    function chatScriptsReady() {
+        return chatVersion && window.ovInitChatComposer && window.cleanAssistantMessages && window.ovModelPicker;
+    }
+    // Sidebar links use declarative HTMX rather than the programmatic helper.
+    document.addEventListener('htmx:configRequest', function(event) {
+        const detail = event.detail;
+        if (detail.verb !== 'get' || detail.target?.id !== 'main-content' || !chatScriptsReady()) return;
+        const dest = new URL(detail.path, location.href);
+        if (dest.origin === location.origin && dest.pathname === '/chat') {
+            detail.headers['X-OV-Chat-Scripts'] = chatVersion;
+        }
+    });
     // One owner for full-page fragment navigation, including sidebar links.
     let currentPageRequest = null;
     let pageNavigationGeneration = 0;
@@ -240,7 +252,7 @@
         }
         source.addEventListener('htmx:afterRequest', function(event) { response = event.detail.xhr; });
         var request = htmx.ajax('GET', url, {
-            headers: chatVersion && window.ovInitChatComposer && window.cleanAssistantMessages && window.ovModelPicker
+            headers: chatScriptsReady()
                 ? {'X-OV-Chat-Scripts': chatVersion} : {},
             source: source,
             target: '#main-content',
