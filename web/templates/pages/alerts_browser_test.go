@@ -1344,3 +1344,56 @@ func TestBrowserFunctional_PublicationManualResponse(t *testing.T) {
 		}
 	})
 }
+
+func TestBrowserFunctional_AlertsBroadenSettledSearch(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	task := "task"
+	alerts := []models.AlertSummary{
+		{ID: "a", ProjectID: "default", Title: "Build complete", TaskID: &task},
+		{ID: "b", ProjectID: "default", Title: "Built release", TaskID: &task},
+		{ID: "c", ProjectID: "default", Title: "Tests passed"},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/alerts" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Query().Get("card_page") != "1" {
+			_ = Alerts(nil, "default", alerts, 3).Render(r.Context(), w)
+			return
+		}
+		w.Header().Set("X-OpenVibely-Card-Page-Has-More", "false")
+		var matches []models.AlertSummary
+		for _, alert := range alerts {
+			if strings.Contains(alert.Title, r.URL.Query().Get("search")) {
+				matches = append(matches, alert)
+			}
+		}
+		_ = AlertsContent(matches, "default", 3).Render(r.Context(), w)
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/alerts", "alert-broaden-query", func(b *composerFocusCDP) {
+		b.waitFor("alerts ready", `String(document.readyState==="complete" && !!document.getElementById("alert-b")?.offsetHeight)`, "true")
+		b.evaluate(`window.searchAlerts = value => {
+			const input = document.querySelector('#alerts-container [data-card-search]');
+			input.value = value;
+			input.dispatchEvent(new Event('input',{bubbles:true}));
+		};
+		window.originalAlert = document.getElementById('alert-a');
+		searchAlerts('Build'); 'searched'`)
+		b.waitFor("server refresh", `String(!originalAlert.isConnected && location.search.includes('search=Build'))`, "true")
+		if got := b.evaluate(`(() => {
+			const other = window.restoredAlert = document.getElementById('alert-b');
+			if (!other || other.offsetHeight) return 'missing or visible before backspace';
+			searchAlerts('Buil');
+			return other.offsetHeight && other.matches('[role=link]') && !document.getElementById('alert-c').offsetHeight ? 'ready' : 'waiting';
+		})()`); got != "ready" {
+			t.Fatal(got)
+		}
+		b.waitFor("broader search persisted", `String(!restoredAlert.isConnected && new URLSearchParams(location.search).get('search') === 'Buil' && !!document.getElementById('alert-b')?.offsetHeight && !document.getElementById('alert-c')?.offsetHeight)`, "true")
+	})
+}

@@ -7317,9 +7317,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
  url.searchParams.delete('cursor');
  if (!replace && state.cursor) url.searchParams.set('cursor', state.cursor);
 							url.searchParams.set('card_page', '1');
-							// Complete Skills, Agents and Automations pages already filter the card text locally.
+							// Complete Skills, Agents, Automations and Alerts pages already filter the card text locally.
 							// Refresh that small page intact so backspacing can restore matches immediately.
-							// SQLite LOWER only folds ASCII for agent and automation filtering.
+							// SQLite LOWER only folds ASCII for agent, automation and alert filtering.
 							var refreshCompletePage = replace && state.search && state.completeLocalPage &&
 								(state.root.id === 'skills-container' || !/[^ -~]/.test(state.search));
 							if (state.search && !refreshCompletePage) url.searchParams.set('search', state.search);
@@ -7346,7 +7346,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								var incomingCards = cardsFor(incomingList, state.root);
 								var received = incomingCards.length;
 								// JavaScript folds İ and K to ASCII prefixes that SQLite LOWER leaves intact.
-								var needsServerMatch = refreshCompletePage && state.root.id === 'automations-container' &&
+								var needsServerMatch = refreshCompletePage && (state.root.id === 'automations-container' || state.root.id === 'alerts-container') &&
 									incomingCards.some(function(card) { return /[İK]/.test(card.getAttribute('data-search-text')); });
 								if (refreshCompletePage && (payload.header !== 'false' || needsServerMatch)) {
 									// Request authoritative matches for a partial page or incompatible text.
@@ -7405,7 +7405,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							var statusHasMore = status && status.getAttribute('data-card-pagination-has-more');
 							if (statusHasMore !== null) initialHasMore = statusHasMore;
 							var initialCardCount = cardsFor(list, root).length;
-							var completeLocalPage = (root.id === 'skills-container' || root.id === 'agents-container' || root.id === 'automations-container') &&
+							var completeLocalPage = ['skills-container', 'agents-container', 'automations-container', 'alerts-container'].includes(root.id) &&
 								initialHasMore === 'false' && initialCardCount <= pageSize &&
 								!initialSearch && !root.querySelector('input[data-card-search]')?.value &&
 								!new URL(root.getAttribute('data-card-pagination-url'), window.location.href).searchParams.has('search');
