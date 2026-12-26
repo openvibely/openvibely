@@ -1710,9 +1710,13 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 				defer stop()
 				// Only confirmed revocation preserves the provider's outcome.
 				// A failed lookup cannot establish successful completion.
-				success := err == nil && persistence.IsAccessDenied(accessErr)
+				denied := persistence.IsAccessDenied(accessErr)
+				success := err == nil && denied
 				if closeErr := closer.FinishRevoked(cleanup, task.ID, exec.ID, success); closeErr != nil {
 					return exec, result.ChatContext, errors.Join(accessErr, closeErr)
+				}
+				if !denied {
+					s.promoteQueuedTaskThreadAfterCompletion(task.ID)
 				}
 			}
 			return exec, result.ChatContext, accessErr

@@ -55,6 +55,8 @@ func TestWorkerAlreadyRunningFinishesAfterRevocationWithoutPolling(t *testing.T)
 	}
 	llmSvc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, nil, env.Attachments)
 	llmSvc.SetLLMCaller(caller)
+	var promoted atomic.Bool
+	llmSvc.SetQueuedTaskThreadPromoter(func(string) { promoted.Store(true) })
 	worker := NewWorkerService(llmSvc, 1, env.Projects)
 	worker.SetLLMConfigRepo(env.LLMConfigs)
 	worker.SetTaskRepo(env.Tasks)
@@ -62,7 +64,10 @@ func TestWorkerAlreadyRunningFinishesAfterRevocationWithoutPolling(t *testing.T)
 	counter := &runRoleCounter{ProjectAccessStore: env.ProjectAccess}
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, counter, false)
 	worker.Start(ctx)
-	defer worker.Stop()
+	defer func() {
+		worker.Stop()
+		require.False(t, promoted.Load(), "revocation must not promote follow-ups")
+	}()
 	defer unblock()
 	require.NoError(t, worker.SubmitAs(actor, *task))
 	var running context.Context
@@ -137,6 +142,8 @@ func TestWorkerPermissionLookupFailureAfterModelResponse(t *testing.T) {
 	caller.OnCall = func(context.Context, testutil.MockLLMCall) { access.unavailable.Store(true) }
 	llm := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, nil, env.Attachments)
 	llm.SetLLMCaller(caller)
+	promoted := make(chan string, 1)
+	llm.SetQueuedTaskThreadPromoter(func(id string) { promoted <- id })
 	worker := NewWorkerService(llm, 1, env.Projects)
 	worker.SetLLMConfigRepo(env.LLMConfigs)
 	worker.SetTaskRepo(env.Tasks)
@@ -145,10 +152,12 @@ func TestWorkerPermissionLookupFailureAfterModelResponse(t *testing.T) {
 	worker.Start(t.Context())
 	defer worker.Stop()
 	require.NoError(t, worker.SubmitAs(actor, *task))
-	require.Eventually(t, func() bool {
-		stored, err := env.Tasks.GetByID(ctx, task.ID)
-		return err == nil && stored != nil && (stored.Status == models.StatusFailed || stored.Status == models.StatusCompleted)
-	}, 5*time.Second, 10*time.Millisecond)
+	select {
+	case id := <-promoted:
+		require.Equal(t, task.ID, id)
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing follow-up promotion after permission lookup failure")
+	}
 	require.Equal(t, 1, caller.CallCount())
 	history, err := env.Executions.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
