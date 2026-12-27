@@ -422,13 +422,19 @@ func TestBrowserPerformance_IncrementalChatRendering(t *testing.T) {
 	if os.Getenv("OPENVIBELY_SKIP_BROWSER_PERF") == "1" {
 		t.Skip("browser performance runs separately")
 	}
-	report := measureStreamingWorkload(t, "mixed", "full", []int{65536, 262144, 1048576}, []string{"baseline", "incremental"}, 8192)
-	t.Logf("64/256/1024 KiB, independent 8 KiB arrivals at 20 Hz; production coalescer/workers; renderer batch and worker elapsed time including final reconciliation: %s", report)
-	var metrics map[string]map[string]incrementalChatMetrics
-	if err := json.Unmarshal(report, &metrics); err != nil {
-		t.Fatal(err)
+	// Use independent browsers so the incremental run never pays for layout
+	// and garbage collection from tearing down the baseline's 1 MiB transcript.
+	measure := func(mode string) incrementalChatMetrics {
+		t.Helper()
+		report := measureStreamingWorkload(t, "mixed", "full", []int{65536, 262144, 1048576}, []string{mode}, 8192)
+		t.Logf("%s: 64/256/1024 KiB, independent 8 KiB arrivals at 20 Hz with production coalescer and workers including final reconciliation: %s", mode, report)
+		var metrics map[string]map[string]incrementalChatMetrics
+		if err := json.Unmarshal(report, &metrics); err != nil {
+			t.Fatal(err)
+		}
+		return metrics["1048576"][mode]
 	}
-	before, after := metrics["1048576"]["baseline"], metrics["1048576"]["incremental"]
+	before, after := measure("baseline"), measure("incremental")
 	if err := checkIncrementalChatMetrics(before, after); err != nil {
 		t.Fatalf("%v: baseline=%+v incremental=%+v", err, before, after)
 	}

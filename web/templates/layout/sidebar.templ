@@ -1491,7 +1491,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 		</div>
         <dialog id="workspace-draft-dialog" class="modal" aria-labelledby="workspace-draft-title">
             <div class="modal-box space-y-4">
-                <h2 id="workspace-draft-title" class="text-lg font-semibold">Organization changed in another window</h2>
+                <h2 id="workspace-draft-title" class="text-lg font-semibold pr-10">Organization changed in another window</h2>
                 <p>Copy your unsaved changes before continuing. Leaving this page will discard them.</p>
                 <div class="grid gap-4">
                     <label>Automation YAML
@@ -1505,19 +1505,23 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     </label>
                 </div>
                 <div class="modal-action"><button type="button" class="btn btn-primary">Discard changes and continue</button></div>
+                <button type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" aria-label="Close draft warning and confirm discard" data-tooltip-disabled>✕</button>
             </div>
         </dialog>
         <dialog id="account-org-dialog" class="modal" aria-labelledby="account-org-title">
-            <form class="modal-box space-y-4">
-                <h2 class="text-lg font-semibold" id="account-org-title">Create organization</h2>
-                <label class="form-control">Organization name<input class="input input-bordered" name="name" required autocomplete="off" autofocus/></label>
-                <p class="text-sm opacity-70">You’ll be the owner of this organization.</p>
-                <p role="alert" class="text-sm text-error"></p>
-                <div class="modal-action">
-                    <button type="button" class="btn btn-ghost">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Create organization</button>
-                </div>
-            </form>
+            <div class="modal-box">
+                <button type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" aria-label="Close create organization" data-tooltip-disabled>✕</button>
+                <form class="space-y-4">
+                    <h2 class="text-lg font-semibold pr-10" id="account-org-title">Create organization</h2>
+                    <label class="form-control">Organization name<input class="input input-bordered" name="name" required autocomplete="off" autofocus/></label>
+                    <p class="text-sm opacity-70">You’ll be the owner of this organization.</p>
+                    <p role="alert" class="text-sm text-error"></p>
+                    <div class="modal-action">
+                        <button type="button" class="btn btn-ghost">Cancel</button>
+                        <button type="submit" class="btn btn-primary">Create organization</button>
+                    </div>
+                </form>
+            </div>
         </dialog>
 		<style>
             /* Section labels do not participate in menu hover/active states. */
@@ -1638,7 +1642,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     });
                     const error = dialog.querySelector('[role=alert]');
                     const submit = form.querySelector('[type=submit]');
-                    form.querySelector('[type=button]').onclick = () => dialog.close();
+                    dialog.querySelector('.ov-modal-close').onclick = form.querySelector('[type=button]').onclick = () => dialog.close();
                     const shell = document.documentElement.dataset;
                     let switching = false;
                     function enterWorkspace() {
@@ -1661,9 +1665,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             field.parentElement.hidden = !field.value;
                         }
                         warning.oncancel = event => event.preventDefault();
-                        warning.querySelector('button').onclick = () => {
+                        const discard = warning.querySelector('.modal-action button');
+                        discard.onclick = () => {
                             if (permissionDraft) permissions.discardForWorkspaceChange();
                             enterWorkspace();
+                        };
+                        warning.querySelector('.ov-modal-close').onclick = async () => {
+                            if (await window.openVibelyConfirm('Discard unsaved changes and continue to the new organization?')) discard.click();
                         };
                         warning.showModal();
                         warning.querySelector('label:not([hidden]) textarea')?.select();

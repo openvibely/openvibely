@@ -223,7 +223,7 @@ func TestDesktopInvitationBrowserSignup(t *testing.T) {
 			if err != nil || joined.StatusCode != http.StatusSeeOther {
 				t.Fatalf("signup: %d %v %s", joined.StatusCode, err, body)
 			}
-			if joined.Header.Get("Location") != "/organization" || len(joined.Cookies()) == 0 {
+			if joined.Header.Get("Location") != "/organization?resume=organization" || len(joined.Cookies()) == 0 {
 				t.Fatal("signup did not establish a session and redirect to organization")
 			}
 			meRequest, err := http.NewRequest(http.MethodGet, backend.BaseURL+"/auth/me", nil)

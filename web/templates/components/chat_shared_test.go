@@ -1831,10 +1831,10 @@ func TestChatInputForm_MessageHistoryNavigationScript(t *testing.T) {
 		`data-message-history-key="openvibely-chat-message-history"`,
 		"var messageHistoryLimit = 50;",
 		"function loadMessageHistory()",
-		"localStorage.getItem(messageHistoryStorageKey)",
+		"localStorage.getItem(workspacePrefix + messageHistoryStorageKey)",
 		"JSON.parse(raw)",
 		"function saveMessageHistory(entries)",
-		"localStorage.setItem(messageHistoryStorageKey, JSON.stringify(entries.slice(-messageHistoryLimit)))",
+		"localStorage.setItem(workspacePrefix + messageHistoryStorageKey, JSON.stringify(entries.slice(-messageHistoryLimit)))",
 		"function rememberSubmittedMessage(message)",
 		"messageHistoryEntries.push(message);",
 		"function handleMessageHistoryKeydown(e)",
@@ -2405,13 +2405,13 @@ func TestChatInputForm_PersistsPendingAttachmentsAcrossNavigation(t *testing.T) 
 		"window.saveChatPendingAttachmentState = function(formOrID)",
 		"window.restoreChatPendingAttachmentState = function(formOrID)",
 		"targetSession.setAttribute('value', state.sessionID);",
-		"sessionStorage.setItem(key, JSON.stringify(state));",
+		"sessionStorage.setItem(workspacePrefix + key, JSON.stringify(state));",
 		"window.restoreChatPendingAttachmentState(form);",
 		"document.body.addEventListener('htmx:beforeHistorySave'",
 		"document.querySelectorAll('form[data-attachment-state-key]').forEach(function(restoredForm)",
 		"window.saveChatPendingAttachmentState(form);",
 		"delete window._chatPendingAttachmentStates[attachmentStateKey];",
-		"sessionStorage.removeItem(attachmentStateKey);",
+		"sessionStorage.removeItem(workspacePrefix + attachmentStateKey);",
 	} {
 		if !strings.Contains(content, required) {
 			t.Fatalf("pending attachment navigation persistence is missing %q", required)

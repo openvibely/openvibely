@@ -13,7 +13,7 @@ import (
 )
 
 func TestAttachmentRepo_CleanupOrphanedFiles_PreservesPendingAlertMedia(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	db := testutil.NewTestDB(t)
 	root := t.TempDir()
 	store := NewChannelStore(db)

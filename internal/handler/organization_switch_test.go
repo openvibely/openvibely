@@ -297,6 +297,9 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  assert(pair?.kind==='task' && pair.tasks[0].project_id==='`+remoteProject+`','offline task lost');
  const pins=JSON.parse(q('#desktop-project-titlebar').dataset.pinnedProjects);
  assert(pins.includes('`+shared+`') && pins.includes('`+remoteProject+`') && !pins.includes('`+removedProject+`'),'saved pins');
+ open();q('#account-org-create').click();
+ q('#account-org-dialog .ov-modal-close').click();
+ assert(!q('#account-org-dialog').open,'create dialog did not close');
  open();q('#account-org-create').click();const input=q('#account-org-dialog input');
  const editName=value=>{input.value=value;input.dispatchEvent(new (win().Event)('input',{bubbles:true}))};
  editName('😀'.repeat(101));assert(!input.checkValidity(),'long name accepted');
@@ -389,7 +392,12 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  const [yaml,edits]=warning.querySelectorAll('textarea');
  assert(yaml.readOnly && yaml.value===editor.value && !edits.hidden && edits.value==='name: edited','draft unavailable');
  assert(!warning.dispatchEvent(new (win().Event)('cancel',{cancelable:true})),'dismissed into stale workspace');
- warning.querySelector('button').click();await ready('Team Two');
+ warning.querySelector('.ov-modal-close').click();
+ assert(q('#app_confirm_modal').open && warning.open,'draft close must confirm discard');
+ q('#app_confirm_modal').close();
+ await new Promise(resolve=>q('#app_confirm_modal').addEventListener('close',resolve,{once:true}));
+ assert(warning.open && yaml.value===editor.value,'cancel lost draft');
+ warning.querySelector('.modal-action button').click();await ready('Team Two');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e)+' '+e.stack})}
  })()</script>`)
