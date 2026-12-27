@@ -1540,38 +1540,35 @@ func (s *TelegramService) setTelegramActiveProject(ctx context.Context, userID i
 func (s *TelegramService) handleNaturalLanguageProjectCommand(userID int64, text string) (string, bool) {
 	lower := strings.ToLower(strings.TrimSpace(text))
 
+	// Detect explicit switch requests first so a target that contains a list
+	// phrase (e.g. a project named "My Projects") selects that project.
+	if projectName := extractProjectSwitchTarget(lower); projectName != "" {
+		return s.handleProject(userID, projectName), true
+	}
+
 	// Detect project list requests
 	if isProjectListRequest(lower) {
 		return s.handleProject(userID, ""), true
 	}
 
-	// Detect project switch requests
-	if projectName := extractProjectSwitchTarget(lower); projectName != "" {
-		return s.handleProject(userID, projectName), true
-	}
-
 	return "", false
 }
 
-// isProjectListRequest returns true if the message is asking to list projects.
+// projectListRequestPattern matches a whole message that asks to list projects,
+// after normalization. Phrases embedded in longer messages (such as a quoted
+// button label) must not match.
+var projectListRequestPattern = regexp.MustCompile(
+	`^(?:(?:please|can you|could you|would you)\s+)?` +
+		`(?:(?:list|show)(?:\s+me)?\s+)?` +
+		`(?:(?:all|my|the|available)\s+)*projects(?:\s+(?:please|for me))?$` +
+		`|^(?:what|which)\s+projects(?:\s+(?:do i have|are there|are available|exist))?$`,
+)
+
+// isProjectListRequest returns true if the whole message is asking to list projects.
 func isProjectListRequest(lower string) bool {
-	listPhrases := []string{
-		"list projects",
-		"list all projects",
-		"show projects",
-		"show all projects",
-		"show my projects",
-		"my projects",
-		"available projects",
-		"what projects",
-		"which projects",
-	}
-	for _, phrase := range listPhrases {
-		if strings.Contains(lower, phrase) {
-			return true
-		}
-	}
-	return false
+	normalized := strings.TrimRight(strings.TrimSpace(lower), "?!. ")
+	normalized = strings.Join(strings.Fields(normalized), " ")
+	return projectListRequestPattern.MatchString(normalized)
 }
 
 // projectSwitchPatterns are regex patterns for detecting project switch commands.
