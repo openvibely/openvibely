@@ -8,8 +8,8 @@ templ TaskWorkspaceScript() {
 	@components.SidePanelScript()
  <script src={ static.URL("task-workspaces.js") }></script>
 	<script>
-	(function() {
-		var root = document.currentScript?.closest(':is(#task-detail-content,[id^=task-detail-content--])') || document.getElementById('task-detail-content');
+	window.ovBindTaskWorkspace = function(anchor) {
+		var root = anchor?.closest(':is(#task-detail-content,[id^=task-detail-content--])') || document.getElementById('task-detail-content');
         var registry = window.openVibelyTaskWorkspaces;
 		var taskID = root.dataset.taskId;
 		var panel = root.querySelector(':is(#task-details-panel,[id^=task-details-panel--])');
@@ -82,6 +82,48 @@ templ TaskWorkspaceScript() {
 			const section = panel.querySelector('[data-swarm-workflow]');
 			if (section) window.openVibelyTasks?.renderSwarmWorkflow(section, taskID);
 		}
+        async function loadSection(name, section) {
+            if (section.hasAttribute('aria-busy') || paneHidden()) return;
+            section.setAttribute('aria-busy', 'true');
+            section.textContent = 'Loading…';
+            const project = root.dataset.projectId;
+            const ref = {task_id: taskID, project_id: project};
+            const initialTask = previousTask;
+            try {
+                let html;
+                try {
+                    const reply = await window.openVibelyLive?.paneSnapshot?.(ref, 'inspector', {panel:name}, signal);
+                    html = reply?.html;
+                } catch (_) { /* A reconnect can interrupt a first read. */ }
+                if (!html && !signal.aborted) {
+                    const response = await fetch('/tasks/' + encodeURIComponent(taskID) + '?project_id=' + encodeURIComponent(project), {
+                        signal, headers:{'HX-Request':'true', 'X-Task-Pane':'1', 'X-OV-Inspector':name}
+                    });
+                    if (!response.ok || response.headers.has('X-Task-Location')) throw Error('Panel unavailable');
+                    html = await response.text();
+                }
+                if (signal.aborted || !section.isConnected || !root.contains(section)) return;
+                if (paneHidden()) return;
+                if (name === 'computer' && !computerAllowed) return;
+                if (!html?.includes('id="' + section.id + '"')) throw Error('Invalid panel');
+                htmx.swap(section, html, {swapStyle:'outerHTML', settleDelay:0});
+                if (name === 'details') {
+                    updateClock();
+                    if (previousTask && previousTask !== initialTask) {
+                        root.dispatchEvent(new CustomEvent('task-inspector-changed', {detail:previousTask}));
+                        syncExecutionStatus(previousTask);
+                    }
+                }
+                selectTab(selected, false);
+                flushPanels();
+            } catch (error) {
+                if (signal.aborted || !section.isConnected) return;
+                const retry = document.createElement('button');
+                retry.textContent = 'Could not load panel. Retry';
+                retry.onclick = () => loadSection(name, section);
+                section.replaceChildren(retry);
+            } finally { section.removeAttribute('aria-busy'); }
+        }
 		function selectTab(name, push) {
 			if (tabNames.indexOf(name) < 0) name = tabNames.includes(selected) ? selected : 'details';
 			selected = name;
@@ -94,6 +136,7 @@ templ TaskWorkspaceScript() {
 				tab.setAttribute('aria-selected', String(active));
 				var section = window.taskPaneElement(root, 'tab-' + tab.dataset.tab);
 				section.classList.toggle('hidden', !active);
+                if (active && section.dataset.deferredPanel && (name !== 'computer' || computerAllowed)) loadSection(name, section);
 				section.setAttribute('role', 'tabpanel');
 				section.setAttribute('aria-labelledby', tab.id);
 			});
@@ -117,6 +160,7 @@ templ TaskWorkspaceScript() {
 		function openPanel(name, push, focus) {
 			if (push !== false && panelOpenKey) store(panelOpenKey, 'true');
 			sidePanel.setOpen(true);
+            if (!computerPermissionStream && panel.querySelector('[data-deferred-panel="computer"]')) updateComputerPermission();
             registry.panelChanged(root, true);
 			selectTab(name || selected, push !== false);
 			resize();
@@ -638,6 +682,15 @@ templ TaskWorkspaceScript() {
                 view && (view.dataset.taskCategory !== task.category ||
                     (metrics && (metrics.querySelector('[data-detail-property="agent_id"]')?.dataset.value !== (task.model_id || '') ||
                     metrics.querySelector('[data-detail-property="agent_definition_id"]')?.dataset.value !== (task.agent_id || ''))));
+            // The details editor normally propagates saved model changes to the composer.
+            if (!metrics && root.querySelector('[data-deferred-panel=details]')) {
+                const picker = view?.querySelector('[data-remember-task-model]');
+                const model = task.model_id || 'auto';
+                if (picker && (model !== (picker.dataset.savedAgent || 'auto') || previous?.reasoning_effort !== task.reasoning_effort || previous?.service_tier !== task.service_tier)) {
+                    const label = model === 'default' ? 'Default' : model === 'auto' ? 'Auto' : task.model || 'Unknown model';
+                    window.ovModelPicker?.applyTaskModel(picker, model, label, task.reasoning_effort, task.service_tier);
+                }
+            }
             root.dispatchEvent(new CustomEvent('task-inspector-changed', {detail:task}));
             if (changed) refreshThread();
             else if ((previous ? previous.status : view?.dataset.taskStatus) !== task.status) refreshThread(task.status);
@@ -762,6 +815,7 @@ templ TaskWorkspaceScript() {
             if (paneHidden()) return;
             // A parked pane discards late HTMX responses. Recover an empty Changes view even without a live reconnect.
             if (!changes.classList.contains('hidden') && !changesContent.querySelector('[data-changes-metadata]')) loadInitialChanges();
+            if (!panel.hidden && window.taskPaneElement(root, 'tab-' + selected)?.dataset.deferredPanel) selectTab(selected, false);
             syncSwarmWorkflow();
             // Hidden panes skip live-task-state. The board replaces changed task records.
             const task = window.openVibelyTasks?.tasks.get(taskID);
@@ -849,6 +903,7 @@ templ TaskWorkspaceScript() {
 		};
         var unregisterController = registry.register(root, controller);
         function updateComputerPermission() {
+            if (panel.hidden && root.querySelector('[data-deferred-panel="computer"]') && !computerPermissionStream) return;
             var version = ++computerPermissionVersion;
             var project = root.querySelector('#new-task-project')?.value || root.dataset.projectId;
             computerPermissionStream?.close();
@@ -876,6 +931,7 @@ templ TaskWorkspaceScript() {
                 else computerTabProjects.delete(project);
                 button.disabled = !allowed;
                 root.removeAttribute('data-computer-permission-pending');
+                section = window.taskPaneElement(root, 'tab-computer');
                 section.inert = !allowed;
                 button.removeAttribute('data-computer-pending');
                 button.toggleAttribute('data-computer-allowed', allowed);
@@ -883,6 +939,7 @@ templ TaskWorkspaceScript() {
                 tabNames = allTabNames.filter(name => name !== 'computer' || allowed);
                 if (wasAllowed === allowed) return;
                 if (!allowed && selected === 'computer') selectTab('details', false);
+                else if (allowed && selected === 'computer' && section.dataset.deferredPanel) selectTab(selected, false);
                 else syncTabStop();
                 root.dispatchEvent(new CustomEvent('computer-tab-change', {bubbles:true}));
             }
@@ -900,12 +957,13 @@ templ TaskWorkspaceScript() {
         on(document, 'computer-setting-changed', updateComputerPermission);
         var destination = root.querySelector('#new-task-project');
         if (destination) on(destination, 'change', updateComputerPermission);
-        updateComputerPermission();
+        if (!panel.querySelector('[data-deferred-panel]')) updateComputerPermission();
         // The host restores only the selected task. A later-loading sibling must
         // not open its saved inspector over the current owner's panel.
         if (!root.closest('[data-task-pane-group]')?._taskPaneSelectionManaged) applyURL();
 		renderSummary();
 		refreshSummary();
-	})();
+	};
+ if (!document.currentScript.dataset.paneShared) window.ovBindTaskWorkspace(document.currentScript);
 	</script>
 }

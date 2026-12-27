@@ -52,139 +52,13 @@ script removeEditAttachment(attID string) {
 	}
 }
 
-templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models.TaskExecutionMetrics, schedules []models.Schedule, agents []models.LLMConfig, agentDefs []persistence.AgentTaskUIOption, attachments []models.Attachment, defaultTab string, reviewComments []models.ReviewComment, initialThread ...templ.Component) {
-	<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-content") } class="h-full flex flex-col" data-task-id={ task.ID } data-project-id={ task.ProjectID } data-initial-tab={ defaultTab }
-        if components.TaskPaneDOMID(ctx, task.ID, "task-thread-view") != "task-thread-view" {
-            data-task-pane
-            data-task-pane-suffix={ strings.TrimPrefix(components.TaskPaneDOMID(ctx, task.ID, "task-thread-view"), "task-thread-view") }
-            hx-headers={ `{"X-Task-Pane":"1"}` }
-        }
-    >
-		@components.TaskPaneDOMScript()
-        @layout.PageTitle(task.Title)
-		<!-- Breadcrumb navigation -->
-		<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-toolbar") } data-page-header class="flex items-center gap-2 flex-shrink-0 min-w-0">
-			<a
-				id={ components.TaskPaneDOMID(ctx, task.ID, "task-automations-back-btn") }
-				href={ templ.SafeURL(fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))) }
-				hx-get={ fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
-				hx-target="#main-content"
-				hx-swap="innerHTML"
-				hx-push-url="true"
-				class="text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0"
-				data-automations-url={ fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
-				hidden
-			>
-				Automations
-			</a>
-			<span id={ components.TaskPaneDOMID(ctx, task.ID, "task-automations-separator") } class="text-2xl text-base-content/30 flex-shrink-0" hidden>/</span>
-			<a
-				id={ components.TaskPaneDOMID(ctx, task.ID, "task-back-btn") }
-				href={ templ.SafeURL(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))) }
-				hx-get={ fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
-				hx-target="#main-content"
-				hx-swap="innerHTML"
-				hx-push-url="true"
-				class="text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0"
-				data-tasks-url={ fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
-				data-schedule-url={ fmt.Sprintf("/schedule?project_id=%s", task.ProjectID) }
-				data-chat-url={ fmt.Sprintf("/chat?project_id=%s", task.ProjectID) }
-				data-alerts-url={ fmt.Sprintf("/alerts?project_id=%s", task.ProjectID) }
-				data-project-id={ layout.WorkspaceProjectID(ctx, task.ProjectID) }
-				data-automation-url-base="/automations/"
-			>
-				Tasks
-			</a>
-			<span class="text-2xl text-base-content/30 flex-shrink-0">/</span>
-			<div class="min-w-0 flex-1 flex items-center gap-1">
-				<button id={ components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-title") } data-breadcrumb-title type="button" class="min-w-0 truncate text-2xl font-bold text-left" disabled onclick="window.taskWorkspaceFor(this).openThread()">{ task.Title }</button>
-				@components.BreadcrumbSelector(models.BreadcrumbSelector{
-					ID: components.TaskPaneDOMID(ctx, task.ID, "task-resource-selector"), Kind: "Task", CurrentID: task.ID, CurrentName: task.Title,
-					SearchURL: fmt.Sprintf("/breadcrumb-selectors/tasks?project_id=%s&current_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID), task.ID),
-					ContextName: "tab", ContextValue: defaultTab, CaretOnly: true,
-					CreateURL: fmt.Sprintf("/tasks/new?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)), CreateLabel: "Create New Task",
-					OriginName: "from",
-				})
-				<span id={ components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-changes") } class="flex-shrink-0 text-sm" aria-current="page" hidden><span class="mx-1 text-base-content/30" aria-hidden="true">/</span> Changes</span>
-			</div>
-			<button id={ components.TaskPaneDOMID(ctx, task.ID, "task-workspace-back") } type="button" class="sidebar-toggle-btn btn btn-ghost btn-sm btn-square" title="Back to thread" aria-label="Back to thread" hidden onclick="window.taskWorkspaceFor(this).openThread()">
-				<svg width="20" height="20" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true" data-slot="icon">
-  <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 8.511c.884.284 1.5 1.128 1.5 2.097v4.286c0 1.136-.847 2.1-1.98 2.193-.34.027-.68.052-1.02.072v3.091l-3-3c-1.354 0-2.694-.055-4.02-.163a2.115 2.115 0 0 1-.825-.242m9.345-8.334a2.126 2.126 0 0 0-.476-.095 48.64 48.64 0 0 0-8.048 0c-1.131.094-1.976 1.057-1.976 2.192v4.286c0 .837.46 1.58 1.155 1.951m9.345-8.334V6.637c0-1.621-1.152-3.026-2.76-3.235A48.455 48.455 0 0 0 11.25 3c-2.115 0-4.198.137-6.24.402-1.608.209-2.76 1.614-2.76 3.235v6.226c0 1.621 1.152 3.026 2.76 3.235.577.075 1.157.14 1.74.194V21l4.155-4.155"/>
-</svg>
-			</button>
-			@components.SidePanelToggle(components.TaskPaneDOMID(ctx, task.ID, "task-details-opener"), components.TaskPaneDOMID(ctx, task.ID, "task-details-panel"), templ.Attributes{"onclick": templ.ComponentScript{Call: "window.taskWorkspaceFor(this).togglePanel()"}})
-			<script>
-				(function() {
-					var breadcrumbOwner = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');
-					var selectorRoot = breadcrumbOwner.querySelector('[data-breadcrumb-selector][data-searchable-selector-kind="Task"]');
-					var selectorOrigin = selectorRoot && selectorRoot.querySelector('[data-breadcrumb-selector-origin][name="from"]');
-					var safeOrigins = {schedule: true, chat: true, alerts: true, automation: true};
-					function setSelectorHidden(name, value) {
-						if (!selectorRoot || !value) return;
-						var input = selectorRoot.querySelector('input[type="hidden"][name="' + name + '"]');
-						if (!input) {
-							input = document.createElement('input');
-							input.type = 'hidden';
-							input.name = name;
-							input.setAttribute('data-breadcrumb-selector-automation-context', '');
-							selectorRoot.appendChild(input);
-						}
-						input.value = value;
-					}
-					var btn = breadcrumbOwner.querySelector(':is(#task-back-btn,[id^=task-back-btn--])');
-					var automationsBtn = breadcrumbOwner.querySelector(':is(#task-automations-back-btn,[id^=task-automations-back-btn--])');
-					var automationsSeparator = breadcrumbOwner.querySelector(':is(#task-automations-separator,[id^=task-automations-separator--])');
-					breadcrumbOwner.updateTaskBreadcrumb = function(params) {
-						var from = params.get('from');
-						if (selectorOrigin) selectorOrigin.value = safeOrigins[from] ? from : '';
-						selectorRoot?.querySelectorAll('[data-breadcrumb-selector-automation-context]').forEach(input => input.remove());
-						if (automationsBtn) automationsBtn.hidden = true;
-						if (automationsSeparator) automationsSeparator.hidden = true;
-						if (!btn) return;
-						btn.toggleAttribute('data-swarm-diff-return', from === 'swarm-diff' && params.get('tab') === 'changes');
-						var url = btn.dataset.tasksUrl;
-						var text = 'Tasks';
-						if (from === 'schedule') {
-							url = btn.dataset.scheduleUrl;
-							text = 'Schedule';
-						} else if (from === 'chat') {
-							url = btn.dataset.chatUrl;
-							text = 'Chat';
-						} else if (from === 'alerts') {
-							url = btn.dataset.alertsUrl;
-							text = 'Alerts';
-						} else if (from === 'automation') {
-							var automationID = params.get('automation_id');
-							var automationName = params.get('automation_name');
-							if (automationID) {
-								setSelectorHidden('automation_id', automationID);
-								setSelectorHidden('automation_name', automationName);
-								url = btn.dataset.automationUrlBase + encodeURIComponent(automationID) + '?project_id=' + encodeURIComponent(btn.dataset.projectId);
-								text = automationName || 'Automation';
-								if (automationsBtn && automationsSeparator) {
-									automationsBtn.hidden = false;
-									automationsSeparator.hidden = false;
-								}
-							}
-						}
-						if (url && (btn.getAttribute('href') !== url || btn.textContent.trim() !== text)) {
-							btn.setAttribute('href', url);
-							btn.setAttribute('hx-get', url);
-							btn.textContent = text;
-							if (typeof htmx !== 'undefined') {
-								htmx.process(btn);
-							}
-						}
-					};
-					breadcrumbOwner.updateTaskBreadcrumb(new URLSearchParams(window.location.search));
-				})();
-			</script>
-		</div>
-		<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-workspaces") }>
-			@TaskDetailPanel(task.ID) {
+templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoal, metrics *models.TaskExecutionMetrics, schedules []models.Schedule, agents []models.LLMConfig, agentDefs []persistence.AgentTaskUIOption, attachments []models.Attachment, defaultTab string) {
+    if only == "" || only == "computer" {
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-computer") } class={ "task-tab-panel flex-1 min-h-0", templ.KV("hidden", defaultTab != "computer") }>
  @ProjectComputerContent(task.ProjectID, task.ID)
  </div>
+    }
+    if only == "" || only == "details" {
 		<!-- Tab: Details -->
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-details") } class={ "task-tab-panel task-details-scroll-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "details") }>
 			<div class="flex flex-col min-w-0 flex-1 min-h-0 overflow-hidden">
@@ -520,15 +394,24 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 			</div>
 		</div>
 		<!-- End Tab: Details -->
+        if only == "details" {
+            @TaskDetailEditors(task, agents, agentDefs)
+        }
+    }
+    if only == "" || only == "schedules" {
         <div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-schedules") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "schedules") }>
             @TaskSchedulePanel(task, schedules)
         </div>
+    }
+    if only == "" || only == "chaining" {
 		<!-- Tab: Workflow -->
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-chaining") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "chaining") }>
             @SwarmWorkflowSection(task)
             @TaskChainPanel(task, agents)
 		</div>
 		<!-- End Tab: Workflow -->
+    }
+    if only == "" || only == "attachments" {
 		<!-- Tab: Attachments -->
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-attachments") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "attachments") }>
 			<div class="flex flex-col min-w-0">
@@ -538,6 +421,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 			</div>
 		</div>
 		<!-- End Tab: Attachments -->
+    }
+    if only == "" || only == "lifecycle" {
 			<!-- Tab: Lifecycle (runbook §Rollout step 17) -->
 			<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-lifecycle") } class={ "task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "lifecycle") }>
 				<div class="flex flex-col min-w-0 flex-1 min-h-0">
@@ -1508,6 +1393,156 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				</script>
 			</div>
 			<!-- End Tab: Lifecycle -->
+    }
+}
+
+templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models.TaskExecutionMetrics, schedules []models.Schedule, agents []models.LLMConfig, agentDefs []persistence.AgentTaskUIOption, attachments []models.Attachment, defaultTab string, reviewComments []models.ReviewComment, initialThread ...templ.Component) {
+    @taskDetailContent(false, task, goal, metrics, schedules, agents, agentDefs, attachments, defaultTab, reviewComments, initialThread...)
+}
+
+// TaskPaneShell contains no user data. The client binds each clone to an authorized owner.
+templ TaskPaneShell(task *models.Task, thread templ.Component) {
+    @taskDetailContent(true, task, nil, nil, nil, nil, nil, nil, "chat", nil, thread)
+}
+
+templ taskDetailContent(lazy bool, task *models.Task, goal *models.TaskGoal, metrics *models.TaskExecutionMetrics, schedules []models.Schedule, agents []models.LLMConfig, agentDefs []persistence.AgentTaskUIOption, attachments []models.Attachment, defaultTab string, reviewComments []models.ReviewComment, initialThread ...templ.Component) {
+	<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-content") } class="h-full flex flex-col" data-task-id={ task.ID } data-project-id={ task.ProjectID } data-initial-tab={ defaultTab }
+        if components.TaskPaneDOMID(ctx, task.ID, "task-thread-view") != "task-thread-view" {
+            data-task-pane
+            data-task-pane-suffix={ strings.TrimPrefix(components.TaskPaneDOMID(ctx, task.ID, "task-thread-view"), "task-thread-view") }
+            hx-headers={ `{"X-Task-Pane":"1"}` }
+        }
+    >
+		@components.TaskPaneDOMScript()
+        @layout.PageTitle(task.Title)
+		<!-- Breadcrumb navigation -->
+		<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-toolbar") } data-page-header class="flex items-center gap-2 flex-shrink-0 min-w-0">
+			<a
+				id={ components.TaskPaneDOMID(ctx, task.ID, "task-automations-back-btn") }
+				href={ templ.SafeURL(fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))) }
+				hx-get={ fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
+				hx-target="#main-content"
+				hx-swap="innerHTML"
+				hx-push-url="true"
+				class="text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0"
+				data-automations-url={ fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
+				hidden
+			>
+				Automations
+			</a>
+			<span id={ components.TaskPaneDOMID(ctx, task.ID, "task-automations-separator") } class="text-2xl text-base-content/30 flex-shrink-0" hidden>/</span>
+			<a
+				id={ components.TaskPaneDOMID(ctx, task.ID, "task-back-btn") }
+				href={ templ.SafeURL(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))) }
+				hx-get={ fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
+				hx-target="#main-content"
+				hx-swap="innerHTML"
+				hx-push-url="true"
+				class="text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0"
+				data-tasks-url={ fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
+				data-schedule-url={ fmt.Sprintf("/schedule?project_id=%s", task.ProjectID) }
+				data-chat-url={ fmt.Sprintf("/chat?project_id=%s", task.ProjectID) }
+				data-alerts-url={ fmt.Sprintf("/alerts?project_id=%s", task.ProjectID) }
+				data-project-id={ layout.WorkspaceProjectID(ctx, task.ProjectID) }
+				data-automation-url-base="/automations/"
+			>
+				Tasks
+			</a>
+			<span class="text-2xl text-base-content/30 flex-shrink-0">/</span>
+			<div class="min-w-0 flex-1 flex items-center gap-1">
+				<button id={ components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-title") } data-breadcrumb-title type="button" class="min-w-0 truncate text-2xl font-bold text-left" disabled onclick="window.taskWorkspaceFor(this).openThread()">{ task.Title }</button>
+				@components.BreadcrumbSelector(models.BreadcrumbSelector{
+					ID: components.TaskPaneDOMID(ctx, task.ID, "task-resource-selector"), Kind: "Task", CurrentID: task.ID, CurrentName: task.Title,
+					SearchURL: fmt.Sprintf("/breadcrumb-selectors/tasks?project_id=%s&current_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID), task.ID),
+					ContextName: "tab", ContextValue: defaultTab, CaretOnly: true,
+					CreateURL: fmt.Sprintf("/tasks/new?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)), CreateLabel: "Create New Task",
+					OriginName: "from",
+				})
+				<span id={ components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-changes") } class="flex-shrink-0 text-sm" aria-current="page" hidden><span class="mx-1 text-base-content/30" aria-hidden="true">/</span> Changes</span>
+			</div>
+			<button id={ components.TaskPaneDOMID(ctx, task.ID, "task-workspace-back") } type="button" class="sidebar-toggle-btn btn btn-ghost btn-sm btn-square" title="Back to thread" aria-label="Back to thread" hidden onclick="window.taskWorkspaceFor(this).openThread()">
+				<svg width="20" height="20" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true" data-slot="icon">
+  <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 8.511c.884.284 1.5 1.128 1.5 2.097v4.286c0 1.136-.847 2.1-1.98 2.193-.34.027-.68.052-1.02.072v3.091l-3-3c-1.354 0-2.694-.055-4.02-.163a2.115 2.115 0 0 1-.825-.242m9.345-8.334a2.126 2.126 0 0 0-.476-.095 48.64 48.64 0 0 0-8.048 0c-1.131.094-1.976 1.057-1.976 2.192v4.286c0 .837.46 1.58 1.155 1.951m9.345-8.334V6.637c0-1.621-1.152-3.026-2.76-3.235A48.455 48.455 0 0 0 11.25 3c-2.115 0-4.198.137-6.24.402-1.608.209-2.76 1.614-2.76 3.235v6.226c0 1.621 1.152 3.026 2.76 3.235.577.075 1.157.14 1.74.194V21l4.155-4.155"/>
+</svg>
+			</button>
+			@components.SidePanelToggle(components.TaskPaneDOMID(ctx, task.ID, "task-details-opener"), components.TaskPaneDOMID(ctx, task.ID, "task-details-panel"), templ.Attributes{"onclick": templ.ComponentScript{Call: "window.taskWorkspaceFor(this).togglePanel()"}})
+			<script>
+				window.ovBindTaskBreadcrumb = function(anchor) {
+					var breadcrumbOwner = anchor.closest(':is(#task-detail-content,[id^=task-detail-content--])');
+					var selectorRoot = breadcrumbOwner.querySelector('[data-breadcrumb-selector][data-searchable-selector-kind="Task"]');
+					var selectorOrigin = selectorRoot && selectorRoot.querySelector('[data-breadcrumb-selector-origin][name="from"]');
+					var safeOrigins = {schedule: true, chat: true, alerts: true, automation: true};
+					function setSelectorHidden(name, value) {
+						if (!selectorRoot || !value) return;
+						var input = selectorRoot.querySelector('input[type="hidden"][name="' + name + '"]');
+						if (!input) {
+							input = document.createElement('input');
+							input.type = 'hidden';
+							input.name = name;
+							input.setAttribute('data-breadcrumb-selector-automation-context', '');
+							selectorRoot.appendChild(input);
+						}
+						input.value = value;
+					}
+					var btn = breadcrumbOwner.querySelector(':is(#task-back-btn,[id^=task-back-btn--])');
+					var automationsBtn = breadcrumbOwner.querySelector(':is(#task-automations-back-btn,[id^=task-automations-back-btn--])');
+					var automationsSeparator = breadcrumbOwner.querySelector(':is(#task-automations-separator,[id^=task-automations-separator--])');
+					breadcrumbOwner.updateTaskBreadcrumb = function(params) {
+						var from = params.get('from');
+						if (selectorOrigin) selectorOrigin.value = safeOrigins[from] ? from : '';
+						selectorRoot?.querySelectorAll('[data-breadcrumb-selector-automation-context]').forEach(input => input.remove());
+						if (automationsBtn) automationsBtn.hidden = true;
+						if (automationsSeparator) automationsSeparator.hidden = true;
+						if (!btn) return;
+						btn.toggleAttribute('data-swarm-diff-return', from === 'swarm-diff' && params.get('tab') === 'changes');
+						var url = btn.dataset.tasksUrl;
+						var text = 'Tasks';
+						if (from === 'schedule') {
+							url = btn.dataset.scheduleUrl;
+							text = 'Schedule';
+						} else if (from === 'chat') {
+							url = btn.dataset.chatUrl;
+							text = 'Chat';
+						} else if (from === 'alerts') {
+							url = btn.dataset.alertsUrl;
+							text = 'Alerts';
+						} else if (from === 'automation') {
+							var automationID = params.get('automation_id');
+							var automationName = params.get('automation_name');
+							if (automationID) {
+								setSelectorHidden('automation_id', automationID);
+								setSelectorHidden('automation_name', automationName);
+								url = btn.dataset.automationUrlBase + encodeURIComponent(automationID) + '?project_id=' + encodeURIComponent(btn.dataset.projectId);
+								text = automationName || 'Automation';
+								if (automationsBtn && automationsSeparator) {
+									automationsBtn.hidden = false;
+									automationsSeparator.hidden = false;
+								}
+							}
+						}
+						if (url && (btn.getAttribute('href') !== url || btn.textContent.trim() !== text)) {
+							btn.setAttribute('href', url);
+							btn.setAttribute('hx-get', url);
+							btn.textContent = text;
+							if (typeof htmx !== 'undefined') {
+								htmx.process(btn);
+							}
+						}
+					};
+					breadcrumbOwner.updateTaskBreadcrumb(new URLSearchParams(window.location.search));
+				};
+ if (!document.currentScript.dataset.paneShared) window.ovBindTaskBreadcrumb(document.currentScript);
+			</script>
+		</div>
+		<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-workspaces") }>
+			@TaskDetailPanel(task.ID) {
+                if lazy {
+                    for _, name := range []string{"computer", "details", "schedules", "chaining", "attachments", "lifecycle"} {
+                        <div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-"+name) } class="task-tab-panel hidden" data-deferred-panel={ name }></div>
+                    }
+                } else {
+                    @TaskInspectorSections("", task, goal, metrics, schedules, agents, agentDefs, attachments, defaultTab)
+                }
 			}
 		<!-- Tab: Changes -->
 		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-changes") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "changes") }>
@@ -1564,8 +1599,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 		</div>
 
 		<script>
-                (function() {
-                var taskPageRoot = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');
+                window.ovBindTaskPage = function(anchor) {
+                var taskPageRoot = anchor.closest(':is(#task-detail-content,[id^=task-detail-content--])');
                 if (!taskPageRoot) return;
                 var pageRequests = new AbortController();
                 function pageElement(id) {
@@ -1942,7 +1977,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				}, 100);
 				})();
 
-                var _prevTaskStatus = pageElement('task-detail-metrics')?.dataset.taskStatus;
+                var _prevTaskStatus = pageElement('task-detail-metrics')?.dataset.taskStatus || taskPageRoot.querySelector('[data-task-thread-view]')?.dataset.taskStatus;
 var handlers = window._taskDetailFileChangesHandlers;
                     if (!(handlers instanceof Map)) handlers = window._taskDetailFileChangesHandlers = new Map();
                     var previous = handlers.get(taskPageRoot);
@@ -2071,7 +2106,8 @@ var handlers = window._taskDetailFileChangesHandlers;
                         if (root.isConnected && root.dataset.taskId === taskID) return root._taskPageAdapter.openAfterRun(taskID);
                     }
                 };
-                })();
+                };
+ if (!document.currentScript.dataset.paneShared) window.ovBindTaskPage(document.currentScript);
 
 			function copyToClipboard(elementId, button) {
 				var element = document.getElementById(elementId);
@@ -2092,7 +2128,9 @@ var handlers = window._taskDetailFileChangesHandlers;
 				});
 			}
 		</script>
-        @TaskDetailEditors(task, agents, agentDefs)
+        if !lazy {
+            @TaskDetailEditors(task, agents, agentDefs)
+        }
 		@TaskWorkspaceScript()
 		if components.TaskPaneDOMID(ctx, task.ID, "task-thread-view") != "task-thread-view" {
 			<span hidden data-task-pane-complete></span>

@@ -47,6 +47,7 @@ type liveCommand struct {
 	AlertBadge    bool `json:"alert_badge,omitempty"`
 	badgeChanged  chan struct{}
 	TaskPane      bool           `json:"task_pane,omitempty"`
+	Panel         string         `json:"panel,omitempty"`
 	ModelSave     *liveModelSave `json:"model_save,omitempty"`
 	FollowUpIDs   [2]string      `json:"follow_up_ids,omitempty"` // Saved draft and open editor.
 	CurrentID     string         `json:"current_id,omitempty"`
@@ -54,6 +55,7 @@ type liveCommand struct {
 	ServerID      string         `json:"server_id,omitempty"`
 	Limit         int            `json:"limit,omitempty"`
 	Preserved     string         `json:"preserved,omitempty"`
+	DeferTiming   bool           `json:"defer_timing,omitempty"`
 	Timing        bool           `json:"timing,omitempty"`
 	Chat          bool           `json:"chat,omitempty"`
 	timingChanged chan struct{}
@@ -603,7 +605,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		writeFrame(liveFrame{Event: "servers_changed", Data: data})
 	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"org_id": principal.OrgID, "ui_commands": "1", "git_properties": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "server_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"org_id": principal.OrgID, "ui_commands": "1", "git_properties": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "server_catalog": "1", "chat_snapshots": "1", "task_panes": "2", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():
@@ -857,7 +859,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 			if cmd.Op == "live" && cmd.TaskID != "" && cmd.Timing && !cmd.LocalOnly {
 				cmd.timingChanged = make(chan struct{}, 1)
-				cmd.signalTiming()
+				if !cmd.DeferTiming {
+					cmd.signalTiming()
+				}
 			}
 			if cmd.Op == "worker_capacity" {
 				cmd.changed = make(chan struct{}, 1)

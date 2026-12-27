@@ -143,18 +143,30 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 		if r.URL.Path == "/test/background-input" {
 			var err error
 			switch r.URL.Query().Get("type") {
-			case "settings":
+			case "settings", "initial":
+				initial := r.URL.Query().Get("type") == "initial"
+				goal := "Updated goal"
+				if initial {
+					goal = "Initial goal"
+				}
 				ctx := models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
-				if _, err := owners[1].taskGoalSvc.SetGoal(ctx, tasks[1].ID, "Updated goal", service.GoalOptions{Actor: "user"}); err != nil {
+				if _, err := owners[1].taskGoalSvc.SetGoal(ctx, tasks[1].ID, goal, service.GoalOptions{Actor: "user"}); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
+				}
+				if initial {
+					break
 				}
 				if err := owners[1].scheduleRepo.Create(ctx, &models.Schedule{TaskID: tasks[1].ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
 				}
-			case "output":
-				file := &models.GeneratedFile{ProjectID: projects[1].ID, ExecutionID: executions[1].ID, FileName: "report.pdf", FilePath: filepath.Join(t.TempDir(), "report.pdf"), MediaType: "application/pdf", FileSize: 42}
+			case "output", "before-files":
+				name := "report.pdf"
+				if r.URL.Query().Get("type") == "before-files" {
+					name = "earlier.pdf"
+				}
+				file := &models.GeneratedFile{ProjectID: projects[1].ID, ExecutionID: executions[1].ID, FileName: name, FilePath: filepath.Join(t.TempDir(), name), MediaType: "application/pdf", FileSize: 42}
 				if err := owners[1].attachmentRepo.CreateGeneratedFile(bootstrapRequest(r).Context(), file); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
@@ -304,6 +316,12 @@ const workspaceTabsRealBrowserScript = `
  const root=i=>Array.from(document.querySelectorAll('[data-task-pane]')).find(el=>el.dataset.taskId===refs[i].task_id);
  const form=i=>root(i)?.querySelector('form[id^="task-thread-form"]');
  const input=i=>form(i)?.querySelector('ov-editor');
+ const reveal=async(i,name,selector)=>{
+  const controller=window.taskWorkspaceFor(root(i));
+  input(i).focus();controller.openPanel(name,false,false);
+  await wait(()=>root(i).querySelector(selector),'first reveal '+i+' '+name);
+  controller.closePanel(false,false);
+ };
  await wait(()=>window.openVibelyTaskTabs,'tab controller');
  const subscriptions=[], nativeLive=window.openVibelyLive.live;
  window.openVibelyLive.live=function(project,task,handlers){
@@ -321,6 +339,27 @@ const workspaceTabsRealBrowserScript = `
  await wait(async()=>Number(await (await fetch('/test/notifications-count')).text())===2,'two task-owned notification subscriptions');
  // While another tab is visible, the execution stream must keep
  // the cached conversation's questions current without reloading it on return.
+ if([0,1].some(i=>root(i).querySelector('[data-task-files],[data-chain-form],[data-detail-property],[data-schedule-next-run]')))throw Error('mounted hidden inspector');
+ for(const i of [0,1]){
+  const {task_id:id,project_id:project}=refs[i];
+  const turn=form(i).querySelector('[name=expected_turn_id]')?.value;
+  const stop=form(i).querySelector('[aria-label="Stop response"]')?.getAttribute('hx-post');
+  const server=/^r-([a-f0-9]{16})-/.exec(project)?.[1]||'local';
+  if(!turn||!stop?.includes('/tasks/'+id+'/cancel')||!stop.includes('expected_turn_id='+turn)||
+     form(i).elements.server_id.value!==server||form(i).getAttribute('hx-post')!=='/tasks/'+id+'/thread?project_id='+project||
+     form(i).dataset.steerEndpoint!=='/tasks/'+id+'/thread/steer?project_id='+project)throw Error('turn destination '+i+' '+stop);
+ }
+ if(!(await fetch('/test/background-input?type=before-files')).ok)throw Error('initial external file');
+ if(!(await fetch('/test/background-input?type=initial')).ok)throw Error('initial external goal');
+ for(const i of [0,1]){
+  await reveal(i,'details','[data-detail-property]');
+  await reveal(i,'schedules','[id^=task-schedule-panel]');
+  await reveal(i,'chaining','[data-chain-form]');
+  await reveal(i,'attachments','[data-task-files]');
+ }
+ await wait(()=>root(1).querySelector('[data-detail-editor="goal"][data-value="Initial goal"]'),'first reveal includes earlier goal');
+ await wait(()=>root(1).querySelector('[data-task-files]').innerHTML.includes('earlier.pdf'),'first reveal includes earlier files');
+ if(root(0).querySelector('[data-task-files]').innerHTML.includes('earlier.pdf'))throw Error('file crossed owners');
  const savedPair=openVibelyTaskTabs.snapshot().selected;
  const cached=root(1), exec=cached.querySelector('[data-execution-pair][data-exec-id]');
  await wait(()=>exec?.dataset.skillApprovalsLoaded===refs[1].project_id,'initial question check');
@@ -497,6 +536,7 @@ const workspaceTabsRealBrowserScript = `
  await wait(()=>control(0,'task-details-panel').hidden&&control(1,'task-details-panel').hidden,'closed inspector stays closed');
  // Each saved follow-up editor must still target its own pane on the next edit.
  const chainForm=i=>root(i).querySelector('[data-chain-form]');
+ for(const i of [0,1])await reveal(i,'chaining','[data-chain-form]');
  const chainTargets=refs.map((_,i)=>chainForm(i).getAttribute('hx-target'));
  for(const [i,model] of [[0,'left'],[1,'right'],[1,'right-edited'],[0,'left-edited']]){
   input(i).focus();
@@ -582,6 +622,7 @@ const workspaceTabsRealBrowserScript = `
  if(!openVibelyTaskTabs.drop(refs[0],target.x+40,target.y+40,refs[1]))throw Error('restore split for timing');
  await wait(()=>form(0)&&form(1),'two panes for timing');
  // Exercise real timing notifications for both owners without reloading the inspector.
+ for(const i of [0,1])await reveal(i,'details','[data-time-value]');
  const ticking=i=>!!root(i).querySelector('[data-time-value][data-execution-elapsed-ms]');
  await wait(()=>ticking(0)&&ticking(1),'both clocks running');
  for(const [side,status] of [[1,'completed'],[0,'completed'],[0,'running'],[1,'running']]) {
@@ -617,6 +658,7 @@ const workspaceTabsRealBrowserScript = `
  const area=document.getElementById('main-content').getBoundingClientRect();
  if(!openVibelyTaskTabs.drop(refs[0],area.x+40,area.y+40,refs[1]))throw Error('restore split for inspector');
  await wait(()=>form(0)&&form(1),'inspector split');
+ for(const i of [0,1])await reveal(i,'details','[data-detail-property]');
  input(1).dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));input(1).focus();
  if(control(1,'task-details-panel').hidden)document.querySelector('[data-task-group-toggle]:not([hidden])').click();
  await wait(()=>!control(1,'task-details-panel').hidden,'inspect other project');

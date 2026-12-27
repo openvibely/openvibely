@@ -193,6 +193,7 @@ func (h *Handler) sendTaskSnapshot(ctx context.Context, cmd liveCommand, reads *
 }
 
 type taskSnapshot struct {
+	Pane   *paneBootstrap       `json:"pane,omitempty"`
 	Prompt string               `json:"prompt,omitempty"`
 	HTML   string               `json:"html,omitempty"`
 	TurnID string               `json:"turnID,omitempty"`
@@ -284,6 +285,14 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 	}
 	var component templ.Component
 	switch cmd.Mode {
+	case "open", "inspector":
+		if owned || !cmd.TaskPane {
+			return result, authz.ErrDenied
+		}
+		if cmd.Mode == "open" {
+			return h.openTaskPane(ctx, task)
+		}
+		ctx, component, err = h.taskInspectorSection(ctx, task, cmd.Panel)
 	case "goal", "schedule", "chain", "reviews":
 		if owned {
 			return result, authz.ErrDenied

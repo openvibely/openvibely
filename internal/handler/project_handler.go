@@ -730,6 +730,7 @@ func render(c echo.Context, status int, component templ.Component) error {
 		ctx = layout.WithBuildVersion(ctx, h.buildIdentity.Version)
 		ctx = layout.WithNativeWindow(ctx, h.desktopMode && c.Request().Header.Get("X-OpenVibely-Native-Window") == "1")
 		if !isHTMX(c) {
+			ctx = context.WithValue(ctx, layout.TaskPaneTemplateKey{}, pages.TaskPaneTemplate())
 			prefs := h.uiPreferences(ctx)
 			// Login can return to any page. Reconcile saved tabs on full authenticated
 			// loads, including direct links, without changing the destination URL.

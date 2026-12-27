@@ -1,0 +1,196 @@
+package handler
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPaneBootstrapHTTP(t *testing.T) {
+	h, app, configs := setupTestHandler(t)
+	agent := createAgent(t, configs)
+	task := createTask(t, h, "default", `OV_THREAD <script>bad()</script>`, func(task *models.Task) {
+		task.Category = models.CategoryCompleted
+		task.Status = models.StatusCompleted
+	})
+	ctx := targetOwnerContext(t)
+	for i := 0; i < 7; i++ {
+		ex := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+			ex.Status = models.ExecCompleted
+			ex.IsFollowup = i > 0
+			ex.PromptSent = "follow up"
+			ex.StartedAt = time.Unix(int64(i+1), 0)
+		})
+		require.NoError(t, h.execRepo.Complete(ctx, ex.ID, models.ExecCompleted, fmt.Sprint("reply-", i), "", 0, 0))
+		if i == 6 {
+			require.NoError(t, h.attachmentRepo.Create(ctx, &models.Attachment{TaskID: task.ID, ExecutionID: ex.ID, FileName: "message.pdf", FilePath: "/missing/message.pdf", MediaType: "application/pdf", FileSize: 1}))
+		}
+	}
+	require.NoError(t, h.attachmentRepo.Create(ctx, &models.Attachment{TaskID: task.ID, FileName: "panel.pdf", FilePath: "/missing/panel.pdf", MediaType: "application/pdf", FileSize: 1}))
+	modelsRead := &snapshotModelStore{LLMConfigStore: h.llmConfigRepo}
+	h.llmConfigRepo = modelsRead
+	projects := &snapshotProjectStore{ProjectStore: h.projectRepo}
+	h.projectRepo = projects
+	get := func(version, panel string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"?project_id=default&task_pane=1&limit=100", nil)
+		req.Header.Set("HX-Request", "true")
+		req.Header.Set("X-Task-Pane", "1")
+		req.Header.Set("X-OV-Pane-Version", version)
+		req.Header.Set("X-OV-Inspector", panel)
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := get("2", "")
+	assertCode(t, rec, 200)
+	require.Equal(t, 1, modelsRead.reads)
+	require.Equal(t, 1, projects.reads)
+	var first taskSnapshot
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &first))
+	require.NotNil(t, first.Pane)
+	require.Equal(t, task.ID, first.Pane.Task)
+	require.Equal(t, task.Title, first.Pane.Title)
+	require.Empty(t, first.HTML)
+	require.Len(t, first.Pane.Messages, 5)
+	require.True(t, first.Pane.Earlier)
+	require.Contains(t, first.Pane.Messages[4].RichPrompt, "message.pdf")
+	require.NotContains(t, rec.Body.String(), "panel.pdf")
+	require.Equal(t, "reply-2", first.Pane.Messages[0].Output)
+	files := get("", "attachments")
+	assertCode(t, files, 200)
+	require.Contains(t, files.Body.String(), "panel.pdf")
+	require.NotContains(t, files.Body.String(), `id="task-detail-edit--`)
+	require.Equal(t, 1, modelsRead.reads)
+	assertCode(t, get("", "unknown"), 400)
+}
+
+func TestLiveWebSocketFirstTaskPane(t *testing.T) {
+	tc, server := liveTestServer(t)
+	task := tc.CreateTask("default").WithCategory(models.CategoryActive).WithStatus(models.StatusRunning).Build()
+	agent, err := tc.llmConfigRepo.GetDefault(targetOwnerContext(t))
+	require.NoError(t, err)
+	ex := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("stream").Build()
+	require.NoError(t, tc.handler.threadInputRepo.CreateQueued(targetOwnerContext(t), &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, RunExecutionID: ex.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: "queued-first-open"}))
+	client := dialLive(t, server.URL)
+	cmd := liveCommand{Op: "task_snapshot", Mode: "open", TaskPane: true, ID: "first", ProjectID: task.ProjectID, TaskID: task.ID}
+	client.send(t, cmd)
+	data := client.next(t, cmd.ID, "done").Data.(map[string]any)
+	pane := data["pane"].(map[string]any)
+	require.Equal(t, task.ID, pane["task"])
+	require.Empty(t, data["html"])
+	require.Contains(t, pane["pending"], "queued-first-open")
+	require.Equal(t, ex.ID, pane["messages"].([]any)[0].(map[string]any)["id"])
+	require.NotEmpty(t, pane["stop"])
+	cmd.ID = "again"
+	client.send(t, cmd)
+	require.NotContains(t, client.next(t, cmd.ID, "done").Data.(map[string]any)["pane"], "template")
+	cmd.Mode = "inspector"
+	cmd.Panel = "details"
+	cmd.ID = "details"
+	client.send(t, cmd)
+	require.Contains(t, client.next(t, cmd.ID, "done").Data.(map[string]any)["html"], "task-detail-metrics--")
+	cmd.ProjectID = tc.CreateProject().Build().ID
+	for _, mode := range []string{"open", "inspector"} {
+		cmd.Mode = mode
+		cmd.ID = "wrong-" + mode
+		client.send(t, cmd)
+		client.next(t, cmd.ID, "error")
+	}
+}
+
+func TestTaskPaneFirstOpenInChrome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus, taskGoals: true})
+	h := env.Handler
+	h.SetDesktopMode(true)
+	agent := createAgent(t, env.LLMConfigRepo)
+	var ids []string
+	for _, title := range []string{`First OV_TASK <b>`, "Second", "Delayed", "Fallback"} {
+		task := createTask(t, h, "default", title, func(task *models.Task) { task.Category = models.CategoryBacklog })
+		if title == "Second" {
+			ctx := targetOwnerContext(t)
+			ex := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.PromptSent = "From the transcript" })
+			require.NoError(t, h.execRepo.Complete(ctx, ex.ID, models.ExecCompleted, "Answer <b>literal</b>", "", 0, 0))
+			require.NoError(t, h.attachmentRepo.Create(ctx, &models.Attachment{TaskID: task.ID, ExecutionID: ex.ID, FileName: "message.pdf", FilePath: "/missing/message.pdf", MediaType: "application/pdf", FileSize: 1}))
+		}
+		ids = append(ids, task.ID)
+	}
+	raw, _ := json.Marshal(ids)
+	runner := `<script>addEventListener('load',async()=>{
+ const [a,b,c,d]=` + string(raw) + `, wait=async fn=>{for(let i=0;i<400;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)},assert=(ok,label)=>{if(!ok)throw Error(label)};
+ const click=id=>document.querySelector('[data-task-list-row="'+id+'"]').click(),root=id=>document.querySelector('[data-task-pane-slot="'+id+'"]:not([hidden]) [data-task-pane]'),input=id=>root(id)?.querySelector('[name=message]');
+ let result='pass';try{
+ await wait(()=>window.openVibelyLive?.taskPanes && window.openVibelyTasks?.tasks.has(d));
+ const template=document.getElementById('ov-task-pane-template').content;
+ assert(template.querySelector('form.chat-input-container')&&!template.querySelector('script,style'),'prepared once at startup');
+ const bind=window.ovBindTaskWorkspace;
+ let dropped=false,reconnected=false;
+ const send=WebSocket.prototype.send;
+ WebSocket.prototype.send=function(payload){
+  const cmd=JSON.parse(payload);
+  if(!dropped && cmd.op==='task_snapshot' && cmd.mode==='open' && cmd.task_id===d){
+   dropped=true;addEventListener('live-transport-connected',()=>reconnected=true,{once:true});this.close();return;
+  }
+  return send.call(this,payload);
+ };
+ const api=window.openVibelyLive,orig=api.paneSnapshot.bind(api),calls=[];let release;
+ api.paneSnapshot=(ref,mode,options,signal)=>{
+  calls.push([ref.task_id,mode,options]);if(ref.task_id===d&&mode==='inspector')return null;
+  const response=orig(ref,mode,options,signal);
+  if(ref.task_id===c&&mode==='open')return response.then(data=>new Promise(resolve=>release=()=>resolve(data)));
+  return response;
+ };
+ click(a);assert(document.querySelector('.task-pane-loading'),'spinner');await wait(()=>input(a)?.closest('form')._chatInputInitialized);
+ assert(root(a).querySelectorAll('[data-deferred-panel]').length===6,'eager panels');
+ assert(root(a).querySelector('[data-breadcrumb-title]').textContent==='First OV_TASK <b>','title');
+ const editor=input(a);editor.value='private draft';editor.dispatchEvent(new Event('input',{bubbles:true}));
+ localStorage.setItem('task-inspector-open-'+b,'true');localStorage.setItem('task-inspector-tab-'+b,'schedules');
+ click(b);await wait(()=>input(b)&&root(b).querySelector('[id^=task-schedule-panel]'));
+ assert(calls.some(([id,mode,opts])=>id===b&&mode==='open'&&!opts.pane_version)&&root(b).matches('[data-pane-clone]'),'template reuse');
+ assert(bind===window.ovBindTaskWorkspace && !root(b).querySelector('[id^=task-thread-runtime-] script'),'shared runtime');
+ const hasTranscript=()=>root(b)?.querySelector('[data-execution-pair]')?.innerHTML.includes('message.pdf');
+ assert(hasTranscript(),'transcript attachment');
+ assert(input(b).value!==editor.value && input(b).id!==editor.id,'composer isolation');
+ const schedule=root(b).querySelector('[id^=task-schedule-panel]');root(b).querySelector('[data-tab=details]').click();await wait(()=>root(b).querySelector('[id^=task-detail-metrics]'));
+ root(b).querySelector('[data-tab=schedules]').click();assert(schedule.isConnected,'remounted schedule');
+ click(c);await wait(()=>release);click(a);release();await wait(()=>input(a));assert(input(a)===editor&&editor.value==='private draft','lost editor');
+ const cache=openVibelyThreadCache,ref={project_id:'default',task_id:b};
+ openVibelyTaskTabs.clearInactive();assert(!schedule.isConnected,'evict rendered');
+ assert([...cache.pages.values()].some(page=>page.threadKey===cache.threadKey('default',b)),'missing html');
+ click(b);assert(input(b)&&hasTranscript(),'synchronous HTML restore');click(a);openVibelyTaskTabs.clearInactive();
+ cache.pages.clear();assert(cache.restorePane(ref),'missing memory '+JSON.stringify([...cache.prompts.keys()]));
+ click(b);assert(input(b)&&hasTranscript()&&input(b).form.dataset.conversationTaskId===b,'synchronous memory restore');
+ click(a);openVibelyTaskTabs.clearInactive();cache.invalidatePane(cache.threadKey('default',b));
+ cache.runs.set('partial',{key:'partial',project:'default',task:b,id:'partial',live:true,output:'suffix',time:Date.now(),views:new Set()});
+ assert(!cache.restorePane(ref),'partial buffer used as history');cache.runs.delete('partial');
+ click(d);await wait(()=>input(d)?.closest('form')._chatInputInitialized);assert(dropped&&!root(c)&&root(d).querySelector('[data-deferred-panel]'),'fallback');
+ await wait(()=>reconnected);
+ window.taskWorkspaceFor(root(d)).openPanel('attachments');await wait(()=>!root(d).querySelector('[data-deferred-panel=attachments]'));
+ click(a);await wait(()=>input(a));assert(input(a).value==='private draft','fallback changed draft');
+ const rect=root(a).getBoundingClientRect();
+ openVibelyTaskTabs.drop({task_id:b,project_id:'default'},rect.right-60,rect.top+80,{task_id:a,project_id:'default'});
+ await wait(()=>input(a)&&input(b));
+ input(b).value='split draft';input(b).dispatchEvent(new Event('input',{bubbles:true}));
+ assert(input(a).value==='private draft' && input(a).form!==input(b).form,'split composer ownership');
+ assert(input(a).form.dataset.conversationTaskId===a && input(b).form.dataset.conversationTaskId===b,'split send targets');
+ }catch(e){result=String(e.stack||e)+' '+location.href}await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
+}

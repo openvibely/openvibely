@@ -1,0 +1,47 @@
+package pages
+
+import (
+ "context"
+ "strings"
+ "sync"
+
+ "github.com/openvibely/openvibely/internal/models"
+ templateui "github.com/openvibely/openvibely/web/templates"
+ "github.com/openvibely/openvibely/web/templates/components"
+ "github.com/openvibely/openvibely/web/templates/layout"
+)
+
+// Never capture a request context in the build-wide template. Its owner,
+// selection, history and destinations are bound to a clone before connection.
+var genericTaskPane = sync.OnceValues(func() (string, error) {
+ ctx := layout.WithWorkspaceProject(components.WithTaskPane(context.Background()), "OV_WORKSPACE")
+ ctx = templateui.WithExternalChatScripts(ctx)
+ task := &models.Task{ID: "OV_TASK", ProjectID: "OV_PROJECT", Title: "OV_TITLE"}
+ var b strings.Builder
+ thread := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 5)
+ if err := TaskPaneShell(task, thread).Render(ctx, &b); err != nil {
+  return "", err
+ }
+ parts, blocks := templateui.SplitPaneBlocks(b.String(), 0)
+ b.Reset()
+ for _, block := range blocks {
+  // The layout already loads the external dependencies. Install the
+  // shared functions in parser order without binding to a document owner.
+  if strings.HasPrefix(block, "<script src=") {
+   continue
+  }
+  b.WriteString(strings.Replace(block, "<script", `<script data-pane-shared="true"`, 1))
+ }
+ b.WriteString(`<template id="ov-task-pane-template">`)
+ b.WriteString(strings.ReplaceAll(strings.Join(parts, ""), components.TaskPaneDOMID(ctx, task.ID, ""), "OV_SUFFIX"))
+ b.WriteString("</template>")
+ return b.String(), nil
+})
+
+templ TaskPaneTemplate() {
+ if markup, err := genericTaskPane(); err == nil {
+  @templ.Raw(markup)
+  @components.TaskPaneControls()
+  <script>window.openVibelyTaskPaneHost?.prepare(document.getElementById('ov-task-pane-template'));</script>
+ }
+}

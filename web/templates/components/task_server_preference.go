@@ -12,3 +12,8 @@ func preferredTaskServer(ctx context.Context) taskServerPreference {
 	pref, _ := ctx.Value(serverPreferenceKey{}).(taskServerPreference)
 	return pref
 }
+
+func TaskServerPreference(ctx context.Context) (id, name string) {
+	pref := preferredTaskServer(ctx)
+	return pref.ID, pref.Name
+}

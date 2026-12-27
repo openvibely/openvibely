@@ -401,12 +401,12 @@
 			btn.dataset.currentValue = value;
 		};
 
-		(function initChatComposer() {
+		(function initChatComposer(form) {
 			window.ovInitChatComposer = initChatComposer;
 			// Find our form by walking up from the script tag
 			var script = document.currentScript;
 			var wrapper = script ? script.previousElementSibling : null;
-			var form = wrapper ? wrapper.querySelector('form.chat-input-container') : null;
+			form = form || (wrapper ? wrapper.querySelector('form.chat-input-container') : null);
 			if (!form || form.tagName !== 'FORM') return;
 			// Fragment scripts can run again while the existing composer survives.
 			// Bind once per DOM form so one drop cannot start multiple upload queues.
