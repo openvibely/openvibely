@@ -774,3 +774,59 @@ func TestLiveTasksBulkMoveActor(t *testing.T) {
 	require.Empty(t, p.Positions[other.ID].ActorUserID)
 	require.Empty(t, p.Tasks[other.ID].ActorUserID)
 }
+
+func TestSharedBoardRefreshAfterDelayedMembershipReload(t *testing.T) {
+	stores := teststores.New(t)
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	h := wireTestHandler(t, stores.Stores, testHandlerOptions{}).Handler
+	local := createProject(t, h, "Foo")
+	setRepoURL(t, h, local.ID, "https://github.com/acme/foo.git")
+	shared := models.SharedProjectID("github.com/acme/foo")
+
+	// Hold each reload until the immediate board read has already started.
+	load := liveMembers
+	defer func() { liveMembers = load }()
+	connected := make(chan bool)
+	var calls atomic.Int32
+	liveMembers = func(ctx context.Context, handler *Handler, id string) map[string]bool {
+		members := load(ctx, handler, id)
+		if calls.Add(1) > 1 {
+			select {
+			case online := <-connected:
+				if online {
+					members["remote-copy"] = true
+				}
+			case <-ctx.Done():
+			}
+		}
+		return members
+	}
+	_, next := watchTaskState(t, h, shared)
+	require.True(t, next().Snapshot)
+	for _, tc := range []struct {
+		name   string
+		online bool
+		want   int32
+	}{
+		{"unchanged", false, 1},
+		{"reconnect", true, 2},
+		{"still connected", true, 1},
+		{"disconnect", false, 2},
+	} {
+		before := reads.lists.Load()
+		h.remoteSessions.serverChanged(models.BootstrapUserID, "box")
+		require.Eventually(t, func() bool { return reads.lists.Load() > before }, 2*time.Second, 5*time.Millisecond, "immediate read")
+		select {
+		case connected <- tc.online:
+		case <-time.After(2 * time.Second):
+			t.Fatal("membership reload did not start")
+		}
+		count := func() int32 { return reads.lists.Load() - before }
+		if tc.want == 2 {
+			require.Eventually(t, func() bool { return count() == 2 }, 2*time.Second, 5*time.Millisecond, tc.name)
+		}
+		require.Never(t, func() bool { return count() > tc.want }, 150*time.Millisecond, 5*time.Millisecond, tc.name)
+		t.Logf("%s: %d board reads", tc.name, count())
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -1332,8 +1333,13 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			} else {
 				reload()
 			}
-		case members = <-reloaded:
-			cmd.invalidateTasks("task_scope")
+		case next := <-reloaded:
+			// The server change already requested a board refresh. Only repeat it
+			// if the shared project's set of copies changed.
+			if !maps.Equal(members, next) {
+				members = next
+				cmd.invalidateTasks("task_scope")
+			}
 			cmd.signalBadge()
 			reloading = false
 			if stale {
