@@ -3159,13 +3159,13 @@ func (c *Client) parseAgenticEvents(ctx context.Context, scanner *responsesEvent
 				}
 				phase := stringFromAny(item["phase"])
 				eligible := itemType == "reasoning" || (itemType == "message" && item["role"] == "assistant" && (phase == "commentary" || phase == "partial_answer"))
-				if eligible && !toolStarted && pending != nil && pending(ctx) {
+				if eligible && !toolStarted && scanner.interrupt != nil && activeID != "" && pending != nil && pending(ctx) {
 					emitter.Flush()
 					result.text = textBuilder.String()[textStart:]
 					result.stopReason = "mailbox"
 					// Only usage survives the interruption. If the server rejects it or
 					// disconnects, continue with mail without replaying this request.
-					if scanner.interrupt != nil && activeID != "" && scanner.interrupt(activeID) {
+					if scanner.interrupt(activeID) {
 						if scanner.Scan() {
 							terminal := decodeResponsesComplexEvent(scanner.event.data)
 							response, _ := terminal["response"].(map[string]any)

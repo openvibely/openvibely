@@ -703,9 +703,6 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 		var partialText streamdecode.Text
 		streamOpts := *opts
 		streamOpts.responseText = &partialText
-		if turn+1 >= opts.MaxTurns {
-			streamOpts.Mailbox.Pending = nil
-		}
 
 		resp, err := httpretry.DoStreamTurn(ctx, httpretry.StreamTurnPolicy{
 			OnRetry: func(event httpretry.RetryEvent) {
@@ -823,7 +820,7 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 		// and must continue with another request using the same conversation.
 		if resp.stopReason != "tool_use" && resp.stopReason != "pause_turn" {
 			allText.WriteString(turnText)
-			if resp.stopReason == "end_turn" || resp.stopReason == "mailbox" {
+			if resp.stopReason == "end_turn" {
 				more, err := opts.Mailbox.Continue(ctx, turn, opts.MaxTurns, appendMail)
 				if err != nil {
 					return result, err
@@ -1773,15 +1770,14 @@ func (c *Client) sendAgenticTurnOnce(ctx context.Context, messages []agenticMess
 		return nil, httpretry.NewResponseError(resp, categorizeAnthropicAPIError(resp.StatusCode, respBody, nativeCompactionEnabled))
 	}
 
-	result, err := c.parseAgenticStreamWithMailbox(ctx, opts.Mailbox.Pending, resp.Body, opts.OnText, opts.OnThinking, opts.OnToolUse, opts.OnToolResult, opts.responseText, opts.OnCompactionProgress)
+	result, err := c.parseAgenticStreamCapturing(resp.Body, opts.OnText, opts.OnThinking, opts.OnToolUse, opts.OnToolResult, opts.responseText, opts.OnCompactionProgress)
 	if err != nil {
 		return result, httpretry.NewStreamError(err)
 	}
 	return result, nil
 }
 
-func (c *Client) parseAgenticStreamWithMailbox(
-	ctx context.Context, pending func(context.Context) bool,
+func (c *Client) parseAgenticStreamCapturing(
 	body io.Reader, onText func(string), onThinking func(string),
 	onToolUse func(string, json.RawMessage), onToolResult func(string, string, bool),
 	capture *streamdecode.Text, compactionCallbacks ...func(llmcontracts.CompactionProgress),
@@ -1802,7 +1798,6 @@ func (c *Client) parseAgenticStreamWithMailbox(
 		contentBlocks: make([]agenticBlock, 0), // must be non-nil: nil marshals as JSON null
 	}
 	seenProviderToolUses := make(map[string]struct{})
-	toolStarted := false
 	providerToolNamesByID := make(map[string]string)
 	var iterationUsage []UsageIteration
 
@@ -1918,9 +1913,6 @@ func (c *Client) parseAgenticStreamWithMailbox(
 					Encrypted *string         `json:"encrypted_content,omitempty"`
 				}
 				if err := json.Unmarshal(event.ContentBlock, &cb); err == nil {
-					if cb.Type != "thinking" && cb.Type != "text" {
-						toolStarted = true
-					}
 					blockID := cb.ID
 					if blockID == "" {
 						blockID = cb.ToolUseID
@@ -2146,12 +2138,6 @@ func (c *Client) parseAgenticStreamWithMailbox(
 						onToolResult(effectiveName, anthropicBlockContentString(content), false)
 					}
 				}
-			}
-			// Don't split tool exchanges or replay an incomplete thinking block.
-			if !toolStarted && pending != nil && (bs.typ == "text" && bs.text.Len() > 0 || bs.typ == "thinking" && bs.signature != "" && bs.thinking.Len() > 0) && pending(ctx) {
-				finalizeTurnUsage(result, iterationUsage)
-				result.stopReason = "mailbox"
-				return result, nil
 			}
 
 		case "message_delta":

@@ -5795,64 +5795,16 @@ func (c *Client) parseAgenticEventsCapturingText(scanner *responsesEventIterator
 	return c.parseAgenticEvents(context.Background(), scanner, onText, onThinking, onToolUse, onToolResult, textBuilder, nil)
 }
 
-func TestMailboxInterruptWebsocket(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		defer conn.CloseNow()
-		_, body, err := conn.Read(ctx)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		if calls.Add(1) == 1 {
-			err = conn.Write(ctx, websocket.MessageText, []byte(`{"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"state","summary":[]}}`))
-			if err != nil {
-				t.Error(err)
-			}
-			// No more frames. A continuation requires the parser to release this socket.
-			_, _, _ = conn.Read(ctx)
-			return
-		}
-		if bytes.Count(body, []byte("worker report")) != 1 {
-			t.Errorf("missing or repeated mail: %s", body)
-		}
-		if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"response.completed","response":{"id":"r2","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"reviewed"}]}]}}`)); err != nil {
-			t.Error(err)
-		}
-	}))
-	defer srv.Close()
-	old := OpenAIAPIBaseURL
-	OpenAIAPIBaseURL = srv.URL
-	defer func() { OpenAIAPIBaseURL = old }()
-	box := llmcontracts.MailboxInput{Pending: func(context.Context) bool { return true }, AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
-		return []llmcontracts.AgentMessage{{Text: "worker report"}}, nil
-	}}
-	result, err := NewWithAPIKey("key").SendAgentic(ctx, "start", &AgenticOptions{Model: "gpt-5.6-luna", MaxTurns: 2, DisableTools: true, Mailbox: box, HasPendingSteering: func(context.Context) (bool, error) { return false, nil }})
-	require.NoError(t, err)
-	require.Equal(t, "reviewed", result.Text)
-	require.EqualValues(t, 2, calls.Load())
-}
-
-func TestMailboxResponsesBoundaries(t *testing.T) {
+func TestMailboxSSEPreservesToolAndUsage(t *testing.T) {
 	for _, phase := range []string{"commentary", "partial_answer", "final_answer"} {
 		t.Run(phase, func(t *testing.T) {
-			events := buildSSE([]string{fmt.Sprintf(`{"type":"response.output_item.done","item":{"type":"message","role":"assistant","phase":%q}}`, phase), `{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c","name":"echo","arguments":"{}"}}`, `{"type":"response.output_item.done","item":{"type":"reasoning"}}`, `{"type":"response.completed","response":{"status":"completed"}}`})
+			events := buildSSE([]string{`{"type":"response.created","response":{"id":"r1"}}`, fmt.Sprintf(`{"type":"response.output_item.done","item":{"type":"message","role":"assistant","phase":%q}}`, phase), `{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c","name":"echo","arguments":"{}"}}`, `{"type":"response.output_item.done","item":{"type":"reasoning"}}`, `{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":11,"output_tokens":7}}}`})
 			result, err := (&Client{}).parseAgenticEvents(t.Context(), newResponsesEventIterator(strings.NewReader(events)), nil, nil, nil, nil, nil, func(context.Context) bool { return true })
 			require.NoError(t, err)
-			if phase == "final_answer" {
-				require.Equal(t, "completed", result.stopReason)
-				require.Len(t, result.toolCalls, 1)
-			} else {
-				require.Equal(t, "mailbox", result.stopReason)
-				require.Empty(t, result.toolCalls)
-			}
+			require.Equal(t, "completed", result.stopReason)
+			require.Len(t, result.toolCalls, 1)
+			require.Equal(t, 11, result.inputTokens)
+			require.Equal(t, 7, result.outputTokens)
 		})
 	}
 }
@@ -5869,7 +5821,7 @@ func testMailboxRevision(t *testing.T, steer bool) {
 		text := "original"
 		if calls.Add(1) == 2 {
 			body, _ := io.ReadAll(r.Body)
-			if !bytes.Contains(body, []byte("original")) || !bytes.Contains(body, []byte("worker report")) {
+			if !bytes.Contains(body, []byte("original")) || bytes.Count(body, []byte("worker report")) != 1 {
 				t.Errorf("missing previous answer or mail: %s", body)
 			}
 			if steer && !bytes.Contains(body, []byte("check again")) {
@@ -5878,7 +5830,7 @@ func testMailboxRevision(t *testing.T, steer bool) {
 			text = "revised"
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, buildSSE([]string{fmt.Sprintf(`{"type":"response.output_text.delta","delta":%q}`, text), fmt.Sprintf(`{"type":"response.output_item.done","item":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":%q}]}}`, text), `{"type":"response.completed","response":{"status":"completed"}}`}))
+		fmt.Fprint(w, buildSSE([]string{`{"type":"response.created","response":{"id":"r1"}}`, `{"type":"response.output_item.done","item":{"type":"reasoning","summary":[]}}`, fmt.Sprintf(`{"type":"response.output_text.delta","delta":%q}`, text), fmt.Sprintf(`{"type":"response.output_item.done","item":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":%q}]}}`, text), `{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":11,"output_tokens":7}}}`}))
 	}))
 	defer server.Close()
 	old := OpenAIAPIBaseURL
@@ -5887,7 +5839,7 @@ func testMailboxRevision(t *testing.T, steer bool) {
 	client := NewWithAPIKey("key")
 	client.responsesTransportState.websocketDisabled.Store(true)
 	boundaries := 0
-	box := llmcontracts.MailboxInput{AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+	box := llmcontracts.MailboxInput{Pending: func(context.Context) bool { return true }, AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
 		return []llmcontracts.AgentMessage{{Text: "worker report"}}, nil
 	}}
 	opts := &AgenticOptions{Model: "gpt-5.6-luna", MaxTurns: 2, DisableTools: true, Mailbox: box, OnResponseBoundary: func() { boundaries++ }}
@@ -5904,18 +5856,21 @@ func testMailboxRevision(t *testing.T, steer bool) {
 	require.NoError(t, err)
 	require.Equal(t, 1, boundaries)
 	require.Equal(t, "revised", result.Text)
+	require.Equal(t, 22, result.InputTokens)
+	require.Equal(t, 14, result.OutputTokens)
 }
 
 func TestMailboxNativeInterruptWebsocket(t *testing.T) {
 	for _, tc := range []struct {
-		name, model, terminal string
-		oauth                 bool
+		name, model, terminal    string
+		oauth, omitID, interrupt bool
 	}{
-		{"api key", "gpt-5.6-luna", "response.completed", false},
-		{"oauth", "gpt-6.3-astra", "response.incomplete", true},
-		{"rejected", "gpt-5.6-luna", "response.interrupt.failed", false},
-		{"unsupported", "gpt-5.6-luna", "error", false},
-		{"standard", "gpt-5.5", "", false},
+		{"api key", "gpt-5.6-luna", "response.completed", false, false, true},
+		{"oauth", "gpt-6.3-astra", "response.incomplete", true, false, true},
+		{"rejected", "gpt-5.6-luna", "response.interrupt.failed", false, false, true},
+		{"unsupported", "gpt-5.6-luna", "error", false, false, true},
+		{"standard", "gpt-5.5", "response.completed", false, false, false},
+		{"missing response ID", "gpt-5.6-luna", "response.completed", false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
@@ -5940,27 +5895,25 @@ func TestMailboxNativeInterruptWebsocket(t *testing.T) {
 					return
 				}
 				if connections.Add(1) == 1 {
-					write(`{"type":"response.created","response":{"id":"r1"}}`)
+					if !tc.omitID {
+						write(`{"type":"response.created","response":{"id":"r1"}}`)
+					}
 					write(`{"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"state","summary":[]}}`)
-					_, frame, err := conn.Read(ctx)
-					if tc.terminal == "" {
-						if err == nil {
-							t.Errorf("standard socket sent %s", frame)
+					if tc.interrupt {
+						_, frame, err := conn.Read(ctx)
+						var cmd map[string]string
+						if err != nil || json.Unmarshal(frame, &cmd) != nil || len(cmd) != 3 || cmd["type"] != "response.interrupt" || cmd["response_id"] != "r1" || cmd["mode"] != "discard_partial_items" {
+							t.Errorf("unexpected interrupt %s: %v", frame, err)
+							return
 						}
-						return
+						if !success {
+							write(fmt.Sprintf(`{"type":%q,"response_id":"r1","error":{"message":"unsupported"}}`, tc.terminal))
+							return
+						}
+						write(`{"type":"response.interrupt.accepted","response_id":"r1"}`)
+						write(`{"type":"response.output_text.delta","delta":"discarded"}`)
+						write(`{"type":"response.output_item.done","item":{"type":"function_call","call_id":"ignored","name":"ignored","arguments":"{}"}}`)
 					}
-					var cmd map[string]string
-					if err != nil || json.Unmarshal(frame, &cmd) != nil || len(cmd) != 3 || cmd["type"] != "response.interrupt" || cmd["response_id"] != "r1" || cmd["mode"] != "discard_partial_items" {
-						t.Errorf("unexpected interrupt %s: %v", frame, err)
-						return
-					}
-					if !success {
-						write(fmt.Sprintf(`{"type":%q,"response_id":"r1","error":{"message":"unsupported"}}`, tc.terminal))
-						return
-					}
-					write(`{"type":"response.interrupt.accepted","response_id":"r1"}`)
-					write(`{"type":"response.output_text.delta","delta":"discarded"}`)
-					write(`{"type":"response.output_item.done","item":{"type":"function_call","call_id":"ignored","name":"ignored","arguments":"{}"}}`)
 					write(fmt.Sprintf(`{"type":%q,"response":{"id":"r1","usage":{"input_tokens":11,"output_tokens":7,"input_tokens_details":{"cached_tokens":4},"output_tokens_details":{"reasoning_tokens":3}}}}`, tc.terminal))
 					_, body, err = conn.Read(ctx)
 					if err != nil {
