@@ -844,6 +844,12 @@ func (h *Handler) remoteProjects(ctx context.Context, userID string, server page
 	return remoteProjectNames(latest.projects, server.Name)
 }
 
+func (h *Handler) connectedServer(userID, id string) bool {
+	s := h.remoteSessions.get(userID, id)
+	conn := h.remoteHub().Get(userID, id)
+	return s != nil && !s.expired && conn != nil && conn.Connected()
+}
+
 // remoteServerGroups loads projects from every connected server concurrently.
 func (h *Handler) remoteServerGroups(ctx context.Context) []layout.RemoteServer {
 	return memoProjectLookup(ctx, func(c *projectLookupCache) map[string][]layout.RemoteServer { return c.servers }, func() []layout.RemoteServer {
@@ -855,18 +861,14 @@ func (h *Handler) remoteServerGroups(ctx context.Context) []layout.RemoteServer 
 		groups := make([]*layout.RemoteServer, len(servers))
 		var wg sync.WaitGroup
 		for i, server := range servers {
-			if s := h.remoteSessions.get(userID, server.ID); !server.Enabled || s == nil || s.expired {
-				continue
-			}
-			if conn := h.remoteHub().Get(userID, server.ID); conn == nil || !conn.Connected() {
+			if !server.Enabled || !h.connectedServer(userID, server.ID) {
 				continue
 			}
 			wg.Add(1)
 			go func(i int, server pages.SavedServer) {
 				defer wg.Done()
 				projects := h.remoteProjects(ctx, userID, server)
-				conn := h.remoteHub().Get(userID, server.ID)
-				if s := h.remoteSessions.get(userID, server.ID); s != nil && !s.expired && conn != nil && conn.Connected() {
+				if h.connectedServer(userID, server.ID) {
 					groups[i] = &layout.RemoteServer{ID: server.ID, Name: server.Name, Projects: projects}
 				}
 			}(i, server)

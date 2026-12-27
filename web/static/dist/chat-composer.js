@@ -215,6 +215,27 @@
                 if (!picker) {
                     picker = form._destinationPicker = window.createInspectorPicker(form, panel);
                 }
+                renderDestinations(btn, picker, panel, source);
+                btn.dataset.pickerAlign = 'auto';
+                btn.setAttribute('aria-haspopup', 'dialog');
+                panel.setAttribute('aria-label', btn.getAttribute('aria-label') || 'Choose destination');
+                picker.open(btn);
+                window._composerDestinationPicker = picker;
+                if (btn.dataset.serverState) btn._refreshDestinations = function () {
+                    if (!picker.isOpen()) return;
+                    if (btn.parentElement.hidden) return picker.close();
+                    const search = panel.querySelector('input');
+                    const focused = panel.contains(document.activeElement) && document.activeElement.dataset.value;
+                    renderDestinations(btn, picker, panel, source);
+                    picker.setOptionsState('ready');
+                    search.dispatchEvent(new Event('input'));
+                    if (focused) {
+                        const target = panel.querySelector('button[data-value="' + CSS.escape(focused) + '"]');
+                        (target && !target.hidden ? target : search).focus({preventScroll:true});
+                    }
+                };
+            }
+            function renderDestinations(btn, picker, panel, source) {
                 var options = panel.querySelector('[data-options]');
                 options.replaceChildren();
                 source.querySelectorAll('li[data-value]').forEach(function(option) {
@@ -223,6 +244,7 @@
                     item.type = 'button';
                     item.className = 'ov-menu-option w-full';
                     item.dataset.value = option.dataset.value;
+                    item.setAttribute('aria-pressed', String(option.dataset.value === btn.dataset.currentValue));
                     var label = document.createElement('span');
                     label.className = 'min-w-0 break-words text-left';
                     label.textContent = option.textContent.trim();
@@ -241,11 +263,24 @@
                     options.appendChild(item);
                 });
                 btn.dataset.value = btn.dataset.currentValue || '';
-                btn.dataset.pickerAlign = 'auto';
-                btn.setAttribute('aria-haspopup', 'dialog');
-                panel.setAttribute('aria-label', btn.getAttribute('aria-label') || 'Choose destination');
-                picker.open(btn);
-                window._composerDestinationPicker = picker;
+                if (btn.dataset.serverState === 'loading') {
+                    const spinner = document.createElement('span');
+                    spinner.className = 'loading loading-spinner loading-xs m-2';
+                    spinner.setAttribute('role', 'status');
+                    spinner.setAttribute('aria-label', 'Loading servers');
+                    options.append(spinner);
+                } else if (btn.dataset.serverState === 'error') {
+                    const retry = document.createElement('button');
+                    retry.type = 'button';
+                    retry.className = 'ov-menu-option w-full';
+                    retry.textContent = 'Could not load servers. Retry';
+                    retry.onkeydown = event => { if (event.key === 'Enter') event.stopPropagation(); };
+                    retry.onclick = () => {
+                        panel.querySelector('input').focus({preventScroll:true});
+                        btn._retryServers();
+                    };
+                    options.append(retry);
+                }
             }
 
 			function _csHide() {

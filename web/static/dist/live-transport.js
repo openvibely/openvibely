@@ -690,6 +690,22 @@
     // Hold the first snapshot even when the socket connects before the composer mounts.
     // Keep the ordinary page's catalog and each mounted task pane independent.
     const catalogs = new Map([[null, {server:'local'}]]);
+    // One destination snapshot per window, shared across task panes and navigation.
+    let serverCatalogID, serverSnapshot, serverCatalogSupported;
+    function subscribeServers() {
+        serverCatalogID = 'server_catalog-' + (++nextID);
+        if (!connected) return;
+        if (!serverCatalogSupported) return;
+        send({op:'server_catalog', id:serverCatalogID});
+    }
+    function publishServers(data) {
+        serverSnapshot = data;
+        document.dispatchEvent(new CustomEvent('openvibely:server-catalog', {detail:data}));
+    }
+    window.watchServerCatalog = function (retry = false) {
+        if (!serverCatalogID || retry) subscribeServers();
+        return connected && !serverCatalogSupported ? {legacy:true} : serverSnapshot;
+    };
     function subscribeTaskCatalog(catalog, pane) {
         if (!window.taskCatalogEnabled) return;
         catalog.id = 'task_catalog-' + (++nextID);
@@ -841,6 +857,11 @@
                 attempt.success();
                 connected = true;
                 window.taskCatalogEnabled = frame.data?.task_catalog === '1';
+                serverCatalogSupported = frame.data?.server_catalog === '1';
+                if (serverCatalogID) {
+                    if (serverCatalogSupported) subscribeServers();
+                    else publishServers({legacy:true});
+                }
                 catalogs.forEach(subscribeTaskCatalog);
                 subscriptions.forEach(function (entry) { entry.retry.cancel(); entry.retry.start(); });
                 window.dispatchEvent(new CustomEvent('live-transport-connected'));
@@ -848,6 +869,10 @@
             }
             if (frame.event === 'task_model_saved') {
                 modelSaves.get(frame.id)?.(frame.data);
+                return;
+            }
+            if (frame.event === 'server_catalog') {
+                if (frame.id === serverCatalogID && frame.data.user === document.documentElement.dataset.preferenceUserId) publishServers(frame.data);
                 return;
             }
             if (frame.event === 'task_catalog') {

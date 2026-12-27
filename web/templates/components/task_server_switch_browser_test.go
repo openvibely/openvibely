@@ -689,21 +689,55 @@ func TestBrowserFunctional_TaskServerPickerSplitPanes(t *testing.T) {
 			return
 		}
 		fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script>
-<section id="left" data-task-pane></section><section id="right" data-task-pane></section><script>
+<script>
+document.documentElement.dataset.preferenceUserId='tester';
+let requests=0, httpCatalogs=0, socket;
+window.WebSocket=class {
+ static OPEN=1;readyState=1;
+ constructor(){socket=this;setTimeout(()=>this.frame('ready',{server_catalog:'1'}),0)}
+ send(payload){const cmd=JSON.parse(payload);if(cmd.op==='server_catalog'){requests++;this.id=cmd.id}}
+ frame(event,data){this.onmessage({data:JSON.stringify({event,id:this.id,data:{user:'tester',...data}})})}
+};
+</script><script src="/static/retry.js"></script><script src="/static/live-transport.js"></script>
+<div data-remote-server-group></div><section id="left" data-task-pane></section><section id="right" data-task-pane></section><script>
 const catalogs=new Map();
 window.watchTaskCatalog=async({server},pane)=>{
  catalogs.set(pane,server);
- return {user:'',server,options:'{}',selected:'default',html:'<li data-value="auto">Auto</li><li data-value="default">Default</li>'};
+ return {user:'tester',server,options:'{}',selected:'default',html:'<li data-value="auto">Auto</li><li data-value="default">Default</li>'};
 };
 window.fetch=async url=>{
- if(url==='/ui/project-catalog')return new Response('<select data-project-catalog-servers><option value="cloud">Cloud</option></select>');
+ if(url==='/ui/project-catalog')httpCatalogs++;
  return new Response('{}');
 };
 window.addEventListener('load',async()=>{try{
  const wait=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error('timeout '+fn)};
+ const cloud={id:'cloud',name:'Cloud'};
+ const push=(...servers)=>socket.frame('server_catalog',{servers});
  const mount=async id=>{
   await htmx.ajax('GET','/'+id,{target:'#'+id,swap:'innerHTML'});
   const form=document.querySelector('#'+id+' form');
+  if(id==='left'){
+   await wait(()=>socket?.id);
+   const btn=form.querySelector('[data-composer-server]');
+   window._openChatCustomSelectPanel(btn);
+   const panel=document.getElementById(form.id+'-destination-picker');
+   if(!panel.querySelector('.loading-spinner'))throw Error('missing loading indicator');
+   socket.frame('server_catalog',{error:true});
+   const retry=panel.querySelector('[data-options] button:not([data-value])');
+   if(!retry)throw Error('missing retry');
+   retry.click();
+   if(requests!==2)throw Error('retry did not resubscribe');
+   socket.frame('server_catalog',{user:'other',servers:[]});
+   if(!panel.querySelector('.loading-spinner'))throw Error('applied another user catalog');
+   push(cloud);
+   if(!form._destinationPicker.isOpen()||!panel.querySelector('[data-value=cloud]')||panel.querySelector('.loading-spinner'))throw Error('open menu stale');
+   const search=panel.querySelector('input');search.value='cloud';search.dispatchEvent(new Event('input'));
+   push(cloud,{id:'other',name:'Other'});
+   if(!panel.querySelector('[data-value=other]').hidden||search.value!=='cloud')throw Error('search reset');
+   push(cloud);
+   if(panel.querySelector('[data-value=other]'))throw Error('offline server still listed');
+   form._destinationPicker.close();
+  }
   await wait(()=>form.querySelector('[data-task-server-switch]').dataset.loaded==='true');
   if(!form.querySelector('[data-task-server-picker] [data-value="cloud"]'))throw Error('missing option in '+id);
   return form;
@@ -727,6 +761,28 @@ window.addEventListener('load',async()=>{try{
  const replacement=await mount('right');
  await choose(replacement,'cloud');
  if(server(replacement)!=='cloud'||server(left)!=='cloud')throw Error('replacement picker not bound');
+ if(requests!==2||httpCatalogs)throw Error('duplicate catalog requests');
+ const old=socket;old.onclose({code:1006});
+ await wait(()=>socket!==old&&socket.id);
+ if(requests!==3)throw Error('reconnect subscriptions');
+ push({id:'cloud',name:'Studio'});
+ for(const form of [left,replacement]){
+  if(server(form)!=='cloud'||form.querySelector('[data-composer-server] .chat-custom-select-label').textContent!=='Studio')throw Error('destination lost on reconnect');
+ }
+ push();
+ const attempt=new CustomEvent('htmx:beforeRequest',{cancelable:true,detail:{elt:left}});
+ if(left.dispatchEvent(attempt)||server(left)!=='cloud')throw Error('offline choice was submitted or redirected');
+ const button=left.querySelector('[data-composer-server]');
+ if(button.parentElement.hidden)throw Error('cannot switch back to Local');
+ window._openChatCustomSelectPanel(button);
+ const panel=document.getElementById(left.id+'-destination-picker');
+ if(panel.querySelector('[data-value=cloud]'))throw Error('disconnected choice in menu');
+ panel.querySelector('[data-value=local]').click();
+ if(server(left)!=='local'||!button.parentElement.hidden)throw Error('local selection did not hide single server picker');
+ push(cloud);
+ window._openChatCustomSelectPanel(button);
+ push();
+ if(left._destinationPicker.isOpen()||!left.querySelector('[data-task-server-picker]').hidden)throw Error('single server still visible');
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
 </script>`)

@@ -21,6 +21,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/machinetype"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/repokey"
@@ -568,6 +569,21 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		watch.stop = func() { stop(); unwatch() }
 		go h.pushTaskCatalog(catalogCtx, catalog, changed, &pickerOrder, send)
 	}
+	// All task panes share one destination list. Never send saved server records
+	// or fetch their projects just to populate the composer.
+	var serverCatalogID string
+	pushServers := func(servers []pages.SavedServer, err error) {
+		if serverCatalogID == "" {
+			return
+		}
+		choices := make([]map[string]string, 0, len(servers))
+		for _, server := range servers {
+			if server.Enabled && h.connectedServer(remote.SessionOwner(ctx), server.ID) {
+				choices = append(choices, map[string]string{"id": server.ID, "name": server.Name})
+			}
+		}
+		writeFrame(liveFrame{ID: serverCatalogID, Event: "server_catalog", Data: map[string]any{"user": persistence.PreferenceUser(ctx), "servers": choices, "error": err != nil}})
+	}
 	notifyServers := func() {
 		// Refresh in the existing board worker, retaining the viewer's sort and scope.
 		for _, sub := range subscriptions {
@@ -576,13 +592,15 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 		}
 		data := map[string]any{"board_refresh": true}
-		if servers, err := h.serverViews(ctx); err == nil {
+		servers, err := h.serverViews(ctx)
+		pushServers(servers, err)
+		if err == nil {
 			data["statuses"] = pages.ServerConnectionStates(servers)
 		}
 		writeFrame(liveFrame{Event: "servers_changed", Data: data})
 	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"org_id": principal.OrgID, "ui_commands": "1", "git_properties": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"org_id": principal.OrgID, "ui_commands": "1", "git_properties": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "server_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():
@@ -667,6 +685,14 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 			if cmd.ID == "" || len(cmd.ID) > 128 {
 				return nil
+			}
+			if cmd.Op == "server_catalog" {
+				if !authorized() {
+					return nil
+				}
+				serverCatalogID = cmd.ID
+				pushServers(h.loadSavedServers(ctx))
+				continue
 			}
 			if cmd.Op == "task_catalog" {
 				if !authorized() {

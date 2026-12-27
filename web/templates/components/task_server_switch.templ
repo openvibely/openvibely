@@ -126,6 +126,9 @@ templ TaskServerSwitch(taskID, projectID string) {
     // Resolve elements at delivery time; full navigation replaces the composer.
     if(!window._taskMoveLocationBound){
      window._taskMoveLocationBound=true;
+     document.addEventListener('openvibely:server-catalog',event=>{
+      document.querySelectorAll('[data-task-server-switch]').forEach(node=>node._applyServers?.(event.detail));
+     });
      document.addEventListener('task-move-recovered',event=>{
       const root=event.target.closest('[data-task-server-switch]');
       const target=event.detail?.task_id;
@@ -256,9 +259,10 @@ templ TaskServerSwitch(taskID, projectID string) {
     const form=root.closest('form'),button=form?.querySelector('[data-composer-server]');if(!button)return;
     const field=root.querySelector('[name="server_id"]'), options=button.parentElement.querySelector('.chat-custom-select-options');
     const notify=message=>window.showToast?.(message,'info');
-    const current=root.dataset.currentServer,currentName=current==='local'?'Local':root.dataset.currentServerName||'Remote server';
+    const current=root.dataset.currentServer;
+    let currentName=current==='local'?'Local':root.dataset.currentServerName||'Remote server';
     const pendingKey=workspacePrefix+'ov.task-handoff.'+root.dataset.taskId;let destination=current,servers=[],modelRequest=0,modelsReady=true,submittedText=null;
-    // Only remember visibility. The current task supplies the label and the catalog refreshes the options.
+    // The task supplies the label before the first destination snapshot.
     if(current==='local')button.parentElement.hidden=!(window._taskHasRemoteServers??document.querySelector('[data-remote-server-group]'));
     label();
     async function loadModels(){
@@ -287,10 +291,17 @@ templ TaskServerSwitch(taskID, projectID string) {
      }catch(error){if(token===modelRequest){window.ovModelPicker.endTaskLoading(picker);picker.querySelector('.chat-custom-select-label').textContent='Model';notify(error.message);}}
     }
 
-    function label(){button.dataset.currentValue=destination;button.querySelector('.chat-custom-select-label').textContent=destination==='local'?'Local':servers.find(s=>s.id===destination)?.name||currentName;field.value=destination;}
+    function label(){
+     const text=button.querySelector('.chat-custom-select-label');
+     text.textContent=destination===current?currentName:servers.find(s=>s.id===destination)?.name||text.textContent;
+     button.dataset.currentValue=field.value=destination;
+     // A disconnected manual destination must still let the user switch back.
+     if(root.dataset.loaded)button.parentElement.hidden=!servers.length&&destination===current;
+    }
     button.addEventListener('chat-select-change',event=>{destination=event.detail.value;label();loadModels();});
     form.addEventListener('htmx:beforeRequest',event=>{
      if(event.detail.elt!==form||destination===current)return;
+     if(root.dataset.loaded&&!servers.some(s=>s.id===destination)){event.preventDefault();notify('Destination unavailable. Choose another server.');return;}
      if(!modelsReady){event.preventDefault();return;}
      const input=form.querySelector('[name="message"]');
      event.detail.xhr._handoffGeneration=window.openVibelyNavigationGeneration?.();
@@ -348,21 +359,44 @@ templ TaskServerSwitch(taskID, projectID string) {
      const restore=()=>positions.forEach(([id,top])=>{const el=document.getElementById(id);if(el)el.scrollTop=top;});
      navigateMove(root,url,'The task has moved, but its conversation could not be loaded. Reconnect and try again.',restore);
     });
-    (async()=>{
-     const response=await fetch('/ui/project-catalog');if(!response.ok)throw Error('Could not load servers');
-     const doc=new DOMParser().parseFromString(await response.text(),'text/html');if(!root.isConnected)return;
-     servers=Array.from(doc.querySelectorAll('[data-project-catalog-servers] option'),item=>({id:item.value,name:item.textContent}));
-     window._taskHasRemoteServers=servers.length>0;
-     servers=servers.filter(s=>s.id!==current);
+    function status(state){
+     button.dataset.serverState=state;
+     if(state==='error')button.parentElement.hidden=false;
+     button._refreshDestinations?.();
+    }
+    // Older servers and standalone forms may not have the live catalog.
+    async function legacyServers(){
+     try{
+      const response=await fetch('/ui/project-catalog');if(!response.ok)throw Error();
+      const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+      if(root.isConnected)applyServers({servers:Array.from(doc.querySelectorAll('[data-project-catalog-servers] option'),item=>({id:item.value,name:item.textContent}))});
+     }catch(_){status('error');}
+    }
+    function applyServers(data){
+     if(data?.legacy)return legacyServers();
+     if(!data)return status('loading');
+     if(data.error)return status('error');
+     window._taskHasRemoteServers=data.servers.length>0;
+     currentName=data.servers.find(s=>s.id===current)?.name||currentName;
+     servers=data.servers.filter(s=>s.id!==current);
      if(current!=='local')servers.unshift({id:'local',name:'Local'});
-     options.replaceChildren();for(const server of [{id:current,name:currentName},...servers]){const item=document.createElement('li');item.dataset.value=server.id;item.textContent=server.name;options.appendChild(item);}
-     button.parentElement.hidden=!servers.length;
-     try{const saved=JSON.parse(sessionStorage.getItem(pendingKey)||'null');if(saved&&servers.some(s=>s.id===saved.destination)){
+     const icons=document.getElementById('live-machine-icons')?.content;
+     options.replaceChildren();
+     for(const server of [{id:current,name:currentName},...servers]){
+      const item=document.createElement('li');item.dataset.value=server.id;item.textContent=server.name;
+      const icon=server.id!=='local'&&icons?.querySelector('[data-server="'+CSS.escape(server.id)+'"] svg');
+      if(icon){const span=document.createElement('span');span.dataset.serverIcon='';span.className='inline-flex shrink-0 [&_svg]:w-3.5 [&_svg]:h-3.5';span.append(icon.cloneNode(true));item.append(span);}
+      options.append(item);
+     }
+     if(!root.dataset.loaded)try{const saved=JSON.parse(sessionStorage.getItem(pendingKey)||'null');if(saved&&servers.some(s=>s.id===saved.destination)){
       const input=form.querySelector('[name="message"]');if(input&&!input.value){input.value=saved.message;input.dispatchEvent(new Event('input',{bubbles:true}));}
       if(!modelRequest){destination=saved.destination;loadModels();}
      }}catch(_){}
-     label();root.dataset.loaded='true';
-    })().catch(error=>notify(error.message));
+     root.dataset.loaded='true';label();status('ready');
+    }
+    root._applyServers=applyServers;
+    button._retryServers=()=>{status('loading');if(!window.watchServerCatalog||window.watchServerCatalog(true)?.legacy)legacyServers();};
+    applyServers(window.watchServerCatalog?window.watchServerCatalog():{legacy:true});
    })();
   </script>
  </div>
