@@ -292,6 +292,8 @@ func TestCancelledUpdateRemainsAvailableForManualRetry(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			finished := make(chan struct{})
+			c.wakeDispatch = func() { close(finished) }
 			c.StartRecovery(ctx)
 			for n := 0; n < 3; n++ {
 				if err := c.checkAndAutoUpdate(ctx); err != nil {
@@ -305,7 +307,12 @@ func TestCancelledUpdateRemainsAvailableForManualRetry(t *testing.T) {
 			if err := c.Accept(ctx, time.Minute); err != nil {
 				t.Fatal(err)
 			}
-			waitForCoordinatorState(t, c, StateSucceeded)
+			// Completion wakes dispatch only after the terminal state is persisted.
+			// Synchronize with that event before asserting or removing the state files.
+			<-finished
+			if state := c.Snapshot().State; state != StateSucceeded {
+				t.Fatalf("coordinator state = %q, want %q", state, StateSucceeded)
+			}
 			if installer.stages.Load() != 1 || installer.applies.Load() != 1 {
 				t.Fatalf("manual retry: stages=%d applies=%d", installer.stages.Load(), installer.applies.Load())
 			}

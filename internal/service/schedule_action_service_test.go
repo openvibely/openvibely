@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -1193,20 +1194,27 @@ func TestScheduleActionModifyAfterOccurrenceMove(t *testing.T) {
 		})
 	}
 	t.Run("weekly at an explicit time uses the upcoming day of an ongoing series", func(t *testing.T) {
-		now := time.Now().UTC()
-		upcoming := now.Add(12 * time.Hour).Truncate(time.Hour)
-		row := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: upcoming.AddDate(0, 0, -10), NextRun: &upcoming, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
-		require.NoError(t, env.Schedules.Create(ctx, row))
-		require.NoError(t, env.Schedules.UpdateBatchForProject(ctx, project.ID, []string{row.ID}, func(stored *models.Schedule) error {
-			return stored.MoveOccurrences([]int64{upcoming.Unix(), upcoming.AddDate(0, 0, 7).Unix()}, func(slot time.Time) time.Time { return slot.Add(2 * time.Hour) }, now)
-		}))
-		_, err := svc.Modify(ctx, project.ID, ModifyScheduleRequest{ScheduleID: row.ID, Repeat: "weekly", Time: upcoming.Format("15:04")})
-		require.NoError(t, err)
-		saved, err := env.Schedules.GetByID(ctx, row.ID)
-		require.NoError(t, err)
-		require.Equal(t, &upcoming, saved.NextRun)
-		later := upcoming.AddDate(0, 0, 7).Add(2 * time.Hour)
-		require.Equal(t, &later, saved.ComputeNextRun(upcoming))
+		for _, hour := range []int{12, 22, 23} {
+			t.Run(fmt.Sprintf("%02d:00", hour), func(t *testing.T) {
+				now := time.Now().UTC()
+				upcoming := time.Date(now.Year(), now.Month(), now.Day(), hour, 0, 0, 0, time.UTC)
+				if !upcoming.After(now) {
+					upcoming = upcoming.AddDate(0, 0, 1)
+				}
+				row := &models.Schedule{TaskID: task.ID, Timezone: "UTC", RunAt: upcoming.AddDate(0, 0, -10), NextRun: &upcoming, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}
+				require.NoError(t, env.Schedules.Create(ctx, row))
+				require.NoError(t, env.Schedules.UpdateBatchForProject(ctx, project.ID, []string{row.ID}, func(stored *models.Schedule) error {
+					return stored.MoveOccurrences([]int64{upcoming.Unix(), upcoming.AddDate(0, 0, 7).Unix()}, func(slot time.Time) time.Time { return slot.Add(2 * time.Hour) }, now)
+				}))
+				_, err := svc.Modify(ctx, project.ID, ModifyScheduleRequest{ScheduleID: row.ID, Repeat: "weekly", Time: upcoming.Format("15:04")})
+				require.NoError(t, err)
+				saved, err := env.Schedules.GetByID(ctx, row.ID)
+				require.NoError(t, err)
+				require.Equal(t, &upcoming, saved.NextRun)
+				later := upcoming.AddDate(0, 0, 7).Add(2 * time.Hour)
+				require.Equal(t, &later, saved.ComputeNextRun(upcoming))
+			})
+		}
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -26,6 +27,10 @@ func TestGuardBrowserProcessAddsMockKeychainOnlyForChrome(t *testing.T) {
 			GuardBrowserProcess(cmd)
 			if got := slices.Contains(cmd.Args, "--use-mock-keychain"); got != test.wantMockFlag {
 				t.Fatalf("mock-keychain flag present = %v, want %v; args = %q", got, test.wantMockFlag, cmd.Args)
+			}
+			wantDisableCrashpad := test.wantMockFlag && runtime.GOOS == "darwin"
+			if got := slices.Contains(cmd.Args, "--disable-crashpad-for-testing"); got != wantDisableCrashpad {
+				t.Fatalf("disable-crashpad flag present = %v, want %v; args = %q", got, wantDisableCrashpad, cmd.Args)
 			}
 			if !slices.Contains(cmd.Args, "original-argument") {
 				t.Fatalf("original argument lost: %q", cmd.Args)

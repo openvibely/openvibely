@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -261,7 +262,16 @@ document.getElementById('result').textContent='provider-form-pass';
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--dump-dom", "--virtual-time-budget=5000", "--user-data-dir="+t.TempDir(), srv.URL).CombinedOutput()
+	// Pipe capture intermittently truncated Chrome's DOM dump at 128 KiB.
+	// Write directly to a file so the complete result is retained.
+	output, err := os.CreateTemp(t.TempDir(), "provider-dom-*.html")
+	require.NoError(t, err)
+	defer output.Close()
+	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--dump-dom", "--virtual-time-budget=5000", "--user-data-dir="+t.TempDir(), srv.URL)
+	cmd.Stdout, cmd.Stderr = output, output
+	err = cmd.Run()
+	out, readErr := os.ReadFile(output.Name())
+	require.NoError(t, readErr)
 	// Chrome on macOS can exit nonzero during teardown after dumping a
 	// successful DOM; assert the executed fixture result, as other browser tests do.
 	if strings.Contains(string(out), `<div id="result">provider-form-pass</div>`) {
