@@ -187,8 +187,15 @@ func (v *AutomationSaveValidator) capabilityIssues(ctx context.Context, projectI
 		return nil, nil
 	}
 
-	authConfigured := false
-	if v.settingsRepo != nil {
+	repo, repoErr := resolveAutomationProjectGitHubRepository(ctx, v.githubConnection, project)
+	managed, authConfigured := managedAutomationGitHub(ctx, v.githubConnection, repo)
+	if !managed && v.githubConnection != nil {
+		status, err := v.githubConnection.GetConnectionStatus(ctx)
+		if err != nil {
+			return nil, err
+		}
+		authConfigured = status.authConfigured()
+	} else if !managed && v.settingsRepo != nil {
 		mode, err := v.settingsRepo.Get(ctx, GitHubSettingAuthMode)
 		if err != nil {
 			return nil, err
@@ -220,15 +227,12 @@ func (v *AutomationSaveValidator) capabilityIssues(ctx context.Context, projectI
 			authConfigured = strings.TrimSpace(appID) != "" && strings.TrimSpace(appSlug) != "" && strings.TrimSpace(privateKey) != "" && strings.TrimSpace(installationID) != ""
 		}
 	}
-	if v.githubConnection != nil {
-		status, err := v.githubConnection.GetConnectionStatus(ctx)
-		if err != nil {
-			return nil, err
-		}
-		authConfigured = status.authConfigured()
-	}
 	if !authConfigured {
-		issues = append(issues, models.AutomationValidationIssue{Code: "github_auth_unavailable", Message: "Configure the selected GitHub authentication mode before saving this Automation."})
+		message := "Configure the selected GitHub authentication mode before saving this Automation."
+		if managed {
+			message = "Assign an enabled GitHub connection with read access to the project repository. Choose a project default if multiple connections qualify."
+		}
+		issues = append(issues, models.AutomationValidationIssue{Code: "github_auth_unavailable", Message: message})
 	}
 
 	inboxReady, err := automationGitHubAuthorizedInboxReady(ctx, v.githubAuthRepo)
@@ -238,7 +242,7 @@ func (v *AutomationSaveValidator) capabilityIssues(ctx context.Context, projectI
 	if !inboxReady {
 		issues = append(issues, models.AutomationValidationIssue{Code: "github_approval_inbox_unavailable", Message: "Add at least one GitHub Authorized User before saving this Automation."})
 	}
-	if _, err := resolveAutomationProjectGitHubRepository(ctx, v.githubConnection, project); err != nil {
+	if repoErr != nil {
 		issues = append(issues, models.AutomationValidationIssue{Code: "github_repository_unavailable", Message: "Configure a project GitHub repository URL or a GitHub remote in the project's local checkout before saving this Automation."})
 	}
 	return issues, nil

@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -256,6 +257,13 @@ func TestNativeChannelGitHub(t *testing.T) {
 	nativePolicy(t, ctx, db, p.ID, "github", nativeMode("actions.read", "allow"), nativeMode("actions.comment", "ask"), nativeList("", "outbound.repository", "github.com/acme/repo"))
 	repo, err := ResolveGitHubToolRepository(ctx, g, p.ID, "https://github.com/acme/repo", p)
 	require.NoError(t, err)
+	checkAutomation := func(actor context.Context, want bool) {
+		t.Helper()
+		managed, configured := managedAutomationGitHub(actor, g, repo)
+		require.True(t, managed)
+		require.Equal(t, want, configured)
+	}
+	checkAutomation(ctx, true)
 	_, err = g.GetIssue(ctx, repo, 3)
 	require.NoError(t, err)
 	other, err := ResolveGitHubToolRepository(ctx, g, p.ID, "https://github.com/acme/other", p)
@@ -273,6 +281,7 @@ func TestNativeChannelGitHub(t *testing.T) {
 		require.Error(t, err, op)
 	}
 	outsider := models.WithPrincipal(ctx, models.Principal{UserID: "bob", OrgID: models.DefaultOrgID})
+	checkAutomation(outsider, false)
 	_, err = g.GetIssue(outsider, repo, 3)
 	require.Error(t, err)
 	require.ErrorIs(t, g.CommentOnIssue(ctx, repo, 3, "review this"), channel.ErrReview)
@@ -285,6 +294,7 @@ func TestNativeChannelGitHub(t *testing.T) {
 	require.Equal(t, []string{"/repos/acme/repo/issues/3", "/repos/acme/repo/issues/3/comments"}, calls)
 	_, err = g.DeletePersonalConnection(ctx, 1)
 	require.NoError(t, err)
+	checkAutomation(ctx, false)
 	_, err = g.GetIssue(ctx, repo, 3)
 	require.Error(t, err)
 	require.Len(t, calls, 2)
@@ -715,4 +725,76 @@ func TestNativeChannelMailboxDisconnectRequiresOriginalKey(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, saved.Password)
 	require.Equal(t, cfg.SMTPHost, saved.SMTPHost)
+}
+
+func TestNativeChannelGitHubAutomation(t *testing.T) {
+	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	r.ConfigureConnections(db, nil, db.Authorize)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	g := NewGitHubService(env.Settings, "1", "fixture", "unused", "")
+	g.SetChannelMessageRouter(r)
+	r.OpenNative(nil, g, "")
+	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("validation contacted GitHub")
+		return nil, nil
+	})}
+	p.RepoURL = "https://github.com/acme/repo"
+	require.NoError(t, env.Projects.Update(ctx, p))
+	require.NoError(t, env.Settings.Set(ctx, GitHubSettingAuthMode, GitHubAuthModeApp))
+	builder := NewAutomationCapabilitySnapshotBuilder(env.Projects, nil, nil, env.Settings)
+	builder.SetGitHubAuthRepository(env.GitHubAuth)
+	builder.SetGitHubConnectionProvider(g)
+	validator := NewAutomationSaveValidator(nil, nil)
+	validator.SetCapabilityDependencies(env.Projects, env.Settings, env.GitHubAuth)
+	validator.SetGitHubConnectionProvider(g)
+	candidate := models.AutomationDraftCandidate{Nodes: []models.AutomationDraftNode{{Role: "github_inbox"}}}
+	check := func(code string) {
+		t.Helper()
+		snapshot, err := builder.Build(ctx, p.ID)
+		require.NoError(t, err)
+		issues, err := validator.capabilityIssues(ctx, p.ID, candidate)
+		require.NoError(t, err)
+		if code == "" {
+			require.Empty(t, issues)
+		} else {
+			require.Len(t, issues, 1)
+			require.Equal(t, code, issues[0].Code)
+		}
+		require.Equal(t, code == "", snapshot.Integrations["github"].Configured)
+	}
+	add := func(id string) {
+		binding, err := json.Marshal(gitBinding{API: "https://api.github.com", Installation: id, AppID: "1"})
+		require.NoError(t, err)
+		c := channel.Connection{ID: id, Provider: "github", Scope: "github.com", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Account: "app:" + id, CredentialRef: "native:app", Config: string(binding), Enabled: true}
+		require.NoError(t, r.native.db.SaveNative(ctx, p.ID, c, channel.Assignment{Active: true}, nil, false))
+	}
+	add("11")
+	nativePolicy(t, ctx, db, p.ID, "github", nativeMode("actions.read", "allow"), nativeList("", "outbound.repository", "github.com/acme/repo"))
+	check("github_approval_inbox_unavailable")
+	require.NoError(t, env.GitHubAuth.UpsertAuthorizedActor(ctx, &models.GitHubAuthorizedActor{GitHubLogin: "automation-bot"}))
+	check("")
+	// A global installation cannot rescue ambiguous, denied or revoked access.
+	require.NoError(t, env.Settings.Set(ctx, githubSettingInstallationID, "99"))
+	add("12")
+	check("github_auth_unavailable")
+	require.NoError(t, db.Assign(ctx, p.ID, "11", true, true, 1))
+	check("")
+	nativePolicy(t, ctx, db, p.ID, "github", channel.Edit{IDs: []string{"11"}, Field: "actions.read", Op: "mode", Mode: "off"})
+	check("github_auth_unavailable")
+	nativePolicy(t, ctx, db, p.ID, "github", channel.Edit{IDs: []string{"11"}, Field: "actions.read", Op: "mode", Mode: "allow"})
+	p.RepoURL = "https://github.com/acme/other"
+	require.NoError(t, env.Projects.Update(ctx, p))
+	check("github_auth_unavailable")
+	p.RepoURL = "https://github.com/acme/repo"
+	require.NoError(t, env.Projects.Update(ctx, p))
+	require.NoError(t, db.Assign(ctx, p.ID, "12", false, false, 1))
+	require.NoError(t, r.ManageNative(ctx, p.ID, NativeChange{Provider: "github", ID: "11", Revision: 1, Operation: "disable", Assignment: channel.Assignment{Active: true, Default: true, Revision: 2}}))
+	check("github_auth_unavailable")
+	require.NoError(t, db.Assign(ctx, p.ID, "11", false, false, 3))
+	check("github_auth_unavailable")
+	p = &models.Project{Name: "Unmanaged", RepoURL: p.RepoURL}
+	require.NoError(t, env.Projects.Create(ctx, p))
+	check("")
 }

@@ -13,6 +13,33 @@ import (
 
 func (s *GitHubService) SetChannelMessageRouter(r *ChannelMessageRouter) { s.channelRouter = r }
 
+// managedAutomationGitHub checks the same repository read grant as the inbox,
+// without requesting an installation token or sending a GitHub request.
+// Only an absent assignment may defer to the global configuration.
+func managedAutomationGitHub(ctx context.Context, provider automationGitHubConnectionProvider, repo *GitHubRepoRef) (managed, configured bool) {
+	s, ok := provider.(*GitHubService)
+	if !ok || s.channelRouter == nil || s.channelRouter.native == nil || repo == nil {
+		return false, false
+	}
+	host, err := githubRepositoryWebHost(repo)
+	if err != nil {
+		return true, false
+	}
+	ctx = s.personalContext(ctx)
+	o, config, err := s.channelRouter.native.db.ResolveGitHub(ctx, repo.ProjectID, strings.ToLower(host), repo.ConnectionID)
+	if err != nil {
+		return true, false
+	}
+	if o.Assignment == 0 {
+		return repo.ConnectionID != "", false
+	}
+	p, _ := models.PrincipalFromContext(ctx)
+	o.Principal = p.UserID
+	a := channel.Action{Origin: o, Operation: "read", Kind: "repository", Target: strings.ToLower(host + "/" + repo.FullName)}
+	_, err = s.bindGitHub(ctx, a, repo, config)
+	return true, err == nil
+}
+
 // A managed GitHub operation must use the selected installation's adapter. It
 // must never borrow the singleton token, retry policy or default API host.
 func (s *GitHubService) managedOperation(caller *context.Context, repo *GitHubRepoRef, op, method string, input, output any) (bool, error) {
