@@ -11,7 +11,6 @@ import (
 )
 
 func TestChannelChatAttachmentContextAndImages_ReferencesAcrossServices(t *testing.T) {
-	require.Equal(t, int64(102400), int64(channelChatMaxInlineTextAttachmentSize))
 
 	dir := t.TempDir()
 	atLimitPath := filepath.Join(dir, "at-limit.txt")

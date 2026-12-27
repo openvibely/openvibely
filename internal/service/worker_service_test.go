@@ -174,7 +174,6 @@ func TestWorkerService_ModelSlotEnforcesLimit(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	ctx := testOrgContext(t)
 
-	// Create a model with max_workers=2
 	agent := &models.LLMConfig{
 		Name:       "Test Model",
 		Provider:   models.ProviderAnthropic,
@@ -195,17 +194,14 @@ func TestWorkerService_ModelSlotEnforcesLimit(t *testing.T) {
 		llmConfigRepo: llmConfigRepo,
 	}
 
-	// Acquire slot 1 — should succeed
 	if !ws.tryAcquireModelSlot(agent.ID) {
 		t.Error("expected to acquire first model slot")
 	}
 
-	// Acquire slot 2 — should succeed
 	if !ws.tryAcquireModelSlot(agent.ID) {
 		t.Error("expected to acquire second model slot")
 	}
 
-	// Acquire slot 3 — should fail (limit is 2)
 	if ws.tryAcquireModelSlot(agent.ID) {
 		t.Error("expected model slot acquisition to fail at capacity")
 	}
@@ -214,10 +210,8 @@ func TestWorkerService_ModelSlotEnforcesLimit(t *testing.T) {
 		t.Errorf("expected ModelRunning=2, got %d", ws.ModelRunning(agent.ID))
 	}
 
-	// Release one slot
 	ws.releaseModelSlot(agent.ID)
 
-	// Now acquiring should succeed again
 	if !ws.tryAcquireModelSlot(agent.ID) {
 		t.Error("expected to acquire model slot after release")
 	}
@@ -228,7 +222,6 @@ func TestWorkerService_ModelSlotWorkerIsolation(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	ctx := testOrgContext(t)
 
-	// Create two models with max_workers=1 each
 	agentA := &models.LLMConfig{
 		Name:       "Model A",
 		Provider:   models.ProviderAnthropic,
@@ -262,12 +255,10 @@ func TestWorkerService_ModelSlotWorkerIsolation(t *testing.T) {
 		llmConfigRepo: llmConfigRepo,
 	}
 
-	// Acquire slot for Model A — should succeed
 	if !ws.tryAcquireModelSlot(agentA.ID) {
 		t.Error("expected to acquire Model A slot")
 	}
 
-	// Model A is at capacity — should fail
 	if ws.tryAcquireModelSlot(agentA.ID) {
 		t.Error("expected Model A slot to be at capacity")
 	}
@@ -367,7 +358,6 @@ func TestWorkerService_ModelSlotConcurrentAccess(t *testing.T) {
 		llmConfigRepo: llmConfigRepo,
 	}
 
-	// Launch 20 goroutines trying to acquire slots concurrently
 	var wg sync.WaitGroup
 	acquired := make(chan bool, 20)
 
@@ -404,7 +394,6 @@ func TestWorkerService_ResolveAgentConfigID(t *testing.T) {
 	projectRepo := env.Projects
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	// Create a default agent
 	defaultAgent := &models.LLMConfig{
 		Name:       "Default Agent",
 		Provider:   models.ProviderAnthropic,
@@ -417,7 +406,6 @@ func TestWorkerService_ResolveAgentConfigID(t *testing.T) {
 		t.Fatalf("Create default agent: %v", err)
 	}
 
-	// Create a second agent
 	specificAgent := &models.LLMConfig{
 		Name:       "Specific Agent",
 		Provider:   models.ProviderAnthropic,
@@ -487,7 +475,6 @@ func TestWorkerService_ScheduledTaskNotDroppedOnRequeue(t *testing.T) {
 	projectRepo := db.Projects
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	// Create a project with max_workers=1
 	maxWorkers := 1
 	project := &models.Project{
 		Name:       "Test Project",
@@ -497,7 +484,6 @@ func TestWorkerService_ScheduledTaskNotDroppedOnRequeue(t *testing.T) {
 		t.Fatalf("Create project: %v", err)
 	}
 
-	// Create a scheduled task
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Scheduled Task",
@@ -521,7 +507,6 @@ func TestWorkerService_ScheduledTaskNotDroppedOnRequeue(t *testing.T) {
 	// Simulate: project is at capacity (1 task running)
 	ws.tryAcquireProjectSlot(project.ID)
 
-	// Now try to acquire another slot — should fail (at capacity)
 	if ws.tryAcquireProjectSlot(project.ID) {
 		t.Fatal("expected project slot acquisition to fail at capacity")
 	}
@@ -541,7 +526,6 @@ func TestWorkerService_ScheduledTaskNotDroppedOnRequeue(t *testing.T) {
 			dbTask.Category, dbTask.Status)
 	}
 
-	// Release the slot
 	ws.releaseProjectSlot(project.ID)
 }
 
@@ -572,7 +556,6 @@ func TestWorkerService_AcquireModelSlotBlocking(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	ctx := testOrgContext(t)
 
-	// Create a model with max_workers=1
 	agent := &models.LLMConfig{
 		Name:       "Blocking Test Model",
 		Provider:   models.ProviderAnthropic,
@@ -593,7 +576,6 @@ func TestWorkerService_AcquireModelSlotBlocking(t *testing.T) {
 		llmConfigRepo: llmConfigRepo,
 	}
 
-	// Acquire the only slot
 	if err := ws.AcquireModelSlot(ctx, agent.ID); err != nil {
 		t.Fatalf("first AcquireModelSlot: %v", err)
 	}
@@ -601,17 +583,14 @@ func TestWorkerService_AcquireModelSlotBlocking(t *testing.T) {
 		t.Errorf("expected ModelRunning=1, got %d", ws.ModelRunning(agent.ID))
 	}
 
-	// Try to acquire again with a short timeout — should fail (slot full)
 	shortCtx, shortCancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer shortCancel()
 	if err := ws.AcquireModelSlot(shortCtx, agent.ID); err == nil {
 		t.Error("expected AcquireModelSlot to fail when at capacity with short timeout")
 	}
 
-	// Release the slot
 	ws.ReleaseModelSlot(agent.ID)
 
-	// Now acquiring should succeed
 	if err := ws.AcquireModelSlot(ctx, agent.ID); err != nil {
 		t.Errorf("AcquireModelSlot after release: %v", err)
 	}
@@ -623,7 +602,6 @@ func TestWorkerService_AcquireModelSlotBlocksAndUnblocks(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	ctx := testOrgContext(t)
 
-	// Create a model with max_workers=1
 	agent := &models.LLMConfig{
 		Name:       "Block Unblock Model",
 		Provider:   models.ProviderAnthropic,
@@ -644,24 +622,20 @@ func TestWorkerService_AcquireModelSlotBlocksAndUnblocks(t *testing.T) {
 		llmConfigRepo: llmConfigRepo,
 	}
 
-	// Acquire the only slot
 	if err := ws.AcquireModelSlot(ctx, agent.ID); err != nil {
 		t.Fatalf("first AcquireModelSlot: %v", err)
 	}
 
-	// Start a goroutine that tries to acquire (will block)
 	acquired := make(chan struct{})
 	go func() {
 		_ = ws.AcquireModelSlot(ctx, agent.ID)
 		close(acquired)
 	}()
 
-	// Verify it doesn't acquire immediately
 	select {
 	case <-acquired:
 		t.Fatal("expected AcquireModelSlot to block when at capacity")
 	case <-time.After(200 * time.Millisecond):
-		// Good — still blocked
 	}
 
 	// Release the slot — the blocked goroutine should acquire it
@@ -669,7 +643,6 @@ func TestWorkerService_AcquireModelSlotBlocksAndUnblocks(t *testing.T) {
 
 	select {
 	case <-acquired:
-		// Good — acquired after release
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected blocked AcquireModelSlot to complete after release")
 	}
@@ -694,7 +667,6 @@ func TestWorkerService_AcquireModelSlotNoLimitNoBlock(t *testing.T) {
 		}
 	}
 
-	// Empty ID should succeed
 	if err := ws.AcquireModelSlot(ctx, ""); err != nil {
 		t.Errorf("AcquireModelSlot with empty ID: %v", err)
 	}
@@ -705,7 +677,6 @@ func TestWorkerService_GetModelWorkerTimeout(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	ctx := testOrgContext(t)
 
-	// Create a model with worker_timeout=120
 	agent := &models.LLMConfig{
 		Name:          "Timeout Model",
 		Provider:      models.ProviderAnthropic,
@@ -718,7 +689,6 @@ func TestWorkerService_GetModelWorkerTimeout(t *testing.T) {
 		t.Fatalf("Create agent: %v", err)
 	}
 
-	// Create a model with no timeout
 	agentNoTimeout := &models.LLMConfig{
 		Name:       "No Timeout Model",
 		Provider:   models.ProviderAnthropic,
@@ -738,7 +708,6 @@ func TestWorkerService_GetModelWorkerTimeout(t *testing.T) {
 		llmConfigRepo: llmConfigRepo,
 	}
 
-	// Model with timeout should return 120s
 	timeout := ws.GetModelWorkerTimeout(agent.ID)
 	if timeout != 120*time.Second {
 		t.Errorf("expected timeout=120s, got %v", timeout)
@@ -759,19 +728,16 @@ func TestWorkerService_GetModelWorkerTimeout(t *testing.T) {
 		}
 	}
 
-	// Model without timeout should return 0
 	timeout = ws.GetModelWorkerTimeout(agentNoTimeout.ID)
 	if timeout != 0 {
 		t.Errorf("expected timeout=0, got %v", timeout)
 	}
 
-	// Empty ID should return 0
 	timeout = ws.GetModelWorkerTimeout("")
 	if timeout != 0 {
 		t.Errorf("expected timeout=0 for empty ID, got %v", timeout)
 	}
 
-	// No repo should return 0
 	wsNoRepo := &WorkerService{
 		pending:     make(map[string]bool),
 		numWorkers:  0,
@@ -789,7 +755,6 @@ func TestLLMConfigRepo_MaxWorkers(t *testing.T) {
 	repo := env.LLMConfigs
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
-	// Create a model with max_workers and worker_timeout
 	config := &models.LLMConfig{
 		Name:          "Worker Config Test",
 		Provider:      models.ProviderAnthropic,
@@ -803,7 +768,6 @@ func TestLLMConfigRepo_MaxWorkers(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	// Verify the values were persisted
 	fetched, err := repo.GetByID(ctx, config.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
@@ -815,14 +779,12 @@ func TestLLMConfigRepo_MaxWorkers(t *testing.T) {
 		t.Errorf("expected WorkerTimeout=300, got %d", fetched.WorkerTimeout)
 	}
 
-	// Update the values
 	fetched.MaxWorkers = 5
 	fetched.WorkerTimeout = 600
 	if err := repo.Update(ctx, fetched); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 
-	// Verify update
 	updated, err := repo.GetByID(ctx, config.ID)
 	if err != nil {
 		t.Fatalf("GetByID after update: %v", err)
@@ -840,7 +802,6 @@ func TestLLMConfigRepo_MaxWorkersDefaultZero(t *testing.T) {
 	repo := env.LLMConfigs
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
-	// Create a model without setting max_workers — should default to 0
 	config := &models.LLMConfig{
 		Name:       "Default Worker Config",
 		Provider:   models.ProviderAnthropic,
@@ -1026,7 +987,6 @@ func TestWorkerService_TryAcquireProjectSlot(t *testing.T) {
 	projectRepo := env.Projects
 	ctx := testOrgContext(t)
 
-	// Create a project with max_workers=2
 	maxWorkers := 2
 	project := &models.Project{Name: "slot-test", MaxWorkers: &maxWorkers}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -1041,12 +1001,10 @@ func TestWorkerService_TryAcquireProjectSlot(t *testing.T) {
 		projectRepo: projectRepo,
 	}
 
-	// Initially zero
 	if ws.TotalRunning() != 0 {
 		t.Fatalf("expected TotalRunning=0, got %d", ws.TotalRunning())
 	}
 
-	// First slot should succeed
 	if !ws.TryAcquireProjectSlot(project.ID) {
 		t.Fatal("expected first TryAcquireProjectSlot to succeed")
 	}
@@ -1057,7 +1015,6 @@ func TestWorkerService_TryAcquireProjectSlot(t *testing.T) {
 		t.Errorf("expected ProjectRunning=1, got %d", ws.ProjectRunning(project.ID))
 	}
 
-	// Second slot should succeed (limit is 2)
 	if !ws.TryAcquireProjectSlot(project.ID) {
 		t.Fatal("expected second TryAcquireProjectSlot to succeed")
 	}
@@ -1065,7 +1022,6 @@ func TestWorkerService_TryAcquireProjectSlot(t *testing.T) {
 		t.Errorf("expected TotalRunning=2, got %d", ws.TotalRunning())
 	}
 
-	// Third slot should FAIL (at capacity)
 	if ws.TryAcquireProjectSlot(project.ID) {
 		t.Fatal("expected third TryAcquireProjectSlot to fail (at capacity)")
 	}
@@ -1073,18 +1029,15 @@ func TestWorkerService_TryAcquireProjectSlot(t *testing.T) {
 		t.Errorf("expected TotalRunning still 2, got %d", ws.TotalRunning())
 	}
 
-	// Release one slot
 	ws.ReleaseProjectSlot(project.ID)
 	if ws.TotalRunning() != 1 {
 		t.Errorf("expected TotalRunning=1 after release, got %d", ws.TotalRunning())
 	}
 
-	// Now should succeed again
 	if !ws.TryAcquireProjectSlot(project.ID) {
 		t.Fatal("expected TryAcquireProjectSlot to succeed after release")
 	}
 
-	// Release all
 	ws.ReleaseProjectSlot(project.ID)
 	ws.ReleaseProjectSlot(project.ID)
 	if ws.TotalRunning() != 0 {
@@ -1097,7 +1050,6 @@ func TestWorkerService_HasProjectCapacity(t *testing.T) {
 	projectRepo := env.Projects
 	ctx := testOrgContext(t)
 
-	// Create a project with max_workers=1
 	maxWorkers := 1
 	project := &models.Project{Name: "capacity-test", MaxWorkers: &maxWorkers}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -1112,25 +1064,20 @@ func TestWorkerService_HasProjectCapacity(t *testing.T) {
 		projectRepo: projectRepo,
 	}
 
-	// Initially has capacity
 	if !ws.HasProjectCapacity(project.ID) {
 		t.Fatal("expected HasProjectCapacity=true initially")
 	}
 
-	// Acquire the only slot
 	if !ws.TryAcquireProjectSlot(project.ID) {
 		t.Fatal("expected TryAcquireProjectSlot to succeed")
 	}
 
-	// Now at capacity
 	if ws.HasProjectCapacity(project.ID) {
 		t.Fatal("expected HasProjectCapacity=false at capacity")
 	}
 
-	// Release slot
 	ws.ReleaseProjectSlot(project.ID)
 
-	// Has capacity again
 	if !ws.HasProjectCapacity(project.ID) {
 		t.Fatal("expected HasProjectCapacity=true after release")
 	}
@@ -1191,7 +1138,6 @@ func TestWorkerService_AcquireProjectSlotBlocking(t *testing.T) {
 		projectRepo: projectRepo,
 	}
 
-	// Acquire the only slot
 	if err := ws.AcquireProjectSlot(ctx, project.ID); err != nil {
 		t.Fatalf("first AcquireProjectSlot: %v", err)
 	}
@@ -1199,17 +1145,14 @@ func TestWorkerService_AcquireProjectSlotBlocking(t *testing.T) {
 		t.Errorf("expected ProjectRunning=1, got %d", ws.ProjectRunning(project.ID))
 	}
 
-	// Try to acquire again with a short timeout — should fail (slot full)
 	shortCtx, shortCancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer shortCancel()
 	if err := ws.AcquireProjectSlot(shortCtx, project.ID); err == nil {
 		t.Error("expected AcquireProjectSlot to fail when at capacity with short timeout")
 	}
 
-	// Release the slot
 	ws.ReleaseProjectSlot(project.ID)
 
-	// Now acquiring should succeed
 	if err := ws.AcquireProjectSlot(ctx, project.ID); err != nil {
 		t.Errorf("AcquireProjectSlot after release: %v", err)
 	}
@@ -1235,24 +1178,20 @@ func TestWorkerService_AcquireProjectSlotBlocksAndUnblocks(t *testing.T) {
 		projectRepo: projectRepo,
 	}
 
-	// Acquire the only slot
 	if err := ws.AcquireProjectSlot(ctx, project.ID); err != nil {
 		t.Fatalf("first AcquireProjectSlot: %v", err)
 	}
 
-	// Start a goroutine that tries to acquire (will block)
 	acquired := make(chan struct{})
 	go func() {
 		_ = ws.AcquireProjectSlot(ctx, project.ID)
 		close(acquired)
 	}()
 
-	// Verify it doesn't acquire immediately
 	select {
 	case <-acquired:
 		t.Fatal("expected AcquireProjectSlot to block when at capacity")
 	case <-time.After(200 * time.Millisecond):
-		// Good — still blocked
 	}
 
 	// Release the slot — the blocked goroutine should acquire it
@@ -1260,7 +1199,6 @@ func TestWorkerService_AcquireProjectSlotBlocksAndUnblocks(t *testing.T) {
 
 	select {
 	case <-acquired:
-		// Good — acquired after release
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected blocked AcquireProjectSlot to complete after release")
 	}
@@ -1290,7 +1228,6 @@ func TestWorkerService_HasModelCapacity(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	ctx := testOrgContext(t)
 
-	// Create a model with max_workers=1
 	agent := &models.LLMConfig{
 		Name:       "Capacity Test Model",
 		Provider:   models.ProviderAnthropic,
@@ -1311,25 +1248,20 @@ func TestWorkerService_HasModelCapacity(t *testing.T) {
 		llmConfigRepo: llmConfigRepo,
 	}
 
-	// Initially has capacity
 	if !ws.HasModelCapacity(agent.ID) {
 		t.Fatal("expected HasModelCapacity=true initially")
 	}
 
-	// Acquire the only slot
 	if !ws.tryAcquireModelSlot(agent.ID) {
 		t.Fatal("expected tryAcquireModelSlot to succeed")
 	}
 
-	// Now at capacity
 	if ws.HasModelCapacity(agent.ID) {
 		t.Fatal("expected HasModelCapacity=false at capacity")
 	}
 
-	// Release slot
 	ws.releaseModelSlot(agent.ID)
 
-	// Has capacity again
 	if !ws.HasModelCapacity(agent.ID) {
 		t.Fatal("expected HasModelCapacity=true after release")
 	}
@@ -1365,7 +1297,6 @@ func TestWorkerService_ChatBypassesTaskLimits_TasksStillEnforced(t *testing.T) {
 	llmConfigRepo := env.LLMConfigs
 	projectRepo := env.Projects
 
-	// Create a model with max_workers=1
 	agent := &models.LLMConfig{
 		Name:        "Limited Agent",
 		Provider:    models.ProviderAnthropic,
@@ -1381,7 +1312,6 @@ func TestWorkerService_ChatBypassesTaskLimits_TasksStillEnforced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create a project with max_workers=1
 	maxWorkers := 1
 	project := &models.Project{Name: "Test Project", MaxWorkers: &maxWorkers}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -1424,11 +1354,9 @@ func TestWorkerService_ChatBypassesTaskLimits_TasksStillEnforced(t *testing.T) {
 	}
 	if ws.TryAcquireProjectSlot(project.ID) {
 		t.Fatal("should NOT acquire another project slot")
-		ws.ReleaseProjectSlot(project.ID)
 	}
 	if ws.TryAcquireModelSlot(agent.ID) {
 		t.Fatal("should NOT acquire another model slot")
-		ws.ReleaseModelSlot(agent.ID)
 	}
 
 	// 4. Verify that releasing slots restores capacity
@@ -1467,12 +1395,10 @@ func TestWorkerService_NoStarvation(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < opsPerGoroutine; j++ {
-				// Acquire slots
 				ws.TryAcquireProjectSlot(projectID)
 				ws.tryAcquireModelSlot(agentID)
 				// Small yield to increase contention
 				time.Sleep(time.Microsecond)
-				// Release slots
 				ws.releaseProjectSlot(projectID)
 				ws.releaseModelSlot(agentID)
 			}
@@ -1519,7 +1445,6 @@ func TestWorkerService_DispatchNextPromotesQueuedTasks(t *testing.T) {
 	attachmentRepo := env.Attachments
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	// Create a project with max_workers=1
 	maxWorkers := 1
 	project := &models.Project{Name: "dispatch-test", MaxWorkers: &maxWorkers}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -1667,7 +1592,6 @@ func TestWorkerService_ProjectLimitIncreaseDispatchesQueued(t *testing.T) {
 	attachmentRepo := env.Attachments
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	// Create a project with max_workers=1
 	maxWorkers := 1
 	project := &models.Project{Name: "limit-increase-test", MaxWorkers: &maxWorkers}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -1711,7 +1635,6 @@ func TestWorkerService_ProjectLimitIncreaseDispatchesQueued(t *testing.T) {
 		t.Fatalf("Create task2: %v", err)
 	}
 
-	// Set up LLM service with mock caller
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, nil, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 
@@ -1857,7 +1780,6 @@ func TestWorkerService_ProjectLimitIncreaseNoDispatchWhenGlobalFull(t *testing.T
 	projectRepo := env.Projects
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	// Create a project with max_workers=1
 	maxWorkers := 1
 	project := &models.Project{Name: "global-full-test", MaxWorkers: &maxWorkers}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -1929,7 +1851,6 @@ func TestWorkerService_ProjectLimitIncreaseFIFOOrder(t *testing.T) {
 	projectRepo := env.Projects
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	// Create a project with max_workers=1
 	maxWorkers := 1
 	project := &models.Project{Name: "fifo-test", MaxWorkers: &maxWorkers}
 	if err := projectRepo.Create(ctx, project); err != nil {

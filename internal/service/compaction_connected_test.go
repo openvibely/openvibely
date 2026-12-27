@@ -280,7 +280,6 @@ func TestConnectedOpenAICompactionLifecycle(t *testing.T) {
 						defer func() { openaiclient.OpenAIAPIBaseURL = oldURL }()
 						req := llmcontracts.AgentRequest{ProjectID: "default", Ctx: ctx, ExecID: active.ID, Agent: agent, Operation: llmcontracts.OperationStreaming, Followup: true, TransportScope: "task:" + task.ID, WorkDir: dir, Message: active.PromptSent, ChatHistory: []models.Execution{old}}
 						svc := NewLLMService(nil, stores.Executions, nil, nil, nil, stores.Attachments)
-						configureGeminiCompactionServer(svc, server.URL)
 						seed := req
 						seed.ExecID = old.ID
 						svc.persistNativeProviderStateCheckpoint(seed, "openai_responses", string(native))
@@ -345,7 +344,6 @@ func TestConnectedOpenAICompactionLifecycle(t *testing.T) {
 							imageCount := strings.Count(saved.ProviderStateJSON, `"input_image"`)
 							require.Positive(t, imageCount, "retain images that fit")
 							require.LessOrEqual(t, imageCount, 34, "images must fit the 64K retention budget")
-							require.Less(t, imageCount, 40, "discard images over budget before saving")
 						}
 						history, readErr := stores.Executions.ListByTaskChronological(ctx, task.ID)
 						require.NoError(t, readErr)
@@ -356,7 +354,6 @@ func TestConnectedOpenAICompactionLifecycle(t *testing.T) {
 						mu.Unlock()
 						// Fresh service and provider adapters: no in-memory conversation survives.
 						fresh := NewLLMService(nil, stores.Executions, nil, nil, nil, stores.Attachments)
-						configureGeminiCompactionServer(fresh, server.URL)
 						req.Ctx = ctx
 						req.ExecID = next.ID
 						req.Message = next.PromptSent
@@ -370,26 +367,6 @@ func TestConnectedOpenAICompactionLifecycle(t *testing.T) {
 				}
 			}
 		}
-	}
-}
-
-func connectedAnthropicCompactionReply(w http.ResponseWriter, steered bool) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	for _, event := range []string{
-		`{"type":"message_start","message":{"id":"native","usage":{"input_tokens":30}}}`,
-		`{"type":"content_block_start","index":0,"content_block":{"type":"compaction"}}`,
-		`{"type":"content_block_delta","index":0,"delta":{"type":"compaction_delta","content":"SAVED_NATIVE_ANTHROPIC"}}`,
-		`{"type":"content_block_stop","index":0}`,
-		`{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`,
-		`{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"FINAL_ANTHROPIC"}}`,
-		`{"type":"content_block_stop","index":1}`,
-		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":10}}`,
-		`{"type":"message_stop"}`,
-	} {
-		if steered {
-			event = strings.ReplaceAll(event, "SAVED_NATIVE_ANTHROPIC", "SAVED_NATIVE_ANTHROPIC STEER_NATIVE")
-		}
-		fmt.Fprintf(w, "data: %s\n\n", event)
 	}
 }
 
@@ -613,7 +590,6 @@ func TestConnectedAnthropicNativeLifecycle(t *testing.T) {
 						})
 					}
 					svc := NewLLMService(nil, stores.Executions, nil, nil, nil, stores.Attachments)
-					configureGeminiCompactionServer(svc, server.URL)
 					result, err := svc.callProviderWithCompaction(svc.providerAdapters[agent.Provider], req)
 					require.NoError(t, err)
 					if phase == "preturn" && compact {
@@ -676,7 +652,6 @@ func TestConnectedAnthropicNativeLifecycle(t *testing.T) {
 						req.ContextTokenEstimate = 190000
 					}
 					fresh := NewLLMService(nil, stores.Executions, nil, nil, nil, stores.Attachments)
-					configureGeminiCompactionServer(fresh, server.URL)
 					result, err = fresh.callProviderWithCompaction(fresh.providerAdapters[agent.Provider], req)
 					if summaryAfterNative {
 						require.Equal(t, 1, reloadNativeCalls)
@@ -712,7 +687,6 @@ func TestConnectedAnthropicNativeLifecycle(t *testing.T) {
 						req.ChatHistory = history
 						req.ContextTokenEstimate = 0
 						fresh = NewLLMService(nil, stores.Executions, nil, nil, nil, stores.Attachments)
-						configureGeminiCompactionServer(fresh, server.URL)
 						_, err = fresh.callProviderWithCompaction(fresh.providerAdapters[agent.Provider], req)
 						require.NoError(t, err)
 						require.Equal(t, 2, nextCalls)

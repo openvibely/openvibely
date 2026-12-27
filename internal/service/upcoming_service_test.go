@@ -504,7 +504,6 @@ func TestFileTypeCountsFromFiles(t *testing.T) {
 	files := []string{"main.go", "handler.go", "handler_test.go", "models.templ", "config.yaml", "README.md"}
 	fts := fileTypeCountsFromFiles(files)
 
-	// Build a map for easy lookup
 	ftMap := map[string]int{}
 	for _, ft := range fts {
 		ftMap[ft.Extension] = ft.Count

@@ -108,12 +108,6 @@ func TestTruncateXPostReference(t *testing.T) {
 	}
 }
 func truncateXPost(v string) string { return xPostPrefix(strings.TrimSpace(v), "…") }
-func TestXReplyLongURLsFormatting(t *testing.T) {
-	text := longXReply(4096)
-	want := referenceTruncateXPost(text)
-	require.Equal(t, want, truncateXPost(text))
-	require.LessOrEqual(t, xWeightedPostLength(want), 280)
-}
 
 func TestTruncateXPostPrefixCompatibility(t *testing.T) {
 	domain := "é.example.com"

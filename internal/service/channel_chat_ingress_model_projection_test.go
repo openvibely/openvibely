@@ -447,7 +447,6 @@ func TestChannelChatIngressImageSelectionExcludesTextOnlyModels(t *testing.T) {
 	counter := db.IO
 	repo := db.LLMConfigs
 	ctx := testOrgContext(t)
-	teststores.ClearLLMConfigs(t, db.LLMConfigs)
 	textOnly := &models.LLMConfig{
 		Name:       "Text-only model",
 		Provider:   models.ProviderOpenAICompatible,

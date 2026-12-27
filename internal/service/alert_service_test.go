@@ -72,13 +72,11 @@ func TestAlertService_CreateTaskFailedAlert(t *testing.T) {
 	execRepo := storeEnv.Stores.Executions
 	alertSvc := NewAlertService(alertRepo, nil)
 
-	// Create a project
 	p := &models.Project{Name: "Test Project"}
 	if err := projectRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), p); err != nil {
 		t.Fatalf("creating project: %v", err)
 	}
 
-	// Create a task
 	task := &models.Task{
 		ProjectID: p.ID,
 		Title:     "My Task",
@@ -91,13 +89,11 @@ func TestAlertService_CreateTaskFailedAlert(t *testing.T) {
 		t.Fatalf("creating task: %v", err)
 	}
 
-	// Get default agent for execution
 	agent, _ := llmConfigRepo.GetDefault(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	if agent == nil {
 		t.Fatal("expected default agent")
 	}
 
-	// Create an execution
 	exec := &models.Execution{
 		TaskID:        task.ID,
 		AgentConfigID: agent.ID,
@@ -164,7 +160,6 @@ func TestAlertService_CountUnread(t *testing.T) {
 		t.Fatalf("expected 2 unread, got %d", count)
 	}
 
-	// Mark all read
 	if err := alertSvc.MarkAllRead(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), p.ID); err != nil {
 		t.Fatalf("marking all read: %v", err)
 	}
@@ -185,20 +180,17 @@ func TestAlertService_PublishesEventOnCreate(t *testing.T) {
 	broadcaster := events.NewBroadcaster()
 	alertSvc := NewAlertService(alertRepo, broadcaster)
 
-	// Subscribe to events
 	sub, err := broadcaster.Subscribe()
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	defer broadcaster.Unsubscribe(sub)
 
-	// Create a project
 	p := &models.Project{Name: "Test Project"}
 	if err := projectRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), p); err != nil {
 		t.Fatalf("creating project: %v", err)
 	}
 
-	// Create an alert
 	a := &models.Alert{
 		ProjectID: p.ID,
 		Type:      models.AlertTaskFailed,
@@ -210,7 +202,6 @@ func TestAlertService_PublishesEventOnCreate(t *testing.T) {
 		t.Fatalf("creating alert: %v", err)
 	}
 
-	// Wait for event
 	select {
 	case event := <-sub:
 		if event.Type != events.AlertCreated {
@@ -358,7 +349,6 @@ func TestAlertService_DeleteAll(t *testing.T) {
 		}
 	}
 
-	// Verify we have 5 alerts
 	alerts, err := alertSvc.ListByProject(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), p.ID, 50)
 	if err != nil {
 		t.Fatalf("listing alerts: %v", err)
@@ -367,12 +357,10 @@ func TestAlertService_DeleteAll(t *testing.T) {
 		t.Fatalf("expected 5 alerts, got %d", len(alerts))
 	}
 
-	// Delete all
 	if err := alertSvc.DeleteAll(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), p.ID); err != nil {
 		t.Fatalf("deleting all alerts: %v", err)
 	}
 
-	// Verify all alerts are gone
 	alerts, err = alertSvc.ListByProject(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), p.ID, 50)
 	if err != nil {
 		t.Fatalf("listing alerts after delete all: %v", err)
@@ -381,7 +369,6 @@ func TestAlertService_DeleteAll(t *testing.T) {
 		t.Fatalf("expected 0 alerts after delete all, got %d", len(alerts))
 	}
 
-	// Verify count is zero
 	count, err := alertSvc.CountUnread(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), p.ID)
 	if err != nil {
 		t.Fatalf("counting unread: %v", err)

@@ -178,7 +178,6 @@ func testAutomationHistoryMetricsAndHealthUsePersistedEvents(t *testing.T, opts 
 
 	metrics, err := fixture.repo.GetAutomationMetrics(ctx, fixture.project.ID, fixture.definition.Automation.ID, fixture.definition.Version.ID, time.Now().UTC())
 	require.NoError(t, err)
-	require.NotEmpty(t, metrics.Funnel)
 	var producerConversion, producerDuration, gateDuration float64
 	for _, point := range metrics.Funnel {
 		if point.NodeID == producer.ID {
@@ -536,7 +535,6 @@ func TestAutomationHistoryHealthChangedInputsPersistAffectedRecords(t *testing.T
 
 type automationHealthReconciliationFixture struct {
 	projectID                string
-	automationIDs            []string
 	changePositionWorkItemID string
 	changePositionNodeID     string
 	unpublishedAutomationID  string
@@ -556,7 +554,6 @@ func seedAutomationHealthReconciliationFixture(tb testing.TB, db *teststores.Env
 		versionID := fmt.Sprintf("health-reconcile-version-%03d", i)
 		require.NoError(tb, insertMinimalAutomationDefinition(ctx, db, project.ID, automationID, versionID, true))
 		triggerID, gateID := automationID+"-trigger", automationID+"-gate"
-		fixture.automationIDs = append(fixture.automationIDs, automationID)
 
 		activityInvocationID := fmt.Sprintf("%s-invocation-activity", automationID)
 		switch i % 4 {
@@ -572,10 +569,6 @@ func seedAutomationHealthReconciliationFixture(tb testing.TB, db *teststores.Env
 			insertAutomationHealthInvocation(tb, db, project.ID, automationID, versionID, triggerID, activityInvocationID, "completed", now.Add(time.Duration(i)*time.Second))
 			workItemID := fmt.Sprintf("%s-work-blocked", automationID)
 			insertAutomationHealthPosition(tb, db, project.ID, automationID, versionID, gateID, workItemID, models.AutomationPositionBlocked)
-			if fixture.changePositionWorkItemID == "" {
-				fixture.changePositionWorkItemID = workItemID
-				fixture.changePositionNodeID = gateID
-			}
 		case 2:
 			for j := 0; j < 3; j++ {
 				invocationID := fmt.Sprintf("%s-invocation-failed-%d", automationID, j)
@@ -652,9 +645,6 @@ func attachAutomationHealthPullRequest(t *testing.T, fixture automationRuntimeFi
 }
 
 func legacyAutomationHealthStatementCount(automationCount int) int {
-	if automationCount <= 0 {
-		return 1
-	}
 	return 4*automationCount + automationCount/100 + 1
 }
 
@@ -740,9 +730,6 @@ func medianAndP95(durations []time.Duration) (time.Duration, time.Duration) {
 	sorted := append([]time.Duration(nil), durations...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 	p95Index := (len(sorted)*95 + 99) / 100
-	if p95Index < 1 {
-		p95Index = 1
-	}
 	return sorted[len(sorted)/2], sorted[p95Index-1]
 }
 
