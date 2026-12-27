@@ -196,6 +196,15 @@ func TestBrowserFunctional_TooltipDelayAndShortcutFocus(t *testing.T) {
    over(b);b.dispatchEvent(new Event('dragstart',{bubbles:true}));advance(500);check(tip.hidden,'drag cancels pending');
    document.dispatchEvent(new KeyboardEvent('keydown',{key:'d',ctrlKey:true,shiftKey:true,bubbles:true}));b.focus();b.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));advance(1000);check(tip.hidden,'shortcut focus without menu');
    document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}));a.focus();a.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));advance(399);check(tip.hidden,'Tab delay');advance(1);check(!tip.hidden,'Tab shows');
+   a.blur();window.openVibelyTooltip.close();advance(500);
+   const icon=document.createElement('button');
+   icon.setAttribute('aria-label','Search tasks');icon.dataset.ovTooltip='Search tasks';icon.innerHTML='<svg></svg>';document.body.appendChild(icon);
+   over(icon);advance(399);check(tip.hidden,'icon pointer delay');out(icon,document.body);
+   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true}));
+   icon.focus();icon.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));check(!tip.hidden&&tip.textContent==='Search tasks'&&icon.getAttribute('aria-describedby')===tip.id,'immediate keyboard icon hint');
+   icon.blur();icon.dispatchEvent(new FocusEvent('focusout',{bubbles:true}));advance(500);check(tip.hidden,'blur closes hint');
+   icon.focus();icon.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));advance(399);check(tip.hidden,'programmatic focus still delayed');
+   advance(1);check(!tip.hidden,'programmatic focus shows');
    return 'passed';
   })()`)
 		if result != "passed" {
