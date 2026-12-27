@@ -470,6 +470,7 @@ templ searchableSelectorScript() {
                 var index = list.indexOf(root.__selectorActive);
                 if ((root.mentionAnchor && event.key === 'Tab') || event.key === 'Enter' || (event.key === ' ' && event.target !== state.search)) {
                     event.preventDefault();
+                    if (index < 0 && event.target === state.search && root.dataset.searchableSelectorKind === 'Task' && list[0]?.hasAttribute('data-searchable-selector-action')) return;
                     if (list.length && (index >= 0 || !root.hasAttribute('data-searchable-selector-no-default-highlight'))) (list[index < 0 ? 0 : index]).click();
                     return;
                 }
