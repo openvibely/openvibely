@@ -41,6 +41,7 @@ func guestStore(t *testing.T, store persistence.LLMConfigStore) guestTestStore {
 }
 
 func TestManagedGuestBootstrapLifecycle(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	path := filepath.Join(t.TempDir(), "guest.db")
 	backend := teststores.OpenBackend(t, path, nil)
@@ -164,6 +165,7 @@ func TestManagedGuestBootstrapLifecycle(t *testing.T) {
 }
 
 func TestManagedGuestPreservesExistingConfiguration(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := guestStore(t, teststores.New(t).LLMConfigs)
 	teststores.ClearLLMConfigs(t, repo)
@@ -195,6 +197,7 @@ func TestManagedGuestPreservesExistingConfiguration(t *testing.T) {
 }
 
 func TestManagedGuestReadyOnFirstAttempt(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := guestStore(t, teststores.New(t).LLMConfigs)
 	teststores.ClearLLMConfigs(t, repo)
@@ -218,6 +221,7 @@ func TestManagedGuestReadyOnFirstAttempt(t *testing.T) {
 }
 
 func TestManagedGuestEarlyRenewalWithCachedCatalog(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	for _, tc := range []struct {
 		name       string
 		remaining  time.Duration

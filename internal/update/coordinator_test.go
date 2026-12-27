@@ -1300,7 +1300,10 @@ func waitForCoordinatorState(t *testing.T, coordinator *Coordinator, want string
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("coordinator state = %q, want %q", coordinator.Snapshot().State, want)
+	// The transition may have completed during the last sleep.
+	if state := coordinator.Snapshot().State; state != want {
+		t.Fatalf("coordinator state = %q, want %q", state, want)
+	}
 }
 
 func (i *acceptanceInspectingInstaller) Stage(ctx context.Context, release VerifiedRelease) (any, error) {

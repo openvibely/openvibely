@@ -146,7 +146,7 @@ func (s *steeringCreateStore) Create(ctx context.Context, att *models.Attachment
 func TestTaskSteeringSameNameAttachments(t *testing.T) {
 	for _, mode := range []string{"batch", "sequential"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			db := teststores.New(t)
 			store := &steeringCreateStore{AttachmentStore: db.Attachments}
 			svc := NewLLMService(db.LLMConfigs, db.Executions, db.Tasks, db.Projects, db.Schedules, store)
