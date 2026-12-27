@@ -183,9 +183,13 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  click(b);assert(input(b)&&hasTranscript(),'synchronous HTML restore');click(a);openVibelyTaskTabs.clearInactive();
  cache.pages.clear();assert(cache.restorePane(ref),'missing memory '+JSON.stringify([...cache.prompts.keys()]));
  click(b);assert(input(b)&&hasTranscript()&&input(b).form.dataset.conversationTaskId===b,'synchronous memory restore');
- click(a);openVibelyTaskTabs.clearInactive();cache.invalidatePane(cache.threadKey('default',b));
+ click(a);openVibelyTaskTabs.clearInactive();
+ const intact=cache.restorePane(ref);
+ assert(intact,'missing restorable conversation before partial run');
  cache.runs.set('partial',{key:'partial',project:'default',task:b,id:'partial',live:true,output:'suffix',time:Date.now(),views:new Set()});
- assert(!cache.restorePane(ref),'partial buffer used as history');cache.runs.delete('partial');
+ assert(!cache.restorePane(ref),'partial buffer used as history');
+ cache.runs.delete('partial');
+ assert(intact.current()&&cache.restorePane(ref),'original conversation unavailable after removing partial run');
  click(d);await wait(()=>input(d)?.closest('form')._chatInputInitialized);assert(dropped&&!root(c)&&root(d).querySelector('[data-deferred-panel]'),'fallback');
  await wait(()=>reconnected);
  window.taskWorkspaceFor(root(d)).openPanel('attachments');await wait(()=>!root(d).querySelector('[data-deferred-panel=attachments]'));
