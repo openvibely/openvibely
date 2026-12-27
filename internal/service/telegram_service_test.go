@@ -2785,6 +2785,9 @@ func TestTelegramService_IsProjectListRequest(t *testing.T) {
 		{"which projects are there", true},
 		{"list all projects please", true},
 		{"What Projects Do I Have?", true},
+		{"show my projects now", true},
+		{"Show My Projects?", true},
+		{"projects", false},
 		{"Rename the ‘My Projects’ button to ‘Workspaces’", false},
 		{"Create a task to fix the “Show all projects” menu", false},
 		{"create a task", false},
@@ -2814,6 +2817,9 @@ func TestTelegramService_ExtractProjectSwitchTarget(t *testing.T) {
 		{"set project to Zeta", "zeta"},
 		{"select project Eta", "eta"},
 		{"switch project My Cool Project", "my cool project"},
+		{"switch to project My Projects", "my projects"},
+		{"Rename the ‘My Projects’ button to ‘Workspaces’", ""},
+		{"Create a task to fix the “Show all projects” menu", ""},
 		{"create a task", ""},
 		{"list projects", ""},
 		{"hello", ""},
@@ -2826,6 +2832,127 @@ func TestTelegramService_ExtractProjectSwitchTarget(t *testing.T) {
 			assert.Equal(t, tt.want, got, "extractProjectSwitchTarget(%q)", tt.input)
 		})
 	}
+}
+
+func TestTelegramService_SwitchToProjectNamedMyProjectsPersistsSelection(t *testing.T) {
+	env := teststores.New(t)
+	projectRepo := env.Projects
+	userProjectRepo := env.TelegramUserProjects
+
+	ctx := testOrgContext(t)
+	project1 := &models.Project{Name: "Project One", RepoPath: "/tmp/one", IsDefault: true}
+	require.NoError(t, projectRepo.Create(ctx, project1))
+	project2 := &models.Project{Name: "My Projects", RepoPath: "/tmp/my-projects"}
+	require.NoError(t, projectRepo.Create(ctx, project2))
+
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
+		projectRepo:             projectRepo,
+		telegramUserProjectRepo: userProjectRepo,
+		userProjects:            make(map[int64]string),
+	}
+	userID := int64(101)
+	svc.userProjects[userID] = project1.ID
+
+	response, handled := svc.handleNaturalLanguageProjectCommand(userID, "switch to project My Projects")
+	require.True(t, handled)
+	assert.Contains(t, response, "Switched to project: *My Projects*")
+	assert.NotContains(t, response, "Available projects", "switch must not be answered with the project list")
+	assert.Equal(t, project2.ID, svc.getActiveProject(userID))
+
+	persisted, err := userProjectRepo.GetUserProject(ctx, fmt.Sprintf("%d", userID))
+	require.NoError(t, err)
+	assert.Equal(t, project2.ID, persisted)
+}
+
+func TestTelegramService_RenameInstructionReachesChatOnceWithoutProjectList(t *testing.T) {
+	env := teststores.New(t)
+	ctx := testOrgContext(t)
+	projectRepo := env.Projects
+	alpha := &models.Project{Name: "Workflow Alpha", IsDefault: true}
+	require.NoError(t, projectRepo.Create(ctx, alpha))
+	workerSvc := NewWorkerService(nil, 0, projectRepo)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
+	taskSvc := NewTaskService(env.Tasks, env.Attachments, workerSvc)
+
+	const userID = int64(5150)
+	var mu sync.Mutex
+	var sent []string
+	svc := &TelegramService{
+		taskSvc:            taskSvc,
+		projectRepo:        projectRepo,
+		llmConfigRepo:      env.LLMConfigs,
+		taskRepo:           env.Tasks,
+		execRepo:           env.Executions,
+		chatAttachmentRepo: env.ChatAttachments,
+		threadInputRepo:    env.ThreadInputs,
+		settingsRepo:       env.Settings,
+		scheduleRepo:       env.Schedules,
+		userProjects:       map[int64]string{userID: alpha.ID},
+		ctx:                ctx,
+		sendMessageFunc: func(_ int64, text string) {
+			mu.Lock()
+			defer mu.Unlock()
+			sent = append(sent, text)
+		},
+	}
+	runs := make(chan ChannelChatRunRequest, 4)
+	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) {
+		runs <- req
+	})
+
+	const text = "Rename the ‘My Projects’ button to ‘Workspaces’"
+	ok := svc.handleTelegramUpdate(ctx, tgbotapi.Update{UpdateID: 1, Message: &tgbotapi.Message{
+		Text: text,
+		From: &tgbotapi.User{ID: userID},
+		Chat: &tgbotapi.Chat{ID: userID},
+	}})
+	require.True(t, ok)
+
+	select {
+	case req := <-runs:
+		assert.Equal(t, text, req.Message, "Chat must receive the original text")
+		assert.Equal(t, alpha.ID, req.ProjectID)
+	case <-time.After(5 * time.Second):
+		t.Fatal("message was not forwarded to Chat")
+	}
+	assert.Empty(t, runs, "message must reach Chat exactly once")
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Empty(t, sent, "no project-list response may be sent for an ordinary instruction")
+}
+
+func TestTelegramService_ProjectCommandStillListsProjects(t *testing.T) {
+	env := teststores.New(t)
+	projectRepo := env.Projects
+	ctx := testOrgContext(t)
+	alpha := &models.Project{Name: "Workflow Alpha", IsDefault: true}
+	require.NoError(t, projectRepo.Create(ctx, alpha))
+	beta := &models.Project{Name: "Workflow Beta"}
+	require.NoError(t, projectRepo.Create(ctx, beta))
+
+	const userID = int64(5151)
+	var sent []string
+	svc := &TelegramService{workerSvc: channelTestWorker(env),
+		projectRepo:  projectRepo,
+		userProjects: map[int64]string{userID: alpha.ID},
+		ctx:          ctx,
+		sendMessageFunc: func(_ int64, text string) {
+			sent = append(sent, text)
+		},
+	}
+
+	ok := svc.handleTelegramUpdate(ctx, tgbotapi.Update{UpdateID: 1, Message: &tgbotapi.Message{
+		Text:     "/project",
+		From:     &tgbotapi.User{ID: userID},
+		Chat:     &tgbotapi.Chat{ID: userID},
+		Entities: []tgbotapi.MessageEntity{{Type: "bot_command", Offset: 0, Length: 8}},
+	}})
+	require.True(t, ok)
+	require.Len(t, sent, 1)
+	assert.Contains(t, sent[0], "Available projects")
+	assert.Contains(t, sent[0], "Workflow Alpha")
+	assert.Contains(t, sent[0], "Workflow Beta")
 }
 
 func TestTelegramService_HandleNaturalLanguageProjectCommand_List(t *testing.T) {

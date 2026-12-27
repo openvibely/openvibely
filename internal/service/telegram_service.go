@@ -1557,11 +1557,13 @@ func (s *TelegramService) handleNaturalLanguageProjectCommand(userID int64, text
 // projectListRequestPattern matches a whole message that asks to list projects,
 // after normalization. Phrases embedded in longer messages (such as a quoted
 // button label) must not match.
+// A bare "projects" is not a request: the form needs a list/show verb or a
+// qualifier such as "my" or "all".
 var projectListRequestPattern = regexp.MustCompile(
 	`^(?:(?:please|can you|could you|would you)\s+)?` +
-		`(?:(?:list|show)(?:\s+me)?\s+)?` +
-		`(?:(?:all|my|the|available)\s+)*projects(?:\s+(?:please|for me))?$` +
-		`|^(?:what|which)\s+projects(?:\s+(?:do i have|are there|are available|exist))?$`,
+		`(?:(?:(?:list|show)(?:\s+me)?\s+(?:(?:all|my|the|available)\s+)*)|(?:(?:all|my|available)\s+)+)` +
+		`projects(?:\s+(?:please|for me|now))?$` +
+		`|^(?:what|which)\s+projects(?:\s+(?:do i have|are there|are available|exist))?(?:\s+now)?$`,
 )
 
 // isProjectListRequest returns true if the whole message is asking to list projects.
