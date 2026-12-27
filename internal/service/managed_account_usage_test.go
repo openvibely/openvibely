@@ -59,6 +59,8 @@ func TestManagedAccountUsageLiveAndGrouping(t *testing.T) {
 				t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "true")
 				t.Setenv("OPENVIBELY_HOSTED_CONTROL_URL", "https://openvibely.ai")
 				t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "fixture")
+			} else {
+				t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 			}
 			env := teststores.New(t)
 			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
