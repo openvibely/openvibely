@@ -1708,7 +1708,14 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       const inherited = btn.dataset.savedAgent === 'default' && btn.form.dataset.handoffDestination !== 'true' &&
         !s.selectionPending && !s.failedSave && selected === inheritedTaskID(btn);
       container.replaceChildren(incoming);
-      if (inherited) {
+      if (s.followHandoffDefault) {
+        const model = initialTaskModel(btn);
+        if (model && model.id !== selected) {
+          selected = model.id;
+          applyRememberedSettings(btn, model, taskScope(project));
+          window._setChatCustomSelectValue(btn, selected);
+        }
+      } else if (inherited) {
         if (controls) btn._ovProjectDefault = container.querySelector('li[data-value="default"]')?.dataset.projectDefault;
         selected = inheritedTaskID(btn);
         btn.dataset.currentValue = selected;
@@ -1824,6 +1831,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       const model = initialTaskModel(btn);
       if (!model) throw Error('No destination model available.');
       state(btn).initialLoad = false;
+      state(btn).followHandoffDefault = true;
       applyInitialModel(btn, model, serverScope(server));
     },
     draftControls(btn) {
@@ -1866,6 +1874,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       btn._ovModelsStale = false;
       init(btn);
       const s = state(btn);
+      s.followHandoffDefault = false;
       if (s.catalogError && !s.catalogLoading) updateCatalogSendLock(btn, false);
       s.catalogError = "";
       s.loadToken++;
@@ -1944,6 +1953,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     changed(btn, manual = false, fromInspector = false) {
       init(btn);
       const s = state(btn);
+      if (manual) s.followHandoffDefault = false;
       if (s.catalogError && !s.catalogLoading && !btn._ovModelsStale && current(btn)) {
         s.catalogError = "";
         updateCatalogSendLock(btn, false);

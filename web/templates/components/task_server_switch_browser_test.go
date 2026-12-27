@@ -103,6 +103,16 @@ setTimeout(async()=>{try{
  window.watchTaskCatalog=(...args)=>{retries++;return watch(...args)};
  picker.click();
  await wait(()=>retries===1&&picker.getAttribute('aria-expanded')==='true');
+ // A late destination default should replace a cached default, but never a manual choice.
+ const original=await watch({server:'bbbbbbbbbbbbbbbb'});
+ const updated={...original,html:original.html.replace('data-picker-effective-id="r-bbbbbbbbbbbbbbbb-model"','data-picker-effective-id="other"')};
+ const publish=detail=>document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail}));
+ if(restored)document.querySelector('#conversation-model-picker [data-model="r-bbbbbbbbbbbbbbbb-model"]').click();
+ publish(updated);
+ const expected=restored?'r-bbbbbbbbbbbbbbbb-model':'other';
+ if(new FormData(form).get('agent_id')!==expected||picker.innerText.trim()!==(restored?'Cloud model':'Other'))throw Error('wrong destination after default change: '+picker.innerText);
+ if(!restored&&(form.elements.service_tier.value||form.elements.reasoning_effort.value))throw Error('old model controls carried forward');
+ publish(original);
  window.ovModelPicker.close();window.watchTaskCatalog=watch;
  const data=new FormData(form);
  if(data.get('agent_id')!==remote.get('agent_id')||data.get('reasoning_effort')!=='high'||data.get('service_tier')!=='priority')throw Error('destination settings lost on return');
