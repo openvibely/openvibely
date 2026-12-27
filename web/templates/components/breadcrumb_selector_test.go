@@ -209,6 +209,11 @@ func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInCh
 	      input.dispatchEvent(new Event('input', {bubbles:true}));
 	      return Array.from(results.querySelectorAll('[data-breadcrumb-selector-option]'), row=>row.dataset.searchableSelectorId).join(',');
 	    }
+	    results.querySelector('[href="/tasks/two"]').dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerType:'mouse'}));
+	    filter('SSE');
+	    filter('');
+	    var active=results.querySelectorAll('[data-selector-active]');
+	    if(active.length!==1 || active[0].dataset.searchableSelectorId!=='one') throw new Error('clearing search left a stale highlight');
 	    if(filter('other')!=='two' || !results.querySelector('[data-selector-active][href="/tasks/two"]')) throw new Error('matching option unavailable before debounce');
 	    if(filter('')!=='one,two' || !results.querySelector('[aria-current="true"]')) throw new Error('clear did not restore order');
 	    if(filter('nobody')!=='') throw new Error('unmatched task is still selectable');
