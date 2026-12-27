@@ -52,12 +52,17 @@ func (r *xRuntime) streamAlert(ctx context.Context, source string, active bool) 
 	if r.alerts == nil {
 		return
 	}
-	o, err := r.db.Inbound(ctx, r.c.ID, "", r.c.Account)
-	if err != nil || o.Revision != r.c.Revision {
+	origins, err := r.db.InboundAssignments(ctx, r.c.ID, "")
+	if err != nil {
 		return
 	}
-	if err = r.alerts.xAccountAlert(ctx, o.Project, r.c, source, active); err != nil && ctx.Err() == nil {
-		applog.Infof("[x] failed to update stream alert for connection %s: %v", r.c.ID, err)
+	for _, o := range origins {
+		if o.Revision != r.c.Revision {
+			continue
+		}
+		if err = r.alerts.xAccountAlert(ctx, o.Project, r.c, source, active); err != nil && ctx.Err() == nil {
+			applog.Infof("[x] failed to update stream alert for connection %s: %v", r.c.ID, err)
+		}
 	}
 }
 
@@ -100,12 +105,19 @@ func (r *xRuntime) warnStreamCap(ctx context.Context, g persistence.XGrant, char
 	if r.alerts == nil || (g.Cap >= minimum && g.AppCap >= minimum) {
 		return
 	}
-	o, err := r.db.Inbound(ctx, r.c.ID, "", r.c.Account)
-	if err != nil || o.Revision != r.c.Revision {
+	origins, err := r.db.InboundAssignments(ctx, r.c.ID, "")
+	if err != nil {
 		return
 	}
+	for _, o := range origins {
+		if o.Revision == r.c.Revision {
+			r.warnProjectStreamCap(ctx, g, minimum, o.Project)
+		}
+	}
+}
+func (r *xRuntime) warnProjectStreamCap(ctx context.Context, g persistence.XGrant, minimum int64, project string) {
 	key := xStreamCap + ":" + r.c.ID
-	marker := key + ":" + o.Project
+	marker := key + ":" + project
 	settings := r.base.settingsRepo
 	seen, err := settings.Get(ctx, marker)
 	if err != nil {
@@ -126,7 +138,7 @@ func (r *xRuntime) warnStreamCap(ctx context.Context, g persistence.XGrant, char
 		name = "@" + r.c.DisplayName
 	}
 	amount := fmt.Sprintf("$%d.%02d", minimum/1000000, minimum/10000%100) + strings.TrimRight(fmt.Sprintf("%04d", minimum%10000), "0")
-	a := &models.Alert{ProjectID: o.Project, Source: xStreamCap, IdempotencyKey: key, Severity: models.SeverityWarning,
+	a := &models.Alert{ProjectID: project, Source: xStreamCap, IdempotencyKey: key, Severity: models.SeverityWarning,
 		Title:   "X spending limit too low for streaming on " + name,
 		Message: fmt.Sprintf("Streaming setup and one mention cost an estimated %s. Increase the %s to at least %s.", amount, limit, amount)}
 	if err := r.alerts.createOperationalAlert(ctx, a, xStreamCap, "/alerts"); err != nil {

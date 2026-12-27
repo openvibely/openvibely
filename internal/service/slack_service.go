@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/httpclient"
@@ -748,6 +749,7 @@ func (s *SlackService) handleAppMention(ctx context.Context, teamID string, even
 	}
 
 	s.processIncoming(ctx, slackIncomingMessage{
+		BotID:     botUserID,
 		TeamID:    teamID,
 		ChannelID: strings.TrimSpace(event.Channel),
 		ThreadTS:  threadTS,
@@ -812,6 +814,7 @@ func (s *SlackService) handleMessageEvent(ctx context.Context, teamID string, ev
 	}
 
 	s.processIncoming(ctx, slackIncomingMessage{
+		BotID:     botUserID,
 		TeamID:    teamID,
 		ChannelID: strings.TrimSpace(event.Channel),
 		ThreadTS:  threadTS,
@@ -824,6 +827,7 @@ func (s *SlackService) handleMessageEvent(ctx context.Context, teamID string, ev
 }
 
 type slackIncomingMessage struct {
+	BotID     string
 	TeamID    string
 	ChannelID string
 	ThreadTS  string
@@ -858,6 +862,37 @@ func firstSlackAck(ackFns []func()) func() {
 }
 
 func (s *SlackService) processIncoming(ctx context.Context, msg slackIncomingMessage, ack func()) {
+	kind, target := "channel", msg.ChannelID
+	if strings.HasPrefix(target, "D") {
+		kind, target = "user", msg.UserID
+	}
+	event := botMessage{provider: "slack", scope: msg.TeamID, account: msg.BotID, sender: msg.UserID, conversation: msg.ChannelID, parent: msg.ThreadTS, kind: kind, target: target, id: msg.EventKey}
+	if managed, done := s.channelMessageRouter.receiveBot(ctx, event, func(ctx context.Context, project string) (context.Context, error) {
+		ctx, err := s.senderPrincipalContext(ctx, msg)
+		if err != nil {
+			return ctx, err
+		}
+		if s.slackAuthRepo != nil {
+			ok, err := s.slackAuthRepo.IsAuthorizedAnywhere(ctx, msg.UserID)
+			if err != nil {
+				return ctx, err
+			}
+			if !ok {
+				return ctx, authz.ErrDenied
+			}
+		}
+		return ctx, nil
+	}, func(ctx context.Context) bool {
+		handed := false
+		s.processIncomingMessageWithHandoff(ctx, msg, func() { handed = true }, true)
+		return handed
+	}); managed {
+		if done {
+			ack()
+		}
+		return
+	}
+
 	var err error
 	ctx, err = s.senderPrincipalContext(ctx, msg)
 	if err != nil {
@@ -1338,7 +1373,11 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 		_ = s.sendSlackMessage(msg.ChannelID, msg.ThreadTS, "No active project found. Please create a project first in the web UI.")
 		return
 	}
-	authorized, authErr := s.checkAuthorizationResult(ctx, projectID, msg.UserID)
+	_, authorized := ctx.Value(botDeliveryKey{}).(channel.Event)
+	var authErr error
+	if !authorized {
+		authorized, authErr = s.checkAuthorizationResult(ctx, projectID, msg.UserID)
+	}
 	if authErr != nil {
 		applog.Infof("[slack] authorization lookup failed user=%s team=%s project=%s: %v", msg.UserID, msg.TeamID, projectID, authErr)
 		return
@@ -1479,6 +1518,7 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 		},
 		OnDurableHandoff: durableHandoff,
 		FirstTurn: channelChatIngressFirstTurnOptions{
+			ChatAttachmentRepo:        s.chatAttachmentRepo,
 			Task:                      &models.Task{Title: fmt.Sprintf("Slack %s: %s", time.Now().Format("15:04:05.000"), util.Truncate(msg.Text, 47)), CreatedVia: models.TaskOriginSlack},
 			PrepareDurableAttachments: s.publishSlackFirstTurnAttachmentsBounded,
 			CreateDurableFirstTurn:    createDurableFirstTurn,
@@ -1741,6 +1781,9 @@ func (s *SlackService) InvalidateProjectSelection(projectID string) {
 }
 
 func (s *SlackService) getActiveProject(ctx context.Context, teamID, userID string) (string, error) {
+	if project, ok := ctx.Value(botProjectKey{}).(string); ok {
+		return project, nil
+	}
 	key := slackUserProjectKey(teamID, userID)
 	for {
 		s.mu.RLock()

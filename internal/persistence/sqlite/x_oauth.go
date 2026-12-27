@@ -486,16 +486,23 @@ func (s *ChannelStore) XListening(ctx context.Context, id string) (bool, error) 
 		return false, err
 	}
 	defer tx.Rollback()
-	var project, account, org string
-	err = tx.QueryRowContext(ctx, `SELECT min(a.project_id), c.account, c.owner_id
-		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
-		WHERE c.id=? AND c.provider='x' AND a.active GROUP BY c.account, c.owner_id HAVING count(*)=1`, id).Scan(&project, &account, &org)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
+	projects, err := tx.QueryContext(ctx, `SELECT a.project_id,c.account,c.owner_id FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id WHERE c.id=? AND c.provider='x' AND a.active`, id)
 	if err != nil {
 		return false, err
 	}
+	defer projects.Close()
+	for projects.Next() {
+		var project, account, org string
+		if err := projects.Scan(&project, &account, &org); err != nil {
+			return false, err
+		}
+		if on, err := xProjectListening(ctx, tx, id, project, account, org); err != nil || on {
+			return on, err
+		}
+	}
+	return false, projects.Err()
+}
+func xProjectListening(ctx context.Context, tx *sql.Tx, id, project, account, org string) (bool, error) {
 	d, _, err := readRules(ctx, tx, project, "x")
 	if err != nil {
 		return false, err

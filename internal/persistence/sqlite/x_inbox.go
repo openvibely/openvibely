@@ -30,17 +30,16 @@ func (s *ChannelStore) XAdvanceCheckpoint(ctx context.Context, c channel.Connect
 	return channelChange(execBoundSQLite(ctx, s.db, xAdvanceCheckpoint, id, c.ID, lease, c.Revision, ""))
 }
 
-// Bind the event to the current sole receiving project and live listener.
+// Bind the event to the current project grants and live listener.
 // The legacy NOT NULL expires column is written as zero and ignored on read.
-// Stream replay and polling share the same per-connection receipt key.
+// Stream replay and polling share the same per-project receipt key.
 const xInsertMention = `INSERT INTO x_mention_inbox(connection_id,event_id,project_id,assignment,expires,sealed)
  SELECT c.id,?1,a.project_id,a.grant_revision,?2,?3 FROM channel_connections c
  JOIN channel_runtime r ON r.connection_id=c.id JOIN channel_assignments a ON a.connection_id=c.id
  WHERE c.id=?4 AND c.revision=?5 AND c.account=?6 AND c.scope=?7 AND c.enabled AND c.provider='x' AND NOT c.legacy
  AND r.lease=?8 AND r.lease<>'' AND r.expires>unixepoch() AND a.active
- AND NOT EXISTS(SELECT 1 FROM channel_assignments b WHERE b.connection_id=c.id AND b.active AND b.project_id<>a.project_id)
- AND NOT EXISTS(SELECT 1 FROM channel_receipts WHERE connection_id=c.id AND kind='mention' AND event_id=?1)
- ON CONFLICT(connection_id,event_id) DO NOTHING`
+ AND NOT EXISTS(SELECT 1 FROM channel_receipts WHERE connection_id=c.id AND kind='mention' AND event_id=?1 AND project_id=a.project_id)
+ ON CONFLICT(connection_id,event_id,project_id) DO NOTHING`
 
 // A saved continuation must never point past mentions that are only in memory.
 func (s *ChannelStore) XStagePoll(ctx context.Context, c channel.Connection, lease, page string, mentions []persistence.XMention) error {
@@ -63,7 +62,7 @@ func (s *ChannelStore) XStageMention(ctx context.Context, c channel.Connection, 
 		return false, err
 	}
 	n, err := result.RowsAffected()
-	return n == 1, err
+	return n > 0, err
 }
 
 func (s *ChannelStore) XNextMention(ctx context.Context, id, lease string) (persistence.XMention, error) {
@@ -71,6 +70,9 @@ func (s *ChannelStore) XNextMention(ctx context.Context, id, lease string) (pers
 }
 
 func (s *ChannelStore) XPollMention(ctx context.Context, id, lease, event string) (persistence.XMention, error) {
+	return s.XProjectMention(ctx, id, lease, event, "")
+}
+func (s *ChannelStore) XProjectMention(ctx context.Context, id, lease, event, project string) (persistence.XMention, error) {
 	var m persistence.XMention
 	query := `SELECT seq,event_id,project_id,assignment,sealed FROM x_mention_inbox i
  JOIN channel_runtime r USING(connection_id) WHERE i.connection_id=? AND r.lease=? AND r.lease<>'' AND r.expires>unixepoch()`
@@ -78,6 +80,10 @@ func (s *ChannelStore) XPollMention(ctx context.Context, id, lease, event string
 	if event != "" {
 		query += " AND i.event_id=?"
 		args = append(args, event)
+	}
+	if project != "" {
+		query += " AND i.project_id=?"
+		args = append(args, project)
 	}
 	err := s.db.QueryRowContext(ctx, query+" ORDER BY seq LIMIT 1", args...).Scan(&m.Seq, &m.ID, &m.Project, &m.Assignment, &m.Sealed)
 	if err == sql.ErrNoRows {

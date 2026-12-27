@@ -1231,6 +1231,11 @@ func (r *ExecutionRepo) ListChatModelHistoryBefore(ctx context.Context, projectI
  OR EXISTS (SELECT 1 FROM email_task_context ec JOIN email_task_context current_ec ON current_ec.email_session_key = ec.email_session_key JOIN executions current ON current.task_id = current_ec.task_id WHERE ec.task_id = e.task_id AND current.id = ?))`
 	query += " AND " + workspaceExecutionPredicate(ctx)
 	args := []any{projectID, currentExecID, currentExecID}
+	// Paginated model replay can run after the original request context is gone.
+	query += ` AND (NOT EXISTS (SELECT 1 FROM channel_origins WHERE kind='execution' AND resource_id=?) OR EXISTS (
+ SELECT 1 FROM channel_origins current JOIN channel_origins prior USING(project_id,connection_id)
+ WHERE current.kind='execution' AND current.resource_id=? AND prior.kind='execution' AND prior.resource_id=e.id))`
+	args = append(args, currentExecID, currentExecID)
 	if beforeExecID != "" {
 		query += ` AND (e.started_at < (SELECT started_at FROM executions WHERE id = ?) OR (e.started_at = (SELECT started_at FROM executions WHERE id = ?) AND e.history_order < (SELECT history_order FROM executions WHERE id = ?)))`
 		args = append(args, beforeExecID, beforeExecID, beforeExecID)
@@ -1271,6 +1276,11 @@ func (r *ExecutionRepo) listChatHistoryPage(ctx context.Context, projectID, befo
 		return []models.Execution{}, nil
 	}
 	query, args := chatHistoryPageSQL(projectID, beforeExecID, limit)
+	if id := persistence.ChannelHistory(ctx); id != "" {
+		i := strings.LastIndex(query, "ORDER BY")
+		query = query[:i] + ` AND EXISTS (SELECT 1 FROM channel_origins o WHERE o.kind='execution' AND o.resource_id=e.id AND o.project_id=e.task_project_id AND o.connection_id=?) ` + query[i:]
+		args = append(args[:len(args)-1], id, limit)
+	}
 	query = scopeWorkspaceExecutions(ctx, query)
 
 	rows, err := r.db.QueryContext(ctx, modelHistoryQuery(ctx, query, true), args...)

@@ -410,7 +410,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 	}
 
 	if managed && len(unresolved) > 0 {
-		allowed, err := s.admitMailboxHeaders(ctx, p, mailboxIdentity, unresolved)
+		allowed, err := s.admitMailboxHeaders(ctx, p, mailboxIdentity, unresolved, acknowledgementSet)
 		if err != nil {
 			return err
 		}
@@ -464,7 +464,30 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 					}
 				}
 				result := emailIncomingProcessResult{}
-				if s.processIncomingMessageFn != nil {
+				if managed {
+					for _, o := range candidate.destinations {
+						destCtx := context.WithValue(ctx, mailDestinationKey{}, o)
+						outcome := s.processIncomingMessageWithNormalizedSelfAddress(destCtx, fetched.Message, mailboxIdentity, cfg.InboxGeneration+messageKey, selfAddress)
+						switch {
+						case outcome.denied:
+							if err := s.emailInboundReceiptStore.Record(ctx, mailboxIdentity, candidate.projectKey(o.Project, true)); err != nil {
+								return err
+							}
+						case outcome.handled:
+							if err := s.emailInboundReceiptStore.Record(ctx, mailboxIdentity, candidate.projectKey(o.Project, false)); err != nil {
+								return err
+							}
+							candidate.delivered = true
+						default:
+							candidate.pending = true
+						}
+					}
+					if candidate.pending {
+						continue
+					}
+					result.handled = candidate.delivered
+					result.denied = !candidate.delivered
+				} else if s.processIncomingMessageFn != nil {
 					result.handled = s.processIncomingMessageFn(ctx, fetched.Message)
 				} else {
 					result = s.processIncomingMessageWithNormalizedSelfAddress(ctx, fetched.Message, mailboxIdentity, cfg.InboxGeneration+messageKey, selfAddress)
@@ -512,7 +535,17 @@ func (c emailMessageCandidate) ignoredKey() string {
 	return "ignored:" + c.Sender + "\x00" + c.MessageKey
 }
 
-func (s *EmailService) admitMailboxHeaders(ctx context.Context, p mailboxPoll, identity string, candidates []emailMessageCandidate) ([]emailMessageCandidate, error) {
+func (c emailMessageCandidate) projectKey(project string, denied bool) string {
+	prefix := "delivered:"
+	if denied {
+		prefix = "denied:"
+	}
+	return prefix + project + "\x00" + c.ignoredKey()
+}
+
+// Fetch a body once if any destination needs it. A transient failure holds
+// the IMAP acknowledgement without blocking the other projects' handoffs.
+func (s *EmailService) admitMailboxHeaders(ctx context.Context, p mailboxPoll, identity string, candidates []emailMessageCandidate, ack map[uint32]struct{}) ([]emailMessageCandidate, error) {
 	if s.emailInboundReceiptStore == nil || s.channelMessageRouter == nil {
 		return nil, channel.ErrUnavailable
 	}
@@ -520,22 +553,59 @@ func (s *EmailService) admitMailboxHeaders(ctx context.Context, p mailboxPoll, i
 	if err != nil {
 		return nil, err
 	}
+	origins, err := s.channelMessageRouter.connections.InboundAssignments(ctx, p.c.ID, "")
+	if err != nil || len(origins) == 0 {
+		return nil, err
+	}
+	keys := make([]string, 0, 2*len(candidates)*len(origins))
+	for _, c := range candidates {
+		for _, o := range origins {
+			keys = append(keys, c.projectKey(o.Project, true), c.projectKey(o.Project, false))
+		}
+	}
+	receipts, failed := s.emailInboundReceiptPresence(ctx, identity, keys)
+	if len(failed) > 0 {
+		return nil, channel.ErrUnavailable
+	}
 	allowed := candidates[:0]
 	for _, c := range candidates {
 		if c.MessageKey == "" {
 			continue
 		}
-		_, err := s.mailEvent(ctx, p, EmailInboundMessage{FromAddress: c.Sender}, c.MessageKey)
+		for _, o := range origins {
+			if _, ok := receipts[c.projectKey(o.Project, true)]; ok {
+				continue
+			}
+			if _, ok := receipts[c.projectKey(o.Project, false)]; ok {
+				c.delivered = true
+				continue
+			}
+			_, err := s.mailEvent(context.WithValue(ctx, mailDestinationKey{}, o), p, EmailInboundMessage{FromAddress: c.Sender}, c.MessageKey)
+			switch {
+			case err == nil:
+				c.destinations = append(c.destinations, o)
+			case errors.Is(err, channel.ErrEmailSenderDenied):
+				if err := s.emailInboundReceiptStore.Record(ctx, identity, c.projectKey(o.Project, true)); err != nil {
+					return nil, err
+				}
+			default:
+				c.pending = true
+			}
+		}
 		switch {
-		case err == nil:
+		case len(c.destinations) > 0:
 			allowed = append(allowed, c)
-		case errors.Is(err, channel.ErrEmailSenderDenied):
+		case c.pending:
+			continue
+		case c.delivered:
+			if err := s.emailInboundReceiptStore.Record(ctx, identity, c.MessageKey); err != nil {
+				return nil, err
+			}
+			ack[c.UID] = struct{}{}
+		default:
 			if err := s.emailInboundReceiptStore.Record(ctx, identity, c.ignoredKey()); err != nil {
 				return nil, err
 			}
-		default:
-			// Ambiguous routes and failed lookups stay pending without fetching the body.
-			continue
 		}
 	}
 	return allowed, nil
@@ -751,9 +821,11 @@ type emailMessageMetadata struct {
 }
 
 type emailMessageCandidate struct {
-	Sender     string
-	UID        uint32
-	MessageKey string
+	destinations       []channel.Origin
+	delivered, pending bool
+	Sender             string
+	UID                uint32
+	MessageKey         string
 }
 
 type fetchedEmailMessage struct {

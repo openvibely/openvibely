@@ -287,22 +287,55 @@ func (r *ChannelMessageRouter) Receive(ctx context.Context, e channel.Event, ver
 	if r.connections == nil || r.manager == nil || verify == nil || r.policy == nil || work == nil {
 		return false, authz.ErrDenied
 	}
-	o, err := r.connections.Inbound(ctx, e.Origin.ConnectionID, e.Origin.Conversation, e.Route)
-	if err != nil || o.Account != e.Origin.Account || o.Scope != e.Origin.Scope || o.Provider != e.Origin.Provider || e.Origin.Sender == "" || !channel.Supports(o.Provider, "ingest", e.TargetKind) {
+	origins, err := r.connections.InboundAssignments(persistence.WithServerMaintenance(ctx), e.Origin.ConnectionID, e.Origin.Conversation)
+	if err != nil {
+		return false, err
+	}
+	var accepted, eligible bool
+	var failures []error
+	for _, o := range origins {
+		if o.Account != e.Origin.Account || o.Scope != e.Origin.Scope || o.Provider != e.Origin.Provider || e.Origin.Sender == "" || !channel.Supports(o.Provider, "ingest", e.TargetKind) {
+			return false, authz.ErrDenied
+		}
+		ok, err := r.receiveProject(ctx, e, o, verify, work)
+		if errors.Is(err, authz.ErrDenied) || errors.Is(err, persistence.ErrProjectDenied) {
+			continue
+		}
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		eligible = true
+		accepted = accepted || ok
+	}
+	if !eligible && len(failures) == 0 {
 		return false, authz.ErrDenied
 	}
+	return accepted, errors.Join(failures...)
+}
+
+func (r *ChannelMessageRouter) receiveProject(ctx context.Context, e channel.Event, o channel.Origin, verify func(context.Context, channel.Origin) (models.Principal, error), work func(context.Context, persistence.Tx, channel.Origin) (string, error)) (bool, error) {
 	o.Sender, o.Parent, o.TargetKind = e.Origin.Sender, e.Origin.Parent, e.TargetKind
 	o.AdmissionTarget = e.Route
 	if o.AdmissionTarget == "" {
 		o.AdmissionTarget = o.Conversation
 	}
 	principal, err := verify(ctx, o)
-	if err != nil || principal.UserID == "" {
+	if err != nil {
+		return false, err
+	}
+	if principal.UserID == "" {
 		return false, authz.ErrDenied
 	}
 	o.Principal = principal.UserID
 	ctx = models.WithUserAction(models.WithPrincipal(ctx, principal))
-	if r.requireProject(ctx, o.Project, authz.Edit) != nil || r.policy(ctx, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: o.AdmissionTarget}) != nil {
+	if err := r.requireProject(ctx, o.Project, authz.Edit); err != nil {
+		return false, err
+	}
+	if err := r.policy(ctx, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: o.AdmissionTarget}); err != nil {
+		if !errors.Is(err, channel.ErrUnavailable) {
+			return false, err
+		}
 		return false, authz.ErrDenied
 	}
 	e.Origin = o

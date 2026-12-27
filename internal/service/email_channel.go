@@ -23,6 +23,7 @@ type mailboxPoll struct {
 	lease string
 }
 type mailboxKey struct{}
+type mailDestinationKey struct{}
 
 func mailLabel(c channel.Connection) []byte {
 	return []byte("mailbox/" + c.ID + "/" + c.Scope + "/" + c.Account)
@@ -114,7 +115,16 @@ func (s *EmailService) mailEvent(ctx context.Context, p mailboxPoll, msg EmailIn
 	if !r.authOff || s.requiresVerifiedEmailIdentity() || containsEmailHeaderControl(msg.FromAddress) || !channel.ValidAddress(sender) || key == "" || containsEmailHeaderControl(msg.Subject) {
 		return channel.Event{}, channel.ErrUnavailable
 	}
-	o, err := r.connections.Inbound(ctx, p.c.ID, sender, sender)
+	o, selected := ctx.Value(mailDestinationKey{}).(channel.Origin)
+	var err error
+	if selected {
+		if o.ConnectionID != p.c.ID || o.Provider != "email" {
+			return channel.Event{}, channel.ErrUnavailable
+		}
+		o.Conversation = sender
+	} else {
+		o, err = r.connections.Inbound(ctx, p.c.ID, sender, sender)
+	}
 	if err != nil || o.Revision != p.c.Revision || o.Account != p.c.Account || o.Scope != p.c.Scope {
 		return channel.Event{}, channel.ErrUnavailable
 	}

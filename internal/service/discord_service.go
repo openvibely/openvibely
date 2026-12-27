@@ -368,6 +368,7 @@ func (s *DiscordService) handleMessageCreate(ctx context.Context, sess *discordg
 		return
 	}
 	incoming := discordIncomingMessage{
+		BotID:           botID,
 		ChannelID:       msg.ChannelID,
 		ThreadID:        discordThreadID(msg.Message),
 		ParentChannelID: discordParentChannelID(sess, msg.ChannelID),
@@ -404,6 +405,7 @@ func (s *DiscordService) handleMessageCreate(ctx context.Context, sess *discordg
 }
 
 type discordIncomingMessage struct {
+	BotID           string
 	ChannelID       string
 	ThreadID        string
 	ParentChannelID string
@@ -436,6 +438,56 @@ func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), discordProcessTimeout)
 	defer cancel()
+
+	kind, target := "channel", msg.ChannelID
+	if msg.IsDM {
+		kind, target = "user", msg.UserID
+	} else if msg.ParentChannelID != "" {
+		target = msg.ParentChannelID
+	}
+	event := botMessage{provider: "discord", scope: msg.GuildID, account: msg.BotID, sender: msg.UserID, conversation: msg.replyChannelID(), parent: msg.MessageID, kind: kind, target: target, id: msg.MessageID}
+	// Discord gateway callbacks have no per-message negative acknowledgement.
+	for attempt := 0; attempt < 3; attempt++ {
+		managed, done := s.channelMessageRouter.receiveBot(ctx, event, func(ctx context.Context, project string) (context.Context, error) {
+			ctx, err := s.senderPrincipalContext(ctx, msg.UserID)
+			if err != nil {
+				return ctx, err
+			}
+			if s.requiresVerifiedDiscordIdentity() {
+				return s.authorizeSenderAction(ctx, project, msg.UserID)
+			}
+			if s.discordAuthRepo != nil {
+				ok, err := s.discordAuthRepo.IsAuthorizedAnywhere(ctx, msg.UserID)
+				if err != nil {
+					return ctx, err
+				}
+				if !ok {
+					return ctx, authz.ErrDenied
+				}
+			}
+			return ctx, nil
+		}, func(ctx context.Context) bool {
+			handed := false
+			s.ingestDiscordMessage(ctx, msg, func() { handed = true })
+			return handed
+		})
+		if !managed {
+			if attempt == 0 {
+				s.ingestDiscordMessage(ctx, msg, nil)
+			}
+			return
+		}
+		if done || attempt == 2 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Duration(attempt+1) * time.Second):
+		}
+	}
+}
+func (s *DiscordService) ingestDiscordMessage(ctx context.Context, msg discordIncomingMessage, handoff func()) {
 	start := time.Now()
 	ctx, identityErr := s.senderPrincipalContext(ctx, msg.UserID)
 	if identityErr != nil {
@@ -447,7 +499,7 @@ func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
 		_ = s.sendDiscordMessage(msg.replyChannelID(), msg.MessageID, "No active project found. Please create a project first in the web UI.")
 		return
 	}
-	if !s.checkAuthorization(ctx, projectID, msg.UserID) {
+	if handoff == nil && !s.checkAuthorization(ctx, projectID, msg.UserID) {
 		applog.Infof("[discord] unauthorized access blocked for user=%s project=%s", msg.UserID, projectID)
 		_ = s.sendDiscordMessage(msg.replyChannelID(), msg.MessageID, "You are not authorized to use Discord access for this project. Contact the project owner to get access.")
 		return
@@ -455,25 +507,26 @@ func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
 	discordAckID := ""
 	ctx = models.WithChannelSenderName(ctx, models.TaskOriginDiscord, msg.Username)
 	runChannelChatIngress(ctx, channelChatIngressOptions{
-		Router:          s.channelMessageRouter,
-		PromoteQueued:   s.queuedTurnPromoter,
-		Platform:        "discord",
-		ProjectID:       projectID,
-		Message:         msg.Text,
-		Source:          msg.Source,
-		Surface:         chatcontrol.SurfaceDiscord,
-		HasAttachments:  len(msg.Attachments) > 0,
-		Start:           start,
-		TaskRepo:        s.taskRepo,
-		ExecRepo:        s.execRepo,
-		ThreadInputRepo: s.threadInputRepo,
-		LLMConfigRepo:   s.llmConfigRepo,
-		ChatBroadcaster: s.chatBroadcaster,
-		UploadsDir:      s.uploadsDir,
-		TaskSvc:         s.taskSvc,
-		ScheduleRepo:    s.scheduleRepo,
-		AgentRepo:       s.agentRepo,
-		ProjectRepo:     s.projectRepo,
+		OnDurableHandoff: handoff,
+		Router:           s.channelMessageRouter,
+		PromoteQueued:    s.queuedTurnPromoter,
+		Platform:         "discord",
+		ProjectID:        projectID,
+		Message:          msg.Text,
+		Source:           msg.Source,
+		Surface:          chatcontrol.SurfaceDiscord,
+		HasAttachments:   len(msg.Attachments) > 0,
+		Start:            start,
+		TaskRepo:         s.taskRepo,
+		ExecRepo:         s.execRepo,
+		ThreadInputRepo:  s.threadInputRepo,
+		LLMConfigRepo:    s.llmConfigRepo,
+		ChatBroadcaster:  s.chatBroadcaster,
+		UploadsDir:       s.uploadsDir,
+		TaskSvc:          s.taskSvc,
+		ScheduleRepo:     s.scheduleRepo,
+		AgentRepo:        s.agentRepo,
+		ProjectRepo:      s.projectRepo,
 		DownloadAttachments: func(ctx context.Context) (channelChatIngressDownloadResult, error) {
 			if len(msg.Attachments) == 0 {
 				return channelChatIngressDownloadResult{}, nil
@@ -512,8 +565,9 @@ func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
 			_ = s.sendDiscordMessage(msg.replyChannelID(), msg.MessageID, "Queued. I'll send this after the current response finishes.")
 		},
 		FirstTurn: channelChatIngressFirstTurnOptions{
-			Task:         &models.Task{Title: fmt.Sprintf("Discord %s: %s", time.Now().Format("15:04:05.000"), util.Truncate(msg.Text, 47)), CreatedVia: models.TaskOriginDiscord},
-			ReplyContext: ChannelReplyContext{Source: models.TaskOriginDiscord, DiscordChannelID: msg.replyChannelID(), DiscordThreadID: msg.ThreadID, DiscordMessageID: msg.MessageID, DiscordUserID: msg.UserID},
+			ChatAttachmentRepo: s.chatAttachmentRepo,
+			Task:               &models.Task{Title: fmt.Sprintf("Discord %s: %s", time.Now().Format("15:04:05.000"), util.Truncate(msg.Text, 47)), CreatedVia: models.TaskOriginDiscord},
+			ReplyContext:       ChannelReplyContext{Source: models.TaskOriginDiscord, DiscordChannelID: msg.replyChannelID(), DiscordThreadID: msg.ThreadID, DiscordMessageID: msg.MessageID, DiscordUserID: msg.UserID},
 			RuntimeToolsForTask: func(taskID string) *llmcontracts.RuntimeTools {
 				return s.buildDiscordActionToolRuntimeForTask(projectID, taskID, discordActionContext{
 					ChannelID: msg.replyChannelID(),
@@ -700,6 +754,9 @@ func (s *DiscordService) checkAuthorization(ctx context.Context, projectID, disc
 }
 
 func (s *DiscordService) getActiveProject(ctx context.Context, userID string) string {
+	if project, ok := ctx.Value(botProjectKey{}).(string); ok {
+		return project
+	}
 	key := strings.TrimSpace(userID)
 	for {
 		s.mu.RLock()

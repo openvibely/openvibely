@@ -452,6 +452,9 @@ func (s *TelegramService) run(ctx context.Context, bot *tgbotapi.BotAPI, done ch
 	}()
 	// Keep the shared bot untouched: only getUpdates uses this cancellable client.
 	pollBot := *bot
+	if bot.Self.ID > 0 {
+		ctx = context.WithValue(ctx, telegramBotKey{}, strconv.FormatInt(bot.Self.ID, 10))
+	}
 	pollBot.Client = telegramPollClient{client: bot.Client, ctx: ctx}
 	u := tgbotapi.NewUpdate(0)
 	u.Timeout = 60
@@ -537,6 +540,32 @@ func (s *TelegramService) handleTelegramUpdate(ctx context.Context, update tgbot
 	chatID := update.Message.Chat.ID
 	username := update.Message.From.UserName
 
+	botID, _ := ctx.Value(telegramBotKey{}).(string)
+	chat := strconv.FormatInt(chatID, 10)
+	event := botMessage{provider: "telegram", scope: "telegram", account: botID, sender: strconv.FormatInt(userID, 10), conversation: chat, kind: "chat", target: chat, id: strconv.Itoa(update.UpdateID)}
+	if managed, done := s.channelMessageRouter.receiveBot(ctx, event, func(ctx context.Context, project string) (context.Context, error) {
+		ctx, err := s.senderProjectContext(ctx, userID, project, authz.Edit)
+		if err != nil {
+			return ctx, err
+		}
+		if !s.requiresVerifiedSender() && s.telegramAuthRepo != nil {
+			ok, err := s.telegramAuthRepo.IsAuthorizedAnywhere(ctx, userID, username)
+			if err != nil {
+				return ctx, err
+			}
+			if !ok {
+				return ctx, authz.ErrDenied
+			}
+		}
+		return ctx, nil
+	}, func(ctx context.Context) bool {
+		if update.Message.IsCommand() && (update.Message.Command() == "start" || update.Message.Command() == "project") {
+			return true
+		}
+		return s.handleChatMessageUntilDurable(ctx, update.Message)
+	}); managed {
+		return done
+	}
 	// Resolve the user's active project for authorization check
 	projectID := s.getActiveProject(userID)
 	if !s.checkAuthorization(userID, username, projectID) {
@@ -722,7 +751,10 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 
 	applog.Infof("[telegram] chat message from user=%d text=%q hasAttachment=%v", userID, text, fileID != "")
 
-	projectID := s.getActiveProject(userID)
+	projectID, managed := parentCtx.Value(botProjectKey{}).(string)
+	if !managed {
+		projectID = s.getActiveProject(userID)
+	}
 	if projectID == "" {
 		s.sendMessage(context.Background(), chatID, "No active project. Send /start to set up first.")
 		return true
@@ -795,8 +827,9 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 			s.sendMessage(ctx, chatID, "Queued. I'll send this after the current response finishes.")
 		},
 		FirstTurn: channelChatIngressFirstTurnOptions{
-			ReplyContext: ChannelReplyContext{Source: models.TaskOriginTelegram, TelegramChatID: chatID, TelegramUserID: userID},
-			Task:         &models.Task{Title: fmt.Sprintf("Telegram %s: %s", start.Format("15:04:05.000"), util.Truncate(text, 47)), CreatedVia: models.TaskOriginTelegram, TelegramChatID: chatID},
+			ChatAttachmentRepo: s.chatAttachmentRepo,
+			ReplyContext:       ChannelReplyContext{Source: models.TaskOriginTelegram, TelegramChatID: chatID, TelegramUserID: userID},
+			Task:               &models.Task{Title: fmt.Sprintf("Telegram %s: %s", start.Format("15:04:05.000"), util.Truncate(text, 47)), CreatedVia: models.TaskOriginTelegram, TelegramChatID: chatID},
 			RuntimeToolsForTask: func(taskID string) *llmcontracts.RuntimeTools {
 				return s.buildTelegramActionToolRuntimeForTask(projectID, taskID, chatID, userID, nil)
 			},

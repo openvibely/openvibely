@@ -71,3 +71,18 @@ func CheckpointRows(ctx context.Context) bool {
 	value, _ := ctx.Value(checkpointRowsKey{}).(bool)
 	return value
 }
+
+// WithChannelHistory limits a managed chat turn to the receiving account.
+// The project timeline in the UI remains unchanged.
+type channelHistoryKey struct{}
+
+func WithChannelHistory(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, channelHistoryKey{}, id)
+}
+func ChannelHistory(ctx context.Context) string {
+	id, _ := ctx.Value(channelHistoryKey{}).(string)
+	return id
+}

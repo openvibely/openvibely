@@ -226,6 +226,48 @@ func (s *ChannelStore) ResolveWebhook(ctx context.Context, project, endpoint str
 	return o, nil
 }
 
+// BotConnection matches the authenticated singleton gateway to its installation.
+// Keep disabled rows visible to prevent fallback to an unrelated active project.
+func (s *ChannelStore) BotConnection(ctx context.Context, provider, scope, account string) (channel.Connection, error) {
+	var c channel.Connection
+	var matches int
+	err := s.db.QueryRowContext(ctx, `SELECT id,provider,scope,account,revision,enabled,count(*) OVER(PARTITION BY enabled)
+ FROM channel_connections WHERE provider IN ('slack','discord','telegram') AND provider=? AND account=? AND account<>''
+ AND (scope=? OR (provider='discord' AND scope='discord')) AND legacy=0
+ AND owner_kind='organization' AND owner_id=org_id AND org_id=? AND `+channelVisibility(ctx)+`
+ ORDER BY enabled DESC LIMIT 1`, provider, account, scope, models.DefaultOrgID).Scan(&c.ID, &c.Provider, &c.Scope, &c.Account, &c.Revision, &c.Enabled, &matches)
+	if err == sql.ErrNoRows {
+		return channel.Connection{}, nil
+	}
+	if err == nil && matches > 1 && c.Enabled {
+		return channel.Connection{}, channel.ErrConflict
+	}
+	return c, err
+}
+
+// InboundAssignments snapshots grants, not authorization. Verify each sender
+// and project independently and recheck its grant inside Accept.
+func (s *ChannelStore) InboundAssignments(ctx context.Context, id, conversation string) ([]channel.Origin, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.project_id,c.provider,c.account,c.scope,c.revision,a.grant_revision
+ FROM channel_connections c JOIN channel_assignments a ON c.id=a.connection_id
+ JOIN project_organizations p ON p.project_id=a.project_id AND p.org_id=c.org_id
+ WHERE c.id=? AND c.id IN (SELECT id FROM channel_connections WHERE `+channelVisibility(ctx)+`) AND c.enabled=1 AND c.legacy=0 AND a.active=1 AND c.provider IN ('email','x','slack','discord','telegram')
+ ORDER BY a.project_id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var origins []channel.Origin
+	for rows.Next() {
+		o := channel.Origin{ConnectionID: id, Conversation: conversation}
+		if err := rows.Scan(&o.Project, &o.Provider, &o.Account, &o.Scope, &o.Revision, &o.Assignment); err != nil {
+			return nil, err
+		}
+		origins = append(origins, o)
+	}
+	return origins, rows.Err()
+}
+
 func (s *ChannelStore) Inbound(ctx context.Context, id, conversation, route string) (channel.Origin, error) {
 	return inboundChannel(ctx, s.db, id, conversation, route)
 }
@@ -303,8 +345,8 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 	}
 	accepted := false
 	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
-		current, err := inboundChannel(ctx, q, o.ConnectionID, o.Conversation, e.Route)
-		if err != nil || !current.Matches(o) {
+		current, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
+		if err != nil || o.Assignment == 0 || !current.Matches(o) {
 			return channel.ErrConflict
 		}
 		// Recheck inside the receipt transaction if a policy has been saved since
@@ -350,7 +392,7 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 			return err
 		}
 		accepted = true
-		return channelChange(q.ExecContext(ctx, `UPDATE channel_receipts SET work_id=? WHERE connection_id=? AND kind=? AND event_id=?`, id, o.ConnectionID, e.Kind, e.ID))
+		return channelChange(q.ExecContext(ctx, `UPDATE channel_receipts SET work_id=? WHERE connection_id=? AND kind=? AND event_id=? AND project_id=?`, id, o.ConnectionID, e.Kind, e.ID, o.Project))
 	})
 	return accepted && err == nil, err
 }

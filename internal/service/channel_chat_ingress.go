@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
@@ -652,7 +653,13 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 	}
 	// Singleton adapters stop admitting work for a converted project. An
 	// unavailable managed sender or a revoked assignment is never a fallback.
-	if opts.Router != nil && opts.Router.connections != nil {
+	if e, managed := ctx.Value(botDeliveryKey{}).(channel.Event); managed {
+		actor, ok := models.PrincipalFromContext(ctx)
+		if !ok || actor.UserID != e.Origin.Principal || opts.Router == nil || opts.Router.connections == nil || e.Origin.Project != opts.ProjectID || e.Origin.Provider != platform {
+			return false
+		}
+		prepareBotHandoff(&opts, e)
+	} else if opts.Router != nil && opts.Router.connections != nil {
 		id := opts.FirstTurn.ReplyContext.ConnectionID
 		o, err := opts.Router.connections.Resolve(ctx, opts.ProjectID, platform, id)
 		if err != nil || id == "" && o.Assignment != 0 || id != "" && ((platform != "x" && platform != "email") || o.Assignment == 0 || platform == "x" && o.Account != opts.FirstTurn.ReplyContext.XAccountID || opts.FirstTurn.CreateDurableFirstTurn == nil || opts.CreateQueuedInput == nil) {
@@ -1117,7 +1124,8 @@ func runChannelChatFirstTurn(ctx context.Context, opts channelChatIngressFirstTu
 	history := []models.Execution{}
 	if opts.ListChatHistory != nil {
 		var err error
-		history, err = opts.ListChatHistory(persistence.WithModelHistory(ctx, opts.Agent.Provider), opts.ProjectID)
+		historyCtx := persistence.WithChannelHistory(ctx, opts.ReplyContext.ConnectionID)
+		history, err = opts.ListChatHistory(persistence.WithModelHistory(historyCtx, opts.Agent.Provider), opts.ProjectID)
 		if err != nil {
 			history = []models.Execution{}
 		}

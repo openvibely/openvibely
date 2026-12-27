@@ -2131,7 +2131,7 @@ func (h *Handler) queuedChatHistory(ctx context.Context, input models.ThreadInpu
 		history, err := h.execRepo.ListEmailChatHistory(ctx, input.ProjectID, input.EmailSessionKey, chatHistoryLimit)
 		return filterChatHistory(history, currentExecID), err
 	}
-	history, err := h.execRepo.ListChatHistory(ctx, input.ProjectID, chatHistoryLimit)
+	history, err := h.execRepo.ListChatHistory(persistence.WithChannelHistory(ctx, input.ConnectionID), input.ProjectID, chatHistoryLimit)
 	return filterChatHistory(history, currentExecID), err
 }
 

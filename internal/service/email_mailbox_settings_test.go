@@ -304,7 +304,7 @@ func newMailboxPollFixture(t *testing.T) (*emailPollReceiptTestHarness, context.
 }
 
 func TestEmailMailboxDeniedBeforeBodyFetch(t *testing.T) {
-	for _, scenario := range []string{"off", "excluded", "timeout", "ambiguous", "revoked during fetch", "revoked before commit"} {
+	for _, scenario := range []string{"off", "excluded", "timeout", "revoked during fetch", "revoked before commit"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, ctx, p, cfg := newMailboxPollFixture(t)
 			db, a, r := h.env.ChannelConnections, h.project.ID, h.svc.channelMessageRouter
@@ -327,14 +327,6 @@ func TestEmailMailboxDeniedBeforeBodyFetch(t *testing.T) {
 				old := r.policy
 				r.policy = func(context.Context, channel.Action) error { return context.DeadlineExceeded }
 				restore = func() { r.policy = old }
-			case "ambiguous":
-				allow()
-				retry = true
-				b := &models.Project{Name: "Other"}
-				require.NoError(t, h.env.Projects.Create(ctx, b))
-				require.NoError(t, db.Assign(ctx, b.ID, p.c.ID, true, false, 0))
-				nativePolicy(t, ctx, db, b.ID, "email", nativeMode("inbound.sender", "all"))
-				restore = func() { require.NoError(t, db.Bind(ctx, a, p.c.ID, "conversation", sender)) }
 			case "revoked before commit":
 				allow()
 				old := r.policy
@@ -381,6 +373,69 @@ func TestEmailMailboxDeniedBeforeBodyFetch(t *testing.T) {
 			poll(1)
 			require.Equal(t, [][]uint32{{2}}, client.fullBodyFetchIDs)
 			require.Equal(t, []uint32{2}, client.seenIDs())
+		})
+	}
+}
+
+func TestEmailSharedMailbox(t *testing.T) {
+	for _, mode := range []string{"both", "A", "B", "neither", "timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			h, ctx, p, cfg := newMailboxPollFixture(t)
+			db, a, r := h.env.ChannelConnections, h.project.ID, h.svc.channelMessageRouter
+			b := &models.Project{Name: "Other"}
+			require.NoError(t, h.env.Projects.Create(ctx, b))
+			require.NoError(t, db.Assign(ctx, b.ID, p.c.ID, true, false, 0))
+			const sender = "newmail@example.com"
+			require.NoError(t, db.Bind(ctx, a, p.c.ID, "conversation", sender))
+			for name, id := range map[string]string{"A": a, "B": b.ID} {
+				if mode == "neither" || (mode == "A" || mode == "B") && name != mode {
+					nativePolicy(t, ctx, db, id, "email", nativeMode("inbound.sender", "off"))
+				} else {
+					nativePolicy(t, ctx, db, id, "email", nativeMode("inbound.sender", "list"), nativeList("", "inbound.sender", sender))
+				}
+			}
+			client := newFakeEmailIMAPClient(testIMAPMessageWithBody(1, "shared", sender, "shared request"))
+			h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
+			poll := func() { require.NoError(t, h.svc.pollOnce(context.WithValue(ctx, mailboxKey{}, p), cfg)) }
+			check := func(id string, want bool) {
+				tasks, err := h.taskRepo.ListByProject(ctx, id, "")
+				require.NoError(t, err)
+				if want {
+					require.Len(t, tasks, 1)
+				} else {
+					require.Empty(t, tasks)
+				}
+				pending, err := h.threadInputRepo.ListPendingForChat(ctx, id)
+				require.NoError(t, err)
+				require.Empty(t, pending)
+			}
+			if mode == "timeout" {
+				old := r.policy
+				r.policy = func(ctx context.Context, act channel.Action) error {
+					if act.Origin.Project == b.ID {
+						return context.DeadlineExceeded
+					}
+					return old(ctx, act)
+				}
+				poll()
+				require.Empty(t, client.seenIDs())
+				check(a, true)
+				check(b.ID, false)
+				r.policy = old
+			}
+			poll()
+			if mode == "neither" {
+				require.Empty(t, client.seenIDs())
+				require.Zero(t, client.fullBodyFetches)
+			} else {
+				require.Equal(t, []uint32{1}, client.seenIDs())
+			}
+			for _, id := range []string{a, b.ID} {
+				nativePolicy(t, ctx, db, id, "email", nativeMode("inbound.sender", "all"))
+			}
+			poll()
+			check(a, mode != "neither" && mode != "B")
+			check(b.ID, mode != "neither" && mode != "A")
 		})
 	}
 }

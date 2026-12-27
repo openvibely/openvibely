@@ -353,10 +353,7 @@ func (r *xRuntime) consumeMention(ctx context.Context, lease string, m persisten
 	if r.unseal(grantLabel(r.c)+"/mention/"+m.ID, m.Sealed, &t) != nil || t.ID != m.ID {
 		return channel.ErrTerminal
 	}
-	if err := r.acceptMention(ctx, lease, t, m); err != nil {
-		return err
-	}
-	return r.db.XDiscardMention(ctx, r.c.ID, lease, m.Seq)
+	return r.acceptMention(ctx, lease, t, m)
 }
 
 func (r *xRuntime) acceptMention(ctx context.Context, lease string, t XTweet, pending persistence.XMention) error {
@@ -367,6 +364,39 @@ func (r *xRuntime) acceptMention(ctx context.Context, lease string, t XTweet, pe
 	if err = r.reserve(ctx, g); err != nil {
 		return err
 	}
+	origins, err := r.db.InboundAssignments(ctx, r.c.ID, t.ConversationID)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, o := range origins {
+		if o.Revision != r.c.Revision || o.Provider != "x" || o.Account != r.c.Account || o.Scope != r.c.Scope {
+			return channel.ErrConflict
+		}
+		var m persistence.XMention
+		if pending.Seq != 0 {
+			m, err = r.db.XProjectMention(ctx, r.c.ID, lease, t.ID, o.Project)
+			if err != nil {
+				return err
+			}
+			if m.Seq == 0 || m.Assignment != o.Assignment {
+				continue
+			}
+		}
+		if err := r.acceptProjectMention(ctx, lease, t, o); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if m.Seq != 0 {
+			if err := r.db.XDiscardMention(ctx, r.c.ID, lease, m.Seq); err != nil {
+				return err
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (r *xRuntime) acceptProjectMention(ctx context.Context, lease string, t XTweet, o channel.Origin) error {
 	if !xNumeric.MatchString(t.ID) || !xNumeric.MatchString(t.AuthorID) || t.AuthorID == r.c.Account {
 		return nil
 	}
@@ -385,13 +415,7 @@ func (r *xRuntime) acceptMention(ctx context.Context, lease string, t XTweet, pe
 	if text == "" {
 		return nil
 	}
-	o, err := r.db.Inbound(ctx, r.c.ID, t.ConversationID, r.c.Account)
-	if err != nil || o.Revision != r.c.Revision {
-		return channel.ErrUnavailable
-	}
-	if pending.Seq != 0 && (o.Project != pending.Project || o.Assignment != pending.Assignment) {
-		return nil
-	}
+	o.Conversation = t.ConversationID
 	user, err := r.base.authRepo.ResolveApplicationUser(ctx, o.Project, t.AuthorID)
 	if errors.Is(err, persistence.ErrProjectDenied) {
 		return nil

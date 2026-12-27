@@ -1742,3 +1742,65 @@ func TestXRecoveryHTTPRetryPolicy(t *testing.T) {
 	require.Zero(t, g)
 	require.Equal(t, 9, calls)
 }
+
+type xDelayedProject struct {
+	persistence.XStore
+	project string
+}
+
+func (x xDelayedProject) XCheck(ctx context.Context, a channel.Action) error {
+	if a.Origin.Project == x.project && a.Operation == "ingest" {
+		return context.DeadlineExceeded
+	}
+	return x.XStore.XCheck(ctx, a)
+}
+
+func TestXSharedMention(t *testing.T) {
+	ctx, r, _, g := setupXPoll(t)
+	db := r.db
+	o, err := db.Inbound(ctx, g.C.ID, "99", g.C.Account)
+	require.NoError(t, err)
+	dest := &models.Project{Name: "B"}
+	require.NoError(t, r.base.projectRepo.Create(ctx, dest))
+	require.NoError(t, db.Assign(ctx, dest.ID, g.C.ID, true, false, 0))
+	require.NoError(t, r.base.authRepo.Create(ctx, &models.XAuthorizedUser{ProjectID: dest.ID, XUserID: "77", Username: "sam_x", ApplicationUserID: models.BootstrapUserID}))
+	ob, err := db.Resolve(ctx, dest.ID, "x", g.C.ID)
+	require.NoError(t, err)
+	require.NoError(t, db.RecordMember(ctx, ob, "inbound.sender", channel.Member{ID: "77", RunAs: models.BootstrapUserID}, false))
+	nativePolicy(t, ctx, db, dest.ID, "x", nativeMode("inbound.account", "all"), nativeMode("inbound.sender", "all"))
+	require.NoError(t, r.base.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	r.base.channelChatRunner = func(context.Context, ChannelChatRunRequest) {}
+	r.lease = "poll"
+	on, err := db.XListening(ctx, g.C.ID)
+	require.NoError(t, err)
+	require.True(t, on)
+	r.db = xDelayedProject{db, dest.ID}
+	require.NoError(t, r.stageMention(ctx, xActivity{Payload: XTweet{ID: "100", AuthorID: "77", Text: "hello"}}))
+	require.ErrorIs(t, r.processNextMention(ctx), context.DeadlineExceeded)
+	pending, err := db.XNextMention(ctx, g.C.ID, "poll")
+	require.NoError(t, err)
+	require.Equal(t, dest.ID, pending.Project)
+	r.db = db
+	for _, id := range []string{"100", "100", "101"} {
+		if id == "101" {
+			nativePolicy(t, ctx, db, dest.ID, "x", nativeMode("inbound.sender", "off"))
+		}
+		require.NoError(t, r.stageMention(ctx, xActivity{Payload: XTweet{ID: id, AuthorID: "77", Text: "hello"}}))
+		require.NoError(t, r.processNextMention(ctx))
+		m, err := db.XNextMention(ctx, g.C.ID, "poll")
+		require.NoError(t, err)
+		require.Zero(t, m.Seq)
+	}
+	for _, pid := range []string{o.Project, dest.ID} {
+		tasks, err := r.base.taskRepo.ListByProject(ctx, pid, "")
+		require.NoError(t, err)
+		require.Len(t, tasks, 1)
+		pending, err := r.base.threadInputRepo.ListPendingForChat(ctx, pid)
+		require.NoError(t, err)
+		if pid == dest.ID {
+			require.Empty(t, pending)
+		} else {
+			require.Len(t, pending, 1)
+		}
+	}
+}
