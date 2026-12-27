@@ -8,11 +8,30 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
 func (h *Handler) channelPermissions(c echo.Context) error {
 	project, err := h.getCurrentProjectID(c)
-	if err != nil || project == "" {
+	if err != nil {
+		return projectAccessHTTPError(err)
+	}
+	if c.Request().Method == http.MethodGet && !c.QueryParams().Has("provider") {
+		if err := h.prepareChannelSenderOptions(c, project, false); err != nil {
+			return projectAccessHTTPError(err)
+		}
+		projects, err := h.projectSvc.ListSelectorOptions(c.Request().Context())
+		if err != nil {
+			return err
+		}
+		if isHTMX(c) {
+			return render(c, 200, pages.ChannelPermissionsContent(projects, project))
+		}
+		return render(c, 200, pages.ChannelPermissionsPage(projects, project))
+	}
+	if project == "" || models.IsAggregateProject(project) {
 		return echo.NewHTTPError(400, "project required")
 	}
 	req := struct {
@@ -36,6 +55,22 @@ func (h *Handler) channelPermissions(c echo.Context) error {
 		}
 	}
 	ctx := h.projectRuntimePrincipalContext(c.Request().Context())
+	c.Response().Header().Set("Cache-Control", "no-store")
+	// Discovery must omit inaccessible providers without weakening atomic edits.
+	if c.Request().Method == http.MethodGet && c.QueryParam("provider") == "available" {
+		out := []channel.Snapshot{}
+		for _, provider := range []string{"discord", "email", "github", "slack", "telegram", "webhook", "x"} {
+			rows, e := h.channelMessageRouter.Permissions(ctx, project, []channel.Changes{{Provider: provider}}, false)
+			if errors.Is(e, channel.ErrUnavailable) || errors.Is(e, persistence.ErrProjectDenied) {
+				continue
+			}
+			if e != nil {
+				return echo.NewHTTPError(403, "Channel permissions unavailable")
+			}
+			out = append(out, rows...)
+		}
+		return c.JSON(200, out)
+	}
 	snapshots, err := h.channelMessageRouter.Permissions(ctx, project, req.Changes, save)
 	switch {
 	case errors.Is(err, channel.ErrConflict):
@@ -45,6 +80,5 @@ func (h *Handler) channelPermissions(c echo.Context) error {
 	case err != nil:
 		return echo.NewHTTPError(403, "channel permissions unavailable")
 	}
-	c.Response().Header().Set("Cache-Control", "no-store")
 	return c.JSON(200, snapshots)
 }

@@ -18,7 +18,7 @@ import (
 )
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "live-merge")
 	for _, scenario := range []string{"auto-cleanup", "merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-sidebar-summary", "merge-during-changes-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "remote-followup-before-ack", "connecting-followup-before-ack", "remote-ack-during-summary", "connecting-current-header", "remote-current-event", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-merge-reconnect", "selected-followup-reconnect", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "reconnect-sidebar-merged", "reconnect-sidebar-late", "reconnect-sidebar-running", "sidebar-running-open", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
@@ -360,7 +360,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+base, "live-merge", func(b *composerFocusCDP) {
+			runPage(t, server.URL+base, func(b *composerFocusCDP) {
 				const changesReady = `String(!!document.querySelector('#changes-content [data-changes-primary]:enabled[aria-busy="false"]'))`
 				if selectedDiff {
 					b.waitFor("connected", `String(!!window._sidebarSSE)`, "true")

@@ -59,6 +59,12 @@ func (h *Handler) issueComputerTicket(ctx context.Context, projectID, mode strin
 		viewerID = taskIDs[1]
 	}
 	principal, _ := models.PrincipalFromContext(ctx)
+	if principal.UserID == "" {
+		if h.authEnabled() {
+			return "", errors.New("computer ticket requires a principal")
+		}
+		principal = models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
+	}
 	h.computerTickets[token] = computerStreamTicket{ViewerID: viewerID, Principal: principal, TaskID: taskID, ProjectID: projectID, Mode: mode, Expires: now.Add(30 * time.Second)}
 	return "computer-ticket." + token, nil
 }

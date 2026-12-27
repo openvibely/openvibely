@@ -10,7 +10,7 @@ import (
 )
 
 func TestProjectAuthorizationMigrationGlobalSenders(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "global-senders.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "global-senders.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 223))

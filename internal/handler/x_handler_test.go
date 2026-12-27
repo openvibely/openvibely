@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,7 +14,7 @@ import (
 )
 
 func xFormContext(e *echo.Echo, method, path string, values url.Values) echo.Context {
-	req := httptest.NewRequest(method, path, strings.NewReader(values.Encode()))
+	req := bootstrapRequest(httptest.NewRequest(method, path, strings.NewReader(values.Encode())))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationForm)
 	return e.NewContext(req, httptest.NewRecorder())
 }
@@ -25,7 +24,7 @@ func TestXQueuedInputRuntimeKeepsOriginProject(t *testing.T) {
 	p1 := createProject(t, h, "Queued X One")
 	auth := db.XAuth
 	contexts := db.XTaskContexts
-	require.NoError(t, auth.Create(context.Background(), &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123"}))
+	require.NoError(t, auth.Create(targetOwnerContext(t), &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123"}))
 	h.SetXRepositories(auth, contexts)
 	input := models.ThreadInput{Source: models.TaskOriginX, ProjectID: p1.ID, XAccountID: "bot-account", XUserID: "123", XUsername: "alice", XConversationID: "conversation", XReplyToTweetID: "tweet"}
 	require.Equal(t, "bot-account", channelReplyFromThreadInput(input).XAccountID)
@@ -48,10 +47,10 @@ func TestXAuthorizationCreateUsesExplicitFormProject(t *testing.T) {
 	})
 
 	require.NoError(t, h.AddXAuthorizedUser(ctx))
-	authorizedOne, err := auth.ListByProject(context.Background(), p1.ID)
+	authorizedOne, err := auth.ListByProject(targetOwnerContext(t), p1.ID)
 	require.NoError(t, err)
 	require.Empty(t, authorizedOne)
-	authorizedTwo, err := auth.ListByProject(context.Background(), p2.ID)
+	authorizedTwo, err := auth.ListByProject(targetOwnerContext(t), p2.ID)
 	require.NoError(t, err)
 	require.Len(t, authorizedTwo, 1)
 	require.Equal(t, "123", authorizedTwo[0].XUserID)
@@ -69,7 +68,7 @@ func TestXAuthorizationRequiresUserWithLogin(t *testing.T) {
 	require.ErrorAs(t, h.AddXAuthorizedUser(c), &httpErr)
 	require.Equal(t, http.StatusBadRequest, httpErr.Code)
 	require.Contains(t, httpErr.Message, "application user ID")
-	users, err := db.XAuth.ListByProject(t.Context(), project.ID)
+	users, err := db.XAuth.ListByProject(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	require.Empty(t, users)
 }
@@ -81,7 +80,7 @@ func TestXAuthorizationDeleteIsProjectScoped(t *testing.T) {
 	auth := db.XAuth
 	h.SetXRepositories(auth, db.XTaskContexts)
 	entry := &models.XAuthorizedUser{ProjectID: p1.ID, XUserID: "123", Username: "alice"}
-	require.NoError(t, auth.Create(context.Background(), entry))
+	require.NoError(t, auth.Create(targetOwnerContext(t), entry))
 
 	c := xFormContext(e, http.MethodDelete, "/channels/x/authorized-users/"+entry.ID, url.Values{})
 	c.SetPath("/channels/x/authorized-users/:id")
@@ -92,7 +91,7 @@ func TestXAuthorizationDeleteIsProjectScoped(t *testing.T) {
 	var httpErr *echo.HTTPError
 	require.ErrorAs(t, err, &httpErr)
 	require.Equal(t, http.StatusNotFound, httpErr.Code)
-	authorized, checkErr := auth.ListByProject(context.Background(), p1.ID)
+	authorized, checkErr := auth.ListByProject(targetOwnerContext(t), p1.ID)
 	require.NoError(t, checkErr)
 	require.Len(t, authorized, 1)
 	require.Equal(t, "123", authorized[0].XUserID)

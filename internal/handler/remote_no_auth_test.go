@@ -45,7 +45,7 @@ func TestRemoteWithoutAuthConnectsAndRestores(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), "Connected")
 	id := savedServerID(t, h)
-	require.Eventually(t, func() bool { return len(h.remoteServerGroups(context.Background())) > 0 }, 5*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return len(h.remoteServerGroups(preferenceOwnerContext(t))) > 0 }, 5*time.Second, 20*time.Millisecond)
 	// Restart while the remote is temporarily unavailable. The cookie-free session
 	// must survive persistence and retry once the remote comes back.
 	unavailable.Store(true)
@@ -53,7 +53,7 @@ func TestRemoteWithoutAuthConnectsAndRestores(t *testing.T) {
 	restarted.RestoreRemoteSessions(context.Background())
 	require.NotNil(t, restarted.remoteSessions.get(models.BootstrapUserID, id))
 	unavailable.Store(false)
-	require.Eventually(t, func() bool { return len(restarted.remoteServerGroups(context.Background())) > 0 }, 10*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return len(restarted.remoteServerGroups(preferenceOwnerContext(t))) > 0 }, 10*time.Second, 20*time.Millisecond)
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers/"+id+"/connect", url.Values{}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -72,4 +72,17 @@ func TestRemoteWithoutCredentialsRequiresSignIn(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers/"+id+"/connect", url.Values{}))
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Body.String(), "requires a username and password")
+}
+
+func TestAuthOffRemoteOwnerFromMiddleware(t *testing.T) {
+	tc, e := organizationTestApp(t, false)
+	hub := &remote.Hub{}
+	t.Cleanup(hub.Shutdown)
+	tc.handler.SetRemote(hub, nil)
+	srv, _, _ := fakeRemoteOV(t, "secret")
+	rec := orgRequest(e, http.MethodPost, "/servers", url.Values{"name": {"Box"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	id := savedServerID(t, tc.handler)
+	require.True(t, tc.handler.remoteSignedIn(preferenceOwnerContext(t), id))
+	require.False(t, tc.handler.remoteSignedIn(t.Context(), id))
 }

@@ -25,7 +25,7 @@ func requireAutomationPublisher(ctx context.Context, tx sqlExecutor, projectID, 
 	if err != nil {
 		return err
 	}
-	role, err := projectRole(ctx, tx, userID, projectID)
+	role, err := persistedProjectActorRole(ctx, tx, userID, projectID)
 	if err != nil {
 		return err
 	}
@@ -62,7 +62,7 @@ func requireAutomationExecution(ctx context.Context, tx sqlExecutor, executionID
 		if executor != initiator {
 			return persistence.ErrProjectDenied
 		}
-		role, err := projectRole(ctx, tx, initiator, projectID)
+		role, err := persistedProjectActorRole(ctx, tx, initiator, projectID)
 		if err != nil {
 			return err
 		}

@@ -20,7 +20,7 @@ func TestTaskImageTilesRequireOwnershipAndPreserveOriginal(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0600))
 	file := &models.Attachment{TaskID: task.ID, FileName: "review.png", FilePath: path, MediaType: "image/png", FileSize: int64(len(data))}
-	require.NoError(t, tc.handler.attachmentRepo.Create(t.Context(), file))
+	require.NoError(t, tc.handler.attachmentRepo.Create(targetOwnerContext(t), file))
 	base := "/attachments/" + file.ID + "/download?project_id="
 	url := base + project.ID
 	grid := tc.HTTP().Get("/tasks/" + task.ID + "/attachments?project_id=" + project.ID).Execute()

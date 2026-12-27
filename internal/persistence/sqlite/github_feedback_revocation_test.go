@@ -21,7 +21,7 @@ func TestQueuedGitHubFeedbackRechecksReviewer(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				db := testutil.NewTestDB(t)
-				ctx := t.Context()
+				ctx := persistence.WithServerMaintenance(t.Context())
 				admission := ctx
 				if identified {
 					admission = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})

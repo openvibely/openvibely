@@ -46,7 +46,7 @@ type chatAttachmentOwnershipFixture struct {
 func setupChatAttachmentOwnershipFixture(t *testing.T) chatAttachmentOwnershipFixture {
 	t.Helper()
 	useTempUploadsDir(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	env := teststores.New(t)
 	projectRepo := env.Projects
 	projectSvc := service.NewProjectService(projectRepo)
@@ -112,7 +112,7 @@ func newChatAttachmentContext(t *testing.T, e *echo.Echo, method, attachmentID, 
 	}
 	req := httptest.NewRequest(method, path, nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("id")
 	c.SetParamValues(attachmentID)
 	return c, rec
@@ -134,7 +134,7 @@ func uploadChatAttachmentForTest(t *testing.T, e *echo.Echo, h *Handler, filenam
 	}
 	require.NoError(t, writer.Close())
 
-	req := httptest.NewRequest(http.MethodPost, "/chat/attachments", body)
+	req := bootstrapRequest(httptest.NewRequest(http.MethodPost, "/chat/attachments", body))
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
@@ -198,7 +198,7 @@ func TestDownloadChatAttachmentSandboxesActiveContent(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := setupChatAttachmentOwnershipFixture(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			filePath := filepath.Join(filepath.Dir(fixture.attachment.FilePath), tc.fileName)
 			require.NoError(t, os.WriteFile(filePath, tc.content, 0644))
 			attachment := &models.ChatAttachment{
@@ -247,7 +247,7 @@ func TestDeleteChatAttachmentRejectsCrossProjectAttachment(t *testing.T) {
 	httpErr, ok := err.(*echo.HTTPError)
 	require.True(t, ok)
 	assert.Equal(t, http.StatusNotFound, httpErr.Code)
-	stored, getErr := fixture.chatAttachmentRepo.GetByIDForProject(context.Background(), fixture.attachment.ID, fixture.owningProject.ID)
+	stored, getErr := fixture.chatAttachmentRepo.GetByIDForProject(targetOwnerContext(t), fixture.attachment.ID, fixture.owningProject.ID)
 	require.NoError(t, getErr)
 	require.NotNil(t, stored)
 	assert.FileExists(t, fixture.attachment.FilePath)
@@ -264,7 +264,7 @@ func TestDeleteChatAttachmentRemovesSameProjectAttachment(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, rec.Code)
-	stored, getErr := fixture.chatAttachmentRepo.GetByIDForProject(context.Background(), fixture.attachment.ID, fixture.owningProject.ID)
+	stored, getErr := fixture.chatAttachmentRepo.GetByIDForProject(targetOwnerContext(t), fixture.attachment.ID, fixture.owningProject.ID)
 	require.NoError(t, getErr)
 	assert.Nil(t, stored)
 	assert.NoFileExists(t, fixture.attachment.FilePath)
@@ -351,7 +351,7 @@ func TestUploadChatAttachment_AllFileTypes(t *testing.T) {
 			require.NoError(t, err)
 
 			// Create request
-			req := httptest.NewRequest(http.MethodPost, "/chat/attachments", body)
+			req := bootstrapRequest(httptest.NewRequest(http.MethodPost, "/chat/attachments", body))
 			req.Header.Set("Content-Type", writer.FormDataContentType())
 			rec := httptest.NewRecorder()
 			c := e.NewContext(req, rec)
@@ -426,7 +426,7 @@ func TestUploadChatAttachment_RejectsRetiredSessionWithoutRecreatingDirectory(t 
 	require.NoError(t, writer.WriteField("attachment_session_id", sessionID))
 	require.NoError(t, writer.Close())
 
-	req := httptest.NewRequest(http.MethodPost, "/chat/attachments", body)
+	req := bootstrapRequest(httptest.NewRequest(http.MethodPost, "/chat/attachments", body))
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	rec := httptest.NewRecorder()
 	err = h.UploadChatAttachment(e.NewContext(req, rec))
@@ -463,7 +463,7 @@ func TestUploadChatAttachment_SerializesPublicationWithConcurrentRetirement(t *t
 	require.NoError(t, err)
 	require.NoError(t, writer.WriteField("attachment_session_id", sessionID))
 	require.NoError(t, writer.Close())
-	req := httptest.NewRequest(http.MethodPost, "/chat/attachments", body)
+	req := bootstrapRequest(httptest.NewRequest(http.MethodPost, "/chat/attachments", body))
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	rec := httptest.NewRecorder()
 
@@ -586,7 +586,7 @@ func TestUploadChatAttachment_ExistingPendingSessionMaxFilesLimit(t *testing.T) 
 	require.NoError(t, writer.WriteField("attachment_session_id", sessionID))
 	require.NoError(t, writer.Close())
 
-	req := httptest.NewRequest(http.MethodPost, "/chat/attachments", body)
+	req := bootstrapRequest(httptest.NewRequest(http.MethodPost, "/chat/attachments", body))
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	rec := httptest.NewRecorder()
 	err = h.UploadChatAttachment(e.NewContext(req, rec))
@@ -619,7 +619,7 @@ func TestUploadChatAttachment_AllowsValidMultiFileUploadAboveSingleFileRequestCa
 	require.Greater(t, int64(body.Len()), attachmentRequestLimit(maxChatUploadSize, 1))
 	require.LessOrEqual(t, int64(body.Len()), attachmentRequestLimit(maxChatUploadSize, maxFilesPerUpload))
 
-	req := httptest.NewRequest(http.MethodPost, "/chat/attachments", body)
+	req := bootstrapRequest(httptest.NewRequest(http.MethodPost, "/chat/attachments", body))
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	rec := httptest.NewRecorder()
 	require.NoError(t, h.UploadChatAttachment(e.NewContext(req, rec)))
@@ -658,7 +658,7 @@ func TestUploadChatAttachment_AllowsPaddedBoundaryDelimiterWhitespace(t *testing
 	require.Greater(t, int64(body.Len()), attachmentRequestLimit(maxChatUploadSize, 1))
 	require.LessOrEqual(t, int64(body.Len()), attachmentRequestLimit(maxChatUploadSize, maxFilesPerUpload))
 
-	req := httptest.NewRequest(http.MethodPost, "/chat/attachments", body)
+	req := bootstrapRequest(httptest.NewRequest(http.MethodPost, "/chat/attachments", body))
 	req.Header.Set("Content-Type", contentType)
 	rec := httptest.NewRecorder()
 	require.NoError(t, h.UploadChatAttachment(e.NewContext(req, rec)))
@@ -738,7 +738,7 @@ func TestUploadChatAttachment_FileSizeLimit(t *testing.T) {
 	require.NoError(t, err)
 
 	// Create request
-	req := httptest.NewRequest(http.MethodPost, "/chat/attachments", body)
+	req := bootstrapRequest(httptest.NewRequest(http.MethodPost, "/chat/attachments", body))
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
@@ -781,7 +781,7 @@ func TestUploadChatAttachment_MaxFilesLimit(t *testing.T) {
 	require.NoError(t, err)
 
 	// Create request
-	req := httptest.NewRequest(http.MethodPost, "/chat/attachments", body)
+	req := bootstrapRequest(httptest.NewRequest(http.MethodPost, "/chat/attachments", body))
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
@@ -819,7 +819,7 @@ func TestUploadChatAttachment_RollsBackSecondFileFailure(t *testing.T) {
 				}
 				require.NoError(t, writer.WriteField("attachment_session_id", sessionID))
 				require.NoError(t, writer.Close())
-				req := httptest.NewRequest(http.MethodPost, "/chat/attachments", body)
+				req := bootstrapRequest(httptest.NewRequest(http.MethodPost, "/chat/attachments", body))
 				req.Header.Set("Content-Type", writer.FormDataContentType())
 				require.NoError(t, req.ParseMultipartForm(1<<20))
 				t.Cleanup(func() { req.MultipartForm.RemoveAll() })

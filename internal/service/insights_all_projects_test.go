@@ -10,7 +10,7 @@ import (
 
 func TestInsightsAllProjectsCombinedReports(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	second := &models.Project{Name: "Second analysis project"}
 	require.NoError(t, env.Projects.Create(ctx, second))
 	for _, owner := range []string{"default", second.ID} {

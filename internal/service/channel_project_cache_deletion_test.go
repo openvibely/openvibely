@@ -16,7 +16,7 @@ import (
 func TestChannelProjectSelectionCacheMissCannotRepopulateDeletedProject(t *testing.T) {
 	t.Run("slack", func(t *testing.T) {
 		env := teststores.New(t)
-		ctx := context.Background()
+		ctx := testOrgContext(t)
 		projectRepo := env.Projects
 		projectA, err := projectRepo.GetByID(ctx, "default")
 		require.NoError(t, err)
@@ -67,7 +67,7 @@ func TestChannelProjectSelectionCacheMissCannotRepopulateDeletedProject(t *testi
 
 	t.Run("discord", func(t *testing.T) {
 		env := teststores.New(t)
-		ctx := context.Background()
+		ctx := testOrgContext(t)
 		projectRepo := env.Projects
 		projectA, err := projectRepo.GetByID(ctx, "default")
 		require.NoError(t, err)
@@ -111,7 +111,7 @@ func TestChannelProjectSelectionCacheMissCannotRepopulateDeletedProject(t *testi
 
 	t.Run("telegram", func(t *testing.T) {
 		env := teststores.New(t)
-		ctx := context.Background()
+		ctx := testOrgContext(t)
 		projectRepo := env.Projects
 		projectA, err := projectRepo.GetByID(ctx, "default")
 		require.NoError(t, err)
@@ -122,7 +122,7 @@ func TestChannelProjectSelectionCacheMissCannotRepopulateDeletedProject(t *testi
 		const userID int64 = 11841184
 		require.NoError(t, userProjectRepo.SetUserProject(ctx, "11841184", projectB.ID))
 
-		svc := &TelegramService{
+		svc := &TelegramService{workerSvc: channelTestWorker(env),
 			projectRepo:             projectRepo,
 			telegramUserProjectRepo: userProjectRepo,
 			userProjects:            make(map[int64]string),
@@ -162,7 +162,7 @@ func TestChannelProjectSelectionCacheMissCannotRepopulateDeletedProject(t *testi
 func TestChannelProjectSelectionCacheMissCannotOverwriteSuccessfulSwitch(t *testing.T) {
 	t.Run("slack", func(t *testing.T) {
 		env := teststores.New(t)
-		ctx := context.Background()
+		ctx := testOrgContext(t)
 		projectRepo := env.Projects
 		projectA, err := projectRepo.GetByID(ctx, "default")
 		require.NoError(t, err)
@@ -215,7 +215,7 @@ func TestChannelProjectSelectionCacheMissCannotOverwriteSuccessfulSwitch(t *test
 
 	t.Run("discord", func(t *testing.T) {
 		env := teststores.New(t)
-		ctx := context.Background()
+		ctx := testOrgContext(t)
 		projectRepo := env.Projects
 		projectA, err := projectRepo.GetByID(ctx, "default")
 		require.NoError(t, err)
@@ -261,7 +261,7 @@ func TestChannelProjectSelectionCacheMissCannotOverwriteSuccessfulSwitch(t *test
 
 	t.Run("telegram", func(t *testing.T) {
 		env := teststores.New(t)
-		ctx := context.Background()
+		ctx := testOrgContext(t)
 		projectRepo := env.Projects
 		projectA, err := projectRepo.GetByID(ctx, "default")
 		require.NoError(t, err)
@@ -335,7 +335,7 @@ func TestChannelProjectSelectionInvalidationPreservesUnrelatedSelections(t *test
 
 func TestSlackService_LiveDeletedSelectedProjectFallsBackWithoutRestart(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	projectA, err := projectRepo.GetByID(ctx, "default")
 	require.NoError(t, err)
@@ -351,6 +351,7 @@ func TestSlackService_LiveDeletedSelectedProjectFallsBackWithoutRestart(t *testi
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	authRepo := env.SlackAuth
 	for _, project := range []*models.Project{projectA, projectB} {
@@ -407,7 +408,7 @@ func TestSlackService_LiveDeletedSelectedProjectFallsBackWithoutRestart(t *testi
 
 func TestSlackService_DeletedOnlyAuthorizedProjectFallsBackToDefault(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	projectA, err := projectRepo.GetByID(ctx, "default")
 	require.NoError(t, err)
@@ -433,7 +434,7 @@ func TestSlackService_DeletedOnlyAuthorizedProjectFallsBackToDefault(t *testing.
 
 func TestDiscordService_LiveDeletedSelectedProjectFallsBackWithoutRestart(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	projectA, err := projectRepo.GetByID(ctx, "default")
 	require.NoError(t, err)
@@ -449,6 +450,7 @@ func TestDiscordService_LiveDeletedSelectedProjectFallsBackWithoutRestart(t *tes
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	settingsRepo := env.Settings
 	require.NoError(t, settingsRepo.Set(ctx, DiscordSettingSendResponses, "true"))
@@ -495,7 +497,7 @@ func TestDiscordService_LiveDeletedSelectedProjectFallsBackWithoutRestart(t *tes
 
 func TestTelegramService_LiveDeletedSelectedProjectFallsBackWithoutRestart(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := env.Projects
 	projectA, err := projectRepo.GetByID(ctx, "default")
 	require.NoError(t, err)
@@ -511,6 +513,7 @@ func TestTelegramService_LiveDeletedSelectedProjectFallsBackWithoutRestart(t *te
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	authRepo := env.TelegramAuth
 	const userID int64 = 1184001
@@ -569,7 +572,7 @@ func TestTelegramService_LiveDeletedSelectedProjectFallsBackWithoutRestart(t *te
 	require.NoError(t, err)
 	require.Empty(t, tasksB, "deleted project must not receive a task")
 
-	fresh := &TelegramService{
+	fresh := &TelegramService{workerSvc: channelTestWorker(env),
 		projectRepo:             projectRepo,
 		telegramUserProjectRepo: userProjectRepo,
 		userProjects:            make(map[int64]string),
@@ -580,7 +583,7 @@ func TestTelegramService_LiveDeletedSelectedProjectFallsBackWithoutRestart(t *te
 
 func TestProjectService_FailedDeletePreservesRegisteredChannelCache(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	projectRepo := db.Projects
 	project := &models.Project{Name: "Delete failure target"}
 	require.NoError(t, projectRepo.Create(ctx, project))

@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -14,7 +15,7 @@ func TestDiscordTaskContextRepo_UpsertGetDelete(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 	repo := NewDiscordTaskContextRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "Discord Task Context"}
 	require.NoError(t, projectRepo.Create(ctx, project))

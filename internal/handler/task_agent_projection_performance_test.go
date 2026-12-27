@@ -67,7 +67,7 @@ func newTaskUIAgentRenderFixture(tb testing.TB) *taskUIAgentRenderFixture {
 	tb.Helper()
 	connections := teststores.New(tb, teststores.WithProductionTopology())
 
-	ctx := context.Background()
+	ctx := testOrgContext(tb)
 	writerAgentRepo := connections.Agents
 	var assignedID, fallbackID string
 	for i := 0; i < 1000; i++ {
@@ -312,7 +312,7 @@ func (fixture *taskUIAgentRenderFixture) measureConcurrentRead(t *testing.T, loa
 		go func() {
 			ready <- struct{}{}
 			<-start
-			_, err := fixture.connections.Projects.GetIdentityByID(context.Background(), "default")
+			_, err := fixture.connections.Projects.GetIdentityByID(testOrgContext(t), "default")
 			readErrors <- err
 		}()
 	}

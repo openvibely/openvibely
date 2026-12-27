@@ -22,7 +22,7 @@ func TestLocalCompletionWithRemoteReferences(t *testing.T) {
 			local := teststores.New(t).Stores
 			stores := Wrap(local, &Router{})
 			// An unrelated remote page context must not override an explicit local ID.
-			ctx := WithServer(context.Background(), "fedcba9876543210")
+			ctx := WithServer(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "fedcba9876543210")
 			output := "Test log: /chat?project_id=" + remoteid.ID(server, "17ceb33b5ae1af9743752f537f68cb33")
 			task := &models.Task{ProjectID: "default", Title: "Existing local task", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: output}
 			require.NoError(t, stores.Tasks.Create(ctx, task))
@@ -38,7 +38,7 @@ func TestLocalCompletionWithRemoteReferences(t *testing.T) {
 			}
 			_, err := stores.Executions.RecoverStaleRunningTaskExecutions(context.Background())
 			require.NoError(t, err)
-			got, err := local.Executions.GetByID(context.Background(), execution.ID)
+			got, err := local.Executions.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), execution.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.ExecCompleted, got.Status)
 			require.Equal(t, output, got.Output)
@@ -79,7 +79,7 @@ func TestStoreRoutingIgnoresPayloads(t *testing.T) {
 
 func TestLocalFailurePreservesRemoteReferences(t *testing.T) {
 	stores := Wrap(teststores.New(t).Stores, &Router{})
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Failed local task", Category: models.CategoryActive, Status: models.StatusRunning}
 	require.NoError(t, stores.Tasks.Create(ctx, task))
 	execution := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
@@ -87,7 +87,7 @@ func TestLocalFailurePreservesRemoteReferences(t *testing.T) {
 	output := remoteid.ID(server, "remote-project")
 	message := "Could not access " + remoteid.ID("fedcba9876543210", "other-project")
 	require.NoError(t, stores.Executions.Complete(ctx, execution.ID, models.ExecFailed, output, message, 1, 2))
-	got, err := stores.Executions.GetByID(ctx, execution.ID)
+	got, err := stores.Executions.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecFailed, got.Status)
 	require.Equal(t, output, got.Output)

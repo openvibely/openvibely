@@ -70,7 +70,11 @@ func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
 		{"chat", "/chat?project_id=first", "/chat?project_id=second", "chat-form"},
 		{"task", "/tasks/one", "/tasks/two", "task-thread-form"},
 	} {
-		for _, scenario := range []string{"back", "retry", "while-away", "switch"} {
+		scenarios := []string{"back", "retry", "while-away", "switch"}
+		if view.name == "task" {
+			scenarios = append(scenarios, "scroll")
+		}
+		for _, scenario := range scenarios {
 			t.Run(view.name+"-"+scenario, func(t *testing.T) {
 				runComposerFocusCDP(t, chrome, server.URL+view.url, "upload-"+view.name+scenario, func(b *composerFocusCDP) {
 					b.waitFor("ready", `String(document.readyState==='complete'&&!!document.getElementById('`+view.form+`')&&!document.querySelector('.htmx-settling'))`, "true")
@@ -104,6 +108,27 @@ window.statusOfUpload = () => JSON.stringify([
 ]);
 attach('draft.txt');'started'`)
 					b.waitFor("upload started", `String(uploads.length)`, "1")
+					if scenario == "scroll" {
+						b.waitFor("transcript scroll helper loaded", `typeof window.chatAutoScroll?.scrollToBottom`, "function")
+						b.evaluate(`// Isolate the upload target from initial transcript scrolling.
+const messages=document.createElement('div');
+messages.id='upload-scroll-test';
+messages.style.cssText='position:fixed;top:0;left:0;height:150px;width:100px;overflow:auto;scroll-behavior:auto';
+const body=document.createElement('div');
+body.style.height='1500px';
+messages.appendChild(body);
+document.body.appendChild(messages);
+composer().setAttribute('hx-target','#upload-scroll-test');
+const scroll=messages.scrollTo.bind(messages);
+messages.scrollTo=options=>{
+    scroll(options);
+    window.uploadJumped=options.behavior==='auto' && messages.scrollTop>0 &&
+        messages.scrollHeight-messages.scrollTop-messages.clientHeight<2;
+};
+uploads[0].finish(true);'finish'`)
+						b.waitFor("long upload jump reaches latest without animation", `String(!!window.uploadJumped)`, "true")
+						return
+					}
 					if scenario == "switch" {
 						b.evaluate(`window.openVibelyNavigate('` + view.other + `');'other'`)
 						b.waitFor("other conversation", `String(!!composer()&&composer().dataset.attachmentStateKey!==owner&&!document.querySelector('.htmx-settling'))`, "true")

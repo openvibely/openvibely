@@ -36,7 +36,7 @@ func TestInsightsServiceCurrentPermissions(t *testing.T) {
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	project := &models.Project{Name: "Insights"}
 	require.NoError(t, env.Projects.Create(owner, project))
-	policy, err := env.ProjectAccess.Get(ctx, project.ID)
+	policy, err := env.ProjectAccess.Get(owner, project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, env.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

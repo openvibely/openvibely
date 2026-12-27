@@ -8,13 +8,14 @@ import (
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
 func TestOpenAIReplayLoadedBeforeBudgetAndTrimming(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "steering replay", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 	require.NoError(t, storeEnv.Stores.Tasks.Create(ctx, task))
 	repo := storeEnv.Stores.Executions
@@ -86,7 +87,7 @@ func TestOpenAIRequestBudgetUsesEffectiveReplay(t *testing.T) {
 
 func TestAnthropicEnvironmentReplayLoadedBeforeBudget(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "environment snapshot", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 	require.NoError(t, db.Tasks.Create(ctx, task))
 	err := db.Executions.Create(ctx, &models.Execution{ID: "environment", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "question"})

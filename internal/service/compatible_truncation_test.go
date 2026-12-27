@@ -7,6 +7,7 @@ import (
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	compatible "github.com/openvibely/openvibely/internal/llm/openai_compatible"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 	"io"
@@ -18,7 +19,7 @@ import (
 
 func TestSummaryTrimmedImagesStayOutOfCompatibleProviderRequest(t *testing.T) {
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "audit", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))

@@ -13,7 +13,7 @@ import (
 func TestMigration269ScheduleTiming(t *testing.T) {
 	for _, zone := range []string{"America/New_York", "UTC", ""} {
 		t.Run(zone, func(t *testing.T) {
-			db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "schedule.db"))
+			db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "schedule.db"))
 			goose.SetBaseFS(migrations.FS)
 			require.NoError(t, goose.SetDialect("sqlite3"))
 			require.NoError(t, goose.UpTo(db, ".", 268))

@@ -384,19 +384,34 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 
 					window.restoreChatDraftState(chatRoot);
 
+					// Keep typing debounced. A paste is a discrete edit, and leaving
+					// the editor can be the last chance to save before navigation.
+					var pendingDraft;
+					function flushPendingDraft() {
+						if (!pendingDraft || window._chatDraftSaveTimers[draftKey] !== pendingDraft) return;
+						// Settings can move this composer into a freshly loaded chat.
+						var currentRoot = messageInput.closest('#chat-page-root');
+						if (currentRoot && window.chatDraftStorageKey(currentRoot) === draftKey) {
+							window.saveChatDraftState(currentRoot);
+						}
+					}
 					messageInput.addEventListener('input', function() {
 						if (window._chatDraftSaveTimers[draftKey]) clearTimeout(window._chatDraftSaveTimers[draftKey]);
-						window._chatDraftSaveTimers[draftKey] = setTimeout(function() {
-							// Settings can move this composer into a freshly loaded chat.
-							var currentRoot = messageInput.closest('#chat-page-root');
-							if (currentRoot && window.chatDraftStorageKey(currentRoot) === draftKey) {
-								window.saveChatDraftState(currentRoot);
-							}
-						}, 500);
+						pendingDraft = setTimeout(flushPendingDraft, 500);
+						window._chatDraftSaveTimers[draftKey] = pendingDraft;
+					});
+					messageInput._flushPendingDraft = flushPendingDraft;
+					messageInput.addEventListener('blur', flushPendingDraft);
+					messageInput.addEventListener('paste', function() {
+						// The document paste handler inserts text after this listener.
+						setTimeout(flushPendingDraft, 0);
 					});
 
 					if (!window._chatDraftHistoryBound) {
 						window._chatDraftHistoryBound = true;
+						window.addEventListener('pagehide', function() {
+							document.querySelector('#chat-page-root #message-input')?._flushPendingDraft?.();
+						});
 						document.body.addEventListener('htmx:beforeHistorySave', function() {
 							if (window.saveChatDraftState) window.saveChatDraftState();
 						});

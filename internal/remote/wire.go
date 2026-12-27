@@ -569,7 +569,7 @@ func ActionServer(v any) (string, error) {
 
 // Act runs a named action on serverID for the caller and decodes its result into out.
 func (h *Hub) Act(ctx context.Context, serverID, name string, args, out any) error {
-	conn := h.Get(callerUserID(ctx), serverID)
+	conn := h.Get(SessionOwner(ctx), serverID)
 	if conn == nil {
 		return ErrUnavailable
 	}

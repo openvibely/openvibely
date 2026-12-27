@@ -1,7 +1,6 @@
 package sqlite
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -13,7 +12,7 @@ import (
 func TestChannelTargetSummaryQueryShape(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewChannelTargetRepo(db)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	for i := 0; i < 1200; i++ {
 		platform := []string{"email", "slack", "telegram", "discord", "matrix"}[i%5]
 		if err := repo.Upsert(ctx, models.ChannelTarget{ID: fmt.Sprintf("summary-%d", i), ProjectID: "default", Platform: platform, TargetID: fmt.Sprintf("%d-%s", i, strings.Repeat("destination", 100)), DefaultSubject: strings.Repeat("subject", 100)}); err != nil {

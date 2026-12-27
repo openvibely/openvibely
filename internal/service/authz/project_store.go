@@ -10,8 +10,7 @@ import (
 
 // ProjectStore applies current permissions to all project projections. Requests
 // carry a principal, including auth-off requests (the bootstrap owner). Calls
-// without a principal are existing internal startup/maintenance operations;
-// background execution must separately reconstruct and authorize its run-as user.
+// without a principal require explicit maintenance scope for repository reads.
 type ProjectStore struct {
 	store      persistence.ProjectStore
 	authorizer *Authorizer
@@ -143,4 +142,20 @@ func (s *ProjectStore) DeleteWithCleanupManifest(ctx context.Context, id string,
 // and attachment stores used by those handlers.
 func (s *ProjectStore) Computers() persistence.ProjectComputerStore {
 	return s.store.Computers()
+}
+
+func (s *ProjectStore) ProjectWorkerLimit(ctx context.Context, id string) (int, error) {
+	reader, ok := s.store.(persistence.ProjectWorkerLimitReader)
+	if !ok {
+		return 0, persistence.ErrProjectDenied
+	}
+	return reader.ProjectWorkerLimit(ctx, id)
+}
+
+func (s *ProjectStore) WorktreeRepositories(ctx context.Context) (map[string][]string, error) {
+	inventory, ok := s.store.(persistence.WorktreeInventory)
+	if !ok || !persistence.ServerMaintenance(ctx) {
+		return nil, persistence.ErrOrgDenied
+	}
+	return inventory.WorktreeRepositories(ctx)
 }

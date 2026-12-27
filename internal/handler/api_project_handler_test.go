@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +16,7 @@ func TestAPIGetProjects_JSONFormat(t *testing.T) {
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	projectSvc := service.NewProjectService(projectRepo)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{
 		Name:        "API Test Project",
@@ -35,7 +34,7 @@ func TestAPIGetProjects_JSONFormat(t *testing.T) {
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/api/projects", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 
 	if err := h.APIGetProjects(c); err != nil {
 		t.Fatalf("APIGetProjects returned error: %v", err)

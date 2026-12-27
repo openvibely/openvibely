@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -31,7 +30,7 @@ func TestChatTaskTitlePreview(t *testing.T) {
 			t.Run(path+"/"+tc.name, func(t *testing.T) {
 				h, e, configs := setupTestHandler(t)
 				h.workerSvc = nil
-				ctx := context.Background()
+				ctx := targetOwnerContext(t)
 				agent := createAgent(t, configs)
 				project := createProject(t, h, "Chat title regression")
 				h.llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())

@@ -15,7 +15,7 @@ func TestEmailSenderProjectRepo_SetGetDelete(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Email Project"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
@@ -60,10 +60,10 @@ func TestEmailSenderProjectRepo_Upsert(t *testing.T) {
 
 	p1 := &models.Project{Name: "Email One"}
 	p2 := &models.Project{Name: "Email Two"}
-	if err := projectRepo.Create(ctx, p1); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), p1); err != nil {
 		t.Fatalf("create p1: %v", err)
 	}
-	if err := projectRepo.Create(ctx, p2); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), p2); err != nil {
 		t.Fatalf("create p2: %v", err)
 	}
 

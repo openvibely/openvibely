@@ -62,7 +62,11 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
    right.querySelector('[data-detail-property="'+field+'"]').click();
    right.querySelector('[data-options="'+field+'"] [data-value="'+value+'"]').click();
   };
-  pick('priority','1');pick('priority','4');pick('git_auto_action','create_pr');'changed'`)
+  pick('priority','1');pick('priority','4');pick('git_auto_action','create_pr');
+  window.priorityAtEndOfTurn=new Promise(resolve=>setTimeout(resolve,0)).then(()=>saves[3]?.options.body.get('value') || 'none');'changed'`)
+		if got := b.evaluateAwait(`window.priorityAtEndOfTurn`); got != "4" {
+			t.Fatalf("priority after same-turn edits = %q, want 4", got)
+		}
 		b.waitFor("another dropdown saves while Git is pending", `String(saves.length===4 && saves[3].options.body.get('field')==='priority' && saves[3].options.body.get('value')==='4')`, "true")
 		b.evaluate(`saves[2].resolve(new Response(null,{status:200})); 'released'`)
 		b.waitFor("newer selection saves after the older one", `saves[4]?.options.body.get('value') || ''`, "create_pr")
@@ -72,7 +76,7 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 		b.evaluate(`saves[3].reject(new Error('offline'));saves[4].resolve(new Response(null,{status:200}));'settled'`)
 		b.waitFor("connection loss restores latest server value", `right.querySelector('[data-detail-property="priority"]').dataset.value`, "2")
 		b.evaluate(`pick('priority','3');right.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement',{detail:{elt:right}}));right.remove();'closed'`)
-		b.waitFor("save survives closing its task during debounce", `String(saves.length===6 && saves[5].url===saves[1].url && saves[5].options.body.get('value')==='3')`, "true")
+		b.waitFor("save survives closing its task before dispatch", `String(saves.length===6 && saves[5].url===saves[1].url && saves[5].options.body.get('value')==='3')`, "true")
 		b.evaluate(`saves[5].resolve(new Response(null,{status:200}));'done'`)
 
 	})

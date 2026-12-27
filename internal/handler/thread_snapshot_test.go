@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +21,7 @@ func TestRunningExecutionsDiscovery(t *testing.T) {
 	running := createExec(t, h, one.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.PromptSent = "private prompt" })
 	queued := createExec(t, h, two.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecQueued })
 	completed := createExec(t, h, one.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecCompleted })
-	require.NoError(t, h.execRepo.Complete(t.Context(), completed.ID, models.ExecCompleted, "private output", "", 0, 0))
+	require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), completed.ID, models.ExecCompleted, "private output", "", 0, 0))
 	server := httptest.NewServer(e)
 	defer server.Close()
 	items := nextDiscovery(t, subscribeDiscovery(t, server.URL)).Items
@@ -30,8 +31,8 @@ func TestRunningExecutionsDiscovery(t *testing.T) {
 	}, items)
 	require.Positive(t, running.HistoryOrder)
 	require.Greater(t, queued.HistoryOrder, running.HistoryOrder)
-	require.NoError(t, h.execRepo.Complete(t.Context(), running.ID, models.ExecCompleted, "final", "", 0, 0))
-	items, err := h.execRepo.ListLiveExecutions(t.Context())
+	require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), running.ID, models.ExecCompleted, "final", "", 0, 0))
+	items, err := h.execRepo.ListLiveExecutions(targetOwnerContext(t))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, queued.ID, items[0].ID)
@@ -44,7 +45,7 @@ func TestRunningExecutionsHidesInaccessibleProjects(t *testing.T) {
 	open := createProject(t, h, "Open")
 	private := createProject(t, h, "Private")
 	ctx := t.Context()
-	policy, err := stores.ProjectAccess.Get(ctx, private.ID)
+	policy, err := stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), private.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

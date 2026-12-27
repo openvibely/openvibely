@@ -61,7 +61,7 @@ func TestAuthLogin_NativeTransition(t *testing.T) {
 	h, e := authTestHandler(t)
 	h.SetDesktopMode(true)
 	for _, theme := range []string{themes.DefaultDarkThemeID, "openvibely-dark", "openvibely-light"} {
-		if err := h.settingsRepo.Set(t.Context(), uiPreferenceThemeKey, theme); err != nil {
+		if err := h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceThemeKey, theme); err != nil {
 			t.Fatal(err)
 		}
 		req := httptest.NewRequest(http.MethodGet, "/login", nil)
@@ -130,7 +130,7 @@ func TestAuthLogin_UsesSavedThemePreference(t *testing.T) {
 	h, e := authTestHandler(t)
 	check := func(saved, want string) {
 		t.Helper()
-		if err := h.settingsRepo.Set(t.Context(), uiPreferenceThemeKey, saved); err != nil {
+		if err := h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceThemeKey, saved); err != nil {
 			t.Fatal(err)
 		}
 		rec := httptest.NewRecorder()

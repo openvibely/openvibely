@@ -27,7 +27,7 @@ func TestHandler_DiffChunkSnapshotCache(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
 	h.SetReviewCommentRepo(db.ReviewComments)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projects, err := db.Projects.List(ctx)
 	if err != nil || len(projects) == 0 {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestHandler_DiffChunkSnapshotCache(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/tasks/%s/changes/file?file_index=0&chunk=%d&view=%s&revision=%s&file_path=%s", task.ID, chunk, view, rev, path), nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("taskId")
 		c.SetParamValues(task.ID)
 		if err := h.GetTaskChangesFile(c); err != nil {
@@ -144,7 +144,7 @@ func TestHandler_DiffChunkSnapshotCache(t *testing.T) {
 func TestHandler_DiffChunkRejectsOversizedFile(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	defer db.Close()
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projects, err := db.Projects.List(ctx)
 	if err != nil || len(projects) == 0 {
 		t.Fatal(err)
@@ -167,7 +167,7 @@ func TestHandler_DiffChunkRejectsOversizedFile(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/changes/file?file_index=0&chunk=0&view=inline", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("taskId")
 	c.SetParamValues(task.ID)
 	if err := h.GetTaskChangesFile(c); err != nil {

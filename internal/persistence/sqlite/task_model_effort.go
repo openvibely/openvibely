@@ -16,8 +16,29 @@ func (r *TaskRepo) SetModelEffort(ctx context.Context, taskID string, agent mode
 // SetModelOverrides saves both controls atomically. Nil preserves the other
 // control; an empty value resets only that control to the model default.
 func (r *TaskRepo) SetModelOverrides(ctx context.Context, taskID string, agent models.LLMConfig, effort, tier *string) error {
-	_, err := execBoundSQLite(ctx, r.db, upsertTaskModelOverrides, taskID, agent.ID, agent.Model, effort, tier)
-	return err
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, taskID, false); err != nil {
+			return err
+		}
+		if err := requireTaskModelOrg(ctx, tx, taskID, agent.ID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, upsertTaskModelOverrides, taskID, agent.ID, agent.Model, effort, tier)
+		return err
+	})
+}
+
+func requireTaskModelOrg(ctx context.Context, tx sqlExecutor, taskID, modelID string) error {
+	var valid bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks t LEFT JOIN project_organizations p ON p.project_id=t.project_id
+ JOIN agent_configs a ON a.org_id=CASE WHEN t.project_id='__all_projects__' THEN t.chat_org_id ELSE p.org_id END
+ WHERE t.id=? AND a.id=?)`, taskID, modelID).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return persistence.ErrProjectDenied
+	}
+	return nil
 }
 
 const upsertTaskModelOverrides = `INSERT INTO task_model_overrides(task_id,agent_config_id,model,effort,service_tier)
@@ -29,6 +50,24 @@ const upsertTaskModelOverrides = `INSERT INTO task_model_overrides(task_id,agent
 func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier, choice string, preferences map[string]string, previous *models.TaskModelSnapshot) error {
 	changed := false
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireTaskEdit(ctx, tx, taskID, false); err != nil {
+			return err
+		}
+		if agent != nil {
+			if err := requireTaskModelOrg(ctx, tx, taskID, agent.ID); err != nil {
+				return err
+			}
+		}
+		if choice != "" && choice != models.TaskModelAuto && choice != models.TaskModelDefault {
+			if err := requireTaskModelOrg(ctx, tx, taskID, choice); err != nil {
+				return err
+			}
+		}
+		if len(preferences) > 0 {
+			if err := checkPreferenceUser(ctx, tx, persistence.PreferenceUser(ctx), preferences); err != nil {
+				return err
+			}
+		}
 		// Compare inside the write transaction. A queued send may still use its
 		// captured model, but cannot revert a more recent picker edit.
 		if previous != nil {
@@ -56,7 +95,7 @@ func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *mode
 			}
 			// Recovery may fill a missing preference but must preserve existing choices.
 			for key, value := range preferences {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO NOTHING`, persistence.PreferenceUser(ctx), key, value); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO NOTHING`, persistence.PreferenceUser(ctx), preferenceKey(ctx, key), value); err != nil {
 					return err
 				}
 			}
@@ -124,7 +163,7 @@ func modelOverrides(ctx context.Context, db modelOverrideQuerier, taskID string,
 	var effort, tier string
 	err := db.QueryRowContext(ctx, `SELECT COALESCE(own.effort,inherited.effort,''),
  COALESCE(own.service_tier,inherited.service_tier,'')
- FROM tasks t CROSS JOIN (SELECT ? AS id, ? AS model) a`+taskOverrideJoins+` WHERE t.id=?`, agent.ID, agent.Model, taskID).Scan(&effort, &tier)
+ FROM tasks t CROSS JOIN (SELECT ? AS id, ? AS model) a`+taskOverrideJoins+` WHERE t.id=? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id"), agent.ID, agent.Model, taskID).Scan(&effort, &tier)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil
 	}

@@ -12,8 +12,8 @@ import (
 )
 
 type channelOAuthFlow struct {
-	provider, userID string
-	expires          time.Time
+	provider, userID, orgID string
+	expires                 time.Time
 }
 
 // Pending connection state is single-use and process-local: restart requires a
@@ -25,7 +25,10 @@ func (h *Handler) bindChannelOAuth(c echo.Context, provider, destination string)
 	if err := h.requireCurrentOrgAdmin(c); err != nil {
 		return "", err
 	}
-	actor, _ := models.PrincipalFromContext(c.Request().Context())
+	actor, ok := models.PrincipalFromContext(c.Request().Context())
+	if !ok || actor.UserID == "" || actor.OrgID == "" {
+		return "", authz.ErrDenied
+	}
 	u, err := url.Parse(destination)
 	if err != nil {
 		return "", err
@@ -58,7 +61,7 @@ func (h *Handler) bindChannelOAuth(c echo.Context, provider, destination string)
 	if len(h.channelOAuthFlows) >= 256 {
 		return "", authz.ErrDenied
 	}
-	h.channelOAuthFlows[state] = channelOAuthFlow{provider: provider, userID: actor.UserID, expires: now.Add(10 * time.Minute)}
+	h.channelOAuthFlows[state] = channelOAuthFlow{provider: provider, userID: actor.UserID, orgID: actor.OrgID, expires: now.Add(10 * time.Minute)}
 	return u.String(), nil
 }
 
@@ -76,9 +79,11 @@ func (h *Handler) consumeChannelOAuth(c echo.Context, provider string) error {
 	if !ok || flow.provider != provider || !time.Now().Before(flow.expires) {
 		return authz.ErrDenied
 	}
-	if err := h.requireOAuthActor(c.Request().Context(), flow.userID); err != nil {
+	// The browser returning from the provider may have changed sessions.
+	ctx := models.WithPrincipal(c.Request().Context(), models.Principal{UserID: flow.userID, OrgID: flow.orgID})
+	if err := h.requireOAuthActor(ctx, flow.userID); err != nil {
 		return err
 	}
-	c.SetRequest(c.Request().WithContext(oauthActorContext(c.Request().Context(), flow.userID)))
+	c.SetRequest(c.Request().WithContext(ctx))
 	return nil
 }

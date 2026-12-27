@@ -115,23 +115,41 @@ func (s *MemoryService) ensureProjectMemoryDir(ctx context.Context, projectID st
 	return s.store.EnsureProject(projectID)
 }
 
+func projectMemoryDir(ctx context.Context, repoPath string) string {
+	base, err := memory.SharedRepoMemoryDir(repoPath)
+	if err != nil {
+		return ""
+	}
+	root := organizationFileRoot(ctx, filepath.Dir(base))
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, memory.MemoryDirName)
+}
+
 func (s *MemoryService) refreshProjectMemoryDir(ctx context.Context, projectID string) error {
 	if s.projectRepo == nil || s.pathResolver == nil {
 		return nil
 	}
 	project, err := s.projectRepo.GetByID(ctx, projectID)
-	if err != nil || project == nil {
+	if err != nil {
 		return err
+	}
+	if project == nil {
+		return fmt.Errorf("memory: project %s not found", projectID)
 	}
 	if strings.TrimSpace(project.RepoPath) == "" {
 		return fmt.Errorf("memory: project %s has no local repo_path", projectID)
 	}
-	if err := migrateLegacyMemoryDir(project.RepoPath); err != nil {
-		return err
+	dir := projectMemoryDir(ctx, project.RepoPath)
+	if dir == "" {
+		return fmt.Errorf("memory: missing organization or repository for project %s", projectID)
 	}
-	dir, err := memory.SharedRepoMemoryDir(project.RepoPath)
-	if err != nil {
-		return err
+	legacyTarget, _ := memory.SharedRepoMemoryDir(project.RepoPath)
+	if dir == legacyTarget {
+		if err := migrateLegacyMemoryDir(project.RepoPath); err != nil {
+			return err
+		}
 	}
 	return s.pathResolver.SetProjectDirOverride(projectID, dir)
 }
@@ -385,86 +403,14 @@ func (s *MemoryService) ensureMemoryAgent(ctx context.Context) (*models.Agent, e
 		permissionMode: systemAgentMemoryPermissions,
 	})
 
-	agent, err := s.findCanonicalMemoryAgent(ctx)
+	agent, err := ensureSystemAgent(ctx, s.agentRepo, want)
 	if err != nil {
-		return nil, err
-	}
-	if agent == nil {
-		agent = want
-		if err := s.agentRepo.Create(ctx, agent); err != nil {
-			return nil, err
-		}
-	} else if applySystemAgentDeclaration(agent, want) {
-		if err := s.agentRepo.Update(ctx, agent); err != nil {
-			return nil, err
-		}
-	}
-	if err := s.deleteLegacyMemoryAgents(ctx, agent.ID); err != nil {
 		return nil, err
 	}
 	if err := s.ensureMemoryHooks(ctx, agent.ID, decl); err != nil {
 		return nil, err
 	}
 	return agent, nil
-}
-
-func (s *MemoryService) findCanonicalMemoryAgent(ctx context.Context) (*models.Agent, error) {
-	if s.agentRepo == nil {
-		return nil, nil
-	}
-	agents, err := s.agentRepo.ListBySystemKind(ctx, models.AgentSystemKindMemoryCurator)
-	if err != nil {
-		return nil, err
-	}
-	if len(agents) > 0 {
-		return &agents[0], nil
-	}
-	if agent, err := s.agentRepo.GetByKey(ctx, "memory_curator"); err != nil || agent != nil {
-		return agent, err
-	}
-	if agent, err := s.agentRepo.GetByKey(ctx, "memory"); err != nil || agent != nil {
-		return agent, err
-	}
-	return s.agentRepo.GetByName(ctx, memoryAgentName)
-}
-
-func (s *MemoryService) deleteLegacyMemoryAgents(ctx context.Context, canonicalID string) error {
-	if s.agentRepo == nil || canonicalID == "" {
-		return nil
-	}
-	agents, err := s.agentRepo.ListIncludingArchived(ctx)
-	if err != nil {
-		return err
-	}
-	for i := range agents {
-		agent := &agents[i]
-		if agent.ID == canonicalID || !isSupersededMemoryAgent(agent) {
-			continue
-		}
-		if err := s.agentRepo.Delete(ctx, agent.ID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func isSupersededMemoryAgent(agent *models.Agent) bool {
-	if agent == nil {
-		return false
-	}
-	switch agent.SystemKind {
-	case models.AgentSystemKindMemoryCurator, "memory", "memory_consolidator":
-		return true
-	}
-	switch agent.Key {
-	case "memory_curator", "memory", "memory_consolidator":
-		return true
-	}
-	switch agent.Name {
-	case memoryAgentName, "System: Memory", "System: Memory Consolidator":
-		return true
-	}
-	return false
 }
 
 func loadBundledMemoryDeclaration() (*agentlibrary.SkillDeclaration, error) {

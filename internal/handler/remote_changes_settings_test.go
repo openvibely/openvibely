@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +18,7 @@ import (
 )
 
 func TestRemoteChangesSettingsIgnoreSelectedProject(t *testing.T) {
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	hub := &remote.Hub{}
 	t.Cleanup(hub.Shutdown)
 	local := teststores.New(t)
@@ -40,7 +39,7 @@ func TestRemoteChangesSettingsIgnoreSelectedProject(t *testing.T) {
 	require.NoError(t, owner.remoteExecutor.Stores.Tasks.Create(ctx, task))
 	require.NoError(t, local.Stores.Settings.Set(ctx, uiPreferenceSelectedProjectIDKey, "default"))
 	r := httptest.NewRecorder()
-	e.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/tasks/"+remoteid.ID(sid, task.ID)+"/worktree/action-settings?project_id="+url.QueryEscape(remoteid.ID(sid, project.ID)), nil))
+	e.ServeHTTP(r, httptest.NewRequestWithContext(ctx, http.MethodGet, "/tasks/"+remoteid.ID(sid, task.ID)+"/worktree/action-settings?project_id="+url.QueryEscape(remoteid.ID(sid, project.ID)), nil))
 	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
 	var data changesActionOptions
 	require.NoError(t, json.Unmarshal(r.Body.Bytes(), &data))
@@ -50,7 +49,7 @@ func TestRemoteChangesSettingsIgnoreSelectedProject(t *testing.T) {
 	data.Preferences.Method = "squash"
 	raw, err := json.Marshal(data.Preferences)
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, endpoint+"action-settings"+query, strings.NewReader(string(raw)))
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, endpoint+"action-settings"+query, strings.NewReader(string(raw)))
 	req.Header.Set("Content-Type", "application/json")
 	r = httptest.NewRecorder()
 	e.ServeHTTP(r, req)
@@ -62,10 +61,10 @@ func TestRemoteChangesSettingsIgnoreSelectedProject(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, untouched)
 	r = httptest.NewRecorder()
-	e.ServeHTTP(r, httptest.NewRequest(http.MethodGet, endpoint+"action-local"+query+"&target="+url.QueryEscape(data.LocalBranches[0]), nil))
+	e.ServeHTTP(r, httptest.NewRequestWithContext(ctx, http.MethodGet, endpoint+"action-local"+query+"&target="+url.QueryEscape(data.LocalBranches[0]), nil))
 	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
 	r = httptest.NewRecorder()
-	e.ServeHTTP(r, httptest.NewRequest(http.MethodGet, endpoint+"action-settings?project_id=unrelated", nil))
+	e.ServeHTTP(r, httptest.NewRequestWithContext(ctx, http.MethodGet, endpoint+"action-settings?project_id=unrelated", nil))
 	require.Equal(t, http.StatusNotFound, r.Code, r.Body.String())
 
 }

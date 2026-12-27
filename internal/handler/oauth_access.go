@@ -2,8 +2,8 @@ package handler
 
 import (
 	"context"
-	"github.com/openvibely/openvibely/internal/models"
 
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
@@ -26,11 +26,6 @@ func (h *Handler) requireOAuthActor(ctx context.Context, userID string) error {
 	return nil
 }
 
-// Preserve identity through background credential persistence; legacy test and
-// refresh contexts without an initiating actor retain their existing behavior.
-func oauthActorContext(ctx context.Context, userID string) context.Context {
-	if userID == "" {
-		return ctx
-	}
-	return models.WithPrincipal(ctx, models.Principal{UserID: userID})
+func (flow *oauthPendingFlow) actorContext(ctx context.Context) context.Context {
+	return models.WithPrincipal(ctx, models.Principal{UserID: flow.ActorUserID, OrgID: flow.ActorOrgID})
 }

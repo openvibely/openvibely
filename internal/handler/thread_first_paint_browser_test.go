@@ -46,7 +46,7 @@ func testTaskFirstPaint(t *testing.T, initiallyHidden bool) {
 			ex.StartedAt = time.Unix(int64(i+1), 0)
 		})
 		output := strings.Repeat("A paragraph of **formatted text** with a [link](https://example.com).\n\n", 12)
-		require.NoError(t, h.execRepo.Complete(t.Context(), ex.ID, models.ExecCompleted, output, "", 0, 0))
+		require.NoError(t, h.execRepo.Complete(testOrgContext(t), ex.ID, models.ExecCompleted, output, "", 0, 0))
 	}
 	path := "/tasks/" + task.ID
 	runner := fmt.Sprintf(`<script>

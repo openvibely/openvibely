@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/openvibely/openvibely/pkg/knowledgecache"
@@ -178,9 +179,15 @@ func (s *FileSession) Mutate(ctx context.Context, path string, operation func() 
 	return nil
 }
 
-func memoryAncestor(dir string) string {
+// MemoryAncestor returns the managed memory directory containing a path, if any.
+func MemoryAncestor(dir string) string {
 	for ; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		if filepath.Base(dir) == MemoryDirName && filepath.Base(filepath.Dir(dir)) == ".openvibely" {
+		if !strings.EqualFold(filepath.Base(dir), MemoryDirName) {
+			continue
+		}
+		parent := filepath.Dir(dir)
+		orgs := filepath.Dir(parent)
+		if strings.EqualFold(filepath.Base(parent), ".openvibely") || (strings.EqualFold(filepath.Base(orgs), "organizations") && strings.EqualFold(filepath.Base(filepath.Dir(orgs)), ".openvibely")) {
 			return dir
 		}
 	}
@@ -191,14 +198,14 @@ func memoryAncestor(dir string) string {
 // aliases into it. Atomic writes replace the leaf, so resolve only its parent.
 func managedMemoryRoot(path string) (string, error) {
 	dir := filepath.Dir(path)
-	if root := memoryAncestor(dir); root != "" {
+	if root := MemoryAncestor(dir); root != "" {
 		return root, nil
 	}
 	resolved, err := evalSymlinksLenient(dir)
 	if err != nil {
 		return "", err
 	}
-	return memoryAncestor(resolved), nil
+	return MemoryAncestor(resolved), nil
 }
 
 // IsManagedMemoryPath reports whether a scoped file requires memory redaction.

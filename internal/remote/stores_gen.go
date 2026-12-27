@@ -475,7 +475,7 @@ var paramNames = map[string]map[string][]string{
 		"FindExecutionByIdempotencyKey":  {"key"},
 		"GetExecutionForTaskProject":     {"taskID", "executionID", "projectID"},
 		"HooksByAgent":                   {"agentID"},
-		"HooksForWhen":                   {"when"},
+		"HooksForWhen":                   {"when", "projectID"},
 		"ListExecutionEventsForProject":  {"lifecycleExecutionID", "projectID"},
 		"ListExecutionsForTaskNewerPage": {"taskID", "limit", "afterValue"},
 		"ListExecutionsForTaskPage":      {"taskID", "limit", "cursorValue"},
@@ -820,7 +820,7 @@ var paramNames = map[string]map[string][]string{
 		"ClaimQueuedForChatExecution":              {"inputID", "task", "exec", "slackContext", "emailContext", "discordContext"},
 		"ClaimQueuedForPageExecution":              {"inputID", "exec"},
 		"ClaimQueuedForTaskExecutionWithModel":     {"inputID", "exec", "expectedAgentID", "agent"},
-		"ClearProviderSteering":                    {"steeringIDs"},
+		"ClearProviderSteering":                    {"runExecutionID", "steeringIDs"},
 		"CloseWorkerSteering":                      {"runExecutionID"},
 		"CommitLocalSteering":                      {"commit"},
 		"ConvertQueuedToSteering":                  {"id", "runExecutionID", "expectedTurnID"},
@@ -840,7 +840,7 @@ var paramNames = map[string]map[string][]string{
 		"ListRecoverableQueuedChatProjectIDsAfter": {"afterProjectID", "limit"},
 		"ListRecoverableQueuedTaskIDsAfter":        {"afterTaskID", "limit"},
 		"MarkApplied":                              {"id", "runExecutionID", "turnID"},
-		"MarkProviderSteeringAmbiguous":            {"steeringIDs"},
+		"MarkProviderSteeringAmbiguous":            {"runExecutionID", "steeringIDs"},
 		"PreparePendingSteering":                   {"runExecutionID", "turnID"},
 		"PreparePendingTextSteering":               {"runExecutionID", "turnID"},
 		"ReleaseExpiredEditHolds":                  {},
@@ -3682,11 +3682,11 @@ func (s *LifecycleStore) HooksByAgent(ctx context.Context, a1 string) (r0 []mode
 	return s.local.HooksByAgent(ctx, a1)
 }
 
-func (s *LifecycleStore) HooksForWhen(ctx context.Context, a1 models.LifecycleWhen) (r0 []models.AgentLifecycleHook, r1 error) {
-	if s.r.Remote(ctx, "Lifecycle", "HooksForWhen", []any{a1}, func() []any { r0, r1 = s.local.HooksForWhen(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+func (s *LifecycleStore) HooksForWhen(ctx context.Context, a1 models.LifecycleWhen, a2 string) (r0 []models.AgentLifecycleHook, r1 error) {
+	if s.r.Remote(ctx, "Lifecycle", "HooksForWhen", []any{a1, a2}, func() []any { r0, r1 = s.local.HooksForWhen(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
-	return s.local.HooksForWhen(ctx, a1)
+	return s.local.HooksForWhen(ctx, a1, a2)
 }
 
 func (s *LifecycleStore) ListExecutionEventsForProject(ctx context.Context, a1 string, a2 string) (r0 []models.LifecycleExecutionEvent, r1 bool, r2 error) {
@@ -6036,11 +6036,11 @@ func (s *ThreadInputStore) ClaimQueuedForTaskExecutionWithModel(ctx context.Cont
 	return s.local.ClaimQueuedForTaskExecutionWithModel(ctx, a1, a2, a3, a4)
 }
 
-func (s *ThreadInputStore) ClearProviderSteering(ctx context.Context, a1 []string) (r0 error) {
-	if s.r.Remote(ctx, "ThreadInputs", "ClearProviderSteering", []any{a1}, func() []any { r0 = s.local.ClearProviderSteering(ctx, a1); return []any{r0} }, &r0) {
+func (s *ThreadInputStore) ClearProviderSteering(ctx context.Context, a1 string, a2 []string) (r0 error) {
+	if s.r.Remote(ctx, "ThreadInputs", "ClearProviderSteering", []any{a1, a2}, func() []any { r0 = s.local.ClearProviderSteering(ctx, a1, a2); return []any{r0} }, &r0) {
 		return
 	}
-	return s.local.ClearProviderSteering(ctx, a1)
+	return s.local.ClearProviderSteering(ctx, a1, a2)
 }
 
 func (s *ThreadInputStore) CloseWorkerSteering(ctx context.Context, a1 string) (r0 []models.ThreadInput, r1 error) {
@@ -6180,11 +6180,11 @@ func (s *ThreadInputStore) MarkApplied(ctx context.Context, a1 string, a2 string
 	return s.local.MarkApplied(ctx, a1, a2, a3)
 }
 
-func (s *ThreadInputStore) MarkProviderSteeringAmbiguous(ctx context.Context, a1 []string) (r0 error) {
-	if s.r.Remote(ctx, "ThreadInputs", "MarkProviderSteeringAmbiguous", []any{a1}, func() []any { r0 = s.local.MarkProviderSteeringAmbiguous(ctx, a1); return []any{r0} }, &r0) {
+func (s *ThreadInputStore) MarkProviderSteeringAmbiguous(ctx context.Context, a1 string, a2 []string) (r0 error) {
+	if s.r.Remote(ctx, "ThreadInputs", "MarkProviderSteeringAmbiguous", []any{a1, a2}, func() []any { r0 = s.local.MarkProviderSteeringAmbiguous(ctx, a1, a2); return []any{r0} }, &r0) {
 		return
 	}
-	return s.local.MarkProviderSteeringAmbiguous(ctx, a1)
+	return s.local.MarkProviderSteeringAmbiguous(ctx, a1, a2)
 }
 
 func (s *ThreadInputStore) PreparePendingSteering(ctx context.Context, a1 string, a2 string) (r0 []models.ThreadInput, r1 error) {

@@ -15,7 +15,7 @@ import (
 
 func TestSetCompletedSort(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	seedCompletedSortTasks(t, h, ctx)
 
@@ -80,7 +80,7 @@ func TestSetCompletedSort(t *testing.T) {
 
 func TestSetCompletedSort_ActualSorting(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	for _, task := range []struct {
 		title    string
@@ -105,7 +105,7 @@ func TestSetCompletedSort_ActualSorting(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/tasks/completed/sort?project_id=default&sort=title_asc", nil)
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 
 	if err := h.SetCompletedSort(c); err != nil {
 		t.Fatalf("SetCompletedSort() error = %v", err)
@@ -125,7 +125,7 @@ func TestSetCompletedSort_ActualSorting(t *testing.T) {
 
 func TestCompletedSort_SortsByCompletionDate(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create three tasks in the completed category.  They will all get the same
 	// created_at because SQLite datetime('now') has second precision in tests.
@@ -176,7 +176,7 @@ func TestCompletedSort_SortsByCompletionDate(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/tasks/completed/sort?project_id=default&sort="+sortKey, nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 
 		if err := h.SetCompletedSort(c); err != nil {
 			t.Fatalf("SetCompletedSort(%s) error = %v", sortKey, err)
@@ -206,7 +206,7 @@ func TestCompletedSort_SortsByCompletionDate(t *testing.T) {
 
 func TestCompletedSort_UpdatesWhenTasksCompletedAndUncompleted(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	alpha := &models.Task{
 		ProjectID: "default",
@@ -316,7 +316,7 @@ func moveTaskToCategory(t *testing.T, h *Handler, e *echo.Echo, taskID string, c
 		req.AddCookie(&http.Cookie{Name: completedSortCookieName, Value: completedSort})
 	}
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetPath("/tasks/:taskId/category")
 	c.SetParamNames("taskId")
 	c.SetParamValues(taskID)

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"golang.org/x/net/html"
 	"net/http"
@@ -16,7 +15,7 @@ import (
 
 func TestConversationModelSettingsSharedPersistence(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, repo, func(a *models.LLMConfig) { a.Provider = models.ProviderOpenAI; a.Model = "gpt-6.1-sol" })
 	project := createProject(t, h, "Conversation settings")
 	other := createProject(t, h, "Other selected project")
@@ -75,7 +74,7 @@ func TestConversationModelSettingsSharedPersistence(t *testing.T) {
 
 func TestConversationModelSettingsPreservesResolvedTaskDefault(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	global := createAgent(t, repo, func(a *models.LLMConfig) {
 		a.Provider = models.ProviderOpenAI
 		a.Model = "gpt-6.1-sol"
@@ -126,7 +125,7 @@ func TestTaskComposerSendAndSteerCarryOwningProject(t *testing.T) {
 	project := createProject(t, h, "Thread owner")
 	other := createProject(t, h, "Selected project")
 	task := createTask(t, h, project.ID, "Thread", func(tk *models.Task) { tk.AgentID = &agent.ID; tk.Category = models.CategoryBacklog })
-	require.NoError(t, h.settingsRepo.Set(context.Background(), uiPreferenceSelectedProjectIDKey, other.ID))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, other.ID))
 	rec := htmxGet(e, "/tasks/"+task.ID+"/thread?project_id="+project.ID)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	doc, err := html.Parse(strings.NewReader(rec.Body.String()))

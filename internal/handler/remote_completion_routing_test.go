@@ -18,7 +18,7 @@ import (
 func TestRemoteCompletionKeepsOwnerWithOtherServerInOutput(t *testing.T) {
 	h, e := setupHubHandler(t)
 	srv, _, owner := fakeRemoteOV(t, "secret")
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	ownerStores := remote.Wrap(owner.remoteExecutor.Stores, &remote.Router{})
 	project := createProject(t, owner, "Completion owner")
 	task := &models.Task{ProjectID: project.ID, Title: "Remote execution", Status: models.StatusRunning, Category: models.CategoryActive}
@@ -33,7 +33,7 @@ func TestRemoteCompletionKeepsOwnerWithOtherServerInOutput(t *testing.T) {
 	outcome, err := ownerStores.Tasks.CompleteExecutionSuccess(ctx, execution.ID, output, 2, 3)
 	require.NoError(t, err)
 	require.Equal(t, persistence.CompleteSuccessCompleted, outcome)
-	caller := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	caller := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	require.Eventually(t, func() bool {
 		got, err := h.execRepo.GetByID(caller, remoteid.ID(serverID, execution.ID))
 		return err == nil && got != nil && got.Status == models.ExecCompleted && got.Output == output
@@ -46,13 +46,13 @@ func TestRemoteCompletionKeepsOwnerWithOtherServerInOutput(t *testing.T) {
 func TestRemoteHistoryPaginationUsesOwnerExecutionID(t *testing.T) {
 	h, e := setupHubHandler(t)
 	srv, _, owner := fakeRemoteOV(t, "secret")
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, owner, "History owner")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Owner"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	serverID := savedServerID(t, h)
-	caller := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	caller := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	store := h.execRepo.(interface {
 		ListDisplayExecutions(context.Context, string, string, string, int, int) ([]models.Execution, bool, error)
 	})

@@ -11,7 +11,7 @@ import (
 
 func TestFirstPlannerCreationAtomicIdentityAndParent(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	tasks := NewTaskRepo(db, nil)
 	auth := NewDiscordAuthRepo(db)
@@ -75,7 +75,7 @@ func TestFirstPlannerCreationAtomicIdentityAndParent(t *testing.T) {
 
 func TestFirstPlannerFollowupCommitsGenerationWithPlanner(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	tasks := NewTaskRepo(db, nil)
 	parent := models.Task{ProjectID: "default", Title: "Parent", Priority: 2, Category: models.CategoryCompleted, Status: models.StatusCompleted, SwarmRole: models.SwarmRoleParent, SwarmStatus: "completed", SwarmConfig: `{"generation":1,"stop_revision":3}`}

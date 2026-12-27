@@ -95,7 +95,7 @@ func TestAPIChatMessage_RejectsWhitespaceOnlyMessageBeforeIdleAdmission(t *testi
 
 func TestAPIChatMessage_RejectsWhitespaceOnlyMultipartWithoutStagingAttachments(t *testing.T) {
 	h, e, llmConfigRepo, env := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "API Chat Multipart Whitespace Project")
 	activeTask := createTask(t, h, project.ID, "Active Multipart API Chat", func(task *models.Task) {
@@ -166,7 +166,7 @@ func TestAPIChatMessage_RejectsWhitespaceOnlyMultipartWithoutStagingAttachments(
 
 func TestAPIChatMessage_RejectsWhitespaceOnlyMessageWithActiveTurn(t *testing.T) {
 	h, e, llmConfigRepo, env := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "API Chat Active Whitespace Project")
 	activeTask := createTask(t, h, project.ID, "Active API Chat", func(task *models.Task) {
@@ -241,7 +241,7 @@ func TestAPIChatMessage_RejectsWhitespaceOnlyMessageWithActiveTurn(t *testing.T)
 
 func TestAPIChatMessage_AllowsPaddedNonWhitespaceMessage(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "API Chat Padded Message Project")
 	mock := testutil.NewMockLLMCaller()
@@ -309,7 +309,7 @@ func TestAPIChatMessage_MissingProjectID(t *testing.T) {
 
 func TestAPIChatMessage_ProjectNotFound(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create an agent so we can get past the agent check
 	agent := &models.LLMConfig{
@@ -341,7 +341,7 @@ func TestAPIChatMessage_ProjectNotFound(t *testing.T) {
 
 func TestAPIChatMessage_TextOnly_CreatesTaskAndExecution(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create an agent
 	agent := &models.LLMConfig{
@@ -403,7 +403,7 @@ func TestAPIChatMessage_TextOnly_CreatesTaskAndExecution(t *testing.T) {
 
 func TestAPIChatMessage_UnsupportedFileType(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -444,7 +444,7 @@ func TestAPIChatMessage_UnsupportedFileType(t *testing.T) {
 
 func TestAPIChatMessage_FileSizeExceeded(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -488,7 +488,7 @@ func TestAPIChatMessage_FileSizeExceeded(t *testing.T) {
 
 func TestAPIChatMessage_OversizedMultipartRequestIsRejectedBeforeSideEffects(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projects, err := h.projectSvc.List(ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, projects)
@@ -517,7 +517,7 @@ func TestAPIChatMessage_OversizedMultipartRequestIsRejectedBeforeSideEffects(t *
 
 func TestAPIChatMessage_OversizedMultipartWithSplitFileHeaderIsBounded(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projects, err := h.projectSvc.List(ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, projects)
@@ -549,7 +549,7 @@ func TestAPIChatMessage_OversizedMultipartWithSplitFileHeaderIsBounded(t *testin
 
 func TestAPIChatMessage_WithImageAttachment(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -629,7 +629,7 @@ func TestAPIChatMessage_WithImageAttachment(t *testing.T) {
 
 func TestAPIChatMessage_WithMultipleAttachments(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -705,7 +705,7 @@ func TestAPIChatMessage_WithMultipleAttachments(t *testing.T) {
 
 func TestAPIChatMessage_AllowsPaddedBoundaryDelimiterWhitespace(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -759,7 +759,7 @@ func TestAPIChatMessage_AllowsPaddedBoundaryDelimiterWhitespace(t *testing.T) {
 
 func TestAPIChatMessage_NoAgents(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Don't create any agents — the default agent from migration 003 exists,
 	// so we delete it to simulate no agents available.
@@ -794,7 +794,7 @@ func TestAPIChatMessage_HydratesSingleConfiguredModelWithoutEmbeddingCatalog(t *
 	counter := db.IO
 	wired := wireTestHandler(t, db.Stores, testHandlerOptions{})
 	h, e, llmConfigRepo := wired.Handler, wired.Echo, wired.LLMConfigRepo
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	teststores.ClearLLMConfigs(t, db.LLMConfigs)
 
 	largeProviderJSON := strings.Repeat("large-provider-json", 4096)
@@ -863,7 +863,7 @@ func TestAPIChatMessage_HydratesSingleConfiguredModelWithoutEmbeddingCatalog(t *
 
 func TestAPIChatMessage_MultipleModelsDefaultFallbackHydratesSelectedModel(t *testing.T) {
 	h, e, llmConfigRepo, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	teststores.ClearLLMConfigs(t, db.LLMConfigs)
 
 	nonDefault := &models.LLMConfig{
@@ -913,7 +913,7 @@ func TestAPIChatMessage_QueuedBehindActiveTurnStoresSelectedModelWithoutFullList
 	counter := db.IO
 	wired := wireTestHandler(t, db.Stores, testHandlerOptions{})
 	h, e, llmConfigRepo := wired.Handler, wired.Echo, wired.LLMConfigRepo
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	teststores.ClearLLMConfigs(t, db.LLMConfigs)
 
 	agent := &models.LLMConfig{
@@ -959,7 +959,8 @@ func TestAPIChatMessage_QueuedPromotionHydratesSelectedModelWithoutEmbeddingCata
 	counter := db.IO
 	wired := wireTestHandler(t, db.Stores, testHandlerOptions{})
 	h, e, llmConfigRepo := wired.Handler, wired.Echo, wired.LLMConfigRepo
-	ctx := context.Background()
+	wireStreamingIdentity(h, db.Stores)
+	ctx := targetOwnerContext(t)
 	teststores.ClearLLMConfigs(t, db.LLMConfigs)
 
 	largeProviderJSON := strings.Repeat("queued-promotion-large", 4096)
@@ -1037,7 +1038,7 @@ func TestAPIChatMessage_QueuedPromotionHydratesSelectedModelWithoutEmbeddingCata
 
 func TestAPIChatMessage_ResponseFormat(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -1081,7 +1082,7 @@ func TestAPIChatMessage_ResponseFormat(t *testing.T) {
 
 func TestAPIChatMessage_AttachmentURLsInResponse(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -1190,7 +1191,7 @@ func TestIsAllowedFileType(t *testing.T) {
 
 func TestAPIChatMessage_SavesFilesToDisk(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -1250,7 +1251,7 @@ func TestAPIChatMessage_SavesFilesToDisk(t *testing.T) {
 
 func TestAPIChatMessage_PDFFileType(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -1316,7 +1317,7 @@ func TestAPIChatMessageStatus_NotFound(t *testing.T) {
 
 func TestAPIChatMessage_QueuesBehindActiveTurn(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "API Chat Queue Project")
 	activeTask := createTask(t, h, project.ID, "API Active Chat", func(tk *models.Task) {
@@ -1354,7 +1355,7 @@ func TestAPIChatMessage_QueuesBehindActiveTurn(t *testing.T) {
 
 func TestAPIChatMessage_QueuesBehindActiveTurnWithAttachments(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "API Chat Queue Attachments Project")
 	activeTask := createTask(t, h, project.ID, "API Active Chat Attachments", func(tk *models.Task) {
@@ -1510,8 +1511,8 @@ func TestAPIChatMessage_ImmediateAttachmentMetadataFailureRemovesFile(t *testing
 }
 
 func TestAPIChatMessage_MultipartAttachmentDirectoryFailureTerminalizesAndUnblocksChat(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, e, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "API Chat Directory Failure Project")
 
@@ -1596,7 +1597,7 @@ func TestAPIChatMessage_MultipartAttachmentDirectoryFailureTerminalizesAndUnbloc
 
 func TestAPIChatMessageStatus_Queued(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "API Chat Queued Status Project")
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "queued"}
@@ -1613,7 +1614,7 @@ func TestAPIChatMessageStatus_Queued(t *testing.T) {
 
 func TestAPIChatMessageStatus_AppliedQueuedFollowsPromotedExecution(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "API Chat Applied Queued Status Project")
 	chatTask := createTask(t, h, project.ID, "Promoted Chat", func(tk *models.Task) {
@@ -1643,7 +1644,7 @@ func TestAPIChatMessageStatus_AppliedQueuedFollowsPromotedExecution(t *testing.T
 
 func TestAPIChatMessageStatus_Processing(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -1715,7 +1716,7 @@ func TestAPIChatMessageStatus_CompletedManyTaskMarkersUsesCompactQueries(t *test
 func TestAPIChatMessageStatus_CompletedWithoutTaskMarkersSkipsTaskLookup(t *testing.T) {
 	h, e, llmConfigRepo, db := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgentTB(t, llmConfigRepo)
 	project := createProjectTB(t, h, "API Chat Status No Markers Project")
 	chatTask := createTaskTB(t, h, project.ID, "No Marker Chat", func(tk *models.Task) {
@@ -1762,7 +1763,7 @@ func BenchmarkAPIChatMessageStatusCompactProjection(b *testing.B) {
 
 func setupAPIChatStatusMarkerFixture(tb testing.TB, h *Handler, db *teststores.Env, markerCount int, large bool) (string, []string) {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := targetOwnerContext(tb)
 	agent := createAgentTB(tb, h.llmConfigRepo)
 	project := createProjectTB(tb, h, "API Chat Status Marker Project")
 
@@ -1823,7 +1824,7 @@ func setAPIChatStatusHeavyExecutionFields(ctx context.Context, db *teststores.En
 	largeReasoning := strings.Repeat("large reasoning content ", 8192)
 	largeDiff := strings.Repeat("large diff output ", 8192)
 	execs := db.Executions
-	if err := execs.ReplaceReasoningReplay(ctx, execID, largeReasoning, nil); err != nil {
+	if err := execs.ReplaceReasoningReplay(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execID, largeReasoning, nil); err != nil {
 		return err
 	}
 	return execs.UpdateDiffOutput(ctx, execID, largeDiff)
@@ -1833,7 +1834,7 @@ func serveAPIChatMessageStatusCompact(tb testing.TB, h *Handler, e *echo.Echo, e
 	tb.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/chat/message/"+execID, nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("id")
 	c.SetParamValues(execID)
 	require.NoError(tb, h.APIChatMessageStatus(c))
@@ -1851,7 +1852,7 @@ func assertAPIChatStatusIO(t *testing.T, env *teststores.Env, wantTasks int) {
 
 func TestAPIChatMessageStatus_Failed(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -1906,7 +1907,7 @@ func TestAPIChatMessageStatus_Failed(t *testing.T) {
 
 func TestAPIChatMessageStatus_Cancelled(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{Name: "Test Agent", Provider: models.ProviderTest, Model: "test-model", APIKey: "test-key", MaxTokens: 4096, Temperature: 1.0, IsDefault: true}
 	require.NoError(t, llmConfigRepo.Create(ctx, agent))
@@ -1933,7 +1934,7 @@ func TestAPIChatMessageStatus_Cancelled(t *testing.T) {
 
 func TestAPIChatMessage_AsyncReturns201(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -1985,7 +1986,7 @@ func TestAPIChatMessage_AsyncReturns201(t *testing.T) {
 
 func TestAPIChatMessage_WithGoCodeAttachment(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2052,7 +2053,7 @@ func main() {
 
 func TestAPIChatMessage_WithPythonCodeAttachment(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2101,7 +2102,7 @@ func TestAPIChatMessage_WithPythonCodeAttachment(t *testing.T) {
 
 func TestAPIChatMessage_WithMixedCodeAndImageAttachments(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2164,7 +2165,7 @@ func TestAPIChatMessage_WithMixedCodeAndImageAttachments(t *testing.T) {
 
 func TestAPIChatMessage_WithJSONAttachment(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2211,7 +2212,7 @@ func TestAPIChatMessage_WithJSONAttachment(t *testing.T) {
 
 func TestAPIChatMessage_WithSQLAttachment(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2258,7 +2259,7 @@ func TestAPIChatMessage_WithSQLAttachment(t *testing.T) {
 
 func TestAPIChatMessage_TooManyFiles(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2300,7 +2301,7 @@ func TestAPIChatMessage_TooManyFiles(t *testing.T) {
 
 func TestAPIChatMessage_CopyChatAttachmentsToTask(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2395,7 +2396,7 @@ func TestAPIChatMessage_CopyChatAttachmentsToTask(t *testing.T) {
 
 func TestAPIChatMessage_CopyChatAttachmentsToTask_MultipleFiles(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2488,7 +2489,7 @@ func TestAPIChatMessage_CopyChatAttachmentsToTask_MultipleFiles(t *testing.T) {
 
 func TestAPIChatMessage_CopyChatAttachmentsToTask_NoAttachments(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2598,7 +2599,7 @@ func TestIsAllowedFileType_CodeFiles(t *testing.T) {
 
 func TestAPIChatMessage_WithShellScriptAttachment(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2645,7 +2646,7 @@ func TestAPIChatMessage_WithShellScriptAttachment(t *testing.T) {
 
 func TestAPIChatMessage_WithCSVAttachment(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:        "Test Agent",
@@ -2691,8 +2692,7 @@ func TestAPIChatMessage_WithCSVAttachment(t *testing.T) {
 }
 
 func TestAPIChatMessage_BypassesProjectCapacity(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, e, llmConfigRepo := setupStreamingHandler(t)
 
 	// Create an agent
 	agent := &models.LLMConfig{
@@ -2704,14 +2704,14 @@ func TestAPIChatMessage_BypassesProjectCapacity(t *testing.T) {
 		Temperature: 1.0,
 		IsDefault:   true,
 	}
-	require.NoError(t, llmConfigRepo.Create(ctx, agent))
+	require.NoError(t, llmConfigRepo.Create(testOrgContext(t), agent))
 
 	// Create a project with max_workers=1
 	project := &models.Project{
 		Name:       "Test Project",
 		MaxWorkers: intPtr(1),
 	}
-	err := h.projectSvc.Create(ctx, project)
+	err := h.projectSvc.Create(testOrgContext(t), project)
 	require.NoError(t, err)
 
 	// Wire projectRepo into workerSvc so project limits are enforced
@@ -2738,7 +2738,7 @@ func TestAPIChatMessage_BypassesProjectCapacity(t *testing.T) {
 
 func TestAPIChatMessage_BroadcastsChatResponseDone(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Set up chat broadcaster so we can verify events are published
 	cb := events.NewChatBroadcaster()
@@ -2806,8 +2806,8 @@ func TestAPIChatMessage_UsesSharedProcessingPath(t *testing.T) {
 	// Verify that the API chat message uses the shared processStreamingResponse path
 	// by checking that the execution completes and task status is updated properly
 	// (the shared path updates task status BEFORE git diff capture).
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, e, llmConfigRepo := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 
 	cb := events.NewChatBroadcaster()
 	h.SetChatBroadcaster(cb)
@@ -2871,7 +2871,7 @@ func TestAPIChatMessage_UsesSharedProcessingPath(t *testing.T) {
 
 func TestAPIChatMessage_BypassesModelCapacity(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a project
 	project := &models.Project{
@@ -2941,8 +2941,8 @@ func TestAPIChatMessage_LongAttachmentNames(t *testing.T) {
 		for _, size := range []int{246, 247, 250, 255} {
 			for _, mixed := range []bool{false, true} {
 				t.Run(fmt.Sprintf("queued=%t/bytes=%d/mixed=%t", queued, size, mixed), func(t *testing.T) {
-					h, e, configs := setupTestHandler(t)
-					ctx := context.Background()
+					h, e, configs := setupStreamingHandler(t)
+					ctx := targetOwnerContext(t)
 					agent := createAgent(t, configs)
 					project := createProject(t, h, "long attachment names")
 					names := []string{strings.Repeat("a", size-4) + ".txt"}
@@ -3066,7 +3066,7 @@ func TestAPIChatMessage_SecondDestinationFailureRollsBackAndUnblocks(t *testing.
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "failed to save attachments")
 	require.Empty(t, calls)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	history, err := h.execRepo.ListChatHistory(ctx, project.ID, 50)
 	require.NoError(t, err)
 	require.Len(t, history, 1)
@@ -3138,7 +3138,7 @@ func TestAPIChatMessage_LaterAttachmentFailurePreservesReferencedFiles(t *testin
 			require.NotEmpty(t, repo.unpublishedPath)
 			require.NoFileExists(t, repo.unpublishedPath)
 
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			history, err := h.execRepo.ListChatHistory(ctx, project.ID, 50)
 			require.NoError(t, err)
 			require.Len(t, history, 1)

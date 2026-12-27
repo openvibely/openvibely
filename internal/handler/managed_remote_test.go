@@ -20,6 +20,7 @@ import (
 	customauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/pages"
@@ -33,22 +34,23 @@ func (f managedAccountTransport) RoundTrip(r *http.Request) (*http.Response, err
 func TestManagedRemoteDiscoveryUsesAccountReferenceAndDisconnects(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	h, e, repo := setupTestHandler(t)
+	owner := preferenceOwnerContext(t)
 	cfg := &models.LLMConfig{Name: "OV account", Provider: models.ProviderOpenAICompatible, Model: "test"}
 	managedinference.Configure(cfg)
 	cfg.OAuthAccessToken = "ovi_access"
 	cfg.OAuthRefreshToken = "account-refresh"
 	cfg.OAuthExpiresAt = time.Now().Add(time.Hour).UnixMilli()
 	cfg.CustomAuthStateJSON = customauth.MarshalState(customauth.State{WorkspaceActor: models.BootstrapUserID, Workspace: &customauth.Workspace{ID: "workspace-one", URL: "https://alice.openvibely.ai", Status: "ready"}})
-	_, err := repo.CreateProviderConnection(t.Context(), cfg, "OV account")
+	_, err := repo.CreateProviderConnection(owner, cfg, "OV account")
 	require.NoError(t, err)
-	cfg, err = repo.GetByID(t.Context(), cfg.ID)
+	cfg, err = repo.GetByID(owner, cfg.ID)
 	require.NoError(t, err)
 	require.NoError(t, h.syncManagedRemotes(t.Context()))
-	servers, err := h.loadSavedServers(t.Context())
+	servers, err := h.loadSavedServers(owner)
 	require.NoError(t, err)
 	require.Len(t, servers, 1)
 	server := servers[0]
-	t.Cleanup(func() { h.remoteSessions.dropServer(server.ID) })
+	t.Cleanup(func() { h.remoteSessions.dropServer(t.Context(), server.ID) })
 	require.Equal(t, accountRemoteAuth, server.AuthType)
 	require.Equal(t, cfg.OAuthConnectionID, server.AccountConnectionID)
 	raw, _ := json.Marshal(server)
@@ -56,11 +58,11 @@ func TestManagedRemoteDiscoveryUsesAccountReferenceAndDisconnects(t *testing.T) 
 	require.NotContains(t, string(raw), cfg.OAuthRefreshToken)
 	require.NotNil(t, h.remoteSessions.get(models.BootstrapUserID, server.ID))
 	header := http.Header{"Cookie": {"must-not-leak"}}
-	require.NoError(t, h.managedRemoteHeader(server)(t.Context(), header))
+	require.NoError(t, h.managedRemoteHeader(server, models.DefaultOrgID)(t.Context(), header))
 	require.Equal(t, "Bearer ovi_access", header.Get("Authorization"))
 	require.Empty(t, header.Get("Cookie"))
 	require.NoError(t, h.syncManagedRemotes(t.Context()))
-	again, err := h.loadSavedServers(t.Context())
+	again, err := h.loadSavedServers(owner)
 	require.NoError(t, err)
 	require.Len(t, again, 1)
 	require.Equal(t, server.ID, again[0].ID)
@@ -68,7 +70,7 @@ func TestManagedRemoteDiscoveryUsesAccountReferenceAndDisconnects(t *testing.T) 
 	// reconnected without changing their identity or dropping account tokens.
 	request := func(method, path, actor string, form url.Values) *httptest.ResponseRecorder {
 		req := serversRequest(method, path, form)
-		req = req.WithContext(models.WithPrincipal(req.Context(), models.Principal{UserID: actor}))
+		req = req.WithContext(models.WithPrincipal(req.Context(), models.Principal{UserID: actor, OrgID: models.DefaultOrgID}))
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		return rec
@@ -83,14 +85,14 @@ func TestManagedRemoteDiscoveryUsesAccountReferenceAndDisconnects(t *testing.T) 
 	require.NotContains(t, disconnected.Body.String(), ">Edit</button>")
 	require.NotContains(t, disconnected.Body.String(), ">Delete</button>")
 	require.NoError(t, h.syncManagedRemotes(t.Context()))
-	paused, err := h.findSavedServer(t.Context(), server.ID)
+	paused, err := h.findSavedServer(owner, server.ID)
 	require.NoError(t, err)
 	require.False(t, paused.Enabled)
 	require.Equal(t, "Cloud", paused.Name)
 	require.Nil(t, h.remoteSessions.get(models.BootstrapUserID, server.ID))
 	forbidden := request(http.MethodPost, "/servers/"+server.ID+"/connect", "another-user", nil)
 	require.Contains(t, []int{http.StatusForbidden, http.StatusNotFound}, forbidden.Code)
-	paused, err = h.findSavedServer(t.Context(), server.ID)
+	paused, err = h.findSavedServer(owner, server.ID)
 	require.NoError(t, err)
 	require.False(t, paused.Enabled)
 	connected := request(http.MethodPost, "/servers/"+server.ID+"/connect", models.BootstrapUserID, nil)
@@ -101,21 +103,21 @@ func TestManagedRemoteDiscoveryUsesAccountReferenceAndDisconnects(t *testing.T) 
 	require.NotContains(t, connected.Body.String(), ">Edit</button>")
 	require.NotContains(t, connected.Body.String(), ">Delete</button>")
 	require.NoError(t, h.syncManagedRemotes(t.Context()))
-	servers, err = h.loadSavedServers(t.Context())
+	servers, err = h.loadSavedServers(owner)
 	require.NoError(t, err)
 	require.Len(t, servers, 1)
 	require.Equal(t, server.ID, servers[0].ID)
 	require.True(t, servers[0].Enabled)
 	require.NotNil(t, h.remoteSessions.get(models.BootstrapUserID, server.ID))
 	// Ordinary token rotation must be observed by the next request, without copying credentials.
-	ok, err := repo.UpdateLinkedOAuthConnectionTokensIfRevision(t.Context(), cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider, "ovi_rotated", "refresh-rotated", cfg.OAuthExpiresAt)
+	ok, err := repo.UpdateLinkedOAuthConnectionTokensIfRevision(owner, cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider, "ovi_rotated", "refresh-rotated", cfg.OAuthExpiresAt)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.NoError(t, h.managedRemoteHeader(server)(t.Context(), header))
+	require.NoError(t, h.managedRemoteHeader(server, models.DefaultOrgID)(t.Context(), header))
 	require.Equal(t, "Bearer ovi_rotated", header.Get("Authorization"))
 	// Metadata writes are conditional on the current token, including through a refresh.
-	require.NoError(t, customauth.PersistWorkspace(t.Context(), repo, *cfg, customauth.TokenSet{AccessToken: "ovi_access", WorkspacePresent: true}))
-	current, err := repo.GetByID(t.Context(), cfg.ID)
+	require.NoError(t, customauth.PersistWorkspace(owner, repo, *cfg, customauth.TokenSet{AccessToken: "ovi_access", WorkspacePresent: true}))
+	current, err := repo.GetByID(owner, cfg.ID)
 	require.NoError(t, err)
 	state, err := customauth.ParseState(current.CustomAuthStateJSON)
 	require.NoError(t, err)
@@ -128,14 +130,14 @@ func TestManagedRemoteDiscoveryUsesAccountReferenceAndDisconnects(t *testing.T) 
 		revoked = true
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
 	})}
-	ok, err = h.disconnectAccount(t.Context(), current)
+	ok, err = h.disconnectAccount(owner, current)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.True(t, revoked)
 	require.Nil(t, h.remoteSessions.get(models.BootstrapUserID, server.ID))
-	require.Error(t, h.managedRemoteHeader(server)(t.Context(), http.Header{}))
+	require.Error(t, h.managedRemoteHeader(server, models.DefaultOrgID)(t.Context(), http.Header{}))
 	require.NoError(t, h.syncManagedRemotes(t.Context()))
-	servers, err = h.loadSavedServers(t.Context())
+	servers, err = h.loadSavedServers(owner)
 	require.NoError(t, err)
 	require.Empty(t, servers)
 }
@@ -341,20 +343,21 @@ func TestManagedRemoteRetriesStartingWorkspaceWithoutMetadataRefresh(t *testing.
 	h.remoteSessions.client = hub.Client
 	h.SetRemote(hub, nil)
 	defer hub.Shutdown()
+	owner := preferenceOwnerContext(t)
 	cfg := &models.LLMConfig{Name: "OV account", Provider: models.ProviderOpenAICompatible, Model: "test"}
 	managedinference.Configure(cfg)
 	cfg.OAuthAccessToken = "ovi_access"
 	cfg.OAuthRefreshToken = "refresh"
 	cfg.OAuthExpiresAt = time.Now().Add(time.Hour).UnixMilli()
 	cfg.CustomAuthStateJSON = customauth.MarshalState(customauth.State{WorkspaceActor: models.BootstrapUserID, Workspace: &customauth.Workspace{ID: "starting-workspace", URL: "https://alice.openvibely.ai", Status: "provisioning"}})
-	_, err := repo.CreateProviderConnection(t.Context(), cfg, "OV account")
+	_, err := repo.CreateProviderConnection(owner, cfg, "OV account")
 	require.NoError(t, err)
 	require.NoError(t, h.syncManagedRemotes(t.Context()))
-	servers, err := h.loadSavedServers(t.Context())
+	servers, err := h.loadSavedServers(owner)
 	require.NoError(t, err)
 	require.Len(t, servers, 1)
 	id := servers[0].ID
-	defer h.remoteSessions.dropServer(id)
+	defer h.remoteSessions.dropServer(t.Context(), id)
 	conn := hub.Get(models.BootstrapUserID, id)
 	require.NotNil(t, conn, "startup metadata must not prevent starting the hub")
 	select {
@@ -362,7 +365,7 @@ func TestManagedRemoteRetriesStartingWorkspaceWithoutMetadataRefresh(t *testing.
 	case <-time.After(5 * time.Second):
 		t.Fatal("connection was never attempted")
 	}
-	views, err := h.serverViews(t.Context())
+	views, err := h.serverViews(owner)
 	require.NoError(t, err)
 	require.Equal(t, pages.ServerStatusStarting, views[0].Status)
 	require.NoError(t, h.syncManagedRemotes(t.Context()))
@@ -371,10 +374,10 @@ func TestManagedRemoteRetriesStartingWorkspaceWithoutMetadataRefresh(t *testing.
 	require.Eventually(t, conn.Connected, 8*time.Second, 20*time.Millisecond, "existing hub retry should connect")
 	require.NoError(t, h.syncManagedRemotes(t.Context()))
 	require.Same(t, conn, hub.Get(models.BootstrapUserID, id))
-	views, err = h.serverViews(t.Context())
+	views, err = h.serverViews(owner)
 	require.NoError(t, err)
 	require.Equal(t, pages.ServerStatusConnected, views[0].Status)
-	current, err := repo.GetByID(t.Context(), cfg.ID)
+	current, err := repo.GetByID(owner, cfg.ID)
 	require.NoError(t, err)
 	state, err := customauth.ParseState(current.CustomAuthStateJSON)
 	require.NoError(t, err)
@@ -382,17 +385,30 @@ func TestManagedRemoteRetriesStartingWorkspaceWithoutMetadataRefresh(t *testing.
 	require.Equal(t, "ovi_access", current.OAuthAccessToken)
 }
 
+type managedRemoteMembership struct {
+	persistence.OrganizationStore
+	unavailable atomic.Bool
+}
+
+func (m *managedRemoteMembership) UserByID(ctx context.Context, id string) (*models.OrgUser, error) {
+	if m.unavailable.Load() {
+		return nil, context.DeadlineExceeded
+	}
+	return m.OrganizationStore.UserByID(ctx, id)
+}
+
 func TestManagedRemoteUsesSigningInLocalUser(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	h, _, repo, stores := setupTestHandlerWithStores(t)
-	org := service.NewOrganizationService(stores.Stores.Organizations, "secret")
+	members := &managedRemoteMembership{OrganizationStore: stores.Stores.Organizations}
+	org := service.NewOrganizationService(members, "secret")
 	h.SetOrganizationService(org)
 	h.SetProjectAccessService(service.NewProjectAccessService(stores.Stores.ProjectAccess))
 	invite, err := org.Invite(t.Context(), models.BootstrapUserID, "admin")
 	require.NoError(t, err)
 	user, err := org.Accept(t.Context(), invite, "hosted-admin", "long-password-value", "")
 	require.NoError(t, err)
-	actorCtx := oauthActorContext(t.Context(), user.UserID)
+	actorCtx := models.WithPrincipal(t.Context(), user.Principal)
 	manual := pages.SavedServer{ID: newServerID(), Name: "Manual", URL: "https://manual.example", Enabled: false}
 	require.NoError(t, h.storeSavedServers(actorCtx, []pages.SavedServer{manual}))
 	cfg := &models.LLMConfig{Name: "OV account", Provider: models.ProviderOpenAICompatible, Model: "test"}
@@ -409,11 +425,11 @@ func TestManagedRemoteUsesSigningInLocalUser(t *testing.T) {
 	require.Len(t, servers, 2)
 	require.Equal(t, manual, servers[0])
 	hosted := servers[1]
-	t.Cleanup(func() { h.remoteSessions.dropServer(hosted.ID) })
+	t.Cleanup(func() { h.remoteSessions.dropServer(actorCtx, hosted.ID) })
 	require.Equal(t, user.UserID, hosted.AccountUserID)
 	require.NotNil(t, h.remoteSessions.get(user.UserID, hosted.ID))
 	require.Nil(t, h.remoteSessions.get(models.BootstrapUserID, hosted.ID))
-	ownerServers, err := h.loadSavedServers(t.Context())
+	ownerServers, err := h.loadSavedServers(preferenceOwnerContext(t))
 	require.NoError(t, err)
 	require.Empty(t, ownerServers)
 	// Repeated background passes keep the identity and connection stable.
@@ -421,10 +437,31 @@ func TestManagedRemoteUsesSigningInLocalUser(t *testing.T) {
 	saved, err := h.findSavedServer(actorCtx, hosted.ID)
 	require.NoError(t, err)
 	require.NotNil(t, saved)
+	// A failed role lookup must not be mistaken for a disconnected account.
+	session := h.remoteSessions.get(user.UserID, hosted.ID)
+	require.NotNil(t, session)
+	members.unavailable.Store(true)
+	require.ErrorIs(t, h.syncManagedRemotes(t.Context()), context.DeadlineExceeded)
+	members.unavailable.Store(false)
+	require.Same(t, session, h.remoteSessions.get(user.UserID, hosted.ID))
+	saved, err = h.findSavedServer(actorCtx, hosted.ID)
+	require.NoError(t, err)
+	require.Equal(t, &hosted, saved)
+	wrongOrg := models.WithPrincipal(t.Context(), models.Principal{UserID: user.UserID, OrgID: "other"})
+	require.Error(t, session.authorize(wrongOrg, http.Header{}))
+	require.NoError(t, members.ChangeMember(t.Context(), models.BootstrapUserID, user.UserID, "member", false))
+	header := http.Header{}
+	require.Error(t, session.authorize(t.Context(), header))
+	require.Empty(t, header.Get("Authorization"))
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	require.Nil(t, h.remoteSessions.get(user.UserID, hosted.ID))
+	require.NoError(t, members.ChangeMember(t.Context(), models.BootstrapUserID, user.UserID, "admin", false))
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	require.NotNil(t, h.remoteSessions.get(user.UserID, hosted.ID))
 	// A user-disabled entry must stay disabled in that user's preferences.
 	servers[1].Enabled = false
 	require.NoError(t, h.storeSavedServers(actorCtx, servers))
-	h.remoteSessions.dropServer(hosted.ID)
+	h.remoteSessions.dropServer(actorCtx, hosted.ID)
 	require.NoError(t, h.syncManagedRemotes(t.Context()))
 	saved, err = h.findSavedServer(actorCtx, hosted.ID)
 	require.NoError(t, err)
@@ -438,4 +475,44 @@ func TestManagedRemoteUsesSigningInLocalUser(t *testing.T) {
 	servers, err = h.loadSavedServers(actorCtx)
 	require.NoError(t, err)
 	require.Equal(t, []pages.SavedServer{manual}, servers)
+}
+
+func TestManagedRemoteReconnectUsesLocalOrganization(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	h, _, repo, stores := setupTestHandlerWithStores(t)
+	require.NoError(t, stores.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	h.SetOrganizationService(service.NewOrganizationService(stores.Stores.Organizations, "secret"))
+	h.SetProjectAccessService(service.NewProjectAccessService(stores.Stores.ProjectAccess))
+	contexts := map[string]context.Context{}
+	for _, org := range []string{models.DefaultOrgID, "second"} {
+		ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: org})
+		contexts[org] = ctx
+		cfg := &models.LLMConfig{Name: "OV account", Provider: models.ProviderOpenAICompatible, Model: "test"}
+		managedinference.Configure(cfg)
+		cfg.OAuthAccessToken = "ovi_" + org
+		cfg.OAuthExpiresAt = time.Now().Add(time.Hour).UnixMilli()
+		cfg.CustomAuthStateJSON = customauth.MarshalState(customauth.State{WorkspaceActor: models.BootstrapUserID, Workspace: &customauth.Workspace{ID: "same-cloud-workspace", URL: "https://alice.openvibely.ai", Status: "ready"}})
+		_, err := repo.CreateProviderConnection(ctx, cfg, "OV account")
+		require.NoError(t, err)
+	}
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	ids := map[string]string{}
+	for org, ctx := range contexts {
+		servers, err := h.loadSavedServers(ctx)
+		require.NoError(t, err)
+		require.Len(t, servers, 1)
+		id := servers[0].ID
+		ids[org] = id
+		t.Cleanup(func() { h.remoteSessions.dropServer(ctx, id) })
+		h.remoteSessions.dropServer(ctx, id)
+	}
+	require.NotEqual(t, ids[models.DefaultOrgID], ids["second"])
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	for org, id := range ids {
+		session := h.remoteSessions.get(remote.SessionOwner(contexts[org]), id)
+		require.NotNil(t, session)
+		header := http.Header{}
+		require.NoError(t, session.authorize(t.Context(), header))
+		require.Equal(t, "Bearer ovi_"+org, header.Get("Authorization"))
+	}
 }

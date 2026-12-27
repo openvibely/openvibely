@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,9 +14,9 @@ import (
 )
 
 func TestCodexSteeringInitialInputAndFailureRecovery(t *testing.T) {
-	h, _, configs := setupTestHandler(t)
+	h, _, configs := setupStreamingHandler(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	agent.Provider = models.ProviderOpenAI
 	agent.APIKey, agent.AuthMethod, agent.Model = "test-key", models.AuthMethodAPIKey, "gpt-6-astra"

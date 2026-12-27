@@ -14,7 +14,7 @@ import (
 func TestGoalContinuationRestoresCreatorAndRechecks(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	access := service.NewProjectAccessService(tc.stores.ProjectAccess)
 	h.SetProjectAccessService(access)
 	h.SetAuthMode(auth.AuthModeLocal)
@@ -29,7 +29,7 @@ func TestGoalContinuationRestoresCreatorAndRechecks(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
 	caller := models.WithPrincipal(ctx, user.Principal)
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	task := createTask(t, h, "default", "Goal continuation", func(task *models.Task) { task.Category = models.CategoryBacklog })
 	_, err = goals.SetGoal(caller, task.ID, "Finish", service.GoalOptions{})
 	require.NoError(t, err)

@@ -57,6 +57,11 @@ func TestOAuthCompletionRechecksSavedActor(t *testing.T) {
 	require.ErrorIs(t, err, authz.ErrDenied)
 	flow.ActorUserID = models.BootstrapUserID
 	require.NoError(t, h.requireOAuthActor(ctx, flow.ActorUserID))
+	flow.ActorOrgID = "missing"
+	_, err = h.exchangeOAuthCodeAndSaveTokensContext(owner, flow, "code", flow.State)
+	require.ErrorIs(t, err, authz.ErrDenied)
+	require.Equal(t, 1, calls)
+	flow.ActorOrgID = models.DefaultOrgID
 	flow.ActorUserID = user.UserID
 	_, err = h.exchangeCustomOAuthCodeAndSaveTokens(flow, "code")
 	require.ErrorIs(t, err, authz.ErrDenied, "custom exchange denies before parsing config or making requests")

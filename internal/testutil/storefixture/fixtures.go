@@ -341,6 +341,8 @@ type IOStats struct {
 
 	// ExecutionWindowReads counts bounded newest-first history requests; UnboundedExecutionHistoryReads counts full chronological history requests.
 	ExecutionWindowReads, UnboundedExecutionHistoryReads int
+	// Count access checks separately from catalog reads and driver setup.
+	AgentOwnershipChecks, ModelOwnershipChecks, BusyTimeoutStatements int
 	// AgentReads counts physical reads of saved agent definitions.
 	AgentReads                                                                  int
 	ModelRuntimeListReads, ModelRuntimeLookupReads, ModelCreationSelectionReads int

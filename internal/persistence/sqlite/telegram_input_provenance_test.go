@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -21,18 +22,18 @@ func TestTelegramQueuedInputPreservesSenderAcrossRecovery(t *testing.T) {
 	inputs := NewThreadInputRepo(db)
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: agent.ID, Content: "Continue", Source: models.TaskOriginTelegram, TelegramChatID: -987}
 	require.NoError(t, inputs.CreateQueued(admitted, input))
-	saved, err := inputs.GetByID(t.Context(), input.ID)
+	saved, err := inputs.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), input.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 123, saved.TelegramUserID)
 	require.EqualValues(t, -987, saved.TelegramChatID, "group chat ID is not the sender identity")
 	require.NoError(t, auth.Delete(owner, entry.ID))
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true}
-	require.Error(t, inputs.ClaimQueuedForTaskExecution(t.Context(), input.ID, execution))
-	saved, err = inputs.GetByID(t.Context(), input.ID)
+	require.Error(t, inputs.ClaimQueuedForTaskExecution(owner, input.ID, execution))
+	saved, err = inputs.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), input.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputPending, saved.InputStatus)
 	require.NoError(t, auth.Create(owner, entry))
-	require.NoError(t, inputs.ClaimQueuedForTaskExecution(t.Context(), input.ID, execution))
+	require.NoError(t, inputs.ClaimQueuedForTaskExecution(owner, input.ID, execution))
 	user, found, err := NewRunIdentityRepo(db).ExecutionUser(t.Context(), execution.ID)
 	require.NoError(t, err)
 	require.True(t, found)
@@ -47,7 +48,7 @@ func TestTelegramInputCannotForgeSenderField(t *testing.T) {
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: agent.ID, Content: "Continue", TelegramUserID: 123}
 	repo := NewThreadInputRepo(db)
 	require.NoError(t, repo.CreateQueued(owner, input))
-	saved, err := repo.GetByID(t.Context(), input.ID)
+	saved, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), input.ID)
 	require.NoError(t, err)
 	require.Zero(t, saved.TelegramUserID, "only trusted ingress context may persist sender identity")
 }
@@ -69,7 +70,7 @@ func TestTelegramQueuedChatPromotesTaskProvenance(t *testing.T) {
 	require.NoError(t, repo.CreateQueued(admitted, input))
 	task := &models.Task{ProjectID: "default", Title: "Queued", Category: models.CategoryChat, Status: models.StatusRunning, CreatedVia: models.TaskOriginTelegram}
 	exec := &models.Execution{AgentConfigID: agent.ID, Status: models.ExecRunning}
-	require.NoError(t, repo.ClaimQueuedForChatExecution(t.Context(), input.ID, task, exec, nil, nil, nil))
+	require.NoError(t, repo.ClaimQueuedForChatExecution(owner, input.ID, task, exec, nil, nil, nil))
 	require.NoError(t, NewRunIdentityRepo(db).RequireChannelTaskProvenance(owner, task.ID))
 	require.NoError(t, auth.Delete(owner, entry.ID))
 	require.Error(t, NewRunIdentityRepo(db).RequireChannelTaskProvenance(owner, task.ID))

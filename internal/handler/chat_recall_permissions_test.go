@@ -18,17 +18,17 @@ func TestChatRecallPermissionReadCancellationFailsClosed(t *testing.T) {
 	project := tc.CreateProject().Build()
 	project.RepoPath = t.TempDir()
 	project.SkillMemoryPermissions = &models.SkillMemoryPermissions{ReadSkills: true, ReadMemories: true}
-	require.NoError(t, tc.stores.Projects.Update(context.Background(), project))
+	require.NoError(t, tc.stores.Projects.Update(targetOwnerContext(t), project))
 	worker := service.NewWorkerService(nil, 0, tc.stores.Projects)
 	task := models.Task{ProjectID: project.ID}
 
-	turn := worker.PrepareRecallOnlyLifecycleTurn(context.Background(), task)
+	turn := worker.PrepareRecallOnlyLifecycleTurn(targetOwnerContext(t), task)
 	tools := llmcontracts.RuntimeToolsFromContext(turn.Ctx)
 	allowed, handled := tools.Filter("memory_view")
 	require.True(t, handled)
 	require.True(t, allowed, "available permissions should allow memory_view")
 
-	cancelled, cancel := context.WithCancel(context.Background())
+	cancelled, cancel := context.WithCancel(targetOwnerContext(t))
 	cancel()
 	turn = worker.PrepareRecallOnlyLifecycleTurn(cancelled, task)
 	tools = llmcontracts.RuntimeToolsFromContext(turn.Ctx)

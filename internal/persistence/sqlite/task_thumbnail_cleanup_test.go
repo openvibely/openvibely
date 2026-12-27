@@ -19,7 +19,7 @@ func generatedPoster(t *testing.T, db *sql.DB, task *models.Task) string {
 	_, err := db.Exec(`INSERT INTO executions(id,task_id,status) VALUES(?,?,'completed')`, id, task.ID)
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "video.mp4")
-	require.NoError(t, NewAttachmentRepo(db).CreateGeneratedFile(t.Context(), &models.GeneratedFile{ProjectID: task.ProjectID, ExecutionID: id, FilePath: path, FileName: "video.mp4", MediaType: "video/mp4"}))
+	require.NoError(t, NewAttachmentRepo(db).CreateGeneratedFile(defaultProjectFixtureContext(t.Context()), &models.GeneratedFile{ProjectID: task.ProjectID, ExecutionID: id, FilePath: path, FileName: "video.mp4", MediaType: "video/mp4"}))
 	return saveTestPoster(t, path)
 }
 
@@ -33,7 +33,7 @@ func saveTestPoster(t *testing.T, path string) string {
 
 func TestPageDeletionThumbnailCleanupAfterCommit(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewPagePluginRepo(db)
 	tasks := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: "default", Title: "Page", Category: models.CategoryCompleted, Status: models.StatusCompleted}

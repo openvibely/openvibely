@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +25,7 @@ func newMemoryScheduleTestService(t *testing.T) (*MemoryService, memoryScheduleT
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	project := &models.Project{Name: "Memory test", RepoPath: t.TempDir()}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 	taskRepo := storeEnv.Stores.Tasks
@@ -44,7 +43,7 @@ func newMemoryScheduleTestService(t *testing.T) (*MemoryService, memoryScheduleT
 }
 
 func TestMemoryServiceEnsureProjectUsesRepoMemoryDir(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc, repos := newMemoryScheduleTestService(t)
 	project, err := svc.projectRepo.GetByID(ctx, repos.projectID)
 	if err != nil || project == nil {
@@ -74,7 +73,7 @@ func TestMemoryServiceEnsureProjectUsesRepoMemoryDir(t *testing.T) {
 }
 
 func TestMemoryServiceEnsureProjectMigratesLegacyMemoryDir(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc, repos := newMemoryScheduleTestService(t)
 	project, err := svc.projectRepo.GetByID(ctx, repos.projectID)
 	if err != nil || project == nil {
@@ -117,7 +116,7 @@ func TestMemoryServiceEnsureProjectMigratesLegacyMemoryDir(t *testing.T) {
 }
 
 func TestMemoryServiceEnsureProjectMergesAndRemovesLegacyMemoryDirWhenBothExist(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc, repos := newMemoryScheduleTestService(t)
 	project, err := svc.projectRepo.GetByID(ctx, repos.projectID)
 	if err != nil || project == nil {
@@ -174,7 +173,7 @@ func TestMemoryServiceEnsureProjectMergesAndRemovesLegacyMemoryDirWhenBothExist(
 }
 
 func TestMemoryServiceEnsureProjectCreatesMemoryCuratorAgentAndSchedule(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc, repos := newMemoryScheduleTestService(t)
 
 	if err := svc.EnsureProject(ctx, repos.projectID); err != nil {
@@ -278,7 +277,7 @@ func TestMemoryServiceEnsureProjectCreatesMemoryCuratorAgentAndSchedule(t *testi
 }
 
 func TestMemoryServiceEnsureProjectDoesNotRewriteUserScheduledTaskAssignedToMemoryAgent(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc, repos := newMemoryScheduleTestService(t)
 
 	if err := svc.EnsureProject(ctx, repos.projectID); err != nil {
@@ -324,7 +323,7 @@ func TestMemoryServiceEnsureProjectDoesNotRewriteUserScheduledTaskAssignedToMemo
 }
 
 func TestMemoryServiceEnsureProjectIsIdempotent(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc, repos := newMemoryScheduleTestService(t)
 
 	if err := svc.EnsureProject(ctx, repos.projectID); err != nil {
@@ -367,7 +366,7 @@ func containsMemoryScheduleHookID(hooks []models.AgentLifecycleHook, id string) 
 }
 
 func TestMemoryServiceEnsureProjectRepairsLegacyMemoryAgents(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc, repos := newMemoryScheduleTestService(t)
 	legacy := &models.Agent{
 		Name:                memoryAgentName,
@@ -522,7 +521,7 @@ func TestMemoryServiceEnsureProjectRepairsLegacyMemoryAgents(t *testing.T) {
 			t.Fatalf("legacy/duplicate memory agent should be deleted, got %#v", old)
 		}
 	}
-	hooks, err := repos.lifecycles.HooksForWhen(ctx, models.LifecycleBeforeRun)
+	hooks, err := repos.lifecycles.HooksForWhen(ctx, models.LifecycleBeforeRun, repos.projectID)
 	if err != nil {
 		t.Fatalf("list before-run hooks: %v", err)
 	}

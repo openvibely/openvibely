@@ -27,17 +27,18 @@ func (s *replayRetryStore) AppendConversationChanges(ctx context.Context, owner 
 	return s.ExecutionStore.AppendConversationChanges(ctx, owner, changes)
 }
 func TestReplayEncoderMutationAndRetry(t *testing.T) {
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "Replay mutation", Category: models.CategoryChat, Status: models.StatusCompleted}
-	require.NoError(t, stores.Tasks.Create(context.Background(), task))
+	require.NoError(t, stores.Tasks.Create(ctx, task))
 	execution := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
-	require.NoError(t, stores.Executions.Create(context.Background(), execution))
+	require.NoError(t, stores.Executions.Create(ctx, execution))
 	recorder := transcript.NewRecorder(stores.Executions, models.ConversationOwner{ExecutionID: execution.ID})
 	save := func(history []client.CompletionsHistoryMessage) (string, error) {
-		if err := recorder.Save(context.Background(), transcript.ReplayHeader{Format: "array"}, transcript.Values(history)); err != nil {
+		if err := recorder.Save(ctx, transcript.ReplayHeader{Format: "array"}, transcript.Values(history)); err != nil {
 			return "", err
 		}
-		saved, err := stores.Executions.ReplayMessagesByExecutionIDs(context.Background(), []string{execution.ID})
+		saved, err := stores.Executions.ReplayMessagesByExecutionIDs(ctx, []string{execution.ID})
 		if err != nil {
 			return "", err
 		}
@@ -65,12 +66,12 @@ func TestReplayEncoderMutationAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	store := &replayRetryStore{ExecutionStore: stores.Executions}
 	a := New(store, nil)
-	retry := a.replayChangesSaver(context.Background(), execution.ID)
+	retry := a.replayChangesSaver(ctx, execution.ID)
 	messages[0].Content = "force write"
-	require.Error(t, retry(context.Background(), messages, 0))
-	require.NoError(t, retry(context.Background(), messages, 0))
+	require.Error(t, retry(ctx, messages, 0))
+	require.NoError(t, retry(ctx, messages, 0))
 	require.Equal(t, 2, store.calls)
-	saved, err := stores.Executions.ReplayMessagesByExecutionIDs(context.Background(), []string{execution.ID})
+	saved, err := stores.Executions.ReplayMessagesByExecutionIDs(ctx, []string{execution.ID})
 	require.NoError(t, err)
 	expected, err = json.Marshal(messages)
 	require.NoError(t, err)

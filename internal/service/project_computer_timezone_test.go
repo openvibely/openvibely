@@ -18,7 +18,7 @@ import (
 func TestComputerTimeZoneReachesDockerAndReplacesChangedContainer(t *testing.T) {
 	db := teststores.New(t)
 	project := &models.Project{Name: "Desktop zone"}
-	require.NoError(t, db.Projects.Create(t.Context(), project))
+	require.NoError(t, db.Projects.Create(testOrgContext(t), project))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"isolation":1,"viewer_connections":1}`))
 	}))
@@ -66,46 +66,46 @@ func TestComputerTimeZoneReachesDockerAndReplacesChangedContainer(t *testing.T) 
 		return nil, nil
 	}}
 	svc := NewProjectComputerService(db.Projects, p)
-	require.NoError(t, svc.SetTimeZone(t.Context(), project.ID, "America/New_York"))
-	if err := svc.SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, svc.SetTimeZone(testOrgContext(t), project.ID, "America/New_York"))
+	if err := svc.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.NoError(t, svc.Start(t.Context(), project.ID))
+	require.NoError(t, svc.Start(testOrgContext(t), project.ID))
 	require.Equal(t, "America/New_York", zone)
 	require.Equal(t, 1, runs)
-	if err := svc.SetEnabled(t.Context(), project.ID, true); err != nil {
+	if err := svc.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.NoError(t, svc.Start(t.Context(), project.ID))
+	require.NoError(t, svc.Start(testOrgContext(t), project.ID))
 	require.Equal(t, 1, runs, "unchanged zone should reuse container")
 	require.Equal(t, 1, updates, "reused containers should receive the current process limit")
-	require.NoError(t, svc.SetTimeZone(t.Context(), project.ID, "Asia/Kathmandu"))
-	if err := svc.SetEnabled(t.Context(), project.ID, true); err != nil {
+	require.NoError(t, svc.SetTimeZone(testOrgContext(t), project.ID, "Asia/Kathmandu"))
+	if err := svc.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.NoError(t, svc.Start(t.Context(), project.ID))
+	require.NoError(t, svc.Start(testOrgContext(t), project.ID))
 	require.Equal(t, "Asia/Kathmandu", zone)
 	require.Equal(t, 2, runs)
 	require.Equal(t, 1, removes)
 	isolation = "" // Older containers must be replaced even with the same image tag.
-	if err := svc.SetEnabled(t.Context(), project.ID, true); err != nil {
+	if err := svc.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.NoError(t, svc.Start(t.Context(), project.ID))
+	require.NoError(t, svc.Start(testOrgContext(t), project.ID))
 	require.Equal(t, 3, runs)
 	require.Equal(t, 2, removes)
 	for _, bad := range []string{"", "Local", "Not/AZone"} {
-		require.Error(t, svc.SetTimeZone(t.Context(), project.ID, bad))
+		require.Error(t, svc.SetTimeZone(testOrgContext(t), project.ID, bad))
 	}
 	task := &models.Task{ProjectID: project.ID, Title: "Zone inheritance", Prompt: "test", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
-	require.NoError(t, db.Tasks.Create(t.Context(), task))
-	scoped, err := svc.ForTask(t.Context(), project.ID, task.ID)
+	require.NoError(t, db.Tasks.Create(testOrgContext(t), task))
+	scoped, err := svc.ForTask(testOrgContext(t), project.ID, task.ID)
 	require.NoError(t, err)
-	if err := scoped.SetEnabled(t.Context(), project.ID, true); err != nil {
+	if err := scoped.SetEnabled(testOrgContext(t), project.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
-	state, err := scoped.Get(t.Context(), project.ID)
+	require.NoError(t, scoped.SetTaskEnabled(testOrgContext(t), project.ID, true))
+	state, err := scoped.Get(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Asia/Kathmandu", state.TimeZone)
 }

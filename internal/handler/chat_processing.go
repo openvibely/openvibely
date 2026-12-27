@@ -60,7 +60,9 @@ var (
 //   - IsTaskFollowup: true = coding agent prompt (executes code); false = orchestration prompt (creates tasks)
 //   - ChatMode: orchestration mode for interactive chat (orchestrate/plan)
 type streamingResponseParams struct {
-	ScheduleTimezone string
+	// An idle check after insert has a saved input but no completed task.
+	queueScopeInputID string
+	ScheduleTimezone  string
 	// CancellationContext binds work to the owning surface lifetime.
 	CancellationContext    context.Context
 	ExecID                 string
@@ -309,10 +311,10 @@ func (h *Handler) startDirectTaskFollowup(ctx context.Context, task *models.Task
 			ExecID:      params.ExecID,
 		})
 	}
-	return h.startStreamingResponse(params)
+	return h.startStreamingResponse(ctx, params)
 }
 
-func (h *Handler) startStreamingResponse(params streamingResponseParams) error {
+func (h *Handler) startStreamingResponse(ctx context.Context, params streamingResponseParams) error {
 	if h.startStreamingResponseOverride != nil {
 		return h.startStreamingResponseOverride(params)
 	}
@@ -323,13 +325,40 @@ func (h *Handler) startStreamingResponse(params streamingResponseParams) error {
 	if params.updateWorkDone == nil && h.updateWorkTracker != nil {
 		done, err := h.updateWorkTracker.Start(class)
 		if err != nil {
-			h.completeWithFailure(context.Background(), params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
+			h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
 			return err
 		}
 		params.updateWorkDone = done
 	}
 	go h.processStreamingResponse(params)
 	return nil
+}
+
+func deniedRun(err error) bool {
+	return errors.Is(err, authz.ErrDenied) || errors.Is(err, persistence.ErrOrgDenied)
+}
+
+func (h *Handler) closeTurnOnAccessError(params streamingResponseParams, expected models.ExecutionStatus, cause error) {
+	if params.ExecID == "" {
+		return
+	}
+	changed, err := service.CloseExecutionOnAccessError(context.Background(), h.taskRepo, params.TaskID, params.ExecID, expected, cause)
+	if err != nil {
+		applog.Infof("[handler] closing execution after access check for %s: %v", params.ExecID, err)
+		return
+	}
+	if changed {
+		status, message := persistence.AccessErrorOutcome(cause)
+		h.publishExecutionTerminal(params.ExecID, status, message)
+		// A shared project chat can have another sender waiting. The dispatcher
+		// restores and authorizes that sender independently of the previous run.
+		sharedChat := params.ProjectID != "" && params.ProjectID != models.AllProjectsID &&
+			!params.IsTaskFollowup && !params.TaskScopedChat && params.PageConversation == nil
+		if !sharedChat && persistence.IsAccessDenied(cause) {
+			params.suppressQueuedTurnPromotion = true
+		}
+		h.finalizeStreamingTurn(params, "")
+	}
 }
 
 func (h *Handler) processStreamingResponse(params streamingResponseParams) {
@@ -339,6 +368,12 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	if params.updateWorkDone != nil {
 		defer params.updateWorkDone()
 	}
+	// Task follow-ups wait for a worker slot. Both chat surfaces already
+	// have a running execution when streaming admission begins.
+	admissionStatus := models.ExecRunning
+	if params.IsTaskFollowup {
+		admissionStatus = models.ExecQueued
+	}
 	baseCtx := context.Background()
 	if params.CancellationContext != nil {
 		baseCtx = params.CancellationContext
@@ -347,10 +382,41 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		baseCtx = h.updateWorkTracker.AdmittedContext(baseCtx)
 	}
 	baseCtx = h.followupAuthorizationContext(baseCtx)
+	var watchParent context.Context
+	if h.projectAccessSvc != nil && h.organizationSvc != nil {
+		user := strings.TrimPrefix(params.PrincipalID, "user:")
+		if user == "" && !h.authEnabled() {
+			user = models.BootstrapUserID
+			params.PrincipalID = "user:" + user
+		}
+		scoped, err := h.projectAccessSvc.ResourceActor(baseCtx, "task", params.TaskID, params.ProjectID, user)
+		if err != nil {
+			h.closeTurnOnAccessError(params, admissionStatus, err)
+			return
+		}
+		project, task := params.ProjectID, params.TaskID
+		var stop context.CancelFunc
+		// WatchRun checks synchronously before starting its periodic checks.
+		watchParent = scoped
+		baseCtx, stop = authz.WatchRun(scoped, func(c context.Context) error {
+			if err := h.projectAccessSvc.Require(c, project, authz.Edit); err != nil {
+				return err
+			}
+			return h.projectAccessSvc.ChatResourceAllowed(c, "task", task)
+		})
+		defer stop()
+		if cause := context.Cause(baseCtx); cause != nil && scoped.Err() == nil {
+			h.closeTurnOnAccessError(params, admissionStatus, cause)
+			return
+		}
+	}
 	if h.organizationSvc != nil && strings.HasPrefix(params.PrincipalID, "user:") {
 		user, err := h.organizationSvc.Store.UserByID(baseCtx, strings.TrimPrefix(params.PrincipalID, "user:"))
-		if err != nil || user == nil || user.Disabled || user.Role == "" {
-			h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, "initiating user no longer has organization access", 0, params.ChannelReply)
+		if err == nil && (user == nil || user.Disabled || user.Role == "") {
+			err = authz.ErrDenied
+		}
+		if err != nil {
+			h.closeTurnOnAccessError(params, admissionStatus, err)
 			return
 		}
 		baseCtx = models.WithPrincipal(baseCtx, user.Principal)
@@ -358,7 +424,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	if h.projectAccessSvc != nil && isGoalContinuation(params.InputOrigin, params.InputOriginAgent) {
 		authorizedCtx, err := h.queuedGoalContinuationContext(baseCtx, models.ThreadInput{GoalID: params.GoalID, TaskID: params.TaskID, Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal, AuthorUserID: strings.TrimPrefix(params.PrincipalID, "user:")})
 		if err != nil {
-			h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, "goal continuation authorization failed", 0, params.ChannelReply)
+			h.closeTurnOnAccessError(params, admissionStatus, err)
 			return
 		}
 		baseCtx = authorizedCtx
@@ -370,7 +436,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 			err = h.requireFollowupAccess(authorizedCtx, params)
 		}
 		if err != nil {
-			h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, "follow-up authorization failed", 0, params.ChannelReply)
+			h.closeTurnOnAccessError(params, admissionStatus, err)
 			return
 		}
 		baseCtx = authorizedCtx
@@ -379,7 +445,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	if params.PageConversation != nil {
 		authorizedCtx, err := h.pagePrincipalContext(baseCtx, params.PrincipalID, params.ProjectID, authz.Edit)
 		if err != nil {
-			h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, "page conversation authorization failed", 0, params.ChannelReply)
+			h.closeTurnOnAccessError(params, admissionStatus, err)
 			return
 		}
 		baseCtx = authorizedCtx
@@ -446,10 +512,24 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		}
 	}
 	defer cleanupRuntimeCancellation()
+	// A cancellation from the watcher carries the lookup error. Leave user
+	// cancellations and timeouts to the normal cancellation path.
+	stopIfAccessLost := func(err error) bool {
+		if cause := context.Cause(baseCtx); cause != nil && (deniedRun(cause) || (watchParent != nil && watchParent.Err() == nil)) {
+			err = cause
+		} else if !deniedRun(err) {
+			return false
+		}
+		h.closeTurnOnAccessError(params, admissionStatus, err)
+		return true
+	}
 	completeCancelledBeforeModel := func() {
 		defer cleanupWaitCancellation()
 		defer cleanupRuntimeCancellation()
-		h.completeWithCancellation(params.ExecID, params.TaskID, "", 0, 0, 0, params.ChannelReply)
+		if stopIfAccessLost(nil) {
+			return
+		}
+		h.completeWithCancellation(baseCtx, params.ExecID, params.TaskID, "", 0, 0, 0, params.ChannelReply)
 		h.finalizeStreamingTurn(params, "")
 	}
 	alreadyCancelledBeforeModel := func() bool {
@@ -500,6 +580,14 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 				completeCancelledBeforeModel()
 				return
 			}
+			// Recheck after every capacity or dependency wait.
+			if err := h.requireFollowupAccess(waitCtx, params); err != nil {
+				if h.workerSvc != nil {
+					h.workerSvc.ReleaseWorkerSlots(params.ProjectID, params.Agent.ID)
+				}
+				h.closeTurnOnAccessError(params, admissionStatus, err)
+				return
+			}
 			err := h.execRepo.MarkRunning(preRuntimeCtx(), params.ExecID)
 			if err == nil {
 				if h.workerSvc != nil {
@@ -510,9 +598,17 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 			if h.workerSvc != nil {
 				h.workerSvc.ReleaseWorkerSlots(params.ProjectID, params.Agent.ID)
 			}
+			if stopIfAccessLost(err) {
+				return
+			}
 			if progress == nil || !(errors.Is(err, persistence.ErrSwarmNotReady) || errors.Is(err, persistence.ErrSwarmMergerRunning)) {
+				// Cancellation can win between the preflight check and MarkRunning.
+				if alreadyCancelledBeforeModel() || waitCtx.Err() != nil {
+					completeCancelledBeforeModel()
+					return
+				}
 				applog.Infof("[handler] processStreamingResponse exec=%s failed to mark execution running: %v", params.ExecID, err)
-				h.completeWithFailure(baseCtx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
+				h.completeWithFailure(preRuntimeCtx(), params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
 				h.finalizeStreamingTurn(params, "")
 				return
 			}
@@ -527,6 +623,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 				return
 			}
 		}
+		admissionStatus = models.ExecRunning
 		startRuntimeCancellation()
 
 		// Transition task from "queued" to "running" now that worker slots are acquired
@@ -539,6 +636,9 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 			if task.Status == models.StatusQueued {
 				applog.Infof("[handler] processStreamingResponse exec=%s task=%s transitioning from queued to running", params.ExecID, params.TaskID)
 				if err := h.taskRepo.UpdateStatus(preRuntimeCtx(), params.TaskID, models.StatusRunning); err != nil {
+					if stopIfAccessLost(err) {
+						return
+					}
 					applog.Infof("[handler] processStreamingResponse exec=%s task=%s failed to update status to running: %v", params.ExecID, params.TaskID, err)
 				}
 			}
@@ -562,8 +662,14 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		steeringWakeup, unsubscribeSteeringWakeup = h.threadInputRepo.SubscribeSteeringWakeups(params.ExecID)
 		defer unsubscribeSteeringWakeup()
 	}
+	if stopIfAccessLost(nil) {
+		return
+	}
 	if err := h.prepareAutomationTaskFollowup(ctx, &params); err != nil {
 		applog.Infof("[handler] processStreamingResponse exec=%s task=%s Automation follow-up context error: %v", params.ExecID, params.TaskID, err)
+		if stopIfAccessLost(err) {
+			return
+		}
 		h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
 		h.finalizeStreamingTurn(params, "")
 		return
@@ -597,6 +703,9 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	if params.DeferHistoryLoad && params.IsTaskFollowup && params.Task != nil {
 		priorExecs, err := h.execRepo.ListByTaskChronologicalLimit(persistence.WithModelHistory(ctx, params.Agent.Provider), params.TaskID, taskThreadHistoryLimit)
 		if err != nil {
+			if stopIfAccessLost(err) {
+				return
+			}
 			h.completeWithFailure(ctx, params.ExecID, params.TaskID, "Load conversation history: "+err.Error(), 0, params.ChannelReply)
 			h.finalizeStreamingTurn(params, "")
 			return
@@ -605,6 +714,9 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	}
 	lifecycleFiles, attachmentErr := h.prepareChatAttachmentContext(ctx, &params)
 	if attachmentErr != nil {
+		if stopIfAccessLost(attachmentErr) {
+			return
+		}
 		h.completeWithFailure(ctx, params.ExecID, params.TaskID, attachmentErr.Error(), 0, params.ChannelReply)
 		h.finalizeStreamingTurn(params, "")
 		return
@@ -702,6 +814,9 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		workDir, worktreeCtx, workDirErr := h.resolveWorktreeWorkDir(ctx, params.Task)
 		if workDirErr != nil {
 			applog.Infof("[handler] processStreamingResponse exec=%s deferred worktree error: %v", params.ExecID, workDirErr)
+			if stopIfAccessLost(workDirErr) {
+				return
+			}
 			h.completeWithFailure(ctx, params.ExecID, params.TaskID, workDirErr.Error(), 0)
 			if lifecycleAfter != nil {
 				lifecycleAfter(workDirErr, llmcontracts.ChatContext{})
@@ -712,6 +827,25 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		params.SystemContext = combineContexts(sysCtx, worktreeCtx)
 		params.WorkDir = workDir
 
+	}
+
+	// Preparation may have waited on Git or lifecycle hooks. Recheck the
+	// current grant before the first provider call, not just the watcher tick.
+	checkTurnAccess := func() error {
+		if h.projectAccessSvc == nil || ctx.Err() != nil {
+			return nil
+		}
+		if params.IsTaskFollowup || isVerifiedChannelRun(params) {
+			return h.requireFollowupAccess(ctx, params)
+		}
+		return h.projectAccessSvc.Require(ctx, params.ProjectID, authz.Edit)
+	}
+	if err := checkTurnAccess(); err != nil {
+		h.closeTurnOnAccessError(params, admissionStatus, err)
+		return
+	}
+	if stopIfAccessLost(nil) {
+		return
 	}
 
 	applog.Infof("[handler] processStreamingResponse exec=%s task=%s agent=%s model=%s followup=%v history=%d",
@@ -874,13 +1008,22 @@ modelLoop:
 		firstModelCall = false
 		steeringCallbackParams = nil
 		attemptSteering = preparedSteeringBatch{}
+		// A provider can return before the next permission watcher tick.
+		if accessErr := checkTurnAccess(); accessErr != nil {
+			finishSteeringAttachments(pendingSteering, false)
+			h.closeTurnOnAccessError(params, admissionStatus, accessErr)
+			return
+		}
 		if err != nil || ctx.Err() != nil {
 			finishSteeringAttachments(pendingSteering, false)
+			if stopIfAccessLost(err) {
+				return
+			}
 			if h.threadInputRepo != nil {
-				if markErr := h.threadInputRepo.MarkProviderSteeringAmbiguous(steeringCleanupContext(ctx), ambiguousSteeringIDs(err)); markErr != nil {
+				if markErr := h.threadInputRepo.MarkProviderSteeringAmbiguous(steeringCleanupContext(ctx), params.ExecID, ambiguousSteeringIDs(err)); markErr != nil {
 					applog.Infof("[handler] processStreamingResponse exec=%s error preserving ambiguous OpenAI steering: %v", params.ExecID, markErr)
 				}
-				if clearErr := h.threadInputRepo.ClearProviderSteering(steeringCleanupContext(ctx), failedSteeringIDs(err)); clearErr != nil {
+				if clearErr := h.threadInputRepo.ClearProviderSteering(steeringCleanupContext(ctx), params.ExecID, failedSteeringIDs(err)); clearErr != nil {
 					applog.Infof("[handler] processStreamingResponse exec=%s error clearing failed OpenAI steering: %v", params.ExecID, clearErr)
 				}
 			}
@@ -889,6 +1032,9 @@ modelLoop:
 			break
 		}
 		if err := h.commitPreparedSteeringInputs(ctx, params, pendingSteering); err != nil {
+			if stopIfAccessLost(err) {
+				return
+			}
 			h.requeueUncommittedSteering(ctx, params.ExecID, pendingSteering)
 			pendingSteering = preparedSteeringBatch{}
 			finalizeLifecycle(err, result.ChatContext)
@@ -921,6 +1067,9 @@ modelLoop:
 		pendingSteering = preparedAfter
 		applog.Infof("[handler] processStreamingResponse exec=%s prepared %d steering inputs for continuation", params.ExecID, pendingSteering.count())
 	}
+	if stopIfAccessLost(err) {
+		return
+	}
 	durationMs := time.Since(start).Milliseconds()
 	output := result.Output
 	textOnlyOutput := result.TextOnlyOutput
@@ -937,7 +1086,7 @@ modelLoop:
 		// When max_tokens is hit, partial output is returned. Preserve it in the
 		// execution so the user can see what work was done before the limit.
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			h.completeWithCancellation(params.ExecID, params.TaskID, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
+			h.completeWithCancellation(ctx, params.ExecID, params.TaskID, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
 		} else if output != "" {
 			applog.Infof("[handler] processStreamingResponse exec=%s max_tokens failure, preserving partial output (%d bytes)", params.ExecID, len(output))
 			h.completeWithFailureAndOutput(ctx, params.ExecID, params.TaskID, err.Error(), output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
@@ -951,7 +1100,7 @@ modelLoop:
 	if ctx.Err() != nil {
 		finalizeLifecycle(ctx.Err(), result.ChatContext)
 		applog.Infof("[handler] processStreamingResponse exec=%s task=%s context cancelled, skipping final status processing", params.ExecID, params.TaskID)
-		h.completeWithCancellation(params.ExecID, params.TaskID, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
+		h.completeWithCancellation(ctx, params.ExecID, params.TaskID, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
 		h.finalizeStreamingTurn(params, output)
 		return
 	}
@@ -975,6 +1124,9 @@ modelLoop:
 		params.ExecID, params.TaskID, tokensUsed, durationMs, len(output))
 
 	if replayErr := h.persistSteeringReplayHistory(ctx, params, result.Output); replayErr != nil {
+		if stopIfAccessLost(replayErr) {
+			return
+		}
 		finalizeLifecycle(replayErr, result.ChatContext)
 		applog.Infof("[handler] processStreamingResponse exec=%s error preserving steering replay history: %v", params.ExecID, replayErr)
 		h.completeWithFailure(ctx, params.ExecID, params.TaskID, replayErr.Error(), durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
@@ -983,6 +1135,9 @@ modelLoop:
 	}
 	completionOutcome, completionErr := h.completeTaskSuccess(ctx, params.ExecID, params.TaskID, output, params.WorkDir, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
 	if completionErr != nil {
+		if stopIfAccessLost(completionErr) {
+			return
+		}
 		finalizeLifecycle(completionErr, result.ChatContext)
 		applog.Infof("[handler] processStreamingResponse exec=%s task=%s completion policy failed: %v", params.ExecID, params.TaskID, completionErr)
 		status := h.completeWithFinalizationError(ctx, params.ExecID, params.TaskID, completionErr, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
@@ -1444,8 +1599,11 @@ func (h *Handler) requeuePendingSteeringForExecution(ctx context.Context, execID
 }
 
 func steeringCleanupContext(ctx context.Context) context.Context {
-	if ctx == nil || ctx.Err() != nil {
+	if ctx == nil {
 		return context.Background()
+	}
+	if ctx.Err() != nil {
+		return context.WithoutCancel(ctx)
 	}
 	return ctx
 }
@@ -1596,7 +1754,7 @@ func (h *Handler) finalizeStreamingTurn(params streamingResponseParams, output s
 	// fallbacks converge even when the per-execution terminal event races or is missed.
 	terminalStatus := ""
 	if h.execRepo != nil && params.ExecID != "" {
-		if exec, err := h.execRepo.GetByID(persistence.WithExecutionMetadata(context.Background()), params.ExecID); err == nil && exec != nil {
+		if exec, err := h.execRepo.GetByID(persistence.WithExecutionMetadata(persistence.WithServerMaintenance(context.Background())), params.ExecID); err == nil && exec != nil {
 			terminalStatus = string(exec.Status)
 		} else if err != nil {
 			applog.Infof("[handler] finalizeStreamingTurn exec=%s error loading terminal status: %v", params.ExecID, err)
@@ -1674,25 +1832,36 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 				h.PromoteQueuedChatInput(completed.ProjectID)
 				return
 			}
-			restored, err := h.followupUserContext(ctx, strings.TrimPrefix(completed.PrincipalID, "user:"))
+			user := strings.TrimPrefix(completed.PrincipalID, "user:")
+			kind, id := "task", completed.TaskID
+			if completed.queueScopeInputID != "" {
+				kind, id = "input", completed.queueScopeInputID
+			}
+			scoped, err := h.projectAccessSvc.ResourceActor(ctx, kind, id, completed.ProjectID, user)
+			if err != nil {
+				return
+			}
+			restored, err := h.followupUserContext(scoped, user)
 			if err != nil {
 				return
 			}
 			ctx = restored
 		}
 	}
+	// Queue routing needs the persisted input before its author can be restored.
+	inventory := persistence.WithServerMaintenance(ctx)
 	if completed.PageConversation == nil && completed.TaskID != "" && (completed.IsTaskFollowup || completed.TaskScopedChat) {
 		if h.taskRepo == nil {
 			return
 		}
-		task, err := h.taskRepo.GetByID(ctx, completed.TaskID)
+		task, err := h.taskRepo.GetByID(inventory, completed.TaskID)
 		if err != nil || task == nil {
 			applog.Infof("[handler] queue routing task=%s: unavailable (%v)", completed.TaskID, err)
 			return
 		}
 		completed.ProjectID = task.ProjectID
 		if task.Category == models.CategoryPageChat {
-			binding, err := h.recoverPageConversation(ctx, task)
+			binding, err := h.recoverPageConversation(inventory, task)
 			if err != nil {
 				applog.Infof("[page-chat] queue routing task=%s: %v", task.ID, err)
 				return
@@ -1730,7 +1899,7 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 				}
 			}
 		}
-		active, activeErr := h.execRepo.HasActiveTaskThreadExecution(ctx, completed.TaskID, excludeExecID)
+		active, activeErr := h.execRepo.HasActiveTaskThreadExecution(inventory, completed.TaskID, excludeExecID)
 		if activeErr != nil {
 			applog.Infof("[handler] startNextQueuedTurn error checking active task turn task=%s: %v", completed.TaskID, activeErr)
 			return
@@ -1738,7 +1907,7 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 		if active {
 			return
 		}
-		queued, err := h.threadInputRepo.FindOldestQueuedForTask(ctx, completed.TaskID)
+		queued, err := h.threadInputRepo.FindOldestQueuedForTask(inventory, completed.TaskID)
 		if err != nil {
 			applog.Infof("[handler] startNextQueuedTurn error finding queued task input task=%s: %v", completed.TaskID, err)
 			return
@@ -1754,7 +1923,7 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 	if completed.ProjectID == "" {
 		return
 	}
-	activeChat, activeErr := h.execRepo.FindLatestActiveChatExecution(ctx, completed.ProjectID)
+	activeChat, activeErr := h.execRepo.FindLatestActiveChatExecution(inventory, completed.ProjectID)
 	if activeErr != nil {
 		applog.Infof("[handler] startNextQueuedTurn error checking active chat turn project=%s: %v", completed.ProjectID, activeErr)
 		return
@@ -1762,7 +1931,7 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 	if activeChat != nil {
 		return
 	}
-	queued, err := h.threadInputRepo.FindOldestQueuedForChat(ctx, completed.ProjectID)
+	queued, err := h.threadInputRepo.FindOldestQueuedForChat(inventory, completed.ProjectID)
 	if err != nil {
 		applog.Infof("[handler] startNextQueuedTurn error finding queued chat input project=%s: %v", completed.ProjectID, err)
 		return
@@ -1775,14 +1944,30 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 }
 
 func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadInput) error {
-	if input.ProjectID == models.AllProjectsID && h.projectAccessSvc != nil {
-		// Restore the queued sender before loading history or any provider context.
-		restored, err := h.followupUserContext(ctx, input.AuthorUserID)
+	if h.projectAccessSvc != nil {
+		// Verify the queued sender before loading history or any provider context.
+		user := input.AuthorUserID
+		if user == "" && !h.authEnabled() {
+			user = models.BootstrapUserID
+		}
+		restored, err := h.projectAccessSvc.ResourceActor(ctx, "input", input.ID, input.ProjectID, user)
+		if err == nil {
+			restored, err = h.followupUserContext(restored, user)
+		}
+		if err == nil {
+			err = h.projectAccessSvc.Require(restored, input.ProjectID, authz.Edit)
+		}
 		if err == nil {
 			err = h.projectAccessSvc.ChatResourceAllowed(restored, "input", input.ID)
 		}
 		if err != nil {
-			h.cancelUnstartableQueuedInput(ctx, input)
+			if deniedRun(err) && h.cancelUnstartableQueuedInput(persistence.WithServerMaintenance(ctx), input) {
+				// Shared chats can have a different sender next. Let the dispatcher
+				// restore that sender and recheck whether the chat is still idle.
+				if input.ProjectID != models.AllProjectsID {
+					h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: input.ProjectID}, "")
+				}
+			}
 			return err
 		}
 		ctx = restored
@@ -1808,8 +1993,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 	}
 	if agent == nil {
 		applog.Infof("[handler] startQueuedChatInput input=%s agent=%s no usable model", input.ID, input.AgentConfigID)
-		if unstartable {
-			h.cancelUnstartableQueuedInput(ctx, input)
+		if unstartable && h.cancelUnstartableQueuedInput(ctx, input) {
 			h.startNextQueuedTurnAfter(ctx, streamingResponseParams{ProjectID: input.ProjectID}, "")
 		}
 		return fmt.Errorf("no usable model for queued input %s", input.ID)
@@ -1916,7 +2100,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 	if input.AuthorUserID != "" {
 		queuedPrincipalID = "user:" + input.AuthorUserID
 	}
-	h.startStreamingResponse(streamingResponseParams{
+	h.startStreamingResponse(ctx, streamingResponseParams{
 		ScheduleTimezone: input.ScheduleTimezone,
 		ExecID:           exec.ID,
 		PrincipalID:      queuedPrincipalID,
@@ -2033,16 +2217,18 @@ func (h *Handler) resolveTaskThreadExecutionAgentBase(ctx context.Context, task 
 	return agent, agent == nil, nil
 }
 
-func (h *Handler) cancelUnstartableQueuedInput(ctx context.Context, input models.ThreadInput) {
+func (h *Handler) cancelUnstartableQueuedInput(ctx context.Context, input models.ThreadInput) bool {
 	if h.threadInputRepo == nil || input.ID == "" {
-		return
+		return false
 	}
 	if cancelled, err := h.threadInputRepo.CancelPending(ctx, input.ID); err == nil {
 		h.publishThreadInputCancelledEvent(cancelled, "")
 		h.recheckSwarmAfterInputCancellation(ctx, cancelled)
+		return true
 	} else if !errors.Is(err, persistence.ErrInputNotPending) {
 		applog.Infof("[handler] cancelUnstartableQueuedInput input=%s error: %v", input.ID, err)
 	}
+	return false
 }
 
 func (h *Handler) xRuntimeToolsForThreadInput(taskID string, input models.ThreadInput) *llmcontracts.RuntimeTools {
@@ -2250,7 +2436,7 @@ func (h *Handler) retryFailedTaskThreadExecution(ctx context.Context, taskID str
 	if principal, ok := models.PrincipalFromContext(ctx); ok {
 		principalID = "user:" + principal.UserID
 	}
-	h.startStreamingResponse(streamingResponseParams{
+	h.startStreamingResponse(ctx, streamingResponseParams{
 		PrincipalID:            principalID,
 		ExecID:                 exec.ID,
 		RetrySourceExecutionID: failed.ID,
@@ -2292,7 +2478,12 @@ func (h *Handler) applySwarmChildFollowupRetryStart(ctx context.Context, task *m
 
 func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.ThreadInput) error {
 	if h.projectAccessSvc != nil {
-		restored, err := h.followupUserContext(ctx, input.AuthorUserID)
+		userID := h.followupUserID(input.AuthorUserID)
+		scoped, err := h.projectAccessSvc.ResourceActor(ctx, "input", input.ID, input.ProjectID, userID)
+		if err != nil {
+			return h.rejectUnauthorizedQueuedFollowup(ctx, input, err)
+		}
+		restored, err := h.followupUserContext(scoped, userID)
 		if err == nil {
 			err = h.requireFollowupAccess(restored, streamingResponseParams{TaskID: input.TaskID, ProjectID: input.ProjectID})
 		}
@@ -2341,8 +2532,7 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 		}
 		if agent == nil {
 			applog.Infof("[handler] startQueuedTaskThreadInput input=%s task=%s no usable current model", input.ID, task.ID)
-			if unstartable {
-				h.cancelUnstartableQueuedInput(ctx, input)
+			if unstartable && h.cancelUnstartableQueuedInput(ctx, input) {
 				h.startNextQueuedTurnAfter(ctx, streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, IsTaskFollowup: true}, "")
 				return nil
 			}
@@ -2446,7 +2636,7 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 		principalID = "user:" + p.UserID
 	}
 
-	h.startStreamingResponse(streamingResponseParams{
+	h.startStreamingResponse(ctx, streamingResponseParams{
 		ScheduleTimezone:       input.ScheduleTimezone,
 		GoalID:                 input.GoalID,
 		PrincipalID:            principalID,
@@ -2497,7 +2687,7 @@ func (h *Handler) deregisterTaskCancellation(taskID string, registrationID uint6
 func (h *Handler) completeWithFinalizationError(ctx context.Context, execID, taskID string, err error, output string, tokensUsed int, durationMs int64, completionOptions ...interface{}) models.ExecutionStatus {
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		telegramMessageID, channelReply := parseCompletionOptions(completionOptions...)
-		h.completeWithCancellation(execID, taskID, output, tokensUsed, durationMs, telegramMessageID, channelReply)
+		h.completeWithCancellation(ctx, execID, taskID, output, tokensUsed, durationMs, telegramMessageID, channelReply)
 		return models.ExecCancelled
 	}
 	h.completeWithFailureAndOutput(ctx, execID, taskID, err.Error(), output, tokensUsed, durationMs, completionOptions...)
@@ -2749,8 +2939,8 @@ func parseCompletionOptions(options ...interface{}) (int, service.ChannelReplyCo
 	return telegramMessageID, channelReply
 }
 
-func (h *Handler) completeWithCancellation(execID, taskID, output string, tokensUsed int, durationMs int64, telegramMessageID int, channelReply ...service.ChannelReplyContext) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (h *Handler) completeWithCancellation(parent context.Context, execID, taskID, output string, tokensUsed int, durationMs int64, telegramMessageID int, channelReply ...service.ChannelReplyContext) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 	defer cancel()
 	h.requeuePendingSteeringForExecution(ctx, execID)
 	if err := h.execRepo.Complete(ctx, execID, models.ExecCancelled, output, "cancelled", tokensUsed, durationMs); err != nil {
@@ -2998,14 +3188,10 @@ func (h *Handler) captureTaskDiffOutput(ctx context.Context, task *models.Task, 
 }
 
 // completeWithFailure marks an execution and its task as failed, moves it to backlog,
-// and creates a failure alert. Uses a fresh background context with a 30-second timeout
-// to ensure DB updates succeed even when the original context has expired (e.g., after
-// the 5-minute LLM processing timeout).
-func (h *Handler) completeWithFailure(_ context.Context, execID, taskID, errorMessage string, durationMs int64, completionOptions ...interface{}) {
+// and creates a failure alert. Keep the caller’s authorization when the LLM times out.
+func (h *Handler) completeWithFailure(parent context.Context, execID, taskID, errorMessage string, durationMs int64, completionOptions ...interface{}) {
 	telegramMessageID, channelReply := parseCompletionOptions(completionOptions...)
-	// Use a fresh context — the caller's context may already be expired (e.g., after
-	// chatProcessingTimeout). DB updates must still succeed.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 	defer cancel()
 
 	h.requeuePendingSteeringForExecution(ctx, execID)
@@ -3045,9 +3231,9 @@ func (h *Handler) completeWithFailure(_ context.Context, execID, taskID, errorMe
 
 // completeWithFailureAndOutput is like completeWithFailure but preserves partial output
 // (e.g., when max_tokens is hit and the LLM produced output before the limit).
-func (h *Handler) completeWithFailureAndOutput(_ context.Context, execID, taskID, errorMessage, output string, tokensUsed int, durationMs int64, completionOptions ...interface{}) {
+func (h *Handler) completeWithFailureAndOutput(parent context.Context, execID, taskID, errorMessage, output string, tokensUsed int, durationMs int64, completionOptions ...interface{}) {
 	telegramMessageID, channelReply := parseCompletionOptions(completionOptions...)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
 	defer cancel()
 
 	h.requeuePendingSteeringForExecution(ctx, execID)

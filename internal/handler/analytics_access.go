@@ -8,7 +8,7 @@ import (
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
-// Account projections are instance-wide until credential ownership is implemented.
+// Account projections require current organization administrator access.
 // A project grant must never authorize reading or consuming another account's limits.
 func (h *Handler) authorizeAnalyticsResource(c echo.Context) error {
 	path := c.Path()

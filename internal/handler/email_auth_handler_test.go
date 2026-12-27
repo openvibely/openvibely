@@ -44,7 +44,7 @@ func TestEmailAuthorizedSendersHandlers(t *testing.T) {
 		t.Fatalf("selected-project list did not expose only owned rows: %d %q", listRec.Code, listRec.Body.String())
 	}
 
-	senders, err := h.emailAuthRepo.ListByProject(httptest.NewRequest(http.MethodGet, "/", nil).Context(), project.ID)
+	senders, err := h.emailAuthRepo.ListByProject(targetOwnerContext(t), project.ID)
 	if err != nil {
 		t.Fatalf("list senders: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestEmailConfigureDoesNotSaveTypedAuthorizedSenderWithoutAdd(t *testing.T) 
 		t.Fatalf("expected configure redirect, got %d %s", rec.Code, rec.Body.String())
 	}
 
-	senders, err := h.emailAuthRepo.ListByProject(httptest.NewRequest(http.MethodGet, "/", nil).Context(), project.ID)
+	senders, err := h.emailAuthRepo.ListByProject(targetOwnerContext(t), project.ID)
 	if err != nil {
 		t.Fatalf("list authorized senders: %v", err)
 	}
@@ -170,12 +170,12 @@ func TestEmailConfigurePresetsRemove(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected configure 200, got %d %s", rec.Code, rec.Body.String())
 	}
-	imapHost, _ := h.settingsRepo.Get(req.Context(), "email_imap_host")
-	smtpHost, _ := h.settingsRepo.Get(req.Context(), "email_smtp_host")
+	imapHost, _ := h.settingsRepo.Get(targetOwnerContext(t), "email_imap_host")
+	smtpHost, _ := h.settingsRepo.Get(targetOwnerContext(t), "email_smtp_host")
 	if imapHost != "imap.gmail.com" || smtpHost != "smtp.gmail.com" {
 		t.Fatalf("expected gmail hosts, got %q %q", imapHost, smtpHost)
 	}
-	password, _ := h.settingsRepo.Get(req.Context(), "email_password")
+	password, _ := h.settingsRepo.Get(targetOwnerContext(t), "email_password")
 	if password != "abcdefghijklmnop" {
 		t.Fatalf("expected provider app password whitespace to be removed, got %q", password)
 	}
@@ -264,9 +264,9 @@ func (s *testEmailService) TestConnection(ctx context.Context) error {
 
 func TestChannelsPageEmailUI(t *testing.T) {
 	h, e, _, _ := setupTestHandlerWithStores(t)
-	_ = h.settingsRepo.Set(httptest.NewRequest(http.MethodGet, "/", nil).Context(), "email_address", "bot@example.com")
-	_ = h.settingsRepo.Set(httptest.NewRequest(http.MethodGet, "/", nil).Context(), "email_password", "super-secret-app-password")
-	_ = h.emailAuthRepo.Create(httptest.NewRequest(http.MethodGet, "/", nil).Context(), &models.EmailAuthorizedSender{ProjectID: "default", EmailAddress: "alice@example.com", AddedBy: "test"})
+	_ = h.settingsRepo.Set(targetOwnerContext(t), "email_address", "bot@example.com")
+	_ = h.settingsRepo.Set(targetOwnerContext(t), "email_password", "super-secret-app-password")
+	_ = h.emailAuthRepo.Create(targetOwnerContext(t), &models.EmailAuthorizedSender{ProjectID: "default", EmailAddress: "alice@example.com", AddedBy: "test"})
 
 	req := httptest.NewRequest(http.MethodGet, "/channels?project_id=default", nil)
 	rec := httptest.NewRecorder()

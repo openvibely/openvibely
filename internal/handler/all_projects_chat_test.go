@@ -15,8 +15,8 @@ import (
 )
 
 func TestAllProjectsChatHistoryAndDestinations(t *testing.T) {
-	h, app, configs := setupTestHandler(t)
-	ctx := t.Context()
+	h, app, configs := setupStreamingHandler(t)
+	ctx := targetOwnerContext(t)
 	agent := &models.LLMConfig{Name: "Chat test", Provider: models.ProviderTest, Model: "test", APIKey: "test", MaxTokens: 1024, IsDefault: true}
 	require.NoError(t, configs.Create(ctx, agent))
 	form := url.Values{"message": {"Audit our dependencies"}, "agent_id": {agent.ID}}

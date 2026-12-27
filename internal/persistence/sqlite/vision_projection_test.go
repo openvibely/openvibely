@@ -1,6 +1,7 @@
 package sqlite_test
 
 import (
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"strings"
@@ -11,7 +12,7 @@ func TestVisionSelectionExactProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := sqlite.NewStores(db, nil).LLMConfigs
 	counter.SetEnabled(true)
-	if _, err := repo.ListVisionSelectionOptions(t.Context()); err != nil {
+	if _, err := repo.ListVisionSelectionOptions(persistence.WithServerMaintenance(t.Context())); err != nil {
 		t.Fatal(err)
 	}
 	counter.SetEnabled(false)

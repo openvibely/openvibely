@@ -33,7 +33,7 @@ func TestRemoteBoardDeltaWire(t *testing.T) {
 	srv := httptest.NewServer(e)
 	t.Cleanup(srv.Close)
 	tc.handler.SetRemote(nil, &remote.Executor{Stores: tc.stores.Stores, Authorizer: &authz.Authorizer{Store: tc.stores.Stores.ProjectAccess}})
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	add := func(name string) *models.Task {
 		return createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", name, models.CategoryBacklog)
 	}
@@ -167,7 +167,7 @@ func TestRemoteBoardReconcileAfterMissedRename(t *testing.T) {
 	require.Equal(t, "first title", next().Tasks[id].Title)
 	require.Equal(t, "first title", all().Tasks[id].Title)
 	task.Title = "second title"
-	require.NoError(t, owner.taskRepo.Update(context.Background(), task))
+	require.NoError(t, owner.taskRepo.Update(targetOwnerContext(t), task))
 	// File events cannot invalidate a task view. Overflowing the peer queue
 	// must recover the missed rename through the socket-wide reconcile frame.
 	for range 5000 {
@@ -187,7 +187,7 @@ func TestRemoteBoardOwnerBadges(t *testing.T) {
 	h.remoteHub().OnTask = h.broadcaster.Publish
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	owner.broadcaster = events.NewBroadcaster()
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	reads := &countingBoardStore{TaskStore: owner.remoteExecutor.Stores.Tasks}
 	owner.remoteExecutor.Stores.Tasks = reads
 	local := createProject(t, h, "Local")
@@ -218,7 +218,7 @@ func TestRemoteBoardOwnerBadges(t *testing.T) {
 		req := serversRequest(http.MethodGet, "/tasks?project_id="+url.QueryEscape(scope), nil)
 		req.Header.Set("HX-Target", "kanban-board")
 		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req.WithContext(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})))
+		e.ServeHTTP(rec, req.WithContext(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})))
 		require.Equal(t, http.StatusOK, rec.Code, scope)
 		require.Contains(t, rec.Body.String(), first.Model, scope)
 		require.Contains(t, rec.Body.String(), agent.Name, scope)

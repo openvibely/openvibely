@@ -12,7 +12,7 @@ import (
 func TestChannelUpgrade268(t *testing.T) {
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "permissions.db"))
+	db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "permissions.db"))
 	require.NoError(t, goose.UpTo(db, ".", 267))
 	_, err := db.Exec(`INSERT OR REPLACE INTO app_settings(key,value) VALUES ('send_message_allow_explicit_targets:default','false')`)
 	require.NoError(t, err)

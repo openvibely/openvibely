@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	client "github.com/openvibely/openvibely/pkg/openai_client"
 	"github.com/stretchr/testify/require"
@@ -10,7 +11,7 @@ import (
 )
 
 func TestLateSteeringKeepsDurableCurrentExchange(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "audit", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	require.NoError(t, stores.Tasks.Create(ctx, task))

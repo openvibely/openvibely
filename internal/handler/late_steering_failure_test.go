@@ -22,7 +22,7 @@ import (
 
 func TestLateSteeringCommitSurvivesModelFailureCleanup(t *testing.T) {
 	h, _, configs := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Late steering")
 	task := createTask(t, h, project.ID, "steering", func(task *models.Task) {
@@ -51,7 +51,7 @@ func TestLateSteeringCommitSurvivesModelFailureCleanup(t *testing.T) {
 
 func TestLateSteeringPreparationPropagatesCheckpointFailure(t *testing.T) {
 	h, _, configs, env := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	agent := createAgent(t, configs)
 	agent.Provider = models.ProviderOpenAI
 	project := createProject(t, h, "Preparation failure")
@@ -69,9 +69,9 @@ func TestLateSteeringPreparationPropagatesCheckpointFailure(t *testing.T) {
 }
 
 func TestSteeringPreparationFailureStopsHandler(t *testing.T) {
-	h, _, configs, env := setupTestHandlerWithStores(t)
+	h, _, configs, env := setupStreamingHandlerWithStores(t)
 	h.workerSvc = nil
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Stop on preparation failure")
 	task := createTask(t, h, project.ID, "steering", func(task *models.Task) {
@@ -105,7 +105,7 @@ func TestSteeringAttachmentCommitRetriesAfterFailure(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			h, _, configs := setupTestHandler(t)
 			useTempUploadsDir(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			agent := createAgent(t, configs)
 			project := createProject(t, h, "Attachment retry")
 			task := createTask(t, h, project.ID, "steering", func(task *models.Task) {
@@ -160,7 +160,7 @@ func TestSteeringDuplicateFilenamesKeepPreviewPaths(t *testing.T) {
 		t.Run(string(category), func(t *testing.T) {
 			h, _, configs := setupTestHandler(t)
 			useTempUploadsDir(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			agent := createAgent(t, configs)
 			agent.Provider = models.ProviderOpenAI
 			project := createProject(t, h, "Steering paths")
@@ -244,7 +244,7 @@ func TestSteeringAttachmentRefreshFailureKeepsUploadForRetry(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				h, _, configs := setupTestHandler(t)
 				useTempUploadsDir(t)
-				ctx := context.Background()
+				ctx := targetOwnerContext(t)
 				agent := createAgent(t, configs)
 				project := createProject(t, h, "Refresh failure")
 				task := createTask(t, h, project.ID, "steering", func(task *models.Task) { task.Category = category; task.Status = models.StatusRunning })
@@ -326,10 +326,10 @@ func (s failSteeringAttachmentRefreshStore) ListByTask(ctx context.Context, task
 }
 
 func TestSteeringAttachmentRefreshFailurePreventsModelCall(t *testing.T) {
-	h, _, configs := setupTestHandler(t)
+	h, _, configs := setupStreamingHandler(t)
 	h.workerSvc = nil
 	useTempUploadsDir(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Before send")
 	task := createTask(t, h, project.ID, "steering", func(task *models.Task) { task.Status = models.StatusRunning })
@@ -362,7 +362,7 @@ func TestOpenAISteeringAttachmentsRefreshBeforeProviderBuildsContext(t *testing.
 	h, _, configs := setupTestHandler(t)
 	h.workerSvc = nil
 	useTempUploadsDir(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, configs)
 	agent.Provider = models.ProviderOpenAI
 	agent.Model = "gpt-5.4"

@@ -92,7 +92,7 @@ const (
 
 func taskDiscoveryWriteTarget(tb testing.TB, taskRepo persistence.TaskStore) *models.Task {
 	tb.Helper()
-	task, err := taskRepo.GetByID(context.Background(), taskDiscoveryWriteTargetID)
+	task, err := taskRepo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), taskDiscoveryWriteTargetID)
 	if err != nil {
 		tb.Fatalf("load task discovery write target: %v", err)
 	}
@@ -327,7 +327,7 @@ type taskDiscoveryAutomationFixture struct {
 
 func seedTaskDiscoveryAutomationFixture(tb testing.TB, db *sql.DB, prefix string, category models.TaskCategory, status models.TaskStatus, count int) taskDiscoveryAutomationFixture {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := taskDiscoveryAutomationFixture{
 		prefix:       prefix,
 		automationID: prefix + "automation",
@@ -462,7 +462,7 @@ type taskDiscoveryAutomationChainFixture struct {
 
 func seedTaskDiscoveryAutomationChainFixture(tb testing.TB, db *sql.DB, prefix string) taskDiscoveryAutomationChainFixture {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	automationRepo := sqlite.NewStores(db, nil).Automations
 	candidate := models.AutomationDraftCandidate{
 		SchemaVersion:  1,
@@ -507,11 +507,11 @@ func seedTaskDiscoveryAutomationChainFixture(tb testing.TB, db *sql.DB, prefix s
 	if taskIDs["parent"] == "" || taskIDs["child"] == "" {
 		tb.Fatalf("task discovery Automation chain task resources are incomplete: %#v", definition.Resources)
 	}
-	parent, err := sqlite.NewStores(db, nil).Tasks.GetByID(ctx, taskIDs["parent"])
+	parent, err := sqlite.NewStores(db, nil).Tasks.GetByID(persistence.WithServerMaintenance(ctx), taskIDs["parent"])
 	if err != nil || parent == nil {
 		tb.Fatalf("load task discovery Automation chain parent: %v", err)
 	}
-	child, err := sqlite.NewStores(db, nil).Tasks.GetByID(ctx, taskIDs["child"])
+	child, err := sqlite.NewStores(db, nil).Tasks.GetByID(persistence.WithServerMaintenance(ctx), taskIDs["child"])
 	if err != nil || child == nil {
 		tb.Fatalf("load task discovery Automation chain child: %v", err)
 	}
@@ -1010,7 +1010,7 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 				fixture, dispatch := prepareTaskDiscoveryAutomationDispatch(tb, db, prefix)
 				claimant := "task-discovery-complete"
 				leaseTaskDiscoveryAutomationDispatch(tb, db, dispatch, claimant)
-				execution, err := taskRepo.ClaimAutomationDispatch(context.Background(), dispatch.ID, claimant)
+				execution, err := taskRepo.ClaimAutomationDispatch(persistence.WithServerMaintenance(context.Background()), dispatch.ID, claimant)
 				if err != nil {
 					cleanupTaskDiscoveryAutomationFixture(tb, db, fixture)
 					tb.Fatalf("prepare task discovery Automation completion execution: %v", err)
@@ -1035,7 +1035,7 @@ func taskDiscoveryWritePaths() []taskDiscoveryWritePath {
 				fixture, dispatch := prepareTaskDiscoveryAutomationDispatch(tb, db, prefix)
 				claimant := "task-discovery-complete-failed"
 				leaseTaskDiscoveryAutomationDispatch(tb, db, dispatch, claimant)
-				execution, err := taskRepo.ClaimAutomationDispatch(context.Background(), dispatch.ID, claimant)
+				execution, err := taskRepo.ClaimAutomationDispatch(persistence.WithServerMaintenance(context.Background()), dispatch.ID, claimant)
 				if err != nil {
 					cleanupTaskDiscoveryAutomationFixture(tb, db, fixture)
 					tb.Fatalf("prepare task discovery failed Automation completion execution: %v", err)
@@ -1328,7 +1328,7 @@ func TestTaskDiscoveryOrderIndexWriterCoverage(t *testing.T) {
 		path := path
 		t.Run(path.name, func(t *testing.T) {
 			run := path.setup(t, db, taskRepo)
-			if err := run.write(context.Background(), 0); err != nil {
+			if err := run.write(persistence.WithServerMaintenance(context.Background()), 0); err != nil {
 				t.Fatalf("%s write: %v", path.name, err)
 			}
 			if run.cleanup != nil {

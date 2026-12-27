@@ -31,13 +31,13 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
 	a, b := createProject(t, h, "Owner Alpha"), createProject(t, h, "Owner Beta")
 	for _, p := range []*models.Project{a, b} {
 		p.RepoPath = t.TempDir()
-		require.NoError(t, h.projectRepo.Update(t.Context(), p))
-		require.NoError(t, stores.Agents.Create(t.Context(), &models.Agent{Name: p.Name + " agent", Scope: models.AgentScopeProject, ProjectID: p.ID, Key: p.ID + "-review", Model: "inherit", Enabled: true, SelectableAsPrimary: true, SystemPrompt: p.Name + " prompt"}))
+		require.NoError(t, h.projectRepo.Update(testOrgContext(t), p))
+		require.NoError(t, stores.Agents.Create(testOrgContext(t), &models.Agent{Name: p.Name + " agent", Scope: models.AgentScopeProject, ProjectID: p.ID, Key: p.ID + "-review", Model: "inherit", Enabled: true, SelectableAsPrimary: true, SystemPrompt: p.Name + " prompt"}))
 		writeAgentOwnedSkillForTest(t, filepath.Join(p.RepoPath, ".openvibely"), p.ID+"-review", "owned-review", p.Name+" owned skill", p.Name+" skill body")
 		writeStandaloneSkillWithBody(t, filepath.Join(p.RepoPath, ".openvibely"), "same-skill", "Same skill", "Same description", "project", p.Name+" body")
-		require.NoError(t, stores.Webhooks.Create(t.Context(), &models.WebhookEndpoint{ProjectID: p.ID, Name: p.Name + " webhook", Enabled: true, DefaultPriority: 2, SystemInstructions: "Preserve this instruction"}))
+		require.NoError(t, stores.Webhooks.Create(testOrgContext(t), &models.WebhookEndpoint{ProjectID: p.ID, Name: p.Name + " webhook", Enabled: true, DefaultPriority: 2, SystemInstructions: "Preserve this instruction"}))
 	}
-	require.NoError(t, stores.Agents.Create(t.Context(), &models.Agent{Name: "Shared webhook agent", Scope: models.AgentScopeGlobal, Key: "shared-webhook-agent", Model: "inherit", Enabled: true, SelectableAsPrimary: true, SystemPrompt: "Shared"}))
+	require.NoError(t, stores.Agents.Create(testOrgContext(t), &models.Agent{Name: "Shared webhook agent", Scope: models.AgentScopeGlobal, Key: "shared-webhook-agent", Model: "inherit", Enabled: true, SelectableAsPrimary: true, SystemPrompt: "Shared"}))
 	runner := `<script>(async function(){
  const wait=p=>new Promise((resolve,reject)=>{const end=Date.now()+15000;(function poll(){if(p()&&!document.querySelector('.htmx-request,.htmx-settling,.htmx-swapping'))return resolve();if(Date.now()>end)return reject(Error('timeout '+p));setTimeout(poll,30)})();});
  const assert=(ok,msg)=>{if(!ok)throw Error(msg)};

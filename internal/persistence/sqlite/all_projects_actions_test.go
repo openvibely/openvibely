@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 	"testing"
@@ -9,7 +10,7 @@ import (
 
 func TestAllProjectsNativeBoardActions(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	repo := NewTaskRepo(db, nil)
 	_, err := db.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES ('second','Second')`)
 	require.NoError(t, err)
@@ -44,7 +45,7 @@ func TestAllProjectsNativeBoardActions(t *testing.T) {
 
 func TestAllProjectsAutomationBulkDelete(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES ('second','Second')`)
 	require.NoError(t, err)
 	tasks, schedules, repo := NewTaskRepo(db, nil), NewScheduleRepo(db), NewAutomationRepo(db)
@@ -62,7 +63,7 @@ func TestAllProjectsAutomationBulkDelete(t *testing.T) {
 
 func TestProjectReorderAfterAllProjects(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	repo := NewTaskRepo(db, nil)
 	_, err := db.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES ('second','Second')`)
 	require.NoError(t, err)
@@ -83,7 +84,7 @@ func TestProjectReorderAfterAllProjects(t *testing.T) {
 
 func TestRelativeProjectReorderAfterAllProjects(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	repo := NewTaskRepo(db, nil)
 	_, err := db.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES ('second','Second')`)
 	require.NoError(t, err)
@@ -110,7 +111,7 @@ func TestRelativeProjectReorderAfterAllProjects(t *testing.T) {
 func TestReorderCompletedPositionCollision(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	first := &models.Task{ProjectID: "default", Title: "Already completed", Category: models.CategoryCompleted, Status: models.StatusCompleted, Priority: 2}
 	second := &models.Task{ProjectID: "default", Title: "Newly completed", Category: models.CategoryActive, Status: models.StatusCompleted, Priority: 2}
 	require.NoError(t, repo.Create(ctx, first))

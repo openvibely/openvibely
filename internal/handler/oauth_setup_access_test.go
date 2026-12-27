@@ -24,7 +24,7 @@ func TestOAuthSetupIsBoundToInitiatingAdmin(t *testing.T) {
 	require.NoError(t, err)
 	key := "actor-owned-setup"
 	modelOAuthSetups.Lock()
-	modelOAuthSetups.sessions[key] = &modelOAuthSetup{owner: h, actorUserID: user.UserID, expires: time.Now().Add(time.Minute), config: models.LLMConfig{OAuthAccessToken: "private-token"}}
+	modelOAuthSetups.sessions[key] = &modelOAuthSetup{owner: h, actorUserID: user.UserID, actorOrgID: user.OrgID, expires: time.Now().Add(time.Minute), config: models.LLMConfig{OAuthAccessToken: "private-token"}}
 	modelOAuthSetups.Unlock()
 	t.Cleanup(func() { removeModelOAuthSetup(key) })
 	own := models.WithPrincipal(ctx, user.Principal)
@@ -36,7 +36,7 @@ func TestOAuthSetupIsBoundToInitiatingAdmin(t *testing.T) {
 	_, err = h.modelOAuthSetupConfig(key, true)
 	require.ErrorIs(t, err, authz.ErrDenied)
 	e := echo.New()
-	for _, handler := range []echo.HandlerFunc{h.ModelOAuthSetupStatus, h.CancelModelOAuthSetup} {
+	for _, handler := range []echo.HandlerFunc{h.ModelOAuthSetupStatus, h.PreviewProviderModels, h.CancelModelOAuthSetup} {
 		req := httptest.NewRequest("GET", "/models/oauth/setup", nil).WithContext(other)
 		req.Header.Set(modelOAuthSetupHeader, key)
 		require.ErrorIs(t, handler(e.NewContext(req, httptest.NewRecorder())), authz.ErrDenied)

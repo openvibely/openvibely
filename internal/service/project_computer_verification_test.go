@@ -22,15 +22,15 @@ func TestComputerVisualVerificationUsesTaskModelAndKeepsUncertainLoginPaused(t *
 	})
 	configs := db.LLMConfigs
 	config := &models.LLMConfig{Name: "visual fixture", Provider: models.ProviderTest, Model: "test", AuthMethod: models.AuthMethodAPIKey}
-	require.NoError(t, configs.Create(t.Context(), config))
-	err := db.Tasks.UpdateAgentID(t.Context(), task.ID, config.ID)
+	require.NoError(t, configs.Create(testOrgContext(t), config))
+	err := db.Tasks.UpdateAgentID(testOrgContext(t), task.ID, config.ID)
 	require.NoError(t, err)
 	llm := NewLLMService(configs, db.Executions, db.Tasks, db.Projects, nil, nil)
 	require.NotNil(t, llm.ProjectComputerService().verifyLoginVisual)
 	mock := testutil.NewMockLLMCaller()
 	llm.SetLLMCaller(mock)
 	computer.verifyLoginVisual = llm.verifyComputerLoginVisual
-	require.NoError(t, computer.repo.RequestHandoff(t.Context(), p.ID, "request_browser_login", "https://example.test/account", "Read account", "Account dashboard"))
+	require.NoError(t, computer.repo.RequestHandoff(testOrgContext(t), p.ID, "request_browser_login", "https://example.test/account", "Read account", "Account dashboard"))
 	var screenshotPath string
 	mock.OnCall = func(ctx context.Context, call testutil.MockLLMCall) {
 		require.Equal(t, config.ID, call.Agent.ID)
@@ -43,14 +43,14 @@ func TestComputerVisualVerificationUsesTaskModelAndKeepsUncertainLoginPaused(t *
 	}
 	mock.TextOnly = `{"verified":false}`
 	mock.Response = mock.TextOnly
-	require.Error(t, computer.CompleteLogin(t.Context(), p.ID))
-	state, err := computer.Get(t.Context(), p.ID)
+	require.Error(t, computer.CompleteLogin(testOrgContext(t), p.ID))
+	state, err := computer.Get(testOrgContext(t), p.ID)
 	require.NoError(t, err)
 	require.True(t, state.Held)
 	require.NoError(t, func() error { _, err := os.Stat(screenshotPath); require.True(t, os.IsNotExist(err)); return nil }())
 	mock.TextOnly = `{"verified":true}`
 	mock.Response = mock.TextOnly
-	require.NoError(t, computer.CompleteLogin(t.Context(), p.ID))
+	require.NoError(t, computer.CompleteLogin(testOrgContext(t), p.ID))
 	require.Len(t, mock.AgentRequests, 2)
 	for _, request := range mock.AgentRequests {
 		require.True(t, request.DisableTools)
@@ -99,12 +99,12 @@ func TestComputerLoginVerificationBrowserErrorKeepsHandoffPaused(t *testing.T) {
 	_, computer, project, _ := computerParityFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "browser_unavailable", "message": "private browser diagnostic"}})
 	})
-	require.NoError(t, computer.repo.RequestHandoff(t.Context(), project.ID, "request_browser_login", "https://example.test/account", "Read account", "Metrics"))
-	err := computer.CompleteLogin(t.Context(), project.ID)
+	require.NoError(t, computer.repo.RequestHandoff(testOrgContext(t), project.ID, "request_browser_login", "https://example.test/account", "Read account", "Metrics"))
+	err := computer.CompleteLogin(testOrgContext(t), project.ID)
 	require.ErrorContains(t, err, "browser operation failed")
 	require.NotContains(t, err.Error(), "private browser diagnostic")
 	require.NotContains(t, err.Error(), "access not verified")
-	state, err := computer.Get(t.Context(), project.ID)
+	state, err := computer.Get(testOrgContext(t), project.ID)
 	require.NoError(t, err)
 	require.True(t, state.Held)
 }
@@ -116,10 +116,10 @@ func TestComputerLoginVerificationConnectionFailureKeepsHandoffPaused(t *testing
 				w.WriteHeader(status)
 				json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "browser_unavailable", "message": "private browser diagnostic"}})
 			})
-			require.NoError(t, computer.repo.RequestHandoff(t.Context(), project.ID, "request_browser_login", "https://example.test/account", "Read account", "Metrics"))
-			err := computer.CompleteLogin(t.Context(), project.ID)
+			require.NoError(t, computer.repo.RequestHandoff(testOrgContext(t), project.ID, "request_browser_login", "https://example.test/account", "Read account", "Metrics"))
+			err := computer.CompleteLogin(testOrgContext(t), project.ID)
 			require.EqualError(t, err, "could not connect to the browser; reopen it and retry")
-			state, err := computer.Get(t.Context(), project.ID)
+			state, err := computer.Get(testOrgContext(t), project.ID)
 			require.NoError(t, err)
 			require.True(t, state.Held)
 			require.Equal(t, "request_browser_login", state.HandoffKind)

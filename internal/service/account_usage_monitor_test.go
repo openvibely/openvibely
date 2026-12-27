@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
 	"net/http"
@@ -182,7 +183,7 @@ func TestAccountMonitorAlertIdempotency(t *testing.T) {
 	for _, severity := range []models.AlertSeverity{models.SeverityError, models.SeverityWarning, models.SeverityInfo} {
 		t.Run(string(severity), func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			projects, err := env.Stores.Projects.List(ctx)
 			if err != nil || len(projects) == 0 {
 				t.Fatal(projects, err)
@@ -231,7 +232,7 @@ func TestAccountMonitorAlertIdempotency(t *testing.T) {
 
 func TestAccountMonitorPersistsAcrossRuns(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projects, _ := env.Stores.Projects.List(ctx)
 	cfg := models.LLMConfig{Name: "Test", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: "fixture-account", OAuthExpiresAt: time.Now().Add(4 * time.Hour).UnixMilli()}
 	if err := env.LLMConfigs.Create(ctx, &cfg); err != nil {
@@ -473,7 +474,7 @@ func TestManagedAccountUsageMonitor(t *testing.T) {
 		t.Run(fmt.Sprintf("live=%v", live), func(t *testing.T) {
 			t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			cfg := models.LLMConfig{Name: "Managed", Model: "test", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: "account-a"}
 			if err := env.LLMConfigs.Create(ctx, &cfg); err != nil {
 				t.Fatal(err)
