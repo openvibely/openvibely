@@ -711,17 +711,14 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     const label = scope?.label;
     const cached = scope?.edits.get('model')?.label ||
       (label?.project === undefined || label.project === project ? label?.text : '');
-    btn.disabled = true;
-    btn.setAttribute('aria-busy', 'true');
-    btn.toggleAttribute('data-model-skeleton', !cached);
+    window.ovMenuController.updatePickerLoading(btn, {loading: true, known: !!cached});
     if (!cached) btn.setAttribute('aria-label', 'Loading models');
     else btn.removeAttribute('aria-label');
     btn.querySelector('.chat-custom-select-label').textContent = cached || '';
   }
-  function endTaskLoading(btn) {
-    btn.removeAttribute('aria-busy');
+  function endTaskLoading(btn, locked = false) {
+    window.ovMenuController.updatePickerLoading(btn, {loading: false, locked});
     btn.removeAttribute('aria-label');
-    btn.removeAttribute('data-model-skeleton');
   }
   function save(btn, kind, fromInspector = false) {
     const s = state(btn);
@@ -1596,8 +1593,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     const s = state(btn);
     updateCatalogSendLock(btn, true);
     if (active === btn) close(false);
-    btn.disabled = true;
-    btn.setAttribute("aria-busy", "true");
+    window.ovMenuController.updatePickerLoading(btn, {loading: true});
     if (!btn.form.dataset.conversationTaskId)
       btn.querySelector(".chat-custom-select-label").textContent = "Loading models…";
     s.catalogLoading = true;
@@ -1605,7 +1601,6 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     const ready = refreshModelCatalog(btn, project).finally(() => {
       if (s.catalogReady !== ready) return;
       s.catalogLoading = false;
-      btn.removeAttribute("aria-busy");
       if (!btn.isConnected) return;
       const sameDestination = project === modelProject(btn);
       // Release this request's Send lock even if its destination is obsolete.
@@ -1613,7 +1608,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       if (!sameDestination) delete s.sendDisabledBeforeRefresh;
       updateCatalogSendLock(btn, sameDestination && !!s.catalogError);
       if (!sameDestination) return;
-      btn.disabled = false;
+      window.ovMenuController.updatePickerLoading(btn, {loading: false});
       sync(btn);
     });
     s.catalogReady = ready;

@@ -372,7 +372,7 @@
 			var firstLi = optList.querySelector('li[data-value]');
 			var label = matchingLi ? (matchingLi.dataset.pickerDisplayName || matchingLi.dataset.pickerName || matchingLi.textContent.trim()) : (btn.dataset.placeholder || (firstLi ? firstLi.textContent.trim() : ''));
 			var labelEl = btn.querySelector('.chat-custom-select-label');
-			if (labelEl) labelEl.textContent = label;
+			if (labelEl && !btn.hasAttribute('data-picker-skeleton')) labelEl.textContent = label;
 			if (!btn._chatCustomSelectBound) {
 				btn._chatCustomSelectBound = true;
 				btn.addEventListener('click', function(e) {

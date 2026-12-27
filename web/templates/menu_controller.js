@@ -1,6 +1,13 @@
 // Shared popup lifecycle. Adapters own rendering, positioning and selection only.
 (function () {
   if (window.ovMenuController) return;
+  // Loading gates the menu. Transfers and Git execution can lock it independently.
+  function updatePickerLoading(button, {loading, known = true, locked = false}) {
+    button.disabled = loading || locked;
+    if (loading) button.setAttribute('aria-busy', 'true');
+    else button.removeAttribute('aria-busy');
+    button.toggleAttribute('data-picker-skeleton', loading && !known);
+  }
   const active = new Set();
   const value = source => typeof source === 'function' ? source() : source;
   function create(config) {
@@ -129,5 +136,5 @@
     }
     return null;
   }
-  window.ovMenuController = {create, searchPattern, exactOption};
+  window.ovMenuController = {create, searchPattern, exactOption, updatePickerLoading};
 })();

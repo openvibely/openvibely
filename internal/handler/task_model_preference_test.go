@@ -1117,7 +1117,7 @@ func TestTaskModelProjectLabelInChrome(t *testing.T) {
    await htmx.ajax('GET','/tasks/new?project_id='+project,{target:'#main-content',swap:'innerHTML'});
    await wait(()=>picker() && picker()!==previous && picker().disabled && picker().form.dataset.destinationModelsPending==='true');
    assert(label()===expectedLabel,'loading '+project+' showed '+label()+' expected '+expectedLabel);
-   assert(picker().hasAttribute('data-model-skeleton')===!expectedLabel,'wrong shimmer state');
+   assert(picker().hasAttribute('data-picker-skeleton')===!expectedLabel,'wrong shimmer state');
    release();
    await wait(()=>!picker().disabled && picker().dataset.currentValue===expectedID);
  };

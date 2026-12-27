@@ -177,12 +177,20 @@ func TestBrowserFunctional_TaskServerPickerAfterCreation(t *testing.T) {
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "remote", ProjectID: "r-0123456789abcdef-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(ctx, &remote); err != nil {
 		t.Fatal(err)
 	}
+	var unnamed bytes.Buffer
+	if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", TaskID: "unnamed", ProjectID: "r-0123456789abcdef-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(context.Background(), &unnamed); err != nil {
+		t.Fatal(err)
+	}
 	var initial bytes.Buffer
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/create", TargetID: "main-content", DiscardDraftOnLeave: true}).Render(context.Background(), &initial); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/unnamed" {
+			fmt.Fprint(w, `<div id="task-thread-view">`+unnamed.String()+`</div>`)
 			return
 		}
 		if r.URL.Path == "/remote" {
@@ -249,6 +257,7 @@ setTimeout(async()=>{try{
  if(new FormData(reopened).get('server_id')!=='cloud')throw Error('navigation retained stale picker handlers');
  await htmx.ajax('GET','/remote',{target:'#main-content',swap:'innerHTML'});
  await checkPending('Cloud',true);
+ if(document.querySelector('[data-composer-server][data-picker-skeleton]'))throw Error('known remote shimmered');
  const remote=document.querySelector('[data-composer-server]');
  remote.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'local'}}));
  finishCatalog('');
@@ -259,6 +268,15 @@ setTimeout(async()=>{try{
  finishCatalog('');
  await wait(()=>document.querySelector('[data-task-server-switch]')?.dataset.loaded==='true');
  if(document.querySelector('[data-composer-server]').getClientRects().length)throw Error('single server visible');
+ await htmx.ajax('GET','/unnamed',{target:'#main-content',swap:'innerHTML'});
+ await checkPending('',true);
+ document.body.style.setProperty('--bc','85%% 0 0');
+ const unknown=document.querySelector('[data-composer-server]'),icon=unknown.querySelector('svg'),label=unknown.querySelector('.chat-custom-select-label');
+ if(unknown.getAttribute('aria-busy')!=='true'||!getComputedStyle(label).backgroundImage.includes('gradient')||getComputedStyle(icon).visibility!=='hidden')throw Error('missing server shimmer: '+getComputedStyle(label).backgroundImage+' '+getComputedStyle(icon).visibility+' '+unknown.outerHTML);
+ const height=unknown.offsetHeight;
+ finishCatalog('<option value="0123456789abcdef">Cloud</option>');
+ await wait(()=>!unknown.disabled);
+ if(label.textContent!=='Cloud'||unknown.hasAttribute('aria-busy')||getComputedStyle(icon).visibility!=='visible'||height!==unknown.offsetHeight)throw Error('server label did not settle');
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}},100);
 </script>`, static.URL("vendor/idiomorph-ext.min.js"), initial.String())

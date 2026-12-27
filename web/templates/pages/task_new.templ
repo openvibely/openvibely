@@ -222,10 +222,9 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       form.dataset.destinationModelsPending = 'true';
       if (send) send.disabled = true;
       window.ovModelPicker?.close();
-      picker.disabled = true;
-      picker.setAttribute('aria-busy', 'true');
       if (resolvingDefault) window.ovModelPicker.pendingTaskModel(picker);
-      else if (picker.hasAttribute('data-model-skeleton') || !preserve) window.ovModelPicker.pendingTaskModel(picker, project);
+      else if (picker.hasAttribute('data-picker-skeleton') || !preserve) window.ovModelPicker.pendingTaskModel(picker, project);
+      else window.ovMenuController.updatePickerLoading(picker, {loading: true});
       if (!preserve) {
        delete root._draftModelReady;
        delete root._explicitModel;
@@ -244,7 +243,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        if (!preserve) root.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(function(field) { field.value = ''; });
       }
       if (!project) {
-       window.ovModelPicker?.endTaskLoading(picker);
+       window.ovModelPicker?.endTaskLoading(picker, true);
        picker.querySelector('.chat-custom-select-label').textContent = 'Model';
        delete root._modelRefreshProject;
        form.dataset.destinationModelsPending = 'false';
@@ -265,7 +264,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        if (token !== modelRequest || !root.isConnected) return;
        if (!keepModels || requireFresh) {
         picker.dataset.catalogFailed = 'true';
-        window.ovModelPicker?.endTaskLoading(picker);
+        window.ovModelPicker?.endTaskLoading(picker, true);
         picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';
         picker.title = 'Select the project again to retry loading its models.';
         return;
@@ -275,7 +274,6 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       } finally {
        if (token === modelRequest) delete root._modelRefreshProject;
       }
-      window.ovModelPicker?.endTaskLoading(picker);
       var destinationID = destination.value;
       // Re-resolve automatic choices only for a new project, never for a
       // background refresh of the same draft. Server switches initialize separately.
@@ -296,7 +294,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       }
       syncDetailModels(options, false, preserve);
       input.value = desiredModel;
-      picker.disabled = false;
+      window.ovModelPicker.endTaskLoading(picker);
       var found = Array.from(options.querySelectorAll('li[data-value]')).some(function(option) { return option.dataset.value === desiredModel; });
       if (!found) {
        picker.dataset.currentValue = desiredModel;

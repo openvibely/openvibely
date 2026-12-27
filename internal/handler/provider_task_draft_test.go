@@ -632,7 +632,7 @@ func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
  const label=p.querySelector('.chat-custom-select-label');
  const send=p.form.querySelector('[id$="-primary-action"] button[type="submit"]');
  assert(send.disabled,'Send enabled while loading');
- assert(manual ? !!label.textContent.trim() : !label.textContent.trim() && p.hasAttribute('data-model-skeleton'),'wrong pending label '+label.textContent);
+ assert(manual ? !!label.textContent.trim() : !label.textContent.trim() && p.hasAttribute('data-picker-skeleton'),'wrong pending label '+label.textContent);
  release();
  if(!manual){
    await wait(()=>p.dataset.catalogFailed==='true');

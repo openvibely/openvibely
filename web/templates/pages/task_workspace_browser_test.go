@@ -1757,11 +1757,13 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 			return icon?.getBoundingClientRect().width ? getComputedStyle(icon).visibility : 'missing';
 		})()`
 		b.waitFor("shimmer reserves space for hidden chevron", chevronVisibility, "hidden")
+		b.waitFor("Git menu waits for options", `String(!!action().nextElementSibling.matches(':disabled[aria-busy="true"]'))`, "true")
 		b.evaluate(`releaseSettings();'ok'`)
 		b.waitFor("first label ready", `String(action()?.textContent==='Create PR'&&!action().disabled)`, "true")
 		b.waitFor("loaded label shows chevron", chevronVisibility, "visible")
 		b.evaluate(`holdSettings();window.previousAction=action();htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');'ok'`)
 		b.waitFor("same task keeps disabled label while refreshing", `String(action()!==previousAction && action()?.disabled && action().textContent==='Create PR' && action().getAttribute('aria-busy')==='true')`, "true")
+		b.waitFor("cached action keeps chevron while disabled", chevronVisibility, "visible")
 		b.evaluate(`releaseSettings();'ok'`)
 		b.waitFor("refreshed label enabled", `String(action()?.disabled===false)`, "true")
 		b.evaluate(`holdSettings();'ok'`)
