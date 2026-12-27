@@ -150,7 +150,7 @@ func TestWorkspaceTaskCatalogRecoveryBrowser(t *testing.T) {
 		PinnedProjectIDs:      []string{"a", "removed", "r-bbbbbbbbbbbbbbbb-p"},
 		WorkspaceTabs:         `{"version":1,"selected":"saved","tabs":[{"id":"a","kind":"project","project_id":"a"},{"id":"removed","kind":"project","project_id":"removed"},{"id":"saved","kind":"split","focused_task_id":"gone","tasks":[{"task_id":"gone","project_id":"removed"},{"task_id":"one","project_id":"a"}]},{"id":"offline","kind":"task","tasks":[{"task_id":"remote","project_id":"r-bbbbbbbbbbbbbbbb-p"}]}]}`,
 	})
-	runLiveBrowser(t, handlerTestChromePath(t), "/tasks?resume=organization", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ui/project-catalog" {
 			if r.URL.Query().Get("workspace") != "1" {
 				t.Error("missing availability request")
@@ -183,23 +183,31 @@ func TestWorkspaceTaskCatalogRecoveryBrowser(t *testing.T) {
    const restore=tabs.restore;
    let calls=0;
    tabs.restore=()=>{calls++;restore()};
-   if (sessionStorage.navigate) await htmx.ajax('GET','/chat',{target:'#main-content',swap:'innerHTML'});
+   const navigate=location.hash==='#navigate';
+   if (navigate) await htmx.ajax('GET','/chat',{target:'#main-content',swap:'innerHTML'});
    window.dispatchEvent(new CustomEvent('openvibely-project-catalog-updated',{detail:{availability:null}}));
    if (calls||!tabs.hasTask('one')||!tabs.hasTask('gone')) return report('incomplete refresh changed the workspace');
    const refreshed=new Promise(resolve=>window.addEventListener('openvibely-project-catalog-updated',resolve,{once:true}));
    window.dispatchEvent(new Event('openvibely-servers-changed'));
    await refreshed;
    window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
-   if (sessionStorage.navigate) return report(!calls&&document.getElementById('new-page')?'pass':'interrupted newer navigation');
    const saved=JSON.parse(document.documentElement.dataset.workspaceTabs);
    if (tabs.hasTask('gone')||saved.tabs.some(tab=>tab.project_id==='removed'||tab.tasks?.some(ref=>ref.task_id==='gone'))) return report('revoked tab survived recovery');
    if (!tabs.hasTask('remote')||!tabs.hasTask('one')) return report('available or offline task lost');
+   if (navigate) return report(!calls&&document.getElementById('new-page')?'pass':'interrupted newer navigation');
    if (calls!==1||new URL(location.href).searchParams.get('workspace_task')!=='one'||!document.querySelector('[data-workspace-tab-host]')) return report('task restoration count '+calls+' at '+location.href);
-   sessionStorage.navigate='yes';location.assign('/tasks');
+   report('pass');
   } catch(e) { report(String(e)+' '+e.stack); }
  });
  </script>`, 1)))
-	}))
+	})
+	// Use separate browser sessions so pending saves cannot seed the next case.
+	t.Run("restore", func(t *testing.T) {
+		runLiveBrowser(t, handlerTestChromePath(t), "/tasks?resume=organization", app)
+	})
+	t.Run("navigate", func(t *testing.T) {
+		runLiveBrowser(t, handlerTestChromePath(t), "/tasks#navigate", app)
+	})
 }
 
 func TestProjectLookupRequestReuse(t *testing.T) {

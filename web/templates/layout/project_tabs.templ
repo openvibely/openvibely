@@ -734,13 +734,14 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     window.removeEventListener('openvibely-project-catalog-updated', recover);
     pendingPins.remove();
     catalogPending = false;
-    if (generation !== window.openVibelyNavigationGeneration?.() || launchTab !== workspaceTabs.snapshot().selected) return;
+    // Cleanup can change the selected tab, so capture user navigation first.
+    const shouldRestore = generation === window.openVibelyNavigationGeneration?.() && launchTab === workspaceTabs.snapshot().selected;
     // The live selector can retain a stale current option. Check the returned catalog instead.
     const check = reconcilePins(event.detail.availability, event.detail.options);
     if (!check(select.value)) select.value = '__all_projects__';
     workspaceTabs.reconcileAvailability(check);
     render();
-    restoreLaunch();
+    if (shouldRestore) restoreLaunch();
    }
    window.addEventListener('openvibely-project-catalog-updated', recover);
   }
