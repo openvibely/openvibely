@@ -1766,14 +1766,7 @@ func (w *WorkerService) GetModelWorkerTimeout(agentConfigID string) time.Duratio
 	if timeout <= 0 || int64(timeout) > models.MaxWorkerTimeoutSeconds {
 		return 0
 	}
-	agent, err := w.llmConfigRepo.GetByID(context.Background(), agentConfigID)
-	if err != nil || agent == nil {
-		return 0
-	}
-	if agent.WorkerTimeout <= 0 || int64(agent.WorkerTimeout) > models.MaxWorkerTimeoutSeconds {
-		return 0
-	}
-	return time.Duration(agent.WorkerTimeout) * time.Second
+	return time.Duration(timeout) * time.Second
 }
 
 // Submitted returns a channel that receives tasks as they are submitted.

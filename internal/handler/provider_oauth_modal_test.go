@@ -91,7 +91,7 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			require.EqualValues(t, 128000, data.Models[0].Effective["context_window"])
 			require.JSONEq(t, rec.Body.String(), preview().Body.String())
 			require.Equal(t, 1, fetches)
-			after, err := repo.ListProviderConnections(t.Context())
+			after, err := repo.ListProviderConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 			require.NoError(t, err)
 			require.Len(t, after, len(before), "sign-in must not create a provider card")
 			form.Set("oauth_setup_session", session)
@@ -107,7 +107,7 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			// the connection and catalog. The entire save must roll back for retry.
 			form.Set("model_settings", `[{"id":"model-one","temperature":-1}]`)
 			require.Equal(t, 400, postForm(e, "/providers", form).Code)
-			after, err = repo.ListProviderConnections(t.Context())
+			after, err = repo.ListProviderConnections(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 			require.NoError(t, err)
 			require.Equal(t, before, after)
 			form.Set("model_settings", `[{"id":"model-one","context_window":64000},{"id":"model-two","worker_timeout":600}]`)
@@ -126,7 +126,7 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			require.Equal(t, "live", p.CatalogSource)
 			require.Equal(t, 1, fetches, "Save should reuse the preview")
 			require.Equal(t, 400, preview().Code, "preview session should be consumed")
-			configs, err := repo.List(t.Context())
+			configs, err := repo.List(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 			require.NoError(t, err)
 			byModel := map[string]models.LLMConfig{}
 			for _, cfg := range configs {
@@ -138,7 +138,7 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			require.Equal(t, 64000, byModel["model-one"].ContextWindow)
 			require.Equal(t, 600, byModel["model-two"].WorkerTimeout)
 			require.True(t, byModel["model-two"].IsDefault)
-			saved, err := repo.GetByID(t.Context(), p.ConfigID)
+			saved, err := repo.GetByID(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), p.ConfigID)
 			require.NoError(t, err)
 			require.Equal(t, "first-token", saved.OAuthAccessToken)
 			require.True(t, saved.DiscoveryVisible)

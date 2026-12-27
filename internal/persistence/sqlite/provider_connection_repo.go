@@ -97,7 +97,7 @@ func (r *LLMConfigRepo) CreateProviderConnection(ctx context.Context, cfg *model
 		if err := saveProviderModelSettingsTx(ctx, tx, p.ID, edits, ids[draft.DefaultID]); err != nil {
 			return nil, err
 		}
-		p, err = scanProviderConnection(tx.QueryRowContext(ctx, `SELECT `+providerConnectionColumns+` FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE p.id=?`, p.ID))
+		p, err = scanProviderConnection(tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT `+providerConnectionColumns+` FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE p.id=?`, p.ID))
 		if err != nil {
 			return nil, err
 		}

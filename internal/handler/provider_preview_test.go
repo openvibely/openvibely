@@ -67,7 +67,7 @@ func TestProviderAPIKeyPreviewAndSave(t *testing.T) {
 			assertCode(t, rec, 409)
 			form.Set("default_id", "hidden")
 			assertCode(t, postForm(e, "/providers", form), 400)
-			cards, err := repo.ListProviderConnections(t.Context())
+			cards, err := repo.ListProviderConnections(targetOwnerContext(t))
 			require.NoError(t, err)
 			require.Empty(t, cards)
 			form.Set("default_id", "second")
@@ -76,11 +76,11 @@ func TestProviderAPIKeyPreviewAndSave(t *testing.T) {
 			form.Set("model_settings", `[{"id":"first","context_window":64000,"worker_timeout":9223372036}]`)
 			assertCode(t, postForm(e, "/providers", form), 303)
 			require.Equal(t, 2, calls, "saving should reuse the successful preview")
-			cards, err = repo.ListProviderConnections(t.Context())
+			cards, err = repo.ListProviderConnections(targetOwnerContext(t))
 			require.NoError(t, err)
 			require.Len(t, cards, 1)
 			require.Equal(t, "live", cards[0].CatalogSource)
-			configs, err := repo.List(t.Context())
+			configs, err := repo.List(targetOwnerContext(t))
 			require.NoError(t, err)
 			saved := map[string]models.LLMConfig{}
 			for _, cfg := range configs {
@@ -128,7 +128,7 @@ func TestProviderReasoningEffortPreviewAndEdit(t *testing.T) {
 			}
 			save("/providers", tc.model, tc.unsupported, 400)
 			save("/providers", tc.model, tc.effort, 303)
-			cards, err := repo.ListProviderConnections(t.Context())
+			cards, err := repo.ListProviderConnections(targetOwnerContext(t))
 			require.NoError(t, err)
 			require.Len(t, cards, 1)
 			path := "/providers/" + cards[0].ID + "/settings"
@@ -282,20 +282,20 @@ func TestProviderWorkspacePreviewAndSave(t *testing.T) {
 	form.Set("model_settings", `[{"id":"workspace-model","context_window":64000}]`)
 	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "replacement")
 	assertCode(t, postForm(e, "/providers", form), 409)
-	cards, err := repo.ListProviderConnections(t.Context())
+	cards, err := repo.ListProviderConnections(targetOwnerContext(t))
 	require.NoError(t, err)
 	require.Empty(t, cards)
 	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "workspace-secret")
 	assertCode(t, postForm(e, "/providers", form), 303)
 	require.Equal(t, 1, calls)
-	configs, err := repo.List(t.Context())
+	configs, err := repo.List(targetOwnerContext(t))
 	require.NoError(t, err)
 	found := false
 	for _, cfg := range configs {
 		if cfg.PresetSlug != "openvibely" {
 			continue
 		}
-		stored, err := repo.GetByID(t.Context(), cfg.ID)
+		stored, err := repo.GetByID(targetOwnerContext(t), cfg.ID)
 		require.NoError(t, err)
 		require.Empty(t, stored.APIKey)
 		if stored.Model == "workspace-model" {

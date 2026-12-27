@@ -76,9 +76,9 @@ func (h *Handler) fetchPreviewCatalog(ctx context.Context, cfg models.LLMConfig)
 // Keep only the catalog and its binding, never the API key. Each open form
 // gets its own snapshot so a later preview cannot replace an earlier draft.
 type providerKeyPreview struct {
-	actorID, fingerprint string
-	catalog              []models.DiscoveredModel
-	createdAt            time.Time
+	actorID, orgID, fingerprint string
+	catalog                     []models.DiscoveredModel
+	createdAt                   time.Time
 }
 
 func (h *Handler) CancelProviderPreview(c echo.Context) error {
@@ -120,7 +120,7 @@ func (h *Handler) PreviewAPIKeyModels(c echo.Context) error {
 	}
 	actor, _ := models.PrincipalFromContext(h.projectRuntimePrincipalContext(ctx))
 	id := rand.Text()
-	preview := providerKeyPreview{actorID: actor.UserID, fingerprint: discovery.DiscoveryFingerprint(), catalog: catalog, createdAt: time.Now()}
+	preview := providerKeyPreview{actorID: actor.UserID, orgID: actor.OrgID, fingerprint: discovery.DiscoveryFingerprint(), catalog: catalog, createdAt: time.Now()}
 	h.providerRefreshMu.Lock()
 	if h.providerKeyPreviews == nil {
 		h.providerKeyPreviews = make(map[string]providerKeyPreview)
@@ -185,7 +185,7 @@ func (h *Handler) stageProviderModels(c echo.Context, cfg *models.LLMConfig, key
 		preview, ok := h.providerKeyPreviews[id]
 		h.providerRefreshMu.Unlock()
 		discovery := providerDiscoveryConfig(*cfg)
-		if !ok || preview.actorID != actor.UserID || preview.fingerprint != discovery.DiscoveryFingerprint() {
+		if !ok || preview.actorID != actor.UserID || preview.orgID != actor.OrgID || preview.fingerprint != discovery.DiscoveryFingerprint() {
 			return echo.NewHTTPError(409, map[string]string{"code": "preview_expired", "message": "Couldn’t verify the original connection. Review your edits before reloading models."})
 		}
 		catalog = preview.catalog

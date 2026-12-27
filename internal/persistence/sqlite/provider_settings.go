@@ -84,10 +84,10 @@ func (r *LLMConfigRepo) SaveProviderSettings(ctx context.Context, id, name strin
 	if err := saveProviderModelSettingsTx(ctx, tx, id, edits, defaultID); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE provider_connections SET name=? WHERE id=?`, name, id); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE provider_connections SET name=? WHERE org_id=`+memberOrgSQL(ctx)+` AND id=?`, name, id); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE oauth_connections SET name=? WHERE id=(SELECT oauth_connection_id FROM agent_configs WHERE id=?)`, name, configID); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE oauth_connections SET name=? WHERE org_id=`+memberOrgSQL(ctx)+` AND id=(SELECT oauth_connection_id FROM agent_configs WHERE id=?)`, name, configID); err != nil {
 		return err
 	}
 	return tx.Commit()
