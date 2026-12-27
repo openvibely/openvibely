@@ -117,6 +117,18 @@ setTimeout(async()=>{try{
   const push=detail=>document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail}));
   // The project now inherits the global default, initially still New model.
   push({...cached,html:cached.html.replaceAll('latest','new'),inherited:{agent_id:'new',reasoning_effort:'high',service_tier:'priority'}});
+  // A failed refresh must preserve the same model's overrides, but must
+  // never send those overrides for a newly cached default.
+  for(const same of [true,false]){
+   window.watchTaskCatalog=watch;
+   await switchTo(cloud);
+   if(!same)push({...cached,pane:document.createElement('section')});
+   window.watchTaskCatalog=async()=>{throw Error('refresh unavailable')};
+   await switchTo('local');
+   await wait(()=>picker._ovRefreshModels);
+   const payload=form._captureChatSubmission();
+   if(form._composerSendBlocked()||payload.modelID!==(same?'new':'latest')||payload.reasoningEffort!==(same?'high':'')||payload.serviceTier!==(same?'priority':''))throw Error('wrong cached Send settings: '+payload.modelID+' '+payload.reasoningEffort+' '+payload.serviceTier);
+  }
   for(const edit of [false,true]){
    window.watchTaskCatalog=watch;
    await switchTo(cloud);

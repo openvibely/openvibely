@@ -502,6 +502,7 @@
     const s = state(btn);
     if (controls?.agent_id === selected && (selected !== previousID || s.awaitingTaskControls)) {
       const id = key(options(btn).find(m => m.id === selected));
+      s.savedControlsKey = id;
       s.efforts[id] = btn.dataset.savedEffort = controls.reasoning_effort;
       s.tiers[id] = btn.dataset.savedTier = controls.service_tier;
     }
@@ -694,6 +695,7 @@
           job.confirmed.previous_agent_id = id;
           job.confirmed.previous_effort = job.body.get('reasoning_effort');
           job.confirmed.previous_tier = job.body.get('service_tier');
+          s.savedControlsKey = job.key;
           btn.dataset.savedAgent = job.confirmed.previous_agent_id;
           btn.dataset.savedEffort = job.confirmed.previous_effort;
           btn.dataset.savedTier = job.confirmed.previous_tier;
@@ -761,8 +763,12 @@
             requireReplacement(btn);
           } else window._setChatCustomSelectValue(btn, id);
           btn.form.elements.agent_id.value = id;
-          s.efforts[key(selected)] = body?.get('reasoning_effort') ?? btn.dataset.savedEffort;
-          s.tiers[key(selected)] = body?.get('service_tier') ?? btn.dataset.savedTier;
+          // A cached default may have changed before this task's controls arrive.
+          // Empty overrides let the selected model use its configured defaults.
+          const modelKey = key(selected);
+          const useSaved = saved !== 'default' || s.savedControlsKey === modelKey;
+          s.efforts[modelKey] = body?.get('reasoning_effort') ?? (useSaved ? btn.dataset.savedEffort : '');
+          s.tiers[modelKey] = body?.get('service_tier') ?? (useSaved ? btn.dataset.savedTier : '');
           s.initialLoad = false;
           if (body) {
             s.pending = job.promise;
@@ -1365,6 +1371,11 @@
 
     if (btn.hasAttribute('data-remember-task-model')) {
       btn._ovProjectDefault = btn.parentElement.querySelector('li[data-value="default"]')?.dataset.projectDefault;
+      if (btn.dataset.savedAgent === 'default') {
+        const inherited = inheritedTaskID(btn);
+        const model = options(btn).find(m => m.id === inherited);
+        if (model) state(btn).savedControlsKey = key(model);
+      }
     }
     if (settingsEndpoint(btn)) {
       btn._ovModelState.ready = load(btn, true);
@@ -1822,6 +1833,7 @@
           updateCatalogSendLock(btn, false);
         }
         if (btn.hasAttribute('data-remember-task-model')) {
+          s.savedControlsKey = key(model);
           s.efforts[key(model)] = effort;
           s.tiers[key(model)] = tier;
         }
