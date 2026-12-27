@@ -95,7 +95,7 @@ func TestInsightsService_DetectBugPatterns(t *testing.T) {
 
 func TestInsightsService_DetectBugPatterns_LongTitleNoDuplicates(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
