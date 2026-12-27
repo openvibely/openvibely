@@ -625,14 +625,21 @@
         event.clipboardData.setData('text/plain', plain ? plain.textContent : sel.toString());
         // The copy event can target the body. Resolve the selection before losing its pane context.
         const project = originProject(range.commonAncestorContainer);
+        const unavailable = [];
         if (project) {
             for (const button of fragment.querySelectorAll(badge)) {
                 const owner = sourceProject(project, button.dataset.originProject, button.dataset.taskMention);
-                if (!owner) return;
+                if (!owner) {
+                    // Only this badge loses its link. Its text stays and the other badges keep theirs.
+                    unavailable.push(button.textContent);
+                    button.replaceWith(button.textContent);
+                    continue;
+                }
                 button.dataset.originProject = owner;
                 button.dataset.taskMention = rawID(button.dataset.taskMention);
             }
         }
+        if (unavailable.length) window.showToast?.(`${unavailable.map(name => '@' + name).join(', ')} could not be kept in the clipboard because its computer is unavailable.`, 'error');
         event.clipboardData.setData(clipboardType, serialize(fragment));
         if (cursor) replace(input, ...cursor, '');
     }
