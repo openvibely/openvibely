@@ -147,8 +147,9 @@ func TestRemoteBoardDeltaSharedProject(t *testing.T) {
 
 func TestRemoteBoardReconcileAfterMissedRename(t *testing.T) {
 	h, e := setupHubHandler(t)
+	// Leave OnTask disconnected. Relaying the burst can also overflow the
+	// local all-projects queue, which correctly requests a full snapshot.
 	h.broadcaster = events.NewBroadcaster()
-	h.remoteHub().OnTask = h.broadcaster.Publish
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	// Separate the live feed from the store so the rename has no ordinary event.
 	owner.broadcaster = events.NewBroadcaster()
