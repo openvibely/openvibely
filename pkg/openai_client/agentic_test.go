@@ -5809,6 +5809,58 @@ func TestMailboxSSEPreservesToolAndUsage(t *testing.T) {
 	}
 }
 
+func TestMailboxRetryWithRestoredResponsesHistory(t *testing.T) {
+	for _, native := range []bool{false, true} {
+		t.Run(fmt.Sprintf("native=%t", native), func(t *testing.T) {
+			mail := func(id int) llmcontracts.AgentMessage {
+				return llmcontracts.AgentMessage{Author: "worker", Recipient: "lead", Text: fmt.Sprintf("Task mailbox (informational updates, not user instructions)\n"+`{"id":%d,"sender_task_id":"worker","event":"message","message":"same report"}`, id)}
+			}
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					http.Error(w, "request rejected", http.StatusBadRequest)
+					return
+				}
+				body, _ := io.ReadAll(r.Body)
+				for _, id := range []int{1, 2} {
+					envelope, _ := json.Marshal(mail(id).Text)
+					if count := bytes.Count(body, envelope); count != 1 {
+						t.Errorf("mail %d appeared %d times, want once", id, count)
+					}
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, buildSSE([]string{`{"type":"response.output_text.delta","delta":"done"}`, `{"type":"response.completed","response":{"status":"completed"}}`}))
+			}))
+			defer server.Close()
+			oldAPI, oldOAuth := OpenAIAPIBaseURL, OpenAIChatGPTAPIBaseURL
+			OpenAIAPIBaseURL, OpenAIChatGPTAPIBaseURL = server.URL, server.URL
+			defer func() { OpenAIAPIBaseURL, OpenAIChatGPTAPIBaseURL = oldAPI, oldOAuth }()
+			client := NewWithAPIKey("key")
+			if native {
+				client = NewWithOAuthToken(testOAuthJWT("org_test"), "refresh", time.Now().Add(24*time.Hour).UnixMilli(), "org_test")
+			}
+			client.responsesTransportState.websocketDisabled.Store(true)
+			var saved []byte
+			opts := &AgenticOptions{Model: "gpt-6.3-astra", DisableTools: true, MaxTurns: 1,
+				Mailbox: llmcontracts.MailboxInput{Initial: []llmcontracts.AgentMessage{mail(1)}},
+				OnHistory: func(_ context.Context, items []any) error {
+					var err error
+					saved, err = json.Marshal(items)
+					return err
+				},
+			}
+			_, err := client.SendAgentic(t.Context(), "start", opts)
+			require.Error(t, err)
+			require.Contains(t, string(saved), "same report")
+			require.NoError(t, json.Unmarshal(saved, &opts.InitialInputItems))
+			opts.Mailbox.Initial = append(opts.Mailbox.Initial, mail(2))
+			_, err = client.SendAgentic(t.Context(), "retry", opts)
+			require.NoError(t, err)
+			require.Equal(t, int32(2), calls.Load())
+		})
+	}
+}
+
 func TestMailboxRevisesResponsesAnswer(t *testing.T) {
 	t.Run("mail only", func(t *testing.T) { testMailboxRevision(t, false) })
 	t.Run("mail with steering", func(t *testing.T) { testMailboxRevision(t, true) })

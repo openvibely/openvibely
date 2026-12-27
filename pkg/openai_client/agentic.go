@@ -532,6 +532,10 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 		inputItems = next
 	}
 
+	// A failed request may already have persisted its unacknowledged mail.
+	// Check only restored history that survived compaction, before the new prompt.
+	initialMail := unreplayedMailboxMessages(inputItems, opts.Mailbox.Initial)
+
 	// Add current prompt with optional attachments
 	if len(opts.Attachments) > 0 {
 		content := make([]any, 0, 1+len(opts.Attachments))
@@ -567,7 +571,7 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 			appendInput(agentMailboxItem(m, nativeMail))
 		}
 	}
-	appendMail(opts.Mailbox.Initial)
+	appendMail(initialMail)
 
 	var allText strings.Builder
 	startRevisedAnswer := func() {
@@ -2572,6 +2576,32 @@ func statelessOAuthOutputItems(items []any) []any {
 		filtered = append(filtered, raw)
 	}
 	return filtered
+}
+
+func unreplayedMailboxMessages(history []any, batch []llmcontracts.AgentMessage) []llmcontracts.AgentMessage {
+	if len(batch) == 0 || len(history) == 0 {
+		return batch
+	}
+	// Match the complete serialized envelope, including its unique mailbox ID.
+	// Two reports with identical bodies but different IDs must both reach the model.
+	pending := make(map[string]bool, len(batch))
+	for _, m := range batch {
+		pending[m.Text] = true
+	}
+	for _, raw := range history {
+		item, ok := raw.(agenticInputItem)
+		if !ok || (item["type"] != "agent_message" && item["role"] != "user") {
+			continue
+		}
+		delete(pending, openAIInputItemContentText(item["content"]))
+	}
+	var remaining []llmcontracts.AgentMessage
+	for _, m := range batch {
+		if pending[m.Text] {
+			remaining = append(remaining, m)
+		}
+	}
+	return remaining
 }
 
 func agentMailboxItem(m llmcontracts.AgentMessage, native bool) agenticInputItem {
