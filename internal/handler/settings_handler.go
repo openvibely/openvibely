@@ -289,11 +289,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		slackAuthorizedUsers, _ = h.slackAuthRepo.ListByProject(ctx, resolvedProjectID)
 	}
 
-	var emailAuthorizedSenders []models.EmailAuthorizedSender
-	if h.emailAuthRepo != nil {
-		emailAuthorizedSenders, _ = h.emailAuthRepo.ListByProject(ctx, resolvedProjectID)
-	}
-
 	var discordAuthorizedUsers []models.DiscordAuthorizedUser
 	if h.discordAuthRepo != nil {
 		discordAuthorizedUsers, _ = h.discordAuthRepo.ListByProject(ctx, resolvedProjectID)
@@ -478,24 +473,23 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		GitHubAppID:      githubAppID,
 		GitHubAppSlug:    githubAppSlug,
 
-		GitHubAPIEndpoint:      githubAPIEndpoint,
-		GitHubHasPrivateKey:    githubHasPrivateKey,
-		GitHubHasPAT:           githubHasPAT,
-		SlackStatus:            slackStatus,
-		SlackClientID:          slackClientID,
-		SlackClientSecret:      slackClientSecret,
-		SlackAppToken:          slackAppToken,
-		SlackBotToken:          slackBotToken,
-		SlackBotTokenMode:      slackBotTokenMode,
-		SlackHasClientID:       slackHasClientID,
-		SlackHasClientSecret:   slackHasClientSecret,
-		SlackHasAppToken:       slackHasAppToken,
-		SlackHasBotToken:       slackHasBotToken,
-		SlackSendResponses:     slackSendResponses,
-		DiscordStatus:          discordStatus,
-		DiscordBotToken:        discordBotToken,
-		DiscordSendResponses:   discordSendResponses,
-		EmailAuthorizedSenders: emailAuthorizedSenders,
+		GitHubAPIEndpoint:    githubAPIEndpoint,
+		GitHubHasPrivateKey:  githubHasPrivateKey,
+		GitHubHasPAT:         githubHasPAT,
+		SlackStatus:          slackStatus,
+		SlackClientID:        slackClientID,
+		SlackClientSecret:    slackClientSecret,
+		SlackAppToken:        slackAppToken,
+		SlackBotToken:        slackBotToken,
+		SlackBotTokenMode:    slackBotTokenMode,
+		SlackHasClientID:     slackHasClientID,
+		SlackHasClientSecret: slackHasClientSecret,
+		SlackHasAppToken:     slackHasAppToken,
+		SlackHasBotToken:     slackHasBotToken,
+		SlackSendResponses:   slackSendResponses,
+		DiscordStatus:        discordStatus,
+		DiscordBotToken:      discordBotToken,
+		DiscordSendResponses: discordSendResponses,
 
 		HasTelegramChannel:         hasTelegramChannel,
 		HasGitHubChannel:           hasGitHubChannel,

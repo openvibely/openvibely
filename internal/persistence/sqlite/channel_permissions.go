@@ -9,6 +9,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
@@ -74,12 +75,6 @@ func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string,
 		if ref == "channel_mailboxes" {
 			if !channel.ValidAddress(m.ID) || m.RunAs != "" {
 				return m, channel.ErrInvalidPolicy
-			}
-			if key == "inbound.sender" {
-				var allowed bool
-				if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM email_authorized_senders WHERE lower(email_address)=?)`, m.ID).Scan(&allowed); err != nil || !allowed {
-					return m, channel.ErrInvalidPolicy
-				}
 			}
 			return m, nil
 		}
@@ -252,6 +247,19 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 		edit := e
 		edit.Members = slices.Clone(e.Members)
 		for i, m := range edit.Members {
+			if s.Provider == "email" && e.Field == "inbound.sender" {
+				if strings.ContainsAny(m.ID, "\r\n\x00") {
+					return channel.ErrInvalidPolicy
+				}
+				m.ID = strings.ToLower(strings.TrimSpace(m.ID))
+				if !channel.ValidAddress(m.ID) || m.RunAs != "" {
+					return channel.ErrInvalidPolicy
+				}
+				edit.Members[i] = m
+				// Mailbox addresses need no verified account directory. Defaults
+				// can be prepared even when every mailbox overrides the list.
+				continue
+			}
 			if e.Op == "remove" {
 				if m.RunAs != "" {
 					return channel.ErrInvalidPolicy

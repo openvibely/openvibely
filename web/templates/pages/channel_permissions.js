@@ -648,7 +648,8 @@
         filterEntries();
       }
       function add() {
-        const id = input.value.trim();
+        let id = input.value.trim();
+        if (p.provider === 'email' && key === 'inbound.sender') id = id.toLowerCase();
         if (!id) return;
         if (!members.some((m) => m.id === id)) {
           // Re-adding a stale sender must resolve the current binding, even if the ID is unchanged.

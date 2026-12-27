@@ -142,8 +142,13 @@ func (m *Manager) Reload(all []Connection) error {
 		if c.Enabled {
 			identities[key] = true
 		}
-		if old := m.slots[c.ID]; old != nil && (old.conn.Revision > c.Revision || old.conn.Account != c.Account || old.conn.Provider != c.Provider || old.conn.Scope != c.Scope) {
-			return ErrConflict
+		if old := m.slots[c.ID]; old != nil {
+			// A validated mailbox edit can move its IMAP host. The store
+			// fences the old lease and clears the cursor at the new revision.
+			mailboxMove := c.Provider == "email" && c.CredentialRef == "channel_mailboxes" && old.conn.CredentialRef == c.CredentialRef && c.Revision > old.conn.Revision
+			if old.conn.Revision > c.Revision || old.conn.Account != c.Account || old.conn.Provider != c.Provider || old.conn.Scope != c.Scope && !mailboxMove {
+				return ErrConflict
+			}
 		}
 	}
 	for id, s := range m.slots {
@@ -382,6 +387,10 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 	s.inflight.Add(1)
 	m.mu.Unlock()
 	defer s.inflight.Done()
+	// Suppress disabled replies before policy evaluation can request a review.
+	if replies, ok := r.(interface{ AutomaticRepliesEnabled() bool }); ok && a.Operation == "reply" && !replies.AutomaticRepliesEnabled() {
+		return Result{Blocked: true}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(attempt, cancel)

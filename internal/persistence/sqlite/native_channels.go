@@ -21,6 +21,19 @@ func (s *ChannelStore) CheckNativeOwner(ctx context.Context, project string, c c
 
 // SaveNative commits the credential reference, runtime fence and project grant together.
 func (s *ChannelStore) SaveNative(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool) error {
+	return s.SaveMailbox(ctx, project, c, a, sealed, disconnect, "")
+}
+
+// A changed IMAP endpoint must fence the old lease and cursor in the
+// same transaction as the new encrypted settings, even on a port-only edit.
+func (s *ChannelStore) SaveMailbox(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool, resetScope string) error {
+	previousScope := c.Scope
+	if resetScope != "" {
+		if c.Provider != "email" || c.Revision == 0 || c.CredentialRef != "channel_mailboxes" {
+			return channel.ErrUnavailable
+		}
+		previousScope = resetScope
+	}
 	if c.ID == "" || strings.HasPrefix(c.ID, "legacy:") || c.Provider != "email" && c.Provider != "github" || a.Default && !a.Active {
 		return channel.ErrUnavailable
 	}
@@ -33,7 +46,7 @@ func (s *ChannelStore) SaveNative(ctx context.Context, project string, c channel
 				return err
 			}
 		} else {
-			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET config=?,display_name=?,enabled=?,revision=revision+1 WHERE id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND credential_ref=? AND org_id=`+memberOrgSQL(ctx)+` AND legacy=0`, c.Config, c.DisplayName, c.Enabled, c.ID, c.Revision, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef)); err != nil {
+			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET scope=?,config=?,display_name=?,enabled=?,revision=revision+1 WHERE id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND credential_ref=? AND org_id=`+memberOrgSQL(ctx)+` AND legacy=0`, c.Scope, c.Config, c.DisplayName, c.Enabled, c.ID, c.Revision, c.Provider, previousScope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef)); err != nil {
 				return err
 			}
 			if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, c.ID); err != nil {
@@ -41,6 +54,11 @@ func (s *ChannelStore) SaveNative(ctx context.Context, project string, c channel
 			}
 		}
 		if c.Provider == "email" {
+			if resetScope != "" {
+				if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint='',pagination='' WHERE connection_id=?`, c.ID); err != nil {
+					return err
+				}
+			}
 			if len(sealed) == 0 && c.Enabled {
 				return channel.ErrUnavailable
 			}

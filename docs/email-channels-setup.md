@@ -7,14 +7,15 @@ OpenVibely can poll a dedicated email inbox with IMAP and reply by SMTP. Email m
 1. Open `Channels` and choose `+ Add Channel` then `Email`.
 2. Select a provider preset, such as Gmail, Outlook / Microsoft 365, Yahoo Mail, Fastmail, or iCloud Mail.
 3. Enter the dedicated inbox address and app password.
-4. Use `Advanced IMAP/SMTP settings` only when you need custom host or port values.
-5. Add authorized senders for the Email channel. Authorized senders are system-level across OpenVibely projects, not duplicated per project.
+4. Choose **Custom IMAP/SMTP** to edit hosts and ports. When editing, leave the password blank to keep it or enter it again if either host changes. Saving server changes verifies both logins without sending a message.
+5. Set the polling interval (15 seconds by default, minimum 5). Automatic task replies are on by default. Turning them off leaves explicit sends available under the existing outbound permissions.
+6. Assign the mailbox to a project. In **Channels → Permissions → Inbound → Senders**, enter addresses for the mailbox or the Email provider default. Choose **Access list** to admit those senders. Editing the list alone leaves the mode unchanged.
 
-If no authorized senders are configured, access is denied until senders are added. There is no pairing code or PIN exchange flow.
+**Off** blocks inbound triggers. **Allow all** admits any valid sender subject to project and identity checks. Previously globally restricted Allow all policies become Access lists on upgrade. Select Allow all again only if you intend to expand access. With OpenVibely authentication enabled, Email is outbound only because a sender address cannot verify an application identity.
 
 ## Outbound Targets
 
-The Email channel also supports prompt-initiated outbound messages from Chat through the `send_message` tool. Use `Channels` -> `Outbound Message Targets` to save recipient addresses, friendly names such as `client`, an optional home recipient, and an optional default subject. Outbound Message Targets are project-scoped and separate from system-level inbound Authorized Senders. These sends reuse the Email channel's existing SMTP settings; there is no separate outbound SMTP configuration.
+The Email channel also supports prompt-initiated outbound messages from Chat through the `send_message` tool. Use `Channels` -> `Outbound Message Targets` to save recipient addresses, friendly names such as `client`, an optional home recipient, and an optional default subject. Outbound Message Targets are project-scoped and separate from inbound sender permissions. These sends reuse the Email channel's existing SMTP settings; there is no separate outbound SMTP configuration.
 
 ## Behavior
 

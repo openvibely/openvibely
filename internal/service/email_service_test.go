@@ -197,6 +197,7 @@ func newEmailPollReceiptTestHarness(t *testing.T) *emailPollReceiptTestHarness {
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	svc := newFixtureEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, NewTaskService(taskRepo, attachmentRepo, nil), llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
+	svc.verifySMTP = func(context.Context, EmailRuntimeConfig) error { return nil }
 	svc.resolveFixtureProject = fixtureEmailProject(emailAuthRepo, emailSenderProjectRepo)
 	svc.SetThreadInputRepo(threadInputRepo)
 	svc.SetChannelChatRunner(func(context.Context, ChannelChatRunRequest) {})

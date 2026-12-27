@@ -128,8 +128,8 @@ func TestChannelsPageEmailUI(t *testing.T) {
 		t.Fatalf("expected channels 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if strings.Contains(body, "bot@example.com") || strings.Contains(body, "email_config_modal") || !strings.Contains(body, "authorized_email_address") {
-		t.Fatal("expected sender controls without singleton configuration")
+	if strings.Contains(body, "bot@example.com") || strings.Contains(body, "email_config_modal") || strings.Contains(body, "authorized_email_address") || strings.Contains(body, "email_senders_modal") {
+		t.Fatal("obsolete global email controls still present")
 	}
 	for _, op := range []string{"configure", "remove", "test"} {
 		rec := htmxPost(e, "/channels/email/"+op, url.Values{})

@@ -51,7 +51,6 @@ type ChannelsSettingsView struct {
 	DiscordStatus              service.DiscordConnectionStatus
 	DiscordBotToken            string
 	DiscordSendResponses       bool
-	EmailAuthorizedSenders     []models.EmailAuthorizedSender
 	HasTelegramChannel         bool
 	HasGitHubChannel           bool
 	HasSlackChannel            bool

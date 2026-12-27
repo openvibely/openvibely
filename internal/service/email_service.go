@@ -170,14 +170,15 @@ func parseEmailPort(value string, fallback int) (int, error) {
 }
 
 type EmailConnectionStatus struct {
-	Configured bool
-	Running    bool
-	Address    string
-	Provider   string
-	IMAPHost   string
-	IMAPPort   int
-	SMTPHost   string
-	SMTPPort   int
+	SendResponses bool
+	Configured    bool
+	Running       bool
+	Address       string
+	Provider      string
+	IMAPHost      string
+	IMAPPort      int
+	SMTPHost      string
+	SMTPPort      int
 }
 
 type emailIMAPClient interface {
@@ -242,12 +243,14 @@ type EmailService struct {
 	chatAttachmentRepo       persistence.ChatAttachmentStore
 	uploadsDir               string
 	connectIMAP              func(ctx context.Context, cfg EmailRuntimeConfig) (emailIMAPClient, error)
+	verifySMTP               func(context.Context, EmailRuntimeConfig) error
 	sendMail                 func(ctx context.Context, cfg EmailRuntimeConfig, to, subject, body, messageID, inReplyTo, references string) error
 	processIncomingMessageFn func(context.Context, EmailInboundMessage) bool
 	parseIMAPMessageFn       func(*imap.Message, *imap.BodySectionName, bool) (EmailInboundMessage, error)
 }
 
 type EmailRuntimeConfig struct {
+	InboxGeneration string `json:",omitempty"`
 	Provider        string
 	Address         string
 	Password        string
@@ -300,6 +303,9 @@ func NewEmailService(projectRepo persistence.ProjectStore, llmConfigRepo persist
 	}
 	s.connectIMAP = defaultEmailIMAPConnect
 	s.sendMail = defaultEmailSendMail
+	s.verifySMTP = func(ctx context.Context, cfg EmailRuntimeConfig) error {
+		return sendEmailSMTP(ctx, cfg, "", nil, 15*time.Second, 30*time.Second)
+	}
 	return s
 }
 
@@ -393,7 +399,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 	// Use the connection snapshot for the entire poll.
 	mailboxIdentity := emailMailboxIdentity(cfg)
 	if p, ok := ctx.Value(mailboxKey{}).(mailboxPoll); ok {
-		mailboxIdentity = "mail:" + p.c.ID
+		mailboxIdentity = "mail:" + p.c.ID + cfg.InboxGeneration
 	}
 	selfAddress := persistence.NormalizeEmailAddress(cfg.Address)
 	acknowledgementSet, unresolved, pollErr := s.filterEmailReceiptCandidates(ctx, mailboxIdentity, mailbox.UidValidity, metadata)
@@ -452,7 +458,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 				if s.processIncomingMessageFn != nil {
 					result.handled = s.processIncomingMessageFn(ctx, fetched.Message)
 				} else {
-					result = s.processIncomingMessageWithNormalizedSelfAddress(ctx, fetched.Message, mailboxIdentity, messageKey, selfAddress)
+					result = s.processIncomingMessageWithNormalizedSelfAddress(ctx, fetched.Message, mailboxIdentity, cfg.InboxGeneration+messageKey, selfAddress)
 				}
 				if result.handled && s.emailInboundReceiptStore != nil && !result.receiptRecorded {
 					if err := s.emailInboundReceiptStore.Record(ctx, mailboxIdentity, messageKey); err != nil {
@@ -1624,6 +1630,10 @@ func sendEmailSMTP(ctx context.Context, cfg EmailRuntimeConfig, to string, messa
 	}
 	if err := client.Auth(smtp.PlainAuth("", cfg.Address, cfg.Password, cfg.SMTPHost)); err != nil {
 		return err
+	}
+	// Credential tests stop before MAIL FROM. They never submit a message.
+	if message == nil && to == "" {
+		return client.Quit()
 	}
 	if err := client.Mail(cfg.Address); err != nil {
 		return err

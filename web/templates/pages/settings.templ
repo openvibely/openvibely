@@ -1234,14 +1234,6 @@ templ settingsContent(view ChannelsSettingsView) {
 			</div>
 			<form method="dialog" class="modal-backdrop"><button onclick="closeChannelConfigModal('discord_config_modal')">close</button></form>
 		</dialog>
-		<dialog id="email_senders_modal" class="modal">
-			<div class="modal-box">
-				<form method="dialog"><button class="btn btn-circle btn-ghost btn-xs ov-modal-close" aria-label="Close">✕</button></form>
-				<h3 class="font-bold text-lg mb-4 pr-10">Authorized Email Senders</h3>
-				@components.EmailAuthorizedSendersList(view.EmailAuthorizedSenders, view.CurrentProjectID)
-			</div>
-			<form method="dialog" class="modal-backdrop"><button>close</button></form>
-		</dialog>
 		@webhookEditor(view)
 
 	<style>

@@ -26,6 +26,7 @@ type nativeStore interface {
 	persistence.ChannelStore
 	CheckNativeOwner(context.Context, string, channel.Connection) error
 	SaveNative(context.Context, string, channel.Connection, channel.Assignment, []byte, bool) error
+	SaveMailbox(context.Context, string, channel.Connection, channel.Assignment, []byte, bool, string) error
 	MailboxAssigned(context.Context, channel.Connection) (bool, error)
 	Mailbox(context.Context, channel.Connection) ([]byte, error)
 	SetEmailAuthOff(bool)
@@ -39,7 +40,17 @@ type NativeAccounts struct {
 	github *GitHubService
 	vault  cipher.AEAD
 }
+
+// MailboxSettings is the non-secret subset used by the account editor.
+type MailboxSettings struct {
+	Provider, IMAPHost, SMTPHost string
+	IMAPPort, SMTPPort           int
+	PollSeconds                  int64
+	SendResponses                bool
+}
+
 type NativeAccount struct {
+	Mailbox    *MailboxSettings
 	GitHub     *GitHubChannel
 	Connection channel.Connection
 	Assignment channel.Assignment
@@ -128,6 +139,14 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 			}
 			running = running && status == ""
 		}
+		var mailbox *MailboxSettings
+		if c.Provider == "email" && r.native.vault != nil {
+			if data, err := r.native.db.Mailbox(ctx, c); err == nil {
+				if cfg, err := r.native.decrypt(c, data); err == nil {
+					mailbox = &MailboxSettings{Provider: NormalizeEmailProvider(cfg.Provider), IMAPHost: cfg.IMAPHost, IMAPPort: cfg.IMAPPort, SMTPHost: cfg.SMTPHost, SMTPPort: cfg.SMTPPort, PollSeconds: int64(cfg.PollInterval / time.Second), SendResponses: cfg.SendResponses}
+				}
+			}
+		}
 		if c.Provider == "email" && running {
 			health := r.manager.Status(c.ID, 0)
 			running = health.State == "ready"
@@ -151,7 +170,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		}
 		c.Config = ""
 		c.CredentialRef = ""
-		out = append(out, NativeAccount{Connection: c, Assignment: a, Running: running, Status: status})
+		out = append(out, NativeAccount{Connection: c, Assignment: a, Running: running, Status: status, Mailbox: mailbox})
 	}
 	return out
 }
@@ -173,6 +192,7 @@ type NativeChange struct {
 	Revision                              int64
 	Assignment                            channel.Assignment
 	Email                                 EmailRuntimeConfig
+	EmailSendResponses                    *bool
 }
 
 func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string, op NativeChange) error {
@@ -225,6 +245,7 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 		return channel.ErrUnavailable
 	}
 	var sealed []byte
+	var resetScope string
 	if c.Provider == "email" && c.Revision > 0 {
 		var err error
 		sealed, err = n.db.Mailbox(ctx, c)
@@ -264,36 +285,23 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 			if n.vault == nil {
 				return channel.ErrUnavailable
 			}
-			cfg := op.Email
-			if c.Revision > 0 {
-				saved, err := n.decrypt(c, sealed)
-				if err != nil {
-					return err
-				}
-				if cfg.Password != "" {
-					saved.Password = NormalizeEmailPasswordForProvider(saved.Provider, cfg.Password)
-				}
-				cfg = saved
-			} else {
-				cfg.Address = strings.ToLower(strings.TrimSpace(cfg.Address))
-				cfg.IMAPHost = strings.ToLower(strings.TrimSpace(cfg.IMAPHost))
-				cfg.SMTPHost = strings.ToLower(strings.TrimSpace(cfg.SMTPHost))
-				cfg.PollInterval = 15 * time.Second
-				cfg.SendResponses = true
-				c.Account = cfg.Address
-				c.Scope = cfg.IMAPHost
-				c.DisplayName = c.Account
-				c.CredentialRef = "channel_mailboxes"
+			cfg, changed, checkServers, err := n.mailboxChange(c, sealed, op)
+			if err != nil {
+				return err
 			}
-			if !channel.ValidAddress(cfg.Address) || !cfg.Configured() || strings.ContainsAny(cfg.IMAPHost+cfg.SMTPHost, " /\\@\r\n\t:") || cfg.IMAPPort < 1 || cfg.IMAPPort > 65535 || cfg.SMTPPort < 1 || cfg.SMTPPort > 65535 {
-				return channel.ErrUnavailable
+			if changed {
+				resetScope = c.Scope
 			}
-			if verify || op.Email.Password != "" {
+			c.Account, c.DisplayName, c.Scope, c.CredentialRef = cfg.Address, cfg.Address, cfg.IMAPHost, "channel_mailboxes"
+			if checkServers {
 				client, err := n.mail.connectIMAP(ctx, cfg)
 				if err != nil {
 					return channel.ErrUnavailable
 				}
 				logoutEmailIMAP(ctx, client)
+				if err := n.mail.verifySMTP(ctx, cfg); err != nil {
+					return ErrMailboxSMTP
+				}
 			}
 			raw, _ := json.Marshal(cfg)
 			sealed = n.vault.Seal(nil, nil, raw, mailLabel(c))
@@ -308,7 +316,13 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 	default:
 		return channel.ErrUnavailable
 	}
-	if err := n.db.SaveNative(ctx, project, c, op.Assignment, sealed, op.Operation == "disconnect"); err != nil {
+	var err error
+	if resetScope != "" {
+		err = n.db.SaveMailbox(ctx, project, c, op.Assignment, sealed, false, resetScope)
+	} else {
+		err = n.db.SaveNative(ctx, project, c, op.Assignment, sealed, op.Operation == "disconnect")
+	}
+	if err != nil {
 		return err
 	}
 	if c.Provider == "email" && n.mail.startAllowed() {

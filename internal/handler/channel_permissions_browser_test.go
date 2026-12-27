@@ -63,6 +63,48 @@ func runChannelPermissionsBrowser(t *testing.T, checks string) channel.Snapshot 
 	require.NoError(t, err)
 	require.NoError(t, db.RecordMember(ctx, origin, "inbound.sender", channel.Member{ID: "200", RunAs: actor.UserID}, true))
 	require.NoError(t, db.RecordMember(ctx, origin, "inbound.sender", channel.Member{ID: "200", RunAs: "sarah"}, false))
+	checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserStart+checks)
+	snapshots, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "discord"}}, false)
+	require.NoError(t, err)
+	require.Len(t, snapshots[0].Accounts, 24)
+	return snapshots[0]
+}
+
+func TestEmailPermissionSenderBrowser(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" || testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	h, e, _, env := setupTestHandlerWithStores(t)
+	p := createProject(t, h, "Mailbox")
+	actor := models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID}
+	ctx := models.WithPrincipal(context.Background(), actor)
+	db := env.ChannelConnections
+	router := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	router.ConfigureConnections(db, nil, db.Authorize)
+	router.SetProjectAuthorization(service.NewProjectAccessService(env.ProjectAccess), true)
+	router.OpenNative(nil, nil, "")
+	h.SetChannelMessageRouter(router)
+	require.NoError(t, db.Save(ctx, channel.Connection{ID: "mail", DisplayName: "Mailbox", Provider: "email", Scope: "imap.example.org", Account: "team@example.org", CredentialRef: "channel_mailboxes", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}, 0))
+	require.NoError(t, db.Assign(ctx, p.ID, "mail", true, false, 0))
+	checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
+ q('.cp-field').click();q('.cp-popup input').value='  New@Example.org ';click('Add');
+ assert(q('[aria-label="Remove new@example.org"]'),'normalized address');
+ assert(!q('.cp-popup output'),'unexpected identity lookup');click('Done');
+ await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
+ `)
+	rows, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "email"}}, false)
+	require.NoError(t, err)
+	v := rows[0].Accounts[0].Values["inbound.sender"]
+	require.Equal(t, "off", v.Mode)
+	require.True(t, v.InheritsMode)
+	require.False(t, v.InheritsList)
+	require.Equal(t, []channel.Member{{ID: "new@example.org"}}, v.Members)
+}
+
+func checkPermissionsBrowser(t *testing.T, chrome string, e http.Handler, actor models.Principal, project, checks string) {
+	t.Helper()
+	ctx := context.Background()
 	const route = "/channels/permissions"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -85,22 +127,19 @@ func runChannelPermissionsBrowser(t *testing.T, checks string) channel.Snapshot 
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, r)
 		w.Header().Set("Content-Type", "text/html")
-		_, _ = w.Write([]byte(strings.Replace(rec.Body.String(), "</body>", permissionBrowserStart+checks+permissionBrowserEnd+"</body>", 1)))
+		_, _ = w.Write([]byte(strings.Replace(rec.Body.String(), "</body>", checks+permissionBrowserEnd+"</body>", 1)))
 	}))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-background-networking", "--disable-extensions", "--no-first-run", "--window-size=1280,900", "--virtual-time-budget=12000", "--dump-dom", server.URL+route+"?project_id="+p.ID)
+	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-background-networking", "--disable-extensions", "--no-first-run", "--window-size=1280,900", "--virtual-time-budget=12000", "--dump-dom", server.URL+route+"?project_id="+project)
 	out, err := runHandlerBrowserProcess(t, cmd)
 	requireCardPaginationBrowserProcess(t, ctx, out, err)
 	if !strings.Contains(string(out), cardPaginationBrowserPassMarker) {
 		_, msg, _ := strings.Cut(string(out), `id="browser-result"`)
 		t.Fatalf("permissions browser failed %.450s", msg)
 	}
-	snapshots, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "discord"}}, false)
-	require.NoError(t, err)
-	require.Len(t, snapshots[0].Accounts, 24)
-	return snapshots[0]
+
 }
 
 func TestChannelPermissionsBrowser(t *testing.T) {
@@ -120,7 +159,7 @@ func TestChannelPermissionsBrowser(t *testing.T) {
 	}
 }
 
-const permissionBrowserStart = `<script>
+const permissionBrowserCommon = `<script>
 (async()=>{
  const result=document.createElement('div');result.id='browser-result';document.body.append(result);
  const root=document.querySelector('[data-permissions]'),q=s=>root.querySelector(s);
@@ -130,6 +169,8 @@ const permissionBrowserStart = `<script>
  const assert=(ok,msg)=>{if(!ok)throw Error(msg);};
  try{
   await wait(()=>q('.cp-field'));click('Inbound');
+`
+const permissionBrowserStart = permissionBrowserCommon + `
   const sourceFilter=(expected,next)=>{
     q('[data-filters]').click();
     assert(q('[aria-label="Setting source"]').value===expected,'expected source '+expected);

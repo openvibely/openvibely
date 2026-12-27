@@ -23,7 +23,7 @@ func TestNativeChannelsBrowser(t *testing.T) {
 	require.NoError(t, OutboundTargetsSection("p", nil, nil, false, "", service.NativeAccount{Connection: channel.Connection{Provider: "email", Enabled: true}}, service.NativeAccount{Connection: channel.Connection{Provider: "email"}, Assignment: channel.Assignment{Active: true}}).Render(context.Background(), &empty))
 	require.Contains(t, empty.String(), `<option value="email" disabled>Email</option>`)
 	for i, id := range []string{"one", "two"} {
-		v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Status: []string{"Authentication failed", "Reconnecting"}[i], Connection: channel.Connection{ID: id, DisplayName: id + "@example.org", Provider: "email", Enabled: true}, Assignment: channel.Assignment{Active: true}})
+		v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Mailbox: &service.MailboxSettings{Provider: "custom", IMAPHost: "imap.example.org", IMAPPort: 999, SMTPHost: "smtp.example.org", SMTPPort: 587, PollSeconds: 27}, Status: []string{"Authentication failed", "Reconnecting"}[i], Connection: channel.Connection{ID: id, DisplayName: id + "@example.org", Provider: "email", Enabled: true}, Assignment: channel.Assignment{Active: true}})
 	}
 	var buf bytes.Buffer
 	require.NoError(t, SettingsContent(v).Render(context.Background(), &buf))
@@ -49,7 +49,17 @@ func TestNativeChannelsBrowser(t *testing.T) {
 		})()`))
 		for _, width := range []int{375, 768, 1280} {
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": width < 500}, nil)
-			require.Equal(t, "ok", b.evaluate(`(()=>{const d=document.getElementById('email_senders_modal');document.querySelector('[data-channel-type=email] button[onclick*=email_senders_modal]').click();if(!d.open || d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'sender controls unavailable';d.close();return 'ok'})()`))
+			require.Equal(t, "ok", b.evaluate(`(()=>{
+                if(document.getElementById('email_senders_modal')||document.querySelector('[onclick*=email_senders_modal]'))return 'global sender editor';
+                const add=document.querySelector('#add-email form').elements;
+                if(add.poll_seconds.value!=='15'||!add.send_responses.checked)return 'add defaults';
+                add.poll_seconds.value=4;if(add.poll_seconds.checkValidity())return 'minimum';add.poll_seconds.value=15;
+                const d=document.getElementById('account-one'),f=d.querySelector('form'),e=f.elements;
+                d.showModal();if(d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'clipped';
+                if(e.address||e.password.value||e.imap.value!=='imap.example.org'||e.imap_port.value!=='999'||e.smtp.value!=='smtp.example.org'||e.poll_seconds.value!=='27'||e.send_responses.checked)return 'edit settings';
+                e.preset.value='gmail';e.preset.dispatchEvent(new Event('change'));const values=new FormData(f);
+                if(values.has('imap')||!values.has('responses_present')||values.has('send_responses'))return 'edit submission';
+                d.close();return 'ok'})()`))
 			require.Equal(t, "one,two", b.evaluate(`Array.from(document.querySelector('select[name=mailbox]').options,o=>o.value).filter(Boolean).join(',')`))
 			require.Equal(t, "ok", b.evaluate(`(()=>{for(const id of ['one','two']){document.querySelector('[data-search-card][data-modal=account-'+id+']').click();const d=document.querySelector('dialog[open]');if(!d || d.querySelector('input[name=connection]').value!==id)return 'wrong account';if(d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'clipped';d.close()}if(document.getElementById('add-github'))return 'duplicate modal';document.querySelector('[data-modal=account-gh]').click();const g=document.getElementById('github_config_modal'),f=g.querySelector('form').elements;if(!g.open||f.github_name.value!=='Work'||!f.github_default.checked)return 'edit';f.github_pat.value='private';g.close();openGitHubChannelFromMenu();if(!g.open||f.github_name.value||f.github_default.checked||f.github_pat.value||f.github_connection_id.value)return 'not reset';f.github_auth_mode.value='app';f.github_auth_mode.dispatchEvent(new Event('change'));if(!f.github_installation.getClientRects().length)return 'app unavailable';g.close();return 'ok'})()`))
 		}

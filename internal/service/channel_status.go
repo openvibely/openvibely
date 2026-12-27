@@ -290,7 +290,7 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 		IMAPPort:      email.IMAPPort,
 		SMTPHost:      email.SMTPHost,
 		SMTPPort:      email.SMTPPort,
-		SendResponses: email.Configured,
+		SendResponses: email.SendResponses,
 
 		AuthorizedSenderCount: input.AuthorizationCounts.EmailSenders,
 	}

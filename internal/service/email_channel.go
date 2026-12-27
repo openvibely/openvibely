@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -50,6 +51,9 @@ func (m *mailboxRuntime) Close()                     {}
 func (m *mailboxRuntime) ReadyOnPulse() bool {
 	return m.base.channelMessageRouter.authOff && !m.base.requiresVerifiedEmailIdentity()
 }
+func (m *mailboxRuntime) AutomaticRepliesEnabled() bool {
+	return m.cfg.SendResponses && m.ReadyOnPulse()
+}
 func (m *mailboxRuntime) Run(ctx context.Context, g channel.Generation) error {
 	if !m.ReadyOnPulse() {
 		<-ctx.Done()
@@ -96,7 +100,7 @@ func (m *mailboxRuntime) Send(ctx context.Context, a channel.Action) channel.Res
 		}
 		return channel.Result{OK: m.base.sendMail(ctx, m.cfg, a.Target, defaultOutboundEmailSubject(a.Subject), a.Body, "", "", "") == nil}
 	case "reply":
-		if !m.base.channelMessageRouter.authOff || !m.cfg.SendResponses || o.Sender != a.Target || o.Parent != a.Thread || !strings.HasPrefix(o.EmailSession, "mail:"+m.c.ID+":") {
+		if !m.AutomaticRepliesEnabled() || o.Sender != a.Target || o.Parent != a.Thread || !strings.HasPrefix(o.EmailSession, "mail:"+m.c.ID+":") {
 			return channel.Result{Blocked: true}
 		}
 		return channel.Result{OK: m.base.sendReply(ctx, m.cfg, a.Target, o.EmailSubject, a.Body, o.Parent, appendEmailReference(o.EmailReferences, o.Parent), o.Project, o.EmailSession) == nil}
@@ -107,7 +111,7 @@ func (m *mailboxRuntime) Send(ctx context.Context, a channel.Action) channel.Res
 func (s *EmailService) mailEvent(ctx context.Context, p mailboxPoll, msg EmailInboundMessage, key string) (channel.Event, error) {
 	r := s.channelMessageRouter
 	sender := strings.ToLower(strings.TrimSpace(msg.FromAddress))
-	if !r.authOff || s.requiresVerifiedEmailIdentity() || !channel.ValidAddress(sender) || key == "" || containsEmailHeaderControl(msg.Subject) {
+	if !r.authOff || s.requiresVerifiedEmailIdentity() || containsEmailHeaderControl(msg.FromAddress) || !channel.ValidAddress(sender) || key == "" || containsEmailHeaderControl(msg.Subject) {
 		return channel.Event{}, channel.ErrUnavailable
 	}
 	o, err := r.connections.Inbound(ctx, p.c.ID, sender, sender)
@@ -159,6 +163,63 @@ func (r *ChannelMessageRouter) EmailProjectStatus(ctx context.Context, project s
 		}
 		status.Configured = true
 		status.Running = status.Running || a.Running
+		if r.authOff && a.Running && a.Mailbox != nil && a.Mailbox.SendResponses {
+			status.SendResponses = true
+		}
 	}
 	return status
+}
+
+var (
+	ErrMailboxPassword = errors.New("Enter the app password again before changing either mail server host.")
+	ErrMailboxSMTP     = errors.New("SMTP verification failed. Check the server, port and app password.")
+	ErrMailboxInterval = errors.New("Poll interval must be a whole number of seconds, at least 5.")
+)
+
+// Build the candidate separately from the stored configuration. Never use
+// the old secret on a submitted host, including during Test or Enable.
+func (n *NativeAccounts) mailboxChange(c channel.Connection, sealed []byte, op NativeChange) (EmailRuntimeConfig, bool, bool, error) {
+	input := op.Email
+	cfg := EmailRuntimeConfig{Address: strings.ToLower(strings.TrimSpace(input.Address)), PollInterval: 15 * time.Second, SendResponses: true}
+	if c.Revision > 0 {
+		var err error
+		cfg, err = n.decrypt(c, sealed)
+		if err != nil {
+			return EmailRuntimeConfig{}, false, false, err
+		}
+		if input.Address != "" && strings.ToLower(strings.TrimSpace(input.Address)) != cfg.Address {
+			return EmailRuntimeConfig{}, false, false, channel.ErrUnavailable
+		}
+	}
+	old := cfg
+	if input.IMAPHost != "" || input.SMTPHost != "" || input.IMAPPort != 0 || input.SMTPPort != 0 || input.Provider != "" {
+		cfg.Provider = NormalizeEmailProvider(input.Provider)
+		cfg.IMAPHost = strings.ToLower(strings.TrimSpace(input.IMAPHost))
+		cfg.SMTPHost = strings.ToLower(strings.TrimSpace(input.SMTPHost))
+		cfg.IMAPPort, cfg.SMTPPort = input.IMAPPort, input.SMTPPort
+	}
+	if input.PollInterval != 0 {
+		cfg.PollInterval = input.PollInterval
+	}
+	if cfg.PollInterval < 5*time.Second || cfg.PollInterval%time.Second != 0 {
+		return EmailRuntimeConfig{}, false, false, ErrMailboxInterval
+	}
+	if op.EmailSendResponses != nil {
+		cfg.SendResponses = *op.EmailSendResponses
+	}
+	password := NormalizeEmailPasswordForProvider(cfg.Provider, input.Password)
+	if password != "" {
+		cfg.Password = password
+	} else if old.IMAPHost != cfg.IMAPHost || old.SMTPHost != cfg.SMTPHost {
+		return EmailRuntimeConfig{}, false, false, ErrMailboxPassword
+	}
+	if !channel.ValidAddress(cfg.Address) || !cfg.Configured() || strings.ContainsAny(cfg.IMAPHost+cfg.SMTPHost, " /\\@\r\n\t:") || cfg.IMAPPort < 1 || cfg.IMAPPort > 65535 || cfg.SMTPPort < 1 || cfg.SMTPPort > 65535 {
+		return EmailRuntimeConfig{}, false, false, channel.ErrUnavailable
+	}
+	reset := c.Revision > 0 && (old.IMAPHost != cfg.IMAPHost || old.IMAPPort != cfg.IMAPPort)
+	if reset {
+		cfg.InboxGeneration = ":" + persistence.NewID() + ":"
+	}
+	verify := c.Revision == 0 || reset || old.SMTPHost != cfg.SMTPHost || old.SMTPPort != cfg.SMTPPort || old.Provider != cfg.Provider || password != "" || op.Operation == "test" || op.Operation == "enable"
+	return cfg, reset, verify, nil
 }
