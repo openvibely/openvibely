@@ -1687,6 +1687,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             const permissions = document.querySelector('[data-permissions]');
                             if ((confirmation && !await confirmation) || (permissions?.confirmLeave && !await permissions.confirmLeave())) {
                                 switching = submit.disabled = false;
+                                window.refreshAccount();
                                 return;
                             }
                             const result = await fetch(path, {method:'POST', body, headers:{'X-Workspace-Org-ID':shell.preferenceOrgId}});
