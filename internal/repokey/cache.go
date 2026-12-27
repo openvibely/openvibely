@@ -215,27 +215,6 @@ func (c *Cache) dropUnusedLocked(key cacheKey) {
 	delete(c.entries, key)
 }
 
-// Retain drops references to deleted projects, while preserving shared repository entries.
-func (c *Cache) Retain(ids map[string]bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for id := range c.projects {
-		if !ids[id] {
-			delete(c.projects, id)
-			delete(c.states, id)
-		}
-	}
-	used := map[cacheKey]bool{}
-	for _, key := range c.projects {
-		used[key] = true
-	}
-	for key := range c.entries {
-		if !used[key] {
-			delete(c.entries, key)
-		}
-	}
-}
-
 func (c *Cache) Subscribe() (<-chan struct{}, func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

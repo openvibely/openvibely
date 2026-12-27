@@ -112,7 +112,7 @@ func TestCacheSingleLookupAndInvalidation(t *testing.T) {
 	require.Equal(t, "example.com/team/project", c.Get("3", "https://example.com/team/project.git", "/unused"))
 	require.EqualValues(t, 2, calls.Load())
 }
-func TestCacheCapacityAndRetain(t *testing.T) {
+func TestCacheCapacityAndEviction(t *testing.T) {
 	c := NewCache()
 	c.resolve = func(string, string) (string, error) { return "identity", nil }
 	for i := range 512 {
@@ -126,17 +126,6 @@ func TestCacheCapacityAndRetain(t *testing.T) {
 	require.Len(t, c.entries, 512)
 	require.Contains(t, c.entries, cacheKey{"", "0"})
 	require.NotContains(t, c.entries, cacheKey{"", "1"})
-	c.mu.Unlock()
-	c.Get("alias", "", "0")
-	c.Retain(map[string]bool{"alias": true})
-	require.Equal(t, "identity", c.Get("alias", "", "0"))
-	c.mu.Lock()
-	require.Len(t, c.entries, 1)
-	c.mu.Unlock()
-	c.Retain(map[string]bool{})
-	c.mu.Lock()
-	require.Empty(t, c.entries)
-	require.Empty(t, c.projects)
 	c.mu.Unlock()
 }
 
@@ -228,8 +217,6 @@ func TestCacheEvictionDoesNotRescanOrForgetProjects(t *testing.T) {
 	_, pending := c.State("new", "", "/new", false)
 	require.True(t, pending)
 	require.EqualValues(t, 513, calls.Load(), "notification reads never start Git work")
-	c.Retain(map[string]bool{})
-	require.Empty(t, c.states, "deleted project projections must be removed")
 }
 
 func TestInitialFailureStopsLoadingAndRecovers(t *testing.T) {
