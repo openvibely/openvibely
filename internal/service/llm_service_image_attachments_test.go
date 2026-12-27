@@ -52,14 +52,12 @@ func TestLLMService_ImageAttachments_TextOnlyAgentRoutesToVisionAgent(t *testing
 	broadcaster := events.NewBroadcaster()
 	db := teststores.New(t, teststores.WithBroadcaster(broadcaster))
 
-	// Create repos
 	projectRepo := db.Projects
 	llmConfigRepo := db.LLMConfigs
 	taskRepo := db.Tasks
 	execRepo := db.Executions
 	attachmentRepo := db.Attachments
 
-	// Create a test project
 	project := &models.Project{Name: "Test Project"}
 	if err := projectRepo.Create(ctx, project); err != nil {
 		t.Fatalf("Failed to create project: %v", err)
@@ -91,7 +89,6 @@ func TestLLMService_ImageAttachments_TextOnlyAgentRoutesToVisionAgent(t *testing
 		t.Fatalf("Failed to create API agent: %v", err)
 	}
 
-	// Create task with image attachment
 	task := &models.Task{
 		ProjectID: project.ID,
 		Title:     "Analyze Screenshot",
@@ -104,14 +101,12 @@ func TestLLMService_ImageAttachments_TextOnlyAgentRoutesToVisionAgent(t *testing
 		t.Fatalf("Failed to create task: %v", err)
 	}
 
-	// Create a temporary PNG file for testing
 	tmpDir := t.TempDir()
 	imgPath := filepath.Join(tmpDir, "screenshot.png")
 	if err := os.WriteFile(imgPath, []byte("fake PNG content"), 0644); err != nil {
 		t.Fatalf("Failed to create temp PNG: %v", err)
 	}
 
-	// Attach the PNG
 	attachment := &models.Attachment{
 		TaskID:    task.ID,
 		FileName:  "screenshot.png",
@@ -123,20 +118,17 @@ func TestLLMService_ImageAttachments_TextOnlyAgentRoutesToVisionAgent(t *testing
 		t.Fatalf("Failed to create attachment: %v", err)
 	}
 
-	// Create LLM service
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, nil, attachmentRepo)
 
 	// Mock LLM caller
 	mockCaller := testutil.NewMockLLMCaller()
 	svc.SetLLMCaller(mockCaller)
 
-	// Load the task with attachments
 	loadedTask, err := taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("Failed to load task: %v", err)
 	}
 
-	// Trigger vision routing
 	attachments, err := attachmentRepo.ListByTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("Failed to load attachments: %v", err)
@@ -144,7 +136,6 @@ func TestLLMService_ImageAttachments_TextOnlyAgentRoutesToVisionAgent(t *testing
 
 	visionDecision := svc.ensureRoutingStrategy().resolveVisionRoutingDecision(ctx, loadedTask.Prompt, attachments, *textOnlyAgent, "Test", task.ID)
 
-	// Verify that the agent was switched to a vision-capable agent
 	if !visionDecision.Changed {
 		t.Errorf("Expected vision routing to switch agent, but it didn't. Reason: %s, Detail: %s", visionDecision.Reason, visionDecision.Detail)
 	}
@@ -167,7 +158,6 @@ func TestLLMService_ImageAttachments_TextOnlyAgentRoutesToVisionAgent(t *testing
 	// Try vision routing again
 	visionDecision2 := svc.ensureRoutingStrategy().resolveVisionRoutingDecision(ctx, loadedTask.Prompt, attachments, *textOnlyAgent, "Test", task.ID)
 
-	// Verify that no agent was switched but a warning reason is provided
 	if visionDecision2.Changed {
 		t.Errorf("Expected no agent switch when no vision agents available, but agent was switched")
 	}
@@ -176,7 +166,6 @@ func TestLLMService_ImageAttachments_TextOnlyAgentRoutesToVisionAgent(t *testing
 		t.Errorf("Expected reason 'no_vision_fallback_available', got %s", visionDecision2.Reason)
 	}
 
-	// The detail should explain the situation
 	if !strings.Contains(visionDecision2.Detail, "vision-capable") {
 		t.Errorf("Expected detail to mention vision-capable agents, got: %s", visionDecision2.Detail)
 	}
@@ -708,9 +697,6 @@ func TestLLMService_ImageAttachments_VisionRouting_Integration(t *testing.T) {
 		t.Error("BUG REPRODUCED: Selected agent is still a non-vision unsupported auth config")
 	}
 
-	// Success: Agent was properly switched to vision-capable agent
-	t.Logf("SUCCESS: Vision routing correctly switched from text-only agent to vision-capable agent: %s (provider=%s, auth=%s)",
-		visionDecision.Agent.Name, visionDecision.Agent.Provider, visionDecision.Agent.AuthMethod)
 }
 
 func TestLLMService_SwarmChildReceivesParentImages(t *testing.T) {

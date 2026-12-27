@@ -95,8 +95,6 @@ func BenchmarkExecuteListTasksToolOrderScaling(b *testing.B) {
 			{name: "Default20_SmallPayload", input: nil},
 			{name: "Maximum50_SmallPayload", input: json.RawMessage(`{"limit":50}`)},
 		} {
-			taskCount := taskCount
-			page := page
 			b.Run(fmt.Sprintf("%d_tasks/%s", taskCount, page.name), func(b *testing.B) {
 				db, taskRepo := newTaskDiscoveryOrderBenchmarkRepo(b, taskCount, 128, 128)
 				defer db.Close()

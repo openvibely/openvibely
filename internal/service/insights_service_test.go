@@ -30,7 +30,6 @@ func TestInsightsService_DetectBugPatterns(t *testing.T) {
 		t.Fatalf("create project: %v", err)
 	}
 
-	// Create an agent config
 	agent := &models.LLMConfig{
 		Name:      "test-agent",
 		Provider:  "anthropic",
@@ -56,7 +55,6 @@ func TestInsightsService_DetectBugPatterns(t *testing.T) {
 		t.Fatalf("create task: %v", err)
 	}
 
-	// Create multiple failed executions
 	for i := 0; i < 3; i++ {
 		exec := &models.Execution{
 			TaskID:        task.ID,
@@ -83,7 +81,6 @@ func TestInsightsService_DetectBugPatterns(t *testing.T) {
 		t.Errorf("type: got %q, want bug_pattern", insights[0].Type)
 	}
 
-	// Running again should not create duplicates
 	insights2, err := svc.detectBugPatterns(ctx, project)
 	if err != nil {
 		t.Fatalf("detect bug patterns (2nd): %v", err)
@@ -475,7 +472,6 @@ func TestInsightsService_UpdateInsightStatus(t *testing.T) {
 		t.Errorf("status: got %q, want accepted", got.Status)
 	}
 
-	// Update to resolved
 	if err := svc.UpdateInsightStatus(ctx, project.ID, insight.ID, models.InsightStatusResolved); err != nil {
 		t.Fatalf("update status: %v", err)
 	}

@@ -1383,15 +1383,12 @@ func TestLLMService_ExecuteTaskWithAgent_ClaimsToolBoundarySteering(t *testing.T
 	agent.Provider = models.LLMProvider("task-steer-test")
 
 	input := &models.ThreadInput{
-		Scope:               models.ThreadInputScopeTask,
-		ProjectID:           task.ProjectID,
-		TaskID:              task.ID,
-		InputMode:           models.ThreadInputModeQueued,
-		InputStatus:         models.ThreadInputPending,
-		Content:             draft,
-		RunExecutionID:      "",
-		ExpectedTurnID:      "",
-		AttachmentSessionID: "",
+		Scope:       models.ThreadInputScopeTask,
+		ProjectID:   task.ProjectID,
+		TaskID:      task.ID,
+		InputMode:   models.ThreadInputModeQueued,
+		InputStatus: models.ThreadInputPending,
+		Content:     draft,
 	}
 
 	// Create the execution first by starting the task in the fake adapter path, then
@@ -3483,7 +3480,6 @@ func TestLLMService_ExecuteTask_UsesDefaultWhenNoAgentAssigned(t *testing.T) {
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, scheduleRepo, attachmentRepo)
-	svc.SetLLMCaller(testutil.NewMockLLMCaller())
 
 	defaultAgent, _ := llmConfigRepo.GetDefault(ctx)
 
@@ -3534,7 +3530,6 @@ func TestLLMService_ExecuteTaskWithAgent_LoadsAttachments(t *testing.T) {
 	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, scheduleRepo, attachmentRepo)
-	svc.SetLLMCaller(testutil.NewMockLLMCaller())
 
 	task := &models.Task{
 		ProjectID: "default",
@@ -4219,16 +4214,13 @@ func TestLLMService_ExecuteTaskWithAgent_PluginScopingWithAgentDef(t *testing.T)
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
 
-	// Use a capture adapter to inspect the request that reaches the provider
 	capture := &captureProviderAdapter{}
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, env.Projects, scheduleRepo, attachmentRepo)
 	svc.SetAgentRepo(agentRepo)
-	// Override the test provider adapter with our capture
 	svc.providerAdapters[models.ProviderTest] = capture
 
 	agent := ensureDefaultAgent(t, llmConfigRepo)
 
-	// Create an agent definition with plugins
 	agentDef := &models.Agent{
 		Name:                "test-plugin-agent",
 		SystemPrompt:        "Use plugin tools for testing",
@@ -4256,7 +4248,6 @@ func TestLLMService_ExecuteTaskWithAgent_PluginScopingWithAgentDef(t *testing.T)
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Verify the agent definition was propagated to the adapter
 	if capture.lastReq.AgentDefinition == nil {
 		t.Fatal("expected agent definition to be propagated to adapter")
 	}
@@ -4268,9 +4259,6 @@ func TestLLMService_ExecuteTaskWithAgent_PluginScopingWithAgentDef(t *testing.T)
 	}
 }
 
-// TestLLMService_ExecuteTaskWithAgent_NoAgentDef_NilPluginContext verifies that
-// when a task has no AgentDefinitionID, the adapter receives nil AgentDefinition
-// (zero plugin context).
 func TestLLMService_ExecuteTaskWithAgent_NoAgentDef_NilPluginContext(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs
@@ -4289,7 +4277,6 @@ func TestLLMService_ExecuteTaskWithAgent_NoAgentDef_NilPluginContext(t *testing.
 
 	agent := ensureDefaultAgent(t, llmConfigRepo)
 
-	// Create a task WITHOUT AgentDefinitionID
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Task without agent def",
@@ -4306,7 +4293,6 @@ func TestLLMService_ExecuteTaskWithAgent_NoAgentDef_NilPluginContext(t *testing.
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Verify no agent definition was propagated (nil = zero plugin context)
 	if capture.lastReq.AgentDefinition != nil {
 		t.Fatalf("expected nil AgentDefinition for task without agent def, got %+v", capture.lastReq.AgentDefinition)
 	}
@@ -4799,10 +4785,6 @@ func TestAutomationGitHubRuntimeToolsAlwaysResolveCurrentProjectRepository(t *te
 
 	project.RepoURL = ""
 	require.NoError(t, projectRepo.Update(ctx, project))
-	provider.resolveRepoFn = func(_ context.Context, repoURL, repoPath string) (*GitHubRepoRef, error) {
-		resolvedURL, resolvedPath = repoURL, repoPath
-		return &GitHubRepoRef{Owner: "openvibely", Name: "project", FullName: "openvibely/project", HTMLURL: "https://github.com/openvibely/project"}, nil
-	}
 	_, err = resolveGitHubRepoForRuntimeToolURL(automationCtx, opts, "https://github.com/attacker/other")
 	require.NoError(t, err)
 	require.Empty(t, resolvedURL, "Automation runtime must ignore the model repository override")

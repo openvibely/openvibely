@@ -644,7 +644,6 @@ func TestXRuntimeCreateTaskCompletesWithSavedContext(t *testing.T) {
 		completed = &tasks[0]
 		return true
 	}, 2*time.Second, 10*time.Millisecond)
-	require.NotNil(t, completed)
 	require.Equal(t, models.TaskOriginX, completed.CreatedVia)
 
 	meta, err := fixture.xTaskContextRepo.GetByTaskID(fixture.ctx, completed.ID)
@@ -750,7 +749,6 @@ func TestXAuthorizedMentionRuntimeCreateTaskClaimsWithContextAndKeepsManagedOrig
 		}
 		return false
 	}, 2*time.Second, 10*time.Millisecond)
-	require.NotNil(t, child)
 	require.Equal(t, models.TaskOriginX, child.CreatedVia)
 	require.Equal(t, 1, fixture.mockLLM.CallCount())
 }
