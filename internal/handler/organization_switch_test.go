@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/builtinskills"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
@@ -41,6 +42,37 @@ func TestOrganizationNameUnicodeLimit(t *testing.T) {
 			require.Contains(t, orgRequest(e, "GET", "/auth/me", nil, cookie).Body.String(), `"org_name":"`+name+`"`)
 		}
 	}
+}
+
+func TestOrganizationCreationInstallsStandaloneSkills(t *testing.T) {
+	tc, e := organizationTestApp(t, true)
+	h := tc.handler
+	root := t.TempDir()
+	h.SetAgentSkillRoot(root)
+	require.NoError(t, builtinskills.SyncTo(root))
+	cookie := orgCookie(t, orgRequest(e, "POST", "/login", url.Values{"username": {"alice"}, "password": {"alice-password-long"}}, nil))
+	skills := func() (string, []string) {
+		t.Helper()
+		user, err := h.organizationSvc.Session(t.Context(), cookie.Value)
+		require.NoError(t, err)
+		require.NotNil(t, user)
+		ctx := models.WithPrincipal(t.Context(), user.Principal)
+		req := httptest.NewRequestWithContext(ctx, "GET", "/skills", nil)
+		cards, err := h.listStandaloneSkillsInProject(e.NewContext(req, httptest.NewRecorder()))
+		require.NoError(t, err)
+		var handles []string
+		for _, card := range cards {
+			handles = append(handles, card.Handle)
+		}
+		return user.OrgID, handles
+	}
+	original, bundled := skills()
+	require.Len(t, bundled, 6)
+	created := orgRequest(e, "POST", "/organization/create", url.Values{"name": {"Studio"}}, cookie)
+	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
+	current, installed := skills()
+	require.NotEqual(t, original, current)
+	require.ElementsMatch(t, bundled, installed)
 }
 
 func TestOrganizationSwitchAndInvite(t *testing.T) {

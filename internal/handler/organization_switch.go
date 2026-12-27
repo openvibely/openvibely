@@ -6,8 +6,11 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/builtinskills"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
 )
 
 // Auth-off browsers have no login cookie. Use a separate opaque selection
@@ -56,6 +59,14 @@ func (h *Handler) SelectOrganization(c echo.Context) error {
 	id, err = h.organizationSvc.SelectOrganization(ctx, token, id, name)
 	if err != nil {
 		return orgActionError(err)
+	}
+	if name != "" {
+		p.OrgID, p.Role = id, "owner"
+		files := service.AgentFileRoots(models.WithPrincipal(ctx, p), h.agentSkillRoot, "")
+		if err := builtinskills.SyncStandaloneTo(files.Global); err != nil {
+			// Creation has committed. Startup synchronization will retry.
+			applog.Infof("warning: failed to sync built-in skills for organization %s: %v", id, err)
+		}
 	}
 	return c.JSON(http.StatusOK, map[string]string{"org_id": id})
 }
