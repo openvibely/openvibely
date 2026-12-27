@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageintegration"
@@ -618,4 +619,61 @@ func TestQueuedChatAdvancesPastRevokedSender(t *testing.T) {
 		return err == nil && run != nil && run.Status == models.ExecCompleted && run.AuthorUserID == models.BootstrapUserID && run.PromptSent == "authorized message"
 	}, 3*time.Second, 10*time.Millisecond)
 	require.Equal(t, 1, caller.CallCount())
+}
+
+func TestEmailVerifiedTurnAccess(t *testing.T) {
+	h, _, _, env := setupTestHandlerWithStores(t)
+	p := createProject(t, h, "Email signed turns")
+	actor := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"}
+	ctx := models.WithPrincipal(t.Context(), actor)
+	db := env.ChannelConnections
+	r := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	access := service.NewProjectAccessService(env.ProjectAccess)
+	r.ConfigureConnections(db, nil, db.Authorize)
+	r.SetProjectAuthorization(access, false)
+	r.OpenNative(nil, nil, "")
+	h.SetProjectAccessService(access)
+	h.SetAuthMode(auth.AuthModeLocal)
+	h.SetRunIdentityStore(env.RunIdentities)
+	h.SetChannelMessageRouter(r)
+	c := channel.Connection{ID: "mail", Provider: "email", Account: "team@example.org", Scope: "imap.example.org", CredentialRef: "channel_mailboxes", OwnerKind: "organization", OwnerID: actor.OrgID, Enabled: true, Revision: 1}
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, p.ID, c.ID, true, false, 0))
+	require.NoError(t, db.Acquire(ctx, c, "lease"))
+	setMode := func(mode, user string) {
+		changes := []channel.Changes{{Provider: "email"}}
+		rows, err := db.Permissions(ctx, p.ID, changes, false)
+		require.NoError(t, err)
+		changes[0].Version = rows[0].Version
+		changes[0].Edits = []channel.Edit{{IDs: []string{c.ID}, Field: "inbound.sender", Op: "mode", Mode: mode, RunAs: user}}
+		_, err = db.Permissions(ctx, p.ID, changes, true)
+		require.NoError(t, err)
+	}
+	setMode("all", actor.UserID)
+	o, err := db.Resolve(ctx, p.ID, "email", c.ID)
+	require.NoError(t, err)
+	const sender = "sender@example.com"
+	o.Principal, o.Sender, o.Conversation, o.TargetKind, o.AdmissionTarget, o.EmailVerified = actor.UserID, sender, sender, "email", sender, true
+	task := models.Task{ProjectID: p.ID, CreatedVia: models.TaskOriginEmail, Title: "Verified mail", Category: models.CategoryChat, Status: models.StatusRunning, Priority: 2}
+	exec := models.Execution{Status: models.ExecRunning, PromptSent: "hello"}
+	ok, err := db.Accept(ctx, channel.Event{Origin: o, ID: "event", Kind: "mail", Lease: "lease", TargetKind: "email", WorkKind: "task"}, func(tx persistence.Tx) (string, error) {
+		if err := env.Tasks.CreateInTx(ctx, tx, &task); err != nil {
+			return "", err
+		}
+		exec.TaskID = task.ID
+		if err := env.Executions.CreateInTx(ctx, tx, &exec); err != nil {
+			return "", err
+		}
+		return task.ID, db.Remember(ctx, tx, "execution", exec.ID, o)
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+	params := streamingResponseParams{TaskID: task.ID, ExecID: exec.ID, ProjectID: p.ID, ChannelReply: service.ChannelReplyContext{Source: "email", ConnectionID: c.ID, EmailFrom: sender}}
+	require.True(t, isVerifiedChannelRun(params))
+	require.NoError(t, h.requireFollowupAccess(ctx, params))
+	params.ChannelReply.EmailFrom = "forged@example.org"
+	require.ErrorIs(t, h.requireFollowupAccess(ctx, params), authz.ErrDenied)
+	params.ChannelReply.EmailFrom = sender
+	setMode("off", "")
+	require.ErrorIs(t, h.requireFollowupAccess(ctx, params), authz.ErrDenied)
 }

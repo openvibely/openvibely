@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
@@ -3483,6 +3484,12 @@ func (h *Handler) executeChatTaskCreationRequests(ctx context.Context, execID, p
 	}
 	deferredRequestIndexes := h.deferActiveTasksWithAttachments(taskRequests, chatAtts, agents)
 
+	if reply := firstChannelReply(channelReply); reply.Source == models.TaskOriginEmail && h.authMode != auth.AuthModeDisabled && h.projectAccessSvc != nil {
+		ctx, err = h.emailTaskContext(ctx, execID, projectID, reply)
+		if err != nil {
+			return "Email authorization unavailable. No tasks were created.", 0
+		}
+	}
 	createdResults, summary := h.executeChatTaskCreationsWithAttachments(ctx, taskRequests, projectID, execID, agents)
 	createdTasks := tasksFromCreationResults(createdResults)
 	h.applyChannelOriginToCreatedTasks(ctx, createdTasks, firstChannelReply(channelReply))

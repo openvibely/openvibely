@@ -75,9 +75,6 @@ func authorizeGitHubRuntime(ctx context.Context, opts githubIssueRuntimeOptions,
 		if task == nil || task.ProjectID != projectID {
 			return ctx, authz.ErrDenied
 		}
-		if !worker.runAuthOff && authz.UnmappedChannelOrigin(task.CreatedVia) {
-			return ctx, authz.ErrDenied
-		}
 		if !worker.runAuthOff && authz.VerifiedChannelOrigin(task.CreatedVia) {
 			if err := worker.runIdentities.RequireChannelTaskProvenance(ctx, task.ID); err != nil {
 				return ctx, err

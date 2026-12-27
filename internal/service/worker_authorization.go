@@ -68,9 +68,6 @@ func (w *WorkerService) userRunPrincipalContext(ctx context.Context, task models
 type runExecutionKey struct{}
 
 func (w *WorkerService) checkRunPermission(ctx context.Context, task models.Task) error {
-	if w.runOrganizations != nil && !w.runAuthOff && authz.UnmappedChannelOrigin(task.CreatedVia) {
-		return authz.ErrDenied
-	}
 	if w.runOrganizations != nil && !w.runAuthOff && authz.VerifiedChannelOrigin(task.CreatedVia) {
 		if w.runIdentities == nil {
 			return authz.ErrDenied

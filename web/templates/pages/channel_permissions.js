@@ -495,8 +495,21 @@
       ({ a }) => a.id && (!a.values[key].inherits_mode || (f.list && !a.values[key].inherits_list)),
     );
     const customLists = targets.filter((r) => r.a.id && f.list && !r.a.values[key].inherits_list);
+    const emailActors = key === 'inbound.sender' && targets.some((r) => r.p.require_run_as);
+    function actorPicker(name, current) {
+      const select = el('select', null, 'select select-bordered select-sm');
+      select.setAttribute('aria-label', name);
+      select.add(new Option('Choose user', ''));
+      for (const user of $('[data-users]').content.querySelectorAll('[data-user]')) {
+        select.add(new Option(user.textContent, user.dataset.user));
+      }
+      if (current) select.value = current;
+      select.required = true;
+      return select;
+    }
+    const defaultActor = emailActors && actorPicker('Run as for Allow all', multi ? '' : v.run_as);
     const original = multi ? [] : v.members || [];
-    const members = original.slice();
+    const members = original.map((m) => ({ ...m }));
     const rebind = new Set();
     function listEdits() {
       // Leave unchanged members and their verified assignments untouched.
@@ -504,7 +517,9 @@
       const after = new Set(members.map((m) => m.id));
       const edits = [];
       for (const [operation, from, to] of [['remove', before, after], ['add', after, before]]) {
-        const delta = [...from].filter((id) => !to.has(id) || rebind.has(id)).map((id) => ({ id }));
+        const delta = [...from].filter((id) => !to.has(id) || rebind.has(id)).map((id) =>
+          operation === 'add' && emailActors ? members.find((m) => m.id === id) : { id },
+        );
         if (delta.length) edits.push({ p, edit: { ids: [a.id], field: key, op: operation, members: delta } });
       }
       return edits;
@@ -550,10 +565,16 @@
         bulk.append(
           pick('Setting', options, '', (m) => {
             if (m === 'defaults') stage(m, {}, custom);
-            else if (m) stage('mode', { mode: m }, allowed(m));
+            else if (m === 'all' && emailActors) {
+              if (!defaultActor.reportValidity()) return;
+              const groups = allowed(m);
+              update(groups.map((r) => ({ p:r.p, edit:{ ids:[r.a.id], field:key, op:'mode', mode:m,
+                ...(r.p.require_run_as ? {run_as:defaultActor.value} : {}) } })));
+            } else if (m) stage('mode', { mode: m }, allowed(m));
           }),
         );
       }
+      if (emailActors && !listOp) bulk.append('Email · Run as for Allow all', defaultActor);
       return;
     }
     operation(f.list ? 'Use defaults' : `Use default (${label(base.mode)})`, custom, (t) =>
@@ -562,10 +583,16 @@
     for (const mode of f.modes) {
       const b = operation(label(mode), targets, () => {
         const edits = listEdits();
-        edits.push({ p, edit: { ids: [a.id], field: key, op: 'mode', mode } });
+        if (emailActors && mode === 'all' && !defaultActor.reportValidity()) return;
+        edits.push({ p, edit: { ids: [a.id], field: key, op: 'mode', mode,
+          ...(emailActors && mode === 'all' ? {run_as:defaultActor.value} : {}) } });
         update(edits);
       }, mode === v.mode);
       if (mode === v.mode && a.id && !v.inherits_mode) b.classList.add('cp-custom');
+    }
+    if (emailActors) {
+      items.push(el('small', 'Run as for Allow all'), defaultActor,
+        el('small', 'Requires signed email (DKIM). Any verified sender can trigger work under this user with Allow all.', 'block'));
     }
     if (f.list) {
       operation(`Reset list to default (${base.count})`, customLists, (t) => stage('reset_list', {}, t));
@@ -629,6 +656,14 @@
         members.forEach((m, i) => {
           const row = el('div', null, 'cp-line');
           row.append(el('span', m.id));
+          if (emailActors && op !== 'remove') {
+            const actor = actorPicker('Run as for ' + m.id, m.run_as);
+            actor.onchange = () => {
+              m.run_as = actor.value;
+              if (!multi && original.some((old) => old.id === m.id)) rebind.add(m.id);
+            };
+            row.append('Run as', actor);
+          }
           if (p.provider !== 'email' && key === 'inbound.sender' && op !== 'remove') {
             const unverified = !multi && !rebind.has(m.id) && v.unverified_ids?.includes(m.id);
             const binding = el('output', unverified ? 'Unverified' : m.run_as ? userLabel(m.run_as) : 'Checking…');
@@ -680,6 +715,9 @@
         async () => {
           if (!multi) {
             const edits = listEdits();
+            if (emailActors && v.mode === 'all' && defaultActor.value && defaultActor.value !== v.run_as) {
+              edits.push({p, edit:{ids:[a.id],field:key,op:'mode',mode:'all',run_as:defaultActor.value}});
+            }
             if (edits.length) return update(edits);
           }
           if (!multi || (op !== 'replace' && !members.length)) {
@@ -736,9 +774,9 @@
     const lines = ['Channel permissions · ' + project.selectedOptions[0].textContent.trim()];
     if (busy) lines.push('A request is still in progress. Check the saved permissions before reapplying changes.');
     for (const { provider, edits } of pendingChanges || changes) {
-      for (const { ids, field, op, mode, members } of edits) {
+      for (const { ids, field, op, mode, members, run_as } of edits) {
         const accounts = ids.map((id) => id || 'Defaults').join(', ');
-        const values = members?.map((m) => m.id).join(', ');
+        const values = run_as || members?.map((m) => m.run_as ? `${m.id} (Run as ${m.run_as})` : m.id).join(', ');
         lines.push([label(provider), accounts, field, label(mode || op), values].filter(Boolean).join(' · '));
       }
     }

@@ -105,6 +105,37 @@ func (s *ChannelStore) Mailbox(ctx context.Context, c channel.Connection) ([]byt
 	return sealed, err
 }
 
+// EmailActor is a header-only preflight. The signed message and current
+// delegation are checked again at handoff. Lookup errors remain retryable.
+func (s *ChannelStore) EmailActor(ctx context.Context, o channel.Origin, sender string) (models.Principal, error) {
+	if s.emailAuthOff || o.Provider != "email" || !channel.ValidAddress(sender) {
+		return models.Principal{}, channel.ErrUnavailable
+	}
+	d, _, err := readRules(ctx, s.db, o.Project, "email")
+	if err != nil {
+		return models.Principal{}, err
+	}
+	actor := d.EmailActor(o.ConnectionID, sender)
+	if actor == "" {
+		return models.Principal{}, channel.ErrEmailSenderDenied
+	}
+	role, err := projectRole(ctx, s.db, actor, o.Project)
+	if err != nil {
+		return models.Principal{}, err
+	}
+	if role != "owner" && role != "maintainer" && role != "editor" {
+		return models.Principal{}, channel.ErrEmailSenderDenied
+	}
+	u, err := NewOrganizationRepo(s.db).UserByID(ctx, actor)
+	if err != nil {
+		return models.Principal{}, err
+	}
+	if u == nil || u.Disabled {
+		return models.Principal{}, channel.ErrEmailSenderDenied
+	}
+	return u.Principal, nil
+}
+
 // SwitchEmailProject moves the sender route recorded by Accept. A stale turn
 // cannot redirect a conversation that has already moved to another project.
 func (s *ChannelStore) SwitchEmailProject(ctx context.Context, o channel.Origin, project string) error {

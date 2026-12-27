@@ -50,17 +50,21 @@ func (n *NativeAccounts) openMailbox(ctx context.Context, c channel.Connection) 
 func (m *mailboxRuntime) Identity() (string, string) { return m.c.Scope, m.c.Account }
 func (m *mailboxRuntime) Close()                     {}
 func (m *mailboxRuntime) ReadyOnPulse() bool {
-	return m.base.channelMessageRouter.authOff && !m.base.requiresVerifiedEmailIdentity()
+	return m.base.channelMessageRouter.native != nil
 }
 func (m *mailboxRuntime) AutomaticRepliesEnabled() bool {
-	return m.cfg.SendResponses && m.ReadyOnPulse()
+	return m.cfg.SendResponses
 }
 func (m *mailboxRuntime) Run(ctx context.Context, g channel.Generation) error {
 	if !m.ReadyOnPulse() {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: m.c.OwnerID})
+	if m.base.requiresVerifiedEmailIdentity() {
+		ctx = persistence.WithMaintenanceOrg(ctx, m.c.OwnerID)
+	} else {
+		ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: m.c.OwnerID})
+	}
 	ctx = context.WithValue(ctx, mailboxKey{}, mailboxPoll{m.c, g.Lease})
 	ticker := time.NewTicker(m.cfg.PollInterval)
 	defer ticker.Stop()
@@ -112,7 +116,7 @@ func (m *mailboxRuntime) Send(ctx context.Context, a channel.Action) channel.Res
 func (s *EmailService) mailEvent(ctx context.Context, p mailboxPoll, msg EmailInboundMessage, key string) (channel.Event, error) {
 	r := s.channelMessageRouter
 	sender := strings.ToLower(strings.TrimSpace(msg.FromAddress))
-	if !r.authOff || s.requiresVerifiedEmailIdentity() || containsEmailHeaderControl(msg.FromAddress) || !channel.ValidAddress(sender) || key == "" || containsEmailHeaderControl(msg.Subject) {
+	if r == nil || s.requiresVerifiedEmailIdentity() && !msg.verified || containsEmailHeaderControl(msg.FromAddress) || !channel.ValidAddress(sender) || key == "" || containsEmailHeaderControl(msg.Subject) {
 		return channel.Event{}, channel.ErrUnavailable
 	}
 	o, selected := ctx.Value(mailDestinationKey{}).(channel.Origin)
@@ -128,7 +132,13 @@ func (s *EmailService) mailEvent(ctx context.Context, p mailboxPoll, msg EmailIn
 	if err != nil || o.Revision != p.c.Revision || o.Account != p.c.Account || o.Scope != p.c.Scope {
 		return channel.Event{}, channel.ErrUnavailable
 	}
-	o.Principal = models.BootstrapUserID
+	if !r.authOff {
+		if r.native == nil || !msg.verified || !o.EmailVerified || o.Principal == "" {
+			return channel.Event{}, channel.ErrUnavailable
+		}
+	} else {
+		o.Principal = models.BootstrapUserID
+	}
 	o.TargetKind = "email"
 	o.Sender = sender
 	o.AdmissionTarget = sender
@@ -154,7 +164,7 @@ func (s *EmailService) acceptMail(ctx context.Context, e channel.Event, kind str
 
 // EmailInputTools restores the verified mailbox and sender after queue promotion.
 func (r *ChannelMessageRouter) EmailInputTools(ctx context.Context, input models.ThreadInput) *llmcontracts.RuntimeTools {
-	if r == nil || !r.authOff || r.native == nil || r.native.mail == nil || input.Source != models.TaskOriginEmail || input.ConnectionID == "" {
+	if r == nil || r.native == nil || r.native.mail == nil || input.Source != models.TaskOriginEmail || input.ConnectionID == "" {
 		return nil
 	}
 	o, err := r.connections.Origin(ctx, "input", input.ID)
@@ -179,7 +189,7 @@ func (r *ChannelMessageRouter) EmailProjectStatus(ctx context.Context, project s
 		}
 		status.Configured = true
 		status.Running = status.Running || a.Running
-		if r.authOff && a.Running && a.Mailbox != nil && a.Mailbox.SendResponses {
+		if a.Running && a.Mailbox != nil && a.Mailbox.SendResponses {
 			status.SendResponses = true
 		}
 	}

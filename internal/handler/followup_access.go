@@ -9,6 +9,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
@@ -99,8 +100,10 @@ func (h *Handler) requireFollowupAccess(ctx context.Context, params streamingRes
 	if task == nil || task.ProjectID != params.ProjectID {
 		return authz.ErrDenied
 	}
-	if h.authMode != auth.AuthModeDisabled && (authz.UnmappedChannelOrigin(task.CreatedVia) || authz.UnmappedChannelOrigin(params.ChannelReply.Source)) {
-		return authz.ErrDenied
+	if h.authMode != auth.AuthModeDisabled && isEmailChannelRun(params) {
+		if _, err := h.emailTaskContext(ctx, params.ExecID, params.ProjectID, params.ChannelReply); err != nil {
+			return err
+		}
 	}
 	if h.authMode != auth.AuthModeDisabled && authz.VerifiedChannelOrigin(task.CreatedVia) {
 		if h.runIdentities == nil {
@@ -175,7 +178,11 @@ func isDiscordChannelRun(params streamingResponseParams) bool {
 }
 
 func isVerifiedChannelRun(params streamingResponseParams) bool {
-	return isSlackChannelRun(params) || isDiscordChannelRun(params) || params.ChannelReply.Source == models.TaskOriginTelegram || params.Surface == chatcontrol.SurfaceTelegram
+	return isEmailChannelRun(params) || isSlackChannelRun(params) || isDiscordChannelRun(params) || params.ChannelReply.Source == models.TaskOriginTelegram || params.Surface == chatcontrol.SurfaceTelegram
+}
+
+func isEmailChannelRun(params streamingResponseParams) bool {
+	return params.ChannelReply.Source == models.TaskOriginEmail || params.Surface == chatcontrol.SurfaceEmail
 }
 
 func isSlackChannelRun(params streamingResponseParams) bool {
@@ -187,4 +194,18 @@ func (h *Handler) followupAuthorizationContext(ctx context.Context) context.Cont
 		return models.WithRequiredReviewerIdentity(ctx)
 	}
 	return ctx
+}
+
+// Only a verified execution may carry an email sender into another task.
+func (h *Handler) emailTaskContext(ctx context.Context, execution, project string, reply service.ChannelReplyContext) (context.Context, error) {
+	if execution == "" || reply.Source != models.TaskOriginEmail || reply.ConnectionID == "" {
+		return ctx, authz.ErrDenied
+	}
+	bound, err := h.channelMessageRouter.ForWork("", execution).FollowupContext(ctx, reply)
+	o, ok := persistence.FollowupOrigin(bound)
+	actor, hasActor := models.PrincipalFromContext(ctx)
+	if err != nil || !ok || !hasActor || !o.EmailVerified || o.Principal != actor.UserID || o.Project != project || o.Sender != reply.EmailFrom || o.ConnectionID != reply.ConnectionID {
+		return ctx, authz.ErrDenied
+	}
+	return bound, nil
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
@@ -112,6 +113,13 @@ func (r *RunIdentityRepo) RequireChannelTaskProvenance(ctx context.Context, task
 	if err != nil {
 		return err
 	}
+	if origin == models.TaskOriginEmail {
+		o, err := readChannelOrigin(ctx, r.db, "task", taskID)
+		if err != nil {
+			return err
+		}
+		return requireEmailDelegation(ctx, r.db, o)
+	}
 	if origin == models.TaskOriginTelegram {
 		return requireTelegramTaskProvenance(ctx, r.db, taskID)
 	}
@@ -144,6 +152,13 @@ func checkExecutionGoal(ctx context.Context, tx sqlExecutor, executionID, taskID
 	}
 	if !valid {
 		return persistence.ErrProjectDenied
+	}
+	if o, err := readChannelOrigin(ctx, tx, "execution", executionID); err != nil {
+		return err
+	} else if o.EmailVerified {
+		if err := requireEmailDelegation(ctx, tx, o); err != nil {
+			return err
+		}
 	}
 	if err := requireReviewerExecution(ctx, tx, executionID); err != nil {
 		return err
@@ -216,4 +231,15 @@ func (r *RunIdentityRepo) FinishRevoked(ctx context.Context, task, execution str
 		_, err = tx.ExecContext(ctx, `UPDATE tasks SET status=?,category=CASE WHEN category='active' THEN 'completed' ELSE category END,updated_at=datetime('now'),completed_at=datetime('now') WHERE id=? AND status='running' AND NOT EXISTS(SELECT 1 FROM executions WHERE task_id=? AND (history_order>(SELECT history_order FROM executions WHERE id=?) OR status IN ('queued','running')))`, status, task, task, execution)
 		return err
 	})
+}
+
+func requireEmailDelegation(ctx context.Context, q sqlExecutor, o channel.Origin) error {
+	actor, ok := models.PrincipalFromContext(ctx)
+	if !ok || o.Provider != "email" || !o.EmailVerified || o.Assignment == 0 || o.Principal != actor.UserID || o.Sender == "" {
+		return persistence.ErrProjectDenied
+	}
+	if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: "email", Target: o.Sender}); err != nil {
+		return persistence.ErrProjectDenied
+	}
+	return nil
 }

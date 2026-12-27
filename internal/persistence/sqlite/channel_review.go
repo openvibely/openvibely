@@ -48,7 +48,7 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 		return err == nil && live == m
 	}
 	if o.Provider == "email" && ref == "channel_mailboxes" {
-		if !channel.ValidAddress(a.Target) || o.Sender != "" && (o.Principal != models.BootstrapUserID || !verify("inbound.sender", channel.Member{ID: o.Sender})) {
+		if !channel.ValidAddress(a.Target) || o.Sender != "" && (!o.EmailVerified && o.Principal != models.BootstrapUserID || !verify("inbound.sender", channel.Member{ID: o.Sender})) {
 			return 0, channel.ErrUnavailable
 		}
 	} else if o.Sender != "" && o.Provider != "webhook" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: o.Principal}) {
@@ -60,6 +60,9 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	d, rev, err := readRules(ctx, q, o.Project, o.Provider)
 	if err != nil {
 		return 0, err
+	}
+	if o.Provider == "email" && o.EmailVerified && o.Sender != "" && d.EmailActor(o.ConnectionID, o.Sender) != o.Principal {
+		return 0, channel.ErrEmailSenderDenied
 	}
 	return rev, d.Evaluate(a, verify)
 }
@@ -109,7 +112,7 @@ func matchesChannelReview(ctx context.Context, q sqlExecutor, id, outcome string
 }
 
 func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
-	if a.Origin.Provider == "email" && a.Origin.Sender != "" && !s.emailAuthOff {
+	if a.Origin.Provider == "email" && a.Origin.Sender != "" && !s.emailAuthOff && !a.Origin.EmailVerified {
 		return channel.ErrUnavailable
 	}
 	var pendingID string

@@ -338,7 +338,10 @@ func rememberChannel(ctx context.Context, q sqlExecutor, kind, id string, o chan
 func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(persistence.Tx) (string, error)) (bool, error) {
 	o := e.Origin
 	if o.Provider == "email" && !s.emailAuthOff {
-		return false, channel.ErrUnavailable
+		actor, _ := models.PrincipalFromContext(ctx)
+		if !o.EmailVerified || o.Principal != actor.UserID {
+			return false, channel.ErrUnavailable
+		}
 	}
 	if e.Lease == "" || e.ID == "" || e.Kind == "" || o.Sender == "" || o.Principal == "" || work == nil {
 		return false, channel.ErrUnavailable

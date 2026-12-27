@@ -2,9 +2,11 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
-
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
@@ -12,6 +14,9 @@ import (
 // consuming an instruction. External reviewer trust is independent of the
 // application user who forwarded it, including for legacy anonymous inputs.
 func requireInputProvenance(ctx context.Context, tx sqlExecutor, inputID string) error {
+	if err := requireEmailInput(ctx, tx, inputID); err != nil {
+		return err
+	}
 	if _, _, err := telegramInputContext(ctx, tx, inputID); err != nil {
 		return err
 	}
@@ -83,6 +88,38 @@ func requireReviewerExecution(ctx context.Context, tx sqlExecutor, executionID s
 		return err
 	}
 	if revoked {
+		return persistence.ErrProjectDenied
+	}
+	return nil
+}
+
+// Check both queue promotion and steering against the original delegation.
+func requireEmailInput(ctx context.Context, tx sqlExecutor, id string) error {
+	var raw []byte
+	var author, sender string
+	err := tx.QueryRowContext(ctx, `SELECT o.origin,i.author_user_id,COALESCE(i.email_from,'') FROM thread_inputs i
+ LEFT JOIN channel_origins o ON o.kind='input' AND o.resource_id=i.id AND o.project_id=i.project_id AND o.connection_id=i.channel_connection_id
+ WHERE i.id=? AND i.source='email' AND i.channel_connection_id<>''`, id).Scan(&raw, &author, &sender)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var o channel.Origin
+	if json.Unmarshal(raw, &o) != nil || o.Provider != "email" || o.Sender != sender {
+		return persistence.ErrProjectDenied
+	}
+	if !o.EmailVerified {
+		if models.RequiredReviewerIdentity(ctx) {
+			return persistence.ErrProjectDenied
+		}
+		return nil
+	}
+	if o.Principal != author {
+		return persistence.ErrProjectDenied
+	}
+	if _, err := checkChannelAction(ctx, tx, channel.Action{Origin: o, Operation: "ingest", Kind: "email", Target: o.Sender}); err != nil {
 		return persistence.ErrProjectDenied
 	}
 	return nil

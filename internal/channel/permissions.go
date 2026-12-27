@@ -21,6 +21,7 @@ type Member struct {
 
 // nil Members inherits. A non-nil empty slice is an explicit denial in list mode.
 type Rule struct {
+	RunAs   string   `json:"run_as,omitempty"` // Inherited together with Allow all.
 	Mode    string   `json:"mode"`
 	Members []Member `json:"members"`
 }
@@ -53,6 +54,7 @@ type FilterCounts struct {
 	CustomList int            `json:"custom_list"`
 }
 type Snapshot struct {
+	RequireRunAs    bool                    `json:"require_run_as,omitempty"`
 	CanEditDefaults bool                    `json:"can_edit_defaults"`
 	Operations      []Capability            `json:"operations"`
 	Filters         map[string]FilterCounts `json:"filters"`
@@ -69,6 +71,7 @@ type Snapshot struct {
 	Changed         []string                `json:"changed_ids"`
 }
 type Edit struct {
+	RunAs   string   `json:"run_as,omitempty"`
 	IDs     []string `json:"ids"`
 	Field   string   `json:"field"`
 	Op      string   `json:"op"`
@@ -143,7 +146,7 @@ func (d Document) Resolve(id, key string, f Field) Effective {
 	base, own := d[""][key], d[id][key]
 	v := Effective{Rule: own, InheritsMode: id != "" && own.Mode == "", InheritsList: id != "" && f.List && own.Members == nil}
 	if v.Mode == "" {
-		v.Mode = base.Mode
+		v.Mode, v.RunAs = base.Mode, base.RunAs
 	}
 	if v.Mode == "" {
 		v.Mode = f.Modes[0]
@@ -170,7 +173,7 @@ func (d Document) Apply(id string, e Edit, f Field) error {
 		if !slices.Contains(f.Modes, e.Mode) {
 			return ErrInvalidPolicy
 		}
-		r.Mode = e.Mode
+		r.Mode, r.RunAs = e.Mode, e.RunAs
 	case "defaults":
 		if id == "" {
 			return ErrInvalidPolicy
@@ -236,6 +239,22 @@ func (d Document) Apply(id string, e Edit, f Field) error {
 		d[id][e.Field] = r
 	}
 	return nil
+}
+
+// EmailActor resolves only explicit delegations. Never substitute the mailbox owner.
+func (d Document) EmailActor(id, sender string) string {
+	v := d.Resolve(id, "inbound.sender", Fields("email")["inbound.sender"])
+	switch v.Mode {
+	case "all":
+		return v.RunAs
+	case "list":
+		for _, m := range v.Members {
+			if m.ID == sender {
+				return m.RunAs
+			}
+		}
+	}
+	return ""
 }
 
 // Evaluate combines every applicable gate. The caller separately verifies the

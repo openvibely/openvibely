@@ -100,6 +100,20 @@ func TestEmailPermissionSenderBrowser(t *testing.T) {
 	require.True(t, v.InheritsMode)
 	require.False(t, v.InheritsList)
 	require.Equal(t, []channel.Member{{ID: "new@example.org"}}, v.Members)
+	h.SetOrganizationService(service.NewOrganizationService(env.Organizations, "secret"))
+	router.SetProjectAuthorization(service.NewProjectAccessService(env.ProjectAccess), false)
+	router.OpenNative(nil, nil, "")
+	checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
+ q('.cp-field').click();pick('Run as for new@example.org','local-owner');click('Access list');
+ await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
+ q('.cp-field').click();pick('Run as for Allow all','local-owner');click('Allow all');
+ await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
+ `)
+	rows, err = db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "email"}}, false)
+	require.NoError(t, err)
+	v = rows[0].Accounts[0].Values["inbound.sender"]
+	require.Equal(t, models.BootstrapUserID, v.RunAs)
+	require.Equal(t, []channel.Member{{ID: "new@example.org", RunAs: models.BootstrapUserID}}, v.Members)
 }
 
 func checkPermissionsBrowser(t *testing.T, chrome string, e http.Handler, actor models.Principal, project, checks string) {

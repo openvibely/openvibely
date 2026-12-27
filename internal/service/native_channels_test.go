@@ -227,7 +227,7 @@ func TestNativeChannelMailboxes(t *testing.T) {
 	r.native.db.SetEmailAuthOff(false)
 	_, err = h.svc.mailEvent(ctx, mailboxPoll{c: b}, EmailInboundMessage{FromAddress: sender}, "event")
 	require.Error(t, err)
-	require.NotContains(t, nativePolicy(t, ctx, db, project, "email").Fields, "inbound.sender")
+	require.True(t, nativePolicy(t, ctx, db, project, "email").RequireRunAs)
 }
 func TestNativeChannelGitHub(t *testing.T) {
 	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)

@@ -33,6 +33,7 @@ type Assignment struct {
 }
 
 type Origin struct {
+	EmailVerified                                       bool   `json:",omitempty"`
 	EmailSubject, EmailReferences, EmailSession         string `json:",omitempty"`
 	AdmissionTarget                                     string `json:",omitempty"` // Native route can differ from the reply conversation.
 	Project, Provider, ConnectionID, Account, Scope     string

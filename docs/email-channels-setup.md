@@ -11,7 +11,11 @@ OpenVibely can poll a dedicated email inbox with IMAP and reply by SMTP. Email m
 5. Set the polling interval (15 seconds by default, minimum 5). Automatic task replies are on by default. Turning them off leaves explicit sends available under the existing outbound permissions.
 6. Assign the mailbox to a project. In **Channels → Permissions → Inbound → Senders**, enter addresses for the mailbox or the Email provider default. Choose **Access list** to admit those senders. Editing the list alone leaves the mode unchanged.
 
-**Off** blocks inbound triggers. **Allow all** admits any valid sender subject to project and identity checks. Previously globally restricted Allow all policies become Access lists on upgrade. Select Allow all again only if you intend to expand access. With OpenVibely authentication enabled, Email is outbound only because a sender address cannot verify an application identity.
+**Off** blocks inbound triggers. **Allow all** admits any valid sender subject to project and identity checks. Previously globally restricted Allow all policies become Access lists on upgrade. Select Allow all again only if you intend to expand access.
+
+When OpenVibely requires login, select **Run as** for each Access list address or choose a default **Run as for Allow all**. Each assigned project checks its own rules. The selected user must have edit access. Missing or revoked mappings block execution. Allow all lets any sender who passes verification trigger work with the selected user’s privileges, so use a user with limited access.
+
+OpenVibely checks the message’s DKIM signature using DNS. The signing domain must match the From domain exactly and sign the body, From, Message-ID and any Subject, Content-Type and Content-Transfer-Encoding headers. A signed To or Cc must include the mailbox address, so Bcc-only messages cannot trigger work. Some providers and forwarding services omit required signatures. Those messages stay unread and do not trigger work. DKIM verifies the signing domain, not the individual behind an address. Only delegate to senders whose domain you trust to enforce sender addresses.
 
 ## Outbound Targets
 

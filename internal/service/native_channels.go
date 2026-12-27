@@ -30,6 +30,7 @@ type nativeStore interface {
 	MailboxAssigned(context.Context, channel.Connection) (bool, error)
 	Mailbox(context.Context, channel.Connection) ([]byte, error)
 	SetEmailAuthOff(bool)
+	EmailActor(context.Context, channel.Origin, string) (models.Principal, error)
 	SwitchEmailProject(context.Context, channel.Origin, string) error
 	ResolveGitHub(context.Context, string, string, string) (channel.Origin, string, error)
 	GitHubCurrent(context.Context, channel.Action) error
@@ -162,10 +163,6 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 				}
 			case "disconnected":
 				status = "Disconnected"
-			case "ready":
-				if !r.authOff || r.native.mail.requiresVerifiedEmailIdentity() {
-					status = "Outbound only"
-				}
 			}
 		}
 		c.Config = ""

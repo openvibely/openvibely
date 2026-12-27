@@ -216,6 +216,7 @@ type emailInboundReceiptBatchStore interface {
 }
 
 type EmailService struct {
+	emailLookupTXT func(context.Context, string) ([]string, error)
 	localServiceGate
 	resolveFixtureProject      func(context.Context, string) (string, bool, error)
 	projectRepo                persistence.ProjectStore
@@ -265,6 +266,7 @@ type EmailRuntimeConfig struct {
 }
 
 type EmailInboundMessage struct {
+	verified      bool
 	FromName      string
 	FromAddress   string
 	Subject       string
@@ -355,7 +357,10 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 	if _, ok := ctx.Value(mailboxKey{}).(mailboxPoll); s.channelMessageRouter != nil && !ok {
 		return channel.ErrUnavailable
 	}
-	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
+	if ctx.Err() != nil {
+		return channel.ErrUnavailable
+	}
+	if s.requiresVerifiedEmailIdentity() && (s.channelMessageRouter == nil || s.channelMessageRouter.authOff || s.channelMessageRouter.native == nil) {
 		return channel.ErrUnavailable
 	}
 	client, err := s.connectIMAP(ctx, cfg)
@@ -366,7 +371,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 	defer logoutEmailIMAP(ctx, client)
 	stop := context.AfterFunc(ctx, func() { terminateEmailIMAPClient(client) })
 	defer stop()
-	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
+	if ctx.Err() != nil {
 		return channel.ErrUnavailable
 	}
 	mailbox, err := client.Select("INBOX", false)
@@ -374,7 +379,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 		applog.Infof("[email] select inbox failed: %v", err)
 		return err
 	}
-	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
+	if ctx.Err() != nil {
 		return channel.ErrUnavailable
 	}
 	uids, err := client.UidSearch(unseenCriteria())
@@ -385,7 +390,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 	if len(uids) == 0 {
 		return ctx.Err()
 	}
-	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
+	if ctx.Err() != nil {
 		return channel.ErrUnavailable
 	}
 	metadata, err := fetchEmailMessageMetadata(client, uids)
@@ -393,7 +398,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 		applog.Infof("[email] fetch message metadata failed: %v", err)
 		return err
 	}
-	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
+	if ctx.Err() != nil {
 		return channel.ErrUnavailable
 	}
 
@@ -405,7 +410,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 	}
 	selfAddress := persistence.NormalizeEmailAddress(cfg.Address)
 	acknowledgementSet, unresolved, pollErr := s.filterEmailReceiptCandidates(ctx, mailboxIdentity, mailbox.UidValidity, metadata)
-	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
+	if ctx.Err() != nil {
 		return channel.ErrUnavailable
 	}
 
@@ -421,12 +426,12 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 		for _, candidate := range unresolved {
 			uids = append(uids, candidate.UID)
 		}
-		messages, err := s.fetchEmailMessages(client, uids, cfg.SkipAttachments)
+		messages, err := s.fetchEmailMessages(ctx, client, uids, cfg.SkipAttachments)
 		if err != nil {
 			applog.Infof("[email] fetch messages failed: %v", err)
 			pollErr = err
 		} else {
-			if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
+			if ctx.Err() != nil {
 				return channel.ErrUnavailable
 			}
 			messagesByUID := make(map[uint32]fetchedEmailMessage, len(messages))
@@ -434,7 +439,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 				messagesByUID[fetched.UID] = fetched
 			}
 			for _, candidate := range unresolved {
-				if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
+				if ctx.Err() != nil {
 					return channel.ErrUnavailable
 				}
 				fetched, ok := messagesByUID[candidate.UID]
@@ -511,7 +516,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 			}
 		}
 	}
-	if ctx.Err() != nil || s.requiresVerifiedEmailIdentity() {
+	if ctx.Err() != nil {
 		return channel.ErrUnavailable
 	}
 	acknowledgementUIDs := make([]uint32, 0, len(acknowledgementSet))
@@ -549,11 +554,18 @@ func (s *EmailService) admitMailboxHeaders(ctx context.Context, p mailboxPoll, i
 	if s.emailInboundReceiptStore == nil || s.channelMessageRouter == nil {
 		return nil, channel.ErrUnavailable
 	}
-	ctx, err := channelCredentialPrincipalContext(ctx, s.workerSvc)
-	if err != nil {
-		return nil, err
+	inventory := ctx
+	if s.requiresVerifiedEmailIdentity() {
+		inventory = persistence.WithMaintenanceOrg(ctx, p.c.OwnerID)
+	} else {
+		var err error
+		ctx, err = channelCredentialPrincipalContext(ctx, s.workerSvc)
+		if err != nil {
+			return nil, err
+		}
+		inventory = ctx
 	}
-	origins, err := s.channelMessageRouter.connections.InboundAssignments(ctx, p.c.ID, "")
+	origins, err := s.channelMessageRouter.connections.InboundAssignments(inventory, p.c.ID, "")
 	if err != nil || len(origins) == 0 {
 		return nil, err
 	}
@@ -580,7 +592,17 @@ func (s *EmailService) admitMailboxHeaders(ctx context.Context, p mailboxPoll, i
 				c.delivered = true
 				continue
 			}
-			_, err := s.mailEvent(context.WithValue(ctx, mailDestinationKey{}, o), p, EmailInboundMessage{FromAddress: c.Sender}, c.MessageKey)
+			var err error
+			if s.requiresVerifiedEmailIdentity() {
+				var actor context.Context
+				actor, err = s.emailActor(ctx, o, c.Sender)
+				if err == nil {
+					principal, _ := models.PrincipalFromContext(actor)
+					o.Principal = principal.UserID
+				}
+			} else {
+				_, err = s.mailEvent(context.WithValue(ctx, mailDestinationKey{}, o), p, EmailInboundMessage{FromAddress: c.Sender}, c.MessageKey)
+			}
 			switch {
 			case err == nil:
 				c.destinations = append(c.destinations, o)
@@ -883,7 +905,12 @@ func fetchEmailMessageMetadata(client emailIMAPClient, uids []uint32) ([]emailMe
 	return metadata, nil
 }
 
-func (s *EmailService) fetchEmailMessages(client emailIMAPClient, uids []uint32, skipAttachments bool) ([]fetchedEmailMessage, error) {
+func (s *EmailService) fetchEmailMessages(ctx context.Context, client emailIMAPClient, uids []uint32, skipAttachments bool) ([]fetchedEmailMessage, error) {
+	if s.requiresVerifiedEmailIdentity() {
+		return fetchEmailMessagesWithParser(client, uids, skipAttachments, func(msg *imap.Message, section *imap.BodySectionName, skip bool) (EmailInboundMessage, error) {
+			return s.parseSignedEmail(ctx, msg, section, skip)
+		})
+	}
 	parseFn := s.parseIMAPMessageFn
 	if parseFn == nil {
 		parseFn = parseIMAPMessage
@@ -1122,7 +1149,19 @@ type emailIncomingProcessResult struct {
 
 func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx context.Context, msg EmailInboundMessage, mailboxIdentity, messageKey, selfAddress string) emailIncomingProcessResult {
 	if s.requiresVerifiedEmailIdentity() {
-		return emailIncomingProcessResult{}
+		o, ok := ctx.Value(mailDestinationKey{}).(channel.Origin)
+		if !ok || o.Principal == "" {
+			return emailIncomingProcessResult{}
+		}
+		if !msg.verified {
+			return emailIncomingProcessResult{denied: true}
+		}
+		actor, err := s.emailActor(ctx, o, msg.FromAddress)
+		if err != nil {
+			return emailIncomingProcessResult{denied: errors.Is(err, channel.ErrEmailSenderDenied)}
+		}
+		o.EmailVerified = true
+		ctx = context.WithValue(actor, mailDestinationKey{}, o)
 	}
 	if isIgnoredEmailWithNormalizedSelfAddress(msg, selfAddress) ||
 		(strings.TrimSpace(msg.Body) == "" && len(msg.Attachments) == 0) {
@@ -1134,9 +1173,12 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	}
 	ctx, cancel := context.WithTimeout(ctx, emailProcessTimeout)
 	defer cancel()
-	ctx, err := channelCredentialPrincipalContext(ctx, s.workerSvc)
-	if err != nil {
-		return emailIncomingProcessResult{}
+	var err error
+	if !s.requiresVerifiedEmailIdentity() {
+		ctx, err = channelCredentialPrincipalContext(ctx, s.workerSvc)
+		if err != nil {
+			return emailIncomingProcessResult{}
+		}
 	}
 	var event channel.Event
 	var projectID string
@@ -1449,7 +1491,10 @@ func (s *EmailService) emailActionHandlers(origin channel.Origin) map[string]cha
 	for name, handler := range handlers {
 		handlers[name] = func(ctx context.Context, input json.RawMessage) (string, error) {
 			if s.requiresVerifiedEmailIdentity() {
-				return "", authz.ErrDenied
+				r := s.channelMessageRouter
+				if !origin.EmailVerified || r == nil || r.policy == nil || r.policy(ctx, channel.Action{Origin: origin, Operation: "ingest", Kind: "email", Target: origin.Sender}) != nil {
+					return "", authz.ErrDenied
+				}
 			}
 			return handler(ctx, input)
 		}
@@ -1839,5 +1884,5 @@ func redactEmail(email string) string {
 
 // An external sender allowlist does not establish an application identity.
 func (s *EmailService) requiresVerifiedEmailIdentity() bool {
-	return s.workerSvc != nil && s.workerSvc.runOrganizations != nil && !s.workerSvc.runAuthOff
+	return s.channelMessageRouter != nil && !s.channelMessageRouter.authOff || s.workerSvc != nil && s.workerSvc.runOrganizations != nil && !s.workerSvc.runAuthOff
 }

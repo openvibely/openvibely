@@ -969,6 +969,16 @@ func (r *TaskRepo) createWithExecutor(ctx context.Context, exec sqlExecutor, t *
 
 // Only a verified handoff may supply an existing task identity.
 func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models.Task, id string) error {
+	email, bound := persistence.FollowupOrigin(ctx)
+	if bound && email.EmailVerified {
+		if email.Project != t.ProjectID {
+			return persistence.ErrProjectDenied
+		}
+		if err := requireEmailDelegation(ctx, exec, email); err != nil {
+			return err
+		}
+		t.CreatedVia = models.TaskOriginEmail
+	}
 	if err := t.NormalizeGitSettings(); err != nil {
 		return err
 	}
@@ -1064,6 +1074,11 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 			return persistence.ErrDuplicateTask
 		}
 		return fmt.Errorf("creating task: %w", err)
+	}
+	if bound && email.EmailVerified {
+		if err := rememberChannel(ctx, exec, "task", t.ID, email); err != nil {
+			return err
+		}
 	}
 	// Snapshot the creator's choice in the same transaction as the task.
 	if err := inheritGitAction(ctx, exec, t); err != nil {
