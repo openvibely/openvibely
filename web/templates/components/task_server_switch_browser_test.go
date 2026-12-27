@@ -217,13 +217,13 @@ setTimeout(async()=>{try{
  const checkPending=async(name,visible)=>{
   await wait(()=>window.finishCatalog);
   const picker=document.querySelector('[data-composer-server]');
-  if(picker.querySelector('.chat-custom-select-label').textContent!==name || !!picker.getClientRects().length!==visible)throw Error('wrong pending server: '+picker.outerHTML);
+  if(!picker.disabled||picker.querySelector('.chat-custom-select-label').textContent!==name || !!picker.getClientRects().length!==visible)throw Error('wrong pending server: '+picker.outerHTML);
  };
  await checkPending('Local',false);
  finishCatalog(cloud);
  await wait(()=>document.querySelector('[data-task-server-switch]')?.dataset.loaded==='true');
  const button=document.querySelector('[data-composer-server]');
- if(button.querySelector('.chat-custom-select-label').textContent!=='Local')throw Error('incorrect local label: '+button.textContent);
+ if(button.disabled||button.querySelector('.chat-custom-select-label').textContent!=='Local')throw Error('incorrect local label: '+button.textContent);
  if(!button.parentElement.querySelector('[data-value="cloud"]'))throw Error('missing remote');
  await htmx.ajax('GET','/poll',{target:'#task-thread-view',swap:'morph:outerHTML'});
  await new Promise(r=>setTimeout(r,100));
@@ -735,21 +735,29 @@ window.addEventListener('load',async()=>{try{
    const btn=form.querySelector('[data-composer-server]');
    window._openChatCustomSelectPanel(btn);
    const panel=document.getElementById(form.id+'-destination-picker');
-   if(!panel.querySelector('.loading-spinner'))throw Error('missing loading indicator');
+   if(!btn.disabled||btn.querySelector('.chat-custom-select-label').textContent!=='Local'||form._destinationPicker?.isOpen()||panel.querySelector('.loading-spinner'))throw Error('server menu available before first catalog');
    socket.frame('server_catalog',{error:true});
+   btn.click();
    const retry=panel.querySelector('[data-options] button:not([data-value])');
    if(!retry)throw Error('missing retry');
    retry.click();
    if(requests!==2)throw Error('retry did not resubscribe');
    socket.frame('server_catalog',{user:'other',servers:[]});
-   if(!panel.querySelector('.loading-spinner'))throw Error('applied another user catalog');
+   if(!btn.disabled||form._destinationPicker.isOpen())throw Error('retry opened without a valid catalog');
    push(cloud);
+   btn.click();
    if(!form._destinationPicker.isOpen()||!panel.querySelector('[data-value=cloud]')||panel.querySelector('.loading-spinner'))throw Error('open menu stale');
    const search=panel.querySelector('input');search.value='cloud';search.dispatchEvent(new Event('input'));
    push(cloud,{id:'other',name:'Other'});
    if(!panel.querySelector('[data-value=other]').hidden||search.value!=='cloud')throw Error('search reset');
    push(cloud);
    if(panel.querySelector('[data-value=other]'))throw Error('offline server still listed');
+   form._destinationPicker.close();
+  }
+  if(id==='right'){
+   const btn=form.querySelector('[data-composer-server]');
+   btn.click();
+   if(btn.disabled||!form._destinationPicker?.isOpen()||!document.getElementById(form.id+'-destination-picker').querySelector('[data-value=cloud]'))throw Error('cached servers not ready');
    form._destinationPicker.close();
   }
   await wait(()=>form.querySelector('[data-task-server-switch]').dataset.loaded==='true');

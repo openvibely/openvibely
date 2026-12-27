@@ -207,6 +207,7 @@
                 else customSelectMenu(btn).open();
             }
             function openDestinationPicker(btn) {
+                if (btn.disabled) return;
                 var form = btn.form;
                 var panel = form && document.getElementById(form.id + '-destination-picker');
                 var source = btn.parentElement.querySelector('.chat-custom-select-options');
@@ -223,7 +224,7 @@
                 window._composerDestinationPicker = picker;
                 if (btn.dataset.serverState) btn._refreshDestinations = function () {
                     if (!picker.isOpen()) return;
-                    if (btn.parentElement.hidden) return picker.close();
+                    if (btn.disabled || btn.parentElement.hidden) return picker.close();
                     const search = panel.querySelector('input');
                     const focused = panel.contains(document.activeElement) && document.activeElement.dataset.value;
                     renderDestinations(btn, picker, panel, source);
@@ -263,13 +264,7 @@
                     options.appendChild(item);
                 });
                 btn.dataset.value = btn.dataset.currentValue || '';
-                if (btn.dataset.serverState === 'loading') {
-                    const spinner = document.createElement('span');
-                    spinner.className = 'loading loading-spinner loading-xs m-2';
-                    spinner.setAttribute('role', 'status');
-                    spinner.setAttribute('aria-label', 'Loading servers');
-                    options.append(spinner);
-                } else if (btn.dataset.serverState === 'error') {
+                if (btn.dataset.serverState === 'error') {
                     const retry = document.createElement('button');
                     retry.type = 'button';
                     retry.className = 'ov-menu-option w-full';

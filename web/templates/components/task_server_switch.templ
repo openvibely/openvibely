@@ -335,7 +335,8 @@ templ TaskServerSwitch(taskID, projectID string) {
      notify('Moving task to '+(servers.find(s=>s.id===destination)?.name||currentName)+'…');
     });
     form.addEventListener('htmx:afterRequest',event=>{
-     if(event.detail.elt!==form)return;button.disabled=false;root._handoffInFlight=false;
+     if(event.detail.elt!==form)return;root._handoffInFlight=false;
+     button.disabled=button.getAttribute('aria-busy')==='true';
      const xhr=event.detail.xhr,url=xhr?.getResponseHeader('X-Task-Handoff-URL');if(!url)return;
      const accepted=xhr.getResponseHeader('X-Task-Handoff-Accepted')==='true';
      const id=decodeURIComponent(url.split('/tasks/')[1].split('?')[0]);
@@ -381,12 +382,16 @@ templ TaskServerSwitch(taskID, projectID string) {
      navigateMove(root,url,'The task has moved, but its conversation could not be loaded. Reconnect and try again.',restore);
     });
     function status(state){
+     const waiting=state==='loading'&&!root.dataset.loaded;
      button.dataset.serverState=state;
+     button.disabled=waiting||!!root._handoffInFlight;
+     button.setAttribute('aria-busy',String(waiting));
      if(state==='error')button.parentElement.hidden=false;
      button._refreshDestinations?.();
     }
     // Older servers and standalone forms may not have the live catalog.
     async function legacyServers(){
+     status('loading');
      try{
       const response=await fetch('/ui/project-catalog');if(!response.ok)throw Error();
       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
@@ -426,7 +431,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      picker.querySelector('.chat-custom-select-label').textContent='Server offline';
     };
     root._applyServers=applyServers;
-    button._retryServers=()=>{status('loading');if(!window.watchServerCatalog||window.watchServerCatalog(true)?.legacy)legacyServers();};
+    button._retryServers=()=>{if(!window.watchServerCatalog||window.watchServerCatalog(true)?.legacy)legacyServers();else status('loading');};
     applyServers(window.watchServerCatalog?window.watchServerCatalog():{legacy:true});
    })();
   </script>
