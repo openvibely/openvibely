@@ -207,7 +207,7 @@ func TestBrowserFunctional_SharedChromeIsolation(t *testing.T) {
 	}
 }
 
-func TestFixtureBrowserPanicCleanup(t *testing.T) {
+func TestBrowserFunctional_FixtureBrowserPanicCleanup(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var browser fixtureBrowser
 	var dir string

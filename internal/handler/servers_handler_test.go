@@ -106,6 +106,38 @@ func savedServerID(t *testing.T, h *Handler) string {
 	return servers[0].ID
 }
 
+func TestRemoteProjectsNotifyOnlyOnSnapshotChange(t *testing.T) {
+	key := remoteSessionKey{"user", "server"}
+	r := remoteSessions{entries: map[remoteSessionKey]*remoteSession{key: {}}}
+	changes, stop := r.watch(key.userID)
+	defer stop()
+	refresh := func(items []models.ProjectAPIItem, wantNotification bool) {
+		t.Helper()
+		r.projectsChanged(key.userID, key.serverID, items)
+		select {
+		case <-changes:
+			require.True(t, wantNotification, "unexpected notification")
+		default:
+			require.False(t, wantNotification, "missing notification")
+		}
+	}
+
+	refresh(nil, true) // Even an empty first snapshot establishes availability.
+	refresh(nil, false)
+	items := []models.ProjectAPIItem{{ID: "project", RepoPending: true}}
+	refresh(items, true)
+	stale := r.projects[key]
+	stale.at = time.Now().Add(-time.Minute)
+	r.projects[key] = stale
+	before := time.Now()
+	refresh(items, false)
+	require.False(t, r.projects[key].at.Before(before), "unchanged refresh must renew the cache")
+	items[0].RepoPending = false
+	items[0].RepoKey = "example.com/team/project"
+	refresh(items, true)
+	refresh(nil, true)
+}
+
 func TestNormalizeServerURL(t *testing.T) {
 	for raw, want := range map[string]string{
 		"ov.example.com":              "https://ov.example.com",
