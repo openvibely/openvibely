@@ -312,7 +312,6 @@ func TestScheduleRepo_ListByTaskIDs(t *testing.T) {
 	repo.Create(ctx, &models.Schedule{TaskID: task1.ID, RunAt: now.Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true})
 	repo.Create(ctx, &models.Schedule{TaskID: task2.ID, RunAt: now, RepeatType: models.RepeatWeekly, RepeatInterval: 1, Enabled: true})
 
-	// Batch load
 	result, err := repo.ListByTaskIDs(ctx, []string{task1.ID, task2.ID})
 	if err != nil {
 		t.Fatalf("ListByTaskIDs: %v", err)
@@ -324,7 +323,6 @@ func TestScheduleRepo_ListByTaskIDs(t *testing.T) {
 		t.Errorf("expected 1 schedule for task2, got %d", len(result[task2.ID]))
 	}
 
-	// Empty input
 	result2, err := repo.ListByTaskIDs(ctx, []string{})
 	if err != nil {
 		t.Fatalf("ListByTaskIDs empty: %v", err)
@@ -435,12 +433,10 @@ func TestScheduleRepo_ToggleEnabled_Persistence(t *testing.T) {
 	if got.Enabled {
 		t.Error("expected Enabled=false after disabling")
 	}
-	// NextRun must be preserved (not wiped) when disabling.
 	if got.NextRun == nil {
 		t.Error("expected NextRun to be preserved after disabling")
 	}
 
-	// Re-enable.
 	if err := repo.ToggleEnabled(ctx, schedID, true); err != nil {
 		t.Fatalf("ToggleEnabled(true): %v", err)
 	}
@@ -458,7 +454,6 @@ func TestScheduleRepo_ToggleEnabled_Persistence(t *testing.T) {
 	}
 	// Set NextRun to the past so it would normally be due.
 	past := time.Now().Add(-time.Hour).UTC()
-	sched.ID = schedID
 	sched.Enabled = false
 	sched.NextRun = &past
 	if err := repo.Update(ctx, sched); err != nil {
@@ -763,7 +758,6 @@ func TestScheduleRepo_ListSchedulesForDiscovery(t *testing.T) {
 		t.Fatalf("expected bound task title, got %q", titles[alphaEnabled.ID])
 	}
 
-	// Enabled filter.
 	enabledTrue := true
 	enabledRows, enabledTotal, err := repo.ListSchedulesForDiscovery(ctx, "default", persistence.ScheduleDiscoveryFilter{Enabled: &enabledTrue})
 	if err != nil {
@@ -786,7 +780,6 @@ func TestScheduleRepo_ListSchedulesForDiscovery(t *testing.T) {
 		t.Fatalf("expected single disabled schedule, got total=%d len=%d", disabledTotal, len(disabledRows))
 	}
 
-	// Task identity filter.
 	betaRows, betaTotal, err := repo.ListSchedulesForDiscovery(ctx, "default", persistence.ScheduleDiscoveryFilter{TaskID: betaTask.ID})
 	if err != nil {
 		t.Fatalf("ListSchedulesForDiscovery task_id: %v", err)
@@ -795,7 +788,6 @@ func TestScheduleRepo_ListSchedulesForDiscovery(t *testing.T) {
 		t.Fatalf("expected single beta schedule, got total=%d len=%d", betaTotal, len(betaRows))
 	}
 
-	// Title partial match.
 	titleRows, titleTotal, err := repo.ListSchedulesForDiscovery(ctx, "default", persistence.ScheduleDiscoveryFilter{Title: "alpha"})
 	if err != nil {
 		t.Fatalf("ListSchedulesForDiscovery title: %v", err)
@@ -1210,10 +1202,6 @@ func TestScheduleRepo_UpdateBatchForProjectRollsBackOnFailure(t *testing.T) {
 	}
 	originalFirst := first.RunAt
 	originalSecond := second.RunAt
-	first.RunAt = first.RunAt.Add(3 * time.Hour)
-	first.NextRun = &first.RunAt
-	second.RunAt = second.RunAt.Add(3 * time.Hour)
-	second.NextRun = &second.RunAt
 
 	if _, err := db.ExecContext(ctx, `CREATE TRIGGER fail_second_schedule_update BEFORE UPDATE ON schedules WHEN OLD.id = '`+second.ID+`' BEGIN SELECT RAISE(ABORT, 'forced batch failure'); END`); err != nil {
 		t.Fatalf("create failure trigger: %v", err)

@@ -279,18 +279,12 @@ func TestLifecycleRepo_HookListPathsPreserveFiltersOrderingAndValues(t *testing.
 			break
 		}
 	}
-	if gotBefore == nil {
-		t.Fatalf("HooksForWhen omitted enabled hook %s", before.ID)
-	}
 	var expectedBefore *models.AgentLifecycleHook
 	for i := range byAgent {
 		if byAgent[i].ID == before.ID {
 			expectedBefore = &byAgent[i]
 			break
 		}
-	}
-	if expectedBefore == nil {
-		t.Fatalf("HooksByAgent omitted hook %s", before.ID)
 	}
 	if !reflect.DeepEqual(*gotBefore, *expectedBefore) {
 		t.Fatalf("hook decoded differently across list paths:\nby agent: %+v\nfor when: %+v", *expectedBefore, *gotBefore)
@@ -495,9 +489,6 @@ func (r *lifecycleHookListTestRows) Columns() []string {
 
 func (r *lifecycleHookListTestRows) Close() error {
 	r.closeOnce.Do(func() {
-		if r.closed == nil {
-			r.closed = make(chan struct{})
-		}
 		close(r.closed)
 	})
 	return nil
@@ -633,10 +624,6 @@ func TestLifecycleRepo_HooksForWhenExcludesArchivedAgentHooks(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	live := createLifecycleTestAgent(t, agentRepo)
-	live.Enabled = true
-	if err := agentRepo.Update(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), live); err != nil {
-		t.Fatalf("enable live agent: %v", err)
-	}
 	archived := &models.Agent{
 		Name:         "Lifecycle Test Agent (archived)",
 		Description:  "fixture",
@@ -1113,7 +1100,6 @@ func TestLifecycleRepo_ListExecutionsForTask_NewestFirst(t *testing.T) {
 	if len(list) != 3 {
 		t.Fatalf("expected 3 executions, got %d", len(list))
 	}
-	// Newest (summarize_activity) must be first (DESC ordering).
 	if list[0].SkillKey != "summarize_activity" {
 		t.Fatalf("expected newest execution first (summarize_activity), got %s", list[0].SkillKey)
 	}

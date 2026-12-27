@@ -10,7 +10,6 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
-// TestTaskLineage_UpdateLineage verifies the UpdateLineage repo method.
 func TestTaskLineage_UpdateLineage(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
@@ -36,13 +35,11 @@ func TestTaskLineage_UpdateLineage(t *testing.T) {
 		t.Fatalf("Create task: %v", err)
 	}
 
-	// Initially empty
 	got, _ := taskRepo.GetByID(ctx, task.ID)
 	if got.BaseBranch != "" || got.BaseCommitSHA != "" || got.LineageDepth != 0 {
 		t.Fatalf("Expected empty lineage, got branch=%q sha=%q depth=%d", got.BaseBranch, got.BaseCommitSHA, got.LineageDepth)
 	}
 
-	// Update lineage
 	if err := taskRepo.UpdateLineage(ctx, task.ID, "task/parent-branch", "abc123", 2); err != nil {
 		t.Fatalf("UpdateLineage: %v", err)
 	}

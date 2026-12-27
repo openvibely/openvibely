@@ -43,9 +43,6 @@ func createAutomationHistoryBenchDefinition(tb testing.TB, db *sql.DB, name, aut
 
 func seedAutomationWorkItemHistoryRows(tb testing.TB, db *sql.DB, projectID, automationID, versionID string, rowCount int) {
 	tb.Helper()
-	if rowCount == 0 {
-		return
-	}
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(tb, err)

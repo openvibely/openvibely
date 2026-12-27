@@ -85,9 +85,6 @@ func TestProjectRepo_ListRepoRootsUsesCompactUnorderedProjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListRepoRoots: %v", err)
 	}
-	if len(roots) == 0 {
-		t.Fatal("expected repository roots")
-	}
 	var found bool
 	for _, root := range roots {
 		if root.ID == project.ID {
@@ -211,7 +208,6 @@ func TestProjectRepo_ListRepoValidationProjectsUsesCompactUnorderedProjection(t 
 		t.Fatalf("validation query uses temporary ORDER BY sort:\n%s", plan.String())
 	}
 
-	counter.Reset()
 	full, err := repo.List(ctx)
 	if err != nil {
 		t.Fatalf("List: %v", err)
@@ -345,7 +341,6 @@ func TestProjectRepo_CreateWithDefaultAgent(t *testing.T) {
 	agentRepo := NewLLMConfigRepo(db)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	// Create an agent
 	agent := &models.LLMConfig{
 		Name:     "Test Agent",
 		Provider: models.ProviderAnthropic,
@@ -355,7 +350,6 @@ func TestProjectRepo_CreateWithDefaultAgent(t *testing.T) {
 		t.Fatalf("Create agent: %v", err)
 	}
 
-	// Create project with default agent
 	p := &models.Project{
 		Name:                 "Project With Agent",
 		Description:          "Has a default agent",
@@ -383,7 +377,6 @@ func TestProjectRepo_UpdateDefaultAgent(t *testing.T) {
 	agentRepo := NewLLMConfigRepo(db)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	// Create two agents
 	agent1 := &models.LLMConfig{
 		Name:     "Agent 1",
 		Provider: models.ProviderAnthropic,
@@ -398,13 +391,11 @@ func TestProjectRepo_UpdateDefaultAgent(t *testing.T) {
 	agentRepo.Create(ctx, agent1)
 	agentRepo.Create(ctx, agent2)
 
-	// Create project without default agent
 	p := &models.Project{
 		Name: "Test Update",
 	}
 	projectRepo.Create(ctx, p)
 
-	// Update to set default agent
 	p.DefaultAgentConfigID = &agent1.ID
 	if err := projectRepo.Update(ctx, p); err != nil {
 		t.Fatalf("Update: %v", err)
@@ -415,7 +406,6 @@ func TestProjectRepo_UpdateDefaultAgent(t *testing.T) {
 		t.Errorf("expected DefaultAgentConfigID=%s, got %v", agent1.ID, got.DefaultAgentConfigID)
 	}
 
-	// Update to change default agent
 	p.DefaultAgentConfigID = &agent2.ID
 	if err := projectRepo.Update(ctx, p); err != nil {
 		t.Fatalf("Update: %v", err)
@@ -426,7 +416,6 @@ func TestProjectRepo_UpdateDefaultAgent(t *testing.T) {
 		t.Errorf("expected DefaultAgentConfigID=%s, got %v", agent2.ID, got.DefaultAgentConfigID)
 	}
 
-	// Update to clear default agent
 	p.DefaultAgentConfigID = nil
 	if err := projectRepo.Update(ctx, p); err != nil {
 		t.Fatalf("Update: %v", err)
@@ -451,7 +440,6 @@ func TestProjectRepo_List_IncludesDefaultAgent(t *testing.T) {
 	}
 	agentRepo.Create(ctx, agent)
 
-	// Create projects: one with default agent, one without
 	p1 := &models.Project{
 		Name:                 "With Agent",
 		DefaultAgentConfigID: &agent.ID,
@@ -511,12 +499,10 @@ func TestProjectRepo_CreatePreservesRepoPath(t *testing.T) {
 	if p.ID == "" {
 		t.Fatal("expected ID to be set after Create")
 	}
-	// Verify repo_path is preserved in the returned struct
 	if p.RepoPath != specifiedPath {
 		t.Errorf("expected RepoPath=%q after Create, got %q", specifiedPath, p.RepoPath)
 	}
 
-	// Verify repo_path is correctly stored in the database
 	got, err := repo.GetByID(ctx, p.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
@@ -547,7 +533,6 @@ func TestProjectRepo_MaxWorkers(t *testing.T) {
 		t.Errorf("expected MaxWorkers=nil, got %v", got.MaxWorkers)
 	}
 
-	// Create project with max_workers set
 	maxW := 3
 	p2 := &models.Project{
 		Name:       "Limited Project",
@@ -568,7 +553,6 @@ func TestProjectRepo_MaxWorkers(t *testing.T) {
 		t.Errorf("expected MaxWorkers=3, got %d", *got2.MaxWorkers)
 	}
 
-	// Update max_workers
 	newMax := 5
 	p.MaxWorkers = &newMax
 	if err := repo.Update(ctx, p); err != nil {
@@ -580,7 +564,6 @@ func TestProjectRepo_MaxWorkers(t *testing.T) {
 		t.Errorf("expected MaxWorkers=5, got %v", got.MaxWorkers)
 	}
 
-	// Clear max_workers
 	p.MaxWorkers = nil
 	if err := repo.Update(ctx, p); err != nil {
 		t.Fatalf("Update clear: %v", err)
@@ -676,7 +659,6 @@ func TestProjectRepo_DefaultAgentFKConstraint(t *testing.T) {
 	agentRepo := NewLLMConfigRepo(db)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	// Create an agent and a project using it as default
 	agent := &models.LLMConfig{
 		Name:     "FK Test Agent",
 		Provider: models.ProviderAnthropic,

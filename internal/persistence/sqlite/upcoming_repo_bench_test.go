@@ -56,7 +56,6 @@ func benchmarkUpcomingListPendingActiveTasks(b *testing.B, repo *UpcomingRepo, p
 
 func newUpcomingBenchmarkDB(b *testing.B, taskCount, promptSize int) (*sql.DB, string) {
 	b.Helper()
-	b.StopTimer()
 	db := testutil.NewTestDB(b)
 	ctx := context.Background()
 
@@ -83,6 +82,5 @@ func newUpcomingBenchmarkDB(b *testing.B, taskCount, promptSize int) (*sql.DB, s
 		}
 	}
 
-	b.StartTimer()
 	return db, project.ID
 }

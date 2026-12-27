@@ -41,7 +41,6 @@ func TestUpdateSchedule_DoesNotAffectOtherSchedules(t *testing.T) {
 		t.Fatalf("creating task2: %v", err)
 	}
 
-	// Create two schedules for different tasks
 	runAt1 := time.Date(2026, 2, 22, 10, 0, 0, 0, time.UTC)
 	runAt2 := time.Date(2026, 2, 23, 11, 0, 0, 0, time.UTC)
 
@@ -67,12 +66,10 @@ func TestUpdateSchedule_DoesNotAffectOtherSchedules(t *testing.T) {
 		t.Fatalf("creating schedule2: %v", err)
 	}
 
-	// Store original schedule2 values
 	origSched2RunAt := sched2.RunAt
 	origSched2RepeatType := sched2.RepeatType
 	origSched2NextRun := *sched2.NextRun
 
-	// Update schedule1
 	newRunAt1 := time.Date(2026, 2, 22, 14, 30, 0, 0, time.UTC)
 	sched1.RunAt = newRunAt1
 	sched1.RepeatType = models.RepeatWeekly
@@ -83,7 +80,6 @@ func TestUpdateSchedule_DoesNotAffectOtherSchedules(t *testing.T) {
 		t.Fatalf("updating schedule1: %v", err)
 	}
 
-	// Fetch schedule2 again and verify it wasn't modified
 	fetchedSched2, err := schedRepo.GetByID(ctx, sched2.ID)
 	if err != nil {
 		t.Fatalf("fetching schedule2: %v", err)
@@ -92,7 +88,6 @@ func TestUpdateSchedule_DoesNotAffectOtherSchedules(t *testing.T) {
 		t.Fatal("schedule2 not found")
 	}
 
-	// Verify schedule2 values are unchanged
 	if !fetchedSched2.RunAt.Equal(origSched2RunAt) {
 		t.Errorf("schedule2.RunAt changed! expected %v, got %v", origSched2RunAt, fetchedSched2.RunAt)
 	}
@@ -108,7 +103,6 @@ func TestUpdateSchedule_DoesNotAffectOtherSchedules(t *testing.T) {
 		t.Errorf("schedule2.TaskID changed! expected %s, got %s", task2.ID, fetchedSched2.TaskID)
 	}
 
-	// Verify schedule1 was actually updated
 	fetchedSched1, err := schedRepo.GetByID(ctx, sched1.ID)
 	if err != nil {
 		t.Fatalf("fetching schedule1: %v", err)
@@ -121,8 +115,6 @@ func TestUpdateSchedule_DoesNotAffectOtherSchedules(t *testing.T) {
 	}
 }
 
-// TestReschedulePreservesTimezone verifies that when rescheduling a task,
-// the timezone is preserved from the original schedule.
 func TestReschedulePreservesTimezone(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	scheduleRepo := NewScheduleRepo(db)
@@ -141,13 +133,11 @@ func TestReschedulePreservesTimezone(t *testing.T) {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
-	// Create a schedule in PST timezone
 	pst, err := time.LoadLocation("America/Los_Angeles")
 	if err != nil {
 		t.Fatalf("failed to load PST location: %v", err)
 	}
 
-	// Original schedule: Feb 22, 2026 at 10:30 AM PST
 	originalTime := time.Date(2026, 2, 22, 10, 30, 0, 0, pst)
 	schedule := &models.Schedule{
 		TaskID:         task.ID,
@@ -172,13 +162,11 @@ func TestReschedulePreservesTimezone(t *testing.T) {
 		t.Fatalf("failed to update schedule: %v", err)
 	}
 
-	// Retrieve and verify
 	updated, err := scheduleRepo.GetByID(ctx, schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to get updated schedule: %v", err)
 	}
 
-	// Verify the timezone is PST, not UTC
 	expectedZone, expectedOffset := newTime.Zone()
 	actualZone, actualOffset := updated.RunAt.Zone()
 
@@ -187,7 +175,6 @@ func TestReschedulePreservesTimezone(t *testing.T) {
 			expectedZone, expectedOffset, actualZone, actualOffset)
 	}
 
-	// Verify the time is correct in PST
 	if !updated.RunAt.Equal(newTime) {
 		t.Errorf("expected RunAt %v, got %v", newTime, updated.RunAt)
 	}

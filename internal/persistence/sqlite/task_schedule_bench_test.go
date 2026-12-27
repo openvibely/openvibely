@@ -28,7 +28,6 @@ func BenchmarkTaskRepo_ListWithSchedulesByProject(b *testing.B) {
 	for _, fixture := range fixtures {
 		b.Run(fixture.name, func(b *testing.B) {
 			db := newScheduleCalendarBenchmarkDB(b, fixture.taskCount, fixture.promptSize)
-			defer db.Close()
 			repo := NewTaskRepo(db, nil)
 
 			b.Run("Repository", func(b *testing.B) {
@@ -46,7 +45,6 @@ func TestCalendarQuery_NoTempBTreeSort(t *testing.T) {
 	}
 
 	db := testutil.NewTestDB(t)
-	defer db.Close()
 
 	rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, "default")
 	if err != nil {
