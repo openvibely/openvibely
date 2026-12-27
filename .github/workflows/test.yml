@@ -7,10 +7,10 @@ on:
     branches: [main]
   workflow_call:
 
-# Only supersede checks on the same PR. Keep every main push independent.
+# Keep only the latest run for main and for each PR.
 concurrency:
-  group: test-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: test-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
