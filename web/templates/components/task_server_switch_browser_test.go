@@ -20,11 +20,18 @@ func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
 		t.Run(fmt.Sprintf("accepted=%t/mini=%t", accepted, mini), func(t *testing.T) {
 			chrome := testChromePath(t)
 			var content bytes.Buffer
-			ctx := WithTaskSelection(context.Background(), TaskModelPreference{AgentID: "auto"})
+			saved := "auto"
+			if mini {
+				saved = "default"
+				if !accepted {
+					saved = "old"
+				}
+			}
+			ctx := WithTaskSelection(context.Background(), TaskModelPreference{AgentID: saved})
 			if mini {
 				ctx = WithTaskServerPreference(ctx, "bbbbbbbbbbbbbbbb", "Cloud")
 			}
-			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true, RememberTaskModel: true}).Render(ctx, &content); err != nil {
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProjectID: "local-project", DefaultAgentID: "old", AllowTaskServerMove: true, ShowModelSelector: true, RememberTaskModel: true}).Render(ctx, &content); err != nil {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -84,14 +91,25 @@ setTimeout(async()=>{try{
   button.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'local'}}));
   await wait(()=>picker.textContent.trim()==='Retry loading models');
   if(!button.parentElement.hidden||!form._composerSendBlocked())throw Error('Local-only retry exposed server picker or allowed Send');
-  window.watchTaskCatalog=watch;
+  // The project changed defaults while Cloud was selected. The first Local
+  // snapshot arrives while the picker is disabled and has no cached Local list.
+  window.watchTaskCatalog=async request=>{
+   const snapshot=await watch(request);
+   snapshot.html='<li data-value="auto">Auto</li><li data-value="default" data-project-default="new" data-picker-effective-id="new">Default</li>'+
+    '<li data-value="old" data-picker-provider="openai">Old model</li><li data-value="new" data-picker-model="gpt-6.2-sol" data-picker-efforts="medium,high" data-picker-fast="true" data-picker-provider="openai">New model</li>';
+   if(request.task)snapshot.inherited={agent_id:'new',reasoning_effort:'high',service_tier:'priority'};
+   document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:snapshot}));
+   return snapshot;
+  };
   picker.click();
   await wait(()=>!form._composerSendBlocked());
   if(picker.disabled||!button.parentElement.hidden)throw Error('Local retry failed');
   root._applyServers({servers:[{id:'bbbbbbbbbbbbbbbb',name:'Cloud'}]});
  }else await switchTo('local');
  const local=new FormData(form);
- if(local.get('agent_id')!=='auto'||local.get('reasoning_effort')||local.get('service_tier'))throw Error('original task settings lost');
+ if(picker.dataset.savedAgent==='default'){
+  if(local.get('agent_id')!=='new'||picker.innerText.trim()!=='New model'||local.get('reasoning_effort')!=='high'||local.get('service_tier')!=='priority')throw Error('stale Local default: '+picker.innerText+' '+local.get('agent_id'));
+ }else if(local.get('agent_id')!==(restored?'old':'auto')||local.get('reasoning_effort')||local.get('service_tier'))throw Error('original task settings lost');
  let rejectRefresh, retries=0;
  window.watchTaskCatalog=()=>new Promise((_,reject)=>rejectRefresh=reject);
  button.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'bbbbbbbbbbbbbbbb'}}));

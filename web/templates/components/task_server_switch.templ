@@ -281,7 +281,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      if(!cached)window.ovModelPicker.pendingTaskModel(picker);
      field.value='';form._refreshComposerSend?.();
      form.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(input=>input.value='');
-     const fetchModels=()=>window.ovModelPicker.taskCatalogOptions(picker,form.dataset.modelProject,home?picker.dataset.savedAgent:null,destination);
+     const fetchModels=()=>window.ovModelPicker.taskCatalogSnapshot(picker,form.dataset.modelProject,home?picker.dataset.savedAgent:null,destination);
      // The task-catalog subscription updates the live menu without resetting manual choices.
      async function refresh(){
       if(token!==modelRequest||!root.isConnected||(!home&&!servers.some(s=>s.id===destination)))return;
@@ -290,13 +290,13 @@ templ TaskServerSwitch(taskID, projectID string) {
       catch{if(token===modelRequest&&root.isConnected)picker._ovRefreshModels=refresh;}
      }
      try{
-      const html=cached||await fetchModels();
+      const snapshot=cached?{html:cached}:await fetchModels();
       if(token!==modelRequest||!root.isConnected)return;
-      picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=html;
+      picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=snapshot.html;
       if(destination===current){
        // Give restore a valid catalog entry while it loads the original task selection.
        window._setChatCustomSelectValue(picker,picker.dataset.savedAgent||'default');
-       await window.ovModelPicker.restore(picker);
+       await window.ovModelPicker.restore(picker,snapshot.inherited);
       }else{
        window.ovModelPicker.applyHandoffModel(picker,destination);
       }

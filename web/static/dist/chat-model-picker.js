@@ -616,6 +616,18 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       all.find(m => m.globalDefault)?.id || 'default';
   }
 
+  // Only a fresh task snapshot carries the project's current default and overrides.
+  function restoreInheritedModel(btn, controls, previousID) {
+    if (controls) btn._ovProjectDefault = btn.parentElement.querySelector('li[data-value="default"]')?.dataset.projectDefault;
+    const selected = inheritedTaskID(btn);
+    if (controls?.agent_id === selected && selected !== previousID) {
+      const s = state(btn), id = key(options(btn).find(m => m.id === selected));
+      s.efforts[id] = btn.dataset.savedEffort = controls.reasoning_effort;
+      s.tiers[id] = btn.dataset.savedTier = controls.service_tier;
+    }
+    return selected;
+  }
+
   // Keep the shared catalog's Default row as resolution metadata only.
   function initialTaskModel(btn) {
     const all = options(btn);
@@ -1716,14 +1728,8 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
           window._setChatCustomSelectValue(btn, selected);
         }
       } else if (inherited) {
-        if (controls) btn._ovProjectDefault = container.querySelector('li[data-value="default"]')?.dataset.projectDefault;
-        selected = inheritedTaskID(btn);
+        selected = restoreInheritedModel(btn, controls, previousModel?.id);
         btn.dataset.currentValue = selected;
-        if (controls?.agent_id === selected && selected !== previousModel?.id) {
-          const id = key(current(btn));
-          s.efforts[id] = btn.dataset.savedEffort = controls.reasoning_effort;
-          s.tiers[id] = btn.dataset.savedTier = controls.service_tier;
-        }
         btn.form.elements.agent_id.value = selected;
       }
       if (snapshot && s.catalogError) {
@@ -1825,7 +1831,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     }
   }
   window.ovModelPicker = {
-    applyTaskPreference, initialTaskModel, pendingTaskModel, endTaskLoading, taskCatalogOptions, cachedTaskOptions, offerModelRetry,
+    applyTaskPreference, initialTaskModel, pendingTaskModel, endTaskLoading, taskCatalogOptions, taskCatalogSnapshot, cachedTaskOptions, offerModelRetry,
     applyHandoffModel(btn, server) {
       // A handoff starts with the destination default, independent of its last draft.
       const model = initialTaskModel(btn);
@@ -1884,8 +1890,9 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       s.failedSave = false;
       s.initialLoad = true;
     },
-    restore(btn) {
+    restore(btn, controls) {
       init(btn);
+      if (controls && btn.dataset.savedAgent === 'default') restoreInheritedModel(btn, controls);
       const s = state(btn);
       s.ready = load(btn, true);
       return s.ready;
