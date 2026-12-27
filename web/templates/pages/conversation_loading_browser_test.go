@@ -53,7 +53,7 @@ func TestBrowserFunctional_ConversationLoadingMeasurements(t *testing.T) {
 	}))
 	defer server.Close()
 	for _, page := range []string{"schedule", "providers"} {
-		runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+"/blank", "renderer-measurement-"+page, func(b *composerFocusCDP) {
+		runDedicatedComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+"/blank", "renderer-measurement-"+page, func(b *composerFocusCDP) {
 			b.call("Network.enable", nil, nil)
 			b.call("Network.setCacheDisabled", map[string]any{"cacheDisabled": true}, nil)
 			b.call("Network.emulateNetworkConditions", map[string]any{"offline": false, "latency": 20, "downloadThroughput": 1250000, "uploadThroughput": 1250000}, nil)
