@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/remoteid"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
@@ -119,11 +120,25 @@ func (h *Handler) openTaskPane(ctx context.Context, task *models.Task) (taskSnap
 	return taskSnapshot{Pane: p}, nil
 }
 
-func (h *Handler) taskInspectorSection(ctx context.Context, task *models.Task, name string) (context.Context, templ.Component, error) {
+func (h *Handler) taskInspectorSection(ctx context.Context, task *models.Task, name, workspaceID string) (context.Context, templ.Component, error) {
 	var data taskDetailContentData
 	var err error
 	switch name {
 	case "details":
+		// Workspace scope affects presentation only. Resolve the label from the
+		// authorized task, never from a client-supplied destination.
+		if workspaceID == models.AllProjectsID {
+			ctx = layout.WithWorkspaceProject(ctx, workspaceID)
+			if templateui.ProjectLabel(ctx, task.ProjectID) == "" {
+				owner, err := h.projectRepo.GetIdentityByID(ctx, task.ProjectID)
+				if err != nil {
+					return ctx, nil, err
+				}
+				if owner != nil {
+					ctx = templateui.WithProjectNames(ctx, []models.Project{{ID: task.ProjectID, Name: owner.Name}})
+				}
+			}
+		}
 		data.executionMetrics, err = h.execRepo.GetTaskExecutionMetrics(ctx, task.ID)
 		data.taskGoal = h.loadTaskGoal(ctx, task.ID)
 		data.agents = h.taskPickerOptions(ctx, task)
@@ -170,7 +185,7 @@ func (h *Handler) getPaneSnapshot(c echo.Context, taskID string) error {
 		if task.ProjectID != c.QueryParam("project_id") {
 			return echo.ErrNotFound
 		}
-		ctx, component, err := h.taskInspectorSection(ctx, task, name)
+		ctx, component, err := h.taskInspectorSection(ctx, task, name, c.QueryParam("workspace_id"))
 		if err != nil {
 			return err
 		}

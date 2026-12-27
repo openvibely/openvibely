@@ -88,15 +88,19 @@ templ TaskWorkspaceScript() {
             section.textContent = 'Loading…';
             const project = root.dataset.projectId;
             const ref = {task_id: taskID, project_id: project};
+            const options = {panel:name};
+            if (name === 'details') options.workspace_id = root.dataset.workspaceId || project;
             const initialTask = previousTask;
             try {
                 let html;
                 try {
-                    const reply = await window.openVibelyLive?.paneSnapshot?.(ref, 'inspector', {panel:name}, signal);
+                    const reply = await window.openVibelyLive?.paneSnapshot?.(ref, 'inspector', options, signal);
                     html = reply?.html;
                 } catch (_) { /* A reconnect can interrupt a first read. */ }
                 if (!html && !signal.aborted) {
-                    const response = await fetch('/tasks/' + encodeURIComponent(taskID) + '?project_id=' + encodeURIComponent(project), {
+                    const params = new URLSearchParams({project_id:project});
+                    if (options.workspace_id) params.set('workspace_id', options.workspace_id);
+                    const response = await fetch('/tasks/' + encodeURIComponent(taskID) + '?' + params, {
                         signal, headers:{'HX-Request':'true', 'X-Task-Pane':'1', 'X-OV-Inspector':name}
                     });
                     if (!response.ok || response.headers.has('X-Task-Location')) throw Error('Panel unavailable');

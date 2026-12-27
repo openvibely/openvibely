@@ -87,6 +87,7 @@ type liveCommand struct {
 	// TaskProjectID identifies the previously subscribed thread's real project,
 	// even when ProjectID is an aggregate sidebar view.
 	TaskProjectID string `json:"task_project_id,omitempty"`
+	WorkspaceID   string `json:"workspace_id,omitempty"`
 	// Read carries an "op":"read" store call from a desktop/hub client.
 	Read *remote.Read `json:"read,omitempty"`
 	// Action carries an "op":"action" server action from a desktop/hub client.

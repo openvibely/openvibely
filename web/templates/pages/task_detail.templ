@@ -1409,6 +1409,7 @@ templ taskDetailContent(lazy bool, task *models.Task, goal *models.TaskGoal, met
 	<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-content") } class="h-full flex flex-col" data-task-id={ task.ID } data-project-id={ task.ProjectID } data-initial-tab={ defaultTab }
         if components.TaskPaneDOMID(ctx, task.ID, "task-thread-view") != "task-thread-view" {
             data-task-pane
+            data-workspace-id={ layout.WorkspaceProjectID(ctx, task.ProjectID) }
             data-task-pane-suffix={ strings.TrimPrefix(components.TaskPaneDOMID(ctx, task.ID, "task-thread-view"), "task-thread-view") }
             hx-headers={ `{"X-Task-Pane":"1"}` }
         }

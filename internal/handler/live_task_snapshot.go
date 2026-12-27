@@ -292,7 +292,7 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 		if cmd.Mode == "open" {
 			return h.openTaskPane(ctx, task)
 		}
-		ctx, component, err = h.taskInspectorSection(ctx, task, cmd.Panel)
+		ctx, component, err = h.taskInspectorSection(ctx, task, cmd.Panel, cmd.WorkspaceID)
 	case "goal", "schedule", "chain", "reviews":
 		if owned {
 			return result, authz.ErrDenied

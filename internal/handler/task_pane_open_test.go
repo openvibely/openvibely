@@ -97,7 +97,13 @@ func TestLiveWebSocketFirstTaskPane(t *testing.T) {
 	cmd.Panel = "details"
 	cmd.ID = "details"
 	client.send(t, cmd)
-	require.Contains(t, client.next(t, cmd.ID, "done").Data.(map[string]any)["html"], "task-detail-metrics--")
+	details := client.next(t, cmd.ID, "done").Data.(map[string]any)["html"]
+	require.Contains(t, details, "task-detail-metrics--")
+	require.NotContains(t, details, "data-task-project")
+	cmd.WorkspaceID = models.AllProjectsID
+	cmd.ID = "all-details"
+	client.send(t, cmd)
+	require.Contains(t, client.next(t, cmd.ID, "done").Data.(map[string]any)["html"], "data-task-project")
 	cmd.ProjectID = tc.CreateProject().Build().ID
 	for _, mode := range []string{"open", "inspector"} {
 		cmd.Mode = mode
