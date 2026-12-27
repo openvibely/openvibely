@@ -704,9 +704,15 @@
                 el.removeAttribute('hx-preserve');
                 el.removeAttribute('data-hx-preserve');
             });
+            const focusedEditor = live.querySelector('ov-editor[name=message]:focus');
+            const selection = window.getSelection();
+            const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
             composers.push({
                 form: live,
-                focusedEditor: live.querySelector('ov-editor[name=message]:focus'),
+                focusedEditor,
+                selection: focusedEditor ? [focusedEditor.selectionStart, focusedEditor.selectionEnd,
+                    !!range && !selection.isCollapsed && selection.focusNode === range.startContainer &&
+                    selection.focusOffset === range.startOffset] : null,
                 regions: ['pending-thread-inputs', id + '-primary-action'].map(regionID => ({
                     id: regionID, html: form.querySelector('#' + regionID)?.outerHTML
                 })),
@@ -859,6 +865,11 @@
                 // the preserved form. Never steal focus from another control.
                 if (update.focusedEditor && document.activeElement === document.body) {
                     update.focusedEditor.focus({preventScroll:true});
+                }
+                // Moving a preserved contenteditable can collapse its native
+                // selection even when Chrome retains focus on the same node.
+                if (update.focusedEditor && document.activeElement === update.focusedEditor) {
+                    update.focusedEditor.setSelectionRange(...update.selection);
                 }
                 const handoff = update.form.querySelector('[data-task-server-switch]');
                 if (handoff) handoff._followingMove = false;

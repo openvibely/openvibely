@@ -305,7 +305,9 @@ try {
             await evaluate(`(()=>{const viewport=document.querySelector('[data-prompt-history]');viewport.scrollTop=0;viewport.dispatchEvent(new Event('scroll'))})()`);
             await new Promise(r=>setTimeout(r,100));
         }
-        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='0'`);
+        // Rows are inserted before asynchronous rendering and trimming finish.
+        // The committed range is published only after the page is bounded.
+        await waitFor(`JSON.parse(document.querySelector('[data-prompt-history]')?.dataset.promptWindow || 'null')?.first==='0'`);
         assert.ok(await evaluate(`document.querySelectorAll('[data-execution-pair]').length<=30`),'history rows stay bounded');
         assert.equal(await evaluate(`document.querySelectorAll('.ov-prompt-marker').length`),125,'pruning retains prompt index');
         // Polling cannot replace the reading window or trigger body cleanup handlers.
