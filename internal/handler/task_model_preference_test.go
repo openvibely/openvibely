@@ -1392,6 +1392,12 @@ func TestInheritedTaskModelInChrome(t *testing.T) {
  document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
  await wait(()=>!!release);
  assert(label()===expected,'label changed during refresh');release();await wait(()=>!b.disabled);check();
+ window.watchTaskCatalog=async()=>{throw Error('catalog refresh failed')};
+ document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
+ await b._ovModelState.catalogReady;check();
+ let retries=0;
+ window.watchTaskCatalog=(...args)=>{retries++;return watch(...args)};
+ b.click();await wait(()=>retries===1&&!b.disabled&&!b._ovModelsStale);check();window.ovModelPicker.close();
  window.watchTaskCatalog=watch;
  const failSave='`+scope+`'==='global';
  if(failSave) window.saveTaskModel=async()=>{throw Error('test failed control save')};

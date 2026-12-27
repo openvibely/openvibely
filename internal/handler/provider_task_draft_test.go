@@ -181,7 +181,7 @@ func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
  document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
  assert(details.dataset.value===savedModel && detailsLabel.textContent===selectedLabel,'pending Settings refresh replaced the Details model');
  lookups[3](Error('unavailable'));
- await wait(()=>picker.querySelector('.chat-custom-select-label').textContent==='Models unavailable');
+ await wait(()=>picker.querySelector('.chat-custom-select-label').textContent==='Retry loading models');
  assert(send.disabled && form.dataset.destinationModelsPending==='true','failed Settings refresh enabled Send using cached models');
  assert(input.value===savedModel && details.dataset.value===savedModel && detailsLabel.textContent===selectedLabel,'failed Settings refresh changed the model shown in Details');
 `
@@ -637,13 +637,14 @@ func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
  if(!manual){
    await wait(()=>p.dataset.catalogFailed==='true');
    assert(send.disabled && p.form.dataset.destinationModelsPending==='true','stale destination can be submitted');
-   assert(label.textContent==='Models unavailable','missing catalog error');
+   assert(label.textContent==='Retry loading models','missing catalog error');
  }else{
    await wait(()=>!p.disabled);
    assert(p.dataset.currentValue==='`+manual.ID+`','lost manual choice');
  }
  window.ovModelPicker.taskCatalogOptions=read;
- p.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
+ if(manual)p.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
+ else p.click();
  await wait(()=>dest.value===project && !p.disabled && window.ovModelPicker.modelKey(p,'default')==='`+target.ID+`:`+target.Model+`');
  await wait(()=>p.form.dataset.destinationCatalogPending==='false' && p.form.dataset.modelCatalogPending!=='true' && p.form.dataset.destinationAttachmentsPending!=='true');
  assert(!send.disabled,'Send still disabled after recovery');

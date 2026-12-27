@@ -536,6 +536,33 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     return [draft?.querySelector('[data-chain-draft="chain_child_agent_id"]')?.value,
       draft?.querySelector('#task-chain-editor[open] select[name="chain_child_agent_id"]')?.value];
   }
+  function cachedTaskOptions(btn, server, home) {
+    const scope = serverScope(server);
+    if (!scope.html) return;
+    // A different task's catalog may omit an explicitly saved, retired model.
+    const saved = btn.dataset.savedAgent;
+    if (home && saved && !['default', 'auto'].includes(saved) && !scope.visible.has(saved)) return;
+    const template = document.createElement('template');
+    template.innerHTML = scope.html;
+    const fallback = template.content.querySelector('[data-value="default"]');
+    const global = template.content.querySelector('[data-picker-global="true"]');
+    if (home && saved === 'default' && !(btn._ovProjectDefault ? scope.visible.has(btn._ovProjectDefault) : global)) return;
+    // A transfer starts with the server default, never another project's override.
+    if (!home && fallback?.dataset.projectDefault) {
+      fallback.dataset.pickerEffectiveId = global?.dataset.value || '';
+    }
+    return template.innerHTML;
+  }
+  function offerModelRetry(btn, retry) {
+    endTaskLoading(btn);
+    btn._ovRetryModels = () => {
+      btn._ovRetryModels = null;
+      btn.title = '';
+      retry();
+    };
+    btn.title = 'Could not load models';
+    btn.querySelector('.chat-custom-select-label').textContent = 'Retry loading models';
+  }
   async function taskCatalogOptions(btn, project, selected, server) {
     return (await taskCatalogSnapshot(btn, project, selected, server)).html;
   }
@@ -1516,8 +1543,9 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       const project = modelProject(btn);
       if (btn.closest('[data-task-pane]') !== (detail.pane || null)) return;
       if (!project || taskServer(project) !== server || !state(btn)) return;
-      if (btn.disabled) {
-        if (btn.dataset.catalogFailed) btn.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
+      if (btn.disabled) return;
+      if (btn.dataset.catalogFailed) {
+        btn.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
         return;
       }
       const draft = btn.closest('#task-detail-content[data-task-id=""]');
@@ -1598,6 +1626,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       btn.querySelector(".chat-custom-select-label").textContent = "Loading models…";
     s.catalogLoading = true;
     s.catalogError = "";
+    btn._ovRetryModels = null;
     const ready = refreshModelCatalog(btn, project).finally(() => {
       if (s.catalogReady !== ready) return;
       s.catalogLoading = false;
@@ -1609,7 +1638,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       updateCatalogSendLock(btn, sameDestination && !!s.catalogError);
       if (!sameDestination) return;
       window.ovMenuController.updatePickerLoading(btn, {loading: false});
-      sync(btn);
+      if (!btn._ovRetryModels) sync(btn);
     });
     s.catalogReady = ready;
     return ready;
@@ -1691,6 +1720,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
         btn.form.elements.agent_id.value = selected;
       }
       if (snapshot && s.catalogError) {
+        btn._ovRetryModels = null;
         s.catalogError = '';
         updateCatalogSendLock(btn, false);
       }
@@ -1741,6 +1771,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
         s.ready = load(btn);
       }
       if (active === btn) render();
+      btn._ovRefreshModels = null;
       if (background) return true;
       const loaded = s.loading ? await s.ready : null;
       if (s.error || (settingsEndpoint(btn) && loaded === undefined)) return;
@@ -1750,8 +1781,16 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
         modelID: value,
       };
     } catch (error) {
-      if (background || token !== btn._ovCatalogToken || project !== modelProject(btn)) return;
+      if (token !== btn._ovCatalogToken || project !== modelProject(btn)) return;
+      const task = btn.hasAttribute('data-remember-task-model') && btn.form.dataset.conversationTaskId;
+      if (task && !s.catalogError && taskScope(project).html && current(btn) && !needsReplacement(btn)) {
+        // Keep the current selection and controls when only the refresh failed.
+        btn._ovRefreshModels = () => refreshModelCatalog(btn, project, true);
+        return;
+      }
+      if (background) return;
       s.catalogError = error.message;
+      if (task) return offerModelRetry(btn, () => refreshModels(btn, true));
       btn.querySelector(".chat-custom-select-label").textContent = "Models unavailable";
       if (active === btn) status.textContent = error.message;
     }
@@ -1768,7 +1807,8 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     render();
     scrollSelectedIntoView();
     loadFavorites();
-    if (btn._ovModelsStale) refreshModels(btn);
+    if (btn._ovRefreshModels) btn._ovRefreshModels();
+    else if (btn._ovModelsStale) refreshModels(btn);
     search.focus({ preventScroll: true });
     observeOwner();
     const s = state(btn);
@@ -1778,7 +1818,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     }
   }
   window.ovModelPicker = {
-    applyTaskPreference, initialTaskModel, pendingTaskModel, endTaskLoading, taskCatalogOptions,
+    applyTaskPreference, initialTaskModel, pendingTaskModel, endTaskLoading, taskCatalogOptions, cachedTaskOptions, offerModelRetry,
     applyHandoffModel(btn, server) {
       // A handoff starts with the destination default, independent of its last draft.
       const model = initialTaskModel(btn);
@@ -1813,12 +1853,17 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     save,
     close,
     open(btn) {
-      if (ownerVisible(btn)) modelMenu(btn).open();
+      if (!ownerVisible(btn) || btn.disabled) return;
+      if (btn._ovRetryModels) return btn._ovRetryModels();
+      modelMenu(btn).open();
     },
     toggle(btn, event) {
+      if (btn._ovRetryModels) return window.ovModelPicker.open(btn);
       if (ownerVisible(btn)) modelMenu(btn).toggle(event);
     },
     destinationLoading(btn) {
+      btn._ovRetryModels = btn._ovRefreshModels = null;
+      btn._ovModelsStale = false;
       init(btn);
       const s = state(btn);
       if (s.catalogError && !s.catalogLoading) updateCatalogSendLock(btn, false);

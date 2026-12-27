@@ -276,10 +276,21 @@ templ TaskServerSwitch(taskID, projectID string) {
      form.dataset.destinationModelsPending='true';form.dataset.handoffDestination=String(destination!==current);
      form.dataset.modelProject=destination==='local'?'__all_projects__':'r-'+destination+'-__all_projects__';
      window.ovModelPicker?.destinationLoading(picker);window.ovModelPicker?.close();
-     window.ovModelPicker.pendingTaskModel(picker);field.value='';
+     const home=destination===current;
+     const cached=window.ovModelPicker.cachedTaskOptions(picker,destination,home);
+     if(!cached)window.ovModelPicker.pendingTaskModel(picker);
+     field.value='';form._refreshComposerSend?.();
      form.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(input=>input.value='');
+     const fetchModels=()=>window.ovModelPicker.taskCatalogOptions(picker,form.dataset.modelProject,home?picker.dataset.savedAgent:null,destination);
+     // The task-catalog subscription updates the live menu without resetting manual choices.
+     async function refresh(){
+      if(token!==modelRequest||!root.isConnected||(!home&&!servers.some(s=>s.id===destination)))return;
+      picker._ovRefreshModels=null;
+      try{await fetchModels();}
+      catch{if(token===modelRequest&&root.isConnected)picker._ovRefreshModels=refresh;}
+     }
      try{
-      const html=await window.ovModelPicker.taskCatalogOptions(picker,form.dataset.modelProject,destination===current?picker.dataset.savedAgent:null,destination);
+      const html=cached||await fetchModels();
       if(token!==modelRequest||!root.isConnected)return;
       picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=html;
       if(destination===current){
@@ -291,14 +302,14 @@ templ TaskServerSwitch(taskID, projectID string) {
       }
       if(token!==modelRequest||!root.isConnected)return;
       window.ovModelPicker.endTaskLoading(picker);
-      modelsReady=true;form.dataset.destinationModelsPending='false';
+      modelsReady=true;form.dataset.destinationModelsPending='false';form._refreshComposerSend?.();
+      if(cached)refresh();
      }catch(error){
       if(token!==modelRequest||!root.isConnected)return;
       // Let the next server catalog retry this destination after reconnect.
       modelRequest=null;
-      window.ovModelPicker.endTaskLoading(picker,true);
-      picker.querySelector('.chat-custom-select-label').textContent='Model';
-      notify(error.message);
+      if(!home&&!servers.some(s=>s.id===destination))return root._restoreServerModels();
+      window.ovModelPicker.offerModelRetry(picker,loadModels);
      }
     }
 
@@ -435,8 +446,11 @@ templ TaskServerSwitch(taskID, projectID string) {
     // The catalog may arrive before the model picker is mounted, or after it.
     root._restoreServerModels=()=>{
      const picker=form.querySelector('.chat-model-select');
-     if(!picker||modelRequest||destination===current||!root.dataset.loaded)return;
+     if(!picker||!root.dataset.loaded)return;
+     if(picker._ovRefreshModels)return picker._ovRefreshModels();
+     if(modelRequest||destination===current)return;
      if(servers.some(s=>s.id===destination))return loadModels();
+     picker._ovRetryModels=null;
      window.ovModelPicker.endTaskLoading(picker,true);
      picker.querySelector('.chat-custom-select-label').textContent='Server offline';
     };
