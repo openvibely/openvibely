@@ -130,8 +130,7 @@ func addGitHubPublishedCommitStats(stat *models.TaskCommitStat, commitStats *Git
 	stat.Deletions = commitStats.Deletions
 	seenFiles := map[string]bool{}
 	changedFiles := make([]string, 0, len(commitStats.ChangedFiles))
-	for _, file := range commitStats.ChangedFiles {
-		path := strings.TrimSpace(file)
+	for _, path := range commitStats.ChangedFiles {
 		if path == "" || seenFiles[path] {
 			continue
 		}
@@ -216,7 +215,7 @@ func addNumstatFromGitDiff(worktreePath, baseRef string, stat *models.TaskCommit
 		return fmt.Errorf("reading untracked publish files: %w", err)
 	}
 	for _, field := range strings.Split(string(untrackedOut), "\x00") {
-		path := strings.TrimSpace(filepath.ToSlash(field))
+		path := filepath.ToSlash(field)
 		if path == "" || seenFiles[path] {
 			continue
 		}

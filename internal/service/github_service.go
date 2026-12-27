@@ -1155,7 +1155,7 @@ func (s *GitHubService) githubCommitStats(ctx context.Context, token string, rep
 	changedFiles := make([]string, 0, len(payload.Files))
 	seen := map[string]bool{}
 	for _, file := range payload.Files {
-		path := strings.TrimSpace(file.Filename)
+		path := file.Filename
 		if path == "" || seen[path] {
 			continue
 		}

@@ -688,14 +688,14 @@ func TestGenerateHistoryCombinesFallbackBeforeFirstTaskCommitStat(t *testing.T) 
 	runGit(t, repoDir, nil, "config", "user.email", "test@example.com")
 
 	oldCommitTime := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
-	if err := os.WriteFile(filepath.Join(repoDir, "résumé.md"), []byte("# Résumé\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repoDir, " résumé.md"), []byte("# Résumé\n"), 0o644); err != nil {
 		t.Fatalf("write legacy file: %v", err)
 	}
 	dateEnv := []string{
 		"GIT_AUTHOR_DATE=" + oldCommitTime.Format(time.RFC3339),
 		"GIT_COMMITTER_DATE=" + oldCommitTime.Format(time.RFC3339),
 	}
-	runGit(t, repoDir, dateEnv, "add", "résumé.md")
+	runGit(t, repoDir, dateEnv, "add", " résumé.md")
 	runGit(t, repoDir, dateEnv, "commit", "-m", "Add shared file")
 
 	project := &models.Project{Name: "Reflection Mixed", RepoPath: repoDir}
@@ -710,8 +710,10 @@ func TestGenerateHistoryCombinesFallbackBeforeFirstTaskCommitStat(t *testing.T) 
 		ProjectID: project.ID, TaskID: task.ID,
 		CommitSHA: "1111111111111111111111111111111111111111", ShortSHA: "1111111",
 		Subject: "Update shared file", Author: "OpenVibely Bot", ProducedAt: time.Now().UTC().Add(-30 * time.Minute),
-		Insertions: 4, Deletions: 1, FilesChanged: 1, ChangedFilesJSON: `["résumé.md"]`,
 	}
+	addGitHubPublishedCommitStats(stat, &GitHubPublishedCommitStats{
+		Insertions: 4, Deletions: 1, ChangedFiles: []string{" résumé.md"},
+	})
 	if err := statRepo.UpsertProducedCommitStat(ctx, stat); err != nil {
 		t.Fatalf("upsert stat: %v", err)
 	}
