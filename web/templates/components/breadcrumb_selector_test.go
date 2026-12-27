@@ -148,7 +148,7 @@ func TestBrowserFunctional_BreadcrumbSelectorKeyboardFocusAndContainmentInChrome
 func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	var selector bytes.Buffer
-	if err := BreadcrumbSelector(models.BreadcrumbSelector{ID: "live-selector", Kind: "Task", CurrentID: "one", CurrentName: "Current", SearchURL: "/results"}).Render(context.Background(), &selector); err != nil {
+	if err := BreadcrumbSelector(models.BreadcrumbSelector{ID: "live-selector", Kind: "Task", CreateURL: "/tasks/new", CreateLabel: "Create New Task", CurrentID: "one", CurrentName: "Current", SearchURL: "/results"}).Render(context.Background(), &selector); err != nil {
 		t.Fatal(err)
 	}
 	renderResults := func(name string) string {
@@ -212,6 +212,9 @@ func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInCh
 	    if(filter('other')!=='two' || !results.querySelector('[data-selector-active][href="/tasks/two"]')) throw new Error('matching option unavailable before debounce');
 	    if(filter('')!=='one,two' || !results.querySelector('[aria-current="true"]')) throw new Error('clear did not restore order');
 	    if(filter('nobody')!=='') throw new Error('unmatched task is still selectable');
+	    destination='';
+	    input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
+	    if(!dialog.open || destination) throw new Error('Enter activated an action with no matches: '+destination);
 	    if(filter('SSE')!=='one') throw new Error('current task missing');
 	    if(filter('_')!=='one,two') throw new Error('unsupported query narrowed locally');
 	    input.value='Other';
