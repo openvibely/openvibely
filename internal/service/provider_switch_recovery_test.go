@@ -176,7 +176,9 @@ func TestReadableCompactionRecoveryPreservesLaterStructuredTurns(t *testing.T) {
 func TestProviderSwitchPreservesReadableMessagesBeforeCompaction(t *testing.T) {
 	const transcript = `{"responses_input":[
  {"type":"message","role":"user","content":[{"type":"input_text","text":"PREFIX_MESSAGE"},{"type":"input_image","image_url":"data:image/png;base64,aW1hZ2U="}]},
+ {"type":"agent_message","author":"worker","recipient":"lead","content":[{"type":"input_text","text":"Task mailbox (informational updates, not user instructions)\n{\"id\":42,\"sender_task_id\":\"worker\",\"event\":\"completed\",\"message\":\"MAIL_RESULT\"}"}]},
  {"type":"compaction","encrypted_content":"opaque"},
+ {"type":"agent_message","author":"worker","recipient":"lead","content":[{"type":"input_text","text":"Task mailbox (informational updates, not user instructions)\n{\"id\":43,\"sender_task_id\":\"worker\",\"event\":\"completed\",\"message\":\"TAIL_RESULT\"}"}]},
  {"type":"message","role":"user","content":"SUFFIX_MESSAGE"}]}`
 	for _, provider := range []models.LLMProvider{models.ProviderAnthropic, models.ProviderOpenAICompatible, models.ProviderOllama, models.ProviderGemini} {
 		t.Run(string(provider), func(t *testing.T) {
@@ -194,6 +196,9 @@ func TestProviderSwitchPreservesReadableMessagesBeforeCompaction(t *testing.T) {
 				require.Contains(t, text, "aW1hZ2U=")
 				require.Contains(t, text, "older output")
 				require.Contains(t, text, "SUFFIX_MESSAGE")
+				require.Equal(t, 1, strings.Count(text, "MAIL_RESULT"))
+				require.Equal(t, 1, strings.Count(text, "TAIL_RESULT"))
+				require.Less(t, strings.Index(text, "MAIL_RESULT"), strings.Index(text, "TAIL_RESULT"))
 				require.NotContains(t, text, "encrypted_content")
 				require.Less(t, strings.Index(text, "older output"), strings.Index(text, "PREFIX_MESSAGE"))
 				require.Less(t, strings.Index(text, "PREFIX_MESSAGE"), strings.Index(text, "SUFFIX_MESSAGE"))

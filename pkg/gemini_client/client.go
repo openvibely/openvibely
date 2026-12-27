@@ -217,7 +217,12 @@ func (c *Client) Send(ctx context.Context, prompt string, opts *Options) (*Respo
 			exchange.Append(msg)
 		}
 	}
-	appendMail(opts.Mailbox.Initial)
+	appendMail(llmcontracts.UnreplayedMail(history, opts.Mailbox.Initial, func(c Content) string {
+		if c.Role != "user" {
+			return ""
+		}
+		return contentText(c)
+	}))
 	saveReplay := func(saveCtx context.Context) error {
 		if opts.OnReplayChanged == nil {
 			return nil

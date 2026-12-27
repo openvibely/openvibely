@@ -295,7 +295,16 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 			exchange.Append(CompletionsHistoryMessage{Role: "user", Content: m.Text})
 		}
 	}
-	appendMail(opts.Mailbox.Initial)
+	appendMail(llmcontracts.UnreplayedMail(existingCompletionsHistory, opts.Mailbox.Initial, func(m CompletionsHistoryMessage) string {
+		if m.Role != "user" {
+			return ""
+		}
+		if len(m.ImageContent) == 1 && m.ImageContent[0]["type"] == "text" {
+			text, _ := m.ImageContent[0]["text"].(string)
+			return text
+		}
+		return m.Content
+	}))
 	replaySnapshot := func() []CompletionsHistoryMessage {
 		if opts.OnReplayChanged == nil {
 			return cloneCompletionsHistory(exchange.Items())

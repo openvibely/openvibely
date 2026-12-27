@@ -603,6 +603,7 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 			return nil, err
 		}
 	}
+	historyCount := len(messages)
 	replayPrompt := Message{Role: "user", Content: prompt}
 	// If attachments are present, preserve the same multimodal prompt for replay.
 	if len(opts.Attachments) > 0 {
@@ -664,6 +665,7 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 		for _, msg := range opts.RecoveryMessages {
 			messages = appendHistoryMessage(messages, msg)
 		}
+		historyCount = len(messages)
 	}
 
 	appendMail := func(batch []llmcontracts.AgentMessage) {
@@ -672,7 +674,21 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 			exchange.Append(Message{Role: "user", Content: m.Text})
 		}
 	}
-	appendMail(opts.Mailbox.Initial)
+	appendMail(llmcontracts.UnreplayedMail(messages[:historyCount], opts.Mailbox.Initial, func(m agenticMessage) string {
+		if m.Role != "user" {
+			return ""
+		}
+		switch c := m.Content.(type) {
+		case string:
+			return c
+		case json.RawMessage:
+			var blocks []struct{ Type, Text string }
+			if json.Unmarshal(c, &blocks) == nil && len(blocks) == 1 && blocks[0].Type == "text" {
+				return blocks[0].Text
+			}
+		}
+		return ""
+	}))
 	messages = repairInterruptedToolCalls(messages)
 
 	var allText strings.Builder

@@ -334,6 +334,9 @@ func TestGeminiMailboxAtFinish(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		if strings.Count(string(body), "restored mail") != 1 {
+			t.Errorf("expected one restored mail: %s", body)
+		}
 		if strings.Count(string(body), "worker report") != int(calls.Add(1))-1 {
 			t.Errorf("unexpected request %s", body)
 		}
@@ -342,7 +345,8 @@ func TestGeminiMailboxAtFinish(t *testing.T) {
 	defer server.Close()
 	client := NewWithAPIKey("key")
 	client.SetBaseURL(server.URL)
-	box := llmcontracts.MailboxInput{AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+	client.SetHistory([]Content{TextContent("user", "restored mail")})
+	box := llmcontracts.MailboxInput{Initial: []llmcontracts.AgentMessage{{Text: "restored mail"}}, AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
 		if calls.Load() == 1 {
 			return []llmcontracts.AgentMessage{{Text: "worker report"}}, nil
 		}

@@ -1,6 +1,7 @@
 package openai
 
 import (
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/stretchr/testify/require"
 	"testing"
@@ -29,4 +30,14 @@ func TestBuildClientHistoryPreservesContinuationAfterSteeringCheckpoint(t *testi
 	require.Equal(t, "late steer", history[1].Content)
 	require.Equal(t, "user", history[1].Role)
 	require.Equal(t, "late answer", history[2].Content)
+}
+
+func TestMailboxReplayProtectsUserQuotes(t *testing.T) {
+	const quote = models.TaskMailPrefix + `{"id":42,"sender_task_id":"worker","event":"message","message":"ok"}`
+	ctx := llmcontracts.WithMailboxInput(t.Context(), llmcontracts.MailboxInput{Recipient: "lead"})
+	for _, exec := range []models.Execution{{PromptSent: quote}, {ReplayMessages: []models.ExecutionReplayMessage{{UserContent: quote}}}} {
+		box := replayMailbox(ctx, []models.Execution{exec})
+		require.True(t, box.UserQuotes[quote])
+		require.Empty(t, llmcontracts.MailboxFromContext(ctx).UserQuotes)
+	}
 }

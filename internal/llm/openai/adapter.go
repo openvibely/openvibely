@@ -780,7 +780,7 @@ func (a *Adapter) CallChatStreaming(ctx context.Context, message string, attachm
 		OnAsyncToolDelivered:           asyncCallbacks.onDelivered,
 		OnAsyncToolRejected:            asyncCallbacks.onRejected,
 		OnSteeringToolRefresh:          openAISteeringToolRefresh(steeringBaseTools, steeringBaseExecutor, steeringBaseFilter, toolPolicy, agentSkipDefaultTools(agentDef), enableAsyncTools),
-		Mailbox:                        llmcontracts.MailboxFromContext(ctx),
+		Mailbox:                        replayMailbox(ctx, chatHistory),
 		OnResponseBoundary:             sw.ResponseBoundary,
 		OnToolBoundarySteering:         llmcontracts.SteeringCallbackFromContext(ctx),
 		OnLocalSteering:                openAILocalSteeringCallback(ctx, agent.Model),

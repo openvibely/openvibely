@@ -378,10 +378,10 @@ func TestResponseBoundarySeparatesRevisedAnswer(t *testing.T) {
 	if output != "All tests passed.\n\nThree tests failed." || live.String() != output || w.TextString() != "Three tests failed." {
 		t.Fatalf("output=%q live=%q final=%q", output, live.String(), w.TextString())
 	}
-	if err := env.Executions.Complete(t.Context(), exec.ID, models.ExecCompleted, output, "", 0, 0); err != nil {
+	if err := env.Executions.Complete(testOrgContext(t), exec.ID, models.ExecCompleted, output, "", 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	changes, err := env.Executions.ReadConversationChanges(t.Context(), models.ConversationOwner{ExecutionID: exec.ID}, models.ConversationDisplay, 0, 100)
+	changes, err := env.Executions.ReadConversationChanges(testOrgContext(t), models.ConversationOwner{ExecutionID: exec.ID}, models.ConversationDisplay, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}

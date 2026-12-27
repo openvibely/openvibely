@@ -109,6 +109,30 @@ func historyMessageItems(messages []openaiclient.Message) []any {
 	return items
 }
 
+// A user can paste even a complete mailbox envelope into the conversation.
+// Favor the original user role whenever the execution identifies that text.
+func replayMailbox(ctx context.Context, history []models.Execution) llmcontracts.MailboxInput {
+	box := llmcontracts.MailboxFromContext(ctx)
+	if box.Recipient == "" {
+		return box
+	}
+	remember := func(text string) {
+		if strings.HasPrefix(text, models.TaskMailPrefix) {
+			if box.UserQuotes == nil {
+				box.UserQuotes = make(map[string]bool)
+			}
+			box.UserQuotes[text] = true
+		}
+	}
+	for _, exec := range history {
+		remember(exec.PromptSent)
+		for _, replay := range exec.ReplayMessages {
+			remember(replay.UserContent)
+		}
+	}
+	return box
+}
+
 func completionsReplayMessageInput(replay models.ExecutionReplayMessage) []any {
 	prepared, err := openaiclient.PrepareCompletionsHistory(replay)
 	if err != nil {
@@ -223,6 +247,10 @@ func preparedResponsesCompletionsMessages(items []json.RawMessage) []openaiclien
 			if len(pending) == 0 {
 				flushDeferred()
 			}
+		case "agent_message":
+			// OV stores the portable label, sender and event in the input text.
+			item.Role = "user"
+			fallthrough
 		case "message", "":
 			if item.Role == "" {
 				continue

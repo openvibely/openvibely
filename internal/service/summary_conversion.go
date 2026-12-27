@@ -214,6 +214,12 @@ func preparedAnthropicReplayMessages(messages []anthropicclient.Message, forSumm
 			switch block["type"] {
 			case "text":
 				text, _ := block["text"].(string)
+				// Anthropic checkpoints can group steering and mail in a single user turn.
+				if message.Role == "user" && len(blocks) > 1 && models.TaskMailSender(text) != "" {
+					flush()
+					out = append(out, openaiclient.CompletionsHistoryMessage{Role: "user", Content: text})
+					continue
+				}
 				current.ImageContent = append(current.ImageContent, map[string]interface{}{"type": "text", "text": text})
 			case "tool_use":
 				inputValue := block["input"]

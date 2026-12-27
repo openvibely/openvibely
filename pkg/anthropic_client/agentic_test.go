@@ -3173,6 +3173,9 @@ func TestMailboxDuringResponse(t *testing.T) {
 			var calls, tools atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
+				if strings.Count(string(body), "restored mail") != 1 {
+					t.Errorf("expected one restored mail: %s", body)
+				}
 				n := calls.Add(1)
 				text := "checking"
 				if n == 2 {
@@ -3197,13 +3200,15 @@ func TestMailboxDuringResponse(t *testing.T) {
 			old := AnthropicAPIHost
 			AnthropicAPIHost = server.URL
 			defer func() { AnthropicAPIHost = old }()
-			box := llmcontracts.MailboxInput{Pending: func(context.Context) bool { return true }, AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+			client := NewWithAPIKey("test-key")
+			client.History = []Message{{Role: "user", ContentBlocks: json.RawMessage(`[{"type":"text","text":"restored mail"}]`)}}
+			box := llmcontracts.MailboxInput{Initial: []llmcontracts.AgentMessage{{Text: "restored mail"}}, Pending: func(context.Context) bool { return true }, AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
 				if calls.Load() == 1 {
 					return []llmcontracts.AgentMessage{{Text: "worker report"}}, nil
 				}
 				return nil, nil
 			}}
-			resp, err := NewWithAPIKey("test-key").SendAgentic(t.Context(), "start", &AgenticOptions{Model: "claude-sonnet-4-20250514", Mailbox: box, MaxTurns: 3, SkipDefaultTools: true, ExtraTools: []ToolDefinition{{Name: "echo", InputSchema: json.RawMessage(`{"type":"object"}`)}}, ToolExecutor: func(context.Context, string, json.RawMessage) (string, bool, error) {
+			resp, err := client.SendAgentic(t.Context(), "start", &AgenticOptions{Model: "claude-sonnet-4-20250514", Mailbox: box, MaxTurns: 3, SkipDefaultTools: true, ExtraTools: []ToolDefinition{{Name: "echo", InputSchema: json.RawMessage(`{"type":"object"}`)}}, ToolExecutor: func(context.Context, string, json.RawMessage) (string, bool, error) {
 				tools.Add(1)
 				return "tool output", false, nil
 			}})

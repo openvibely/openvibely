@@ -1051,6 +1051,9 @@ func TestCompletionsMailboxAtFinish(t *testing.T) {
 		client := NewWithCompatibleAPIKey("key", "https://compatible.test/v1", "", "")
 		client.httpClient = &http.Client{Transport: completionsRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 			body, _ := io.ReadAll(r.Body)
+			if strings.Count(string(body), "restored mail") != 1 {
+				t.Errorf("expected one restored mail: %s", body)
+			}
 			if strings.Count(string(body), "worker report") != calls {
 				t.Fatalf("unexpected request %s", body)
 			}
@@ -1058,7 +1061,8 @@ func TestCompletionsMailboxAtFinish(t *testing.T) {
 			stream := buildSSE([]string{`{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`, `[DONE]`})
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(stream))}, nil
 		})}
-		box := llmcontracts.MailboxInput{AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
+		client.SetCompletionsHistory([]CompletionsHistoryMessage{{Role: "user", ImageContent: []map[string]any{{"type": "text", "text": "restored mail"}}}})
+		box := llmcontracts.MailboxInput{Initial: []llmcontracts.AgentMessage{{Text: "restored mail"}}, AfterResponse: func(context.Context) ([]llmcontracts.AgentMessage, error) {
 			checks++
 			if checks == 1 {
 				return []llmcontracts.AgentMessage{{Text: "worker report"}}, nil

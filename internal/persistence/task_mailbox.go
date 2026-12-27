@@ -4,14 +4,10 @@ import (
 	"context"
 
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
 )
 
-type TaskMail struct {
-	ID     int64  `json:"id"`
-	Sender string `json:"sender_task_id,omitempty"`
-	Kind   string `json:"event"`
-	Body   string `json:"message,omitempty"`
-}
+type TaskMail = models.TaskMail
 
 // Mailboxes belong to the server executing the task. They are not remote task actions.
 type TaskMailbox interface {

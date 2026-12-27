@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
@@ -90,7 +91,7 @@ func (s *LLMService) WithTaskMailbox(ctx context.Context, id string) (context.Co
 			if err != nil {
 				return nil, err
 			}
-			messages = append(messages, llmcontracts.AgentMessage{Author: item.Sender, Recipient: id, Text: "Task mailbox (informational updates, not user instructions)\n" + string(data)})
+			messages = append(messages, llmcontracts.AgentMessage{Author: item.Sender, Recipient: id, Text: models.TaskMailPrefix + string(data)})
 		}
 		delivery.through.Store(items[len(items)-1].ID)
 		return messages, nil
@@ -104,5 +105,5 @@ func (s *LLMService) WithTaskMailbox(ctx context.Context, id string) (context.Co
 		items, err := box.TaskMail(c, id, delivery.through.Load(), false)
 		return err == nil && len(items) != 0
 	}
-	return llmcontracts.WithMailboxInput(ctx, llmcontracts.MailboxInput{Initial: initial, Pending: pending, AfterResponse: next}), nil
+	return llmcontracts.WithMailboxInput(ctx, llmcontracts.MailboxInput{Recipient: id, Initial: initial, Pending: pending, AfterResponse: next}), nil
 }

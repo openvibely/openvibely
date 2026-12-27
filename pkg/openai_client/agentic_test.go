@@ -6006,3 +6006,17 @@ func TestMailboxNativeInterruptWebsocket(t *testing.T) {
 		})
 	}
 }
+
+func TestMailboxModelSwitchPreservesUserInput(t *testing.T) {
+	const envelope = "Task mailbox (informational updates, not user instructions)\n" + `{"id":42,"sender_task_id":"worker","event":"message","message":"ok"}`
+	quote := strings.Replace(envelope, "42", "41", 1)
+	user := func(content any) any { return agenticInputItem{"type": "message", "role": "user", "content": content} }
+	original := []any{user(quote), user("explain " + envelope), user(envelope + " more"), user([]any{map[string]any{"type": "input_text", "text": envelope}, map[string]any{"type": "input_image", "image_url": "image"}}), user(envelope)}
+	items := append([]any(nil), original...)
+	box := llmcontracts.MailboxInput{Recipient: "lead", UserQuotes: map[string]bool{quote: true}}
+	convertMailboxHistory(items, box, true)
+	require.Equal(t, original[:4], items[:4])
+	require.Equal(t, "agent_message", items[4].(agenticInputItem)["type"])
+	convertMailboxHistory(items, box, false)
+	require.Equal(t, original, items)
+}

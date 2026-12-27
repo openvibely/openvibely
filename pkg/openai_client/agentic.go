@@ -396,6 +396,9 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 		})
 	}
 
+	nativeMail := isChatGPTOAuth && isResponsesLiteWebsocketModel(opts.Model)
+	convertMailboxHistory(inputItems, opts.Mailbox, nativeMail)
+
 	recoveryReady := false
 	defer func() {
 		// Before the first save/send boundary the service request still owns
@@ -534,7 +537,13 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 
 	// A failed request may already have persisted its unacknowledged mail.
 	// Check only restored history that survived compaction, before the new prompt.
-	initialMail := unreplayedMailboxMessages(inputItems, opts.Mailbox.Initial)
+	initialMail := llmcontracts.UnreplayedMail(inputItems, opts.Mailbox.Initial, func(raw any) string {
+		item, _ := raw.(agenticInputItem)
+		if item["type"] != "agent_message" && item["role"] != "user" {
+			return ""
+		}
+		return openAIInputItemContentText(item["content"])
+	})
 
 	// Add current prompt with optional attachments
 	if len(opts.Attachments) > 0 {
@@ -565,7 +574,6 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 		})
 	}
 
-	nativeMail := isChatGPTOAuth && isResponsesLiteWebsocketModel(opts.Model)
 	appendMail := func(batch []llmcontracts.AgentMessage) {
 		for _, m := range batch {
 			appendInput(agentMailboxItem(m, nativeMail))
@@ -2578,30 +2586,40 @@ func statelessOAuthOutputItems(items []any) []any {
 	return filtered
 }
 
-func unreplayedMailboxMessages(history []any, batch []llmcontracts.AgentMessage) []llmcontracts.AgentMessage {
-	if len(batch) == 0 || len(history) == 0 {
-		return batch
-	}
-	// Match the complete serialized envelope, including its unique mailbox ID.
-	// Two reports with identical bodies but different IDs must both reach the model.
-	pending := make(map[string]bool, len(batch))
-	for _, m := range batch {
-		pending[m.Text] = true
-	}
-	for _, raw := range history {
+// The destination model determines the wire format, including when two
+// Responses models share a provider. Replace entries in the request slice
+// only, since the original maps may belong to a saved checkpoint.
+func convertMailboxHistory(items []any, box llmcontracts.MailboxInput, native bool) {
+	for i, raw := range items {
 		item, ok := raw.(agenticInputItem)
-		if !ok || (item["type"] != "agent_message" && item["role"] != "user") {
+		if !ok {
 			continue
 		}
-		delete(pending, openAIInputItemContentText(item["content"]))
-	}
-	var remaining []llmcontracts.AgentMessage
-	for _, m := range batch {
-		if pending[m.Text] {
-			remaining = append(remaining, m)
+		if !native {
+			if item["type"] == "agent_message" {
+				items[i] = agentMailboxItem(llmcontracts.AgentMessage{Text: openAIInputItemContentText(item["content"])}, false)
+			}
+			continue
+		}
+		if box.Recipient == "" || item["type"] != "message" || item["role"] != "user" {
+			continue
+		}
+		text, ok := item["content"].(string)
+		if !ok {
+			blocks, _ := item["content"].([]any)
+			if len(blocks) != 1 {
+				continue
+			}
+			part, _ := blocks[0].(map[string]any)
+			if part["type"] != "input_text" {
+				continue
+			}
+			text, _ = part["text"].(string)
+		}
+		if author := models.TaskMailSender(text); author != "" && !box.UserQuotes[text] {
+			items[i] = agentMailboxItem(llmcontracts.AgentMessage{Author: author, Recipient: box.Recipient, Text: text}, true)
 		}
 	}
-	return remaining
 }
 
 func agentMailboxItem(m llmcontracts.AgentMessage, native bool) agenticInputItem {

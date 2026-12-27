@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/pkg/attachment"
 	"github.com/stretchr/testify/require"
 )
@@ -36,10 +37,16 @@ func TestCompactionBudgetBoundaryMatrix(t *testing.T) {
 					if pressure && phase == "preturn" {
 						initial = append(initial, map[string]any{"type": "message", "role": "user", "content": strings.Repeat("x", 100000)})
 					}
+					mail := llmcontracts.AgentMessage{Author: "worker", Recipient: "lead", Text: "Task mailbox (informational updates, not user instructions)\n" + `{"id":1,"sender_task_id":"worker","event":"message","message":"MAIL_HISTORY"}`}
+					initial = append(initial, agentMailboxItem(mail, true))
 					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						var body map[string]any
 						require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 						raw, _ := json.Marshal(body["input"])
+						if compactions == 0 {
+							require.NotContains(t, string(raw), `"agent_message"`)
+							require.Equal(t, 1, strings.Count(string(raw), "MAIL_HISTORY"))
+						}
 						if strings.HasSuffix(r.URL.Path, "/responses/compact") {
 							compactions++
 							require.True(t, pressure, "image payload alone must not trigger compaction")
