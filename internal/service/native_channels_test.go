@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-imap"
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -607,6 +608,12 @@ func TestNativeChannelMailboxPollingRequiresAssignment(t *testing.T) {
 	require.Empty(t, polls)
 }
 
+type timedOutSearchClient struct{ emailIMAPClient }
+
+func (timedOutSearchClient) UidSearch(*imap.SearchCriteria) ([]uint32, error) {
+	return nil, context.DeadlineExceeded
+}
+
 func TestNativeChannelMailboxPollHealth(t *testing.T) {
 	h := newEmailPollReceiptTestHarness(t)
 	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
@@ -625,6 +632,9 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			case err := <-results:
+				if err == context.DeadlineExceeded {
+					return timedOutSearchClient{newFakeEmailIMAPClient()}, nil
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -655,6 +665,11 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 	check("ready", "")
 	require.False(t, m.Status(id, 0).LastSuccess.IsZero())
 	require.Zero(t, m.Status(id, 0).Retries)
+	results <- context.DeadlineExceeded // Login succeeds, but the unread search times out.
+	require.NoError(t, m.Reconnect(id))
+	check("backoff", "Reconnecting")
+	results <- nil
+	check("ready", "")
 	results <- emailLoginError(errors.New("Invalid credentials"))
 	require.NoError(t, m.Reconnect(id))
 	check("authentication_failed", "Authentication failed")

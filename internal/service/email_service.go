@@ -56,9 +56,10 @@ const (
 	EmailProviderFastmail = "fastmail"
 	EmailProviderICloud   = "icloud"
 
-	emailIMAPTimeout      = 15 * time.Second
-	emailProcessTimeout   = 5 * time.Minute
-	emailChatHistoryLimit = 50
+	emailIMAPTimeout        = 15 * time.Second
+	emailIMAPCommandTimeout = 30 * time.Second
+	emailProcessTimeout     = 5 * time.Minute
+	emailChatHistoryLimit   = 50
 
 	emailMaxFileSize    = 20 << 20 // 20 MB per attachment
 	emailMaxAttachments = 10
@@ -630,7 +631,26 @@ func connectEmailIMAP(ctx context.Context, cfg EmailRuntimeConfig, config *tls.C
 		closeConn()
 		return nil, emailLoginError(err)
 	}
-	return client, nil
+	client.Timeout = emailIMAPCommandTimeout
+	return &emailIMAPSession{Client: client, conn: conn}, nil
+}
+
+type emailIMAPSession struct {
+	*imapclient.Client
+	conn net.Conn
+}
+
+func (s *emailIMAPSession) UidFetch(set *imap.SeqSet, items []imap.FetchItem, ch chan *imap.Message) error {
+	// go-imap leaves its command deadline on the socket. Local receipt checks
+	// and message processing between FETCH and the next command can take longer.
+	defer s.conn.SetDeadline(time.Time{})
+	return s.Client.UidFetch(set, items, ch)
+}
+
+func (s *emailIMAPSession) Logout() error {
+	// A read timeout can stop the IMAP reader without closing the socket.
+	defer s.Terminate()
+	return s.Client.Logout()
 }
 
 func logoutEmailIMAP(ctx context.Context, client emailIMAPClient) {

@@ -24,7 +24,7 @@ func TestEmailIMAPConnectionLifecycle(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(fixture.Certificate())
 	config := &tls.Config{RootCAs: roots, ServerName: "127.0.0.1"}
-	for _, stage := range []string{"greeting timeout", "login timeout", "cancel greeting", "cancel login", "rejected", "cancel logout", "success"} {
+	for _, stage := range []string{"greeting timeout", "login timeout", "cancel greeting", "cancel login", "rejected", "cancel logout", "success", "SELECT", "SEARCH", "FETCH", "STORE", "local processing"} {
 		t.Run(stage, func(t *testing.T) {
 			ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: fixture.TLS.Certificates})
 			require.NoError(t, err)
@@ -58,7 +58,17 @@ func TestEmailIMAPConnectionLifecycle(t *testing.T) {
 				scan := bufio.NewScanner(conn)
 				for scan.Scan() {
 					fields := strings.Fields(scan.Text())
-					switch fields[1] {
+					command := fields[1]
+					if command == "UID" {
+						command = fields[2]
+					}
+					if command == stage {
+						stall()
+						return
+					}
+					switch command {
+					case "SELECT", "FETCH", "STORE":
+						fmt.Fprintf(conn, "%s OK complete\r\n", fields[0])
 					case "LOGIN":
 						if strings.Contains(stage, "login") {
 							stall()
@@ -92,6 +102,34 @@ func TestEmailIMAPConnectionLifecycle(t *testing.T) {
 			started := time.Now()
 			client, err := connectEmailIMAP(ctx, cfg, config, connectLimit, loginLimit)
 			switch stage {
+			case "SELECT", "SEARCH", "FETCH", "STORE", "local processing":
+				require.NoError(t, err)
+				session := client.(*emailIMAPSession)
+				require.Equal(t, 30*time.Second, session.Timeout)
+				session.Timeout = 100 * time.Millisecond
+				_, err = client.Select("INBOX", false)
+				if stage != "SELECT" {
+					require.NoError(t, err)
+					switch stage {
+					case "SEARCH":
+						_, err = client.UidSearch(unseenCriteria())
+					case "FETCH":
+						_, err = fetchEmailMessageMetadata(client, []uint32{1})
+					case "STORE", "local processing":
+						if stage == "local processing" {
+							_, err = fetchEmailMessageMetadata(client, []uint32{1})
+							require.NoError(t, err)
+							time.Sleep(2 * session.Timeout)
+						}
+						err = storeSeen(client, []uint32{1})
+					}
+				}
+				logoutEmailIMAP(ctx, client)
+				if stage == "local processing" {
+					require.NoError(t, err)
+				} else {
+					require.Error(t, err)
+				}
 			case "success", "cancel logout":
 				require.NoError(t, err)
 				logoutEmailIMAP(ctx, client)
