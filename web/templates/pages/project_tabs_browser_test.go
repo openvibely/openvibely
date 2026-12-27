@@ -252,16 +252,13 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					browser.waitFor("wide selector restored", `String(!!document.querySelector('#desktop-project-titlebar #project-selector'))`, "true")
 					// A second actual browser tab opens a different explicit project. Its
 					// selection preference cannot alter this tab's canonical URL on reload.
-					var target struct {
-						ID string `json:"targetId"`
-					}
-					browser.call("Target.createTarget", map[string]any{"url": server.URL + "/tasks?project_id=p01"}, &target)
+					targetID := browser.openTab(server.URL + "/tasks?project_id=p01")
 					mu.Lock()
 					selected = "p01"
 					mu.Unlock()
 					browser.reload()
 					browser.waitFor("independent web tab", `document.readyState === 'complete' ? document.getElementById('project-selector').value : ''`, "p00")
-					browser.call("Target.closeTarget", map[string]any{"targetId": target.ID}, nil)
+					browser.call("Target.closeTarget", map[string]any{"targetId": targetID}, nil)
 					// Reveal the inactive close control through a real pointer hover.
 					browser.evaluateAwait(`(function(){document.querySelector('[data-close-project="p02"]').scrollIntoView({block:"center",inline:"center"});return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve("ready"))));})()`)
 					var closePoint struct{ X, Y float64 }

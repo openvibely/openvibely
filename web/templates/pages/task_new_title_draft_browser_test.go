@@ -89,7 +89,9 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 	}))
 	defer server.Close()
 
-	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=title-project-a", "new-task-title-history", func(b *composerFocusCDP) {
+	// In a reused incognito browser Chrome intermittently collects the pending
+	// form submission promise after the history restores below.
+	runDedicatedComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=title-project-a", "new-task-title-history", func(b *composerFocusCDP) {
 		navigateHistory := func(delta int, want string) {
 			expression := fmt.Sprintf(`new Promise(function(resolve){var done=false;function finish(){if(done)return;done=true;resolve(location.pathname+':'+new URLSearchParams(location.search).get('project_id'));}window.addEventListener('popstate',finish,{once:true});setTimeout(function(){if(done)return;done=true;window.removeEventListener('popstate',finish);resolve('timeout:'+location.pathname+':'+new URLSearchParams(location.search).get('project_id'));},3000);history.go(%d);})`, delta)
 			if got := b.evaluateAwait(expression); got != want {
