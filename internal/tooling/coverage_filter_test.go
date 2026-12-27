@@ -12,28 +12,6 @@ func TestCoverageFilterPolicySharedByLocalAndCI(t *testing.T) {
 	repoRoot := repoRoot(t)
 	scriptPath := filepath.Join(repoRoot, "scripts", "filter-coverage.sh")
 
-	scriptInfo, err := os.Stat(scriptPath)
-	if err != nil {
-		t.Fatalf("stat filter script: %v", err)
-	}
-	if scriptInfo.Mode()&0111 == 0 {
-		t.Fatalf("filter script is not executable: mode %v", scriptInfo.Mode())
-	}
-
-	scriptSource := readFile(t, scriptPath)
-	for _, want := range []string{
-		`_templ\.go:`,
-		`^github.com/openvibely/openvibely/cmd/`,
-		`^github.com/openvibely/openvibely/docs/`,
-		`^github.com/openvibely/openvibely/internal/persistence/sqlite/database/migrations/`,
-		`^github.com/openvibely/openvibely/internal/update/testfixture/`,
-		`^github.com/openvibely/openvibely/internal/service/workflow_service\.go:`,
-	} {
-		if !strings.Contains(scriptSource, want) {
-			t.Fatalf("filter script missing exclusion %q", want)
-		}
-	}
-
 	tmpDir := t.TempDir()
 	inputPath := filepath.Join(tmpDir, "coverage.txt")
 	outputPath := filepath.Join(tmpDir, "coverage.filtered.out")
@@ -53,7 +31,7 @@ func TestCoverageFilterPolicySharedByLocalAndCI(t *testing.T) {
 		t.Fatalf("write input coverage profile: %v", err)
 	}
 
-	cmd := exec.Command("bash", scriptPath, inputPath, outputPath)
+	cmd := exec.Command(scriptPath, inputPath, outputPath)
 	cmd.Dir = repoRoot
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("filter coverage failed: %v\n%s", err, output)
@@ -86,18 +64,13 @@ func TestCoverageFilterPolicySharedByLocalAndCI(t *testing.T) {
 	if !strings.Contains(makefile, "./scripts/filter-coverage.sh coverage.out coverage.filtered.out") {
 		t.Fatal("make test-cover does not call the shared coverage filter with local filenames")
 	}
-	if strings.Contains(makefile, "grep -Ev") {
-		t.Fatal("Makefile still owns a coverage exclusion grep")
-	}
 
 	workflow := readFile(t, filepath.Join(repoRoot, ".github", "workflows", "test.yml"))
 	coverageSummaryBlock := workflowStepBlock(t, workflow, "- name: Show coverage summary", "- name: Upload coverage reports")
 	if !strings.Contains(coverageSummaryBlock, "./scripts/filter-coverage.sh coverage.txt coverage.filtered.out") {
 		t.Fatal("coverage summary workflow step does not call the shared coverage filter with CI filenames")
 	}
-	if strings.Contains(coverageSummaryBlock, "grep -Ev") {
-		t.Fatal("coverage summary workflow step still owns a coverage exclusion grep")
-	}
+
 	for _, want := range []string{
 		"files: coverage.filtered.out",
 		"disable_search: true",

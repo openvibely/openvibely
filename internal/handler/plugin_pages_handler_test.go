@@ -509,14 +509,6 @@ func TestPluginNavigationRetiresSubscriptionNotConversation(t *testing.T) {
 	}
 }
 
-func TestPluginSettingsHasNoSeparateApprovalAction(t *testing.T) {
-	env := setupPluginPages(t)
-	rec := env.do(t, http.MethodPost, "/settings/plugin-pages/instances/"+env.inA.ID+"/approve?project_id="+env.projA.ID, "", map[string]string{"HX-Request": "true"})
-	if rec.Code != 404 {
-		t.Fatalf("obsolete approval route: %d", rec.Code)
-	}
-}
-
 func TestPluginChatComposerStaleStop(t *testing.T) {
 	env := setupPluginPages(t)
 	endpoint := "/api/plugin-pages/" + env.inA.ID

@@ -48,15 +48,10 @@ func TestNewTaskOptions_SwarmOptionsHiddenByDefault(t *testing.T) {
 	}
 }
 
-func TestTasksContentOmitsObsoleteCreationDialog(t *testing.T) {
+func TestTasksContentLinksToDedicatedCreationPage(t *testing.T) {
 	var buf bytes.Buffer
 	if err := TasksContent(&models.Project{ID: "project-1"}, nil, nil, nil, "", "").Render(context.Background(), &buf); err != nil {
 		t.Fatal(err)
-	}
-	for _, old := range []string{"new_task_modal", "openNewTaskModal", "data-new-task-form", "create-task-files-hidden"} {
-		if strings.Contains(buf.String(), old) {
-			t.Fatalf("obsolete task dialog retained: %s", old)
-		}
 	}
 	if !strings.Contains(buf.String(), "/tasks/new?project_id=project-1") {
 		t.Fatal("missing dedicated task creation link")

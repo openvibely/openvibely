@@ -2266,9 +2266,6 @@ func buildSSE(events []string) string {
 	return sb.String()
 }
 
-// devNull is an io.Reader that returns EOF immediately.
-var _ io.Reader = strings.NewReader("")
-
 func TestAgenticRequestMarshalJSON_WithRawTools(t *testing.T) {
 	// Verify that rawTools overrides Tools in JSON output.
 	clientTools := []ToolDefinition{

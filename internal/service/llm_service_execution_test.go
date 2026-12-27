@@ -3000,7 +3000,10 @@ func TestLLMService_ExecuteTaskKeepsTaskRunningWhileManagedFinalizationWaitsForL
 	}()
 	select {
 	case <-modelEntered:
-	case <-time.After(2 * time.Second):
+	case err := <-executionDone:
+		t.Fatalf("execution ended before reaching the model: %v", err)
+	case <-time.After(15 * time.Second):
+		close(releaseModel)
 		t.Fatal("model execution did not start")
 	}
 

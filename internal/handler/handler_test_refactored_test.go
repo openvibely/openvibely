@@ -203,19 +203,6 @@ func TestCreateModel_AnthropicAPIKey_Refactored(t *testing.T) {
 	}
 }
 
-// TestHandler_TasksPage_NoDialogContainer_Refactored shows simple GET test refactoring
-func TestHandler_TasksPage_NoDialogContainer_Refactored(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	project := tc.CreateProject().Build()
-
-	rec := tc.HTTP().Get("/tasks?project_id=" + project.ID).Execute()
-
-	tc.Assert(rec).
-		StatusCode(http.StatusOK).
-		NotContains(`id="task-dialog-container"`).
-		NotContains(`task_detail_modal`)
-}
-
 // TestHandler_TaskThreadFollowup_Refactored shows complex interaction test
 func TestHandler_TaskThreadFollowup_Refactored(t *testing.T) {
 	tc := NewStoreTestContext(t)

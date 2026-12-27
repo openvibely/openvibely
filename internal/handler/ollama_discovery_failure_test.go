@@ -24,7 +24,8 @@ func TestOllamaFailedDiscoveryPreservesContext(t *testing.T) {
 			case 0:
 				w.Write([]byte(`{"models":[{"name":"muse-ember:latest","context_length":65536}]}`))
 			case 1:
-				w.WriteHeader(http.StatusServiceUnavailable)
+				// Exercise a failed refresh without waiting through HTTP retry backoff.
+				w.WriteHeader(http.StatusBadRequest)
 			case 2:
 				w.Write([]byte(`invalid`))
 			default:
