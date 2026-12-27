@@ -701,12 +701,14 @@ func TestBrowserFunctional_TaskServerPickerSplitPanes(t *testing.T) {
 		fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script>
 <script>
 document.documentElement.dataset.preferenceUserId='tester';
-const saves=[];let requests=0, httpCatalogs=0, socket;
+const saves=[], errors=[];let requests=0, httpCatalogs=0, socket,failSave=false;window.showToast=(message,status)=>{if(status==='failed')errors.push(message)};
 window.WebSocket=class {
  static OPEN=1;readyState=1;
  constructor(){socket=this;setTimeout(()=>this.frame('ready',{server_catalog:'1',ui_commands:'1'}),0)}
  send(payload){const cmd=JSON.parse(payload);if(cmd.mode==='server_preference'){
-  saves.push(cmd.fields);this.onmessage({data:JSON.stringify({event:'ui_result',id:cmd.id,data:{status:204}})});
+  saves.push(cmd.fields);this.onmessage({data:JSON.stringify({event:'ui_result',id:cmd.id,data:{status:failSave?500:204}})});
+ }else if(cmd.mode==='server_preferences'){
+  this.onmessage({data:JSON.stringify({event:'ui_result',id:cmd.id,data:{status:200,value:{right:'cloud'}}})});
  }else if(cmd.op==='server_catalog'){requests++;this.id=cmd.id}}
  frame(event,data){this.onmessage({data:JSON.stringify({event,id:this.id,data:{user:'tester',...data}})})}
 };
@@ -770,10 +772,13 @@ window.addEventListener('load',async()=>{try{
  right.parentElement.hidden=false;
  await choose(right,'local');
  if(server(left)!=='cloud'||server(right)!=='local')throw Error('selection lost after showing pane');
- if(saves.map(s=>s.task_id[0]+':'+s.destination[0]).join()!=='right:cloud,left:cloud,right:local')throw Error('incorrect preference writes '+JSON.stringify(saves));
+ await wait(()=>saves.length>=2);
+ if(saves.map(s=>s.task_id[0]+':'+s.destination[0]).join()!=='left:cloud,right:local')throw Error('incorrect preference writes '+JSON.stringify(saves));
+ socket.frame('server_preferences_changed',{});
+ await wait(()=>server(right)==='cloud'&&right.dataset.destinationModelsPending==='false');
  const restored=await mount('restored');
  await wait(()=>restored.dataset.destinationModelsPending==='false');
- if(server(restored)!=='cloud'||catalogs.get(restored.closest('[data-task-pane]'))!=='cloud'||restored.querySelector('[data-composer-server] .chat-custom-select-label').textContent!=='Cloud'||saves.length!==3)throw Error('incorrect restored destination');
+ if(server(restored)!=='cloud'||catalogs.get(restored.closest('[data-task-pane]'))!=='cloud'||restored.querySelector('[data-composer-server] .chat-custom-select-label').textContent!=='Cloud'||saves.length!==2)throw Error('incorrect restored destination');
  const replacement=await mount('right');
  await choose(replacement,'cloud');
  if(server(replacement)!=='cloud'||server(left)!=='cloud')throw Error('replacement picker not bound');
@@ -804,6 +809,19 @@ window.addEventListener('load',async()=>{try{
  push(cloud);
  await wait(()=>offline.dataset.destinationModelsPending==='false');
  if(server(offline)!=='cloud'||offline.querySelector('.chat-model-select').disabled)throw Error('pending destination did not recover');
+ await window.flushTaskServer('left');
+ failSave=true;
+ await choose(replacement,'local');
+ document.dispatchEvent(new CustomEvent('htmx:beforeRequest',{detail:{target:{id:'main-content'}}}));
+ await Promise.resolve();await Promise.resolve();
+ if(saves.at(-1).task_id[0]!=='right'||saves.at(-1).destination[0]!=='local')throw Error('navigation did not flush server preference');
+ await wait(()=>errors.length===1);
+ socket.frame('server_preferences_changed',{});
+ if(server(replacement)!=='local'||window.pendingTaskServer('right')!=='local')throw Error('failed preference lost');
+ failSave=false;
+ await choose(replacement,'cloud');
+ await window.flushTaskServer('right');
+ if(window.pendingTaskServer('right')||saves.at(-1).destination[0]!=='cloud'||errors.length!==1)throw Error('server preference recovery failed');
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
 </script>`)

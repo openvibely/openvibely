@@ -297,7 +297,7 @@
     return error;
   }
   function inlineSettingsError(s) {
-    return s.permissionError ? "" : s.error;
+    return s.permissionError || s.failedSave ? "" : s.error;
   }
 
   async function importLegacyPreferences(btn) {
@@ -380,7 +380,16 @@
   function serverScope(server) {
     const id = JSON.stringify([preferenceUser(), server]);
     if (!taskChoices.has(id)) {
-      taskChoices.set(id, {server, user: preferenceUser(), options: {}, edits: new Map(), jobs: new Map(), saving: new Map(), tail: Promise.resolve()});
+      const scope = {server, user: preferenceUser(), options: {}, edits: new Map()};
+      scope.saves = window.ovPreferenceController(async job => {
+        try {
+          await writeTaskChange(scope, job);
+        } catch (err) {
+          for (const edit of [job.model, job.effort, job.tier]) discardFailedChange(edit);
+          throw err;
+        }
+      });
+      taskChoices.set(id, scope);
     }
     return taskChoices.get(id);
   }
@@ -533,56 +542,26 @@
     });
   }
 
-  // Coalesce edits to one form, never discard another task's own settings.
-  // The shared tail survives HTMX navigation and orders task and draft saves.
-  function flushTaskChanges(scope) {
-    if (!scope) return;
-    clearTimeout(scope.timer);
-    for (const job of scope.jobs.values()) {
-      scope.saving.set(job.endpoint, job);
-      scope.tail = scope.tail.then(async () => {
-        try {
-          await writeTaskChange(scope, job);
-          job.resolve();
-        } catch (err) {
-          job.reject(err);
-          if (!job.endpoint && !err.toastOnly) window.showToast?.('Could not remember the model for new tasks.', 'failed');
-          for (const edit of [job.model, job.effort, job.tier]) discardFailedChange(edit);
-        } finally {
-          if (scope.saving.get(job.endpoint) === job) scope.saving.delete(job.endpoint);
-        }
-      });
-    }
-    scope.jobs.clear();
-  }
-  window.addEventListener('pagehide', () => taskChoices.forEach(flushTaskChanges));
-
   function scheduleTaskChange(change, endpoint, body) {
     const {scope, kind} = change;
-    let job = scope.jobs.get(endpoint);
+    let job = scope.saves.jobs.get(endpoint);
     if (job && job.key !== change.model_key) {
       // Save explicit controls for the previous model before switching away.
       if (job.effort || job.tier) {
-        flushTaskChanges(scope);
+        scope.saves.flush();
         job = null;
       } else delete job.model;
     }
     if (!job) {
       // Overlapping writes to this task share the last confirmed settings,
       // including when HTMX replaces the picker before the first reply arrives.
-      job = {endpoint, confirmed: scope.saving.get(endpoint)?.confirmed};
-      job.promise = new Promise((resolve, reject) => {
-        job.resolve = resolve;
-        job.reject = reject;
-      });
-      scope.jobs.set(endpoint, job);
+      job = {endpoint, confirmed: scope.saves.saving.get(endpoint)?.confirmed};
     }
     job.key = change.model_key;
     job.body = body;
     job[kind] = change;
-    clearTimeout(scope.timer);
-    scope.timer = setTimeout(() => flushTaskChanges(scope), 320);
-    return job;
+    job.errorMessage = job.model?.fromInspector ? false : endpoint ? '' : 'Could not remember the model for new tasks.';
+    return scope.saves.change(endpoint, job);
   }
 
   function applyTaskPreference(btn, draft = {}) {
@@ -631,7 +610,7 @@
     if (change && fromInspector) change.fromInspector = true;
     if (!endpoint) {
       if (change) {
-        scheduleTaskChange(change, '', null).promise.catch(() => {});
+        scheduleTaskChange(change, '', null);
         btn.dispatchEvent(new CustomEvent('task-model-settings-changed', {bubbles: true, detail: {kind}}));
       }
       return Promise.resolve();
@@ -646,12 +625,12 @@
     // A control edit can follow a failed model switch or overlap its save.
     // Carry the task choice forward without replaying a personal preference.
     if (job && !job.model) {
-      const prior = s.failedSave ? s.failedJob : change.scope.saving.get(endpoint);
+      const prior = s.failedSave ? s.failedJob : change.scope.saves.saving.get(endpoint);
       if (prior?.endpoint === endpoint && prior.key === job.key && !prior.model?.fromInspector)
         job.model = prior.model;
     }
     s.pending = job ? job.promise : s.pending.catch(() => {}).then(request);
-    if (s.flushOnReady && change) flushTaskChanges(change.scope);
+    if (s.flushOnReady && change) change.scope.saves.flush();
     s.flushOnReady = false;
     return observeSave(btn, job, body);
   }
@@ -704,6 +683,7 @@
           s.pending = Promise.resolve();
           return;
         }
+        if (!job && !err.toastOnly) window.showToast?.(err.message, 'failed');
         s.error = err.message;
         s.permissionError = !!err.toastOnly;
         s.failedSave = true;
@@ -729,9 +709,9 @@
     try {
       // A failed write must not poison subsequent refreshes or selections.
       const scope = taskChoices.get(cacheKey(modelProject(btn)));
-      const queued = scope?.jobs.get(endpoint);
+      const queued = scope?.saves.jobs.get(endpoint);
       if (initial && btn.hasAttribute('data-remember-task-model') && btn.hasAttribute('data-saved-agent')) {
-        const job = queued || scope?.saving.get(endpoint);
+        const job = queued || scope?.saves.saving.get(endpoint);
         const body = job?.body;
         const saved = body?.get('agent_id') ?? (btn.dataset.savedAgent || 'auto');
         const id = saved === 'default' ? inheritedTaskID(btn) : saved;
@@ -754,8 +734,8 @@
       }
       // A new model can replace a pending selection. Flush edits to the old
       // model first so its own effort and Fast mode survive a switch back.
-      if (queued && (initial || queued.effort || queued.tier)) flushTaskChanges(scope);
-      if (scope?.saving.has(endpoint)) await scope.saving.get(endpoint).promise.catch(() => {});
+      if (queued && (initial || queued.effort || queued.tier)) scope.saves.flush();
+      if (scope?.saves.saving.has(endpoint)) await scope.saves.saving.get(endpoint).promise.catch(() => {});
       else if (!queued) await s.pending.catch(() => {});
       if (initial) await importLegacyPreferences(btn);
       const url = new URL(endpoint, window.location.href);
@@ -1750,7 +1730,7 @@
         // A board update can arrive while a newer local edit is debouncing or saving.
         const scope = taskChoices.get(cacheKey(modelProject(btn)));
         const endpoint = settingsEndpoint(btn);
-        if (scope?.jobs.has(endpoint) || scope?.saving.has(endpoint)) return;
+        if (scope?.saves.jobs.has(endpoint) || scope?.saves.saving.has(endpoint)) return;
         if (btn.dataset.savedAgent === value && btn.dataset.savedEffort === effort &&
             btn.dataset.savedTier === tier && btn.dataset.currentValue === value) return;
         // Send recovery compares against the last persisted task, not the user's preference.
@@ -2022,10 +2002,13 @@
       }
       const s = state(btn);
       if (btn.hasAttribute('data-remember-task-model')) {
-        flushTaskChanges(taskChoices.get(cacheKey(modelProject(btn))));
+        taskChoices.get(cacheKey(modelProject(btn)))?.saves.flush();
         s.flushOnReady = s.loading && !!s.selectionPending;
       }
-      if (!settingsEndpoint(btn) && !s.catalogLoading && !s.catalogError) return;
+      // Wait for the destination write before a successful transfer clears it.
+      const server = e.target.querySelector('[data-task-server-switch]');
+      const serverSave = server && window.flushTaskServer?.(server.dataset.taskId);
+      if (!serverSave && !settingsEndpoint(btn) && !s.catalogLoading && !s.catalogError) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       const submitter = e.submitter;
@@ -2058,8 +2041,8 @@
       const waitingForTier = (s.loading || !!catalogReady) && !capturedTier;
       const ready = catalogReady || s.ready;
       const pending = s.pending;
-      Promise.resolve(ready)
-        .then((loadedEffort) => {
+      Promise.all([ready, serverSave])
+        .then(([loadedEffort]) => {
           if (s.catalogError) throw Error(s.catalogError);
           if (
             catalogReady && (
@@ -2125,6 +2108,8 @@
             error.toastOnly = s.permissionError;
             throw error;
           }
+          if (server && server.querySelector('[name="server_id"]')?.value !== payload.parameters.server_id)
+            throw Error("Server changed. Please retry sending.");
           if (s.catalogError || s.catalogLoading || catalogAtSubmit !== s.catalogReady)
             throw Error("Model selection changed or could not refresh. Please retry sending.");
           if (!form.isConnected) return;
@@ -2184,7 +2169,7 @@
           }
         })
         .catch((err) => {
-          if (!err.toastOnly) {
+          if (!err.toastOnly && !(s.failedSave && pending === s.pending && err.message === s.error)) {
             window.ovModelPicker.open(btn);
             status.textContent = err.message;
           }

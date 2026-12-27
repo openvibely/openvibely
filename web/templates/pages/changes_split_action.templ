@@ -75,7 +75,6 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
     <div role="status" class="px-3 py-2 text-xs"></div>
     <button type="button" class="ov-menu-option" data-branch-retry hidden>Retry loading branches</button>
    </div>
-   <p class="text-xs opacity-60 mt-4" data-changes-save-state role="status" hidden>Preferences were not saved. Change a setting to retry.</p>
    <p class="text-xs text-error mt-2" data-changes-error role="alert" hidden></p>
    <button type="button" class="btn btn-ghost btn-xs mt-2" data-changes-retry hidden>Retry loading</button>
   </div>
@@ -185,9 +184,9 @@ templ changesSplitActionScript() {
    document.querySelectorAll('[data-changes-split]').forEach(root=>{
    if(states.has(root))return;
    const find=s=>root.querySelector(s),primary=find('[data-changes-primary]'),toggle=find('[data-changes-settings-toggle]'),panel=find('[data-changes-settings]');
-   const repo=find('[data-changes-repo]'),branch=find('[data-changes-branch]'),localBranch=find('[data-changes-local-branch]'),method=find('[data-changes-method]'),error=find('[data-changes-error]'),saveState=find('[data-changes-save-state]'),retry=find('[data-changes-retry]');
+   const repo=find('[data-changes-repo]'),branch=find('[data-changes-branch]'),localBranch=find('[data-changes-local-branch]'),method=find('[data-changes-method]'),error=find('[data-changes-error]'),retry=find('[data-changes-retry]');
    const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/worktree/';
-   let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],pending=Promise.resolve(),saveFailed=false,busy=false,saveCount=0,page=0,branchVersion=0,githubError='',localError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;
+   let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],saveFailed=false,busy=false,saving=false,page=0,branchVersion=0,githubError='',localError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;
    const linked=root.dataset.linkedPr==='true',canLocal=root.dataset.localAvailable==='true';
    const composer=root.dataset.composerAction==='true';
    // The settings half already tracks its open state with aria-expanded.
@@ -273,7 +272,6 @@ templ changesSplitActionScript() {
    function render(){
     const merging=prefs?.mode==='local'&&window.isTaskMergePending?.(root.dataset.taskId)===true;
     setGroupDisabled(settingsLoading||busy||merging);
-    saveState.hidden=!saveFailed||saveCount>0;
     if(settingsLoading||!prefs)return;
     const rebaseOption=method.querySelector('[value="rebase"]');if(rebaseOption){rebaseOption.disabled=localChecked!==prefs.local_branch||!rebaseAllowed;rebaseOption.hidden=rebaseOption.disabled;}
     const pr=prefs.mode==='pr',choice=choices.find(c=>c.url===prefs.repository),localValid=Array.from(localBranch.options).some(o=>o.value===prefs.local_branch),methodValid=Array.from(method.options).some(o=>o.value===prefs.method&&!o.disabled);
@@ -293,37 +291,36 @@ templ changesSplitActionScript() {
     const view=find('[data-linked-pr-action]');if(view)view.hidden=!pr;primary.hidden=pr&&linked;
     const destinations={merge:'Merge into ',ff:'Fast-forward ',rebase:'Rebase onto ',squash:'Squash merge into '};
     primary.textContent=actionName(prefs);
-    if(composer&&root.isConnected&&root.dataset.taskMerged!=='true'&&!saveFailed&&!saveCount){
+    if(composer&&root.isConnected&&root.dataset.taskMerged!=='true'&&!saveFailed&&!saving){
      labels.set(root.dataset.taskId,pr&&linked?view.textContent:primary.textContent);
      if(labels.size>100)labels.delete(labels.keys().next().value);
     }
     primary.title=pr?(choice?choice.name+':'+prefs.branch:'Select a PR destination'):(destinations[prefs.method]||'Merge into ')+prefs.local_branch;
     primary.setAttribute('aria-label',pr?primary.textContent+' ('+primary.title+')':primary.title);
     if(root.dataset.taskRunning==='true')primary.title='Wait for the task to finish before '+(pr?'creating a pull request.':'merging or rebasing.');
-    const checkingLocal=!pr&&localLoading,waiting=saveCount>0||checkingLocal;
+    const checkingLocal=!pr&&localLoading,waiting=saving||checkingLocal;
     primary.disabled=root.dataset.taskRunning==='true'||busy||merging||saveFailed||(pr?(!choice||!prefs.branch):(root.dataset.taskMerged==='true'||!canLocal||!localValid||(!checkingLocal&&(!methodValid||localChecked!==prefs.local_branch||!mergeAllowed))));
     root.dataset.primaryDisabled=String(pr&&linked?(linkedAction?.getAttribute('aria-disabled')==='true'):primary.disabled);
     primary.setAttribute('aria-busy',String(waiting||busy||merging));
     primary.setAttribute('aria-disabled',String(primary.disabled||waiting));
     if(!checkingLocal)delete root.dataset.revalidating;
-    if(root.isConnected&&!busy&&!merging&&!saveCount&&!saveFailed&&!checkingLocal&&root.dataset.taskMerged!=='true'){
+    if(root.isConnected&&!busy&&!merging&&!saving&&!saveFailed&&!checkingLocal&&root.dataset.taskMerged!=='true'){
      cache(snapshots,cacheKey,{label:primary.textContent,disabled:root.dataset.primaryDisabled==='true'});
     }
     position();
    }
-   function save(){
-    const snapshot={...prefs};saveCount++;render();
-    pending=pending.catch(()=>{}).then(()=>request('git_save',endpoint+'action-settings',{
-     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...snapshot,picker_id:pickerID})
-    })).then(()=>{
+   const saves=window.ovPreferenceController(({snapshot})=>request('git_save',endpoint+'action-settings',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...snapshot,picker_id:pickerID})
+   }),(event,{snapshot})=>{
+    saving=event==='change';saveFailed=event==='error';
+    if(event==='saved'){
      cache(remembered,projectKey,{task:root.dataset.taskId,label:actionName(snapshot)});
      if(!root.isConnected)snapshots.delete(cacheKey);
-     saveFailed=false;
      showError(prefs.mode==='pr'?githubError:localError);
-    }).catch(err=>{
-     saveFailed=true;showError(err.message);
-    }).finally(()=>{saveCount--;render();});
-   }
+    }
+    render();
+   });
+   function save(){saves.change(cacheKey,{snapshot:{...prefs}});}
    // Keep the selects as the source of values and change events. The nested
    // popover shares the settings controller so Escape dismisses one level.
    const selects=[repo,branch,localBranch,method];
@@ -476,9 +473,9 @@ templ changesSplitActionScript() {
    branch.addEventListener('change',()=>{prefs.branch=branch.value.trim();render();save();});
    localBranch.addEventListener('change',()=>{prefs.local_branch=localBranch.value;loadLocalEligibility();save();});
    method.addEventListener('change',()=>{prefs.method=method.value;render();save();});
-   primary.addEventListener('click',async()=>{
+   primary.addEventListener('click',()=>{
+    if(saving)saves.flush();
     if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;
-    await pending;if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;
     let transport,values;
     if(prefs.mode==='pr'){transport=find('[data-changes-pr-transport]');values={target_repo:prefs.repository,base:prefs.branch};}
     else{transport=Array.from(root.querySelectorAll('[data-merge-type]')).find(el=>el.dataset.mergeType===prefs.method);values={merge_type:prefs.method,merge_source:'changes_tab',changes_target:prefs.local_branch};}
@@ -491,7 +488,7 @@ templ changesSplitActionScript() {
     else render();
    });
    async function load(){
-    if(saveCount||busy)return;
+    if(saving||saveFailed||busy)return;
     const version=++loadVersion;
     localVersion++;branchVersion++;
     const previous=snapshots.get(cacheKey);
@@ -515,7 +512,7 @@ templ changesSplitActionScript() {
    // Reuse the loaded choices when a sibling picker saves a known target.
    // A new repository or local branch needs a fresh list from its owner.
    state.update=next=>{
-    if(saveCount||busy)return;
+    if(saving||saveFailed||busy)return;
     if(!next||!prefs||settingsLoading||linked||
        (next.mode==='pr'&&!choices.some(c=>c.url===next.repository))||
        (next.mode==='local'&&!Array.from(localBranch.options).some(o=>o.value===next.local_branch)))return load();

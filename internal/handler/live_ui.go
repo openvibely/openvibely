@@ -40,6 +40,7 @@ func (h *Handler) uiRoutes() map[string]liveUIRoute {
 		"chat_queued_steer":   {"POST", "/chat/queued/:inputId/steer", h.ChatQueuedInputSteer},
 		"update_status":       {"GET", "/api/system/update", h.SystemUpdate},
 		"health":              {"GET", "/api/system/health", h.SystemHealth},
+		"server_preferences":  {"GET", "/ui/task-server", h.readTaskServerPreferences},
 		"server_preference":   {"POST", "/ui/task-server", h.saveTaskServerPreference},
 		"servers":             {"GET", "/servers", h.Servers},
 		"git_settings":        {"GET", "/tasks/:taskId/worktree/action-settings", h.GetChangesActionSettings},
@@ -114,7 +115,7 @@ func (h *Handler) runUICommand(ctx context.Context, e *echo.Echo, session *http.
 		query.Set("target", cmd.Fields.Get("target"))
 	case "servers":
 		query.Set("connection-status", "1")
-	case "presence":
+	case "presence", "server_preferences":
 		query["task_id"] = cmd.Fields["task_id"]
 	case "lifecycle":
 		for _, key := range []string{"before", "after", "limit"} {

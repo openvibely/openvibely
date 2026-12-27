@@ -703,16 +703,40 @@
         serverSnapshot = data;
         document.dispatchEvent(new CustomEvent('openvibely:server-catalog', {detail:data}));
     }
-    window.saveTaskServer = async function(taskID, destination) {
+    let serverSaves, preferenceRead = 0;
+    async function writeServer({taskID, destination, user}) {
+        if (!connected) await waitForInitialConnection();
+        const result = await uiCommand({mode:'server_preference', fields:{task_id:[taskID], destination:[destination], user:[user]}});
+        if (result.status !== 204) throw Error(result.message);
+    }
+    window.saveTaskServer = function(taskID, destination) {
         const user = document.documentElement.dataset.preferenceUserId;
-        try {
-            if (!connected) await waitForInitialConnection();
-            const result = await uiCommand({mode:'server_preference', fields:{task_id:[taskID], destination:[destination], user:[user]}});
-            if (result.status !== 204) throw Error(result.message);
-        } catch (_) {
-            window.showToast?.('Could not remember the selected server.', 'failed');
-        }
+        ++preferenceRead; // Discard a refresh started before this edit.
+        serverSaves ||= window.ovPreferenceController(writeServer);
+        serverSaves.change(taskID, {taskID, destination, user, errorMessage:'Could not remember the selected server.'});
     };
+    window.pendingTaskServer = taskID => serverSaves?.pending(taskID)?.destination;
+    window.flushTaskServer = taskID => {
+        const job = serverSaves?.jobs.get(taskID) || serverSaves?.saving.get(taskID);
+        if (!job) return;
+        serverSaves.flush();
+        // A failed preference save must not prevent a validated transfer.
+        return job.promise.catch(() => {});
+    };
+    async function refreshServerPreferences() {
+        const read = ++preferenceRead;
+        const roots = Array.from(document.querySelectorAll('[data-task-server-switch]'))
+            .filter(root => !serverSaves?.pending(root.dataset.taskId));
+        if (!roots.length || !uiReady()) return;
+        const ids = [...new Set(roots.map(root => root.dataset.taskId))];
+        const result = await uiCommand({mode:'server_preferences', fields:{task_id:ids}}).catch(() => null);
+        if (result?.status !== 200 || read !== preferenceRead) return;
+        for (const root of roots) {
+            const id = root.dataset.taskId;
+            if (root.isConnected && !serverSaves?.pending(id) && typeof result.value?.[id] === 'string')
+                root._applyServerPreference?.(result.value[id]);
+        }
+    }
     window.watchServerCatalog = function (retry = false) {
         if (!serverCatalogID || retry) subscribeServers();
         return connected && !serverCatalogSupported ? {legacy:true} : serverSnapshot;
@@ -870,7 +894,10 @@
                 window.taskCatalogEnabled = frame.data?.task_catalog === '1';
                 serverCatalogSupported = frame.data?.server_catalog === '1';
                 if (serverCatalogID) {
-                    if (serverCatalogSupported) subscribeServers();
+                    if (serverCatalogSupported) {
+                        subscribeServers();
+                        if (serverSnapshot) refreshServerPreferences();
+                    }
                     else publishServers({legacy:true});
                 }
                 catalogs.forEach(subscribeTaskCatalog);
@@ -880,6 +907,10 @@
             }
             if (frame.event === 'task_model_saved') {
                 modelSaves.get(frame.id)?.(frame.data);
+                return;
+            }
+            if (frame.event === 'server_preferences_changed') {
+                if (frame.id === serverCatalogID) refreshServerPreferences();
                 return;
             }
             if (frame.event === 'server_catalog') {

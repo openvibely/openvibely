@@ -261,7 +261,7 @@ templ TaskServerSwitch(taskID, projectID string) {
     const notify=message=>window.showToast?.(message,'info');
     const current=root.dataset.currentServer;
     let currentName=current==='local'?'Local':root.dataset.currentServerName||'Remote server';
-    const pendingKey=workspacePrefix+'ov.task-handoff.'+root.dataset.taskId;let destination=root.dataset.preferredServer||current,servers=[],modelRequest=0,modelsReady=destination===current,submittedText=null;
+    const pendingKey=workspacePrefix+'ov.task-handoff.'+root.dataset.taskId;let destination=window.pendingTaskServer?.(root.dataset.taskId)||root.dataset.preferredServer||current,servers=[],modelRequest=null,modelsReady=destination===current,submittedText=null;
     if(destination!==current){
      form.dataset.handoffDestination=form.dataset.destinationModelsPending='true';
     }
@@ -271,7 +271,7 @@ templ TaskServerSwitch(taskID, projectID string) {
     async function loadModels(){
      const picker=form.querySelector('.chat-model-select'),field=form.querySelector('[name="agent_id"]');
      if(!picker||!field)return;
-     const token=++modelRequest;modelsReady=false;
+     const token=modelRequest={};modelsReady=false;
      form.dataset.destinationModelsPending='true';form.dataset.handoffDestination=String(destination!==current);
      form.dataset.modelProject=destination==='local'?'__all_projects__':'r-'+destination+'-__all_projects__';
      window.ovModelPicker?.destinationLoading(picker);window.ovModelPicker?.close();
@@ -301,6 +301,19 @@ templ TaskServerSwitch(taskID, projectID string) {
      // A disconnected manual destination must still let the user switch back.
      if(root.dataset.loaded)button.parentElement.hidden=!servers.length&&destination===current;
     }
+    root._applyServerPreference=value=>{
+     const next=value||current;
+     if(root._handoffInFlight||next===destination)return;
+     destination=next;
+     const offline=next!==current&&!servers.some(s=>s.id===next);
+     if(offline)button.querySelector('.chat-custom-select-label').textContent='Remote server';
+     label();button._refreshDestinations?.();
+     if(offline){
+      modelRequest=null;modelsReady=false;
+      form.dataset.handoffDestination=form.dataset.destinationModelsPending='true';
+      root._restoreServerModels();
+     }else loadModels();
+    };
     button.addEventListener('chat-select-change',event=>{
      destination=event.detail.value;
      try{sessionStorage.removeItem(pendingKey);}catch(_){}

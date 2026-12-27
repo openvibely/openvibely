@@ -9,6 +9,9 @@ import (
 //go:embed menu.css
 var menuCSS string
 
+//go:embed preference_controller.js
+var preferenceControllerJS string
+
 //go:embed menu_controller.js
 var menuControllerJS string
 
@@ -16,6 +19,6 @@ var menuControllerJS string
 var menuBackdropJS string
 
 // Share menu styling and the pointer boundary, including standalone HTMX fragments.
-var menuStyles = templ.NewOnceHandle(templ.WithComponent(templ.Raw("<style data-ov-menu-styles>" + menuCSS + "</style><script>" + menuControllerJS + menuBackdropJS + "</script>")))
+var menuStyles = templ.NewOnceHandle(templ.WithComponent(templ.Raw("<style data-ov-menu-styles>" + menuCSS + "</style><script>" + preferenceControllerJS + menuControllerJS + menuBackdropJS + "</script>")))
 
 func MenuStyles() templ.Component { return menuStyles.Once() }

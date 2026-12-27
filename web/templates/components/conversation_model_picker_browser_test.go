@@ -422,6 +422,7 @@ func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
  assert(!trigger._ovModelState.error&&posts.at(-1)==='b','lookup retry persists pending selection');
  failNextWrite=true;choose('b');await trigger._ovModelState.ready;
  assert(!!trigger._ovModelState.error,'failed save reported');
+ assert(toasts.length===1&&toasts.pop().status==='failed'&&!panel.querySelector('.ov-mp-status').textContent,'save error must be toast-only');
  window.ovModelPicker.close(false);trigger.click();await trigger._ovModelState.ready;
  assert(trigger._ovModelState.failedSave && trigger._ovModelState.error,'reopen preserves the failed save');
  assert(!panel.querySelector('input[type=range]').disabled,'user can still change effort after a failed save');

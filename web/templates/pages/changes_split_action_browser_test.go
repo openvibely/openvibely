@@ -149,7 +149,7 @@ func TestBrowserFunctional_ChangesSplitActionKeepsColorWhileSaving(t *testing.T)
 		b.evaluate(`(()=>{window.primaryColor=getComputedStyle(document.querySelector('[data-changes-primary]')).backgroundColor;window.heldRequests=[];const original=window.fetch;window.fetch=async function(url,options){const response=await original(url,options);if(String(url).includes('/action-local?')||(new URL(url,location.href).pathname.endsWith('/action-settings')&&options?.method==='POST'))await new Promise(resolve=>window.heldRequests.push(resolve));return response;};return 'ok';})()`)
 		b.click(`[data-changes-mode="local"]`)
 		b.waitFor("save and check held", `String(window.heldRequests.length===2)`, "true")
-		b.waitFor("silent save", `String(document.querySelector('[data-changes-save-state]').hidden)`, "true")
+		b.waitFor("silent save", `String(!document.querySelector('[data-changes-save-state]'))`, "true")
 		b.waitFor("color stable while blocked", `(()=>{const el=document.querySelector('[data-changes-primary]');return !el.disabled&&el.getAttribute('aria-disabled')==='true'&&el.getAttribute('aria-busy')==='true'&&getComputedStyle(el).backgroundColor===window.primaryColor ? 'true' : JSON.stringify({disabled:el.disabled,aria:el.getAttribute('aria-disabled'),busy:el.getAttribute('aria-busy'),color:getComputedStyle(el).backgroundColor,before:window.primaryColor});})()`, "true")
 		b.evaluate(`document.querySelector('[data-changes-primary]').click();fetch('/fixture-state').then(r=>r.json()).then(s=>window.blockedActionCount=s.actions.length);'ok'`)
 		b.waitFor("pending action blocked", `String(window.blockedActionCount===0)`, "true")
@@ -161,6 +161,35 @@ func TestBrowserFunctional_ChangesSplitActionKeepsColorWhileSaving(t *testing.T)
 		b.waitFor("PR color stable", `(()=>{const el=document.querySelector('[data-changes-primary]');return String(!el.disabled&&el.getAttribute('aria-disabled')==='true'&&getComputedStyle(el).backgroundColor===window.primaryColor);})()`, "true")
 		b.evaluate(`window.heldRequests.splice(0).forEach(resolve=>resolve());'ok'`)
 		b.waitFor("PR ready", `String(document.querySelector('[data-changes-primary]').getAttribute('aria-disabled')==='false')`, "true")
+	})
+}
+
+func TestBrowserFunctional_ChangesSplitActionSaveRecovery(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "git-save-recovery", func(b *composerFocusCDP) {
+		b.waitFor("ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
+		b.click(`[data-changes-settings-toggle]`)
+		b.evaluate(`(()=>{
+		 const original=window.fetch, method=document.querySelector('[data-changes-method]');
+		 window.edits=[];window.errors=[];window.showToast=(message,status)=>errors.push(status);
+		 window.fetch=async(url,options)=>{
+		  if(String(url).includes('/action-settings')&&options?.method==='POST'){
+		   edits.push(JSON.parse(options.body).method);
+		   if(edits.length===1)return new Response('{}',{status:500});
+		   if(edits.length===2)await new Promise(resolve=>window.releaseSave=resolve);
+		  }
+		  return original(url,options);
+		 };
+		 window.edit=value=>{method.value=value;method.dispatchEvent(new Event('change'));};
+		 document.querySelector('[data-changes-mode="local"]').click();edit('ff');edit('squash');return 'ok';
+		})()`)
+		b.waitFor("one toast and latest preference only", `String(errors.join()==='failed'&&edits.join()==='squash'&&document.querySelector('[data-changes-primary]').disabled&&document.querySelector('[data-changes-error]').hidden)`, "true")
+		b.evaluate(`edit('ff');'ok'`)
+		b.waitFor("next edit retries", `String(!!window.releaseSave)`, "true")
+		b.evaluate(`edit('merge');releaseSave();'ok'`)
+		b.waitFor("newest edit wins", `String(edits.join()==='squash,ff,merge'&&errors.length===1&&document.querySelector('[data-changes-primary]').textContent==='Merge'&&document.querySelector('[data-changes-primary]').getAttribute('aria-disabled')==='false')`, "true")
 	})
 }
 
@@ -474,7 +503,7 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		 return String(toggle.matches('[aria-expanded="true"]')&&getComputedStyle(toggle).opacity==='1'&&
 		  [...toggle.parentElement.querySelectorAll('.btn')].every(b=>getComputedStyle(b).backgroundColor==='rgba(0, 0, 0, 0)'));
 		})()`, "true")
-		b.waitFor("no preference reminder", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').hidden)`, "true")
+		b.waitFor("no preference reminder", `String(!document.querySelector('#composer-changes-action [data-changes-save-state]'))`, "true")
 		b.evaluate(`window.popupAligned=()=>{
 		 const panel=document.querySelector('#composer-changes-split-settings');
 		 const trigger=document.querySelector('#composer-changes-action .ov-changes-split').getBoundingClientRect();

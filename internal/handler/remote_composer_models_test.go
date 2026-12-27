@@ -109,7 +109,13 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	client := dialLive(t, browser.URL)
 	localTask := createTask(t, h, "default", "Pending move", backlog)
 	pref := liveCommand{ID: "ui-1", Mode: "server_preference", Fields: url.Values{"user": {models.BootstrapUserID}, "task_id": {localTask.ID}, "destination": {sid}}}
+	otherWindow := dialLive(t, browser.URL)
+	otherWindow.send(t, liveCommand{Op: "server_catalog", ID: "peer"})
+	otherWindow.next(t, "peer", "server_catalog")
 	client.ui(t, pref, 204)
+	otherWindow.next(t, "peer", "server_preferences_changed")
+	read := liveCommand{ID: "ui-1", Mode: "server_preferences", Fields: url.Values{"task_id": {localTask.ID}}}
+	require.Equal(t, sid, otherWindow.ui(t, read, 200).(map[string]any)[localTask.ID])
 	for _, key := range []string{localTask.ID, ""} {
 		value, err := h.settingsRepo.Get(ctx, taskServerKey(ctx, key))
 		require.NoError(t, err)

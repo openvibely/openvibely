@@ -572,6 +572,8 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	// All task panes share one destination list. Never send saved server records
 	// or fetch their projects just to populate the composer.
 	var serverCatalogID string
+	serverPrefsChanged, stopServerPrefs := h.serverPreferences.watch(ctx, taskServerKey(ctx, ""))
+	defer stopServerPrefs()
 	pushServers := func(servers []pages.SavedServer, err error) {
 		if serverCatalogID == "" {
 			return
@@ -605,6 +607,13 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-serverPrefsChanged:
+			if serverCatalogID != "" {
+				if !authorized() {
+					return nil
+				}
+				writeFrame(liveFrame{ID: serverCatalogID, Event: "server_preferences_changed"})
+			}
 		case <-catalogChanged:
 			if !authorized() {
 				return nil

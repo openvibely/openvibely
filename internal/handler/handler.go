@@ -33,6 +33,7 @@ import (
 type Handler struct {
 	alertVideoThumbnails       filecontent.VideoThumbnails
 	taskPreferences            taskPreferenceHub
+	serverPreferences          taskPreferenceHub
 	remoteCatalogs             taskPreferenceHub
 	recentMerges               mergeConfirmations
 	providerCatalogFetch       func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error)
