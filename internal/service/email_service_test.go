@@ -21,6 +21,7 @@ import (
 
 	"github.com/emersion/go-imap"
 	messagemail "github.com/emersion/go-message/mail"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -1819,7 +1820,7 @@ func TestEmailThreadingHelpers(t *testing.T) {
 }
 
 func TestDefaultEmailSendMailFoldsBoundedReferencesForSMTPDelivery(t *testing.T) {
-	host, port, received := startTestSMTPServer(t)
+	host, port, received := startTestSMTPServer(t, "")
 	references := appendEmailReference(testEmailReferenceChain(80), "<reply@example.com>")
 	inReplyTo := "<" + strings.Repeat("a", emailMaxMessageIDLength-len("<@example.com>")) + "@example.com>"
 	cfg := EmailRuntimeConfig{Address: "bot@example.com", Password: "secret", SMTPHost: host, SMTPPort: port}
@@ -1843,7 +1844,7 @@ func TestDefaultEmailSendMailFoldsBoundedReferencesForSMTPDelivery(t *testing.T)
 }
 
 func TestDefaultEmailSendMailRejectsInjectedReplyHeaders(t *testing.T) {
-	host, port, received := startTestSMTPServer(t)
+	host, port, received := startTestSMTPServer(t, "")
 	cfg := EmailRuntimeConfig{Address: "bot@example.com", Password: "secret", SMTPHost: host, SMTPPort: port}
 
 	require.NoError(t, defaultEmailSendMail(context.Background(), cfg, "alice@example.com", "Thread", "completed", "<outbound@example.com>\r\nBcc: victim@example.com", "<reply@example.com>\r\nBcc: victim@example.com", "<root@example.com>\r\nBcc: victim@example.com"))
@@ -1864,7 +1865,66 @@ func testEmailReferenceChain(count int) string {
 	return strings.Join(ids, " ")
 }
 
-func startTestSMTPServer(t *testing.T) (string, int, <-chan []byte) {
+func TestEmailSMTPDeadlines(t *testing.T) {
+	for _, stage := range []string{"greeting", "confirmation", "quit"} {
+		t.Run(stage, func(t *testing.T) {
+			host, port, received := startTestSMTPServer(t, stage)
+			cfg := EmailRuntimeConfig{Address: "bot@example.com", Password: "secret", SMTPHost: host, SMTPPort: port}
+			connect, delivery := 15*time.Second, 30*time.Second
+			if stage == "greeting" {
+				connect = 150 * time.Millisecond
+			} else {
+				delivery = 150 * time.Millisecond
+			}
+			start := time.Now()
+			err := sendEmailSMTP(t.Context(), cfg, "alice@example.com", []byte("test"), connect, delivery)
+			require.Less(t, time.Since(start), 2*time.Second)
+			if stage == "quit" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+			}
+			if stage != "greeting" {
+				require.Len(t, received, 1)
+			}
+		})
+	}
+}
+
+func TestEmailSMTPMailboxRestartCancelsUnconfirmedSend(t *testing.T) {
+	host, port, received := startTestSMTPServer(t, "confirmation")
+	cfg := EmailRuntimeConfig{Address: "bot@example.com", Password: "secret", SMTPHost: host, SMTPPort: port, IMAPHost: "imap.example.com"}
+	c := channel.Connection{ID: "mail", Provider: "email", Account: cfg.Address, Scope: cfg.IMAPHost, CredentialRef: "channel_mailboxes", Enabled: true, Revision: 1}
+	m := channel.NewManager(1, nil)
+	defer m.Shutdown(t.Context())
+	svc := &EmailService{channelMessageRouter: &ChannelMessageRouter{}, sendMail: defaultEmailSendMail}
+	m.Register("email", func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+		return &mailboxRuntime{base: svc, c: c, cfg: cfg}, nil
+	})
+	require.NoError(t, m.Reload([]channel.Connection{c}))
+	ready := func() bool { return m.Status(c.ID, 0).State == "ready" }
+	require.Eventually(t, ready, time.Second, time.Millisecond)
+	a := channel.Action{Origin: channel.Origin{Provider: "email", ConnectionID: c.ID, Account: c.Account, Scope: c.Scope, Revision: c.Revision}, Operation: "send", Kind: "email", Target: "alice@example.com", Body: "test"}
+	result := make(chan channel.Result, 1)
+	go func() { result <- m.Send(t.Context(), a, func(context.Context, channel.Action) error { return nil }) }()
+	select {
+	case <-received:
+	case <-time.After(time.Second):
+		t.Fatal("SMTP server did not receive the message")
+	}
+	require.NoError(t, m.Reconnect(c.ID))
+	select {
+	case res := <-result:
+		require.False(t, res.OK)
+		require.False(t, res.SafeToRetry)
+		require.True(t, deliveryRetryDue(time.Now(), res).IsZero())
+	case <-time.After(time.Second):
+		t.Fatal("restart left SMTP send blocked")
+	}
+	require.Eventually(t, ready, time.Second, time.Millisecond)
+}
+
+func startTestSMTPServer(t *testing.T, stall string) (string, int, <-chan []byte) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -1876,6 +1936,11 @@ func startTestSMTPServer(t *testing.T) (string, int, <-chan []byte) {
 			return
 		}
 		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		if stall == "greeting" {
+			_, _ = io.Copy(io.Discard, conn)
+			return
+		}
 		br := bufio.NewReader(conn)
 		reader := textproto.NewReader(br)
 		writer := bufio.NewWriter(conn)
@@ -1914,8 +1979,15 @@ func startTestSMTPServer(t *testing.T) (string, int, <-chan []byte) {
 					data.WriteString(line)
 				}
 				received <- data.Bytes()
+				if stall == "confirmation" {
+					_, _ = io.Copy(io.Discard, conn)
+					return
+				}
 				writeResponse("250 queued\r\n")
 			case "QUIT":
+				if stall == "quit" {
+					return
+				}
 				writeResponse("221 bye\r\n")
 				return
 			default:

@@ -1570,9 +1570,60 @@ func defaultEmailSendMail(ctx context.Context, cfg EmailRuntimeConfig, to, subje
 	}
 	buf.WriteString("\r\n")
 	buf.WriteString(body)
-	addr := fmt.Sprintf("%s:%d", cfg.SMTPHost, cfg.SMTPPort)
-	auth := smtp.PlainAuth("", cfg.Address, cfg.Password, cfg.SMTPHost)
-	return smtp.SendMail(addr, auth, cfg.Address, []string{to}, buf.Bytes())
+	return sendEmailSMTP(ctx, cfg, to, buf.Bytes(), 15*time.Second, 30*time.Second)
+}
+
+func sendEmailSMTP(ctx context.Context, cfg EmailRuntimeConfig, to string, message []byte, connectTimeout, deliveryTimeout time.Duration) error {
+	// Include the server greeting in the connection budget. Closing the raw
+	// socket also interrupts STARTTLS and pending replies on mailbox shutdown.
+	dialer := net.Dialer{Deadline: time.Now().Add(connectTimeout)}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(cfg.SMTPHost, strconv.Itoa(cfg.SMTPPort)))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if err := conn.SetDeadline(dialer.Deadline); err != nil {
+		return err
+	}
+	client, err := smtp.NewClient(conn, cfg.SMTPHost)
+	if err != nil {
+		return err
+	}
+	if err := conn.SetDeadline(time.Now().Add(deliveryTimeout)); err != nil {
+		return err
+	}
+	if ok, _ := client.Extension("STARTTLS"); ok {
+		if err := client.StartTLS(&tls.Config{ServerName: cfg.SMTPHost}); err != nil {
+			return err
+		}
+	}
+	if ok, _ := client.Extension("AUTH"); !ok {
+		return fmt.Errorf("SMTP server does not support authentication")
+	}
+	if err := client.Auth(smtp.PlainAuth("", cfg.Address, cfg.Password, cfg.SMTPHost)); err != nil {
+		return err
+	}
+	if err := client.Mail(cfg.Address); err != nil {
+		return err
+	}
+	if err := client.Rcpt(to); err != nil {
+		return err
+	}
+	data, err := client.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := data.Write(message); err != nil {
+		return err
+	}
+	if err := data.Close(); err != nil {
+		return err
+	}
+	// DATA has been accepted. A failed QUIT cannot undo delivery.
+	_ = client.Quit()
+	return nil
 }
 
 func writeFoldedEmailMessageIDHeader(buf *bytes.Buffer, name string, ids []string) {
