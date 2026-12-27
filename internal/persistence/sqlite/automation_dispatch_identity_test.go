@@ -38,7 +38,7 @@ func TestAutomationDispatchIdentityAdmissionRollback(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM executions WHERE dispatch_id=?`, leased.ID).Scan(&count))
 	require.Zero(t, count)
-	stored, err := tasks.GetByID(ctx, task.ID)
+	stored, err := tasks.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusPending, stored.Status)
 	_, err = db.Exec(`DROP TRIGGER reject_dispatch_audit`)
@@ -50,7 +50,7 @@ func TestAutomationDispatchIdentityAdmissionRollback(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, "dispatch-user", saved)
 	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, fixture.ProjectID, "dispatch-user", ""))
-	_, err = tasks.ClaimAutomationDispatch(ctx, leased.ID, "lease")
+	_, err = tasks.ClaimAutomationDispatch(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), leased.ID, "lease")
 	require.ErrorIs(t, err, persistence.ErrProjectDenied, "recovery rechecks the saved user even without caller identity")
 }
 
@@ -170,7 +170,7 @@ func TestAutomationPublisherRevocationBlocksAdmissionAndDispatch(t *testing.T) {
 	_, err = db.Exec(`UPDATE executions SET status='queued' WHERE id=?`, execution.ID)
 	require.NoError(t, err)
 	require.ErrorIs(t, NewExecutionRepo(db).MarkRunning(owner, execution.ID), persistence.ErrProjectDenied)
-	stored, err := NewExecutionRepo(db).GetByID(ctx, execution.ID)
+	stored, err := NewExecutionRepo(db).GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecQueued, stored.Status)
 }

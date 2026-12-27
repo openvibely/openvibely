@@ -194,20 +194,20 @@ func TestProviderSwitchPersistsOnlySuccessfulWindow(t *testing.T) {
 	for _, provider := range []models.LLMProvider{models.ProviderAnthropic, models.ProviderOpenAICompatible, models.ProviderOllama, models.ProviderGemini} {
 		for _, outcome := range []string{"overflow", "auth", "cancel", "success", "newer_checkpoint"} {
 			t.Run(string(provider)+"/"+outcome, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(context.Background())
+				ctx, cancel := context.WithCancel(testOrgContext(t))
 				defer cancel()
 				stores := teststores.New(t).Stores
 				svc := &LLMService{execRepo: stores.Executions}
-				checkpoint := models.ChatCompactionCheckpoint{ScopeType: "chat_project", ScopeID: "window-test", ModelConfigID: "source", SourceExecutionID: "old", Strategy: "openai_responses", ProviderStateJSON: `[{"type":"compaction","encrypted_content":"preserve-me"}]`}
+				checkpoint := models.ChatCompactionCheckpoint{ScopeType: "chat_project", ScopeID: "default", ModelConfigID: "source", SourceExecutionID: "old", Strategy: "openai_responses", ProviderStateJSON: `[{"type":"compaction","encrypted_content":"preserve-me"}]`}
 				require.NoError(t, stores.Executions.UpsertChatCompactionCheckpoint(ctx, checkpoint))
-				before, err := stores.Executions.GetChatCompactionCheckpoint(ctx, "chat_project", "window-test")
+				before, err := stores.Executions.GetChatCompactionCheckpoint(ctx, "chat_project", "default")
 				require.NoError(t, err)
-				req := llmcontracts.AgentRequest{Ctx: ctx, ExecID: "current", TransportScope: "chat:project:window-test", Operation: llmcontracts.OperationStreaming, Followup: true, Message: "PENDING", Agent: models.LLMConfig{ID: "target", Provider: provider, Model: "test", ContextWindow: 200000}, ChatHistory: []models.Execution{{ID: "old", Status: models.ExecCompleted, PromptSent: "older question", Output: "older answer"}, {ID: "tail", Status: models.ExecCompleted, PromptSent: "recent question", Output: "recent answer"}}}
+				req := llmcontracts.AgentRequest{Ctx: ctx, ExecID: "current", TransportScope: "chat:project:default", Operation: llmcontracts.OperationStreaming, Followup: true, Message: "PENDING", Agent: models.LLMConfig{ID: "target", Provider: provider, Model: "test", ContextWindow: 200000}, ChatHistory: []models.Execution{{ID: "old", Status: models.ExecCompleted, PromptSent: "older question", Output: "older answer"}, {ID: "tail", Status: models.ExecCompleted, PromptSent: "recent question", Output: "recent answer"}}}
 				calls := 0
 				var accepted []models.Execution
 				_, err = svc.callProviderWithTruncatedRecovery(providerAdapterFunc(func(sent llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
 					calls++
-					saved, e := stores.Executions.GetChatCompactionCheckpoint(ctx, "chat_project", "window-test")
+					saved, e := stores.Executions.GetChatCompactionCheckpoint(ctx, "chat_project", "default")
 					require.NoError(t, e)
 					require.Equal(t, before, saved, "no attempt may persist its candidate window")
 					switch outcome {
@@ -231,7 +231,7 @@ func TestProviderSwitchPersistsOnlySuccessfulWindow(t *testing.T) {
 					}
 					return llmcontracts.AgentResult{Output: "done"}, nil
 				}), req, req)
-				saved, e := stores.Executions.GetChatCompactionCheckpoint(context.Background(), "chat_project", "window-test")
+				saved, e := stores.Executions.GetChatCompactionCheckpoint(testOrgContext(t), "chat_project", "default")
 				require.NoError(t, e)
 				if outcome == "overflow" || outcome == "auth" || outcome == "cancel" {
 					require.Error(t, err)
@@ -270,17 +270,17 @@ func TestProviderSwitchPersistsOnlySuccessfulWindow(t *testing.T) {
 func TestProviderSwitchNativeCompactionFallback(t *testing.T) {
 	for _, cached := range []bool{false, true} {
 		t.Run(map[bool]string{false: "rejected", true: "previously rejected"}[cached], func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			stores := teststores.New(t).Stores
 			svc := &LLMService{execRepo: stores.Executions}
-			agent := models.LLMConfig{ID: "switch-native-fallback", Provider: models.ProviderAnthropic, Model: "claude-opus-4-6", AuthMethod: models.AuthMethodAPIKey, ContextWindow: 200000}
+			agent := models.LLMConfig{ID: "default", Provider: models.ProviderAnthropic, Model: "claude-opus-4-6", AuthMethod: models.AuthMethodAPIKey, ContextWindow: 200000}
 			key := nativeCompactionSessionKey(agent)
 			knownUnsupportedNativeCompaction.Delete(key)
 			t.Cleanup(func() { knownUnsupportedNativeCompaction.Delete(key) })
 			if cached {
 				knownUnsupportedNativeCompaction.Store(key, true)
 			}
-			req := llmcontracts.AgentRequest{Ctx: ctx, ExecID: "current", TransportScope: "chat:project:switch-native-fallback", Operation: llmcontracts.OperationStreaming, Followup: true, Message: "continue", Agent: agent, ChatHistory: []models.Execution{{ID: "previous", Status: models.ExecCompleted, PromptSent: "earlier question", Output: "earlier answer", ReplayMessages: []models.ExecutionReplayMessage{{TranscriptJSON: `{"responses_input":[{"type":"compaction","encrypted_content":"opaque"}]}`}}}}}
+			req := llmcontracts.AgentRequest{Ctx: ctx, ExecID: "current", TransportScope: "chat:project:default", Operation: llmcontracts.OperationStreaming, Followup: true, Message: "continue", Agent: agent, ChatHistory: []models.Execution{{ID: "previous", Status: models.ExecCompleted, PromptSent: "earlier question", Output: "earlier answer", ReplayMessages: []models.ExecutionReplayMessage{{TranscriptJSON: `{"responses_input":[{"type":"compaction","encrypted_content":"opaque"}]}`}}}}}
 			calls := 0
 			result, err := svc.callProviderWithCompaction(providerAdapterFunc(func(sent llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
 				calls++
@@ -302,7 +302,7 @@ func TestProviderSwitchNativeCompactionFallback(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "done", result.Output)
 			require.True(t, knownNativeCompactionUnsupported(agent))
-			checkpoint, err := stores.Executions.GetChatCompactionCheckpoint(ctx, "chat_project", "switch-native-fallback")
+			checkpoint, err := stores.Executions.GetChatCompactionCheckpoint(ctx, "chat_project", "default")
 			require.NoError(t, err)
 			require.NotNil(t, checkpoint)
 			require.Equal(t, "previous", checkpoint.SourceExecutionID)

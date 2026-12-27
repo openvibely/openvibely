@@ -5,6 +5,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 // A completion can drain the queue while a chat message is still being saved.
@@ -16,7 +17,12 @@ func (h *Handler) promoteChatIfIdleAfterInsert(ctx context.Context, input *model
 		return
 	}
 	if active == nil {
-		h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: input.ProjectID, PrincipalID: principalIDFromContext(ctx)}, "")
+		params := streamingResponseParams{ProjectID: input.ProjectID, PrincipalID: principalIDFromContext(ctx)}
+		if input.ProjectID == models.AllProjectsID {
+			params.queueScopeInputID = input.ID
+			params.PrincipalID = "user:" + input.AuthorUserID
+		}
+		h.goStartNextQueuedTurnAfter(params, "")
 	}
 }
 
@@ -34,17 +40,23 @@ func (h *Handler) PromoteQueuedChatInput(projectID string) {
 	}
 	defer h.trackQueuedPromotion(params)()
 	if projectID == models.AllProjectsID && h.projectAccessSvc != nil && h.threadInputRepo != nil {
-		inputs, err := h.threadInputRepo.ListPendingForChat(context.Background(), projectID)
+		inputs, err := h.threadInputRepo.ListPendingForChat(persistence.WithServerMaintenance(context.Background()), projectID)
 		if err != nil {
 			return
 		}
-		seen := make(map[string]bool)
+		seen := make(map[models.Principal]bool)
 		for _, input := range inputs {
-			if seen[input.AuthorUserID] {
+			userID := h.followupUserID(input.AuthorUserID)
+			scoped, err := h.projectAccessSvc.ResourceActor(context.Background(), "input", input.ID, projectID, userID)
+			if err != nil {
 				continue
 			}
-			seen[input.AuthorUserID] = true
-			ctx, err := h.followupUserContext(context.Background(), input.AuthorUserID)
+			actor, ok := models.PrincipalFromContext(scoped)
+			if !ok || seen[actor] {
+				continue
+			}
+			seen[actor] = true
+			ctx, err := h.followupUserContext(scoped, userID)
 			if err != nil {
 				continue
 			}
@@ -98,7 +110,7 @@ func (h *Handler) RecoverQueuedInputs(ctx context.Context) {
 		// Use the normal recovered-question handler for answers committed before
 		// a restart but never delivered to the old broker. The fixed TTL gives
 		// the original creation time without SQLite timestamp precision loss.
-		records, err := h.chatInputRequestRepo.ListInstallationAnswersAwaitingChatRecovery(ctx, h.chatInputRequests.startedAt.Add(chatInputRequestTTL))
+		records, err := h.chatInputRequestRepo.ListInstallationAnswersAwaitingChatRecovery(persistence.WithServerMaintenance(ctx), h.chatInputRequests.startedAt.Add(chatInputRequestTTL))
 		if err != nil {
 			applog.Infof("[handler] RecoverQueuedInputs answered question recovery: %v", err)
 		} else {
@@ -114,7 +126,7 @@ func (h *Handler) RecoverQueuedInputs(ctx context.Context) {
 		return
 	}
 	if err := recoverQueuedInputIDs(
-		ctx,
+		persistence.WithServerMaintenance(ctx),
 		h.threadInputRepo.ListRecoverableQueuedChatProjectIDsAfter,
 		func(projectID string) {
 			applog.Infof("[handler] RecoverQueuedInputs promoting stranded queued Chat input project=%s", projectID)
@@ -131,7 +143,7 @@ func (h *Handler) RecoverQueuedTaskThreadInputs(ctx context.Context) {
 		return
 	}
 	if err := recoverQueuedInputIDs(
-		ctx,
+		persistence.WithServerMaintenance(ctx),
 		h.threadInputRepo.ListRecoverableQueuedTaskIDsAfter,
 		func(taskID string) {
 			applog.Infof("[handler] RecoverQueuedTaskThreadInputs promoting stranded queued input task=%s", taskID)

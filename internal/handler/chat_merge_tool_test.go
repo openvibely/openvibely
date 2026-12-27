@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -16,7 +15,7 @@ import (
 func TestMergeTaskToolMergesAbortsConflictsAndKeepsRepoUsable(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
 	h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	repoDir := createHandlerTestGitRepo(t)
 	project := &models.Project{Name: "Chat Merge Project", RepoPath: repoDir}

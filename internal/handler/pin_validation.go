@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -16,7 +19,7 @@ func (h *Handler) pinValidationCatalog(ctx context.Context, servers []layout.Rem
 	if err != nil {
 		return nil, nil, err
 	}
-	userID := principalUserID(ctx)
+	userID := remote.SessionOwner(ctx)
 	r := &h.remoteSessions
 	r.Lock()
 	defer r.Unlock()
@@ -35,4 +38,29 @@ func (h *Handler) pinValidationCatalog(ctx context.Context, servers []layout.Rem
 		loaded = append(loaded, server)
 	}
 	return loaded, waiting, nil
+}
+
+// Only a complete catalog can establish that a saved tab is gone.
+func (h *Handler) workspaceAvailability(ctx context.Context, servers []layout.RemoteServer) *layout.WorkspaceAvailability {
+	loaded, waiting, err := h.pinValidationCatalog(ctx, servers)
+	if err != nil {
+		return &layout.WorkspaceAvailability{RepositoriesPending: true}
+	}
+	// A refresh between rendering the selector and checking readiness can
+	// make the selector incomplete. Defer cleanup for that server.
+	rendered := make(map[string][]layout.RemoteProject, len(servers))
+	for _, server := range servers {
+		rendered[server.ID] = server.Projects
+	}
+	for _, server := range loaded {
+		if !slices.Equal(server.Projects, rendered[server.ID]) {
+			waiting[server.ID] = server.Name
+		}
+	}
+	local := h.repositoryProjects(ctx)
+	return &layout.WorkspaceAvailability{
+		LocalProjects:       local,
+		WaitingServers:      slices.Sorted(maps.Keys(waiting)),
+		RepositoriesPending: len(waiting) > 0 || repositoriesPending(local, servers),
+	}
 }

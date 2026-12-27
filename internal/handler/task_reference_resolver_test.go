@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -10,7 +9,7 @@ import (
 
 func TestHandlerTaskReferenceAdapterDelegatesExplicitLookupAndPreservesCurrentHandling(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
 	foreignProject := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).

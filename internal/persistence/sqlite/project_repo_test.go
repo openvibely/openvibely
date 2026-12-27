@@ -11,9 +11,13 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
+func defaultProjectFixtureContext(ctx context.Context) context.Context {
+	return persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID)
+}
+
 func TestProjectRepo_DeleteWithCleanupManifestRollsBackBeforeDeleteFailure(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Atomic project deletion"}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -62,7 +66,7 @@ func TestProjectRepo_DeleteWithCleanupManifestRollsBackBeforeDeleteFailure(t *te
 func TestProjectRepo_ListRepoRootsUsesCompactUnorderedProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	project := &models.Project{
 		Name:        "Compact Root",
@@ -70,7 +74,7 @@ func TestProjectRepo_ListRepoRootsUsesCompactUnorderedProjection(t *testing.T) {
 		RepoPath:    "/repos/compact",
 		RepoURL:     "https://example.test/" + strings.Repeat("u", 2<<10),
 	}
-	if err := repo.Create(ctx, project); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -140,7 +144,7 @@ func TestProjectRepo_ListRepoRootsUsesCompactUnorderedProjection(t *testing.T) {
 func TestProjectRepo_ListRepoValidationProjectsUsesCompactUnorderedProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	project := &models.Project{
 		Name:        "Validation project",
@@ -148,7 +152,7 @@ func TestProjectRepo_ListRepoValidationProjectsUsesCompactUnorderedProjection(t 
 		RepoPath:    "/repos/validation",
 		RepoURL:     "https://example.test/" + strings.Repeat("url/", 256),
 	}
-	if err := repo.Create(ctx, project); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -221,7 +225,7 @@ func TestProjectRepo_ListRepoValidationProjectsUsesCompactUnorderedProjection(t 
 
 func TestProjectRepo_GetIdentityByIDUsesCompactPrimaryKeyProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	repo := NewProjectRepo(db)
 	project := &models.Project{
 		Name:        "Compact identity project",
@@ -229,7 +233,7 @@ func TestProjectRepo_GetIdentityByIDUsesCompactPrimaryKeyProjection(t *testing.T
 		RepoPath:    strings.Repeat("p", 2<<10),
 		RepoURL:     strings.Repeat("u", 2<<10),
 	}
-	if err := repo.Create(ctx, project); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -300,7 +304,7 @@ func TestProjectRepo_GetIdentityByIDUsesCompactPrimaryKeyProjection(t *testing.T
 func TestProjectRepo_CreateAndGetByID(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	p := &models.Project{
 		Name:        "Test Project",
@@ -309,7 +313,7 @@ func TestProjectRepo_CreateAndGetByID(t *testing.T) {
 		RepoURL:     "https://github.example.com/acme/widgets",
 	}
 
-	if err := repo.Create(ctx, p); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), p); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if p.ID == "" {
@@ -335,7 +339,7 @@ func TestProjectRepo_CreateWithDefaultAgent(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:     "Test Agent",
@@ -371,7 +375,7 @@ func TestProjectRepo_UpdateDefaultAgent(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent1 := &models.LLMConfig{
 		Name:     "Agent 1",
@@ -427,7 +431,7 @@ func TestProjectRepo_List_IncludesDefaultAgent(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:     "Test Agent",
@@ -480,7 +484,7 @@ func TestProjectRepo_List_IncludesDefaultAgent(t *testing.T) {
 func TestProjectRepo_CreatePreservesRepoPath(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	specifiedPath := "/Users/testuser/go/src/github.com/myorg/my-project"
 	p := &models.Project{
@@ -489,7 +493,7 @@ func TestProjectRepo_CreatePreservesRepoPath(t *testing.T) {
 		RepoPath:    specifiedPath,
 	}
 
-	if err := repo.Create(ctx, p); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), p); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if p.ID == "" {
@@ -511,13 +515,13 @@ func TestProjectRepo_CreatePreservesRepoPath(t *testing.T) {
 func TestProjectRepo_MaxWorkers(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	// Create project without max_workers (should be nil)
 	p := &models.Project{
 		Name: "No Limit Project",
 	}
-	if err := repo.Create(ctx, p); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), p); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
@@ -534,7 +538,7 @@ func TestProjectRepo_MaxWorkers(t *testing.T) {
 		Name:       "Limited Project",
 		MaxWorkers: &maxW,
 	}
-	if err := repo.Create(ctx, p2); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), p2); err != nil {
 		t.Fatalf("Create limited: %v", err)
 	}
 
@@ -574,7 +578,7 @@ func TestProjectRepo_MaxWorkers(t *testing.T) {
 func TestProjectRepo_List_IncludesMaxWorkers(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	maxW := 2
 	p1 := &models.Project{
@@ -584,8 +588,8 @@ func TestProjectRepo_List_IncludesMaxWorkers(t *testing.T) {
 	p2 := &models.Project{
 		Name: "Unlimited",
 	}
-	repo.Create(ctx, p1)
-	repo.Create(ctx, p2)
+	repo.Create(defaultProjectFixtureContext(ctx), p1)
+	repo.Create(defaultProjectFixtureContext(ctx), p2)
 
 	projects, err := repo.List(ctx)
 	if err != nil {
@@ -620,11 +624,11 @@ func TestProjectRepo_List_IncludesMaxWorkers(t *testing.T) {
 func TestProjectRepo_MaxWorkersAllowsHighValuesAndRejectsNegative(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	high := 100
 	project := &models.Project{Name: "High Limit", MaxWorkers: &high}
-	if err := repo.Create(ctx, project); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("Create high-limit project: %v", err)
 	}
 	got, err := repo.GetByID(ctx, project.ID)
@@ -653,7 +657,7 @@ func TestProjectRepo_DefaultAgentFKConstraint(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.LLMConfig{
 		Name:     "FK Test Agent",
@@ -681,11 +685,11 @@ func TestProjectRepo_DefaultAgentFKConstraint(t *testing.T) {
 }
 
 func TestProjectManagedPermissionsProjection(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	db := testutil.NewTestDB(t)
 	repo := NewProjectRepo(db)
 	p := &models.Project{Name: "permissions projection", Description: strings.Repeat("unused", 10000)}
-	if err := repo.Create(ctx, p); err != nil {
+	if err := repo.Create(defaultProjectFixtureContext(ctx), p); err != nil {
 		t.Fatal(err)
 	}
 	for _, grants := range []models.SkillMemoryPermissions{models.NewProjectPermissions(), {}, {ReadSkills: true, AllowGlobalSkillWrites: true}} {

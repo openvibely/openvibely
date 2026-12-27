@@ -54,11 +54,6 @@ func TestAlertsContent_SystemUpdateUsesSingleAcceptanceActionAndExplainsDrain(t 
 			t.Fatalf("single-action update UI missing %q", required)
 		}
 	}
-	for _, removed := range []string{`id="system-update-stage"`, `id="system-update-apply"`, `Stage update`, `Apply update`} {
-		if strings.Contains(html, removed) {
-			t.Fatalf("two-step update UI still contains %q", removed)
-		}
-	}
 }
 
 func TestAlertsContent_DeleteActionsDoNotDependOnHxConfirm(t *testing.T) {

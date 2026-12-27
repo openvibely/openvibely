@@ -36,7 +36,7 @@ func requireAutomationContinuationBinding(ctx context.Context, tx sqlExecutor, p
 		return err
 	}
 	if userID != "" {
-		role, err := projectRole(ctx, tx, userID, projectID)
+		role, err := persistedProjectActorRole(ctx, tx, userID, projectID)
 		if err != nil {
 			return err
 		}
@@ -87,7 +87,7 @@ func requireAutomationContinuationAuthor(ctx context.Context, tx sqlExecutor, pr
 	if userID == "" {
 		return nil
 	}
-	role, err := projectRole(ctx, tx, userID, projectID)
+	role, err := persistedProjectActorRole(ctx, tx, userID, projectID)
 	if err != nil {
 		return err
 	}

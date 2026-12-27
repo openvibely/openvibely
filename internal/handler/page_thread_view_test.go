@@ -35,7 +35,7 @@ func TestPageUsesTaskThreadViewAndAuthorizedReaders(t *testing.T) {
 	other := env.do(t, http.MethodGet, pluginAPI(env.inB.ID, env.projB.ID, "/chat/thread/executions/"+exec.ExecID+"/fragment"), "", nil)
 	require.Equal(t, http.StatusNotFound, other.Code)
 	for _, mode := range []string{"index", "window", "preview"} {
-		prompts := promptNavigationResponse(t, env.h, t.Context(), liveCommand{ProjectID: env.projA.ID, InstanceID: env.inA.ID, Mode: mode, Anchor: func() string {
+		prompts := promptNavigationResponse(t, env.h, targetOwnerContext(t), liveCommand{ProjectID: env.projA.ID, InstanceID: env.inA.ID, Mode: mode, Anchor: func() string {
 			if mode == "index" {
 				return ""
 			}
@@ -46,7 +46,7 @@ func TestPageUsesTaskThreadViewAndAuthorizedReaders(t *testing.T) {
 			require.Contains(t, prompts.Body.String(), exec.ExecID)
 		}
 		if mode != "index" {
-			foreign := promptNavigationResponse(t, env.h, t.Context(), liveCommand{ProjectID: env.projB.ID, InstanceID: env.inB.ID, Mode: mode, Anchor: func() string {
+			foreign := promptNavigationResponse(t, env.h, targetOwnerContext(t), liveCommand{ProjectID: env.projB.ID, InstanceID: env.inB.ID, Mode: mode, Anchor: func() string {
 				if mode == "index" {
 					return ""
 				}
@@ -59,10 +59,10 @@ func TestPageUsesTaskThreadViewAndAuthorizedReaders(t *testing.T) {
 	require.Equal(t, http.StatusOK, poll.Code)
 	require.Contains(t, poll.Body.String(), `hx-preserve="true"`)
 	require.NotContains(t, poll.Body.String(), `window.reconcileTaskThreadState =`)
-	require.NoError(t, env.h.pagePlugins.Disable(t.Context(), env.inA.ID))
+	require.NoError(t, env.h.pagePlugins.Disable(targetOwnerContext(t), env.inA.ID))
 	denied := env.do(t, http.MethodGet, base, "", nil)
 	require.Equal(t, http.StatusNotFound, denied.Code)
-	deniedPrompts := promptNavigationResponse(t, env.h, t.Context(), liveCommand{ProjectID: env.projA.ID, InstanceID: env.inA.ID, Mode: "index"})
+	deniedPrompts := promptNavigationResponse(t, env.h, targetOwnerContext(t), liveCommand{ProjectID: env.projA.ID, InstanceID: env.inA.ID, Mode: "index"})
 	require.NotEqual(t, http.StatusOK, deniedPrompts.Code, deniedPrompts.Body.String())
 }
 
@@ -75,26 +75,26 @@ func TestTaskThreadSendRejectsPageConversations(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env := setupPluginPages(t)
 			env.openPage(t, env.inA)
-			taskID, err := env.mgr.Store().GetConversationTask(t.Context(), env.inA.ID)
+			taskID, err := env.mgr.Store().GetConversationTask(targetOwnerContext(t), env.inA.ID)
 			require.NoError(t, err)
 			require.NotEmpty(t, taskID)
 			if disabled {
 				require.NoError(t, env.mgr.Disable(t.Context(), env.inA.ID))
 			}
-			before, err := env.h.taskRepo.GetByID(t.Context(), taskID)
+			before, err := env.h.taskRepo.GetByID(targetOwnerContext(t), taskID)
 			require.NoError(t, err)
 			rec := env.do(t, http.MethodPost, "/tasks/"+taskID+"/thread?project_id="+env.projA.ID, "message=bypass&agent_id="+env.agent.ID, map[string]string{"HX-Request": "true", "Content-Type": "application/x-www-form-urlencoded"})
 			require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 			require.Empty(t, env.starts, "must not launch a coding response")
-			after, err := env.h.taskRepo.GetByID(t.Context(), taskID)
+			after, err := env.h.taskRepo.GetByID(targetOwnerContext(t), taskID)
 			require.NoError(t, err)
 			require.Equal(t, models.CategoryPageChat, after.Category)
 			require.Equal(t, before.Status, after.Status)
 			require.Equal(t, before.AgentID, after.AgentID)
-			executions, err := env.h.execRepo.ListByTaskChronological(t.Context(), taskID)
+			executions, err := env.h.execRepo.ListByTaskChronological(targetOwnerContext(t), taskID)
 			require.NoError(t, err)
 			require.Empty(t, executions)
-			pending, err := env.h.threadInputRepo.ListPendingForTask(t.Context(), taskID)
+			pending, err := env.h.threadInputRepo.ListPendingForTask(targetOwnerContext(t), taskID)
 			require.NoError(t, err)
 			require.Empty(t, pending)
 			if !disabled {
@@ -112,10 +112,10 @@ func TestPageBindingRejectsAllRawTaskRoutes(t *testing.T) {
 		t.Run(string(category), func(t *testing.T) {
 			env := setupPluginPages(t)
 			env.openPage(t, env.inA)
-			id, err := env.mgr.Store().GetConversationTask(t.Context(), env.inA.ID)
+			id, err := env.mgr.Store().GetConversationTask(targetOwnerContext(t), env.inA.ID)
 			require.NoError(t, err)
 			require.NoError(t, env.mgr.Disable(t.Context(), env.inA.ID))
-			require.NoError(t, env.h.taskRepo.UpdateCategory(t.Context(), id, category))
+			require.NoError(t, env.h.taskRepo.UpdateCategory(targetOwnerContext(t), id, category))
 			count := 0
 			for _, route := range env.e.Routes() {
 				if route.Method == "echo_route_not_found" || (!strings.HasPrefix(route.Path, "/tasks/:taskId") && !strings.HasPrefix(route.Path, "/api/tasks/:id/")) {
@@ -130,20 +130,20 @@ func TestPageBindingRejectsAllRawTaskRoutes(t *testing.T) {
 			}
 			require.Greater(t, count, 40)
 			ordinary := &models.Task{ProjectID: env.projA.ID, Title: "ordinary task", Prompt: "ordinary task", Category: models.CategoryBacklog, Status: models.StatusPending}
-			require.NoError(t, env.h.taskRepo.Create(t.Context(), ordinary))
+			require.NoError(t, env.h.taskRepo.Create(targetOwnerContext(t), ordinary))
 			batch := env.do(t, http.MethodPatch, "/tasks/batch-category", "project_id="+env.projA.ID+"&task_ids="+ordinary.ID+","+id+"&category=completed", map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 			require.Equal(t, http.StatusBadRequest, batch.Code, batch.Body.String())
-			unchanged, err := env.h.taskRepo.GetByID(t.Context(), ordinary.ID)
+			unchanged, err := env.h.taskRepo.GetByID(targetOwnerContext(t), ordinary.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.CategoryBacklog, unchanged.Category, "reject the entire batch before changing ordinary tasks")
 			// Service callers and bulk preflight must use the same durable ownership.
-			require.Error(t, env.h.taskSvc.UpdateCategory(t.Context(), id, models.CategoryBacklog))
+			require.Error(t, env.h.taskSvc.UpdateCategory(targetOwnerContext(t), id, models.CategoryBacklog))
 			require.Error(t, env.h.taskSvc.RunTask(t.Context(), id))
 			require.Error(t, env.h.taskSvc.ValidateTaskIDsForProject(t.Context(), env.projA.ID, []string{id}))
-			task, err := env.h.taskRepo.GetByID(t.Context(), id)
+			task, err := env.h.taskRepo.GetByID(targetOwnerContext(t), id)
 			require.NoError(t, err)
-			require.Error(t, env.h.taskSvc.Update(t.Context(), task))
-			require.Error(t, env.h.taskSvc.UpdatePreservingTitle(t.Context(), task))
+			require.Error(t, env.h.taskSvc.Update(targetOwnerContext(t), task))
+			require.Error(t, env.h.taskSvc.UpdatePreservingTitle(targetOwnerContext(t), task))
 			require.Equal(t, category, task.Category)
 			require.Empty(t, env.starts)
 		})

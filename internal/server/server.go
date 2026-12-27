@@ -435,6 +435,67 @@ type updateCoordinatorCheckStopper interface {
 	StopChecks()
 }
 
+func syncBuiltinSkills(ctx context.Context, store persistence.OrganizationStore, root string) error {
+	if err := builtinskills.SyncTo(root); err != nil {
+		return err
+	}
+	// Reuse the installation inventory used by managed remote discovery.
+	inventory, ok := store.(interface {
+		ManagedRemoteOrganizations(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil
+	}
+	ids, err := inventory.ManagedRemoteOrganizations(persistence.WithServerMaintenance(ctx))
+	if err != nil {
+		return err
+	}
+	var syncErr error
+	for _, id := range ids {
+		if id == models.DefaultOrgID {
+			continue
+		}
+		files := service.AgentFileRoots(persistence.WithMaintenanceOrg(ctx, id), root, "")
+		syncErr = errors.Join(syncErr, builtinskills.SyncStandaloneTo(files.Global))
+	}
+	return syncErr
+}
+
+func createMCPStartupAlert(projectRepo persistence.ProjectStore, alertSvc *service.AlertService, mcpErr error) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	alertCtx, alertCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer alertCancel()
+	projects, projectErr := projectRepo.List(alertCtx)
+	if projectErr != nil {
+		applog.Infof("warning: could not load project for MCP startup alert: %v", projectErr)
+	} else if len(projects) > 0 {
+		a := &models.Alert{
+			ProjectID: projects[0].ID,
+			Type:      models.AlertCustom,
+			Severity:  models.SeverityError,
+			Title:     "Plugin MCP startup warning",
+			Message:   mcpErr.Error(),
+		}
+		if alertErr := alertSvc.Create(alertCtx, a); alertErr != nil {
+			applog.Infof("warning: failed to create MCP startup alert: %v", alertErr)
+		}
+	}
+}
+
+func newUpdateDrain(updateTracker *update.WorkTracker, workerRepo persistence.WorkerStore) *update.DrainManager {
+	updateDrain := update.NewDrainManager(
+		updateTracker.Active,
+		func() int {
+			total, _ := workerRepo.CountQueuedWork(persistence.WithServerMaintenance(context.Background()))
+			return total
+		},
+		2*time.Second,
+		time.Now,
+	)
+	updateDrain.SetWorkTracker(updateTracker)
+	return updateDrain
+}
+
 func startUpdateCoordinator(ctx context.Context, coordinator updateCoordinatorStarter) {
 	coordinator.StartRecovery(ctx)
 	coordinator.StartChecks(ctx)
@@ -597,7 +658,8 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	taskRepo := stores.Tasks
 	taskGoalRepo := stores.TaskGoals
 	llmConfigRepo := stores.LLMConfigs
-	if presence, listErr := llmConfigRepo.OAuthProviderPresence(context.Background()); listErr != nil {
+	maintenanceCtx := persistence.WithServerMaintenance(context.Background())
+	if presence, listErr := llmConfigRepo.OAuthProviderPresence(maintenanceCtx); listErr != nil {
 		applog.Infof("warning: unable to check OAuth model configuration for APP_BASE_URL validation: %v", listErr)
 	} else {
 		logStartupOAuthWarnings(cfg.AppBaseURL, presence, os.Getenv)
@@ -616,29 +678,20 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	// Services
 	llmSvc := service.NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	llmSvc.ProjectComputerService().SetAttachmentDirectory(uploadsPath)
-	oauthRefreshSvc := service.NewOAuthRefreshService(llmConfigRepo, nil)
+	oauthRefreshSvc := service.NewOAuthRefreshService(localStores.LLMConfigs, nil)
 	oauthRefreshSvc.SetAnthropicIdentityResolver(service.ResolveAnthropicOAuthIdentity)
 	llmSvc.SetTaskCommitStatRepo(taskCommitStatRepo)
 	llmSvc.SetExecutionStreamHub(executionStreamHub)
 
 	maxWorkers, _ := workerRepo.GetMaxWorkers(context.Background())
 	workerSvc := service.NewWorkerService(llmSvc, maxWorkers, projectRepo)
-	workerSvc.SetRunAuthorization(stores.RunIdentities, stores.Organizations, stores.ProjectAccess, cfg.AuthMode == auth.AuthModeDisabled)
+	workerSvc.SetRunAuthorization(localStores.RunIdentities, localStores.Organizations, localStores.ProjectAccess, cfg.AuthMode == auth.AuthModeDisabled)
 	workerSvc.SetTaskRepo(taskRepo)
 	workerSvc.SetLLMConfigRepo(llmConfigRepo)
 	workerSvc.SetExecutionRepo(execRepo)
 	workerSvc.SetAutomationRepo(automationRepo)
 	updateTracker := update.NewWorkTracker()
-	updateDrain := update.NewDrainManager(
-		updateTracker.Active,
-		func() int {
-			total, _ := workerRepo.CountQueuedWork(context.Background())
-			return total
-		},
-		2*time.Second,
-		time.Now,
-	)
-	updateDrain.SetWorkTracker(updateTracker)
+	updateDrain := newUpdateDrain(updateTracker, workerRepo)
 	if err := updateDrain.SetPersistence(filepath.Join(cfg.AppDataDir, "update-drain.json")); err != nil {
 		closeDatabase()
 		return nil, fmt.Errorf("restoring update drain: %w", err)
@@ -812,6 +865,8 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	channelTargetRepo := stores.ChannelTargets
 
 	settingsRepo := stores.Settings
+	// Legacy singleton integrations and the installation secret use the original settings store.
+	startupSettingsCtx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	accountUsageMonitor := service.NewAccountUsageMonitor(usageAnalyticsSvc, settingsRepo, projectRepo, alertSvc)
 	// Usage scheduling is independent of credential refresh.
 	automationDraftSvc := service.NewAutomationDraftService(automationRepo, automationRegistry)
@@ -823,7 +878,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	automationCompiler := service.NewAutomationCompiler(automationRepo, taskSvc, taskRepo, scheduleRepo, automationSaveValidator)
 	automationCompiler.SetAgentRepository(agentRepo)
 	automationLifecycleSvc := service.NewAutomationLifecycleService(automationRepo, scheduleRepo, taskSvc)
-	automationConfirmationSecret, confirmationSecretErr := loadAutomationConfirmationSecret(context.Background(), settingsRepo)
+	automationConfirmationSecret, confirmationSecretErr := loadAutomationConfirmationSecret(startupSettingsCtx, settingsRepo)
 	if confirmationSecretErr != nil {
 		closeDatabase()
 		return nil, fmt.Errorf("initializing automation confirmation secret: %w", confirmationSecretErr)
@@ -838,29 +893,29 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 
 	// Seed Slack settings from env when provided (useful for bootstrapping local setup).
 	if cfg.SlackClientID != "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingClientID, cfg.SlackClientID)
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingClientID, cfg.SlackClientID)
 	}
 	if cfg.SlackClientSecret != "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingClientSecret, cfg.SlackClientSecret)
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingClientSecret, cfg.SlackClientSecret)
 	}
 	if cfg.SlackAppToken != "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingAppToken, cfg.SlackAppToken)
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingAppToken, cfg.SlackAppToken)
 	}
 	if cfg.SlackBotToken != "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingBotTokenOverride, cfg.SlackBotToken)
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingBotTokenSource, service.SlackBotTokenSourceManual)
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingBotTokenOverride, cfg.SlackBotToken)
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingBotTokenSource, service.SlackBotTokenSourceManual)
 	}
-	if val, _ := settingsRepo.Get(context.Background(), service.SlackSettingBotTokenSource); val == "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingBotTokenSource, service.SlackBotTokenSourceOAuth)
+	if val, _ := settingsRepo.Get(startupSettingsCtx, service.SlackSettingBotTokenSource); val == "" {
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingBotTokenSource, service.SlackBotTokenSourceOAuth)
 	}
-	if val, _ := settingsRepo.Get(context.Background(), service.SlackSettingSendResponses); val == "" {
-		_ = settingsRepo.Set(context.Background(), service.SlackSettingSendResponses, "true")
+	if val, _ := settingsRepo.Get(startupSettingsCtx, service.SlackSettingSendResponses); val == "" {
+		_ = settingsRepo.Set(startupSettingsCtx, service.SlackSettingSendResponses, "true")
 	}
 	if cfg.DiscordToken != "" {
-		_ = settingsRepo.Set(context.Background(), service.DiscordSettingBotToken, cfg.DiscordToken)
+		_ = settingsRepo.Set(startupSettingsCtx, service.DiscordSettingBotToken, cfg.DiscordToken)
 	}
-	if val, _ := settingsRepo.Get(context.Background(), service.DiscordSettingSendResponses); val == "" {
-		_ = settingsRepo.Set(context.Background(), service.DiscordSettingSendResponses, "true")
+	if val, _ := settingsRepo.Get(startupSettingsCtx, service.DiscordSettingSendResponses); val == "" {
+		_ = settingsRepo.Set(startupSettingsCtx, service.DiscordSettingSendResponses, "true")
 	}
 
 	githubSvc := service.NewGitHubService(
@@ -874,7 +929,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	githubSvc.SetCredentialAuthorization(stores.Organizations, cfg.AuthMode == auth.AuthModeDisabled)
 	githubSvc.SetPersonalConnections(stores.GitHubConnections)
 	agentplugins.SetGitContextResolver(githubSvc.GitContext)
-	githubSvc.SetGitRunIdentities(stores.RunIdentities)
+	githubSvc.SetGitRunIdentities(localStores.RunIdentities)
 	llmSvc.SetGitCredentials(githubSvc)
 	projectSvc.SetManagedProjectRepoResolver(githubSvc)
 	automationExternalStateSvc := service.NewAutomationExternalStateService(automationRepo, taskPullRequestRepo, projectRepo, githubSvc)
@@ -983,6 +1038,16 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	lifecycleRepo := stores.Lifecycle
 	mutationRepo := stores.AgentMutations
 
+	// Installation-wide discovery must narrow to one organization before
+	// reconciling system agents and binding them to a project's schedules.
+	projectMaintenance := func(id string) (context.Context, bool) {
+		access, err := localStores.ProjectAccess.Get(maintenanceCtx, id)
+		if err != nil || access == nil || access.OrgID == "" {
+			applog.Infof("[maintenance] missing organization for project %s: %v", id, err)
+			return nil, false
+		}
+		return persistence.WithMaintenanceOrg(maintenanceCtx, access.OrgID), true
+	}
 	// Auto-memory subsystem. Each project stores managed memory under its configured
 	// local repo path; Memory Curator lifecycle hooks select and update task-turn
 	// memory, while this service owns storage setup and scheduled consolidation tasks.
@@ -995,22 +1060,26 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		memoryStore := memory.NewFileStore(memoryResolver)
 		memorySvc = service.NewMemoryService(taskRepo, scheduleRepo, agentRepo, projectRepo, memoryStore, memoryResolver)
 		memorySvc.SetLifecycleRepo(lifecycleRepo)
-		if err := memorySvc.EnsureGlobalAgents(context.Background()); err != nil {
+		if err := memorySvc.EnsureGlobalAgents(maintenanceCtx); err != nil {
 			applog.Infof("[memory] ensure global system agents: %v", err)
 		}
 		// Seed per-project memory state for any existing projects. The visible
 		// scheduled task is reconciled even for the default project before it has a
 		// local repo_path; repo-local memory files remain strict and are prepared only
 		// when a project has a configured local repository.
-		if existing, lerr := projectRepo.List(context.Background()); lerr == nil {
+		if existing, lerr := projectRepo.List(maintenanceCtx); lerr == nil {
 			for _, p := range existing {
-				if err := memorySvc.EnsureProjectSchedules(context.Background(), p.ID); err != nil {
+				projectCtx, ok := projectMaintenance(p.ID)
+				if !ok {
+					continue
+				}
+				if err := memorySvc.EnsureProjectSchedules(projectCtx, p.ID); err != nil {
 					applog.Infof("[memory] ensure project schedule %s: %v", p.ID, err)
 				}
 				if strings.TrimSpace(p.RepoPath) == "" {
 					continue
 				}
-				if err := memorySvc.EnsureProject(context.Background(), p.ID); err != nil {
+				if err := memorySvc.EnsureProject(projectCtx, p.ID); err != nil {
 					applog.Infof("[memory] ensure project %s: %v", p.ID, err)
 				}
 			}
@@ -1018,7 +1087,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		applog.Infof("[memory] repo-local memory enabled")
 	}
 	globalSkillRoot := cfg.AppDataDir
-	if err := builtinskills.SyncTo(globalSkillRoot); err != nil {
+	if err := syncBuiltinSkills(ctx, localStores.Organizations, globalSkillRoot); err != nil {
 		applog.Infof("warning: failed to sync built-in lifecycle skills: %v", err)
 	}
 	if err := agentskills.EnsureAgentsRoot(globalSkillRoot); err != nil {
@@ -1068,15 +1137,19 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	slackSvc.SetProjectCreationServices(projectSvc, githubSvc, memorySvc, agentLibraryMaintenanceSvc)
 	emailSvc.SetProjectCreationServices(projectSvc, githubSvc, memorySvc, agentLibraryMaintenanceSvc)
 	discordSvc.SetProjectCreationServices(projectSvc, githubSvc, memorySvc, agentLibraryMaintenanceSvc)
-	if err := agentLibraryMaintenanceSvc.EnsureGlobalAgents(context.Background()); err != nil {
+	if err := agentLibraryMaintenanceSvc.EnsureGlobalAgents(maintenanceCtx); err != nil {
 		applog.Infof("[agent-library] ensure global system agents: %v", err)
 	}
-	if err := agentLibraryMaintenanceSvc.SyncRootDeclarations(context.Background(), ""); err != nil {
+	if err := agentLibraryMaintenanceSvc.SyncRootDeclarations(persistence.WithMaintenanceOrg(maintenanceCtx, models.DefaultOrgID), ""); err != nil {
 		applog.Infof("[agent-library] sync root declarations: %v", err)
 	}
-	if existing, lerr := projectRepo.List(context.Background()); lerr == nil {
+	if existing, lerr := projectRepo.List(maintenanceCtx); lerr == nil {
 		for _, p := range existing {
-			if err := agentLibraryMaintenanceSvc.EnsureProject(context.Background(), p.ID); err != nil {
+			projectCtx, ok := projectMaintenance(p.ID)
+			if !ok {
+				continue
+			}
+			if err := agentLibraryMaintenanceSvc.EnsureProject(projectCtx, p.ID); err != nil {
 				applog.Infof("[agent-library] ensure project %s: %v", p.ID, err)
 			}
 		}
@@ -1086,7 +1159,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	telegramToken := cfg.TelegramToken
 	if telegramToken == "" {
 		// Fall back to token saved via Settings page
-		if dbToken, getErr := settingsRepo.Get(context.Background(), service.TelegramSettingBotToken); getErr == nil && dbToken != "" {
+		if dbToken, getErr := settingsRepo.Get(startupSettingsCtx, service.TelegramSettingBotToken); getErr == nil && dbToken != "" {
 			telegramToken = dbToken
 		}
 	}
@@ -1126,11 +1199,11 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	}
 
 	// Validate project repo paths exist on disk (catches ephemeral path loss after container restart)
-	if missing := projectSvc.ValidateRepoPaths(context.Background()); len(missing) > 0 {
+	if missing := projectSvc.ValidateRepoPaths(maintenanceCtx); len(missing) > 0 {
 		applog.Infof("WARNING: %d project(s) have missing repo paths — tasks using these projects will fail until repos are restored. Ensure PROJECT_REPO_ROOT is on a persistent volume (e.g. /data/repos).", len(missing))
 	}
 
-	if err := worktreeSvc.RecoverGitActions(context.Background()); err != nil {
+	if err := worktreeSvc.RecoverGitActions(maintenanceCtx); err != nil {
 		applog.Infof("recover Git actions: %v", err)
 	}
 	// Reset any tasks orphaned in 'running' state from a previous crash, then
@@ -1146,21 +1219,21 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	} else if recovered > 0 {
 		applog.Infof("recovered %d interrupted task-thread execution(s)", recovered)
 	}
-	if recovered, recoverErr := execRepo.RecoverStaleRunningTaskExecutions(context.Background()); recoverErr != nil {
+	if recovered, recoverErr := execRepo.RecoverStaleRunningTaskExecutions(persistence.WithServerMaintenance(context.Background())); recoverErr != nil {
 		applog.Infof("warning: failed to recover stale running task executions: %v", recoverErr)
 	} else if recovered > 0 {
 		applog.Infof("recovered %d stale running task execution(s)", recovered)
 	}
 
 	// Clean up orphaned attachment files
-	if count, cleanErr := attachmentRepo.CleanupOrphanedFiles(context.Background(), filepath.Join(cfg.AppDataDir, "uploads")); cleanErr != nil {
+	if count, cleanErr := attachmentRepo.CleanupOrphanedFiles(persistence.WithServerMaintenance(context.Background()), filepath.Join(cfg.AppDataDir, "uploads")); cleanErr != nil {
 		applog.Infof("warning: failed to cleanup orphaned attachments: %v", cleanErr)
 	} else if count > 0 {
 		applog.Infof("cleaned up %d orphaned attachment files", count)
 	}
 
 	// Clean up orphaned chat attachment files
-	if count, cleanErr := chatAttachmentRepo.CleanupOrphanedFiles(context.Background(), filepath.Join(cfg.AppDataDir, "uploads")); cleanErr != nil {
+	if count, cleanErr := chatAttachmentRepo.CleanupOrphanedFiles(persistence.WithServerMaintenance(context.Background()), filepath.Join(cfg.AppDataDir, "uploads")); cleanErr != nil {
 		applog.Infof("warning: failed to cleanup orphaned chat attachments: %v", cleanErr)
 	} else if count > 0 {
 		applog.Infof("cleaned up %d orphaned chat attachment files", count)
@@ -1174,23 +1247,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	mcpBootCtx, mcpBootCancel := context.WithTimeout(context.Background(), 45*time.Second)
 	if mcpErr := agentplugins.EnsureInstalledPluginMCPRunning(mcpBootCtx, workDir); mcpErr != nil {
 		applog.Infof("warning: persistent plugin MCP startup incomplete: %v", mcpErr)
-		alertCtx, alertCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		projects, projectErr := projectRepo.List(alertCtx)
-		if projectErr != nil {
-			applog.Infof("warning: could not load project for MCP startup alert: %v", projectErr)
-		} else if len(projects) > 0 {
-			a := &models.Alert{
-				ProjectID: projects[0].ID,
-				Type:      models.AlertCustom,
-				Severity:  models.SeverityError,
-				Title:     "Plugin MCP startup warning",
-				Message:   mcpErr.Error(),
-			}
-			if alertErr := alertSvc.Create(alertCtx, a); alertErr != nil {
-				applog.Infof("warning: failed to create MCP startup alert: %v", alertErr)
-			}
-		}
-		alertCancel()
+		createMCPStartupAlert(projectRepo, alertSvc, mcpErr)
 	}
 	mcpBootCancel()
 	logStartupPhase("installed plugin servers")
@@ -1217,16 +1274,15 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	if bootstrap, ok := localStores.LLMConfigs.(interface {
 		BootstrapManagedProvider(context.Context, bool) error
 	}); ok {
-		if err := bootstrap.BootstrapManagedProvider(srvCtx, allowGuest); err != nil {
+		if err := bootstrap.BootstrapManagedProvider(persistence.WithMaintenanceOrg(srvCtx, models.DefaultOrgID), allowGuest); err != nil {
 			applog.Infof("OpenVibely provider setup: %v", err)
 		} else {
 			guestBootstrap = allowGuest
 		}
 	}
 
-	sharedAccountUsage := usageAnalyticsSvc.EnableSharedAccountUsage(srvCtx, func() {
-		// Global invalidation only; snapshots remain behind the admin-only API.
-		broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
+	sharedAccountUsage := usageAnalyticsSvc.EnableSharedAccountUsage(srvCtx, func(org string) {
+		broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: org})
 	}, accountUsageMonitor.EvaluateSnapshot)
 	var hostedPendingStore *auth.PendingStore
 	if cfg.AuthMode == auth.AuthModeHostedSSO {
@@ -1288,9 +1344,9 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetUsageAnalyticsService(usageAnalyticsSvc)
 	var guestFirstAttempt <-chan struct{}
 	if guestBootstrap {
-		guestFirstAttempt = service.StartManagedGuest(srvCtx, localStores.LLMConfigs, guestClient, func() {
+		guestFirstAttempt = service.StartManagedGuest(persistence.WithMaintenanceOrg(srvCtx, models.DefaultOrgID), localStores.LLMConfigs, guestClient, func() {
 			usageAnalyticsSvc.SyncSharedAccountUsage()
-			broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
+			broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: models.DefaultOrgID})
 		})
 	}
 	h.SetLiveLimits(cfg.LiveLimits)
@@ -1359,15 +1415,39 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	emailSvc.SetStartGate(local.Enabled)
 	discordSvc.SetStartGate(local.Enabled)
 	xSvc.SetStartGate(local.Enabled)
+	// Bind listener explicitly so we know the actual port before serving.
+	addr := fmt.Sprintf(":%s", cfg.Port)
+	ln, listenErr := net.Listen("tcp", addr)
+	if listenErr != nil {
+		srvCancel()
+		sharedAccountUsage.Stop()
+		stopUpdateCoordinatorChecks(updateCoordinator)
+		closeDatabase()
+		return nil, fmt.Errorf("failed to listen on %s: %w", addr, listenErr)
+	}
+
+	boundAddr := ln.Addr().String()
+
+	// Derive a usable base URL.
+	host, port, _ := net.SplitHostPort(boundAddr)
+	if host == "" || host == "::" || host == "0.0.0.0" {
+		host = "127.0.0.1"
+	}
+	baseURL := fmt.Sprintf("http://%s:%s", host, port)
+
 	if db, ok := localStores.ChannelConnections.(persistence.XStore); ok {
 		if cfg.AuthMode == auth.AuthModeDisabled {
 			if err := db.XBindLocalSenders(srvCtx); err != nil {
 				applog.Infof("[X] warning: could not bind existing senders to the local user: %v", err)
 			}
 		}
-		accounts := service.NewXAccounts(db, xSvc, os.Getenv("OV_X_GRANT_KEY"), os.Getenv("OV_X_REDIRECT_URI"), nil)
+		accounts := service.OpenXAccounts(srvCtx, db, xSvc, xCallbackURL(cfg, baseURL), func(existing bool) (string, error) {
+			return xGrantKey(cfg.AppDataDir, existing)
+		}, nil)
 		h.SetXAccounts(accounts)
-		if accounts != nil {
+		if problem := accounts.SetupProblem(); problem != "" {
+			applog.Infof("[X] %s", problem)
+		} else {
 			accounts.SetAlertService(alertSvc)
 			go accounts.RunDisabledCleanup(srvCtx)
 			oauthRefreshSvc.RegisterChannel(accounts.RefreshGrants)
@@ -1391,7 +1471,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		telegramSvc.SetStartGate(local.Enabled)
 	}
 	local.resumeServices = func() {
-		if err := channelMessageRouter.ReloadConnections(srvCtx); err != nil {
+		if err := channelMessageRouter.ReloadConnections(persistence.WithServerMaintenance(srvCtx)); err != nil {
 			applog.Infof("warning: channel runtime reload failed")
 		}
 
@@ -1495,32 +1575,13 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		}
 		timer.Stop()
 	}
-	// Bind listener explicitly so we know the actual port before serving.
-	addr := fmt.Sprintf(":%s", cfg.Port)
-	ln, listenErr := net.Listen("tcp", addr)
-	if listenErr != nil {
-		srvCancel()
-		sharedAccountUsage.Stop()
-		stopUpdateCoordinatorChecks(updateCoordinator)
-		closeDatabase()
-		return nil, fmt.Errorf("failed to listen on %s: %w", addr, listenErr)
-	}
-
-	boundAddr := ln.Addr().String()
-
 	// Handler initialization must finish wiring the broadcaster before maintenance.
-	llmSvc.ProjectComputerService().StartIdleMaintenance(srvCtx)
+	llmSvc.ProjectComputerService().StartIdleMaintenance(persistence.WithServerMaintenance(srvCtx))
 	sharedAccountUsage.Start()
 	oauthRefreshSvc.SetAfterRefresh(h.RefreshProviderCatalogs)
 	oauthRefreshSvc.Start(srvCtx)
 	applog.Infof("starting server on %s", boundAddr)
 
-	// Derive a usable base URL.
-	host, port, _ := net.SplitHostPort(boundAddr)
-	if host == "" || host == "::" || host == "0.0.0.0" {
-		host = "127.0.0.1"
-	}
-	baseURL := fmt.Sprintf("http://%s:%s", host, port)
 	h.SetComputerDesktopBackendURL(baseURL)
 	if cfg.Mode == config.ModeDesktop {
 		h.SetDesktopInvitationBaseURL(baseURL)

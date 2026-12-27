@@ -30,6 +30,7 @@ func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
 				}
 				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/task-checklist.js"></script><script>
 sessionStorage.clear();let calls=[];
+window.openVibelyWorkspacePrefix=JSON.stringify(['bob','studio'])+':';
 window.watchTaskCatalog=async({server})=>server==='local'
  ? {user:'',server,selected:'auto',options:'{}',html:'<li data-value="auto">Auto</li><li data-value="default">Default</li>'}
  : ({user:'',server,selected:'auto',
@@ -75,7 +76,8 @@ setTimeout(async()=>{try{
  const source=form.previousElementSibling;
  source.querySelector('.ov-list-toggle').click();
  let progress;window.showToast=(message,type)=>{if(type==='info')progress=message};
- const recoveryKey='ov.task-handoff.'+root.dataset.taskId;
+ const prefix=window.openVibelyWorkspacePrefix;
+ const recoveryKey=prefix+'ov.task-handoff.'+root.dataset.taskId;
  function failPopup(){
   const xhr={status:503,getResponseHeader:()=>null};
   const message='> Quoted context\n> Other quote\n\nExplain';
@@ -111,9 +113,10 @@ setTimeout(async()=>{try{
   if(url!='/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat')throw Error('wrong destination URL');
   if(!messages.textContent.includes('Existing conversation'))throw Error('conversation cleared before navigation');
   if(window._taskThreadDrafts['task-thread-draft-r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']!==(accepted&&!mini?'':'Keep my prompt'))throw Error('wrong destination draft');
+  if(sessionStorage.getItem(prefix+'openvibely-task-thread-draft-r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')!==(accepted&&!mini?null:'Keep my prompt'))throw Error('wrong stored destination draft');
   const draft=window._chatPendingAttachmentStates['openvibely-task-thread-attachments-r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'];
   const expectedSession=mini?'unsent-session':'new-session';
-  if(mini && (window._chatPendingAttachmentStates[sourceKey]||sessionStorage.getItem(sourceKey)))throw Error('stale source draft');
+  if(mini && (window._chatPendingAttachmentStates[sourceKey]||sessionStorage.getItem(prefix+sourceKey)))throw Error('stale source draft');
   if(accepted&&!mini ? !!draft : draft?.sessionID!==expectedSession||draft.attachments[0].session_id!==expectedSession||draft.attachments[0].filename!=='notes.txt'||draft.projectID!=='new-project')throw Error('wrong destination attachment session');
   window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}));
   document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?url:null}}}));
@@ -123,6 +126,15 @@ setTimeout(async()=>{try{
  };
  form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:true,xhr:{_chatSubmittedPayload:payload,status:200,responseText:'',getResponseHeader:key=>key==='X-Task-Handoff-URL'?'/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat':key==='X-Task-Handoff-Accepted'?String(accepted):key==='X-Task-Handoff-Draft-Session'&&mini?'unsent-session':key==='X-Task-Handoff-Session'?'new-session':key==='X-Task-Handoff-Project'?'new-project':null}}}));
  if(navigations!==1)throw Error('duplicate navigation');
+ if(sessionStorage.getItem(recoveryKey))throw Error('handoff recovery not cleared');
+ const targetKey='openvibely-task-thread-attachments-'+target;
+ if(sessionStorage.getItem(targetKey)||sessionStorage.getItem('ov.task-handoff.'+root.dataset.taskId))throw Error('unscoped handoff');
+ if(mini||!accepted){
+  delete window._chatPendingAttachmentStates[targetKey];
+  form.dataset.attachmentStateKey=targetKey;
+  if(!window.restoreChatPendingAttachmentState(form)||new FormData(form).get('attachment_session_id')!==(mini?'unsent-session':'new-session'))throw Error('attachment not restored from storage');
+  form.dataset.attachmentStateKey=sourceKey;
+ }
  const dest=document.createElement('ov-task-checklist');dest.dataset.task=target;
  form.before(dest);
  const recover=!mini&&!accepted;
@@ -264,20 +276,21 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
 					http.ServeFile(w, r, "../../assets/task-checklist.js")
 					return
 				}
-				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/task-checklist.js"></script><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div>`+content.String())
+				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/task-checklist.js"></script><script>window.openVibelyWorkspacePrefix=JSON.stringify(['bob','studio'])+':';window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div>`+content.String())
 				fmt.Fprintf(w, `<script>
 (async()=>{try{
  const root=document.querySelector('[data-task-server-switch]'),input=root.closest('form').querySelector('ov-editor');
  input.value='unsent draft';let navigations=0;
  const clipboard=new DataTransfer();clipboard.setData('text/plain','x'.repeat(6000));
  input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
+ delete window._ovPasteDrafts[root.closest('form').dataset.attachmentStateKey+'-pasted-text'];
  const pasteKey='openvibely-task-thread-attachments-'+root.dataset.taskId.replace(/^r-[a-f0-9]{16}-/,'')+'-pasted-text';
  window.openVibelyNavigate=url=>{
   if(url!='/tasks/%s?tab=chat')throw Error('wrong destination');
   if(window._taskThreadDrafts['task-thread-draft-%s']!=='unsent draft')throw Error('lost draft');
   const pastes=window._ovPasteDrafts[pasteKey];
   if(pastes?.length!==1||pastes[0].text!=='x'.repeat(6000))throw Error('lost pasted text');
-  if(JSON.parse(sessionStorage.getItem(pasteKey))[0].text!==pastes[0].text)throw Error('pasted text not persisted');
+  if(sessionStorage.getItem(pasteKey)||JSON.parse(sessionStorage.getItem(window.openVibelyWorkspacePrefix+pasteKey))[0].text!==pastes[0].text)throw Error('pasted text not persisted');
   navigations++;return Promise.resolve();
  };
  const mode=%q;

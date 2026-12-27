@@ -39,6 +39,37 @@ func (h *Handler) prepareChannelSenderOptions(c echo.Context, _ string, _ bool) 
 	c.SetRequest(c.Request().WithContext(models.WithChannelSenderOptions(ctx, options)))
 	return nil
 }
+
+// X author bindings require project edit access. Load the project grants once
+// and retain the organization-wide sender options for other providers.
+func (h *Handler) xAuthorOptions(ctx context.Context, project string) ([]models.Principal, error) {
+	options := models.SenderOptions(ctx)
+	if h.projectAccessSvc == nil || !options.Actor.IsOrgAdmin() || project == "" || models.IsAggregateProject(project) {
+		return nil, nil
+	}
+	policy, err := h.projectAccessSvc.Policy(ctx, project)
+	if err != nil || policy == nil {
+		return nil, err
+	}
+	members, err := h.projectAccessSvc.Members(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	eligible := map[string]bool{policy.OwnerUserID: true}
+	for _, m := range members {
+		if authz.Rank(m.Role) >= authz.Minimum(authz.Edit) {
+			eligible[m.UserID] = true
+		}
+	}
+	var users []models.Principal
+	for _, u := range options.Users {
+		if !u.Disabled && (u.IsOrgAdmin() || eligible[u.UserID]) {
+			users = append(users, u.Principal)
+		}
+	}
+	return users, nil
+}
+
 func senderMappingForm(c echo.Context) models.ChannelSenderMapping {
 	return models.ChannelSenderMapping{ApplicationUserID: strings.TrimSpace(c.FormValue("application_user_id")), TeamID: strings.TrimSpace(c.FormValue("team_id"))}
 }

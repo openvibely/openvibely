@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -25,7 +24,8 @@ func TestOllamaFailedDiscoveryPreservesContext(t *testing.T) {
 			case 0:
 				w.Write([]byte(`{"models":[{"name":"muse-ember:latest","context_length":65536}]}`))
 			case 1:
-				w.WriteHeader(http.StatusServiceUnavailable)
+				// Exercise a failed refresh without waiting through HTTP retry backoff.
+				w.WriteHeader(http.StatusBadRequest)
 			case 2:
 				w.Write([]byte(`invalid`))
 			default:
@@ -37,7 +37,7 @@ func TestOllamaFailedDiscoveryPreservesContext(t *testing.T) {
 	}))
 	defer server.Close()
 	h.providerCatalogFetch = (providerdiscovery.Client{HTTP: server.Client()}).Fetch
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	cfg := &models.LLMConfig{Name: "Local", Provider: models.ProviderOllama, Model: "muse-ember:latest", OllamaBaseURL: server.URL}
 	connection, err := repo.CreateProviderConnection(ctx, cfg, "Local")
 	require.NoError(t, err)

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -40,10 +39,10 @@ func TestTaskBreadcrumbCombinesServersRegardlessOfCurrentTask(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Oldmac"}, "url": {backend.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Eventually(t, func() bool {
-		groups := h.sharedProjects(context.Background(), h.remoteServerGroups(context.Background()))
+		groups := h.sharedProjects(targetOwnerContext(t), h.remoteServerGroups(targetOwnerContext(t)))
 		return len(groups) == 1 && len(groups[0].Members) == 3
 	}, 5*time.Second, 50*time.Millisecond)
-	group := h.sharedProjects(context.Background(), h.remoteServerGroups(context.Background()))[0].ID
+	group := h.sharedProjects(targetOwnerContext(t), h.remoteServerGroups(targetOwnerContext(t)))[0].ID
 	remoteID := remoteid.ID(savedServerID(t, h), remoteTask.ID)
 	for _, origin := range []string{"", local.ID, second.ID} {
 		q := url.Values{"project_id": {group}, "search": {"breadcrumb"}, "mention_project": {origin}}

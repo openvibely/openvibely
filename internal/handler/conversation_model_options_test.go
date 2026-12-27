@@ -15,9 +15,9 @@ func TestConversationModelOptionsServerAndProjectDefaults(t *testing.T) {
 	projectModel := createAgent(t, repo, func(a *models.LLMConfig) { a.Name = "Project default"; a.IsDefault = false })
 	project := createProject(t, h, "Model defaults")
 	project.DefaultAgentConfigID = &projectModel.ID
-	require.NoError(t, h.projectRepo.Update(t.Context(), project))
+	require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), project))
 	// A tab's remembered project must not affect a server-only catalog request.
-	require.NoError(t, h.settingsRepo.Set(t.Context(), uiPreferenceSelectedProjectIDKey, project.ID))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, project.ID))
 	for _, tc := range []struct{ query, defaultID string }{
 		{"server_id=local", global.ID},
 		{"server_id=local&project_id=" + models.AllProjectsID, global.ID},

@@ -107,10 +107,10 @@ func TestSwarmRoutesValidateMissingServiceAndTaskContracts(t *testing.T) {
 			require.Equal(t, tcse.wantStatus, rec.Code, rec.Body.String())
 			require.Contains(t, rec.Body.String(), tcse.wantResponse)
 			if tcse.name == "start" {
-				saved, err := tc.taskRepo.GetByID(t.Context(), task.ID)
+				saved, err := tc.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 				require.NoError(t, err)
 				require.Equal(t, models.CategoryBacklog, saved.Category)
-				planner, err := tc.taskRepo.FindSwarmChildByRole(t.Context(), task.ID, models.SwarmRolePlanner)
+				planner, err := tc.taskRepo.FindSwarmChildByRole(targetOwnerContext(t), task.ID, models.SwarmRolePlanner)
 				require.NoError(t, err)
 				require.Nil(t, planner)
 			}
@@ -124,7 +124,7 @@ func TestTaskBoardMutationRoutesValidateAndPersistExpectedState(t *testing.T) {
 	first := tc.CreateTask(project.ID).WithTitle("First backlog item").WithCategory(models.CategoryBacklog).Build()
 	second := tc.CreateTask(project.ID).WithTitle("Second backlog item").WithCategory(models.CategoryBacklog).Build()
 	completedActive := tc.CreateTask(project.ID).WithTitle("Finished active task").WithCategory(models.CategoryActive).Build()
-	require.NoError(t, tc.taskRepo.UpdateStatus(context.Background(), completedActive.ID, models.StatusCompleted))
+	require.NoError(t, tc.taskRepo.UpdateStatus(targetOwnerContext(t), completedActive.ID, models.StatusCompleted))
 
 	invalidPriority := tc.HTTP().Post("/tasks/backlog/execute?project_id=" + project.ID + "&priority=9").Execute()
 	require.Equal(t, http.StatusBadRequest, invalidPriority.Code)
@@ -135,7 +135,7 @@ func TestTaskBoardMutationRoutesValidateAndPersistExpectedState(t *testing.T) {
 
 	move := tc.HTTP().Post("/tasks/move-completed?project_id=" + project.ID).Execute()
 	require.Equal(t, http.StatusSeeOther, move.Code)
-	moved, err := tc.taskRepo.GetByID(context.Background(), completedActive.ID)
+	moved, err := tc.taskRepo.GetByID(targetOwnerContext(t), completedActive.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.CategoryCompleted, moved.Category)
 
@@ -154,7 +154,7 @@ func TestTaskBoardMutationRoutesValidateAndPersistExpectedState(t *testing.T) {
 	}).Execute()
 	require.Equal(t, http.StatusOK, toCompleted.Code)
 	for _, id := range []string{first.ID, second.ID} {
-		loaded, err := tc.taskRepo.GetByID(context.Background(), id)
+		loaded, err := tc.taskRepo.GetByID(targetOwnerContext(t), id)
 		require.NoError(t, err)
 		require.Equal(t, models.CategoryCompleted, loaded.Category)
 	}
@@ -165,7 +165,7 @@ func TestTaskBoardMutationRoutesValidateAndPersistExpectedState(t *testing.T) {
 
 func TestMoveCompletedActiveToCompletedRequiresAndScopesProject(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectA := tc.CreateProject().WithName("Move completed project A").Build()
 	projectB := tc.CreateProject().WithName("Move completed project B").Build()
 	projectATask := tc.CreateTask(projectA.ID).WithTitle("Project A finished active").WithCategory(models.CategoryActive).Build()
@@ -197,7 +197,7 @@ func TestMoveCompletedActiveToCompletedRequiresAndScopesProject(t *testing.T) {
 
 func TestBatchUpdateTaskCategoryRejectsForeignMixedAndMissingIDsBeforeMutation(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	projectA := tc.CreateProject().WithName("Batch category project A").Build()
 	projectB := tc.CreateProject().WithName("Batch category project B").Build()
 	projectATask := tc.CreateTask(projectA.ID).WithTitle("Project A task").WithCategory(models.CategoryBacklog).Build()
@@ -243,7 +243,7 @@ func TestBatchUpdateTaskCategoryRejectsForeignMixedAndMissingIDsBeforeMutation(t
 
 func TestBatchUpdateTaskCategoryPreservesSameProjectHTMXAndActiveSubmission(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Batch category success project").Build()
 	model := tc.CreateLLMConfig().WithName("Batch category model").WithProvider(models.ProviderTest).WithModel("test-model").AsDefault().Build()
 	first := tc.CreateTask(project.ID).WithTitle("First same-project task").WithCategory(models.CategoryBacklog).Build()
@@ -304,7 +304,7 @@ func TestBatchUpdateTaskCategoryPreservesSameProjectHTMXAndActiveSubmission(t *t
 
 func TestBatchUpdateTaskCategoryActiveLaneRejectsStaleBrowserStateAtomically(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Stale Active lane project").Build()
 	tc.CreateLLMConfig().WithName("Stale lane model").WithProvider(models.ProviderTest).WithModel("test-model").AsDefault().Build()
 	first := tc.CreateTask(project.ID).WithTitle("Stale lane first").WithCategory(models.CategoryBacklog).Build()
@@ -337,7 +337,8 @@ func TestBatchUpdateTaskCategoryActiveLaneRejectsStaleBrowserStateAtomically(t *
 
 func TestUpdateTaskCategoryRunningLaneRoutesQueuedFollowupAndReturnsConflict(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	wireStreamingIdentity(tc.handler, tc.stores.Stores)
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Lifecycle routed Active lane project").Build()
 	model := tc.CreateLLMConfig().WithName("Lifecycle routed lane model").WithProvider(models.ProviderTest).WithModel("test-model").AsDefault().Build()
 	modelCallStarted := make(chan struct{}, 1)
@@ -388,7 +389,7 @@ func TestUpdateTaskCategoryRunningLaneRoutesQueuedFollowupAndReturnsConflict(t *
 
 func TestUpdateTaskCategoryQueuedToRunningRejectsStaleTerminalState(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Stale queued lane project").Build()
 	tc.CreateLLMConfig().WithName("Stale queued lane model").WithProvider(models.ProviderTest).WithModel("test-model").AsDefault().Build()
 	task := tc.CreateTask(project.ID).WithTitle("Stale queued lane task").WithCategory(models.CategoryActive).Build()
@@ -418,7 +419,7 @@ func TestUpdateTaskCategoryQueuedToRunningRejectsStaleTerminalState(t *testing.T
 
 func TestBatchUpdateTaskCategoryActiveLaneRollsBackLaterWriteFailure(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Atomic Active lane rollback project").Build()
 	tc.CreateLLMConfig().WithName("Atomic lane model").WithProvider(models.ProviderTest).WithModel("test-model").AsDefault().Build()
 	first := tc.CreateTask(project.ID).WithTitle("Atomic lane first").WithCategory(models.CategoryBacklog).Build()
@@ -454,7 +455,7 @@ func TestBatchUpdateTaskCategoryActiveLaneRollsBackLaterWriteFailure(t *testing.
 
 func TestUpdateTaskChainConfigCreatesAndRemovesBlockedChild(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Chain Route Contracts").Build()
 	parent := tc.CreateTask(project.ID).WithTitle("Parent chain task").WithCategory(models.CategoryBacklog).Build()
 
@@ -659,7 +660,7 @@ func TestGetAgentJSONReturnsAgentOrNotFound(t *testing.T) {
 	agentRepo := tc.stores.Agents
 	tc.handler.SetAgentRepo(agentRepo)
 	agent := &models.Agent{Name: "JSON Agent", Key: "json-agent", Model: "inherit", Scope: models.AgentScopeProject, CreatedAt: time.Now(), UpdatedAt: time.Now()}
-	require.NoError(t, agentRepo.Create(context.Background(), agent))
+	require.NoError(t, agentRepo.Create(targetOwnerContext(t), agent))
 
 	found := tc.HTTP().Get("/agents/" + agent.ID + "/json").Execute()
 	require.Equal(t, http.StatusOK, found.Code)
@@ -671,20 +672,20 @@ func TestGetAgentJSONReturnsAgentOrNotFound(t *testing.T) {
 
 func TestChatRuntimeSummaryHelpersUseRepositoriesAndPersistAlertActions(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Runtime Summary Project").Build()
 	limited := 3
 	project.MaxWorkers = &limited
-	require.NoError(t, tc.projectRepo.Update(ctx, project))
+	require.NoError(t, tc.projectRepo.Update(testOrgContext(t), project))
 	task := tc.CreateTask(project.ID).WithTitle("Active runtime task").WithCategory(models.CategoryActive).Build()
-	require.NoError(t, tc.workerRepo.SetMaxWorkers(ctx, 7))
+	require.NoError(t, tc.workerRepo.SetMaxWorkers(testOrgContext(t), 7))
 	model := tc.CreateLLMConfig().WithName("Runtime Model").WithProvider(models.ProviderOpenAI).WithModel("gpt-test").WithAPIKey("key").Build()
 	model.MaxWorkers = 2
 	model.WorkerTimeout = 45
-	require.NoError(t, tc.llmConfigRepo.Update(ctx, model))
+	require.NoError(t, tc.llmConfigRepo.Update(testOrgContext(t), model))
 	agentRepo := tc.stores.Agents
 	tc.handler.SetAgentRepo(agentRepo)
-	require.NoError(t, agentRepo.Create(ctx, &models.Agent{Name: "Runtime Agent", Key: "runtime-agent", Description: "Does runtime work", Model: "gpt-test", Skills: []models.SkillConfig{{Name: "Audit"}}, MCPServers: []models.MCPServerConfig{{Name: "tools", Command: []string{"node"}}}, Scope: models.AgentScopeProject}))
+	require.NoError(t, agentRepo.Create(testOrgContext(t), &models.Agent{Name: "Runtime Agent", Key: "runtime-agent", Description: "Does runtime work", Model: "gpt-test", Skills: []models.SkillConfig{{Name: "Audit"}}, MCPServers: []models.MCPServerConfig{{Name: "tools", Command: []string{"node"}}}, Scope: models.AgentScopeProject}))
 	modelsOut := tc.handler.executeListModels(ctx)
 	require.Contains(t, modelsOut, "Runtime Model")
 	require.Contains(t, modelsOut, "max_workers: 2")
@@ -719,7 +720,7 @@ func TestChatRuntimeSummaryHelpersUseRepositoriesAndPersistAlertActions(t *testi
 
 func TestChatActionReadHelpersUseRepositories(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Action Helper Project").Build()
 	project.Description = "action helper description"
 	project.RepoPath = t.TempDir()
@@ -751,7 +752,7 @@ func TestChatActionReadHelpersUseRepositories(t *testing.T) {
 func TestChatModelStatusToolsUseCompactRuntimeSummaries(t *testing.T) {
 	h, _, llmConfigRepo, env := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := env.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	largeBody := strings.Repeat("large-provider-json", 4096)
 	model := &models.LLMConfig{
 		Name: "Compact Runtime Model", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth,
@@ -761,7 +762,7 @@ func TestChatModelStatusToolsUseCompactRuntimeSummaries(t *testing.T) {
 		CustomAuthConfigJSON: `{"signing_secret":"secret"}`, CustomAuthStateJSON: `{"token":"secret"}`,
 		MixtureConfigJSON: `{"large":"` + largeBody + `"}`, MaxWorkers: 4, WorkerTimeout: 30,
 	}
-	require.NoError(t, llmConfigRepo.Create(ctx, model))
+	require.NoError(t, llmConfigRepo.Create(testOrgContext(t), model))
 
 	counter.Reset()
 	counter.SetEnabled(true)
@@ -867,7 +868,7 @@ func mustGithubToolJSON(t *testing.T, payload map[string]any) string {
 
 func TestChatAlertMutationRequestsPreserveResultContracts(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Alert mutation project").Build()
 	first := &models.Alert{ProjectID: project.ID, Type: models.AlertCustom, Severity: models.SeverityInfo, Title: "First alert", Message: "first"}
 	second := &models.Alert{ProjectID: project.ID, Type: models.AlertCustom, Severity: models.SeverityInfo, Title: "Second alert", Message: "second"}
@@ -906,7 +907,7 @@ func TestChatAlertMutationRequestsPreserveResultContracts(t *testing.T) {
 
 func TestChatActionRuntimeExecutorCoversToolClosuresAndValidation(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Runtime Executor Coverage").Build()
 	task := tc.CreateTask(project.ID).WithTitle("Runtime executor task").WithCategory(models.CategoryBacklog).Build()
 	tc.handler.SetGitHubAuthRepo(tc.stores.GitHubAuth)
@@ -1060,7 +1061,7 @@ func TestPrimaryAgentSelectabilityMatchesTaskUIProjection(t *testing.T) {
 
 func TestTaskFormAndAgentSelectionHelpers(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().WithName("Agent helper project").Build()
 	otherProject := tc.CreateProject().WithName("Other helper project").Build()
 	agentRepo := tc.stores.Agents

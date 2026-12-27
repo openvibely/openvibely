@@ -75,6 +75,9 @@ type accountMonitorEvent struct {
 func monitorHash(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
 func (m *AccountUsageMonitor) RunOnce(ctx context.Context) error {
+	if usageOrganization(ctx) == "" {
+		return persistence.ErrOrgDenied
+	}
 	if m.usage.sharedUsage != nil {
 		_, err := m.usage.sharedUsage.Read(ctx, "", true)
 		return err
@@ -95,7 +98,7 @@ func (m *AccountUsageMonitor) RunOnce(ctx context.Context) error {
 		return err
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		_, _ = m.settings.CompareAndSet(cleanup, accountMonitorLease, lease, "", nil)
 	}()
@@ -106,7 +109,7 @@ func (m *AccountUsageMonitor) RunOnce(ctx context.Context) error {
 	if len(projects) == 0 {
 		return nil
 	}
-	configs, err := m.usage.llmConfigRepo.List(ctx)
+	configs, err := m.usage.accountUsageConfigs(ctx)
 	if err != nil {
 		return err
 	}
@@ -170,11 +173,14 @@ func (m *AccountUsageMonitor) checkAccount(ctx context.Context, group []models.L
 }
 
 func (m *AccountUsageMonitor) EvaluateSnapshot(ctx context.Context, key string, limits *models.AnalyticsUsageAccountLimitsViewModel, resets map[string]any) error {
+	if usageOrganization(ctx) == "" {
+		return persistence.ErrOrgDenied
+	}
 	projects, err := m.projects.List(ctx)
 	if err != nil {
 		return err
 	}
-	configs, err := m.usage.llmConfigRepo.List(ctx)
+	configs, err := m.usage.accountUsageConfigs(ctx)
 	if err != nil {
 		return err
 	}

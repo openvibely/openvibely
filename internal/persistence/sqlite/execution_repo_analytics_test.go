@@ -19,7 +19,7 @@ func TestExecutionRepo_GetSuccessFailureRates(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project
 	project := &models.Project{Name: "Test Project", RepoPath: "/test"}
@@ -124,7 +124,7 @@ func TestExecutionRepo_GetAvgExecutionTimeByTask(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project
 	project := &models.Project{Name: "Test Project", RepoPath: "/test"}
@@ -230,7 +230,7 @@ func TestExecutionRepo_GetExecutionTrendsByHour(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project
 	project := &models.Project{Name: "Test Project", RepoPath: "/test"}
@@ -294,7 +294,7 @@ func TestExecutionRepo_GetMostFrequentTasks(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project
 	project := &models.Project{Name: "Test Project", RepoPath: "/test"}
@@ -415,7 +415,7 @@ func TestExecutionRepo_GetFailedTaskPatterns(t *testing.T) {
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	// Create a project
 	project := &models.Project{Name: "Test Project", RepoPath: "/test"}
@@ -512,7 +512,7 @@ func TestFailedTaskPatterns_SharedTaskLevelLatestErrorSemantics(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "Shared Failure Patterns", RepoPath: "/shared-failures"}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -635,7 +635,7 @@ func TestExecutionRepo_AnalyticsEmptyResults(t *testing.T) {
 
 	// Create a project with no executions
 	project := &models.Project{Name: "Empty Project", RepoPath: "/empty"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatal(err)
 	}
 
@@ -709,7 +709,7 @@ func TestExecutionRepo_SuccessFailureRates_LocaltimePeriod(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "TZ Test Project", RepoPath: "/tz-test"}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -765,7 +765,7 @@ func TestExecutionRepo_ExecutionTrendsByHour_LocaltimeHour(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "Hour TZ Project", RepoPath: "/hour-tz"}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -823,7 +823,7 @@ func TestExecutionRepo_FailedTaskPatterns_LastFailedAtISO8601(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	projectRepo := NewProjectRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	project := &models.Project{Name: "ISO Project", RepoPath: "/iso-test"}
 	if err := projectRepo.Create(ctx, project); err != nil {

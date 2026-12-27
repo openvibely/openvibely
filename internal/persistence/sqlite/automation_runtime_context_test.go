@@ -16,7 +16,7 @@ import (
 
 func TestAutomationRepoRuntimeGraphContextAndResources(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{
 		"trigger": "trigger",
 		"task":    "task",
@@ -297,7 +297,7 @@ func TestAutomationRuntimeSmallHelpers(t *testing.T) {
 
 func TestAutomationTaskAdmissionPersistsClaimedAndReservedResults(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	taskRepo := NewTaskRepo(db, nil)
 	task := createRuntimeScheduledTask(t, ctx, taskRepo, fixture.ProjectID, "Shared admission task")
@@ -400,7 +400,7 @@ func TestAutomationScheduledCustomCategoryValidationPrecedesAdmissionSkip(t *tes
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 			repo := NewAutomationRepo(db)
 			task := createRuntimeScheduledTask(t, ctx, NewTaskRepo(db, nil), fixture.ProjectID, "Invalid custom category")
@@ -467,7 +467,7 @@ func TestAutomationScheduledCustomCategoryValidationPrecedesAdmissionSkip(t *tes
 
 func TestAutomationRepoScheduledDispatchLifecycle(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	repo := NewAutomationRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
@@ -531,7 +531,7 @@ func TestAutomationRepoClaimsPublishBoardProjectionEventWithoutTaskColumnChange(
 	for _, trigger := range []string{"scheduled", "manual"} {
 		t.Run(trigger, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 			repo := NewAutomationRepo(db)
 			broadcaster := events.NewBroadcaster()
@@ -581,7 +581,7 @@ func TestAutomationRepoFailedCompletedCustomTaskCanBeClaimedAgain(t *testing.T) 
 	for _, trigger := range []string{"scheduled", "manual"} {
 		t.Run(trigger, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 			repo := NewAutomationRepo(db)
 			taskRepo := NewTaskRepo(db, nil)
@@ -623,7 +623,7 @@ func TestAutomationRepoFailedCompletedCustomTaskCanBeClaimedAgain(t *testing.T) 
 
 func TestClaimAutomationDispatchAppendsNewRunningTaskToActiveLaneTail(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	automationRepo := NewAutomationRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
@@ -685,7 +685,7 @@ func TestClaimAutomationDispatchAppendsNewRunningTaskToActiveLaneTail(t *testing
 
 func TestAutomationRepoTerminalExecutionBearingDispatchFailureConvergesAndAllowsLaterOccurrence(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	repo := NewAutomationRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
@@ -784,7 +784,7 @@ func TestAutomationRepoTerminalExecutionBearingDispatchFailureConvergesAndAllows
 
 func TestAutomationRepoDispatchRetryAndAbandonQueued(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	repo := NewAutomationRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
@@ -854,7 +854,7 @@ func TestAutomationRepoDispatchRetryAndAbandonQueued(t *testing.T) {
 func TestAutomationRepoCancelsQueuedDispatchAndPreparedExecution(t *testing.T) {
 	t.Run("capacity queued dispatch", func(t *testing.T) {
 		db := testutil.NewTestDB(t)
-		ctx := context.Background()
+		ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 		fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 		repo := NewAutomationRepo(db)
 		taskRepo := NewTaskRepo(db, nil)
@@ -918,7 +918,7 @@ func TestAutomationRepoCancelsQueuedDispatchAndPreparedExecution(t *testing.T) {
 
 	t.Run("prepared execution", func(t *testing.T) {
 		db := testutil.NewTestDB(t)
-		ctx := context.Background()
+		ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 		fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 		repo := NewAutomationRepo(db)
 		taskRepo := NewTaskRepo(db, nil)
@@ -990,7 +990,7 @@ func TestAutomationRepoCancelsQueuedDispatchAndPreparedExecution(t *testing.T) {
 
 func TestAutomationRepoTerminalDispatchFailurePreservesCancelledTask(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	repo := NewAutomationRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
@@ -1052,7 +1052,7 @@ func TestAutomationRepoTerminalDispatchFailurePreservesCancelledTask(t *testing.
 
 func TestAutomationRepoCompleteDispatchCancelledCancelsCompletedAsyncToolCalls(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	repo := NewAutomationRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
@@ -1111,7 +1111,7 @@ func TestAutomationRepoCompleteDispatchCancelledCancelsCompletedAsyncToolCalls(t
 
 func TestAutomationRepoTerminalAutomationFailureMovesScheduledTaskToCompleted(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	repo := NewAutomationRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
@@ -1146,7 +1146,7 @@ func TestAutomationRepoTerminalAutomationFailureMovesScheduledTaskToCompleted(t 
 }
 func TestAutomationRepoLifecyclePauseCancelsScheduledCapacityQueue(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	repo := NewAutomationRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
@@ -1189,7 +1189,7 @@ func TestAutomationRepoLifecyclePauseCancelsScheduledCapacityQueue(t *testing.T)
 }
 func TestAutomationRepoResumePreservesScheduledCapacityQueue(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 	repo := NewAutomationRepo(db)
 	taskRepo := NewTaskRepo(db, nil)
@@ -1233,7 +1233,7 @@ func TestAutomationRepoResumePreservesScheduledCapacityQueue(t *testing.T) {
 
 func TestAutomationRepoGitHubDedupAndExternalActivityLeases(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"github": "github_inbox"})
 	repo := NewAutomationRepo(db)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -1318,7 +1318,7 @@ func createRuntimeContextTask(t *testing.T, ctx context.Context, repo *TaskRepo,
 		Priority:  1,
 		Prompt:    title,
 	}
-	if err := repo.Create(ctx, task); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task); err != nil {
 		t.Fatalf("create task %q: %v", title, err)
 	}
 	return task
@@ -1334,7 +1334,7 @@ func createRuntimeScheduledTask(t *testing.T, ctx context.Context, repo *TaskRep
 		Priority:  1,
 		Prompt:    title,
 	}
-	if err := repo.Create(ctx, task); err != nil {
+	if err := repo.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task); err != nil {
 		t.Fatalf("create scheduled task %q: %v", title, err)
 	}
 	return task
@@ -1350,7 +1350,7 @@ func createRuntimeAutomationSchedule(t *testing.T, ctx context.Context, db *sql.
 		Enabled:        true,
 		NextRun:        &due,
 	}
-	if err := NewScheduleRepo(db).Create(ctx, &schedule); err != nil {
+	if err := NewScheduleRepo(db).Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &schedule); err != nil {
 		t.Fatalf("create schedule: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO automation_definition_resources

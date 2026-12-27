@@ -338,13 +338,9 @@ func loadStandaloneSkills(ctx context.Context, root string, source Source) ([]En
 	return loadSkillIndexEntries(ctx, SkillsIndexPath(root), skillsDir, source, "")
 }
 
-// BuildAgentCatalog enumerates skills owned by one assigned agent from
+// BuildAgentCatalogContext enumerates skills owned by one assigned agent from
 // <root>/agents/<agent>/SKILLS.md. Project entries override global entries for
 // the same skill key. Disabled skills are excluded from the runtime catalog.
-func BuildAgentCatalog(turnID, globalRoot, projectRoot, agentKey string) (*Catalog, error) {
-	return BuildAgentCatalogContext(context.Background(), turnID, globalRoot, projectRoot, agentKey)
-}
-
 func BuildAgentCatalogContext(ctx context.Context, turnID, globalRoot, projectRoot, agentKey string) (*Catalog, error) {
 	return agenttools.RunFileRead(ctx, func(ctx context.Context) (*Catalog, error) {
 		return loadAgentCatalog(ctx, turnID, globalRoot, projectRoot, agentKey)

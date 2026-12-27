@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ func TestRuntimeToolRoleRechecksCurrentProjectRole(t *testing.T) {
 	require.NoError(t, err)
 	user, err := org.Accept(ctx, invite, "runtime-role-user", "long-password-value", "")
 	require.NoError(t, err)
-	policy, err := f.stores.ProjectAccess.Get(ctx, f.project.ID)
+	policy, err := f.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), f.project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, f.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

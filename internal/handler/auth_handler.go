@@ -122,7 +122,7 @@ func (h *Handler) recognizeSession(request *http.Request, now time.Time) session
 		}
 		if h.organizationSvc != nil {
 			user, bindErr := h.organizationSvc.HostedSession(request.Context(), cookie.Value)
-			if bindErr != nil || user == nil || user.OrgID != models.DefaultOrgID || user.Disabled || user.Role == "" {
+			if bindErr != nil || user == nil || user.OrgID == "" || user.Disabled || user.Role == "" {
 				return sessionRecognition{hostedCookieState: hostedCookieInvalid, err: bindErr}
 			}
 			return sessionRecognition{orgUser: user, hostedClaims: claims, hostedCookieState: hostedCookieValid}
@@ -139,8 +139,7 @@ func (h *Handler) recognizeSession(request *http.Request, now time.Time) session
 			if err != nil {
 				return sessionRecognition{err: err}
 			}
-			// Keep secondary organizations internal until resource isolation ships.
-			if user == nil || user.OrgID != models.DefaultOrgID {
+			if user == nil || user.OrgID == "" {
 				return sessionRecognition{err: auth.ErrInvalidToken}
 			}
 			return sessionRecognition{orgUser: user, localUser: &auth.User{Username: user.Username, Display: user.DisplayName}, localToken: cookie.Value}
@@ -188,6 +187,9 @@ func (h *Handler) AuthMiddleware() echo.MiddlewareFunc {
 			}
 			if session.localUser != nil {
 				authenticated = session.localUser
+				// A verified local password session without an organization service
+				// belongs to the single configured local account.
+				c.SetRequest(c.Request().WithContext(models.WithPrincipal(c.Request().Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})))
 			} else if session.hostedClaims != nil {
 				authenticated = session.hostedClaims
 			}
@@ -260,7 +262,16 @@ func (h *Handler) AuthLoginPage(c echo.Context) error {
 }
 
 func (h *Handler) loginTheme(ctx context.Context) themes.Theme {
-	id := strings.TrimSpace(h.uiPreferences(ctx).Theme)
+	var id string
+	if h != nil && h.settingsRepo != nil {
+		// The legacy single-password login page uses the local owner’s theme before sign-in.
+		if _, signedIn := models.PrincipalFromContext(ctx); !signedIn && h.organizationSvc == nil {
+			ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+		}
+		if theme, err := h.settingsRepo.Get(ctx, uiPreferenceThemeKey); err == nil {
+			id = strings.TrimSpace(theme)
+		}
+	}
 	switch id {
 	case "light":
 		id = themes.OpenVibelyLightThemeID

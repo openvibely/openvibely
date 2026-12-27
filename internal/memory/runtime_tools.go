@@ -14,10 +14,10 @@ import (
 	"github.com/openvibely/openvibely/pkg/toolschema"
 )
 
-// RuntimeTools keeps all operations in one project's shared managed-memory directory.
+// RuntimeToolsForDir binds tools to the resolved organization and project memory directory.
 // Reads recheck the index at execution time, including memories saved during this turn.
-func RuntimeTools(repoPath string, read, write bool) *llmcontracts.RuntimeTools {
-	if strings.TrimSpace(repoPath) == "" {
+func RuntimeToolsForDir(dir string, read, write bool) *llmcontracts.RuntimeTools {
+	if strings.TrimSpace(dir) == "" {
 		return nil
 	}
 	definitions := []llmcontracts.RuntimeToolDefinition{}
@@ -39,7 +39,7 @@ func RuntimeTools(repoPath string, read, write bool) *llmcontracts.RuntimeTools 
 		if name == "memory_view" && !read || name != "memory_view" && !write {
 			return "Memory operation not permitted", true, true, nil
 		}
-		result, err := executeMemory(ctx, repoPath, name, input)
+		result, err := executeMemory(ctx, dir, name, input)
 		if err != nil {
 			return err.Error(), true, true, nil
 		}
@@ -55,11 +55,7 @@ func RuntimeTools(repoPath string, read, write bool) *llmcontracts.RuntimeTools 
 	}}
 }
 
-func executeMemory(ctx context.Context, repoPath, name string, input json.RawMessage) (string, error) {
-	dir, err := SharedRepoMemoryDir(repoPath)
-	if err != nil {
-		return "", err
-	}
+func executeMemory(ctx context.Context, dir, name string, input json.RawMessage) (string, error) {
 	unlock := LockStore(dir)
 	defer unlock()
 	if err := ctx.Err(); err != nil {
@@ -101,7 +97,7 @@ func executeMemory(ctx context.Context, repoPath, name string, input json.RawMes
 		for h := range IndexedMemoryHandles(string(index)) {
 			authorized[h] = SelectedMemory{File: h}
 		}
-		return resolveMemoryView(repoPath, authorized, input)
+		return resolveMemoryView(dir, authorized, input)
 	}
 	if name == "memory_save" && (strings.TrimSpace(params.Content) == "" || strings.TrimSpace(params.Summary) == "") {
 		return "", fmt.Errorf("content and summary are required")

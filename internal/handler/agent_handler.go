@@ -614,6 +614,10 @@ func (h *Handler) installPluginForModalAgent(c echo.Context, pluginID, scope, ag
 	}
 	if _, remoteProject := remoteid.ServerOf(projectID); !remoteProject {
 		if _, remoteAgent := remoteid.ServerOf(agentID); !remoteAgent {
+			// Only this local fast path skips the server-admin check in actPluginOperation.
+			if err := h.requireServerAdmin(c.Request().Context()); err != nil {
+				return "", err, nil
+			}
 			return h.installPluginOnOwner(c.Request().Context(), projectID, pluginID, scope, agentID)
 		}
 	}
@@ -641,7 +645,7 @@ func (h *Handler) installPluginOnOwner(ctx context.Context, projectID, pluginID,
 	if !alreadyInstalled {
 		if err := installPluginFn(ctx, pluginID, scope); err != nil {
 			applog.Infof("[handler] InstallPlugin error: %v", err)
-			h.createPluginRuntimeAlert(projectID, fmt.Sprintf("Plugin install failed: %s", pluginID), shortGenerationError(err))
+			h.createPluginRuntimeAlert(ctx, projectID, fmt.Sprintf("Plugin install failed: %s", pluginID), shortGenerationError(err))
 			return "", err, nil
 		}
 	}
@@ -657,7 +661,7 @@ func (h *Handler) installPluginOnOwner(ctx context.Context, projectID, pluginID,
 	if err := ensurePluginMCPRunningFn(startCtx, []string{pluginID}, workDir); err != nil {
 		warning = shortGenerationError(err)
 		applog.Infof("[handler] InstallPlugin MCP startup warning plugin=%q: %v", pluginID, err)
-		h.createPluginRuntimeAlert(projectID, fmt.Sprintf("Plugin MCP startup failed: %s", pluginID), warning)
+		h.createPluginRuntimeAlert(ctx, projectID, fmt.Sprintf("Plugin MCP startup failed: %s", pluginID), warning)
 	}
 
 	if agentID == "" {
@@ -665,7 +669,7 @@ func (h *Handler) installPluginOnOwner(ctx context.Context, projectID, pluginID,
 	}
 	if err := h.enablePluginForAgent(ctx, agentID, pluginID); err != nil {
 		applog.Infof("[handler] InstallPlugin enable warning plugin=%q agent=%q: %v", pluginID, agentID, err)
-		h.createPluginRuntimeAlert(projectID, fmt.Sprintf("Plugin enable failed: %s", pluginID), shortGenerationError(err))
+		h.createPluginRuntimeAlert(ctx, projectID, fmt.Sprintf("Plugin enable failed: %s", pluginID), shortGenerationError(err))
 		return warning, nil, fmt.Errorf("could not enable plugin for agent: %w", err)
 	}
 	return warning, nil, nil
@@ -1362,6 +1366,9 @@ func (h *Handler) generateAgentOnOwner(ctx context.Context, projectID, descripti
 }
 
 func writePluginJSONError(c echo.Context, err error) error {
+	if errors.Is(err, authz.ErrDenied) {
+		return projectAccessResponse(c, err)
+	}
 	var reconnect reconnectError
 	var httpErr *echo.HTTPError
 	if errors.As(err, &reconnect) || errors.As(err, &httpErr) {
@@ -1374,7 +1381,7 @@ func writePluginJSONError(c echo.Context, err error) error {
 	})
 }
 
-func (h *Handler) createPluginRuntimeAlert(projectID, title, message string) {
+func (h *Handler) createPluginRuntimeAlert(ctx context.Context, projectID, title, message string) {
 	if h.alertSvc == nil {
 		return
 	}
@@ -1388,7 +1395,7 @@ func (h *Handler) createPluginRuntimeAlert(projectID, title, message string) {
 		return
 	}
 
-	bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 
 	alert := &models.Alert{
@@ -1543,7 +1550,7 @@ func (h *Handler) UninstallPlugin(c echo.Context) error {
 func (h *Handler) uninstallPluginOnOwner(ctx context.Context, projectID, pluginID string) error {
 	if err := uninstallPluginFn(ctx, pluginID); err != nil {
 		applog.Infof("[handler] UninstallPlugin error: %v", err)
-		h.createPluginRuntimeAlert(projectID, fmt.Sprintf("Plugin uninstall failed: %s", pluginID), shortGenerationError(err))
+		h.createPluginRuntimeAlert(ctx, projectID, fmt.Sprintf("Plugin uninstall failed: %s", pluginID), shortGenerationError(err))
 		return err
 	}
 
@@ -1557,7 +1564,7 @@ func (h *Handler) uninstallPluginOnOwner(ctx context.Context, projectID, pluginI
 	if err := reconcilePluginMCPRunningFn(reconcileCtx, workDir); err != nil {
 		warning := shortGenerationError(err)
 		applog.Infof("[handler] UninstallPlugin MCP reconcile warning plugin=%q: %v", pluginID, err)
-		h.createPluginRuntimeAlert(projectID, fmt.Sprintf("Plugin MCP reconcile warning: %s", pluginID), warning)
+		h.createPluginRuntimeAlert(ctx, projectID, fmt.Sprintf("Plugin MCP reconcile warning: %s", pluginID), warning)
 	}
 
 	return nil
@@ -1608,7 +1615,7 @@ func (h *Handler) materializeDBAgentsInPages(c echo.Context) error {
 	}
 	ctx := cardcursor.With(c.Request().Context(), nil)
 	projectRoot := h.currentProjectSkillRoot(c)
-	usedKeys := h.usedAgentKeys(nil, projectRoot)
+	usedKeys := h.usedAgentKeys(ctx, projectRoot)
 
 	// Reserve every existing key before generating any legacy key so page
 	// boundaries cannot cause two rows to receive the same directory name.
@@ -1797,7 +1804,7 @@ func agentNameValidationHTTPError(err error) error {
 	return nil
 }
 
-func cleanupCreatedAgentMaterialization(agent *models.Agent, projectRoot, agentSkillRoot string) error {
+func cleanupCreatedAgentMaterialization(ctx context.Context, agent *models.Agent, projectRoot, agentSkillRoot string) error {
 	if agent == nil {
 		return errors.New("agent cleanup is not configured")
 	}
@@ -1810,10 +1817,7 @@ func cleanupCreatedAgentMaterialization(agent *models.Agent, projectRoot, agentS
 	if scope != string(models.AgentScopeProject) {
 		scope = string(models.AgentScopeGlobal)
 	}
-	root := agentSkillRoot
-	if scope == string(models.AgentScopeProject) {
-		root = projectRoot
-	}
+	root := service.AgentFileRoots(ctx, agentSkillRoot, projectRoot).ExactRootForScope(scope)
 	if root == "" {
 		return nil
 	}
@@ -1837,7 +1841,7 @@ func rollbackCreatedAgent(c echo.Context, agent *models.Agent, projectRoot strin
 	if err := agentRepo.Delete(contextFromEcho(c), agent.ID); err != nil {
 		cleanupErrs = append(cleanupErrs, err)
 	}
-	if err := cleanupCreatedAgentMaterialization(agent, projectRoot, agentSkillRoot); err != nil {
+	if err := cleanupCreatedAgentMaterialization(contextFromEcho(c), agent, projectRoot, agentSkillRoot); err != nil {
 		cleanupErrs = append(cleanupErrs, err)
 	}
 	return errors.Join(cleanupErrs...)
@@ -2098,16 +2102,9 @@ func (h *Handler) DeleteAgent(c echo.Context) error {
 		if scope != "project" {
 			scope = "global"
 		}
-		var agentDir string
-		switch scope {
-		case "project":
-			if projectRoot := h.projectSkillRootForAgent(c, agent); projectRoot != "" {
-				agentDir = filepath.Join(projectRoot, "agents", key)
-			}
-		default:
-			agentDir = filepath.Join(h.agentSkillRoot, "agents", key)
-		}
-		if agentDir != "" {
+		roots := service.AgentFileRoots(c.Request().Context(), h.agentSkillRoot, h.projectSkillRootForAgent(c, agent))
+		if root := roots.ExactRootForScope(scope); root != "" {
+			agentDir := filepath.Join(root, "agents", key)
 			if stat, statErr := os.Stat(agentDir); statErr == nil && stat.IsDir() {
 				if removeErr := os.RemoveAll(agentDir); removeErr != nil {
 					applog.Infof("[handler] DeleteAgent remove on-disk dir warning key=%q path=%q: %v", key, agentDir, removeErr)
@@ -2174,9 +2171,9 @@ func (h *Handler) deleteAgents(ctx context.Context, scope string, ids []string, 
 	cleanupFailures := make([]string, 0)
 	for _, agent := range agents {
 		if key := strings.TrimSpace(agent.Key); key != "" && h.agentSkillRoot != "" {
-			root := h.agentSkillRoot
+			root := service.AgentFileRoots(ctx, h.agentSkillRoot, "").Global
 			if agent.Scope == models.AgentScopeProject {
-				root = service.ProjectSkillRootForResolver(ctx, h.projectRepo, agent.ProjectID)
+				root = service.AgentFileRoots(ctx, "", service.ProjectSkillRootForResolver(ctx, h.projectRepo, agent.ProjectID)).Project
 			}
 			if root != "" {
 				dir := filepath.Join(root, "agents", key)

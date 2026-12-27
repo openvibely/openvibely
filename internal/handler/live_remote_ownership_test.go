@@ -39,15 +39,19 @@ func TestLiveHubExportsOnlyOwnedEventsWhileBrowserReceivesRemoteEvents(t *testin
 	}, 5*time.Second, 10*time.Millisecond)
 
 	importedProject := remoteid.ID("fedcba9876543210", "project")
+	// Foreign events arrive first on both queues and must reach neither client.
+	other := remote.SessionOwner(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"}))
+	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: importedProject, TaskID: "foreign", RemoteUserID: other, Status: "completed"})
+	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatResponseDone, ProjectID: models.AllProjectsID, ExecID: "foreign", RemoteUserID: other})
 	// Publish imported events first, then local markers on the same ordered queues.
 	// The hub's first delivery must be the local marker; the browser gets both.
-	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: importedProject, TaskID: "imported", RemoteUserID: "owner", Status: "completed"})
+	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: importedProject, TaskID: "imported", RemoteUserID: models.BootstrapUserID, Status: "completed"})
 	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: "default", TaskID: "local", Status: "completed", ActorUserID: "alice"})
-	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatResponseDone, ProjectID: models.AllProjectsID, ExecID: "imported", RemoteUserID: "owner"})
+	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatResponseDone, ProjectID: models.AllProjectsID, ExecID: "imported", RemoteUserID: models.BootstrapUserID})
 	// The hub imports project questions, but ordinary project chat and questions
 	// already imported from another server must not be forwarded.
 	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatResponseDone, ProjectID: "default", ExecID: "project-chat"})
-	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatUserInputRequested, ProjectID: importedProject, ExecID: "imported-question", RemoteUserID: "owner"})
+	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatUserInputRequested, ProjectID: importedProject, ExecID: "imported-question", RemoteUserID: models.BootstrapUserID})
 	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: models.AllProjectsID, ExecID: "local", ActorUserID: "bob"})
 
 	seen := map[string]int{}
@@ -60,6 +64,8 @@ func TestLiveHubExportsOnlyOwnedEventsWhileBrowserReceivesRemoteEvents(t *testin
 		require.Contains(t, []string{string(events.TaskStatusChanged), string(events.ChatResponseDone), string(events.ChatNewMessage)}, frame.Event)
 		data, ok := frame.Data.(map[string]any)
 		require.True(t, ok)
+		require.NotEqual(t, "foreign", data["task_id"])
+		require.NotEqual(t, "foreign", data["exec_id"])
 		seen[data["project_id"].(string)]++
 	}
 	require.Equal(t, map[string]int{importedProject: 1, "default": 1, models.AllProjectsID: 2}, seen)

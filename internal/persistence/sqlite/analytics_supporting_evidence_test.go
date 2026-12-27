@@ -13,7 +13,7 @@ import (
 func TestSkillAnalyticsEvidenceFiltersExactSupportingRecords(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewSkillAnalyticsRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := &models.Project{Name: "Skill evidence", RepoPath: "/skill-evidence"}
 	otherProject := &models.Project{Name: "Other skill evidence", RepoPath: "/other-skill-evidence"}
 	if err := NewProjectRepo(db).Create(ctx, project); err != nil {
@@ -92,13 +92,13 @@ func TestSkillAnalyticsEvidenceFiltersExactSupportingRecords(t *testing.T) {
 func TestUsageEvidenceFiltersExactSupportingRecords(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewUsageRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	project := &models.Project{Name: "Usage evidence", RepoPath: "/usage-evidence"}
 	otherProject := &models.Project{Name: "Other usage evidence", RepoPath: "/other-usage-evidence"}
-	if err := NewProjectRepo(db).Create(ctx, project); err != nil {
+	if err := NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatal(err)
 	}
-	if err := NewProjectRepo(db).Create(ctx, otherProject); err != nil {
+	if err := NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), otherProject); err != nil {
 		t.Fatal(err)
 	}
 	occurred := time.Date(2026, 1, 10, 15, 0, 0, 0, time.UTC)

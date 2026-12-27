@@ -140,7 +140,7 @@ func TestScopedFilesRuntimeEditPreservesMemoryFileModeAndCleansTempFiles(t *test
 		t.Fatalf("set memory file mode: %v", err)
 	}
 
-	_, rt, err := buildScopedFilesRuntimeTools(context.Background(), "p1", repo, models.AgentToolConfig{
+	_, rt, err := buildScopedFilesRuntimeTools(testOrgContext(t), "p1", repo, models.AgentToolConfig{
 		ScopedFiles: []models.ScopedFilesConfig{{Directory: ".openvibely/memories", Permissions: []string{"read_write"}}},
 	})
 	if err != nil {
@@ -482,7 +482,7 @@ func TestScopedFilesRuntimeGrepSkipsSymlinkEscapes(t *testing.T) {
 
 func TestScopedFilesRuntimeManagedMemoryStillRedactsSecretLikeContent(t *testing.T) {
 	repo := t.TempDir()
-	_, rt, err := buildScopedFilesRuntimeTools(context.Background(), "p1", repo, models.AgentToolConfig{
+	_, rt, err := buildScopedFilesRuntimeTools(testOrgContext(t), "p1", repo, models.AgentToolConfig{
 		ScopedFiles: []models.ScopedFilesConfig{{Directory: ".openvibely/memories", Permissions: []string{"read_write"}}},
 	})
 	if err != nil {
@@ -534,7 +534,7 @@ func TestScopedFilesRuntimeManagedMemoryDirectoryAliasRedacts(t *testing.T) {
 	if err := os.Symlink(store, filepath.Join(repo, "notes")); err != nil {
 		t.Skipf("directory symlinks unavailable: %v", err)
 	}
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	_, rt, err := buildScopedFilesRuntimeTools(ctx, "p1", repo, models.AgentToolConfig{
 		ScopedFiles: []models.ScopedFilesConfig{{Directory: "notes", Permissions: []string{"read_write"}}},
 	})

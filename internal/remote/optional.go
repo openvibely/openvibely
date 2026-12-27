@@ -280,3 +280,121 @@ func (s *TaskStore) SaveTaskModel(ctx context.Context, taskID string, agent *mod
 	}
 	return store.SaveTaskModel(ctx, taskID, agent, effort, tier, choice, prefs, previous)
 }
+
+func (s *TaskStore) CloseExecutionOnAccessError(ctx context.Context, task, execution string, expected models.ExecutionStatus, cause error) (bool, error) {
+	store, ok := s.local.(persistence.ExecutionAdmissionFinalizer)
+	if _, remote := remoteid.ServerOf(task); remote || !ok {
+		return false, ErrUnsupported
+	}
+	if _, remote := remoteid.ServerOf(execution); remote {
+		return false, ErrUnsupported
+	}
+	return store.CloseExecutionOnAccessError(ctx, task, execution, expected, cause)
+}
+
+// Recovery happens on the owning server. Never forward a local scope lookup
+// over RPC or trust a remote resource to supply a local organization ID.
+func (s *ProjectAccessStore) RunScope(ctx context.Context, kind, id string) (string, string, error) {
+	resolver, ok := s.local.(interface {
+		RunScope(context.Context, string, string) (string, string, error)
+	})
+	if _, remote := remoteid.ServerOf(id); remote || !ok {
+		return "", "", persistence.ErrProjectDenied
+	}
+	return resolver.RunScope(ctx, kind, id)
+}
+
+// Local recovery capabilities are deliberately excluded from the RPC registry.
+type localRunStore interface {
+	RunScope(context.Context, string, string) (string, string, error)
+	RequireGitTask(context.Context, string, string) error
+	FinishRevoked(context.Context, string, string, bool, string) error
+}
+
+func (s *RunIdentityStore) recovery(ids ...string) (localRunStore, error) {
+	for _, id := range ids {
+		if _, remote := remoteid.ServerOf(id); remote {
+			return nil, persistence.ErrProjectDenied
+		}
+	}
+	store, ok := s.local.(localRunStore)
+	if !ok {
+		return nil, persistence.ErrProjectDenied
+	}
+	return store, nil
+}
+func (s *RunIdentityStore) RunScope(ctx context.Context, kind, id string) (string, string, error) {
+	store, err := s.recovery(id)
+	if err != nil {
+		return "", "", err
+	}
+	return store.RunScope(ctx, kind, id)
+}
+func (s *RunIdentityStore) RequireGitTask(ctx context.Context, task, execution string) error {
+	store, err := s.recovery(task, execution)
+	if err != nil {
+		return err
+	}
+	return store.RequireGitTask(ctx, task, execution)
+}
+func (s *RunIdentityStore) FinishRevoked(ctx context.Context, task, execution string, success bool, message string) error {
+	store, err := s.recovery(task, execution)
+	if err != nil {
+		return err
+	}
+	return store.FinishRevoked(ctx, task, execution, success, message)
+}
+func (s *LLMConfigStore) OAuthOrganizations(ctx context.Context) ([]string, error) {
+	inventory, ok := s.local.(interface {
+		OAuthOrganizations(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil, persistence.ErrProjectDenied
+	}
+	return inventory.OAuthOrganizations(ctx)
+}
+
+func (s *LLMConfigStore) ModelWorkerLimits(ctx context.Context, id string) (int, int, error) {
+	reader, ok := s.local.(persistence.ModelWorkerLimitsReader)
+	if _, remote := remoteid.ServerOf(id); !ok || remote {
+		return 0, 0, persistence.ErrProjectDenied
+	}
+	return reader.ModelWorkerLimits(ctx, id)
+}
+
+func (s *ProjectStore) ProjectWorkerLimit(ctx context.Context, id string) (int, error) {
+	reader, ok := s.local.(persistence.ProjectWorkerLimitReader)
+	if _, remote := remoteid.ServerOf(id); !ok || remote {
+		return 0, persistence.ErrProjectDenied
+	}
+	return reader.ProjectWorkerLimit(ctx, id)
+}
+
+func (s *AgentStore) DeleteLegacySystemAgent(ctx context.Context, currentID, legacyID string) error {
+	cleaner, ok := s.local.(persistence.SystemAgentCleaner)
+	_, remoteCurrent := remoteid.ServerOf(currentID)
+	_, remoteLegacy := remoteid.ServerOf(legacyID)
+	if !ok || remoteCurrent || remoteLegacy {
+		return persistence.ErrOrgDenied
+	}
+	return cleaner.DeleteLegacySystemAgent(ctx, currentID, legacyID)
+}
+
+// Desktop discovery is always local, never an RPC to a connected server.
+func (s *OrganizationStore) ManagedRemoteOrganizations(ctx context.Context) ([]string, error) {
+	inventory, ok := s.local.(interface {
+		ManagedRemoteOrganizations(context.Context) ([]string, error)
+	})
+	if !ok {
+		return nil, persistence.ErrOrgDenied
+	}
+	return inventory.ManagedRemoteOrganizations(ctx)
+}
+
+func (s *ProjectStore) WorktreeRepositories(ctx context.Context) (map[string][]string, error) {
+	local, ok := s.local.(persistence.WorktreeInventory)
+	if !ok {
+		return nil, persistence.ErrOrgDenied
+	}
+	return local.WorktreeRepositories(ctx)
+}

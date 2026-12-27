@@ -35,7 +35,7 @@ func TestSlackConfigurationAtomicAdmission(t *testing.T) {
 	for _, scenario := range []string{"failure", "concurrent-edit", "revoked", "success"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, _, stores := setupTestHandlerWithStores(t)
-			ctx := t.Context()
+			ctx := targetOwnerContext(t)
 			org := service.NewOrganizationService(stores.Organizations, "secret")
 			invitation, err := org.Invite(ctx, models.BootstrapUserID, "admin")
 			require.NoError(t, err)

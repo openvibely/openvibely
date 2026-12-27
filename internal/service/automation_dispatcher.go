@@ -111,7 +111,7 @@ func (d *AutomationDispatcher) DispatchOne(ctx context.Context) (bool, error) {
 		}
 		return true, cause
 	}
-	envelope, err := d.automationRepo.GetDispatchEnvelope(ctx, dispatch.ID)
+	envelope, err := d.automationRepo.GetDispatchEnvelope(persistence.WithServerMaintenance(ctx), dispatch.ID)
 	if err != nil || envelope == nil {
 		if err == nil {
 			err = fmt.Errorf("automation dispatch envelope not found")

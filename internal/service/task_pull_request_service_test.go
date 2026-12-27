@@ -168,7 +168,7 @@ func TestTaskPullRequestServiceOpenForTaskUsesCanonicalRepositoryMutationBoundar
 }
 
 func TestTaskPullRequestServiceReplaceBranchHeadForTaskUsesLinkedPRAndTaskBranch(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -220,7 +220,7 @@ func TestTaskPullRequestServiceReplaceBranchHeadForTaskUsesLinkedPRAndTaskBranch
 }
 
 func TestTaskPullRequestServiceReplaceBranchHeadForTaskDoesNotPersistHeadWhenReplacementFails(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	for _, tc := range []struct {
 		name    string
 		replace error
@@ -270,7 +270,7 @@ func TestTaskPullRequestServiceReplaceBranchHeadForTaskDoesNotPersistHeadWhenRep
 }
 
 func TestTaskPullRequestServiceReplaceBranchHeadForTaskRejectsLinkedPRHeadMismatch(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -315,7 +315,7 @@ func TestTaskPullRequestServiceReplaceBranchHeadForTaskRejectsLinkedPRHeadMismat
 }
 
 func TestTaskPullRequestServiceReplaceBranchHeadForTaskRejectsLinkedPRHeadRepositoryMismatch(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -360,7 +360,7 @@ func TestTaskPullRequestServiceReplaceBranchHeadForTaskRejectsLinkedPRHeadReposi
 }
 
 func TestTaskPullRequestServiceReplaceBranchHeadForTaskRejectsClosedLinkedPRWithoutReplacing(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -405,7 +405,7 @@ func TestTaskPullRequestServiceReplaceBranchHeadForTaskRejectsClosedLinkedPRWith
 }
 
 func TestTaskPullRequestServiceReplaceBranchHeadForTaskFailsClosedWhenLinkedPRCannotBeFetched(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -471,7 +471,7 @@ func TestTaskPullRequestServiceBuildCreatePullRequestRequestUsesGenericFallbackW
 }
 
 func TestTaskPullRequestServiceOpenForTaskCreatesAndPersistsPR(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -527,7 +527,7 @@ func TestTaskPullRequestServiceOpenForTaskCreatesAndPersistsPR(t *testing.T) {
 }
 
 func TestTaskPullRequestServiceOpenForTaskFallbackRoundTripsGitSpecialPaths(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -612,7 +612,7 @@ func TestTaskPullRequestServiceOpenForTaskFallbackRoundTripsGitSpecialPaths(t *t
 }
 
 func TestTaskPullRequestServiceOpenForTaskRecordsPublishedCommitStat(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -671,7 +671,7 @@ func TestTaskPullRequestServiceOpenForTaskRecordsPublishedCommitStat(t *testing.
 }
 
 func TestTaskPullRequestServiceOpenForTaskRecordsPublishedUpdateCommitStat(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -743,7 +743,7 @@ func TestTaskPullRequestServiceOpenForTaskRecordsPublishedUpdateCommitStat(t *te
 }
 
 func TestTaskPullRequestServiceOpenForTaskReusesExistingRecord(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -809,7 +809,7 @@ func TestTaskPullRequestServiceOpenForTaskReusesExistingRecord(t *testing.T) {
 }
 
 func TestTaskPullRequestServiceOpenForTaskRejectsOldOpenPullRequestHead(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -865,7 +865,7 @@ func TestTaskPullRequestServiceOpenForTaskRejectsOldOpenPullRequestHead(t *testi
 }
 
 func TestTaskPullRequestServiceOpenForTaskReplacesStaleOpenRecordWithOpenPR(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -919,7 +919,7 @@ func TestTaskPullRequestServiceOpenForTaskReplacesStaleOpenRecordWithOpenPR(t *t
 }
 
 func TestTaskPullRequestServiceOpenForTaskReplacesClosedRecordWithOpenPR(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -976,7 +976,7 @@ func TestTaskPullRequestServiceOpenForTaskReplacesClosedRecordWithOpenPR(t *test
 }
 
 func TestTaskPullRequestServiceGuardedUpdateTrustsSuccessfulPublication(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -1033,7 +1033,7 @@ func TestTaskPullRequestServiceGuardedUpdateTrustsSuccessfulPublication(t *testi
 }
 
 func TestTaskPullRequestServiceOpenForTaskReusesExistingRecordAndPersistsIssueMetadata(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -1084,7 +1084,7 @@ func TestTaskPullRequestServiceOpenForTaskReusesExistingRecordAndPersistsIssueMe
 }
 
 func TestTaskPullRequestServiceOpenForTaskClearsStaleIssueURLWhenIssueNumberChanges(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -1140,7 +1140,7 @@ func TestTaskPullRequestServiceOpenForTaskClearsStaleIssueURLWhenIssueNumberChan
 }
 
 func TestTaskPullRequestServiceOpenForTaskClearsStaleIssueNumberWhenIssueURLChanges(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -1186,7 +1186,7 @@ func TestTaskPullRequestServiceOpenForTaskClearsStaleIssueNumberWhenIssueURLChan
 }
 
 func TestTaskPullRequestServiceOpenForTaskRecoversAlreadyExistsByFindingPR(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -1240,7 +1240,7 @@ func TestTaskPullRequestServiceOpenForTaskRecoversAlreadyExistsByFindingPR(t *te
 }
 
 func TestTaskPullRequestServiceAutomationOperationsUseProjectURLOrLocalGitRemote(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	t.Run("open", func(t *testing.T) {
 		storeEnv := teststores.New(t)
 		projectRepo := storeEnv.Stores.Projects
@@ -1362,7 +1362,7 @@ func TestTaskPullRequestServiceOpenForTaskRequiresWorktreeBranch(t *testing.T) {
 }
 
 func TestTaskPullRequestServiceOpenForTaskReusedRecordAppliesDefaultIssueBody(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -1399,7 +1399,7 @@ func TestTaskPullRequestServiceOpenForTaskReusedRecordAppliesDefaultIssueBody(t 
 }
 
 func TestTaskPullRequestServicePreservesRemotePullRequestBodyWhenGeneratingDraft(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	stores := teststores.New(t).Stores
 	project := &models.Project{Name: "Remote PR", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
 	if err := stores.Projects.Create(ctx, project); err != nil {
@@ -1428,7 +1428,7 @@ func TestTaskPullRequestServicePreservesRemotePullRequestBodyWhenGeneratingDraft
 }
 
 func TestTaskPullRequestServiceOpenForTaskReusedRemoteAppliesDefaultIssueBody(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -1565,7 +1565,7 @@ func TestReusedPullRequestBodyURLOnlyRelinking(t *testing.T) {
 }
 
 func TestTaskPullRequestServiceURLOnlyRelinkUpdatesExistingPR(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := &models.Project{Name: "Relink", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
 	if err := env.Stores.Projects.Create(ctx, project); err != nil {
@@ -1605,7 +1605,7 @@ func TestTaskPullRequestServiceURLOnlyRelinkUpdatesExistingPR(t *testing.T) {
 }
 
 func TestAutomaticPRInterruptedExistingUpdate(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	project := &models.Project{Name: "PR update", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
 	require.NoError(t, db.Projects.Create(ctx, project))
@@ -1654,7 +1654,7 @@ func TestAutomaticPRInterruptedExistingUpdate(t *testing.T) {
 func TestManualPullRequestRetryAfterSuccessfulPush(t *testing.T) {
 	for _, step := range []string{"fetch", "search", "create", "manual-to-auto", "auto-to-manual"} {
 		t.Run(step, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			db := teststores.New(t).Stores
 			project := &models.Project{Name: "Manual retry", RepoPath: t.TempDir(), RepoURL: "https://github.com/openvibely/openvibely"}
 			require.NoError(t, db.Projects.Create(ctx, project))

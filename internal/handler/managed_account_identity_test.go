@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -18,7 +17,7 @@ import (
 func TestManagedAccountIdentityGrouping(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h := &Handler{llmConfigRepo: env.LLMConfigs}
 	var configs []*models.LLMConfig
 	for _, name := range []string{"GLM", "Kimi", "Other account"} {
@@ -52,7 +51,7 @@ func TestManagedAccountIdentityGrouping(t *testing.T) {
 func TestManagedAccountEmailSave(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h := &Handler{llmConfigRepo: env.LLMConfigs}
 	cfg := &models.LLMConfig{Name: "Managed", Model: "model", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture"}
 	require.NoError(t, env.LLMConfigs.Create(ctx, cfg))
@@ -75,7 +74,7 @@ func TestManagedAccountEmailSave(t *testing.T) {
 func TestManagedReconnectSavesAccountEmail(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	h, _, repo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	cfg := &models.LLMConfig{Name: "OV account", Provider: models.ProviderOpenAICompatible, Model: "test"}
 	managedinference.Configure(cfg)
 	cfg.OAuthAccessToken = "ovi_old"
@@ -85,7 +84,7 @@ func TestManagedReconnectSavesAccountEmail(t *testing.T) {
 		require.Equal(t, "https://openvibely.ai/oauth/token", r.URL.String())
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"ovi_new","refresh_token":"refresh","expires_in":900,"account_id":"account-a","account_email":"owner@example.com","workspace":null}`))}, nil
 	})}
-	flow := &oauthPendingFlow{ConfigID: cfg.ID, ConnectionID: cfg.OAuthConnectionID, ConfigRevision: cfg.OAuthConfigRevision, Provider: cfg.Provider, TokenURL: cfg.OAuthTokenURL, ClientID: cfg.OAuthClientID, CustomConfig: cfg.CustomAuthConfigJSON, ActorUserID: models.BootstrapUserID}
+	flow := &oauthPendingFlow{ConfigID: cfg.ID, ConnectionID: cfg.OAuthConnectionID, ConfigRevision: cfg.OAuthConfigRevision, Provider: cfg.Provider, TokenURL: cfg.OAuthTokenURL, ClientID: cfg.OAuthClientID, CustomConfig: cfg.CustomAuthConfigJSON, ActorUserID: models.BootstrapUserID, ActorOrgID: models.DefaultOrgID}
 	_, err := h.exchangeCustomOAuthCodeAndSaveTokens(flow, "code")
 	require.NoError(t, err)
 	saved, err := repo.GetByID(ctx, cfg.ID)
@@ -104,7 +103,7 @@ func TestManagedBalanceUsesValidTokenWithoutRefresh(t *testing.T) {
 	for _, expiry := range []int64{0, time.Now().Add(time.Hour).UnixMilli()} {
 		t.Run(time.UnixMilli(expiry).String(), func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			h := &Handler{llmConfigRepo: env.LLMConfigs}
 			cfg := &models.LLMConfig{Name: "Managed", Model: "model", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "valid-token", OAuthExpiresAt: expiry}
 			require.NoError(t, env.LLMConfigs.Create(ctx, cfg))
@@ -133,7 +132,7 @@ func TestManagedBalanceRefreshRejectsAccountChange(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			env := teststores.New(t)
 			repo := env.LLMConfigs
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			h := &Handler{llmConfigRepo: repo}
 			cfg := models.LLMConfig{Name: "Managed", Model: "test", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "original"}
 			require.NoError(t, repo.Create(ctx, &cfg))
@@ -160,7 +159,7 @@ func TestManagedBalanceRefreshRejectsAccountChange(t *testing.T) {
 func TestManagedSameAccountConnectionsMerge(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	h := &Handler{llmConfigRepo: env.LLMConfigs}
 	create := func(name, accountID string) *models.LLMConfig {
 		cfg := &models.LLMConfig{Name: name, Model: "model", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: name}

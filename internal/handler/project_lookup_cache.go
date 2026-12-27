@@ -70,12 +70,19 @@ func (h *Handler) repositoryChanges() (<-chan struct{}, func()) {
 }
 
 func (h *Handler) repositoryLookupsPending(ctx context.Context) bool {
-	for _, p := range h.repositoryProjects(ctx) {
+	return repositoriesPending(h.repositoryProjects(ctx), h.remoteServerGroups(ctx))
+}
+
+func repositoriesPending(local []models.ProjectAPIItem, servers []layout.RemoteServer) bool {
+	if local == nil {
+		return true
+	}
+	for _, p := range local {
 		if p.RepoPending {
 			return true
 		}
 	}
-	for _, server := range h.remoteServerGroups(ctx) {
+	for _, server := range servers {
 		for _, p := range server.Projects {
 			if p.RepoPending {
 				return true
@@ -84,11 +91,16 @@ func (h *Handler) repositoryLookupsPending(ctx context.Context) bool {
 	}
 	return false
 }
+
+// Reserve nil for a failed lookup, including when cached. An empty catalog is valid.
 func (h *Handler) repositoryProjects(ctx context.Context) []models.ProjectAPIItem {
 	return memoProjectLookup(ctx, func(c *projectLookupCache) map[string][]models.ProjectAPIItem { return c.projects }, func() []models.ProjectAPIItem {
 		projects, err := h.projectSvc.ListAPIProjects(ctx)
 		if err != nil {
 			return nil
+		}
+		if projects == nil {
+			return []models.ProjectAPIItem{}
 		}
 		return projects
 	})

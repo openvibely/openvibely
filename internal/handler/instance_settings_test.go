@@ -20,10 +20,11 @@ import (
 )
 
 func TestInstanceSettingsIgnoreRemoteProjectSelection(t *testing.T) {
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	hub := &remote.Hub{}
 	t.Cleanup(hub.Shutdown)
 	stores := teststores.New(t)
+	initializeTestServerAdmin(t, stores)
 	wrapped := remote.Wrap(stores.Stores, &remote.Router{Hub: hub})
 	env := wireTestHandler(t, wrapped, testHandlerOptions{})
 	h, app := env.Handler, env.Echo
@@ -33,7 +34,7 @@ func TestInstanceSettingsIgnoreRemoteProjectSelection(t *testing.T) {
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	owner.SetAgentRepo(owner.remoteExecutor.Stores.Agents)
 	project := &models.Project{Name: "Project 1", RepoPath: t.TempDir()}
-	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(ctx, project))
+	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(testOrgContext(t), project))
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, serversRequest("POST", "/servers", url.Values{"name": {"Remote 1"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
@@ -101,8 +102,8 @@ func TestInstanceSettingsIgnoreRemoteProjectSelection(t *testing.T) {
 	t.Run("agents keep Local globals and remote project definitions separate", func(t *testing.T) {
 		remoteGlobal := &models.Agent{Name: "Remote global agent", Key: "remote_global", Scope: models.AgentScopeGlobal}
 		remoteOwned := &models.Agent{Name: "Remote project agent", Key: "remote_project", Scope: models.AgentScopeProject, ProjectID: project.ID}
-		require.NoError(t, owner.remoteExecutor.Stores.Agents.Create(ctx, remoteGlobal))
-		require.NoError(t, owner.remoteExecutor.Stores.Agents.Create(ctx, remoteOwned))
+		require.NoError(t, owner.remoteExecutor.Stores.Agents.Create(testOrgContext(t), remoteGlobal))
+		require.NoError(t, owner.remoteExecutor.Stores.Agents.Create(testOrgContext(t), remoteOwned))
 		rec := httptest.NewRecorder()
 		req := serversRequest("POST", "/agents?project_id="+remoteProject, url.Values{"name": {"Local global agent"}, "key": {"local_global"}, "scope": {"global"}, "model": {"inherit"}, "enabled": {"true"}})
 		req.Header.Set("HX-Request", "true")
@@ -126,7 +127,7 @@ func TestInstanceSettingsIgnoreRemoteProjectSelection(t *testing.T) {
 			require.NotEqual(t, "Local global agent", a.Name)
 		}
 		// Remote tasks can still select their server's global definitions.
-		caller := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+		caller := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 		options, err := h.agentRepo.ListPickerOptionsForProject(caller, remoteProject)
 		require.NoError(t, err)
 		found = false

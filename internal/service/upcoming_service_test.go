@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +32,7 @@ func setupUpcomingTest(t *testing.T) (*UpcomingService, persistence.TaskStore, p
 	upcomingSvc := NewUpcomingService(upcomingRepo)
 
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(testOrgContext(t), project); err != nil {
 		t.Fatalf("creating project: %v", err)
 	}
 
@@ -81,7 +83,7 @@ func TestUpcomingService_GenerateUpcoming_WithTasks(t *testing.T) {
 		Status:    models.StatusRunning,
 		Prompt:    "Working on it",
 	}
-	if err := taskRepo.Create(context.Background(), running); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), running); err != nil {
 		t.Fatalf("creating running task: %v", err)
 	}
 
@@ -94,7 +96,7 @@ func TestUpcomingService_GenerateUpcoming_WithTasks(t *testing.T) {
 			Status:    models.StatusPending,
 			Prompt:    "Do it",
 		}
-		if err := taskRepo.Create(context.Background(), pending); err != nil {
+		if err := taskRepo.Create(testOrgContext(t), pending); err != nil {
 			t.Fatalf("creating pending task: %v", err)
 		}
 	}
@@ -107,11 +109,11 @@ func TestUpcomingService_GenerateUpcoming_WithTasks(t *testing.T) {
 		Status:    models.StatusQueued,
 		Prompt:    "Wait for capacity",
 	}
-	if err := taskRepo.Create(context.Background(), queued); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), queued); err != nil {
 		t.Fatalf("creating queued task: %v", err)
 	}
 
-	brief, err := upcomingSvc.GenerateUpcoming(context.Background(), projectID)
+	brief, err := upcomingSvc.GenerateUpcoming(testOrgContext(t), projectID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -134,7 +136,7 @@ func TestUpcomingService_GenerateUpcoming_WithTasks(t *testing.T) {
 
 func TestUpcomingService_GenerateUpcomingIncludesBlockedChainAndSwarmGatesAndMovesOnActivation(t *testing.T) {
 	upcomingSvc, taskRepo, _, _, projectID := setupUpcomingTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	parent := &models.Task{
 		ProjectID: projectID,
@@ -234,7 +236,7 @@ func TestUpcomingService_GenerateHistory_WithExecutions(t *testing.T) {
 		Provider: models.ProviderAnthropic,
 		Model:    "claude-sonnet-4-20250514",
 	}
-	if err := llmConfigRepo.Create(context.Background(), agent); err != nil {
+	if err := llmConfigRepo.Create(testOrgContext(t), agent); err != nil {
 		t.Fatalf("creating agent: %v", err)
 	}
 
@@ -245,7 +247,7 @@ func TestUpcomingService_GenerateHistory_WithExecutions(t *testing.T) {
 		Status:    models.StatusCompleted,
 		Prompt:    "Do it",
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(testOrgContext(t), task); err != nil {
 		t.Fatalf("creating task: %v", err)
 	}
 
@@ -255,14 +257,14 @@ func TestUpcomingService_GenerateHistory_WithExecutions(t *testing.T) {
 		Status:        models.ExecRunning,
 		PromptSent:    "Do it",
 	}
-	if err := execRepo.Create(context.Background(), exec); err != nil {
+	if err := execRepo.Create(testOrgContext(t), exec); err != nil {
 		t.Fatalf("creating execution: %v", err)
 	}
-	if err := execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "Task completed", "", 100, 5000); err != nil {
+	if err := execRepo.Complete(testOrgContext(t), exec.ID, models.ExecCompleted, "Task completed", "", 100, 5000); err != nil {
 		t.Fatalf("completing execution: %v", err)
 	}
 
-	history, err := upcomingSvc.GenerateHistory(context.Background(), projectID, models.TimeRangeDay)
+	history, err := upcomingSvc.GenerateHistory(testOrgContext(t), projectID, models.TimeRangeDay)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -297,7 +299,7 @@ func TestUpcomingService_GenerateHistory_TimeRanges(t *testing.T) {
 
 func TestUpcomingService_AISummariesBuildPromptsAndTrimOutput(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
 	llmConfigRepo := storeEnv.Stores.LLMConfigs
@@ -388,6 +390,59 @@ func TestUpcomingService_AISummariesBuildPromptsAndTrimOutput(t *testing.T) {
 	}
 }
 
+func TestProjectChangesPreserveGitPaths(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, nil, "init", "-b", "main")
+	runGit(t, dir, nil, "config", "user.name", "Test User")
+	runGit(t, dir, nil, "config", "user.email", "test@example.com")
+	since := time.Now().Add(-time.Hour)
+	files := []string{"guide.md", "résumé.md", "日本語.md", " leading.md", "main.go"}
+	if runtime.GOOS != "windows" {
+		files = append(files, "a\"b.md", "a\\b.md", "a\tb.md", "a\nb.md", "trailing.md ")
+	}
+	for _, file := range files {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte("first\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit(t, dir, nil, "add", ".")
+	runGit(t, dir, nil, "commit", "-m", "Add files")
+	slices.Sort(files)
+	wantTypes := []models.FileTypeCount{{Extension: ".md", Count: 4}, {Extension: ".go", Count: 1}}
+	if runtime.GOOS != "windows" {
+		// A trailing space is part of the extension.
+		wantTypes[0].Count = 8
+		wantTypes = append(wantTypes, models.FileTypeCount{Extension: ".md ", Count: 1})
+	}
+
+	check := func(commits, insertions int) {
+		t.Helper()
+		for _, quote := range []string{"true", "false"} {
+			runGit(t, dir, nil, "config", "core.quotePath", quote)
+			pc, got, err := (&UpcomingService{}).getProjectChangesInRangeWithFiles(dir, since, time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, files) || pc.FilesChanged != len(files) {
+				t.Errorf("quotePath=%s: got %d paths %q, want %q", quote, pc.FilesChanged, got, files)
+			}
+			if !slices.Equal(pc.FileTypes, wantTypes) {
+				t.Errorf("quotePath=%s: file types = %#v, want %#v", quote, pc.FileTypes, wantTypes)
+			}
+			if pc.TotalCommits != commits || pc.TotalInsertions != insertions || pc.TotalDeletions != 0 {
+				t.Errorf("unexpected totals: %+v", pc)
+			}
+		}
+	}
+	check(1, len(files))
+	runGit(t, dir, nil, "commit", "--allow-empty", "-m", "Empty")
+	if err := os.WriteFile(filepath.Join(dir, "résumé.md"), []byte("first\nsecond\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, nil, "commit", "-am", "Update résumé")
+	check(3, len(files)+1)
+}
+
 func TestParseGitLog(t *testing.T) {
 	// Hashes must be exactly 40 hex characters
 	hash1 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" // 40 chars
@@ -445,15 +500,9 @@ func TestParseGitLog_Empty(t *testing.T) {
 	}
 }
 
-func TestParseFileTypes(t *testing.T) {
-	input := `main.go
-handler.go
-handler_test.go
-models.templ
-config.yaml
-README.md
-`
-	fts := parseFileTypes(input)
+func TestFileTypeCountsFromFiles(t *testing.T) {
+	files := []string{"main.go", "handler.go", "handler_test.go", "models.templ", "config.yaml", "README.md"}
+	fts := fileTypeCountsFromFiles(files)
 
 	// Build a map for easy lookup
 	ftMap := map[string]int{}
@@ -476,7 +525,7 @@ README.md
 }
 
 func TestGenerateHistoryUsesTaskCommitStatsForProjectChanges(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -530,7 +579,7 @@ func TestGenerateHistoryUsesTaskCommitStatsForProjectChanges(t *testing.T) {
 }
 
 func TestGenerateHistoryTaskCommitStatsCompactPreviewPreservesTotals(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
@@ -627,26 +676,27 @@ func TestGenerateHistoryTaskCommitStatsCompactPreviewPreservesTotals(t *testing.
 }
 
 func TestGenerateHistoryCombinesFallbackBeforeFirstTaskCommitStat(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks
 	statRepo := storeEnv.Stores.TaskCommitStats
 	repoDir := t.TempDir()
 	runGit(t, repoDir, nil, "init", "-b", "main")
+	runGit(t, repoDir, nil, "config", "core.quotePath", "true")
 	runGit(t, repoDir, nil, "config", "user.name", "Test User")
 	runGit(t, repoDir, nil, "config", "user.email", "test@example.com")
 
 	oldCommitTime := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
-	if err := os.WriteFile(filepath.Join(repoDir, "legacy.go"), []byte("package legacy\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repoDir, " résumé.md"), []byte("# Résumé\n"), 0o644); err != nil {
 		t.Fatalf("write legacy file: %v", err)
 	}
 	dateEnv := []string{
 		"GIT_AUTHOR_DATE=" + oldCommitTime.Format(time.RFC3339),
 		"GIT_COMMITTER_DATE=" + oldCommitTime.Format(time.RFC3339),
 	}
-	runGit(t, repoDir, dateEnv, "add", "legacy.go")
-	runGit(t, repoDir, dateEnv, "commit", "-m", "Add legacy fallback file")
+	runGit(t, repoDir, dateEnv, "add", " résumé.md")
+	runGit(t, repoDir, dateEnv, "commit", "-m", "Add shared file")
 
 	project := &models.Project{Name: "Reflection Mixed", RepoPath: repoDir}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -659,9 +709,11 @@ func TestGenerateHistoryCombinesFallbackBeforeFirstTaskCommitStat(t *testing.T) 
 	stat := &models.TaskCommitStat{
 		ProjectID: project.ID, TaskID: task.ID,
 		CommitSHA: "1111111111111111111111111111111111111111", ShortSHA: "1111111",
-		Subject: "Add DB stat file", Author: "OpenVibely Bot", ProducedAt: time.Now().UTC().Add(-30 * time.Minute),
-		Insertions: 4, Deletions: 1, FilesChanged: 1, ChangedFilesJSON: `["db_stat.go"]`,
+		Subject: "Update shared file", Author: "OpenVibely Bot", ProducedAt: time.Now().UTC().Add(-30 * time.Minute),
 	}
+	addGitHubPublishedCommitStats(stat, &GitHubPublishedCommitStats{
+		Insertions: 4, Deletions: 1, ChangedFiles: []string{" résumé.md"},
+	})
 	if err := statRepo.UpsertProducedCommitStat(ctx, stat); err != nil {
 		t.Fatalf("upsert stat: %v", err)
 	}
@@ -680,17 +732,20 @@ func TestGenerateHistoryCombinesFallbackBeforeFirstTaskCommitStat(t *testing.T) 
 	if pc.TotalCommits != 2 {
 		t.Fatalf("TotalCommits = %d, want DB stat plus pre-stat fallback commit", pc.TotalCommits)
 	}
+	if pc.FilesChanged != 1 || !slices.Equal(pc.FileTypes, []models.FileTypeCount{{Extension: ".md", Count: 1}}) {
+		t.Errorf("shared path counted more than once: %d files, types %#v", pc.FilesChanged, pc.FileTypes)
+	}
 	subjects := map[string]bool{}
 	for _, commit := range pc.Commits {
 		subjects[commit.Subject] = true
 	}
-	if !subjects["Add DB stat file"] || !subjects["Add legacy fallback file"] {
+	if !subjects["Update shared file"] || !subjects["Add shared file"] {
 		t.Fatalf("subjects = %#v, want DB stat and fallback commit", subjects)
 	}
 }
 
 func TestGenerateHistoryDoesNotFallbackDuringCoveredQuietGap(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	storeEnv := teststores.New(t)
 	projectRepo := storeEnv.Stores.Projects
 	taskRepo := storeEnv.Stores.Tasks

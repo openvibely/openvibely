@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"strings"
@@ -12,7 +13,7 @@ func TestAPIProjectProjectionShape(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	counter.Reset()
 	counter.SetEnabled(true)
-	_, err := sqlite.NewProjectRepo(db).ListAPIProjects(context.Background())
+	_, err := sqlite.NewProjectRepo(db).ListAPIProjects(persistence.WithServerMaintenance(context.Background()))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -198,7 +198,10 @@ func readReplayMessagesTx(ctx context.Context, tx *sql.Tx, ids []string, continu
 		return result, nil
 	}
 
-	predicate := `execution_id IN (` + strings.Join(placeholders, ",") + `) AND generation=0 AND is_current=1 AND operation='put' AND lane IN ('provider','metadata') AND item_id LIKE 'replay:%'`
+	replayPredicate := func(placeholders []string) string {
+		return `execution_id IN (SELECT id FROM executions WHERE id IN (` + strings.Join(placeholders, ",") + `) AND ` + executionAccessPredicate(ctx, false) + `) AND generation=0 AND is_current=1 AND operation='put' AND lane IN ('provider','metadata') AND item_id LIKE 'replay:%'`
+	}
+	predicate := replayPredicate(placeholders)
 	if continuation {
 		headerRows, err := tx.QueryContext(ctx, `SELECT execution_id,item_id,payload FROM conversation_items WHERE `+predicate+` AND lane='metadata' AND item_id LIKE '%:header'`, args...)
 		if err != nil {
@@ -238,7 +241,7 @@ func readReplayMessagesTx(ctx context.Context, tx *sql.Tx, ids []string, continu
 			}
 			selected := ids[boundary:]
 			placeholders, args = uniqueExecutionIDArgs(selected)
-			predicate = `execution_id IN (` + strings.Join(placeholders, ",") + `) AND generation=0 AND is_current=1 AND operation='put' AND lane IN ('provider','metadata') AND item_id LIKE 'replay:%' AND (execution_id!=? OR item_id>=?)`
+			predicate = replayPredicate(placeholders) + ` AND (execution_id!=? OR item_id>=?)`
 			args = append(args, selected[0], firstFrame)
 		}
 	}

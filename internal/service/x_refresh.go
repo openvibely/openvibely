@@ -115,7 +115,8 @@ func (x *XAccounts) RefreshGrants(ctx context.Context, minTTL time.Duration) err
 	if !x.base.startAllowed() {
 		return nil
 	}
-	all, err := x.db.Desired(ctx)
+	inventory := persistence.WithServerMaintenance(ctx)
+	all, err := x.db.Desired(inventory)
 	if err != nil {
 		return err
 	}
@@ -127,7 +128,14 @@ func (x *XAccounts) RefreshGrants(ctx context.Context, minTTL time.Duration) err
 		if c.Provider != "x" || c.Legacy || !c.Enabled || c.CredentialRef != "x_grants" {
 			continue
 		}
-		if _, err := x.ensureToken(ctx, c, "", minTTL); err != nil && !errors.Is(err, channel.ErrTerminal) {
+		refreshCtx := ctx
+		if persistence.ServerMaintenance(inventory) {
+			if c.OwnerKind != "organization" || c.OwnerID == "" {
+				continue
+			}
+			refreshCtx = persistence.WithMaintenanceOrg(ctx, c.OwnerID)
+		}
+		if _, err := x.ensureToken(refreshCtx, c, "", minTTL); err != nil && !errors.Is(err, channel.ErrTerminal) {
 			failures = append(failures, err)
 		}
 	}

@@ -13,7 +13,7 @@ import (
 func TestAgentRepo_ListSelectableReferencesForProjectUsesCompactBoundedProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	projectRepo := NewProjectRepo(db)
 	project := &models.Project{Name: "Agent reference project"}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -97,7 +97,7 @@ func TestAgentRepo_ListSelectableReferencesForProjectUsesCompactBoundedProjectio
 func TestAgentRepo_CreateAndReadWithoutColorColumn(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.Agent{
 		Name:         "No Color Agent",
@@ -157,7 +157,7 @@ func TestAgentRepo_CreateAndReadWithoutColorColumn(t *testing.T) {
 func TestAgentRepo_RoundTripsScopedFilesToolConfig(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.Agent{
 		Name:         "Scoped Files Agent",
@@ -205,7 +205,7 @@ func TestAgentRepo_RoundTripsScopedFilesToolConfig(t *testing.T) {
 func TestAgentRepo_CreateUpdateValidateNormalizedSelectableNames(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	blank := &models.Agent{Name: "   ", Enabled: true, SelectableAsPrimary: true}
 	if err := repo.Create(ctx, blank); err != persistence.ErrAgentNameRequired {
@@ -268,7 +268,7 @@ func TestAgentRepo_CreateUpdateValidateNormalizedSelectableNames(t *testing.T) {
 func TestAgentRepo_SelectableNameUniquenessAllowsDisabledAndNonPrimaryDuplicates(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	primary := &models.Agent{Name: "Reviewer", Key: "reviewer", Enabled: true, SelectableAsPrimary: true}
 	if err := repo.Create(ctx, primary); err != nil {
@@ -295,7 +295,7 @@ func TestAgentRepo_SelectableNameUniquenessAllowsDisabledAndNonPrimaryDuplicates
 func TestAgentRepo_GetUniqueSelectableByNameRequiresUniqueEnabledSelectableExactName(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	bob := &models.Agent{Name: "Bob", Key: "bob", Enabled: true, SelectableAsPrimary: true}
 	if err := repo.Create(ctx, bob); err != nil {
@@ -348,7 +348,7 @@ func TestAgentRepo_GetUniqueSelectableByNameRequiresUniqueEnabledSelectableExact
 func TestAgentRepo_GetByKeyIncludingArchivedSeesArchivedRows(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	agent := &models.Agent{
 		ID:              "archived-agent-id",
@@ -381,7 +381,7 @@ func TestAgentRepo_GetByKeyIncludingArchivedSeesArchivedRows(t *testing.T) {
 func TestAgentRepoGetByIDsReturnsOnlyRequestedExistingAgents(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAgentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	first := &models.Agent{Name: "Batch One", SystemPrompt: "one", Model: "inherit", Tools: []string{"Read"}}
 	second := &models.Agent{Name: "Batch Two", SystemPrompt: "two", Model: "inherit", Tools: []string{"Grep"}}
 	if err := repo.Create(ctx, first); err != nil {

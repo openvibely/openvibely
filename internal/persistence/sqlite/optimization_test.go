@@ -12,7 +12,7 @@ import (
 
 func TestResponsesHistoryKeepsFallbackOutput(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	original, err := repo.GetByID(ctx, owner.ExecutionID)
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -60,7 +60,7 @@ func TestResponsesHistoryKeepsFallbackOutput(t *testing.T) {
 
 func TestAnthropicHistoryKeepsFallbackOutput(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	original, err := repo.GetByID(ctx, owner.ExecutionID)
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -107,7 +107,7 @@ func TestAnthropicHistoryKeepsFallbackOutput(t *testing.T) {
 
 func TestCompletionsHistoryKeepsFallbackOutput(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	original, err := repo.GetByID(ctx, owner.ExecutionID)
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -172,7 +172,7 @@ func TestStreamOffsetLookupUsesCoveringIndex(t *testing.T) {
 
 func TestModelHistoryProjectionIsScoped(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	original, err := repo.GetByID(ctx, owner.ExecutionID)
 	require.NoError(t, err)
 	_, err = db.Exec(`UPDATE tasks SET category='chat' WHERE id=?`, original.TaskID)
@@ -222,7 +222,7 @@ func TestModelHistoryProjectionIsScoped(t *testing.T) {
 
 func TestExecutionMetadataProjectionPreservesIdentityAndPaging(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	original, err := repo.GetByID(ctx, owner.ExecutionID)
 	require.NoError(t, err)
 	_, err = db.Exec(`UPDATE tasks SET category='chat' WHERE id=?`, original.TaskID)

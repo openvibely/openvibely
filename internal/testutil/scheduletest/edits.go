@@ -34,7 +34,7 @@ func CheckEdits(t *testing.T, open Editor) {
 		{"timezone and repeat", models.RepeatDaily, models.RepeatWeekly, 1, 1, "", "America/Los_Angeles", eleven.Add(8 * time.Hour)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			repo, project, id, save := open(t, models.Schedule{Timezone: "UTC", RunAt: nine, RepeatType: tc.initial, RepeatInterval: tc.before, Enabled: true})
 			later := nine.AddDate(0, 0, 7)
 			require.NoError(t, repo.UpdateBatchForProject(ctx, project, []string{id}, func(s *models.Schedule) error {
@@ -92,7 +92,7 @@ func CheckEdits(t *testing.T, open Editor) {
 		{"late move keeps intervening runs", 9, 17, []int{12, 15, 17, 18, 21}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			repo, project, id, save := open(t, models.Schedule{Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatHours, RepeatInterval: 6, Enabled: true})
 			at := func(hour int) time.Time { return nine.Add(time.Duration(hour-9) * time.Hour) }
 			require.NoError(t, repo.UpdateBatchForProject(ctx, project, []string{id}, func(s *models.Schedule) error {
@@ -113,7 +113,7 @@ func CheckEdits(t *testing.T, open Editor) {
 	}
 
 	t.Run("early execution stays complete", func(t *testing.T) {
-		ctx := t.Context()
+		ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 		repo, project, id, save := open(t, models.Schedule{Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true})
 		early := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 		original := nine.AddDate(0, 0, 7)
@@ -144,7 +144,7 @@ func CheckEdits(t *testing.T, open Editor) {
 		{"grouped unskip", models.RepeatMinutes, 15, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			initial := models.Schedule{Timezone: "UTC", RunAt: nine, RepeatType: models.RepeatHours, RepeatInterval: 1, Enabled: true}
 			if tc.restore {
 				initial.RepeatType, initial.RepeatInterval = models.RepeatMinutes, 30

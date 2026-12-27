@@ -50,7 +50,7 @@ func TestConnectingRemoteDoesNotDelayLocalReads(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("socket attempt did not start")
 	}
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	sid := savedServerID(t, h)
 	require.False(t, h.remoteHub().Get(models.BootstrapUserID, sid).Down(), "first attempt has not failed")
 	require.Empty(t, h.remoteHub().Servers(models.BootstrapUserID))

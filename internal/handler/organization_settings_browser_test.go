@@ -74,6 +74,9 @@ func TestOrganizationSettingsBrowser(t *testing.T) {
  if(!q('[aria-label="New role for alice"]').disabled)throw Error('last owner editable');
  const name=q('#org-name'), original=name.value;
  if(!save().disabled)throw Error('Save enabled initially');
+ edit(name,'😀'.repeat(101));if(!save().disabled || name.checkValidity())throw Error('long name accepted');
+ edit(name,'😀'.repeat(100));if(save().disabled || !name.checkValidity() || name.maxLength!==-1)throw Error('valid emoji name rejected');
+ edit(name,original);
  edit(q('[aria-label="Invitation role"]'),'admin');
  if(!save().disabled)throw Error('invite enabled Save');
  edit(name,'Draft');

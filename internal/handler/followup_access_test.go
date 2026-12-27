@@ -11,7 +11,10 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/pageintegration"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -21,7 +24,7 @@ import (
 func TestFollowupRevocationDeniesNextStartOnly(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	h.SetAuthMode(auth.AuthModeLocal)
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
@@ -42,15 +45,15 @@ func TestFollowupRevocationDeniesNextStartOnly(t *testing.T) {
 	defer waitCancel()
 	running, runCancel := context.WithCancel(parent)
 	defer runCancel()
-	policy, err := tc.stores.ProjectAccess.Get(ctx, "default")
+	input := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, Content: "Queued before revocation", Source: models.TaskOriginWeb}
+	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(restored, &input))
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "default")
 	require.NoError(t, err)
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, user.UserID, "viewer"))
 	for _, child := range []context.Context{waiting, running} {
 		require.NoError(t, child.Err(), "revocation does not stop a run already started")
 	}
 	require.ErrorIs(t, h.requireFollowupAccess(restored, params), authz.ErrDenied)
-	input := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, Content: "Queued before revocation", Source: models.TaskOriginWeb}
-	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(restored, &input))
 	require.ErrorIs(t, h.startQueuedTaskThreadInput(ctx, input), authz.ErrDenied)
 	stored, err := tc.stores.ThreadInputs.GetByID(ctx, input.ID)
 	require.NoError(t, err)
@@ -81,7 +84,7 @@ func TestStandaloneFollowupHistoricalReviewerPolicy(t *testing.T) {
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	h.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
 	h.SetAuthMode(auth.AuthModeLocal)
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	task := createTask(t, h, "default", "Historical followup", func(task *models.Task) { task.Category = models.CategoryBacklog; task.Status = models.StatusCompleted })
 	reviewer := &models.GitHubAuthorizedActor{GitHubLogin: "reviewer"}
 	require.NoError(t, tc.stores.GitHubAuth.UpsertAuthorizedActor(owner, reviewer))
@@ -89,7 +92,7 @@ func TestStandaloneFollowupHistoricalReviewerPolicy(t *testing.T) {
 	require.NoError(t, tc.stores.TaskPullRequests.Upsert(owner, pr))
 	feedback := &models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42, FeedbackKind: "review", GitHubID: "historical", AuthorLogin: "reviewer", Body: "revise", CreatedAt: time.Now()}
 	model := models.LLMConfig{Name: "Historical followup model", Provider: "test", Model: "test"}
-	require.NoError(t, tc.stores.LLMConfigs.Create(ctx, &model))
+	require.NoError(t, tc.stores.LLMConfigs.Create(owner, &model))
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: model.ID, Content: "revise"}
 	recorded, err := tc.stores.GitHubPRFeedback.RecordForwardedAndQueue(owner, feedback, input)
 	require.NoError(t, err)
@@ -126,7 +129,7 @@ func TestStandaloneFollowupValidatesLegacyExecutionScope(t *testing.T) {
 	task := createTask(t, h, "default", "Legacy followup scope")
 	other := createTask(t, h, "default", "Other legacy followup scope")
 	execution := &models.Execution{TaskID: other.ID, Status: models.ExecRunning}
-	require.NoError(t, tc.stores.Executions.Create(ctx, execution))
+	require.NoError(t, tc.stores.Executions.Create(testOrgContext(t), execution))
 	h.SetAuthMode(auth.AuthModeDisabled)
 	owner, err := h.followupUserContext(ctx, "")
 	require.NoError(t, err)
@@ -246,7 +249,7 @@ func TestAuthenticatedFollowupRestart(t *testing.T) {
 			for _, role := range []string{"editor", "viewer"} {
 				t.Run(fmt.Sprintf("%s/%s/%s", action, status, role), func(t *testing.T) {
 					tc := NewStoreTestContext(t)
-					h, ctx := tc.handler, t.Context()
+					h, ctx := tc.handler, targetOwnerContext(t)
 					h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 					h.SetRunIdentityStore(tc.stores.RunIdentities)
 					h.SetAuthMode(auth.AuthModeLocal)
@@ -314,4 +317,305 @@ func TestAuthenticatedFollowupRestart(t *testing.T) {
 			}
 		}
 	}
+}
+
+type unavailableChatAccess struct{ persistence.ProjectAccessStore }
+
+func (unavailableChatAccess) Role(context.Context, string, string) (string, error) {
+	return "", fmt.Errorf("database busy")
+}
+
+func TestChatAccessLookupFailure(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	h := tc.handler
+	h.SetProjectAccessService(service.NewProjectAccessService(unavailableChatAccess{tc.stores.ProjectAccess}))
+	h.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
+	caller := testutil.NewMockLLMCaller()
+	h.llmSvc.SetLLMCaller(caller)
+	model := createAgent(t, tc.llmConfigRepo)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	task := &models.Task{Title: "Followup", ProjectID: "default", Category: models.CategoryActive, Status: models.StatusQueued}
+	require.NoError(t, tc.stores.Tasks.Create(ctx, task))
+	exec := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecQueued, IsFollowup: true}
+	require.NoError(t, tc.stores.Executions.Create(ctx, exec))
+	h.executionStreamHub = events.NewExecutionStreamHub()
+	stream, unsubscribe, err := h.executionStreamHub.Subscribe(exec.ID)
+	require.NoError(t, err)
+	defer unsubscribe()
+	h.processStreamingResponse(streamingResponseParams{TaskID: task.ID, ProjectID: task.ProjectID, ExecID: exec.ID, PrincipalID: "user:" + models.BootstrapUserID, IsTaskFollowup: true, Agent: *model})
+	require.Zero(t, caller.CallCount())
+	select {
+	case event := <-stream:
+		require.Equal(t, events.ExecutionStreamError, event.Type)
+		require.Equal(t, "Could not verify execution permissions", event.Error)
+	case <-time.After(time.Second):
+		t.Fatal("missing failure event")
+	}
+	stored, err := tc.stores.Executions.GetByID(ctx, exec.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecFailed, stored.Status)
+	card, err := tc.stores.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusFailed, card.Status)
+	require.Equal(t, models.CategoryActive, card.Category)
+}
+
+func TestLegacyQueuedTaskFollowupWithoutAuthor(t *testing.T) {
+	for _, mode := range []auth.AuthMode{auth.AuthModeDisabled, auth.AuthModeLocal, auth.AuthModeHostedSSO} {
+		t.Run(string(mode), func(t *testing.T) {
+			tc := NewStoreTestContext(t)
+			h := tc.handler
+			h.SetAuthMode(mode)
+			h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+			h.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
+			h.SetRunIdentityStore(tc.stores.RunIdentities)
+			ctx := targetOwnerContext(t)
+			model := createAgent(t, tc.llmConfigRepo)
+			task := &models.Task{Title: "Followups", ProjectID: "default", Category: models.CategoryActive, Status: models.StatusFailed, AgentID: &model.ID}
+			require.NoError(t, tc.stores.Tasks.Create(ctx, task))
+			first := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecFailed, IsFollowup: true}
+			require.NoError(t, tc.stores.Executions.Create(ctx, first))
+			next := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, RunExecutionID: first.ID, AgentConfigID: model.ID, Content: "Next message", Source: models.TaskOriginWeb}
+			require.NoError(t, tc.stores.ThreadInputs.CreateQueued(testOrgContext(t), next))
+			caller := testutil.NewMockLLMCaller()
+			caller.Response = "Done"
+			h.llmSvc.SetLLMCaller(caller)
+
+			require.Empty(t, next.AuthorUserID)
+			err := h.startQueuedTaskThreadInput(t.Context(), *next)
+			if mode != auth.AuthModeDisabled {
+				require.ErrorIs(t, err, authz.ErrDenied)
+				stored, err := tc.stores.ThreadInputs.GetByID(ctx, next.ID)
+				require.NoError(t, err)
+				require.Equal(t, models.ThreadInputCancelled, stored.InputStatus)
+				require.Zero(t, caller.CallCount())
+				return
+			}
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				input, err := tc.stores.ThreadInputs.GetByID(ctx, next.ID)
+				if err != nil || input == nil || input.InputStatus != models.ThreadInputApplied {
+					return false
+				}
+				run, err := tc.stores.Executions.GetByID(ctx, input.RunExecutionID)
+				return err == nil && run != nil && run.Status == models.ExecCompleted && run.PromptSent == next.Content
+			}, 3*time.Second, 10*time.Millisecond)
+			require.Equal(t, 1, caller.CallCount())
+		})
+	}
+}
+
+func TestFollowupLookupFailurePromotesNextQueuedInput(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	h := tc.handler
+	h.SetAuthMode(auth.AuthModeLocal)
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	h.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
+	h.SetRunIdentityStore(tc.stores.RunIdentities)
+	ctx := targetOwnerContext(t)
+	model := createAgent(t, tc.llmConfigRepo)
+	task := &models.Task{Title: "Followups", ProjectID: "default", Category: models.CategoryActive, Status: models.StatusRunning, AgentID: &model.ID}
+	require.NoError(t, tc.stores.Tasks.Create(ctx, task))
+	first := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecRunning, IsFollowup: true}
+	require.NoError(t, tc.stores.Executions.Create(ctx, first))
+	next := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, RunExecutionID: first.ID, AgentConfigID: model.ID, Content: "Next message", Source: models.TaskOriginWeb}
+	require.NoError(t, tc.stores.ThreadInputs.CreateQueued(ctx, next))
+	caller := testutil.NewMockLLMCaller()
+	caller.Response = "Done"
+	h.llmSvc.SetLLMCaller(caller)
+
+	h.closeTurnOnAccessError(streamingResponseParams{TaskID: task.ID, ProjectID: task.ProjectID, ExecID: first.ID, IsTaskFollowup: true}, models.ExecRunning, fmt.Errorf("database busy"))
+	stored, err := tc.stores.Executions.GetByID(ctx, first.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecFailed, stored.Status)
+	require.Eventually(t, func() bool {
+		input, err := tc.stores.ThreadInputs.GetByID(ctx, next.ID)
+		if err != nil || input == nil || input.InputStatus != models.ThreadInputApplied {
+			return false
+		}
+		run, err := tc.stores.Executions.GetByID(ctx, input.RunExecutionID)
+		return err == nil && run != nil && run.Status == models.ExecCompleted && run.PromptSent == next.Content && run.AuthorUserID == models.BootstrapUserID
+	}, 3*time.Second, 10*time.Millisecond)
+	require.Equal(t, 1, caller.CallCount())
+}
+
+func TestRevokedBeforeStreamingCancelsWithoutFailure(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := t.Context()
+	h := tc.handler
+	h.SetAuthMode(auth.AuthModeLocal)
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.SetRunIdentityStore(tc.stores.RunIdentities)
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, invite, "revoked-chat", "long-password-value", "")
+	require.NoError(t, err)
+	h.executionStreamHub = events.NewExecutionStreamHub()
+	caller := testutil.NewMockLLMCaller()
+	h.llmSvc.SetLLMCaller(caller)
+	model := createAgent(t, tc.llmConfigRepo)
+	t.Run("queued chat", func(t *testing.T) {
+		require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
+		input := models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", AgentConfigID: model.ID, Content: "Queued", Source: models.TaskOriginWeb}
+		require.NoError(t, tc.stores.ThreadInputs.CreateQueued(models.WithPrincipal(ctx, user.Principal), &input))
+		require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "viewer"))
+		require.ErrorIs(t, h.startQueuedChatInput(ctx, input), authz.ErrDenied)
+		stored, err := tc.stores.ThreadInputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
+		require.NoError(t, err)
+		require.Equal(t, models.ThreadInputCancelled, stored.InputStatus)
+	})
+	for _, category := range []models.TaskCategory{models.CategoryActive, models.CategoryChat, models.CategoryPageChat} {
+		t.Run(string(category), func(t *testing.T) {
+			require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
+			actor := models.WithPrincipal(ctx, user.Principal)
+			task := &models.Task{Title: "Revoked " + string(category), ProjectID: "default", Category: category, Status: models.StatusRunning}
+			exec := &models.Execution{AgentConfigID: model.ID, Status: models.ExecRunning, IsFollowup: category != models.CategoryChat}
+			want := category
+			if category == models.CategoryActive {
+				task.Status, exec.Status, want = models.StatusQueued, models.ExecQueued, models.CategoryBacklog
+			}
+			require.NoError(t, tc.stores.Tasks.Create(actor, task))
+			exec.TaskID = task.ID
+			require.NoError(t, tc.stores.Executions.Create(actor, exec))
+			params := streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, PrincipalID: "user:" + user.UserID, IsTaskFollowup: category == models.CategoryActive, Agent: *model}
+			if category == models.CategoryPageChat {
+				params.PageConversation = &pageintegration.Conversation{}
+			}
+			require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "viewer"))
+			stream, unsubscribe, err := h.executionStreamHub.Subscribe(exec.ID)
+			require.NoError(t, err)
+			defer unsubscribe()
+			h.processStreamingResponse(params)
+			require.Zero(t, caller.CallCount())
+			select {
+			case event := <-stream:
+				require.Equal(t, string(models.ExecCancelled), event.Status)
+			case <-time.After(time.Second):
+				t.Fatal("missing cancellation event")
+			}
+			stored, err := tc.stores.Executions.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), exec.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecCancelled, stored.Status)
+			card, err := tc.stores.Tasks.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusCancelled, card.Status)
+			require.Equal(t, want, card.Category)
+			alerts, err := tc.stores.Alerts.ListByProject(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), task.ProjectID, 10)
+			require.NoError(t, err)
+			require.Empty(t, alerts)
+		})
+	}
+}
+
+func TestRevokedDuringStreamingClosesExecution(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := t.Context()
+	h := tc.handler
+	h.SetAuthMode(auth.AuthModeLocal)
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.SetRunIdentityStore(tc.stores.RunIdentities)
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := org.Accept(ctx, invite, "revoked-chat", "long-password-value", "")
+	require.NoError(t, err)
+	h.executionStreamHub = events.NewExecutionStreamHub()
+	model := createAgent(t, tc.llmConfigRepo)
+	for _, wait := range []bool{true, false} {
+		t.Run(fmt.Sprintf("waitForWatcher=%t", wait), func(t *testing.T) {
+			require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
+			actor := models.WithPrincipal(ctx, user.Principal)
+			task := &models.Task{Title: t.Name(), ProjectID: "default", Category: models.CategoryChat, Status: models.StatusRunning}
+			require.NoError(t, tc.stores.Tasks.Create(actor, task))
+			exec := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, Status: models.ExecRunning}
+			require.NoError(t, tc.stores.Executions.Create(actor, exec))
+			caller := testutil.NewMockLLMCaller()
+			caller.Response = "late result"
+			owner := targetOwnerContext(t)
+			next := models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: task.ProjectID, AgentConfigID: model.ID, Content: "authorized message", Source: models.TaskOriginWeb}
+			caller.OnCall = func(run context.Context, _ testutil.MockLLMCall) {
+				if caller.CallCount() != 1 {
+					return
+				}
+				require.NoError(t, tc.stores.ThreadInputs.CreateQueued(owner, &next))
+				require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "viewer"))
+				if wait {
+					select {
+					case <-run.Done():
+						require.ErrorIs(t, context.Cause(run), authz.ErrDenied)
+					case <-time.After(5 * time.Second):
+						t.Fatal("revocation did not interrupt streaming")
+					}
+				}
+			}
+			h.llmSvc.SetLLMCaller(caller)
+			h.processStreamingResponse(streamingResponseParams{ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, PrincipalID: "user:" + user.UserID, Agent: *model, Message: "hello"})
+			require.Eventually(t, func() bool {
+				input, err := tc.stores.ThreadInputs.GetByID(owner, next.ID)
+				if err != nil || input == nil || input.InputStatus != models.ThreadInputApplied {
+					return false
+				}
+				run, err := h.execRepo.GetByID(owner, input.RunExecutionID)
+				return err == nil && run != nil && run.Status == models.ExecCompleted && run.AuthorUserID == models.BootstrapUserID && run.PromptSent == next.Content
+			}, 3*time.Second, 10*time.Millisecond)
+			require.Equal(t, 2, caller.CallCount())
+			stored, err := tc.stores.Executions.GetByID(owner, exec.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecCancelled, stored.Status)
+			card, err := tc.stores.Tasks.GetByID(owner, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.StatusCancelled, card.Status)
+			require.Equal(t, models.CategoryChat, card.Category)
+			alerts, err := tc.stores.Alerts.ListByProject(owner, task.ProjectID, 10)
+			require.NoError(t, err)
+			require.Empty(t, alerts)
+		})
+	}
+}
+
+func TestQueuedChatAdvancesPastRevokedSender(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	h := tc.handler
+	ctx := t.Context()
+	owner := targetOwnerContext(t)
+	h.SetAuthMode(auth.AuthModeLocal)
+	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.SetRunIdentityStore(tc.stores.RunIdentities)
+	h.executionStreamHub = events.NewExecutionStreamHub()
+	caller := testutil.NewMockLLMCaller()
+	caller.Response, caller.TextOnly = "done", "done"
+	h.llmSvc.SetLLMCaller(caller)
+	model := createAgent(t, tc.llmConfigRepo)
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	sender, err := org.Accept(ctx, invite, "first-sender", "long-password-value", "")
+	require.NoError(t, err)
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", sender.UserID, "editor"))
+	enqueue := func(actor context.Context, content string) string {
+		t.Helper()
+		input := models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", AgentConfigID: model.ID, Content: content, Source: models.TaskOriginWeb}
+		require.NoError(t, tc.stores.ThreadInputs.CreateQueued(actor, &input))
+		return input.ID
+	}
+	first := enqueue(models.WithPrincipal(ctx, sender.Principal), "revoked message")
+	next := enqueue(owner, "authorized message")
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", sender.UserID, "viewer"))
+	h.PromoteQueuedChatInput("default")
+	cancelled, err := tc.stores.ThreadInputs.GetByID(owner, first)
+	require.NoError(t, err)
+	require.Equal(t, models.ThreadInputCancelled, cancelled.InputStatus)
+	require.Eventually(t, func() bool {
+		input, err := tc.stores.ThreadInputs.GetByID(owner, next)
+		if err != nil || input == nil || input.InputStatus != models.ThreadInputApplied {
+			return false
+		}
+		run, err := h.execRepo.GetByID(owner, input.RunExecutionID)
+		return err == nil && run != nil && run.Status == models.ExecCompleted && run.AuthorUserID == models.BootstrapUserID && run.PromptSent == "authorized message"
+	}, 3*time.Second, 10*time.Millisecond)
+	require.Equal(t, 1, caller.CallCount())
 }

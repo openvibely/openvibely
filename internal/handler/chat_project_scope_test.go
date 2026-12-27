@@ -16,7 +16,7 @@ import (
 
 func TestChatProjectSelection(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	first := createProject(t, h, "First project")
 	second := createProject(t, h, "Second project")
 	for _, p := range []*models.Project{first, second} {
@@ -54,11 +54,11 @@ func TestAllProjectsEmptyTaskSearchDoesNotHideOtherProjects(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
 	empty := createProject(t, h, "Empty")
 	populated := createProject(t, h, "Populated")
-	require.NoError(t, h.taskRepo.Create(t.Context(), &models.Task{ProjectID: populated.ID, Title: "Visible task", Category: models.CategoryBacklog, Status: models.StatusPending}))
+	require.NoError(t, h.taskRepo.Create(targetOwnerContext(t), &models.Task{ProjectID: populated.ID, Title: "Visible task", Category: models.CategoryBacklog, Status: models.StatusPending}))
 	executor := h.chatActionExecutor(streamingResponseParams{ProjectID: models.AllProjectsID}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
 	for _, p := range []*models.Project{empty, populated} {
 		input, _ := json.Marshal(map[string]string{"project_id": p.ID})
-		out, _, failed, err := executor(t.Context(), "list_tasks", input)
+		out, _, failed, err := executor(targetOwnerContext(t), "list_tasks", input)
 		require.NoError(t, err)
 		require.False(t, failed, out)
 		if p == populated {
@@ -146,11 +146,11 @@ func TestChatProjectSelectionRechecksSelectedProjectBeforeCache(t *testing.T) {
 	require.NoError(t, err)
 	ctx := models.WithPrincipal(t.Context(), bob.Principal)
 	project := createProject(t, h, "Selected private project")
-	policy, err := tc.stores.ProjectAccess.Get(t.Context(), project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
-	require.NoError(t, tc.stores.ProjectAccess.Update(t.Context(), models.BootstrapUserID, *policy))
-	require.NoError(t, tc.stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, bob.UserID, "viewer"))
+	require.NoError(t, tc.stores.ProjectAccess.Update(targetOwnerContext(t), models.BootstrapUserID, *policy))
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(targetOwnerContext(t), models.BootstrapUserID, project.ID, bob.UserID, "viewer"))
 	input, err := json.Marshal(map[string]string{"project_id": project.ID})
 	require.NoError(t, err)
 	for _, surface := range []chatcontrol.Surface{chatcontrol.SurfaceWeb, chatcontrol.SurfaceAPI} {
@@ -159,17 +159,17 @@ func TestChatProjectSelectionRechecksSelectedProjectBeforeCache(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, handled)
 		require.False(t, failed)
-		require.NoError(t, tc.stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, bob.UserID, ""))
+		require.NoError(t, tc.stores.ProjectAccess.SetMember(targetOwnerContext(t), models.BootstrapUserID, project.ID, bob.UserID, ""))
 		_, _, failed, err = executor(ctx, "list_tasks", input)
 		require.ErrorIs(t, err, authz.ErrDenied)
 		require.True(t, failed)
-		require.NoError(t, tc.stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, bob.UserID, "viewer"))
+		require.NoError(t, tc.stores.ProjectAccess.SetMember(targetOwnerContext(t), models.BootstrapUserID, project.ID, bob.UserID, "viewer"))
 	}
 	frame := liveFrame{Data: events.TaskEvent{ProjectID: project.ID, TaskName: "private event"}}
 	visible := liveProjectVisibility{}
 	require.NoError(t, h.refreshLiveVisibility(ctx, visible))
 	require.True(t, h.liveEventVisible(ctx, visible, frame))
-	require.NoError(t, tc.stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, bob.UserID, ""))
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(targetOwnerContext(t), models.BootstrapUserID, project.ID, bob.UserID, ""))
 	require.True(t, h.liveEventVisible(ctx, visible, frame), "per-frame delivery uses the cached decision")
 	require.NoError(t, h.refreshLiveVisibility(ctx, visible))
 	require.False(t, h.liveEventVisible(ctx, visible, frame), "an access change clears the cached decision")
@@ -177,6 +177,9 @@ func TestChatProjectSelectionRechecksSelectedProjectBeforeCache(t *testing.T) {
 	require.True(t, h.liveEventVisible(ctx, visible, liveFrame{Event: "ready"}))
 
 	alice := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	private := liveFrame{Data: events.ChatEvent{ProjectID: models.AllProjectsID, AudienceUserID: models.BootstrapUserID, AudienceOrgID: "second"}}
+	require.False(t, h.liveEventVisible(alice, visible, private))
+	require.True(t, h.liveEventVisible(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"}), visible, private))
 	remoteProject := remoteid.ID("0123456789abcdef", "p1")
 	for _, data := range []any{
 		events.TaskEvent{ProjectID: remoteProject, TaskName: "remote", RemoteUserID: models.BootstrapUserID},

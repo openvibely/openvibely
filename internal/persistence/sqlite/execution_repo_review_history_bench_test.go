@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 )
 
@@ -41,7 +42,7 @@ func TestExecutionRepo_ReviewFollowupHistoryUsesBoundedIndexedWindow(t *testing.
 		t.Fatalf("bounded review follow-up plan = %s, want no temporary ORDER BY sort", plan)
 	}
 
-	filtered, err := fixture.repo.ListByTaskChronologicalLimit(context.Background(), fixture.taskID, taskThreadHistoryLimitForBenchmark)
+	filtered, err := fixture.repo.ListByTaskChronologicalLimit(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), fixture.taskID, taskThreadHistoryLimitForBenchmark)
 	if err != nil {
 		t.Fatalf("load bounded review history for semantic check: %v", err)
 	}
@@ -119,7 +120,7 @@ func newReviewFollowupHistoryFixture(tb testing.TB) *reviewFollowupHistoryFixtur
 	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)
 	tb.Cleanup(unregister)
 
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{
 		ProjectID: "default",
 		Title:     "Production Review Follow-up History",

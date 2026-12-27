@@ -3,6 +3,7 @@ package handler
 import (
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 func TestCardBulkActionsEnforceEveryOwnerAndAdmin(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	h := tc.handler
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
 	h.SetOrganizationService(org)
@@ -24,7 +25,7 @@ func TestCardBulkActionsEnforceEveryOwnerAndAdmin(t *testing.T) {
 	userCtx := models.WithPrincipal(ctx, user.Principal)
 	p := createProject(t, h, "Project 1")
 	private := createProject(t, h, "Project 2")
-	policy, err := tc.stores.ProjectAccess.Get(ctx, private.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), private.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))

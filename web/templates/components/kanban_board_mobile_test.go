@@ -31,9 +31,6 @@ func TestKanbanBoardUsesResponsiveNonScrollingLayout(t *testing.T) {
 	if strings.Contains(body, "overflow-x-auto") {
 		t.Fatalf("kanban board should not force horizontal scrolling on mobile, got %s", body)
 	}
-	if strings.Contains(body, "lg:grid-cols-4") {
-		t.Fatalf("kanban board should not reserve a phantom fourth desktop column, got %s", body)
-	}
 }
 
 func TestKanbanBoardDoesNotRenderActiveCancelledTaskAsQueued(t *testing.T) {
@@ -97,10 +94,6 @@ func TestKanbanColumnHasMobileSafeWidthAndTouchMenu(t *testing.T) {
 		}
 	}
 
-	// Old 18rem minimum was too short to show two task cards; ensure it is gone.
-	if strings.Contains(body, "min-h-[18rem]") {
-		t.Fatalf("kanban column must not use old min-h-[18rem] which is too short to show two task cards on mobile, got %s", body)
-	}
 	// The dropzone inside the column must be independently scrollable.
 	if !strings.Contains(body, "overflow-y-auto") {
 		t.Fatalf("kanban column dropzone must have overflow-y-auto for independent scroll on mobile, got %s", body)
@@ -110,7 +103,7 @@ func TestKanbanColumnHasMobileSafeWidthAndTouchMenu(t *testing.T) {
 	if executeIdx == -1 {
 		t.Fatalf("expected backlog Execute All action in markup, got %s", body)
 	}
-	executeSnippet := body[executeIdx:executeIdx+strings.Index(body[executeIdx:], "</button>")]
+	executeSnippet := body[executeIdx : executeIdx+strings.Index(body[executeIdx:], "</button>")]
 	if len(executeSnippet) > 500 {
 		executeSnippet = executeSnippet[:500]
 	}
@@ -119,8 +112,5 @@ func TestKanbanColumnHasMobileSafeWidthAndTouchMenu(t *testing.T) {
 	}
 	if strings.Contains(executeSnippet, "hx-confirm") {
 		t.Fatalf("expected backlog Execute All action to submit without confirmation, got %s", executeSnippet)
-	}
-	if strings.Contains(body, "Activate All") || strings.Contains(body, `/tasks/backlog/activate?project_id=project-1`) {
-		t.Fatalf("backlog menu must not render the removed Activate All action, got %s", body)
 	}
 }

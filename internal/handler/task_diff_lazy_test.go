@@ -54,7 +54,7 @@ func loadInlineTaskDiffCards(t *testing.T, h *Handler, e *echo.Echo, taskID, mar
 		}
 		request := httptest.NewRequest(http.MethodGet, endpoint+"&file_path="+url.QueryEscape(path), nil)
 		response := httptest.NewRecorder()
-		c := e.NewContext(request, response)
+		c := e.NewContext(bootstrapRequest(request), response)
 		c.SetParamNames("taskId")
 		c.SetParamValues(taskID)
 		if err := h.GetTaskChangesFile(c); err != nil {

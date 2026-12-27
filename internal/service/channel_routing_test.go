@@ -10,12 +10,29 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
 func (r *ChannelMessageRouter) deliverJob(ctx context.Context, id string, ticks <-chan time.Time) error {
 	_, err := r.deliverJobResult(ctx, id, ticks)
 	return err
+}
+
+func TestChannelReloadPreservesOtherOrganizations(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	_, x, _, grant, _ := setupXGrant(t, env, base, project.ID, 2*time.Hour)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(t.Context(), "second", models.BootstrapUserID))
+	second := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second", Role: "owner"})
+
+	require.NoError(t, x.router.ReloadConnections(persistence.WithServerMaintenance(t.Context())))
+	require.NoError(t, x.router.manager.Reconnect(grant.C.ID))
+	visible, err := x.router.connections.Desired(second)
+	require.NoError(t, err)
+	require.Empty(t, visible)
+	require.NoError(t, x.router.ReloadConnections(second))
+	require.NoError(t, x.router.manager.Reconnect(grant.C.ID))
 }
 
 type channelFixture struct {
@@ -76,10 +93,6 @@ func (p *deliveryProvider) Send(ctx context.Context, a channel.Action) channel.R
 
 type channelOrgAccess struct{ persistence.ProjectAccessStore }
 
-func (channelOrgAccess) Get(_ context.Context, project string) (*models.ProjectAccess, error) {
-	return &models.ProjectAccess{ProjectID: project, OrgID: "second"}, nil
-}
-
 func (channelOrgAccess) Role(ctx context.Context, user, project string) (string, error) {
 	p, _ := models.PrincipalFromContext(ctx)
 	if p.OrgID != "second" || user != models.BootstrapUserID || p.Role != "" || p.IsServerAdmin {
@@ -89,8 +102,11 @@ func (channelOrgAccess) Role(ctx context.Context, user, project string) (string,
 }
 
 func TestChannelDeliveryLease(t *testing.T) {
-	ctx, env, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
-	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx, env, _, _, _, _, _, _, router, _, _, _, _ := setupChannelMessageRouterTest(t)
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(ctx, "second", models.BootstrapUserID))
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	project := &models.Project{Name: "Delivery project"}
+	require.NoError(t, env.Projects.Create(ctx, project))
 	store := env.ChannelConnections
 	manager := channel.NewManager(1, store)
 	defer manager.Shutdown(ctx)
@@ -103,7 +119,7 @@ func TestChannelDeliveryLease(t *testing.T) {
 	})
 	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
 	router.ConfigureConnections(store, manager, func(context.Context, channel.Action) error { return nil })
-	c := channel.Connection{ID: "bot", Provider: "x", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "original"}
+	c := channel.Connection{ID: "bot", Provider: "x", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: "second", Enabled: true, CredentialRef: "original"}
 	require.NoError(t, store.Save(ctx, c, 0))
 	require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, false, 0))
 	require.NoError(t, router.ReloadConnections(ctx))
@@ -118,7 +134,7 @@ func TestChannelDeliveryLease(t *testing.T) {
 	job := channel.Action{Origin: o, Operation: "send", Kind: "account", Target: "me"}
 	t.Run("organization follows the sender without reviewer privileges", func(t *testing.T) {
 		r := *router
-		r.SetProjectAuthorization(NewProjectAccessService(channelOrgAccess{}), false)
+		r.SetProjectAuthorization(NewProjectAccessService(channelOrgAccess{env.ProjectAccess}), false)
 		for _, user := range []string{o.Principal, "reviewer"} {
 			scoped := models.WithPrincipal(ctx, models.Principal{UserID: user, OrgID: "second", Role: "owner", IsServerAdmin: true})
 			require.True(t, r.sendBound(scoped, job, nil).OK)
@@ -136,6 +152,28 @@ func TestChannelDeliveryLease(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, state)
 	}
+	t.Run("background delivery rechecks saved sender", func(t *testing.T) {
+		org := NewOrganizationService(env.Organizations, "secret")
+		invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+		require.NoError(t, err)
+		user, err := org.Accept(ctx, invite, "delivery-sender", "long-password-value", "")
+		require.NoError(t, err)
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, "editor"))
+		sender := models.WithPrincipal(ctx, user.Principal)
+		a := job
+		a.Origin.Principal = user.UserID
+		require.NoError(t, store.Queue(sender, "authorized", a, time.Now()))
+		require.NoError(t, router.DeliverJob(t.Context(), "authorized"))
+		checkState(t, "authorized", "sent")
+		require.Len(t, writes, 1)
+		require.Equal(t, user.UserID, (<-writes).Origin.Principal)
+
+		require.NoError(t, store.Queue(sender, "downgraded", a, time.Now()))
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, "viewer"))
+		require.NoError(t, router.DeliverJob(t.Context(), "downgraded"))
+		checkState(t, "downgraded", "blocked")
+		require.Empty(t, writes)
+	})
 	t.Run("quarantined during rate limit", func(t *testing.T) {
 		const id = "expired"
 		require.NoError(t, store.Queue(ctx, id, job, time.Now()))
@@ -430,7 +468,7 @@ func TestChannelManagedIsolationAndReplay(t *testing.T) {
 	ctx, env, _, _, _, _, _, first, r, _, _, _, _ := setupChannelMessageRouterTest(t)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, Role: "owner"})
 	second := &models.Project{Name: "Second"}
-	require.NoError(t, env.Projects.Create(context.Background(), second))
+	require.NoError(t, env.Projects.Create(testOrgContext(t), second))
 	s := env.ChannelConnections
 	m := channel.NewManager(2, s)
 	defer m.Shutdown(ctx)
@@ -576,7 +614,7 @@ func TestChannelLegacyAuthorizationCompatibility(t *testing.T) {
 
 func TestChannelBackgroundCompletion(t *testing.T) {
 	discord, env, _, projects, tasks, _, threads := newDiscordServiceForTest(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	project := models.Project{Name: "Background replies"}
 	require.NoError(t, projects.Create(ctx, &project))
 	task := models.Task{ProjectID: project.ID, Title: "Fixture", Category: models.CategoryActive, Status: models.StatusCompleted, CreatedVia: models.TaskOriginDiscord}
@@ -603,11 +641,11 @@ func TestChannelBackgroundCompletion(t *testing.T) {
 	worker.notifyBackgroundCompletion(ctx, task, &models.Execution{ID: "legacy-cancel", Status: models.ExecCancelled, ErrorMessage: "cancelled"})
 	require.Equal(t, 1, legacy)
 
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	c := channel.Connection{ID: "bot", Provider: "discord", Account: "42", Scope: "fixture", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
 	require.NoError(t, store.Save(owner, c, 0))
 	require.NoError(t, store.Assign(owner, project.ID, c.ID, true, false, 0))
-	require.NoError(t, router.ReloadConnections(ctx))
+	require.NoError(t, router.ReloadConnections(persistence.WithServerMaintenance(ctx)))
 	var generation channel.Generation
 	select {
 	case generation = <-started:
@@ -645,7 +683,7 @@ func TestChannelBackgroundCompletion(t *testing.T) {
 
 func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 	ctx, env, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
-	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	store := env.ChannelConnections
 	manager := channel.NewManager(2, store)
 	defer manager.Shutdown(ctx)

@@ -27,11 +27,11 @@ func TestPluginAsset_ModuleLoadsInSandbox(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.html"), []byte(`<script>parent.postMessage('classic','*')</script><script type="module" src="./app.js"></script>`), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.js"), []byte(`import './dependency.js';`), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "dependency.js"), []byte(`parent.postMessage('module-ran','*')`), 0600))
-	pkg, err := env.mgr.InstallFromDir(t.Context(), dir, "audit")
+	pkg, err := env.mgr.InstallFromDir(testOrgContext(t), dir, "audit")
 	require.NoError(t, err)
-	in, err := env.mgr.CreateInstance(t.Context(), env.projA.ID, pkg.ID, "")
+	in, err := env.mgr.CreateInstance(testOrgContext(t), env.projA.ID, pkg.ID, "")
 	require.NoError(t, err)
-	require.NoError(t, env.mgr.Enable(t.Context(), in.ID))
+	require.NoError(t, env.mgr.Enable(testOrgContext(t), in.ID))
 	handle := env.openPage(t, in)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/audit" {

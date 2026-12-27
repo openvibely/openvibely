@@ -27,9 +27,9 @@ func TestResponsesRemainContinuous(t *testing.T) {
 					require.NoError(t, err)
 					changes = append(changes, models.ConversationChange{ItemID: fmt.Sprintf("display:%02d", i), Position: int64(i), Lane: models.ConversationDisplay, Operation: models.ConversationPut, Payload: raw, MutationID: fmt.Sprintf("msg-%d", i)})
 				}
-				_, err := h.execRepo.AppendConversationChanges(t.Context(), models.ConversationOwner{ExecutionID: execution.ID}, changes)
+				_, err := h.execRepo.AppendConversationChanges(targetOwnerContext(t), models.ConversationOwner{ExecutionID: execution.ID}, changes)
 				require.NoError(t, err)
-				require.NoError(t, h.execRepo.Complete(t.Context(), execution.ID, status, "", "terminal error", 0, 0))
+				require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), execution.ID, status, "", "terminal error", 0, 0))
 				path := "/tasks/" + task.ID
 				fragment := "/tasks/" + task.ID + "/thread/executions/" + execution.ID + "/fragment"
 				if category == models.CategoryChat {
@@ -74,12 +74,12 @@ func TestOutputWindowProjectScopeAndContinuation(t *testing.T) {
 	task := createTask(t, h, project.ID, "thread", func(task *models.Task) { task.Category = models.CategoryChat })
 	execution := createExec(t, h, task.ID, agent.ID)
 	output := "fixture_oldest_marker\n" + strings.Repeat("text\n[Using tool: shell]\n[Tool shell done]\n"+strings.Repeat("x", 10000)+"\n[/Tool]\n", 150) + "latest\n"
-	require.NoError(t, h.execRepo.Complete(t.Context(), execution.ID, models.ExecCompleted, output, "", 0, 0))
+	require.NoError(t, h.execRepo.Complete(targetOwnerContext(t), execution.ID, models.ExecCompleted, output, "", 0, 0))
 	initial := htmxGet(e, "/chat?project_id="+project.ID)
 	require.Equal(t, http.StatusOK, initial.Code)
 	require.Contains(t, initial.Body.String(), "latest")
 	require.False(t, strings.Contains(initial.Body.String(), "fixture_oldest_marker"), "initial response loaded the full history")
-	execution, err := h.loadDisplayExecution(t.Context(), execution.ID)
+	execution, err := h.loadDisplayExecution(targetOwnerContext(t), execution.ID)
 	require.NoError(t, err)
 	require.NotNil(t, execution.DisplayTail)
 	tail := execution.DisplayTail

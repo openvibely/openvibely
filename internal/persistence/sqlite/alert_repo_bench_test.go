@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 )
 
@@ -146,7 +147,7 @@ func TestAlertListFilteredNewest100UsesProjectOrderIndex(t *testing.T) {
 	db := newAlertBenchDB(t)
 	seedAlertBenchFixture(t, db)
 	repo := NewAlertRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	productionQuery := `SELECT ` + alertSelectColumns + ` FROM alerts WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
 

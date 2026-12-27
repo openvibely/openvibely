@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -15,7 +16,7 @@ func TestChatAttachmentRepo_ListByExecutionIDs(t *testing.T) {
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
 	attachRepo := NewChatAttachmentRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{ProjectID: "default", Title: "Attach Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "test"}
 	taskRepo.Create(ctx, task)
@@ -87,7 +88,7 @@ func TestChatAttachmentRepo_CleanupOrphanedFiles_NoUploadsDir(t *testing.T) {
 	repo := NewChatAttachmentRepo(db)
 
 	uploadsDir := filepath.Join(t.TempDir(), "missing-uploads")
-	count, err := repo.CleanupOrphanedFiles(context.Background(), uploadsDir)
+	count, err := repo.CleanupOrphanedFiles(persistence.WithServerMaintenance(t.Context()), uploadsDir)
 	if err != nil {
 		t.Fatalf("CleanupOrphanedFiles() should not error on nonexistent dir: %v", err)
 	}
@@ -103,7 +104,7 @@ func TestChatAttachmentRepo_CleanupOrphanedFiles_RelativeRootPreservesTrackedFil
 	taskRepo := NewTaskRepo(db, nil)
 	execRepo := NewExecutionRepo(db)
 	agentRepo := NewLLMConfigRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	task := &models.Task{
 		ProjectID: "default",

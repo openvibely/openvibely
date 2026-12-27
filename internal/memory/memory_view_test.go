@@ -22,7 +22,7 @@ func TestSelectedMemoryRuntimeToolsLoadsOnlySelectedMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rt := SelectedMemoryRuntimeTools(repo, []SelectedMemory{{File: "selected.md", Topic: "Route Topic", Summary: "Selected summary.", Snippet: "Route snippet."}})
+	rt := SelectedMemoryRuntimeToolsForDir(memoryDir, []SelectedMemory{{File: "selected.md", Topic: "Route Topic", Summary: "Selected summary.", Snippet: "Route snippet."}})
 	if rt == nil || !rt.HasDefinition("memory_view") {
 		t.Fatalf("expected memory_view runtime tool, got %#v", rt)
 	}

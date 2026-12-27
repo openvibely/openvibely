@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,7 +17,7 @@ import (
 
 func TestHandler_GetGlobalCapacity(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Set global worker count
 	h.workerSvc.Resize(5)
@@ -74,7 +74,7 @@ func TestHandler_GetGlobalCapacity_Unlimited(t *testing.T) {
 
 func TestHandler_GetGlobalCapacity_AtCapacity(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Set global worker count to 2
 	h.workerSvc.Resize(2)
@@ -113,7 +113,7 @@ func TestHandler_GetGlobalCapacity_AtCapacity(t *testing.T) {
 
 func TestHandler_GetProjectCapacities(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	agent := createAgent(t, llmConfigRepo)
 
@@ -201,7 +201,7 @@ func TestHandler_GetProjectCapacities(t *testing.T) {
 func TestHandler_GetProjectCapacitiesUsesCompactProjection(t *testing.T) {
 	h, e, _, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := stores.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	maxWorkers := 2
 	project := &models.Project{
@@ -268,7 +268,7 @@ func TestHandler_GetProjectCapacitiesUsesCompactProjection(t *testing.T) {
 
 func TestHandler_GetProjectCapacity(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	agent := createAgent(t, llmConfigRepo)
 
@@ -322,7 +322,7 @@ func TestHandler_GetProjectCapacity(t *testing.T) {
 
 func TestHandler_GetProjectCapacity_NoLimit(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := createAgent(t, llmConfigRepo)
 
@@ -356,8 +356,8 @@ func TestHandler_GetProjectCapacity_NoLimit(t *testing.T) {
 }
 
 func TestHandler_ProjectCapacityCollectionAndDetailUseIdenticalMapping(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	h, e, llmConfigRepo := setupStreamingHandler(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	agent := createAgent(t, llmConfigRepo)
 
 	maxWorkers := 2
@@ -434,7 +434,7 @@ func TestHandler_ProjectCapacityCollectionAndDetailPreserveJSONBytes(t *testing.
 	}
 
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h.workerSvc.SetProjectRepo(h.projectRepo)
 	h.workerSvc.Resize(10)
 	projects := make([]*models.Project, len(tests))
@@ -513,7 +513,7 @@ func TestHandler_ProjectCapacityInheritedLimitsOmitAvailableSlots(t *testing.T) 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h, e, _ := setupTestHandler(t)
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 			project := &models.Project{Name: "Inherited Limit", MaxWorkers: tt.maxWorkers}
 			require.NoError(t, h.projectRepo.Create(ctx, project))
@@ -575,7 +575,7 @@ func TestHandler_ProjectCapacityRepositoryErrors(t *testing.T) {
 
 func TestHandler_ProjectCapacityPendingCountFailureFallsBackToEmptyCounts(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	maxWorkers := 2
 	project := &models.Project{Name: "Pending Fallback", MaxWorkers: &maxWorkers}
@@ -616,7 +616,7 @@ func TestHandler_ProjectCapacityPendingCountFailureFallsBackToEmptyCounts(t *tes
 
 func TestHandler_GetModelCapacities(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create agents with different worker limits
 	agent1 := &models.LLMConfig{
@@ -729,7 +729,7 @@ func TestHandler_GetModelCapacities(t *testing.T) {
 func TestHandler_GetModelCapacitiesUsesCompactWorkerProjection(t *testing.T) {
 	h, e, llmConfigRepo, stores := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := stores.IO
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	teststores.ClearLLMConfigs(t, stores.LLMConfigs)
 
 	alpha := &models.LLMConfig{
@@ -788,7 +788,7 @@ func TestHandler_GetModelCapacitiesUsesCompactWorkerProjection(t *testing.T) {
 
 func TestHandler_GetModelCapacity_NoLimit(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:       "Unlimited Model",
@@ -818,7 +818,7 @@ func TestHandler_GetModelCapacity_NoLimit(t *testing.T) {
 
 func TestHandler_GetModelCapacity_OverCapacityClampsAvailableSlots(t *testing.T) {
 	h, e, llmConfigRepo, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	agent := &models.LLMConfig{
 		Name:       "Over-capacity Model",

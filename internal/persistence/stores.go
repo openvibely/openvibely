@@ -477,7 +477,7 @@ type LifecycleStore interface {
 	FindExecutionByIdempotencyKey(ctx context.Context, key string) (*models.LifecycleExecution, error)
 	GetExecutionForTaskProject(ctx context.Context, taskID string, executionID string, projectID string) (*models.LifecycleExecution, bool, error)
 	HooksByAgent(ctx context.Context, agentID string) ([]models.AgentLifecycleHook, error)
-	HooksForWhen(ctx context.Context, when models.LifecycleWhen) ([]models.AgentLifecycleHook, error)
+	HooksForWhen(ctx context.Context, when models.LifecycleWhen, projectID string) ([]models.AgentLifecycleHook, error)
 	ListExecutionEventsForProject(ctx context.Context, lifecycleExecutionID string, projectID string) ([]models.LifecycleExecutionEvent, bool, error)
 	ListExecutionsForTaskNewerPage(ctx context.Context, taskID string, limit int, afterValue string) (models.LifecycleExecutionPage, error)
 	ListExecutionsForTaskPage(ctx context.Context, taskID string, limit int, cursorValue string) (models.LifecycleExecutionPage, error)
@@ -802,7 +802,7 @@ type ThreadInputStore interface {
 	ClaimQueuedForChatExecution(ctx context.Context, inputID string, task *models.Task, exec *models.Execution, slackContext *models.SlackTaskContext, emailContext *models.EmailTaskContext, discordContext *models.DiscordTaskContext) error
 	ClaimQueuedForTaskExecutionWithModel(ctx context.Context, inputID string, exec *models.Execution, expectedAgentID *string, agent *models.LLMConfig) error
 	ClaimQueuedForPageExecution(context.Context, string, *models.Execution) error
-	ClearProviderSteering(ctx context.Context, steeringIDs []string) error
+	ClearProviderSteering(ctx context.Context, runExecutionID string, steeringIDs []string) error
 	CommitLocalSteering(ctx context.Context, commit LocalSteeringCommit) error
 	ConvertQueuedToSteering(ctx context.Context, id string, runExecutionID string, expectedTurnID string) (*models.ThreadInput, error)
 	CreateQueued(ctx context.Context, input *models.ThreadInput) error
@@ -820,7 +820,7 @@ type ThreadInputStore interface {
 	ListRecoverableQueuedChatProjectIDsAfter(ctx context.Context, afterProjectID string, limit int) ([]string, error)
 	ListRecoverableQueuedTaskIDsAfter(ctx context.Context, afterTaskID string, limit int) ([]string, error)
 	MarkApplied(ctx context.Context, id string, runExecutionID string, turnID string) error
-	MarkProviderSteeringAmbiguous(ctx context.Context, steeringIDs []string) error
+	MarkProviderSteeringAmbiguous(ctx context.Context, runExecutionID string, steeringIDs []string) error
 	PreparePendingSteering(ctx context.Context, runExecutionID string, turnID string) ([]models.ThreadInput, error)
 	PreparePendingTextSteering(ctx context.Context, runExecutionID string, turnID string) ([]models.ThreadInput, error)
 	ReleaseExpiredEditHolds(ctx context.Context) ([]models.ThreadInput, error)

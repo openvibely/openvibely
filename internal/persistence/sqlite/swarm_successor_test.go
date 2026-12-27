@@ -12,7 +12,7 @@ func TestPrepareSwarmSuccessorAtomicAuditAndScope(t *testing.T) {
 	for _, role := range []models.SwarmRole{models.SwarmRoleReviewer, models.SwarmRoleMerger, models.SwarmRoleLegacyIntegrator} {
 		t.Run(string(role), func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ctx := t.Context()
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 			tasks := NewTaskRepo(db, nil)
 			parent := models.Task{ProjectID: "default", Title: "Parent", Priority: 2, Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent}

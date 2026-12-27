@@ -4,6 +4,8 @@
     'use strict';
     // Capture bare launch routes before the sidebar adds project_id. Explicit
     // Tasks links must retain their requested project, search and filters.
+    const resumingOrganization = ['/tasks', '/organization'].includes(location.pathname) && location.search === '?resume=organization';
+    if (resumingOrganization) history.replaceState(history.state, '', location.pathname);
     const bareTasksLaunch = !location.search && (location.pathname === '/tasks' || location.pathname === '/');
     const desktopLaunch = location.pathname === '/tasks/new' && !location.search &&
         !document.referrer && document.documentElement.dataset.openvibelyRuntime === 'desktop';
@@ -21,10 +23,11 @@
         }
         let model, host = null, hostElement = null, rendering = false, restoring = false, mounting = false, structure = "";
         // Old browser history entries can still reference the source server.
+        const workspaceKey = window.openVibelyWorkspacePrefix || '';
         const moves = new Map();
-        try { for (const [id, target] of JSON.parse(sessionStorage.getItem('workspace-task-moves') || '[]')) moves.set(id, target); } catch (_) {}
+        try { for (const [id, target] of JSON.parse(sessionStorage.getItem(workspaceKey + 'workspace-task-moves') || '[]')) moves.set(id, target); } catch (_) {}
         const deletedTasks = new Set();
-        try { for (const id of JSON.parse(sessionStorage.getItem('workspace-deleted-tasks') || '[]')) if (typeof id === 'string') deletedTasks.add(id); } catch (_) {}
+        try { for (const id of JSON.parse(sessionStorage.getItem(workspaceKey + 'workspace-deleted-tasks') || '[]')) if (typeof id === 'string') deletedTasks.add(id); } catch (_) {}
         function withoutDeleted(state) {
             if (!window.openVibelyWorkspaceTabs.validate(state)) return state;
             const clean = window.openVibelyWorkspaceTabs.create(state);
@@ -35,10 +38,32 @@
             for (const tab of clean.snapshot().tabs) for (const ref of tab.tasks || []) if (deletedTasks.has(ref.task_id)) clean.close(tab.id, ref.task_id);
             return clean.snapshot();
         }
+        function availableTabs(saved, available) {
+            if (!available) return saved;
+            const clean = window.openVibelyWorkspaceTabs.create(saved);
+            for (const tab of saved.tabs) for (const ref of tab.tasks || []) {
+                if (!available(ref.project_id)) clean.close(tab.id, ref.task_id);
+            }
+            const remaining = clean.snapshot();
+            const removed = remaining.tabs.filter(tab => tab.kind === 'project' && !available(tab.project_id));
+            // Open a fallback before closing the last project so valid tasks survive.
+            const lostSelection = removed.some(tab => tab.id === remaining.selected);
+            if (lostSelection || !remaining.tabs.some(tab => tab.kind === 'project' && available(tab.project_id))) {
+                clean.openProject(options.project());
+                if (!lostSelection) clean.select(remaining.selected);
+            }
+            for (const tab of removed) clean.close(tab.id);
+            const state = clean.snapshot();
+            return JSON.stringify(state) === JSON.stringify(saved) ? saved : state;
+        }
         function initial() {
             let saved = window.openVibelyRecoveredProjectPreferences?.workspace_tabs;
             if (!saved) { try { saved = JSON.parse(document.documentElement.dataset.workspaceTabs || 'null'); } catch (_) {} }
-            if (window.openVibelyWorkspaceTabs.validate(saved)) return saved;
+            if (window.openVibelyWorkspaceTabs.validate(saved)) {
+                const state = availableTabs(saved, options.available);
+                if (state !== saved) persist(state);
+                return state;
+            }
             const ids = options.projects();
             if (!ids.length) ids.push(options.project());
             return {version: 1, selected: 'project:' + options.project(), tabs: ids.map(id => ({id: 'project:' + id, kind: 'project', project_id: id}))};
@@ -128,7 +153,7 @@
         }
         const paneViews = new Map();
         const viewNames = new Set(['chat', 'changes', 'details', 'schedules', 'chaining', 'attachments', 'lifecycle', 'computer']);
-        function viewKey(ref) { return 'task-pane-view-' + ref.project_id + ':' + ref.task_id; }
+        function viewKey(ref) { return workspaceKey + 'task-pane-view-' + ref.project_id + ':' + ref.task_id; }
         function viewsFor(entry, fromURL) {
             let requested = {};
             if (fromURL) { try { requested = JSON.parse(new URLSearchParams(location.search).get('pane_views') || '{}') || {}; } catch (_) {} }
@@ -385,7 +410,7 @@
             }
             deletedTasks.add(data.task_id);
             invalidateDrag(data.task_id, owner?.id);
-            try { sessionStorage.setItem('workspace-deleted-tasks', JSON.stringify([...deletedTasks])); } catch (_) {}
+            try { sessionStorage.setItem(workspaceKey + 'workspace-deleted-tasks', JSON.stringify([...deletedTasks])); } catch (_) {}
             if (!owner) {
                 const fromSchedule = host?.origin(data.task_id)?.get('from') === 'schedule';
                 host?.discard(data.task_id);
@@ -854,7 +879,7 @@
             for (const [id, prior] of moves) if (prior.task_id === taskID) moves.set(id, target);
             moves.set(taskID, target);
             invalidateDrag(taskID, tabID);
-            try { sessionStorage.setItem('workspace-task-moves', JSON.stringify([...moves])); } catch (_) {}
+            try { sessionStorage.setItem(workspaceKey + 'workspace-task-moves', JSON.stringify([...moves])); } catch (_) {}
         }
         window.addEventListener('live-task-state', event => {
             const {tasks, snapshot} = event.detail;
@@ -869,6 +894,7 @@
             for (const [id, previous] of [...moves]) {
                 const task = tasks[id];
                 if (task?.project_id && !tasks[previous.task_id] && !model.owner(previous.task_id)) {
+                    transferStoredDraft(previous.task_id, id);
                     rememberMove(previous.task_id, id, task.project_id);
                 }
             }
@@ -879,11 +905,24 @@
             if (pickers.some(node => node.dataset.taskId === taskID)) return;
             const destination = pickers.find(node => node.dataset.taskId === targetID)?.closest('form');
             const input = destination?.querySelector('[name="message"]');
-            const drafts = window._taskThreadDrafts;
+            const drafts = window._taskThreadDrafts ||= {};
             const from = 'task-thread-draft-' + taskID, to = 'task-thread-draft-' + targetID;
-            if (drafts?.[from] && !(input?.value || drafts[to])) {
+            const draftPrefix = workspaceKey + 'openvibely-';
+            // A move notification can arrive after a reload, before either editor mounts.
+            for (const key of [from, to]) {
+                if (drafts[key] !== undefined) continue;
+                try {
+                    const saved = sessionStorage.getItem(draftPrefix + key);
+                    if (saved !== null) drafts[key] = saved;
+                } catch (_) {}
+            }
+            if (drafts[from] && !(input?.value || drafts[to])) {
                 drafts[to] = drafts[from];
                 delete drafts[from];
+                try {
+                    sessionStorage.setItem(draftPrefix + to, drafts[to]);
+                    sessionStorage.removeItem(draftPrefix + from);
+                } catch (_) {}
                 if (input) {
                     input.value = drafts[to];
                     input.dispatchEvent(new Event('input', {bubbles: true}));
@@ -895,15 +934,15 @@
             const pastes = window._ovPasteDrafts ||= {};
             function read(key) {
                 if (pastes[key]) return pastes[key];
-                try { return JSON.parse(sessionStorage.getItem(key) || '[]'); } catch (_) { return []; }
+                try { return JSON.parse(sessionStorage.getItem(workspaceKey + key) || '[]'); } catch (_) { return []; }
             }
             const items = read(oldKey), existing = read(newKey);
             if (!Array.isArray(items) || !items.length || !Array.isArray(existing) || existing.length) return;
             pastes[newKey] = items;
-            delete pastes[oldKey];
             try {
-                sessionStorage.setItem(newKey, JSON.stringify(items));
-                sessionStorage.removeItem(oldKey);
+                sessionStorage.setItem(workspaceKey + newKey, JSON.stringify(items));
+                sessionStorage.removeItem(workspaceKey + oldKey);
+                delete pastes[oldKey];
             } catch (_) { /* In-memory drafts still work when session storage is unavailable. */ }
             destination?._refreshPastedTextDraft?.();
         }
@@ -981,6 +1020,13 @@
             decorate, sync, activate, projectSelected, projectReturnPath, currentConversation, drop, previewDrop, clearDropPreview, openMenu, deleteTask, revalidateProject,
             snapshot: () => model.snapshot(),
             task: id => model.snapshot().tabs.find(tab => tab.id === id && tab.kind === 'task')?.tasks[0],
+            reconcileAvailability(available) {
+                const saved = model.snapshot();
+                const state = availableTabs(saved, available);
+                if (state === saved) return;
+                model = window.openVibelyWorkspaceTabs.create(state, changed);
+                changed(state);
+            },
             reconcileProjects(ids) {
                 const state = model.snapshot();
                 const old = new Map(state.tabs.filter(tab => tab.kind === 'project').map(tab => [tab.project_id, tab]));

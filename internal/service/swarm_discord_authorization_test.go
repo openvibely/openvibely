@@ -25,7 +25,7 @@ func TestManualSwarmStartRejectsRevokedDiscordBeforeStateChanges(t *testing.T) {
 	svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, worker)
 	require.NoError(t, env.DiscordAuth.DeleteForProject(owner, "default", entry.ID))
 	require.Error(t, svc.StartPlanner(owner, parent.ID), "owner caller cannot replace saved sender")
-	saved, err := env.Tasks.GetByID(ctx, parent.ID)
+	saved, err := env.Tasks.GetByID(owner, parent.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.CategoryBacklog, saved.Category)
 	require.Equal(t, models.StatusPending, saved.Status)
@@ -51,9 +51,9 @@ func TestSwarmReuseRejectsIndependentlyRevokedChild(t *testing.T) {
 				child.Status = models.StatusPending
 			}
 			require.NoError(t, env.Tasks.Create(admitted, &child))
-			beforeParent, err := env.Tasks.GetByID(ctx, parent.ID)
+			beforeParent, err := env.Tasks.GetByID(owner, parent.ID)
 			require.NoError(t, err)
-			beforeChild, err := env.Tasks.GetByID(ctx, child.ID)
+			beforeChild, err := env.Tasks.GetByID(owner, child.ID)
 			require.NoError(t, err)
 			worker := NewWorkerService(nil, 1, env.Projects)
 			worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
@@ -73,12 +73,12 @@ func TestSwarmReuseRejectsIndependentlyRevokedChild(t *testing.T) {
 				_, err = svc.RerunRole(owner, parent.ID, role)
 				require.Error(t, err)
 			}
-			saved, err := env.Tasks.GetByID(ctx, parent.ID)
+			saved, err := env.Tasks.GetByID(owner, parent.ID)
 			require.NoError(t, err)
 			require.Equal(t, parent.Category, saved.Category)
 			require.Equal(t, parent.Status, saved.Status)
 			require.Equal(t, beforeParent.SwarmConfig, saved.SwarmConfig)
-			savedChild, err := env.Tasks.GetByID(ctx, child.ID)
+			savedChild, err := env.Tasks.GetByID(owner, child.ID)
 			require.NoError(t, err)
 			require.Equal(t, child.Category, savedChild.Category)
 			require.Equal(t, child.Status, savedChild.Status)
@@ -102,9 +102,9 @@ func TestSwarmReuseRejectsIndependentlyRevokedChild(t *testing.T) {
 				}
 				require.Error(t, err)
 				require.True(t, reached, "revocation must occur after service preflight")
-				afterParent, err := env.Tasks.GetByID(ctx, parent.ID)
+				afterParent, err := env.Tasks.GetByID(owner, parent.ID)
 				require.NoError(t, err)
-				afterChild, err := env.Tasks.GetByID(ctx, child.ID)
+				afterChild, err := env.Tasks.GetByID(owner, child.ID)
 				require.NoError(t, err)
 				require.Equal(t, beforeParent, afterParent)
 				require.Equal(t, beforeChild, afterChild)
@@ -145,7 +145,7 @@ func TestSwarmCompletionRejectsRevokedSourceOrSuccessor(t *testing.T) {
 				require.NoError(t, env.Tasks.Create(sourceCtx, &source))
 				target := models.Task{ProjectID: "default", Title: "Successor", Category: models.CategoryBacklog, Status: models.StatusCompleted, Priority: 2, ParentTaskID: &parent.ID, SwarmRole: role}
 				require.NoError(t, env.Tasks.Create(targetCtx, &target))
-				before, err := env.Tasks.GetByID(ctx, target.ID)
+				before, err := env.Tasks.GetByID(owner, target.ID)
 				require.NoError(t, err)
 				worker := NewWorkerService(nil, 1, env.Projects)
 				worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
@@ -172,7 +172,7 @@ func TestSwarmCompletionRejectsRevokedSourceOrSuccessor(t *testing.T) {
 					t.Fatal("revoked successor was submitted")
 				default:
 				}
-				after, err := env.Tasks.GetByID(ctx, target.ID)
+				after, err := env.Tasks.GetByID(owner, target.ID)
 				require.NoError(t, err)
 				require.Equal(t, before.Status, after.Status)
 				require.Equal(t, before.Category, after.Category)
@@ -212,8 +212,8 @@ func (s *swarmBeforeRerunStore) PreparePlannerFollowup(ctx context.Context, pare
 func TestActiveLaneSwarmStartIsAtomicAndRechecksSavedSender(t *testing.T) {
 	for _, revoked := range []bool{false, true} {
 		env := teststores.New(t)
-		ctx := t.Context()
-		owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+		ctx := testOrgContext(t)
+		owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 		entry := &models.DiscordAuthorizedUser{ProjectID: "default", DiscordUserID: "123456789"}
 		require.NoError(t, env.DiscordAuth.Create(owner, entry))
 		require.NoError(t, env.DiscordAuth.BindApplicationUser(owner, "default", entry.ID, models.BootstrapUserID))
@@ -231,7 +231,7 @@ func TestActiveLaneSwarmStartIsAtomicAndRechecksSavedSender(t *testing.T) {
 			}
 		}
 		err := taskSvc.MoveTasksToActiveLane(owner, "default", []persistence.ActiveLaneTaskMove{{ID: parent.ID, ExpectedCategory: parent.Category, ExpectedStatus: parent.Status}}, models.StatusRunning)
-		saved, loadErr := env.Tasks.GetByID(ctx, parent.ID)
+		saved, loadErr := env.Tasks.GetByID(owner, parent.ID)
 		require.NoError(t, loadErr)
 		planner, plannerErr := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
 		require.NoError(t, plannerErr)
@@ -270,7 +270,7 @@ func TestParentFollowupFirstPlannerRejectsLateRevocationWithoutPartialState(t *t
 	admitted := models.WithDiscordIngressIdentity(owner, models.DiscordIngressIdentity{ProjectID: "default", ExternalUserID: entry.DiscordUserID, UserID: models.BootstrapUserID})
 	parent := models.Task{ProjectID: "default", Title: "Followup swarm", Category: models.CategoryCompleted, Status: models.StatusCompleted, Priority: 2, SwarmRole: models.SwarmRoleParent, SwarmConfig: `{"generation":1}`}
 	require.NoError(t, env.Tasks.Create(admitted, &parent))
-	before, err := env.Tasks.GetByID(ctx, parent.ID)
+	before, err := env.Tasks.GetByID(owner, parent.ID)
 	require.NoError(t, err)
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
@@ -282,10 +282,10 @@ func TestParentFollowupFirstPlannerRejectsLateRevocationWithoutPartialState(t *t
 	}}
 	require.Error(t, svc.HandleParentFollowup(owner, parent.ID, "more work"))
 	require.True(t, reached, "revocation must occur after service preflight")
-	after, err := env.Tasks.GetByID(ctx, parent.ID)
+	after, err := env.Tasks.GetByID(owner, parent.ID)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	planner, err := env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	planner, err := env.Tasks.FindSwarmChildByRole(owner, parent.ID, models.SwarmRolePlanner)
 	require.NoError(t, err)
 	require.Nil(t, planner)
 
@@ -293,16 +293,16 @@ func TestParentFollowupFirstPlannerRejectsLateRevocationWithoutPartialState(t *t
 	require.NoError(t, env.DiscordAuth.BindApplicationUser(owner, "default", entry.ID, models.BootstrapUserID))
 	svc.taskRepo = env.Tasks
 	require.NoError(t, svc.HandleParentFollowup(owner, parent.ID, "more work"))
-	after, err = env.Tasks.GetByID(ctx, parent.ID)
+	after, err = env.Tasks.GetByID(owner, parent.ID)
 	require.NoError(t, err)
 	cfg, err := models.ParseSwarmConfig(after.SwarmConfig)
 	require.NoError(t, err)
 	require.Equal(t, 2, cfg.Generation)
 	require.Equal(t, models.StatusBlocked, after.Status)
-	planner, err = env.Tasks.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
+	planner, err = env.Tasks.FindSwarmChildByRole(owner, parent.ID, models.SwarmRolePlanner)
 	require.NoError(t, err)
 	require.NotNil(t, planner)
-	planner, err = env.Tasks.GetByID(ctx, planner.ID)
+	planner, err = env.Tasks.GetByID(owner, planner.ID)
 	require.NoError(t, err)
 	require.Contains(t, planner.Prompt, "more work")
 }
@@ -334,8 +334,8 @@ func (s *swarmBeforePlanCommitStore) ApplySwarmPlan(ctx context.Context, commit 
 
 func TestPlanApplicationIsAtomicAndRunsAsSavedPlannerIdentity(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx := testOrgContext(t)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	entry := &models.DiscordAuthorizedUser{ProjectID: "default", DiscordUserID: "123456789"}
 	require.NoError(t, env.DiscordAuth.Create(owner, entry))
 	require.NoError(t, env.DiscordAuth.BindApplicationUser(owner, "default", entry.ID, models.BootstrapUserID))
@@ -353,9 +353,9 @@ func TestPlanApplicationIsAtomicAndRunsAsSavedPlannerIdentity(t *testing.T) {
 		{Title: "Backend", Prompt: "Build backend", WorkerKind: "backend", Ownership: []string{"internal/a"}, Isolation: "worktree", Required: true},
 		{Title: "Frontend", Prompt: "Build frontend", WorkerKind: "frontend", Ownership: []string{"web"}, Isolation: "worktree", Required: true},
 	}}
-	beforeParent, err := env.Tasks.GetByID(ctx, parent.ID)
+	beforeParent, err := env.Tasks.GetByID(owner, parent.ID)
 	require.NoError(t, err)
-	beforePlanner, err := env.Tasks.GetByID(ctx, planner.ID)
+	beforePlanner, err := env.Tasks.GetByID(owner, planner.ID)
 	require.NoError(t, err)
 
 	reached := false
@@ -368,10 +368,10 @@ func TestPlanApplicationIsAtomicAndRunsAsSavedPlannerIdentity(t *testing.T) {
 	children, err := env.Tasks.ListSwarmChildren(ctx, parent.ID)
 	require.NoError(t, err)
 	require.Len(t, children, 1, "no worker or reviewer survives a rejected plan")
-	afterParent, err := env.Tasks.GetByID(ctx, parent.ID)
+	afterParent, err := env.Tasks.GetByID(owner, parent.ID)
 	require.NoError(t, err)
 	require.Equal(t, beforeParent, afterParent)
-	afterPlanner, err := env.Tasks.GetByID(ctx, planner.ID)
+	afterPlanner, err := env.Tasks.GetByID(owner, planner.ID)
 	require.NoError(t, err)
 	require.Equal(t, beforePlanner, afterPlanner)
 	select {
@@ -396,7 +396,7 @@ func TestPlanApplicationIsAtomicAndRunsAsSavedPlannerIdentity(t *testing.T) {
 			require.Contains(t, child.WorktreeBranch, shortID(child.ID), "worktree is named from the committed ID")
 		}
 	}
-	planned, err := env.Tasks.GetByID(ctx, planner.ID)
+	planned, err := env.Tasks.GetByID(owner, planner.ID)
 	require.NoError(t, err)
 	require.Equal(t, "planned", planned.SwarmStatus)
 	require.Equal(t, models.StatusCompleted, planned.Status)
@@ -422,7 +422,7 @@ func TestPlanApplicationIsAtomicAndRunsAsSavedPlannerIdentity(t *testing.T) {
 
 func TestCommittedPlanWorkersAreRecoverableBeforeSubmission(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	svc := NewSwarmService(NewTaskService(env.Tasks, nil, nil), env.Tasks, env.Executions, nil)
 	parent, err := svc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Recover plan", Prompt: "Build", MaxWorkers: 2})
 	require.NoError(t, err)

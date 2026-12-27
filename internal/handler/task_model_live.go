@@ -27,7 +27,7 @@ func (hub *taskPreferenceHub) watch(ctx context.Context, server string) (chan st
 	if hub.watches == nil {
 		hub.watches = make(map[chan struct{}]remoteSessionKey)
 	}
-	hub.watches[ch] = remoteSessionKey{persistence.PreferenceUser(ctx), server}
+	hub.watches[ch] = remoteSessionKey{remote.SessionOwner(ctx), server}
 	hub.Unlock()
 	return ch, func() { hub.Lock(); delete(hub.watches, ch); hub.Unlock() }
 }

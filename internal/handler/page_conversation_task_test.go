@@ -39,7 +39,7 @@ func TestPageConversationAdapters(t *testing.T) {
 			newContext := func() echo.Context {
 				req := httptest.NewRequest(method, pluginAPI(env.inA.ID, env.projA.ID, "/chat/thread")+"&taskId=client-query", nil)
 				req.Header.Set("HX-Request", "true")
-				c := env.e.NewContext(req, httptest.NewRecorder())
+				c := env.e.NewContext(req.WithContext(targetOwnerContext(t)), httptest.NewRecorder())
 				c.SetPath(path)
 				c.SetParamNames("instanceId", "execId", "inputId", "extra")
 				c.SetParamValues(env.inA.ID, "execution", "input", "preserved")
@@ -57,7 +57,7 @@ func TestPageConversationAdapters(t *testing.T) {
 			}
 			require.Empty(t, c.Param("taskId"))
 			env.openPage(t, env.inA)
-			taskID, err := env.mgr.Store().GetConversationTask(t.Context(), env.inA.ID)
+			taskID, err := env.mgr.Store().GetConversationTask(targetOwnerContext(t), env.inA.ID)
 			require.NoError(t, err)
 			require.NotEmpty(t, taskID)
 			for _, existingTaskParam := range []bool{false, true} {

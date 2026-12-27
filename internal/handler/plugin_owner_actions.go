@@ -28,6 +28,10 @@ type pluginOperationArgs struct {
 type pluginOperationResult struct{ Warning, EnableError string }
 
 var actPluginOperation = defineAction("plugin.operation", func(h *Handler, ctx context.Context, a pluginOperationArgs) (string, authz.Permission, error) {
+	// Remote actions must verify the grant on the owning server.
+	if err := h.requireServerAdmin(ctx); err != nil {
+		return "", authz.Manage, err
+	}
 	if a.AgentID != "" {
 		agent, err := h.agentRepo.GetByID(ctx, a.AgentID)
 		if err != nil {

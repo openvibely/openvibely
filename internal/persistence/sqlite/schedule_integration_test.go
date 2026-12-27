@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -23,7 +24,7 @@ func TestScheduleLifecycle_WeeklyCreatedInPast(t *testing.T) {
 		Category:  "scheduled",
 		Status:    "pending",
 	}
-	err := taskRepo.Create(context.Background(), task)
+	err := taskRepo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), task)
 	if err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
@@ -40,7 +41,7 @@ func TestScheduleLifecycle_WeeklyCreatedInPast(t *testing.T) {
 		Enabled:        true,
 	}
 
-	err = repo.Create(context.Background(), schedule)
+	err = repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), schedule)
 	if err != nil {
 		t.Fatalf("failed to create schedule: %v", err)
 	}
@@ -68,12 +69,12 @@ func TestScheduleLifecycle_WeeklyCreatedInPast(t *testing.T) {
 		t.Errorf("expected NextRun=%v, got %v", expectedNextRun, *nextRun)
 	}
 
-	err = repo.MarkRan(context.Background(), schedule.ID, now, nextRun)
+	err = repo.MarkRan(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), schedule.ID, now, nextRun)
 	if err != nil {
 		t.Fatalf("failed to mark as ran: %v", err)
 	}
 
-	reloaded, err := repo.GetByID(context.Background(), schedule.ID)
+	reloaded, err := repo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), schedule.ID)
 	if err != nil {
 		t.Fatalf("failed to reload: %v", err)
 	}

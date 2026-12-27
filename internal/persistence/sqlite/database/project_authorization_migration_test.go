@@ -1,7 +1,10 @@
 package database
 
 import (
+	"database/sql"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database/migrations"
@@ -9,11 +12,39 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAutomationInvocationMigrationDoesNotInventIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "invocation.db"))
+var authorizationBaseline struct {
+	once sync.Once
+	data []byte
+}
+
+// These cases exercise migration 224. Build its predecessor once, then give
+// each case its own file, connection, seed data and migration history.
+func openProjectAuthorizationFixture(t *testing.T, name string) *sql.DB {
+	t.Helper()
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	authorizationBaseline.once.Do(func() {
+		path := filepath.Join(t.TempDir(), "baseline.db")
+		db := openMigrationTestDB(t, path)
+		require.NoError(t, goose.UpTo(db, ".", 223))
+		// Close the only connection to checkpoint the WAL before copying.
+		require.NoError(t, db.Close())
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		authorizationBaseline.data = data
+	})
+	require.NotEmpty(t, authorizationBaseline.data)
+	path := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(path, authorizationBaseline.data, 0600))
+	db := openMigrationTestDB(t, path)
+	version, err := goose.GetDBVersion(db)
+	require.NoError(t, err)
+	require.EqualValues(t, 223, version)
+	return db
+}
+
+func TestAutomationInvocationMigrationDoesNotInventIdentity(t *testing.T) {
+	db := openProjectAuthorizationFixture(t, "invocation.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('existing','default','Existing task')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -27,10 +58,7 @@ func TestAutomationInvocationMigrationDoesNotInventIdentity(t *testing.T) {
 }
 
 func TestLaunchAuthorityMigrationDoesNotInventHistory(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "launch-authority.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "launch-authority.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('existing','default','Existing task')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -44,10 +72,7 @@ func TestLaunchAuthorityMigrationDoesNotInventHistory(t *testing.T) {
 }
 
 func TestAutomationPublisherMigrationDoesNotInventIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "publisher.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "publisher.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('existing','default','Existing task')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -61,10 +86,7 @@ func TestAutomationPublisherMigrationDoesNotInventIdentity(t *testing.T) {
 }
 
 func TestDiscordInvocationMigrationDoesNotInventIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "discord-invocation.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "discord-invocation.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('existing','default','Existing task')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -78,10 +100,7 @@ func TestDiscordInvocationMigrationDoesNotInventIdentity(t *testing.T) {
 }
 
 func TestDiscordPublisherMigrationDoesNotInventIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "discord-publisher.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "discord-publisher.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('existing','default','Existing task')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -95,10 +114,7 @@ func TestDiscordPublisherMigrationDoesNotInventIdentity(t *testing.T) {
 }
 
 func TestDiscordScheduleMigrationDoesNotInventProvenance(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "discord-schedule.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "discord-schedule.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('legacy-task','default','Legacy'); INSERT INTO schedules(id,task_id,run_at,repeat_type,repeat_interval,enabled) VALUES('legacy-schedule','legacy-task',datetime('now'),'daily',1,1)`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -113,10 +129,7 @@ func TestDiscordScheduleMigrationDoesNotInventProvenance(t *testing.T) {
 }
 
 func TestDiscordSenderMigrationDoesNotInferIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "discord.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "discord.db")
 	_, err := db.Exec(`INSERT INTO discord_authorized_users(id,project_id,discord_user_id,display_name) VALUES('legacy','default','123456789','owner')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -134,10 +147,7 @@ func TestDiscordSenderMigrationDoesNotInferIdentity(t *testing.T) {
 }
 
 func TestDiscordTaskProvenanceMigrationPreservesLegacyTasks(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "discord-task.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "discord-task.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title,created_via) VALUES('legacy','default','Legacy Discord','discord')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -155,10 +165,7 @@ func TestDiscordTaskProvenanceMigrationPreservesLegacyTasks(t *testing.T) {
 }
 
 func TestDiscordExecutionMigrationDoesNotInventEvidence(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "discord-execution.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "discord-execution.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('task','default','Legacy run'); INSERT INTO executions(id,task_id,status) VALUES('run','task','running')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -174,10 +181,7 @@ func TestDiscordExecutionMigrationDoesNotInventEvidence(t *testing.T) {
 }
 
 func TestDiscordInputMigrationPreservesUnboundQueue(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "discord-input.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "discord-input.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('task','default','Legacy queue'); INSERT INTO thread_inputs(id,scope,project_id,task_id,content,input_mode,input_status,queue_position) VALUES('input','task_thread','default','task','legacy','queued','pending',1)`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -193,10 +197,7 @@ func TestDiscordInputMigrationPreservesUnboundQueue(t *testing.T) {
 }
 
 func TestDiscordConsumedMigrationDoesNotInventEvidence(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "discord-consumed.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "discord-consumed.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('task','default','Steering');
  INSERT INTO executions(id,task_id,status) VALUES('run','task','running');
  INSERT INTO thread_inputs(id,scope,project_id,task_id,content,input_mode,input_status,queue_position,run_execution_id) VALUES
@@ -216,10 +217,7 @@ func TestDiscordConsumedMigrationDoesNotInventEvidence(t *testing.T) {
 }
 
 func TestExecutionGoalSnapshotMigrationPreservesExistingRunIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "execution-goal.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "execution-goal.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title,author_user_id) VALUES('saved-task','default','Existing schedule','departed-user');
  INSERT INTO executions(id,task_id) VALUES('saved-execution','saved-task');
  INSERT INTO schedules(id,task_id,run_at) VALUES('schedule','saved-task',datetime('now'));
@@ -239,10 +237,7 @@ func TestExecutionGoalSnapshotMigrationPreservesExistingRunIdentity(t *testing.T
 }
 
 func TestGitHubReviewerMigrationPreservesKnownEvidence(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "reviewers.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "reviewers.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('task','default','Review');
  INSERT INTO executions(id,task_id,status) VALUES('run','task','running');
  INSERT INTO task_pull_requests(id,task_id,pr_number,pr_url) VALUES('pr','task',42,'https://github.com/example/repo/pull/42');
@@ -274,10 +269,7 @@ func TestGitHubReviewerMigrationPreservesKnownEvidence(t *testing.T) {
 }
 
 func TestGitHubProviderReviewerMigrationRetainsAmbiguousEvidence(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "provider-reviewers.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "provider-reviewers.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('task','default','Review');
  INSERT INTO executions(id,task_id,status) VALUES('run','task','running');
  INSERT INTO thread_inputs(id,scope,project_id,task_id,content,input_mode,input_status,queue_position,run_execution_id) VALUES
@@ -306,10 +298,7 @@ func TestGitHubProviderReviewerMigrationRetainsAmbiguousEvidence(t *testing.T) {
 }
 
 func TestGitHubReviewerBindingMigrationDoesNotInventIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "bindings.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "bindings.db")
 	_, err := db.Exec(`INSERT INTO github_authorized_actors(github_login,github_user_id) VALUES('legacy',123)`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -327,10 +316,7 @@ func TestGitHubReviewerBindingMigrationDoesNotInventIdentity(t *testing.T) {
 }
 
 func TestGoalContinuationSnapshotMigrationPreservesUnattributedQueue(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "goal-snapshot.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "goal-snapshot.db")
 	_, err := db.Exec(`INSERT INTO projects (id, name) VALUES ('snapshot-project', 'Snapshot');
  INSERT INTO thread_inputs (id, scope, project_id, input_mode, content, queue_position, source, origin_agent)
  VALUES ('old-goal-input', 'task_thread', 'snapshot-project', 'queued', 'Continue', 1, 'system_agent', 'goal')`)
@@ -348,10 +334,7 @@ func TestGoalContinuationSnapshotMigrationPreservesUnattributedQueue(t *testing.
 }
 
 func TestProjectAuthorizationMigrationPreservesProjectsAndDefaults(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "project-access.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "project-access.db")
 	_, err := db.Exec(`INSERT INTO projects(id,name,repo_path) VALUES('existing','Existing','/repo')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -384,10 +367,7 @@ func TestProjectAuthorizationMigrationPreservesProjectsAndDefaults(t *testing.T)
 }
 
 func TestProjectAuthorizationMigrationPreservesTaskRunIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "run-identity.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "run-identity.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title,author_user_id) VALUES('old','default','Old',''),('named','default','Named','departed-user')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -408,10 +388,7 @@ func TestProjectAuthorizationMigrationPreservesTaskRunIdentity(t *testing.T) {
 }
 
 func TestProjectAuthorizationMigrationPreservesScheduleAndAdmissionIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "schedule-identity.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "schedule-identity.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title,author_user_id) VALUES('task','default','Scheduled','departed-user');
  INSERT INTO schedules(id,task_id,run_at) VALUES('schedule','task',datetime('now'));
  INSERT INTO executions(id,task_id,status) VALUES('execution','task','queued');
@@ -435,10 +412,7 @@ func TestProjectAuthorizationMigrationPreservesScheduleAndAdmissionIdentity(t *t
 }
 
 func TestProjectAuthorizationMigrationBackfillsWebhookOwner(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "webhook-identity.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "webhook-identity.db")
 	_, err := db.Exec(`INSERT INTO webhook_endpoints(id,project_id,name,path_token,secret) VALUES('hook','default','Existing','token','secret')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -452,10 +426,7 @@ func TestProjectAuthorizationMigrationBackfillsWebhookOwner(t *testing.T) {
 }
 
 func TestProjectAuthorizationMigrationPreservesGoalUser(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "goal-user.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "goal-user.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title,author_user_id) VALUES('task','default','Goal task','departed-user'); INSERT INTO task_goals(task_id,goal_id,objective,status) VALUES('task','goal','Finish','active')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -469,10 +440,7 @@ func TestProjectAuthorizationMigrationPreservesGoalUser(t *testing.T) {
 }
 
 func TestSlackExecutionMigrationDoesNotInventProvenance(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "slack-execution.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "slack-execution.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('legacy-task','default','Legacy'); INSERT INTO executions(id,task_id,status) VALUES('legacy-execution','legacy-task','queued')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -487,10 +455,7 @@ func TestSlackExecutionMigrationDoesNotInventProvenance(t *testing.T) {
 }
 
 func TestSlackInputMigrationPreservesLegacyQueue(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "queue.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "queue.db")
 	_, err := db.Exec(`INSERT INTO thread_inputs(id,scope,project_id,content,input_mode,input_status,queue_position) VALUES('legacy','chat','default','Continue','queued','pending',1)`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -505,10 +470,7 @@ func TestSlackInputMigrationPreservesLegacyQueue(t *testing.T) {
 }
 
 func TestSlackInvocationMigrationDoesNotInventIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "slack-invocation.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "slack-invocation.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('existing','default','Existing task')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -522,10 +484,7 @@ func TestSlackInvocationMigrationDoesNotInventIdentity(t *testing.T) {
 }
 
 func TestSlackPublisherMigrationDoesNotInventIdentity(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "slack-publisher.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "slack-publisher.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('existing','default','Existing task')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -539,10 +498,7 @@ func TestSlackPublisherMigrationDoesNotInventIdentity(t *testing.T) {
 }
 
 func TestSlackScheduleMigrationDoesNotInventProvenance(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "slack-schedule.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "slack-schedule.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('legacy-task','default','Legacy'); INSERT INTO schedules(id,task_id,run_at,repeat_type,repeat_interval,enabled) VALUES('legacy-schedule','legacy-task',datetime('now'),'daily',1,1)`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -557,10 +513,7 @@ func TestSlackScheduleMigrationDoesNotInventProvenance(t *testing.T) {
 }
 
 func TestSlackSenderMigrationPreservesUnboundUsers(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "slack.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "slack.db")
 	_, err := db.Exec(`INSERT INTO slack_authorized_users(id,project_id,slack_user_id) VALUES('legacy','default','U123')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -575,10 +528,7 @@ func TestSlackSenderMigrationPreservesUnboundUsers(t *testing.T) {
 }
 
 func TestSlackTaskMigrationDoesNotInventProvenance(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "slack-task.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "slack-task.db")
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title) VALUES('legacy-task','default','Legacy'); INSERT INTO executions(id,task_id,status) VALUES('legacy-execution','legacy-task','queued')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -593,10 +543,7 @@ func TestSlackTaskMigrationDoesNotInventProvenance(t *testing.T) {
 }
 
 func TestXSenderMigrationPreservesUnmappedAllowlist(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "sender.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "sender.db")
 	_, err := db.Exec(`INSERT INTO x_authorized_users(id,project_id,x_user_id,username) VALUES('old','default','123','old')`)
 	require.NoError(t, err)
 	require.NoError(t, goose.UpTo(db, ".", 224))
@@ -611,10 +558,7 @@ func TestXSenderMigrationPreservesUnmappedAllowlist(t *testing.T) {
 }
 
 func TestProjectAuthorizationMigrationFailureRollsBackWholeUpgrade(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "atomic-upgrade.db"))
-	goose.SetBaseFS(migrations.FS)
-	require.NoError(t, goose.SetDialect("sqlite3"))
-	require.NoError(t, goose.UpTo(db, ".", 223))
+	db := openProjectAuthorizationFixture(t, "atomic-upgrade.db")
 	// Force a conflict at the final table creation, after permission and identity backfills.
 	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title,author_user_id) VALUES('existing','default','Existing','departed-user');
  CREATE TABLE discord_publisher_provenance(sentinel TEXT);`)

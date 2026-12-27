@@ -41,7 +41,7 @@ func (r *SlackAuthRepo) ListByProject(ctx context.Context, projectID string) ([]
 
 // CountByProject returns the authorized Slack-user count for one project.
 func (r *SlackAuthRepo) CountByProject(ctx context.Context, projectID string) (int, error) {
-	return countRows(ctx, r.allowlist.db, "slack_authorized_users", "slack auth users")
+	return countLegacySenders(ctx, r.allowlist.db, "slack_authorized_users", "slack auth users")
 }
 
 // IsAuthorized checks whether a Slack user is authorized at the system channel level.

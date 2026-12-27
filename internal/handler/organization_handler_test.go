@@ -136,10 +136,10 @@ func TestOrganizationHTTPJoinRolesPreferencesAndRemoval(t *testing.T) {
 	}
 	bob, err := tc.stores.Organizations.UserByID(t.Context(), identity.UserID)
 	require.NoError(t, err)
-	ownPrefs, err := tc.stores.Organizations.Preferences(t.Context(), models.BootstrapUserID, []string{"ui.theme"})
+	ownPrefs, err := tc.stores.Organizations.Preferences(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), models.BootstrapUserID, []string{"ui.theme"})
 	require.NoError(t, err)
 	require.Equal(t, "dark", ownPrefs["ui.theme"])
-	bobPrefs, err := tc.stores.Organizations.Preferences(t.Context(), bob.UserID, []string{"ui.theme"})
+	bobPrefs, err := tc.stores.Organizations.Preferences(models.WithPrincipal(t.Context(), bob.Principal), bob.UserID, []string{"ui.theme"})
 	require.NoError(t, err)
 	require.Equal(t, "light", bobPrefs["ui.theme"])
 	lastOwner := orgRequest(e, http.MethodPost, "/organization/members/"+models.BootstrapUserID, url.Values{"action": {"remove"}}, ownerCookie)
@@ -177,6 +177,7 @@ func TestOrganizationMemberRemovalClosesWebSocket(t *testing.T) {
 	require.NoError(t, err)
 	member, err := s.Accept(t.Context(), invite, "socket-user", "socket-password-long", "")
 	require.NoError(t, err)
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, "default", member.UserID, "viewer"))
 	token, err := s.NewSession(t.Context(), member.UserID, time.Hour)
 	require.NoError(t, err)
 	server := httptest.NewServer(e)
@@ -220,6 +221,9 @@ func TestOrganizationHostedLogoutRevokesSignedCookie(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, orgRequest(e, http.MethodGet, "/auth/me", nil, cookie).Code)
 	require.NoError(t, h.organizationSvc.RegisterHostedSession(t.Context(), token, models.BootstrapUserID, claims.ExpiresAt))
 	require.Equal(t, http.StatusOK, orgRequest(e, http.MethodGet, "/auth/me", nil, cookie).Code)
+	created := orgRequest(e, "POST", "/organization/create", url.Values{"name": {"Hosted studio"}}, cookie)
+	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
+	require.Contains(t, orgRequest(e, "GET", "/auth/me", nil, cookie).Body.String(), `"org_name":"Hosted studio"`)
 	// This fixture switched from local to hosted with a persisted local grant.
 	page := orgRequest(e, "GET", "/settings/account", nil, cookie)
 	require.Equal(t, http.StatusOK, page.Code)
@@ -475,7 +479,7 @@ func TestOrganizationPendingPreferencesRequireMatchingAccount(t *testing.T) {
 				}
 				rec := httptest.NewRecorder()
 				e.ServeHTTP(rec, req)
-				prefs, err := tc.stores.Organizations.Preferences(t.Context(), id, []string{"ui.project_locations"})
+				prefs, err := tc.stores.Organizations.Preferences(models.WithPrincipal(t.Context(), models.Principal{UserID: id, OrgID: models.DefaultOrgID}), id, []string{"ui.project_locations"})
 				require.NoError(t, err)
 				if expected != id {
 					require.Equal(t, http.StatusConflict, rec.Code)
@@ -738,10 +742,10 @@ func TestOrganizationPublicRequestsCannotSelectOrganization(t *testing.T) {
 	require.Equal(t, "other", session.OrgID)
 	require.Equal(t, models.BootstrapUserID, session.UserID)
 
-	// A valid internal session must not authenticate public HTTP requests.
+	// The stored session selects the organization. Untrusted request hints cannot.
 	secondary := &http.Cookie{Name: auth.DefaultCookieName, Value: token}
-	require.Equal(t, http.StatusUnauthorized, orgRequest(e, http.MethodGet, "/auth/me", nil, secondary).Code)
-	require.Equal(t, http.StatusFound, orgRequest(e, http.MethodGet, "/organization", nil, secondary).Code)
+	require.Equal(t, http.StatusOK, orgRequest(e, http.MethodGet, "/auth/me", nil, secondary).Code)
+	require.Equal(t, http.StatusOK, orgRequest(e, http.MethodGet, "/organization", nil, secondary).Code)
 
 	login := orgRequest(e, http.MethodPost, "/login?org_id=other", url.Values{"username": {"alice"}, "password": {"alice-password-long"}, "org_id": {"other"}}, nil)
 	cookie := orgCookie(t, login)
@@ -757,10 +761,10 @@ func TestOrganizationPublicRequestsCannotSelectOrganization(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &identity))
 	require.Equal(t, models.DefaultOrgID, identity.OrgID)
-	require.Empty(t, identity.Menu.CreatePath)
-	require.Len(t, identity.Menu.Memberships, 1)
+	require.Equal(t, "/organization/create", identity.Menu.CreatePath)
+	require.Len(t, identity.Menu.Memberships, 2)
 	require.Equal(t, models.DefaultOrgID, identity.Menu.Memberships[0].ID)
-	for _, path := range []string{"/organizations", "/organization/switch", "/api/organizations", "/api/organizations/switch"} {
+	for _, path := range []string{"/organizations", "/api/organizations", "/api/organizations/switch"} {
 		require.Equal(t, http.StatusNotFound, orgRequest(e, http.MethodPost, path, url.Values{"org_id": {"other"}}, cookie).Code, path)
 	}
 }

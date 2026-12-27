@@ -13,6 +13,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOrganizationAuthOffStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		allowed      bool
+	}{
+		{"local owner only", `INSERT INTO org_memberships VALUES('second','local-owner','owner')`, true},
+		{"additional member", `INSERT INTO org_memberships VALUES('second','local-owner','owner'),('second','bob','member')`, false},
+		{"different owner", `INSERT INTO org_memberships VALUES('second','bob','owner')`, false},
+		{"missing owner", `INSERT INTO org_memberships VALUES('second','local-owner','member')`, false},
+		{"empty organization", "", false},
+		{"disabled owner", `INSERT INTO org_memberships VALUES('second','local-owner','owner'); UPDATE users SET disabled=1 WHERE id='local-owner'`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
+ INSERT INTO users(id,username) VALUES('bob','bob'); ` + tc.change)
+			require.NoError(t, err)
+			s := service.NewOrganizationService(NewOrganizationRepo(db), "secret")
+			err = s.Bootstrap(t.Context(), "", "", false)
+			if tc.allowed {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "authentication cannot be disabled")
+			}
+			require.NoError(t, s.BootstrapAccounts(t.Context(), "", "", true))
+		})
+	}
+}
+
 func TestOrganizationMembershipScope(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	r := NewOrganizationRepo(db)
@@ -42,12 +71,12 @@ func TestOrganizationMembershipScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, invites, 1)
 	require.ErrorIs(t, r.RevokeInvitation(ctx, alice, invites[0].ID), persistence.ErrNotFound)
-	_, err = s.Accept(ctx, invite, "alice", "alice-password", "")
-	require.ErrorIs(t, err, persistence.ErrInvitationInvalid)
 	primaryWatch, secondWatch := s.WatchJoins(org.ID), s.WatchJoins("second")
 	defer primaryWatch.Close()
 	defer secondWatch.Close()
-	joined, err := s.Accept(other, invite, "alice", "alice-password", "")
+	primary, err := s.Login(ctx, "alice", "alice-password", time.Hour)
+	require.NoError(t, err)
+	joined, err := s.Accept(ctx, invite, "alice", "alice-password", "")
 	require.NoError(t, err)
 	require.Empty(t, primaryWatch.Drain())
 	require.Len(t, secondWatch.Drain(), 1)
@@ -70,9 +99,7 @@ func TestOrganizationMembershipScope(t *testing.T) {
 	members, err := r.Members(other)
 	require.NoError(t, err)
 	require.Len(t, members, 2)
-	primary, err := s.Login(ctx, "alice", "alice-password", time.Hour)
-	require.NoError(t, err)
-	secondary, err := s.Login(other, "alice", "alice-password", time.Hour)
+	secondary, err := s.Login(ctx, "alice", "alice-password", time.Hour)
 	require.NoError(t, err)
 	require.NoError(t, r.ChangeMember(bob, "bob", alice, "admin", false))
 	current, err := s.Session(ctx, secondary)
@@ -159,8 +186,11 @@ func TestOrganizationDemotionAndServerAdminUsability(t *testing.T) {
 	require.NoError(t, err)
 	other := models.WithPrincipal(ctx, models.Principal{UserID: alice, OrgID: "second", Role: "owner"})
 	bob := models.WithPrincipal(ctx, models.Principal{UserID: "bob", OrgID: "second", Role: "owner"})
-	// Carol cannot sign in through the public login. Alice is still the last usable admin.
-	require.ErrorIs(t, r.ChangeMember(ctx, "bob", alice, "", true), persistence.ErrLastServerAdmin)
+	// Carol can sign in through her secondary membership.
+	require.NoError(t, r.SetServerAdmin(ctx, alice, alice, false))
+	carol := models.WithPrincipal(ctx, models.Principal{UserID: "carol", OrgID: "second"})
+	require.ErrorIs(t, r.SetServerAdmin(carol, "carol", "carol", false), persistence.ErrLastServerAdmin)
+	require.NoError(t, r.SetServerAdmin(carol, "carol", alice, true))
 	require.ErrorIs(t, r.SetServerAdmin(bob, "bob", "bob", true), persistence.ErrOrgDenied)
 	require.ErrorIs(t, r.SetServerAdmin(bob, alice, "bob", true), persistence.ErrOrgDenied)
 	now := time.Now().Unix()

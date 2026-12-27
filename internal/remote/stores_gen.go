@@ -75,6 +75,7 @@ var paramNames = map[string]map[string][]string{
 		"AcceptInvitation":         {"tokenHash", "now", "newUser", "existingUserID", "sessionHash"},
 		"BindHostedOwner":          {"subject", "email"},
 		"Bootstrap":                {"username", "hash"},
+		"CanDisableAuthentication": {},
 		"ChangeMember":             {"actorID", "userID", "role", "remove"},
 		"ChangePassword":           {"userID", "oldHash", "newHash", "sessionHash"},
 		"ComparePreferences":       {"userID", "expected", "values", "guards"},
@@ -82,14 +83,17 @@ var paramNames = map[string]map[string][]string{
 		"CreateSession":            {"tokenHash", "userID", "expiresAt", "verifiedHash"},
 		"ExtendSession":            {"tokenHash", "now", "expiresAt"},
 		"InitializeServerAdmin":    {"authOff"},
+		"InvitationOrganization":   {"hash", "now"},
 		"Invitations":              {},
 		"Members":                  {},
+		"Memberships":              {},
 		"Organization":             {},
 		"Preferences":              {"userID", "keys"},
 		"RenameOrganization":       {"actor", "name"},
 		"RevokeInvitation":         {"actorID", "id"},
 		"RevokeSession":            {"hash"},
 		"SaveOrganizationSettings": {"actor", "orgID", "originalName", "name", "roles"},
+		"SelectOrganization":       {"sessionHash", "orgID", "createName"},
 		"ServerAccounts":           {"actorID"},
 		"SessionUser":              {"tokenHash", "now"},
 		"SetPreferences":           {"userID", "values"},
@@ -475,7 +479,7 @@ var paramNames = map[string]map[string][]string{
 		"FindExecutionByIdempotencyKey":  {"key"},
 		"GetExecutionForTaskProject":     {"taskID", "executionID", "projectID"},
 		"HooksByAgent":                   {"agentID"},
-		"HooksForWhen":                   {"when"},
+		"HooksForWhen":                   {"when", "projectID"},
 		"ListExecutionEventsForProject":  {"lifecycleExecutionID", "projectID"},
 		"ListExecutionsForTaskNewerPage": {"taskID", "limit", "afterValue"},
 		"ListExecutionsForTaskPage":      {"taskID", "limit", "cursorValue"},
@@ -820,7 +824,7 @@ var paramNames = map[string]map[string][]string{
 		"ClaimQueuedForChatExecution":              {"inputID", "task", "exec", "slackContext", "emailContext", "discordContext"},
 		"ClaimQueuedForPageExecution":              {"inputID", "exec"},
 		"ClaimQueuedForTaskExecutionWithModel":     {"inputID", "exec", "expectedAgentID", "agent"},
-		"ClearProviderSteering":                    {"steeringIDs"},
+		"ClearProviderSteering":                    {"runExecutionID", "steeringIDs"},
 		"CloseWorkerSteering":                      {"runExecutionID"},
 		"CommitLocalSteering":                      {"commit"},
 		"ConvertQueuedToSteering":                  {"id", "runExecutionID", "expectedTurnID"},
@@ -840,7 +844,7 @@ var paramNames = map[string]map[string][]string{
 		"ListRecoverableQueuedChatProjectIDsAfter": {"afterProjectID", "limit"},
 		"ListRecoverableQueuedTaskIDsAfter":        {"afterTaskID", "limit"},
 		"MarkApplied":                              {"id", "runExecutionID", "turnID"},
-		"MarkProviderSteeringAmbiguous":            {"steeringIDs"},
+		"MarkProviderSteeringAmbiguous":            {"runExecutionID", "steeringIDs"},
 		"PreparePendingSteering":                   {"runExecutionID", "turnID"},
 		"PreparePendingTextSteering":               {"runExecutionID", "turnID"},
 		"ReleaseExpiredEditHolds":                  {},
@@ -968,6 +972,13 @@ func (s *OrganizationStore) Bootstrap(ctx context.Context, a1 string, a2 string)
 	return s.local.Bootstrap(ctx, a1, a2)
 }
 
+func (s *OrganizationStore) CanDisableAuthentication(ctx context.Context) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Organizations", "CanDisableAuthentication", []any{}, func() []any { r0, r1 = s.local.CanDisableAuthentication(ctx); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.CanDisableAuthentication(ctx)
+}
+
 func (s *OrganizationStore) ChangeMember(ctx context.Context, a1 string, a2 string, a3 string, a4 bool) (r0 error) {
 	if s.r.Remote(ctx, "Organizations", "ChangeMember", []any{a1, a2, a3, a4}, func() []any { r0 = s.local.ChangeMember(ctx, a1, a2, a3, a4); return []any{r0} }, &r0) {
 		return
@@ -1017,6 +1028,13 @@ func (s *OrganizationStore) InitializeServerAdmin(ctx context.Context, a1 bool) 
 	return s.local.InitializeServerAdmin(ctx, a1)
 }
 
+func (s *OrganizationStore) InvitationOrganization(ctx context.Context, a1 string, a2 int64) (r0 *models.Organization, r1 error) {
+	if s.r.Remote(ctx, "Organizations", "InvitationOrganization", []any{a1, a2}, func() []any { r0, r1 = s.local.InvitationOrganization(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.InvitationOrganization(ctx, a1, a2)
+}
+
 func (s *OrganizationStore) Invitations(ctx context.Context) (r0 []models.OrgInvitation, r1 error) {
 	if s.r.Remote(ctx, "Organizations", "Invitations", []any{}, func() []any { r0, r1 = s.local.Invitations(ctx); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -1029,6 +1047,13 @@ func (s *OrganizationStore) Members(ctx context.Context) (r0 []models.OrgUser, r
 		return
 	}
 	return s.local.Members(ctx)
+}
+
+func (s *OrganizationStore) Memberships(ctx context.Context) (r0 []models.OrganizationMembership, r1 error) {
+	if s.r.Remote(ctx, "Organizations", "Memberships", []any{}, func() []any { r0, r1 = s.local.Memberships(ctx); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.Memberships(ctx)
 }
 
 func (s *OrganizationStore) Organization(ctx context.Context) (r0 *models.Organization, r1 error) {
@@ -1071,6 +1096,13 @@ func (s *OrganizationStore) SaveOrganizationSettings(ctx context.Context, a1 str
 		return
 	}
 	return s.local.SaveOrganizationSettings(ctx, a1, a2, a3, a4, a5)
+}
+
+func (s *OrganizationStore) SelectOrganization(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "Organizations", "SelectOrganization", []any{a1, a2, a3}, func() []any { r0 = s.local.SelectOrganization(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SelectOrganization(ctx, a1, a2, a3)
 }
 
 func (s *OrganizationStore) ServerAccounts(ctx context.Context, a1 string) (r0 []models.ServerAccount, r1 error) {
@@ -3682,11 +3714,11 @@ func (s *LifecycleStore) HooksByAgent(ctx context.Context, a1 string) (r0 []mode
 	return s.local.HooksByAgent(ctx, a1)
 }
 
-func (s *LifecycleStore) HooksForWhen(ctx context.Context, a1 models.LifecycleWhen) (r0 []models.AgentLifecycleHook, r1 error) {
-	if s.r.Remote(ctx, "Lifecycle", "HooksForWhen", []any{a1}, func() []any { r0, r1 = s.local.HooksForWhen(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+func (s *LifecycleStore) HooksForWhen(ctx context.Context, a1 models.LifecycleWhen, a2 string) (r0 []models.AgentLifecycleHook, r1 error) {
+	if s.r.Remote(ctx, "Lifecycle", "HooksForWhen", []any{a1, a2}, func() []any { r0, r1 = s.local.HooksForWhen(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
-	return s.local.HooksForWhen(ctx, a1)
+	return s.local.HooksForWhen(ctx, a1, a2)
 }
 
 func (s *LifecycleStore) ListExecutionEventsForProject(ctx context.Context, a1 string, a2 string) (r0 []models.LifecycleExecutionEvent, r1 bool, r2 error) {
@@ -6036,11 +6068,11 @@ func (s *ThreadInputStore) ClaimQueuedForTaskExecutionWithModel(ctx context.Cont
 	return s.local.ClaimQueuedForTaskExecutionWithModel(ctx, a1, a2, a3, a4)
 }
 
-func (s *ThreadInputStore) ClearProviderSteering(ctx context.Context, a1 []string) (r0 error) {
-	if s.r.Remote(ctx, "ThreadInputs", "ClearProviderSteering", []any{a1}, func() []any { r0 = s.local.ClearProviderSteering(ctx, a1); return []any{r0} }, &r0) {
+func (s *ThreadInputStore) ClearProviderSteering(ctx context.Context, a1 string, a2 []string) (r0 error) {
+	if s.r.Remote(ctx, "ThreadInputs", "ClearProviderSteering", []any{a1, a2}, func() []any { r0 = s.local.ClearProviderSteering(ctx, a1, a2); return []any{r0} }, &r0) {
 		return
 	}
-	return s.local.ClearProviderSteering(ctx, a1)
+	return s.local.ClearProviderSteering(ctx, a1, a2)
 }
 
 func (s *ThreadInputStore) CloseWorkerSteering(ctx context.Context, a1 string) (r0 []models.ThreadInput, r1 error) {
@@ -6180,11 +6212,11 @@ func (s *ThreadInputStore) MarkApplied(ctx context.Context, a1 string, a2 string
 	return s.local.MarkApplied(ctx, a1, a2, a3)
 }
 
-func (s *ThreadInputStore) MarkProviderSteeringAmbiguous(ctx context.Context, a1 []string) (r0 error) {
-	if s.r.Remote(ctx, "ThreadInputs", "MarkProviderSteeringAmbiguous", []any{a1}, func() []any { r0 = s.local.MarkProviderSteeringAmbiguous(ctx, a1); return []any{r0} }, &r0) {
+func (s *ThreadInputStore) MarkProviderSteeringAmbiguous(ctx context.Context, a1 string, a2 []string) (r0 error) {
+	if s.r.Remote(ctx, "ThreadInputs", "MarkProviderSteeringAmbiguous", []any{a1, a2}, func() []any { r0 = s.local.MarkProviderSteeringAmbiguous(ctx, a1, a2); return []any{r0} }, &r0) {
 		return
 	}
-	return s.local.MarkProviderSteeringAmbiguous(ctx, a1)
+	return s.local.MarkProviderSteeringAmbiguous(ctx, a1, a2)
 }
 
 func (s *ThreadInputStore) PreparePendingSteering(ctx context.Context, a1 string, a2 string) (r0 []models.ThreadInput, r1 error) {

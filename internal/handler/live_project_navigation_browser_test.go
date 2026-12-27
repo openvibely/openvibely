@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,7 +39,7 @@ func TestLiveWebSocketBrowserCachedProjectNavigation(t *testing.T) {
 func testCachedProjectNavigation(t *testing.T, chrome string, completedFragment bool) {
 	tc := NewStoreTestContext(t)
 	tc.handler.SetExecutionStreamHub(events.NewExecutionStreamHub())
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	first := createRunningChatStreamExecution(t, tc, "partial")
 	secondProject := models.Project{Name: "Project B"}
 	require.NoError(t, tc.projectRepo.Create(ctx, &secondProject))
@@ -131,9 +130,9 @@ window.addEventListener('load',async()=>{
 			t.Error("unexpected HTTP execution discovery")
 			http.NotFound(w, r)
 		case "/events/ws":
-			e.ServeHTTP(w, r)
+			e.ServeHTTP(w, bootstrapRequest(r))
 		case "/test/output":
-			require.NoError(t, tc.execRepo.Complete(r.Context(), first.ID, models.ExecCompleted, "partial live", "", 0, 0))
+			require.NoError(t, tc.execRepo.Complete(bootstrapRequest(r).Context(), first.ID, models.ExecCompleted, "partial live", "", 0, 0))
 			tc.handler.executionStreamHub.CloseTerminal(first.ID, models.ExecCompleted, "")
 			w.WriteHeader(http.StatusNoContent)
 		case "/test/release":
@@ -637,9 +636,9 @@ func liveChatWithPendingEdits(t *testing.T) (string, *TestContext, *models.Execu
 	first := createChatStreamExecution(t, tc, models.ExecCompleted, models.StatusCompleted, "visible-reply", "")
 	active := createRunningChatStreamExecution(t, tc, "partial")
 	queued := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: active.ID, AgentConfigID: active.AgentConfigID, InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: "queued follow-up"}
-	require.NoError(t, tc.handler.threadInputRepo.CreateQueued(t.Context(), queued))
+	require.NoError(t, tc.handler.threadInputRepo.CreateQueued(targetOwnerContext(t), queued))
 	steering := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: active.ID, AgentConfigID: active.AgentConfigID, InputMode: models.ThreadInputModeSteering, InputStatus: models.ThreadInputPending, TurnID: active.ID, ExpectedTurnID: active.ID, Content: "pending steering"}
-	require.NoError(t, tc.handler.threadInputRepo.CreateSteeringForActiveExecution(t.Context(), steering, active.ID))
+	require.NoError(t, tc.handler.threadInputRepo.CreateSteeringForActiveExecution(targetOwnerContext(t), steering, active.ID))
 	return chrome, tc, first, queued, steering
 }
 
@@ -1074,7 +1073,7 @@ func TestLiveWebSocketBrowserReviewComments(t *testing.T) {
 		t.Skip("Chrome not installed")
 	}
 	h, app, repo, exec, _, id := setupReviewHandler(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	task, err := h.taskRepo.GetByID(ctx, id)
 	require.NoError(t, err)
 	path := "/tasks/" + id

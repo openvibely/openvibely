@@ -520,7 +520,7 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 	// This ensures consistent behavior (runtime action tools, proper completion ordering,
 	// ChatResponseDone broadcast) regardless of whether the message came from web, API, or Telegram.
 	// The client receives 201 immediately and polls GET /api/chat/message/:id for the result.
-	if err := h.startStreamingResponse(streamingResponseParams{
+	if err := h.startStreamingResponse(ctx, streamingResponseParams{
 		ExecID:            exec.ID,
 		TaskID:            task.ID,
 		Message:           message,

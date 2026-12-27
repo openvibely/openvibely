@@ -12,7 +12,7 @@ import (
 func TestCheckpointRevisionTracksPayloadAndSessionChanges(t *testing.T) {
 	db, repo, _ := conversationTestRepo(t)
 	createCheckpointTask(t, db, "revision")
-	ctx := persistence.WithCheckpointRows(context.Background())
+	ctx := persistence.WithCheckpointRows(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	cp := models.ChatCompactionCheckpoint{ScopeType: "task", ScopeID: "revision", ModelConfigID: "model", CompatibilityKey: "compatible", ProviderStateJSON: `[{"role":"user","content":"first"}]`}
 	require.NoError(t, repo.UpsertChatCompactionCheckpoint(ctx, cp))
 	got, version, err := repo.GetChatCompactionCheckpointIfChanged(ctx, "task", "revision", "")

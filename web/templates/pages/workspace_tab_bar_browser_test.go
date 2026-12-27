@@ -289,7 +289,7 @@ func TestBrowserFunctional_WorkspaceTabMoveAlreadyOpen(t *testing.T) {
 }
 
 func TestBrowserFunctional_WorkspaceTabExternalMove(t *testing.T) {
-	for _, mode := range []string{"external-import", "external-retirement", "external-reconnect", "external-inactive", "external-inactive-existing", "external-missed"} {
+	for _, mode := range []string{"external-import", "external-roundtrip", "external-retirement", "external-reconnect", "external-inactive", "external-inactive-existing", "external-missed"} {
 		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
 	}
 }
@@ -826,7 +826,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		b.waitFor("sidebar and typed strip ready", fmt.Sprintf(`String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===%d)`, len(tasks)), "true")
 		if deletedSide == "split-mention" {
 			b.click(`[data-workspace-tab="task:left"]`)
-			b.waitFor("shared project split with a task mention", `String(document.getElementById('project-selector').value==='`+currentProject+`' && document.querySelectorAll('[data-task-pane]').length===2 && !!document.querySelector('[data-task-thread-view] [data-task-mention=right]'))`, "true")
+			b.waitFor("shared project split with a task mention", `String(document.getElementById('project-selector').value==='`+currentProject+`' && document.querySelectorAll('[data-task-pane]').length===2 && document.querySelector('[data-task-thread-view] [data-task-mention=right]')?.checkVisibility({visibilityProperty:true}))`, "true")
 			require.Equal(t, "false", b.evaluate(`String(openVibelyTaskTabs.openTaskLink('/tasks/right?project_id=p2'))`))
 			b.evaluate(`window.originalPanes=[...document.querySelectorAll('[data-task-pane]')];'ready'`)
 			b.click(`[data-task-thread-view] [data-task-mention=right]`)
@@ -2163,13 +2163,9 @@ sessionStorage.setItem('openvibely-task-thread-attachments-` + movedID + `-paste
 			if deletedSide == "external-inactive-existing" {
 				want = "destination draft"
 			}
-			wantText := want
-			if deletedSide == "external-missed" {
-				wantText = "" // Typed drafts are memory-only. Pasted attachments survive reload.
-			}
-			b.waitFor("moved draft text", `document.querySelector('[data-task-pane] [name=message]')?.value`, wantText)
+			b.waitFor("moved draft text", `document.querySelector('[data-task-pane] [name=message]')?.value`, want)
 			b.waitFor("moved pasted text", `String(document.querySelector('[data-task-pane] .ov-paste-title')?.textContent.startsWith('`+want+`'))`, "true")
-			if deletedSide == "external-inactive" && b.evaluate(`String(!Object.hasOwn(_taskThreadDrafts,sourceKey) && !_ovPasteDrafts[pasteKey] && !sessionStorage.getItem(pasteKey))`) != "true" {
+			if deletedSide == "external-inactive" && b.evaluate(`String(!Object.hasOwn(_taskThreadDrafts,sourceKey) && !sessionStorage.getItem('openvibely-'+sourceKey) && !_ovPasteDrafts[pasteKey] && !sessionStorage.getItem(pasteKey))`) != "true" {
 				t.Fatal("transferred draft still stored under old task ID")
 			}
 			return
@@ -2470,6 +2466,7 @@ openVibelyLive.computer=(project,task,...args)=>{
 			b.waitFor("left selected", `openVibelyTaskTabs.snapshot().selected`, "task:left")
 			b.evaluate(`openVibelyTaskTabs.moveTask('right','` + remoteID + `','` + remoteProject + `');document.querySelector('[data-close-workspace-task="` + remoteID + `"]').click();'closed'`)
 			b.waitFor("closed remote tab", `String(openVibelyTaskTabs.movedTask('right')?.task_id==='`+remoteID+`' && !document.querySelector('[data-close-workspace-task="`+remoteID+`"]'))`, "true")
+			b.evaluate(`sessionStorage.setItem('openvibely-task-thread-draft-` + remoteID + `','edited while remote');'stored'`)
 			if deletedSide == "return-live" {
 				b.evaluate(`window.dispatchEvent(new CustomEvent('live-task-state',{detail:{tasks:{right:{project_id:'p2'}}}}));'returned'`)
 			} else {
@@ -2482,6 +2479,7 @@ openVibelyLive.computer=(project,task,...args)=>{
 			b.waitFor("left restored", `String(!!window.openVibelyTaskTabs?.currentConversation() && !!document.querySelector('[data-task-list-row=right]'))`, "true")
 			drag(`[data-task-list-row=right]`, `#main-content`)
 			b.waitFor("returned task can split after reload", `String(!!document.querySelector('.workspace-paired-tab') && !!document.querySelector('[data-task-pane][data-task-id=right]'))`, "true")
+			b.waitFor("closed task draft follows the return", `document.querySelector('[data-task-pane][data-task-id=right] [name=message]')?.value || ''`, "edited while remote")
 			return
 		}
 		if deletedSide == "last-visited" {
@@ -2769,12 +2767,16 @@ window.oldTask='` + rightID + `';window.newTask='` + movedID + `';'ready'`)
 			if external {
 				b.evaluate(`const input=document.querySelector('[data-task-server-switch][data-task-id="'+oldTask+'"]').closest('form').querySelector('[name=message]');
 input.value='external draft';input.dispatchEvent(new Event('input',{bubbles:true}));
+if (` + fmt.Sprint(deletedSide == "external-roundtrip") + `) {
+ const clipboard=new DataTransfer();clipboard.setData('text/plain','original log '.repeat(600));
+ input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
+}
 if (` + fmt.Sprint(deletedSide == "external-reconnect") + `) {
  const originalFetch=window.fetch;
  window.fetch=(url,opts)=>originalFetch(url,{...opts,headers:{...opts?.headers,'X-Test-Reconnect':'1'}});
  openVibelyTaskTabs.revalidateProject('p2').finally(()=>window.fetch=originalFetch);
 } else {
-const imported=` + fmt.Sprint(deletedSide == "external-import") + `;
+const imported=` + fmt.Sprint(deletedSide == "external-import" || deletedSide == "external-roundtrip") + `;
 window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_moved:true,task_id:imported?newTask:oldTask,project_id:imported?'r-bbbbbbbbbbbbbbbb-p2':'p2'}}));}
 'external move'`)
 			} else {
@@ -2798,6 +2800,26 @@ lastVisited(movedInput);'previous task'`)
 			b.waitFor("shortcut returns to the new server", `String(document.activeElement===movedInput && `+movedPair+`)`, "true")
 			b.reload()
 			b.waitFor("moved pair restored", `String(typeof leftPane==='undefined' && `+movedPair+`)`, "true")
+			if deletedSide == "external-roundtrip" {
+				b.evaluate(`const reply=document.querySelector('[data-task-pane][data-task-id="` + movedID + `"] [name=message]');
+reply.form.querySelector('[aria-label="Edit pasted text"]').click();
+const dialog=document.querySelector('dialog[open]');
+dialog.querySelector('textarea').value='updated log';
+Array.from(dialog.querySelectorAll('button')).find(button=>button.textContent==='Save').click();
+reply.value='edited on second server';reply.dispatchEvent(new Event('input',{bubbles:true}));
+document.querySelector('a[data-nav-base="/tasks"]').click();'leave'`)
+				b.waitFor("composer unmounted before return", `String(!!document.querySelector('[data-project-page]') && !document.querySelector('[data-task-pane]'))`, "true")
+				b.evaluate(`openVibelyTaskTabs.moveTask('` + movedID + `','` + rightID + `','p2');'returned'`)
+				b.waitFor("latest draft follows return move", `sessionStorage.getItem('openvibely-task-thread-draft-`+rightID+`') || ''`, "edited on second server")
+				require.Equal(t, "true", b.evaluate(`String(!sessionStorage.getItem('openvibely-task-thread-draft-`+movedID+`'))`))
+				require.Equal(t, "updated log", b.evaluate(`JSON.parse(sessionStorage.getItem('openvibely-task-thread-attachments-`+rightID+`-pasted-text'))?.[0]?.text.slice(0,20)`))
+				require.Equal(t, "true", b.evaluate(`String(!sessionStorage.getItem('openvibely-task-thread-attachments-`+movedID+`-pasted-text'))`))
+				require.Eventually(t, func() bool {
+					mu.Lock()
+					defer mu.Unlock()
+					return strings.Contains(saved, `"task_id":"`+rightID+`"`) && !strings.Contains(saved, `"task_id":"`+movedID+`"`)
+				}, 5*time.Second, 20*time.Millisecond, "returned task saved on original server")
+			}
 			return
 		}
 		if side, ok := strings.CutPrefix(deletedSide, "keyboard-"); ok {
@@ -3044,6 +3066,9 @@ lastVisited(movedInput);'previous task'`)
 		return
 	}
 	if deletedSide == "handoff" || external {
+		if deletedSide == "external-roundtrip" {
+			movedID, rightID = rightID, movedID
+		}
 		if !strings.Contains(saved, `"task_id":"`+movedID+`"`) || strings.Contains(saved, `"task_id":"`+rightID+`"`) {
 			t.Fatal("incorrect handoff state", saved)
 		}

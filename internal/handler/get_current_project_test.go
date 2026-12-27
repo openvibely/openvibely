@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"context"
-
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -30,12 +28,12 @@ func TestMutationProjectID(t *testing.T) {
 	newContext := func(path string) echo.Context {
 		e := echo.New()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
-		return e.NewContext(req, httptest.NewRecorder())
+		return e.NewContext(bootstrapRequest(req), httptest.NewRecorder())
 	}
 
 	t.Run("explicit project is trimmed and wins", func(t *testing.T) {
 		h, _, _ := setupProjectTestHandlerWithStores(t)
-		if err := h.settingsRepo.Set(context.Background(), uiPreferenceSelectedProjectIDKey, " saved-project "); err != nil {
+		if err := h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, " saved-project "); err != nil {
 			t.Fatalf("failed to save selected project preference: %v", err)
 		}
 
@@ -47,7 +45,7 @@ func TestMutationProjectID(t *testing.T) {
 
 	t.Run("saved project is trimmed", func(t *testing.T) {
 		h, _, _ := setupProjectTestHandlerWithStores(t)
-		if err := h.settingsRepo.Set(context.Background(), uiPreferenceSelectedProjectIDKey, " saved-project "); err != nil {
+		if err := h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, " saved-project "); err != nil {
 			t.Fatalf("failed to save selected project preference: %v", err)
 		}
 
@@ -80,7 +78,7 @@ func TestMutationProjectID(t *testing.T) {
 
 func TestGetCurrentProjectID_ExplicitDefaultOverridesSavedProject(t *testing.T) {
 	h, projectSvc := setupProjectTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	saved := &models.Project{Name: "Saved other project"}
 	if err := projectSvc.Create(ctx, saved); err != nil {
@@ -93,7 +91,7 @@ func TestGetCurrentProjectID_ExplicitDefaultOverridesSavedProject(t *testing.T) 
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/alerts?project_id=default", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 
 	got, err := h.getCurrentProjectID(c)
 	if err != nil {
@@ -106,7 +104,7 @@ func TestGetCurrentProjectID_ExplicitDefaultOverridesSavedProject(t *testing.T) 
 
 func TestGetCurrentProjectID_EmptyFallbackUsesSelectorProjection(t *testing.T) {
 	h, projectSvc, db := setupProjectTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	projects, err := projectSvc.ListSelectorOptions(ctx)
 	if err != nil {
@@ -124,7 +122,7 @@ func TestGetCurrentProjectID_EmptyFallbackUsesSelectorProjection(t *testing.T) {
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/alerts", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 
 	got, err := h.getCurrentProjectID(c)
 	if err != nil {
@@ -152,7 +150,7 @@ func TestGetCurrentProjectID_InvalidIDIsRejected(t *testing.T) {
 
 func TestGetCurrentProjectID_EmptyUsesSavedSelectedProject(t *testing.T) {
 	h, projectSvc := setupProjectTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	project := &models.Project{Name: "Saved Project"}
 	if err := projectSvc.Create(ctx, project); err != nil {
@@ -165,7 +163,7 @@ func TestGetCurrentProjectID_EmptyUsesSavedSelectedProject(t *testing.T) {
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/alerts", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 
 	got, err := h.getCurrentProjectID(c)
 	if err != nil {
@@ -178,7 +176,7 @@ func TestGetCurrentProjectID_EmptyUsesSavedSelectedProject(t *testing.T) {
 
 func TestGetCurrentProjectID_ExplicitProjectOverridesSavedSelectedProject(t *testing.T) {
 	h, projectSvc := setupProjectTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	saved := &models.Project{Name: "Saved Project"}
 	explicit := &models.Project{Name: "Explicit Project"}
@@ -195,7 +193,7 @@ func TestGetCurrentProjectID_ExplicitProjectOverridesSavedSelectedProject(t *tes
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+explicit.ID, nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 
 	got, err := h.getCurrentProjectID(c)
 	if err != nil {
@@ -208,7 +206,7 @@ func TestGetCurrentProjectID_ExplicitProjectOverridesSavedSelectedProject(t *tes
 
 func TestGetCurrentProjectID_StaleSavedProjectFallsBackToFirst(t *testing.T) {
 	h, projectSvc := setupProjectTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	projects, _ := projectSvc.List(ctx)
 	firstID := ""
@@ -222,7 +220,7 @@ func TestGetCurrentProjectID_StaleSavedProjectFallsBackToFirst(t *testing.T) {
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/alerts", nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 
 	got, err := h.getCurrentProjectID(c)
 	if err != nil {

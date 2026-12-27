@@ -17,9 +17,9 @@ func TestTelegramUserProjectRepo_UpdateProject(t *testing.T) {
 	ctx := context.Background()
 
 	project1 := &models.Project{Name: "Project 1"}
-	require.NoError(t, projectRepo.Create(ctx, project1))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project1))
 	project2 := &models.Project{Name: "Project 2"}
-	require.NoError(t, projectRepo.Create(ctx, project2))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project2))
 
 	require.NoError(t, repo.SetUserProject(ctx, "12345", project1.ID))
 
@@ -41,9 +41,9 @@ func TestTelegramUserProjectRepo_MultipleUsers(t *testing.T) {
 	ctx := context.Background()
 
 	project1 := &models.Project{Name: "Project A"}
-	require.NoError(t, projectRepo.Create(ctx, project1))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project1))
 	project2 := &models.Project{Name: "Project B"}
-	require.NoError(t, projectRepo.Create(ctx, project2))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project2))
 
 	require.NoError(t, repo.SetUserProject(ctx, "111", project1.ID))
 	require.NoError(t, repo.SetUserProject(ctx, "222", project2.ID))
@@ -64,7 +64,7 @@ func TestTelegramUserProjectRepo_DeleteUserProject(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Delete Test"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 
 	require.NoError(t, repo.SetUserProject(ctx, "12345", project.ID))
 
@@ -92,7 +92,7 @@ func TestTelegramUserProjectRepo_CascadeOnProjectDelete(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTelegramUserProjectRepo(db)
 	projectRepo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 
 	project := &models.Project{Name: "Cascade Test"}
 	require.NoError(t, projectRepo.Create(ctx, project))

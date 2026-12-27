@@ -118,6 +118,29 @@ func (s *OAuthRefreshService) RunOnce(ctx context.Context) error {
 	if s == nil || s.repo == nil || s.manager == nil {
 		return fmt.Errorf("OAuth refresh service is not configured")
 	}
+	if _, scoped := persistence.MaintenanceOrg(ctx); scoped {
+		return s.refreshOrganization(ctx)
+	}
+	if inventory, ok := s.repo.(interface {
+		OAuthOrganizations(context.Context) ([]string, error)
+	}); ok {
+		if _, identified := models.PrincipalFromContext(ctx); !identified {
+			ids, err := inventory.OAuthOrganizations(persistence.WithServerMaintenance(ctx))
+			if err != nil {
+				return err
+			}
+			var failures []error
+			for _, id := range ids {
+				if err := s.refreshOrganization(persistence.WithMaintenanceOrg(ctx, id)); err != nil {
+					failures = append(failures, err)
+				}
+			}
+			return errors.Join(failures...)
+		}
+	}
+	return s.refreshOrganization(ctx)
+}
+func (s *OAuthRefreshService) refreshOrganization(ctx context.Context) error {
 	configs, err := s.repo.ListRefreshableOAuth(ctx)
 	if err != nil {
 		return fmt.Errorf("list OAuth model configurations: %w", err)

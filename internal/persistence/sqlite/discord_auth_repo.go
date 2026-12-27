@@ -44,7 +44,7 @@ func (r *DiscordAuthRepo) ListByProject(ctx context.Context, projectID string) (
 
 // CountByProject returns the authorized Discord-user count for one project.
 func (r *DiscordAuthRepo) CountByProject(ctx context.Context, projectID string) (int, error) {
-	return countRows(ctx, r.allowlist.db, "discord_authorized_users", "discord auth users")
+	return countLegacySenders(ctx, r.allowlist.db, "discord_authorized_users", "discord auth users")
 }
 
 // IsAuthorized checks whether a Discord user is authorized at the system channel level.

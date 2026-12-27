@@ -7,13 +7,14 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
 func TestTaskPullRequestRepoGetByIssueNumber(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskPullRequestRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, name, description, repo_path, repo_url) VALUES ('proj-pr-issue', 'PR Issue Project', '', '/tmp/repo', 'https://github.com/openvibely/openvibely')`); err != nil {
 		t.Fatalf("insert project: %v", err)
@@ -55,7 +56,7 @@ func TestTaskPullRequestRepoGetByIssueNumber(t *testing.T) {
 func TestTaskPullRequestRepoSetNeedsRepublish(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskPullRequestRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, name, description, repo_path, repo_url) VALUES ('proj-pr-publish', 'PR Publish Project', '', '/tmp/repo', 'https://github.com/openvibely/openvibely')`); err != nil {
 		t.Fatalf("insert project: %v", err)
@@ -111,7 +112,7 @@ func TestTaskPullRequestStateProjectionAndRefresh(t *testing.T) {
 	tasks := NewTaskRepo(db, nil)
 	prs := NewTaskPullRequestRepo(db)
 	prs.SetBroadcaster(broadcaster)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "Review this task", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	if err := tasks.Create(ctx, task); err != nil {
 		t.Fatal(err)

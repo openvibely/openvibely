@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
@@ -22,7 +23,7 @@ func TestExecutionRepo_ListChatHistoryLatestUsesProjectHistoryIndex(t *testing.T
 	db := testutil.NewTestDB(t)
 	seedChatHistoryBenchFixture(t, db, true)
 	repo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	optimizedQuery, optimizedArgs := chatHistoryPageSQL(chatHistoryBenchTargetProjectID, "", chatHistoryBenchLimit)
 	optimized := explainExecutionQueryPlan(t, db, optimizedQuery, optimizedArgs...)
@@ -64,7 +65,7 @@ func TestExecutionRepo_ChatHistoryBeforeUsesHistoryOrderTieBreaker(t *testing.T)
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	agent, _ := agentRepo.GetDefault(ctx)
 
 	created := make([]models.Execution, 0, 5)
@@ -104,7 +105,7 @@ func TestExecutionRepo_ChatHistoryMetadataTracksTaskCategoryUpdates(t *testing.T
 	taskRepo := NewTaskRepo(db, nil)
 	agentRepo := NewLLMConfigRepo(db)
 	execRepo := NewExecutionRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	agent, _ := agentRepo.GetDefault(ctx)
 
 	task := &models.Task{ProjectID: "default", Title: "mutable chat", Category: models.CategoryChat, Status: models.StatusPending, Prompt: "p"}
@@ -138,7 +139,7 @@ func TestExecutionRepo_ChatHistoryMetadataTracksTaskCategoryUpdates(t *testing.T
 
 func TestExecutionRepo_IdleFollowupDoesNotRewritePriorExecutions(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	taskRepo := NewTaskRepo(db, nil)
 	repo := NewExecutionRepo(db)
 	task := &models.Task{ProjectID: "default", Title: "idle followup", Category: models.CategoryCompleted, Status: models.StatusCompleted, Prompt: "p"}

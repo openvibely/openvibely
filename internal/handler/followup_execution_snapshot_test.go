@@ -16,7 +16,7 @@ func TestFollowupExecutionSnapshotRejectsReassignedCallerAndGoal(t *testing.T) {
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	h.SetRunIdentityStore(tc.stores.RunIdentities)
 	h.SetAuthMode(auth.AuthModeLocal)
-	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
 	token, err := org.Invite(owner, models.BootstrapUserID, "member")
 	require.NoError(t, err)

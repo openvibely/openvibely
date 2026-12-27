@@ -19,6 +19,7 @@ import (
 	"github.com/openvibely/openvibely/internal/cardcursor"
 	"github.com/openvibely/openvibely/internal/config"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
@@ -546,7 +547,7 @@ func (h *Handler) DeleteProject(c echo.Context) error {
 		return err
 	}
 	if server, ok := remoteid.ServerOf(projectID); ok {
-		h.remoteSessions.serverChanged(principalUserID(ctx), server)
+		h.remoteSessions.serverChanged(remote.SessionOwner(ctx), server)
 	}
 	h.unpinDeletedProject(ctx, projectID, tab)
 
@@ -641,7 +642,7 @@ func (h *Handler) withTaskMachineContext(ctx context.Context) context.Context {
 		saved, _ := h.loadSavedServers(ctx)
 		for _, server := range saved {
 			kind := "server"
-			if conn := h.remoteHub().Get(principalUserID(ctx), server.ID); conn != nil {
+			if conn := h.remoteHub().Get(remote.SessionOwner(ctx), server.ID); conn != nil {
 				kind = conn.MachineType()
 			}
 			machines[server.ID] = layout.TaskMachine{Name: server.Name, Kind: kind, Icon: server.Icon}
@@ -697,10 +698,19 @@ func render(c echo.Context, status int, component templ.Component) error {
 		ctx = layout.WithNativeWindow(ctx, h.desktopMode && c.Request().Header.Get("X-OpenVibely-Native-Window") == "1")
 		if !isHTMX(c) {
 			prefs := h.uiPreferences(ctx)
+			// Login can return to any page. Reconcile saved tabs on full authenticated
+			// loads, including direct links, without changing the destination URL.
+			resume := (c.Path() == "/tasks" || c.Path() == "/organization") && c.QueryParam("resume") == "organization"
+			if resume || (h.organizationSvc != nil && h.authEnabled()) {
+				prefs.WorkspaceAvailability = h.workspaceAvailability(ctx, servers)
+			}
 			ctx = layout.WithUIPreferences(ctx, prefs)
 			ctx = layout.WithRemoteServers(ctx, servers)
 			ctx = layout.WithSharedProjects(ctx, h.repoGroups(ctx, servers))
 		}
+	}
+	if status == http.StatusOK && c.Path() == "/tasks/:taskId" && c.Request().Method == http.MethodGet && c.Request().Header.Get("X-Task-Pane") == "1" && c.Request().Header.Get(paneBlocksHeader) != "" {
+		return renderPaneBlocks(c, ctx, component)
 	}
 	c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
 	c.Response().WriteHeader(status)

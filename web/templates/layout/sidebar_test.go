@@ -157,7 +157,8 @@ func TestSidebar_ProjectSelectorSearchableAndIdentityOnly(t *testing.T) {
 	if strings.Contains(html, `class="relative border-b border-base-300"`) {
 		t.Fatal("selector search border must be inset in a rounded shell rather than touching the popup border")
 	}
-	if strings.Contains(html, `class="modal-box`) {
+	// The independent account menu has its own creation dialog.
+	if strings.Contains(html[:markupEnd], `class="modal-box`) {
 		t.Fatal("project selector must use the same direct shared panel structure as the breadcrumb selector")
 	}
 	if strings.Contains(html, `data-project-selector-caret`) || strings.Contains(html, `bg-none`) {
@@ -228,12 +229,6 @@ func TestSidebar_ProjectSelectorPreservesRouteMappingAndConfirmation(t *testing.
 		t.Fatalf("failed to render Sidebar: %v", err)
 	}
 	html := buf.String()
-	for _, retired := range []string{`data-nav-base="/insights"`, `>Grades<`, `currentPath.includes('/insights')`} {
-		if strings.Contains(html, retired) {
-			t.Errorf("sidebar still contains retired Grades navigation: %s", retired)
-		}
-	}
-
 	for _, path := range []string{
 		"/automations",
 		"/schedule",

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -18,7 +17,7 @@ import (
 
 func TestGeminiLiveAccountQuota(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	cfg := models.LLMConfig{Name: "Google", Provider: models.ProviderGemini, Model: "gemini-4-neon", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: "project", OAuthExpiresAt: time.Now().Add(2 * time.Hour).UnixMilli()}
 	if err := env.LLMConfigs.Create(ctx, &cfg); err != nil {
 		t.Fatal(err)
@@ -92,7 +91,7 @@ func TestGeminiQuotaOAuthRecovery(t *testing.T) {
 	for _, expired := range []bool{false, true} {
 		t.Run(fmt.Sprint(expired), func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			expiry := time.Now().Add(3 * time.Hour)
 			if expired {
 				expiry = time.Now().Add(-time.Hour)

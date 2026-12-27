@@ -15,7 +15,7 @@ import (
 )
 
 func TestPublishForkHistoryWithoutRemoteBaseBranch(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	if err := env.Stores.Settings.Set(ctx, GitHubSettingPAT, "ghp_test"); err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestPublishForkHistoryWithoutRemoteBaseBranch(t *testing.T) {
 }
 
 func TestPublishForkHistoryRequiresNewBranch(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	settings := teststores.New(t).Stores.Settings
 	if err := settings.Set(ctx, GitHubSettingPAT, "ghp_test"); err != nil {
 		t.Fatal(err)

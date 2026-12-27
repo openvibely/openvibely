@@ -17,6 +17,7 @@ templ TaskServerSwitch(taskID, projectID string) {
       return before?.(oldNode,newNode);
      };
     }
+    const workspacePrefix=window.openVibelyWorkspacePrefix||'';
     const localID=id=>String(id||'').replace(/^r-[a-f0-9]{16}-/,'');
     // Send, move events and polling can all report a move before the panel swaps.
     async function navigateMove(root,url,warning,restore){
@@ -53,8 +54,8 @@ templ TaskServerSwitch(taskID, projectID string) {
     }
     function readPastes(key){
      let items=window._ovPasteDrafts?.[key];
-     if(!items){try{items=JSON.parse(sessionStorage.getItem(key)||'[]');}catch(_){return [];}}
-     return Array.isArray(items)?items:[];
+     if(!items){try{items=JSON.parse(sessionStorage.getItem(workspacePrefix+key));}catch(_){return null;}}
+     return Array.isArray(items)?items:null;
     }
     function preserveDraft(root,target){
      window.ovTaskChecklist?.clearMovedSelection?.(root.dataset.taskId);
@@ -66,26 +67,59 @@ templ TaskServerSwitch(taskID, projectID string) {
      const input=destination?.querySelector('[name="message"]');
      // A tab may already have a composer or only a saved draft. Never overwrite
      // its edits. Ordinary page replacements still recapture edits at cleanup.
-     const alreadyOpen=window.openVibelyTaskTabs?.hasTask?.(target);
      const drafts=window._taskThreadDrafts=window._taskThreadDrafts||{};
      const key='task-thread-draft-'+target;
-     if(!alreadyOpen||!(input?.value??drafts[key])){
-      const text=form?.querySelector('[name="message"]')?.value||'';
+     const storageKey=workspacePrefix+'openvibely-'+key;
+     if(drafts[key]===undefined){
+      try{drafts[key]=sessionStorage.getItem(storageKey)??undefined;}catch(_){}
+     }
+     // Cleanup can recapture edits made while the destination loads. Only
+     // replace our own earlier copy, never an independent destination draft.
+     const existing=input?.value||drafts[key];
+     const prior=root._copiedReply;
+     const text=form?.querySelector('[name="message"]')?.value||'';
+     const sourceKey='task-thread-draft-'+root.dataset.taskId;
+     const sourceStorageKey=workspacePrefix+'openvibely-'+sourceKey;
+     function retireReply(){
+      const saved=drafts[sourceKey]??sessionStorage.getItem(sourceStorageKey);
+      if(sourceKey===key||(saved&&saved!==text&&saved!==sentText))return;
+      sessionStorage.removeItem(sourceStorageKey);
+      delete drafts[sourceKey];
+     }
+     if(!existing||(prior?.target===target&&prior.text===existing)){
       drafts[key]=text===sentText?'':text;
+      root._copiedReply={target,text:drafts[key]};
+      try{
+       if(drafts[key])sessionStorage.setItem(storageKey,drafts[key]);
+       else sessionStorage.removeItem(storageKey);
+       retireReply();
+      }catch(_){}
       if(input&&input.value!==drafts[key]){
        input.value=drafts[key];
        input.dispatchEvent(new Event('input',{bubbles:true}));
       }
+     }else if(text===sentText){
+      try{retireReply();}catch(_){}
      }
      const scope=form?.getAttribute('data-attachment-state-key');
      const targetKey='openvibely-task-thread-attachments-'+target+'-pasted-text';
-     if(!scope||(alreadyOpen&&readPastes(targetKey).length))return;
-     const copied=readPastes(scope+'-pasted-text')
+     const sourcePasteKey=scope+'-pasted-text';
+     if(!scope||sourcePasteKey===targetKey)return;
+     const items=readPastes(sourcePasteKey);
+     if(!items)return;
+     // A second capture at cleanup may update only our own previous copy.
+     const existingPastes=readPastes(targetKey);
+     if(existingPastes?.length&&existingPastes!==root._copiedPastes)return;
+     const copied=items
       .filter(item=>!sentPastes.some(sent=>sent.id===item.id&&sent.text===item.text))
       .map(item=>({...item}));
      window._ovPasteDrafts=window._ovPasteDrafts||{};
-     window._ovPasteDrafts[targetKey]=copied;
-     try{sessionStorage.setItem(targetKey,JSON.stringify(copied));}catch(_){}
+     root._copiedPastes=window._ovPasteDrafts[targetKey]=copied;
+     try{
+      sessionStorage.setItem(workspacePrefix+targetKey,JSON.stringify(copied));
+      sessionStorage.removeItem(workspacePrefix+sourcePasteKey);
+      delete window._ovPasteDrafts[sourcePasteKey];
+     }catch(_){ /* Retain the source if storage is unavailable. */ }
      destination?._refreshPastedTextDraft?.();
     }
     // Moves made in another window arrive through the existing task event stream.
@@ -223,7 +257,7 @@ templ TaskServerSwitch(taskID, projectID string) {
     const field=root.querySelector('[name="server_id"]'), options=button.parentElement.querySelector('.chat-custom-select-options');
     const notify=message=>window.showToast?.(message,'info');
     const current=root.dataset.currentServer,currentName=current==='local'?'Local':root.dataset.currentServerName||'Remote server';
-    const pendingKey='ov.task-handoff.'+root.dataset.taskId;let destination=current,servers=[],modelRequest=0,modelsReady=true,submittedText=null;
+    const pendingKey=workspacePrefix+'ov.task-handoff.'+root.dataset.taskId;let destination=current,servers=[],modelRequest=0,modelsReady=true,submittedText=null;
     // Only remember visibility. The current task supplies the label and the catalog refreshes the options.
     if(current==='local')button.parentElement.hidden=!(window._taskHasRemoteServers??document.querySelector('[data-remote-server-group]'));
     label();
@@ -286,15 +320,16 @@ templ TaskServerSwitch(taskID, projectID string) {
        const state={sessionID:retrySession,projectID:xhr.getResponseHeader('X-Task-Handoff-Project'),
         attachments:files.map(file=>({...file,session_id:retrySession}))};
        window._chatPendingAttachmentStates[key]=state;
-       try{sessionStorage.setItem(key,JSON.stringify(state));}catch(_){}
+       try{sessionStorage.setItem(workspacePrefix+key,JSON.stringify(state));}catch(_){}
        const oldKey=form.dataset.attachmentStateKey;
        if(payload?.mini&&window._chatPendingAttachmentStates[oldKey]?.sessionID===payload.unsentDraft.sessionID){
         delete window._chatPendingAttachmentStates[oldKey];
-        try{sessionStorage.removeItem(oldKey);}catch(_){}
+        try{sessionStorage.removeItem(workspacePrefix+oldKey);}catch(_){}
        }
       }
      }
-     if(accepted){try{sessionStorage.removeItem(pendingKey);}catch(_){} window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}
+     // The handoff URL confirms the move even when the message needs retrying.
+     try{sessionStorage.removeItem(pendingKey);}catch(_){}
      const inPane=root.closest('[data-task-pane]');
      const updated=window.openVibelyTaskTabs?.moveTask(root.dataset.taskId,id,xhr.getResponseHeader('X-Task-Handoff-Project'));
      if(inPane){

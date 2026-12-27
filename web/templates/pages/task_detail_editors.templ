@@ -543,7 +543,10 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      edit.flush = null;
      edit.tail = edit.tail.then(commit);
     };
-    edit.timer = setTimeout(edit.flush,320);
+    // Priority is a committed board choice, not typing. Keep the promise
+    // chain so simultaneous choices coalesce and writes stay ordered.
+    if (name === 'priority') edit.flush();
+    else edit.timer = setTimeout(edit.flush,320);
    }
   }
   on(root, 'click', async function(event) {

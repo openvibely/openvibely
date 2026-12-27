@@ -88,8 +88,10 @@ templ OrganizationContent(content templ.Component) {
                 function feedback() {
                     const name = settings.elements.name.value.trim();
                     const changed = name !== settings.elements.original_name.value || Object.keys(edits()).length;
-                    save.disabled = saving || !name || !changed;
-                    root.querySelector('#org-feedback').textContent = changed ? 'Unsaved changes' : '';
+                    const error = !name || Array.from(name).length > 100 ? 'Organization name must be 1–100 characters.' : '';
+                    settings.elements.name.setCustomValidity(error);
+                    save.disabled = saving || !!error || !changed;
+                    root.querySelector('#org-feedback').textContent = error || (changed ? 'Unsaved changes' : '');
                 }
                 feedback();
                 root.addEventListener('input', feedback);

@@ -19,8 +19,7 @@ var ErrConversationConflict = persistence.ErrConversationConflict
 
 var _ persistence.ConversationStore = (*ExecutionRepo)(nil)
 
-// conversationOwnerPredicate uses only static SQL identifiers. Ownership is
-// checked by foreign keys as well as by the HTTP/task caller's authorization.
+// conversationOwnerPredicate identifies the record. Public entry points also check access.
 func conversationOwnerPredicate(owner models.ConversationOwner) (string, []any, error) {
 	if owner.ExecutionID != "" && owner.ScopeType == "" && owner.ScopeID == "" {
 		return "execution_id = ?", []any{owner.ExecutionID}, nil
@@ -65,12 +64,22 @@ func scanConversationChange(row interface{ Scan(...any) error }) (models.Convers
 	return c, err
 }
 
+func requireConversationEdit(ctx context.Context, tx sqlExecutor, owner models.ConversationOwner) error {
+	if owner.ExecutionID != "" {
+		return requireExecutionEdit(ctx, tx, owner.ExecutionID)
+	}
+	return requireCheckpointEdit(ctx, tx, owner.ScopeType, owner.ScopeID)
+}
+
 // AppendConversationChanges commits a batch atomically. Callers accepting queued
 // inputs or replacing compaction checkpoints use appendConversationChanges in
 // their existing immediate transaction, preserving the same acceptance boundary.
 func (r *ExecutionRepo) AppendConversationChanges(ctx context.Context, owner models.ConversationOwner, changes []models.ConversationChange) ([]models.ConversationChange, error) {
 	var result []models.ConversationChange
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireConversationEdit(ctx, tx, owner); err != nil {
+			return err
+		}
 		var err error
 		result, err = appendConversationChanges(ctx, tx, owner, changes)
 		return err
@@ -250,11 +259,29 @@ func appendConversationChangesEncoded(ctx context.Context, tx sqlExecutor, owner
 	return result, nil
 }
 
+func conversationExecutionAccess(ctx context.Context) string {
+	return `EXISTS (SELECT 1 FROM executions WHERE id=? AND ` + executionAccessPredicate(ctx, false) + `)`
+}
+
+func conversationReadPredicate(ctx context.Context, owner models.ConversationOwner) (string, []any, error) {
+	where, args, err := conversationOwnerPredicate(owner)
+	if err != nil {
+		return "", nil, err
+	}
+	if owner.ExecutionID != "" {
+		where += " AND " + conversationExecutionAccess(ctx)
+		args = append(args, owner.ExecutionID)
+	} else {
+		where += " AND " + checkpointAccess(ctx, owner.ScopeType, owner.ScopeID, false)
+	}
+	return where, args, nil
+}
+
 // ReadConversationChanges is lane-specific by design: display consumers cannot
 // accidentally retrieve raw provider/system/compaction payloads. The sequence
 // index seeks directly past the durable cursor. Global sequence gaps are valid.
 func (r *ExecutionRepo) ReadConversationChanges(ctx context.Context, owner models.ConversationOwner, lane models.ConversationLane, after int64, limit int) ([]models.ConversationChange, error) {
-	where, args, err := conversationOwnerPredicate(owner)
+	where, args, err := conversationReadPredicate(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +329,7 @@ func conversationTextDelta(raw json.RawMessage) (string, error) {
 // afterPosition=-1 starts a page. afterID disambiguates equal positions.
 func (r *ExecutionRepo) ReadConversationPage(ctx context.Context, owner models.ConversationOwner, lane models.ConversationLane, generation, afterPosition int64, afterID string, limit int) (models.ConversationPage, error) {
 	var page models.ConversationPage
-	where, args, err := conversationOwnerPredicate(owner)
+	where, args, err := conversationReadPredicate(ctx, owner)
 	if err != nil {
 		return page, err
 	}
@@ -363,7 +390,7 @@ func (r *ExecutionRepo) ReadConversationPage(ctx context.Context, owner models.C
 		err := tx.QueryRowContext(ctx, `SELECT
  COALESCE((SELECT max(position)+1 FROM conversation_items WHERE execution_id=? AND generation=0 AND lane='display' AND is_current=1),0),
  COALESCE(max(end_offset),0), COALESCE(group_concat(text,''),'') FROM
- (SELECT end_offset,text FROM execution_stream_text WHERE execution_id=? ORDER BY end_offset)`, owner.ExecutionID, owner.ExecutionID).Scan(&position, &revision, &text)
+ (SELECT end_offset,text FROM execution_stream_text WHERE execution_id=? AND `+conversationExecutionAccess(ctx)+` ORDER BY end_offset)`, owner.ExecutionID, owner.ExecutionID, owner.ExecutionID).Scan(&position, &revision, &text)
 		if err != nil {
 			return page, err
 		}
@@ -387,7 +414,7 @@ func (r *ExecutionRepo) ReadConversationPage(ctx context.Context, owner models.C
 }
 
 func restoreConversationText(ctx context.Context, tx *sql.Tx, owner models.ConversationOwner, head models.ConversationChange, snapshot int64) (json.RawMessage, error) {
-	where, args, err := conversationOwnerPredicate(owner)
+	where, args, err := conversationReadPredicate(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +474,7 @@ func restoreConversationText(ctx context.Context, tx *sql.Tx, owner models.Conve
 // recreate an item at the same position using its last committed revision.
 // This is an internal writer API, not a public display endpoint.
 func (r *ExecutionRepo) ReadConversationHeads(ctx context.Context, owner models.ConversationOwner, lane models.ConversationLane, generation int64) ([]models.ConversationChange, error) {
-	where, args, err := conversationOwnerPredicate(owner)
+	where, args, err := conversationReadPredicate(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +507,7 @@ func (r *ExecutionRepo) ReadConversationHeads(ctx context.Context, owner models.
 }
 
 func (r *ExecutionRepo) ConversationRevision(ctx context.Context, owner models.ConversationOwner, lane models.ConversationLane, itemID string, generation int64) (int64, error) {
-	where, args, err := conversationOwnerPredicate(owner)
+	where, args, err := conversationReadPredicate(ctx, owner)
 	if err != nil {
 		return 0, err
 	}

@@ -178,12 +178,13 @@ func TestBrowserFunctional_SidebarHostedIdentityPayloadIsInertInChrome(t *testin
 	if marker < 0 {
 		t.Fatal("rendered sidebar is missing hosted identity update script")
 	}
-	scriptStart := strings.LastIndex(rendered[:marker], "<script>")
+	// Include the real account menu and dialogs without starting unrelated sidebar services.
+	footerStart := strings.LastIndex(rendered[:marker], `<div class="sidebar-footer `)
 	scriptEndOffset := strings.Index(rendered[marker:], "</script>")
-	if scriptStart < 0 || scriptEndOffset < 0 {
-		t.Fatal("could not isolate hosted identity update script")
+	if footerStart < 0 || scriptEndOffset < 0 {
+		t.Fatal("could not isolate rendered account footer")
 	}
-	productionScript := rendered[scriptStart+len("<script>") : marker+scriptEndOffset]
+	accountFooter := rendered[footerStart : marker+scriptEndOffset+len("</script>")]
 
 	payload := `</script><img src=x onerror="window.__identityPayloadExecuted=true"><script>window.__identityPayloadExecuted=true</script>javascript:alert(1);background:url(https://attacker.example/x)`
 	payloadJSON, err := json.Marshal(payload)
@@ -203,10 +204,8 @@ func TestBrowserFunctional_SidebarHostedIdentityPayloadIsInertInChrome(t *testin
 	}
 
 	fixture := `<!doctype html><html><body data-test-result="pending">
-<div id="sidebar-auth-user" class="hidden"><span id="sidebar-auth-name">User</span><span id="sidebar-auth-avatar">U</span><button id="sidebar-logout-label">Logout</button></div>
-<div id="sidebar-auth-user-collapsed" class="hidden"><span id="sidebar-auth-avatar-collapsed">U</span></div>
 <script>window.__identityPayloadExecuted = false;</script>
-<script>` + productionScript + `</script>
+` + accountFooter + `
 <script>
 (function pollForIdentity() {
   var started = performance.now();
@@ -218,17 +217,19 @@ func TestBrowserFunctional_SidebarHostedIdentityPayloadIsInertInChrome(t *testin
     var expected = ` + string(payloadJSON) + `;
     var name = document.getElementById('sidebar-auth-name');
     var avatar = document.getElementById('sidebar-auth-avatar');
-    var collapsed = document.getElementById('sidebar-auth-avatar-collapsed');
+    var menuAvatar = document.getElementById('account-menu-avatar');
+    var menuName = document.getElementById('account-menu-name');
     var logout = document.getElementById('sidebar-logout-label');
     if (name && name.textContent === expected && logout && logout.textContent === 'Log out of this workspace') {
       if (window.__identityPayloadExecuted) return fail('payload executed');
-      if (name.children.length !== 0 || document.querySelector('img') || document.querySelector('script[src]')) return fail('payload created active DOM');
-      for (var element of [name, avatar, collapsed, logout]) {
+      if (!menuName || menuName.textContent !== expected) return fail('menu identity mismatch');
+      if (name.children.length !== 0 || menuName.children.length !== 0 || document.querySelector('img') || document.querySelector('script[src]')) return fail('payload created active DOM');
+      for (var element of [name, avatar, menuName, menuAvatar, logout]) {
         for (var attribute of ['href', 'src', 'style', 'onclick', 'onerror']) {
           if (element.hasAttribute(attribute)) return fail('identity reached ' + attribute + ' sink');
         }
       }
-      if (avatar.textContent !== '<' || collapsed.textContent !== '<') return fail('avatar text was not derived inertly');
+      if (avatar.textContent !== '<' || menuAvatar.textContent !== '<') return fail('avatar text was not derived inertly');
       document.body.setAttribute('data-test-result', 'pass');
       return;
     }

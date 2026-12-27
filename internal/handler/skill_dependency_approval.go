@@ -14,6 +14,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/events"
 	contracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
@@ -371,7 +372,7 @@ func (h *Handler) startInstallationContinuations(ctx context.Context, project, t
 	if h.chatInputRequestRepo == nil || h.execRepo == nil || h.taskRepo == nil {
 		return
 	}
-	records, err := h.chatInputRequestRepo.ListReadyInstallationAnswers(ctx, project, taskID)
+	records, err := h.chatInputRequestRepo.ListReadyInstallationAnswers(persistence.WithServerMaintenance(ctx), project, taskID)
 	if err != nil {
 		applog.Infof("[handler] installation answers: %v", err)
 		return
@@ -382,27 +383,63 @@ func (h *Handler) startInstallationContinuations(ctx context.Context, project, t
 		}
 	}
 }
-func (h *Handler) startInstallationContinuation(ctx context.Context, record persistence.ChatInputRequestRecord) error {
-	if record.ProjectID == models.AllProjectsID && h.projectAccessSvc != nil {
-		if _, identified := models.PrincipalFromContext(ctx); identified {
-			if err := h.projectAccessSvc.ChatResourceAllowed(ctx, "execution", record.ExecutionID); err != nil {
-				return err
-			}
-		}
-		owner, err := h.projectAccessSvc.ChatResourceOwner(ctx, "execution", record.ExecutionID)
+
+// A restart has no session. Resolve the saved actor against the execution's
+// project before reading the prompt or claiming an answered question.
+func (h *Handler) installationRecoveryContext(ctx context.Context, project, execution string) (context.Context, error) {
+	if h.projectAccessSvc == nil {
+		return ctx, nil
+	}
+	caller, identified := models.PrincipalFromContext(ctx)
+	var user string
+	if project == models.AllProjectsID {
+		owner, err := h.projectAccessSvc.ChatResourceOwner(persistence.WithServerMaintenance(ctx), "execution", execution)
 		if err != nil {
-			return err
+			return ctx, err
 		}
-		if owner != "" {
-			ctx, err = h.followupUserContext(ctx, owner)
-			if err != nil {
-				return err
+		user = owner
+		if user == "" {
+			// Only an authorized administrator can resume ownerless legacy history.
+			if !identified {
+				return ctx, authz.ErrDenied
 			}
-		} else if _, identified := models.PrincipalFromContext(ctx); !identified {
-			return errors.New("legacy shared chat continuation requires an administrator")
+			user = caller.UserID
+		}
+	} else {
+		if h.runIdentities == nil {
+			return ctx, authz.ErrDenied
+		}
+		saved, _, err := h.runIdentities.ExecutionUser(ctx, execution)
+		if err != nil {
+			return ctx, err
+		}
+		user = saved
+		if user == "" && h.authMode == auth.AuthModeDisabled {
+			user = models.BootstrapUserID
 		}
 	}
+	scoped, err := h.projectAccessSvc.ResourceActor(ctx, "execution", execution, project, user)
+	if err != nil {
+		return ctx, err
+	}
+	if org, ok := persistence.MaintenanceOrg(ctx); ok {
+		actor, _ := models.PrincipalFromContext(scoped)
+		if org != actor.OrgID {
+			return ctx, authz.ErrDenied
+		}
+	}
+	scoped, err = h.followupUserContext(scoped, user)
+	if err != nil {
+		return ctx, err
+	}
+	return scoped, h.projectAccessSvc.Require(scoped, project, authz.Edit)
+}
 
+func (h *Handler) startInstallationContinuation(ctx context.Context, record persistence.ChatInputRequestRecord) error {
+	ctx, err := h.installationRecoveryContext(ctx, record.ProjectID, record.ExecutionID)
+	if err != nil {
+		return err
+	}
 	original, err := h.execRepo.GetByID(persistence.WithExecutionPayload(ctx, persistence.ExecutionPrompt), record.ExecutionID)
 	if err != nil {
 		return err
@@ -548,7 +585,7 @@ func (h *Handler) startInstallationContinuation(ctx context.Context, record pers
 		h.publishChatEvent(events.ChatEvent{ActorUserID: models.ActorUserID(ctx), Type: events.ChatNewMessage, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID, AgentName: agent.Name})
 	}
 	params.updateWorkDone = updateDone
-	if err = h.startStreamingResponse(params); err != nil {
+	if err = h.startStreamingResponse(ctx, params); err != nil {
 		return fail(err)
 	}
 	updateDone = nil

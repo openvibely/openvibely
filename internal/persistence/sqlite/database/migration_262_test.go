@@ -12,7 +12,7 @@ import (
 func TestMigration262IndigoPreference(t *testing.T) {
 	for _, saved := range []string{"openvibely-dark", "dark", "openvibely-layered", "openvibely-light", "openvibely-indigo", "tokyo-night", ""} {
 		t.Run(saved, func(t *testing.T) {
-			db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "theme.db"))
+			db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "theme.db"))
 			goose.SetBaseFS(migrations.FS)
 			require.NoError(t, goose.SetDialect("sqlite3"))
 			require.NoError(t, goose.UpTo(db, ".", 261))

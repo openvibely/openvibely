@@ -26,7 +26,7 @@ func TestGetDefaultAgentForTask_ProjectDefault(t *testing.T) {
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	svc.SetLLMCaller(testutil.NewMockLLMCaller())
@@ -72,7 +72,7 @@ func TestGetDefaultAgentForTask_FallsBackToGlobalDefault(t *testing.T) {
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	svc.SetLLMCaller(testutil.NewMockLLMCaller())
@@ -104,7 +104,7 @@ func TestGetDefaultAgentForTask_EmptyProjectID(t *testing.T) {
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	svc.SetLLMCaller(testutil.NewMockLLMCaller())
@@ -129,7 +129,7 @@ func TestGetDefaultAgentForTask_DeletedProjectAgent(t *testing.T) {
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
 	svc.SetLLMCaller(testutil.NewMockLLMCaller())
@@ -232,7 +232,7 @@ func setupDirectAttributionFixture(tb testing.TB, projectCount int) (*LLMService
 	db := teststores.New(tb, teststores.WithIOCounting())
 	counter := db.IO
 	repo := db.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(tb)
 	description := strings.Repeat("d", 16<<10)
 	repoURL := "https://example.test/" + strings.Repeat("u", 2<<10)
 	root := tb.TempDir()
@@ -320,7 +320,7 @@ func TestDirectModelUsageExplicitProjectAvoidsFallbackLookupAt500Projects(t *tes
 	t.Cleanup(func() { log.SetOutput(originalLogOutput) })
 
 	svc, _, counter, workDir, projectID := setupDirectAttributionFixture(t, 500)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	candidate := func() error { return callDirectAttributionPath(ctx, svc, workDir) }
 	explicit := func() error {
 		return callDirectAttributionPath(WithDirectUsageProject(ctx, projectID), svc, workDir)
@@ -346,7 +346,7 @@ func TestLLMService_projectIDForWorkDir_DeletedAndEmptyRepositoriesDoNotMatch(t 
 	db := teststores.New(t)
 	repo := db.Projects
 	svc := NewLLMService(nil, nil, nil, repo, nil, nil)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	root := t.TempDir()
 	project := &models.Project{Name: "Deleted Root", RepoPath: root}
 	if err := repo.Create(ctx, project); err != nil {
@@ -370,7 +370,7 @@ func TestLLMService_projectIDForWorkDir_DeletedAndEmptyRepositoriesDoNotMatch(t 
 func TestLLMService_projectIDForWorkDir_ResolvesTaskWorktreesToProject(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc := NewLLMService(nil, nil, nil, projectRepo, nil, nil)
 
 	repoPath := t.TempDir()
@@ -400,7 +400,7 @@ func TestLLMService_projectIDForWorkDir_ResolvesTaskWorktreesToProject(t *testin
 func TestLLMService_projectIDForWorkDir_PrefersMostSpecificProject(t *testing.T) {
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	svc := NewLLMService(nil, nil, nil, projectRepo, nil, nil)
 
 	parentRepo := t.TempDir()
@@ -434,7 +434,7 @@ func TestLLMService_ExecuteTaskWithAgent_UsesProjectRepoPathAsWorkDir(t *testing
 	projectRepo := env.Projects
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "done"
@@ -487,7 +487,7 @@ func TestLLMService_ExecuteTaskWithAgent_NoWorkDirWhenProjectHasNoRepoPath(t *te
 	projectRepo := env.Projects
 	scheduleRepo := env.Schedules
 	attachmentRepo := env.Attachments
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "done"

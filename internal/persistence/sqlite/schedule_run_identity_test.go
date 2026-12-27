@@ -37,7 +37,7 @@ func TestScheduleRunIdentityAuditRollbackAndViewerDenial(t *testing.T) {
 	claimed, err := schedules.ClaimCalendarOccurrence(owner, schedule, time.Now(), nil)
 	require.Error(t, err)
 	require.False(t, claimed)
-	stored, err := schedules.GetByID(ctx, schedule.ID)
+	stored, err := schedules.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), schedule.ID)
 	require.NoError(t, err)
 	require.Nil(t, stored.LastRun)
 	for _, table := range []string{"executions", "execution_run_identities", "schedule_dispatch_admissions"} {

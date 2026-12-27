@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -13,7 +12,7 @@ import (
 
 func TestAutomationChatConfirmationBindsExactCandidateWithoutCreatingAutomation(t *testing.T) {
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	projectRepo := storeEnv.Projects
 	project := automationTestProject(t, projectRepo, "Confirmation")
 	taskRepo := storeEnv.Tasks

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -120,7 +119,7 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 				i = 1
 			}
 			status := models.TaskStatus(r.URL.Query().Get("status"))
-			if err := owners[i].taskRepo.UpdateStatus(r.Context(), tasks[i].ID, status); err != nil {
+			if err := owners[i].taskRepo.UpdateStatus(bootstrapRequest(r).Context(), tasks[i].ID, status); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -156,17 +155,17 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 				}
 			case "output":
 				file := &models.GeneratedFile{ProjectID: projects[1].ID, ExecutionID: executions[1].ID, FileName: "report.pdf", FilePath: filepath.Join(t.TempDir(), "report.pdf"), MediaType: "application/pdf", FileSize: 42}
-				if err := owners[1].attachmentRepo.CreateGeneratedFile(r.Context(), file); err != nil {
+				if err := owners[1].attachmentRepo.CreateGeneratedFile(bootstrapRequest(r).Context(), file); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
 				}
 				owners[1].broadcaster.Publish(events.TaskEvent{Type: events.TaskFilesChanged, TaskID: tasks[1].ID, ProjectID: projects[1].ID, ExecID: executions[1].ID})
 			case "question":
-				err = owners[1].persistChatInputRequest(r.Context(), question)
+				err = owners[1].persistChatInputRequest(bootstrapRequest(r).Context(), question)
 			case "resolved":
-				err = owners[1].persistChatInputRequestResolution(r.Context(), question.ID, projects[1].ID, nil)
+				err = owners[1].persistChatInputRequestResolution(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), question.ID, projects[1].ID, nil)
 			case "approval":
-				err = owners[1].persistChatInputRequest(r.Context(), approval)
+				err = owners[1].persistChatInputRequest(bootstrapRequest(r).Context(), approval)
 			}
 			if err != nil {
 				http.Error(w, err.Error(), 500)
@@ -184,7 +183,7 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 			if r.URL.Query().Has("missed") {
 				task.Title = "Renamed offline"
 			}
-			if err := owners[1].taskRepo.Update(r.Context(), &task); err != nil {
+			if err := owners[1].taskRepo.Update(bootstrapRequest(r).Context(), &task); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -226,7 +225,7 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 			return
 		}
 		if r.URL.Path == "/test/silent-delete" {
-			require.NoError(t, owners[1].taskRepo.Delete(r.Context(), missed.ID))
+			require.NoError(t, owners[1].taskRepo.Delete(bootstrapRequest(r).Context(), missed.ID))
 			w.WriteHeader(204)
 			return
 		}
@@ -281,7 +280,7 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 		fmt.Fprint(w, body)
 	}))
 	for i, task := range tasks {
-		inputs, err := owners[i].threadInputRepo.ListPendingForTask(context.Background(), task.ID)
+		inputs, err := owners[i].threadInputRepo.ListPendingForTask(targetOwnerContext(t), task.ID)
 		require.NoError(t, err)
 		require.Len(t, inputs, 1)
 		require.Equal(t, fmt.Sprintf("> Quoted context\n> unique-live-output-%d\n\nfollow-up-%d", i, i), inputs[0].Content)
@@ -476,7 +475,8 @@ const workspaceTabsRealBrowserScript = `
  for(const i of [0,1]) {
   input(i).value='unsent-'+i;input(i).dispatchEvent(new Event('input',{bubbles:true}));
   const key='task-thread-draft-'+refs[i].task_id;
-  if(sessionStorage.getItem(key)!==null)throw Error('draft written to session storage');
+  if(sessionStorage.getItem(key)!==null)throw Error('draft written to legacy key');
+  if(sessionStorage.getItem(openVibelyWorkspacePrefix+'openvibely-'+key)!=='unsent-'+i)throw Error('missing scoped task draft');
   sessionStorage.setItem(key,'legacy draft'); // Older versions persisted drafts across reloads.
  }
  // Persist selection with the remote task focused, then restore the actual URL.
@@ -485,7 +485,7 @@ const workspaceTabsRealBrowserScript = `
  location.reload();return;
  }
  await wait(()=>form(0)&&form(1),'both owners restored after reload');
- if(input(0).value||input(1).value)throw Error('reload restored unsent task text');
+ if(input(0).value!=='unsent-0'||input(1).value!=='unsent-1')throw Error('reload lost or mixed task drafts');
  if(!openVibelyTaskTabs.snapshot().tabs.some(tab=>tab.id===openVibelyTaskTabs.snapshot().selected&&tab.kind==='split'&&tab.focused_task_id===refs[1].task_id))throw Error('remote pair selection not persisted');
  const control=(i,role)=>window.taskPaneElement(root(i),role);
  input(0).dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));input(0).focus();document.querySelector('[data-task-group-toggle]:not([hidden])').click();

@@ -25,7 +25,7 @@ func TestUsageResetAuditBeforeProviderAndOutcome(t *testing.T) {
 	h.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "secret"))
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	project := createProject(t, h, "reset audit")
-	ctx, cancel := context.WithCancel(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}))
+	ctx, cancel := context.WithCancel(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}))
 	defer cancel()
 	req := httptest.NewRequest("POST", "/api/analytics/usage/resets/consume?project_id="+project.ID, nil).WithContext(ctx)
 	c := echo.New().NewContext(req, httptest.NewRecorder())
@@ -52,7 +52,7 @@ func TestUsageResetAuditBeforeProviderAndOutcome(t *testing.T) {
 	h.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	_, err = h.auditedUsageReset(c, input, func() (map[string]any, error) { cancel(); return nil, errors.New("provider timeout") })
 	require.ErrorContains(t, err, "provider timeout")
-	events, err = tc.stores.ProjectAccess.Audit(t.Context(), "")
+	events, err = tc.stores.ProjectAccess.Audit(context.WithoutCancel(ctx), "")
 	require.NoError(t, err)
 	require.Equal(t, "usage_reset.failed_or_unknown", events[0].Action, "cancelled requests still record uncertain outcomes")
 }
@@ -80,7 +80,7 @@ func TestUsageResetIgnoresRemoteSelection(t *testing.T) {
 			})
 			principal := user.Principal
 			if admin {
-				principal = models.Principal{UserID: models.BootstrapUserID}
+				principal = models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}
 			}
 			for _, method := range []string{"GET", "POST"} {
 				path := "/api/analytics/usage/resets"
@@ -103,7 +103,7 @@ func TestUsageResetIgnoresRemoteSelection(t *testing.T) {
 			}
 		}
 	}
-	events, err := tc.stores.ProjectAccess.Audit(t.Context(), "")
+	events, err := tc.stores.ProjectAccess.Audit(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "")
 	require.NoError(t, err)
 	require.NotEmpty(t, events)
 	require.Equal(t, "usage_reset.succeeded", events[0].Action)

@@ -12,7 +12,7 @@ import (
 
 func TestGitHubRuntimeCurrentProjectAuthorization(t *testing.T) {
 	f := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	worker := NewWorkerService(nil, 1, f.stores.Projects)
 	worker.SetRunAuthorization(f.stores.RunIdentities, f.stores.Organizations, f.stores.ProjectAccess, false)
 	org := NewOrganizationService(f.stores.Organizations, "secret")
@@ -64,7 +64,7 @@ func TestGitHubRuntimeCurrentProjectAuthorization(t *testing.T) {
 	_, err = handlers["github_close_issue"](caller, json.RawMessage(`{}`))
 	require.ErrorIs(t, err, authz.ErrDenied, "runtime created before downgrade must recheck")
 	require.Equal(t, before, calls)
-	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	_, err = handlers["github_comment_on_issue"](owner, write)
 	require.NoError(t, err)
 	opts.ProjectID = "missing-project"

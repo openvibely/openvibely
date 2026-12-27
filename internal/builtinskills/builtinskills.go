@@ -71,10 +71,20 @@ var foldedBundledFiles = func() map[string]struct{} {
 // index is merged so existing user-managed global SKILLS.md content is
 // preserved while bundled global skills remain discoverable.
 func SyncTo(root string) error {
+	return syncTree(root, "builtin")
+}
+
+// SyncStandaloneTo installs the same bundled skills for each organization while
+// leaving its editable index and preferences local. System agents stay shared.
+func SyncStandaloneTo(root string) error {
+	return syncTree(root, "builtin/skills")
+}
+
+func syncTree(root, tree string) error {
 	if root == "" {
 		return nil
 	}
-	err := fs.WalkDir(FS, "builtin", func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(FS, tree, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
