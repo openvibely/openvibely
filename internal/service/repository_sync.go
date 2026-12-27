@@ -165,8 +165,14 @@ func (ws *WorktreeService) syncRepositoryLocked(ctx context.Context, p *models.P
 	ref := "refs/heads/" + s.Branch
 	tracking := "refs/remotes/" + s.Remote + "/" + s.Branch
 	// Explicit refmap prevents local fetch configuration from updating additional refs.
-	if ws.syncCredentials != nil && !gitidentity.Configured(ctx) {
-		ctx = ws.syncCredentials.GitContext(ctx)
+	if ws.syncCredentials != nil {
+		selected, err := ws.syncCredentials.projectCredential(ctx, p.ID)
+		if err != nil {
+			return 0, err
+		}
+		if selectedGitHub(selected) != nil || !gitidentity.Configured(ctx) {
+			ctx = ws.syncCredentials.GitContext(selected)
+		}
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()

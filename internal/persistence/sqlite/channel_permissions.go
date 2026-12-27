@@ -83,7 +83,7 @@ func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string,
 			}
 			return m, nil
 		}
-		if ref == "native:personal" || ref == "native:app" {
+		if ref == "native:named" || ref == "native:personal" || ref == "native:app" {
 			if key != "outbound.repository" || m.RunAs != "" || !channel.ValidRepository(scope, m.ID) {
 				return m, channel.ErrInvalidPolicy
 			}

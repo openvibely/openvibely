@@ -1,0 +1,183 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/pkg/gitidentity"
+	"github.com/stretchr/testify/require"
+)
+
+func TestGitHubNamedChannels(t *testing.T) {
+	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	r.ConfigureConnections(db, nil, db.Authorize)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	g := personalServiceForTest(t)
+	g.SetChannelMessageRouter(r)
+	r.OpenNative(nil, g, "")
+	var token string
+	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		token = strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		body := `{"login":"alice"}`
+		code := 200
+		switch req.URL.Path {
+		case "/user/emails":
+			body = `[]`
+		case "/repos/acme/repo":
+			body = `{"full_name":"acme/repo","private":true}`
+			if token == "one" {
+				code = 404
+			}
+		case "/repos/acme/repo/issues/3":
+			body = `{"number":3,"title":"fixture"}`
+		}
+		return &http.Response{StatusCode: code, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	for _, name := range []string{"one", "two", "three"} {
+		require.NoError(t, g.SaveGitHubChannel(ctx, GitHubChannel{Name: name, Mode: "pat", Default: name == "two"}, name, false))
+	}
+	list := func() map[string]GitHubChannel {
+		all := map[string]GitHubChannel{}
+		for _, f := range g.GitHubChannels(ctx, p.ID) {
+			all[f.Name] = f
+		}
+		return all
+	}
+	all := list()
+	require.Len(t, all, 3)
+	require.True(t, all["two"].Default)
+	p.RepoURL = "https://github.com/acme/repo"
+	_, err := g.SelectGitHubChannel(ctx, p.ID, p.RepoURL, all["one"].ID)
+	require.Error(t, err)
+	_, err = g.SelectGitHubChannel(ctx, p.ID, "https://enterprise.example.org/acme/repo", all["two"].ID)
+	require.Error(t, err)
+	create, err := g.SelectGitHubChannel(ctx, "", p.RepoURL, all["two"].ID)
+	require.NoError(t, err)
+	newProject := &models.Project{Name: "private", RepoURL: p.RepoURL}
+	require.NoError(t, env.Projects.Create(create, newProject))
+	selectCtx, err := g.SelectGitHubChannel(ctx, p.ID, p.RepoURL, all["three"].ID)
+	require.NoError(t, err)
+	require.Equal(t, "three", token)
+	require.NoError(t, env.Projects.Update(selectCtx, p))
+	g.projectRepoRoot = t.TempDir()
+	g.runGit = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+		require.Equal(t, "clone", args[0])
+		require.Equal(t, gitHubTokenEnvForURL("three", p.RepoURL), env)
+		return nil, nil
+	}
+	_, _, err = g.CloneProjectRepo(ctx, p.ID, p.RepoURL)
+	require.NoError(t, err)
+	first := all["one"]
+	first.Default = true
+	require.NoError(t, g.SaveGitHubChannel(ctx, first, "", false))
+	all = list()
+	require.False(t, all["two"].Default)
+	require.True(t, all["one"].Default)
+	require.True(t, all["three"].Selected)
+	for project, want := range map[string]string{newProject.ID: "two", p.ID: "three"} {
+		bound, err := g.projectCredential(ctx, project)
+		require.NoError(t, err)
+		identity, err := gitidentity.Resolve(g.GitContext(bound))
+		require.NoError(t, err)
+		require.Equal(t, want, identity.Token)
+	}
+	nativePolicy(t, ctx, db, p.ID, "github", nativeMode("actions.read", "allow"), nativeList("", "outbound.repository", "github.com/acme/repo"))
+	repo, err := ResolveGitHubToolRepository(ctx, g, p.ID, "", p)
+	require.NoError(t, err)
+	require.Equal(t, all["three"].ID, repo.ConnectionID)
+	_, err = g.GetIssue(ctx, repo, 3)
+	require.NoError(t, err)
+	require.Equal(t, "three", token)
+	other, err := ResolveGitHubToolRepository(ctx, g, p.ID, "https://github.com/acme/other", p)
+	require.NoError(t, err)
+	_, err = g.GetIssue(ctx, other, 3)
+	require.Error(t, err)
+	_, err = g.projectCredential(models.WithPrincipal(ctx, models.Principal{UserID: "bob", OrgID: models.DefaultOrgID}), p.ID)
+	require.Error(t, err)
+	oldGit := g.ProjectGitContext(ctx, p.ID)
+	stale, err := g.SelectGitHubChannel(ctx, p.ID, p.RepoURL, all["three"].ID)
+	require.NoError(t, err)
+	change, err := g.SelectGitHubChannel(ctx, p.ID, p.RepoURL, all["two"].ID)
+	require.NoError(t, err)
+	require.NoError(t, env.Projects.UpdateSettings(change, p))
+	require.Error(t, env.Projects.UpdateSettings(stale, p))
+	require.True(t, list()["two"].Selected)
+	_, err = gitidentity.Resolve(oldGit)
+	require.Error(t, err)
+	_, err = g.GetIssue(ctx, repo, 3)
+	require.Error(t, err)
+	require.NoError(t, g.SaveGitHubChannel(ctx, all["two"], "", true))
+	_, err = g.projectCredential(ctx, p.ID)
+	require.Error(t, err)
+	_, err = g.GetIssue(ctx, repo, 3)
+	require.Error(t, err)
+}
+
+func TestGitHubNamedEnterpriseApp(t *testing.T) {
+	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	r.ConfigureConnections(db, nil, db.Authorize)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	g := personalServiceForTest(t)
+	g.settingsRepo = env.Settings
+	g.SetChannelMessageRouter(r)
+	r.OpenNative(nil, g, "")
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	privateKey := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, "git.example.org", req.URL.Host)
+		body := `{"account":{"login":"company"}}`
+		switch req.URL.Path {
+		case "/api/v3/app/installations/55":
+		case "/api/v3/app/installations/55/access_tokens":
+			body = `{"token":"installation-55"}`
+		case "/api/v3/repos/acme/repo", "/api/v3/repos/acme/repo/issues/3":
+			require.Equal(t, "Bearer installation-55", req.Header.Get("Authorization"))
+			body = `{"number":3,"full_name":"acme/repo"}`
+		default:
+			t.Fatalf("unexpected request %s", req.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	require.NoError(t, g.SaveGitHubChannel(ctx, GitHubChannel{Name: "Company", Mode: "app", AppID: "7", AppSlug: "company", Installation: "55", API: "https://git.example.org/api/v3"}, privateKey, false))
+	all := g.GitHubChannels(ctx, p.ID)
+	require.Len(t, all, 1)
+	p.RepoURL = "https://git.example.org/acme/repo"
+	selectCtx, err := g.SelectGitHubChannel(ctx, p.ID, p.RepoURL, all[0].ID)
+	require.NoError(t, err)
+	require.NoError(t, env.Projects.Update(selectCtx, p))
+	nativePolicy(t, ctx, db, p.ID, "github", nativeMode("actions.read", "allow"), nativeList("", "outbound.repository", "git.example.org/acme/repo"))
+	repo, err := ResolveGitHubToolRepository(ctx, g, p.ID, p.RepoURL, p)
+	require.NoError(t, err)
+	require.Equal(t, all[0].API, repo.APIBaseURL)
+	_, err = g.GetIssue(ctx, repo, 3)
+	require.NoError(t, err)
+	status, err := ProjectGitHubStatus(ctx, g, p.ID)
+	require.NoError(t, err)
+	require.Equal(t, "55", status.InstallationID)
+	managed, configured := managedAutomationGitHub(ctx, g, repo)
+	require.True(t, managed && configured)
+}
+
+func TestGitHubNamedNewProjectDefault(t *testing.T) {
+	channels := []GitHubChannel{{ID: "one", Enabled: true}, {ID: "two", Enabled: true}}
+	require.Empty(t, NewProjectGitHubID(channels))
+	channels[1].Default = true
+	require.Equal(t, "two", NewProjectGitHubID(channels))
+	channels[1].Enabled = false
+	require.Equal(t, "one", NewProjectGitHubID(channels))
+	channels[0].Enabled = false
+	require.Empty(t, NewProjectGitHubID(channels))
+}

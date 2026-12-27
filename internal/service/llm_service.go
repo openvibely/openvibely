@@ -1223,7 +1223,9 @@ func applyPlannerFollowupEffort(task models.Task, agent *models.LLMConfig, model
 }
 
 func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task, agent models.LLMConfig) (*models.Execution, llmcontracts.ChatContext, error) {
-	ctx = s.gitContext(ctx)
+	if s.gitCredentials != nil {
+		ctx = s.gitCredentials.ProjectGitContext(ctx, task.ProjectID)
+	}
 	ctx = agenttools.WithProcessLifetime(ctx)
 	modelDefaultTier := agent.ServiceTier
 	modelDefaultEffort := agent.ReasoningEffort

@@ -35,7 +35,19 @@ func ResolveGitHubToolRepository(ctx context.Context, provider GitHubToolReposit
 		if err != nil {
 			return nil, err
 		}
-		if err := ConfigureGitHubRepoEndpointForProject(repo, repoURL, project.RepoURL, provider.GlobalAPIEndpoint(ctx)); err != nil {
+		if s, ok := provider.(*GitHubService); ok {
+			ctx, err = s.projectCredential(ctx, projectID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if n := selectedGitHub(ctx); n != nil {
+			repo.ConnectionID = n.Connection.ID
+			err = n.configure(repo)
+		} else {
+			err = ConfigureGitHubRepoEndpointForProject(repo, repoURL, project.RepoURL, provider.GlobalAPIEndpoint(ctx))
+		}
+		if err != nil {
 			return nil, err
 		}
 		bound := *repo
@@ -50,7 +62,8 @@ func ResolveGitHubToolRepository(ctx context.Context, provider GitHubToolReposit
 	if err != nil {
 		return nil, err
 	}
-	if err := ConfigureGitHubRepoEndpoint(repo, provider.GlobalAPIEndpoint(ctx)); err != nil {
+	repo.ProjectID = projectID
+	if err := ConfigureProjectGitHub(ctx, provider, repo); err != nil {
 		return nil, err
 	}
 	bound := *repo

@@ -321,7 +321,7 @@ func (r *ProjectRepo) Create(ctx context.Context, p *models.Project) error {
 		if count != 1 {
 			return persistence.ErrOrgDenied
 		}
-		return nil
+		return saveProjectGitHub(ctx, tx, p.ID)
 	})
 	if err == nil {
 		r.identities.Updated(p.ID, p.RepoURL, p.RepoPath)
@@ -356,6 +356,9 @@ func (r *ProjectRepo) update(ctx context.Context, p *models.Project, includeLimi
 			p.Name, p.Description, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, syncJSON(p), projectPermissionJSON(p), p.ID)
 		if err != nil {
 			return fmt.Errorf("updating project: %w", err)
+		}
+		if err := saveProjectGitHub(ctx, tx, p.ID); err != nil {
+			return err
 		}
 		if principal, ok := models.PrincipalFromContext(ctx); ok {
 			return projectAudit(ctx, tx, p.ID, principal.UserID, "project.settings", p.ID, "")

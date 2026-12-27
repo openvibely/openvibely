@@ -138,7 +138,7 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 
 	if projectID != "" {
 		if h.githubSvc != nil {
-			if status, err := h.githubSvc.GetConnectionStatus(ctx); err == nil {
+			if status, err := service.ProjectGitHubStatus(h.projectRuntimePrincipalContext(ctx), h.githubSvc, projectID); err == nil {
 				input.GitHub = status
 			}
 		}

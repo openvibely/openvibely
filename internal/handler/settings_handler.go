@@ -550,6 +550,11 @@ func (h *Handler) handleChannels(c echo.Context) error {
 			channelView.GitHubAPIEndpoint = own.APIEndpoint
 			channelView.HasGitHubChannel = own.PAT != ""
 		}
+		for _, a := range channelView.NativeAccounts {
+			if a.GitHub != nil && a.GitHub.Migrated && a.GitHub.Mode == githubAuthMode {
+				channelView.HasGitHubChannel = false
+			}
+		}
 	}
 	if isHTMX(c) || page.IsFragment {
 		return render(c, http.StatusOK, pages.SettingsContent(channelView))
@@ -725,6 +730,28 @@ func (h *Handler) handleGitHubConfigure(c echo.Context) error {
 }
 
 func (h *Handler) configureGitHubOnOwner(ctx context.Context, form url.Values) error {
+	if form.Get("github_named") == "1" {
+		get := func(key string) string { return strings.TrimSpace(form.Get("github_" + key)) }
+		rev, err := strconv.ParseInt(get("revision"), 10, 64)
+		if err != nil || h.personalGitHub == nil {
+			return echo.NewHTTPError(400, "Reload GitHub settings and try again")
+		}
+		f := service.GitHubChannel{ID: get("connection_id"), Name: get("name"), Mode: get("auth_mode"), Revision: rev, Default: get("default") == "on", API: get("api_endpoint")}
+		secret := get("pat")
+		if f.Mode == service.GitHubAuthModeApp {
+			f.AppID = get("app_id")
+			f.AppSlug = get("app_slug")
+			f.Installation = get("installation")
+			secret = get("app_private_key")
+		} else {
+			f.AuthorName = get("author_name")
+			f.AuthorEmail = get("author_email")
+		}
+		if err := h.personalGitHub.SaveGitHubChannel(h.projectRuntimePrincipalContext(ctx), f, secret, get("disconnect") == "1"); err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		}
+		return nil
+	}
 	if h.personalGitHub != nil && service.NormalizeGitHubAuthMode(form.Get("github_auth_mode")) == service.GitHubAuthModePAT {
 		return h.savePersonalGitHubOnOwner(ctx, ownerFormValues(form))
 	}

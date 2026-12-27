@@ -19,6 +19,10 @@ import (
 )
 
 type nativeStore interface {
+	GitHubCredential(context.Context, string) (persistence.GitHubCredential, error)
+	SaveGitHubCredential(context.Context, persistence.GitHubCredential) error
+	SelectedGitHub(context.Context, string) (string, error)
+	GitHubTaskProject(context.Context, string) (string, error)
 	persistence.ChannelStore
 	CheckNativeOwner(context.Context, string, channel.Connection) error
 	SaveNative(context.Context, string, channel.Connection, channel.Assignment, []byte, bool) error
@@ -36,6 +40,7 @@ type NativeAccounts struct {
 	vault  cipher.AEAD
 }
 type NativeAccount struct {
+	GitHub     *GitHubChannel
 	Connection channel.Connection
 	Assignment channel.Assignment
 	Running    bool
@@ -57,28 +62,56 @@ func (r *ChannelMessageRouter) OpenNative(mail *EmailService, github *GitHubServ
 	}
 }
 func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project string) []NativeAccount {
-	if r == nil || r.native == nil || project == "" || models.IsAggregateProject(project) || r.requireProject(ctx, project, authz.Manage) != nil {
+	if r == nil || r.native == nil {
 		return nil
 	}
 	all, err := r.connections.Desired(ctx)
 	if err != nil {
 		return nil
 	}
+	canManage := project != "" && !models.IsAggregateProject(project) && r.requireProject(ctx, project, authz.Manage) == nil
 	var out []NativeAccount
 	var app *githubAppIdentity
 	for _, c := range all {
 		if c.Legacy || c.Provider != "email" && c.Provider != "github" {
 			continue
 		}
-		a, err := r.connections.Assignment(ctx, project, c.ID)
+		if !canManage && c.CredentialRef != "native:named" {
+			continue
+		}
+		var a channel.Assignment
+		err := channel.ErrUnavailable
+		if canManage {
+			a, err = r.connections.Assignment(ctx, project, c.ID)
+		}
 		if err == channel.ErrUnavailable {
-			err = r.native.db.CheckNativeOwner(ctx, project, c)
+			ownerProject := project
+			if c.CredentialRef == "native:named" {
+				ownerProject = ""
+			}
+			err = r.native.db.CheckNativeOwner(ctx, ownerProject, c)
 		}
 		if err != nil {
 			continue
 		}
 		running := c.Enabled && a.Active
 		var status string
+		if c.CredentialRef == "native:named" {
+			n, e := r.native.github.namedCredential(ctx, c.ID)
+			if e != nil {
+				continue
+			}
+			fields := n.fields()
+			if !fields.Enabled {
+				status = "Disconnected"
+			} else if fields.Mode == GitHubAuthModePAT {
+				status = r.native.github.personalStatus(context.WithValue(ctx, namedGitHubKey{}, n), &models.GitHubConnection{PAT: n.Secret, Revision: c.Revision})
+			}
+			c.Config = ""
+			c.CredentialRef = ""
+			out = append(out, NativeAccount{Connection: c, Assignment: a, Running: fields.Enabled && status == "", Status: status, GitHub: &fields})
+			continue
+		}
 		if c.Provider == "github" && c.Enabled {
 			if c.OwnerKind == "user" {
 				status = r.native.personalGitHubStatus(ctx, c)
@@ -174,6 +207,9 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 		}
 	} else if op.Revision != 0 || op.Operation != "save" {
 		return channel.ErrConflict
+	}
+	if c.CredentialRef == "native:named" {
+		return channel.ErrUnavailable
 	}
 	if c.Provider != "email" && c.Provider != "github" {
 		return channel.ErrUnavailable
@@ -282,6 +318,7 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 }
 
 type gitBinding struct {
+	Named                           int `json:",omitempty"`
 	API, Installation, AppID, Login string
 	Revision                        int64
 }

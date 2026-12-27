@@ -116,10 +116,17 @@ func (s *ChannelStore) SwitchEmailProject(ctx context.Context, o channel.Origin,
 // A tombstone or a grant on another server still prevents singleton fallback.
 func (s *ChannelStore) ResolveGitHub(ctx context.Context, project, host, id string) (channel.Origin, string, error) {
 	p, _ := models.PrincipalFromContext(ctx)
+	pin, err := s.SelectedGitHub(ctx, project)
+	if err != nil || pin != "" && id != "" && pin != id {
+		return channel.Origin{}, "", channel.ErrUnavailable
+	}
+	if pin != "" {
+		id = pin
+	}
 	var selected, config string
 	var count int
 	var def, eligible bool
-	err := s.db.QueryRowContext(ctx, `WITH candidates AS (
+	err = s.db.QueryRowContext(ctx, `WITH candidates AS (
  SELECT c.id,c.config,a.is_default,(a.active AND c.enabled AND c.scope=? AND (c.owner_kind='organization' OR c.owner_id=?) AND (?='' OR c.id=?)) AS eligible
  FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
  WHERE a.project_id=? AND c.provider='github' AND c.legacy=0 AND c.credential_ref LIKE 'native:%')

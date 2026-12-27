@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+ "github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/models"
 )
 
@@ -93,7 +94,40 @@ templ projectRepoPathHealth(health models.ProjectRepoPathHealth, remote bool) {
 	}
 }
 
-templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, localRepoPathEnabled bool, globalMaxWorkers int, repoPathHealth models.ProjectRepoPathHealth, canManageInfrastructure, computerEnabled bool) {
+templ projectGitHubSelector(channels []service.GitHubChannel, create bool, visible bool) {
+ {{ preferred := service.NewProjectGitHubID(channels) }}
+ if !create {
+  for _,c:=range channels {
+   if c.Selected {
+    <input type="hidden" name="github_original_id" value={ c.ID }/>
+   }
+  }
+ }
+ if len(channels)>0 {
+  <label class="form-control mb-4" data-github-selector hidden?={ !visible }>
+   <span class="label"><span class="label-text">GitHub Connection</span></span>
+   <select class="select select-bordered w-full" name="github_connection_id" disabled?={ !visible } required?={ create }>
+    if create {
+     <option value="">Select a GitHub connection</option>
+    } else {
+     <option value="">Keep current configuration</option>
+    }
+    for _, c := range channels {
+     if c.Enabled || c.Selected {
+      <option value={ c.ID } selected?={ create && c.ID==preferred || !create && c.Selected } disabled?={ !c.Enabled }>
+       { c.Name }
+       if !c.Enabled {
+        { " (disconnected)" }
+       }
+      </option>
+     }
+    }
+   </select>
+  </label>
+ }
+}
+
+templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, localRepoPathEnabled bool, globalMaxWorkers int, repoPathHealth models.ProjectRepoPathHealth, canManageInfrastructure, computerEnabled bool, channels ...service.GitHubChannel) {
 	<dialog id="edit_project_modal" class="modal" data-local-repo-path-enabled={ fmt.Sprintf("%t", localRepoPathEnabled) }>
 			<div class="modal-box">
 				@ModalCloseButton("edit_project_modal", "Close project settings")
@@ -197,7 +231,8 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
 							<label class="label"><span class="label-text-alt opacity-60">The repository is cloned into managed storage.</span></label>
 					</div>
 				}
-				@ProjectDefaultsFields("edit-project", project, agents, globalMaxWorkers, canManageInfrastructure)
+				@projectGitHubSelector(channels,false,projectRepoSource(project)=="github")
+    @ProjectDefaultsFields("edit-project", project, agents, globalMaxWorkers, canManageInfrastructure)
 				if canManageInfrastructure {
 					@ProjectComputerFormOption(computerEnabled)
 				}
@@ -395,6 +430,11 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
 				var source = repoSourceSelect.value === 'github' ? 'github' : 'local';
 				localFields.hidden = source !== 'local';
 				githubFields.hidden = source !== 'github';
+                const picker = githubFields.closest('form')?.querySelector('[data-github-selector]');
+                if (picker) {
+                    picker.hidden = githubFields.hidden;
+                    picker.querySelector('select').disabled = githubFields.hidden;
+                }
 				if (localRepoPathEnabled) {
 					if (input) input.required = (source === 'local');
 				}
@@ -503,7 +543,7 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
 	</script>
 }
 
-templ NewProjectDialog(agents []models.LLMConfig, localRepoPathEnabled bool, globalMaxWorkers int) {
+templ NewProjectDialog(agents []models.LLMConfig, localRepoPathEnabled bool, globalMaxWorkers int, channels ...service.GitHubChannel) {
 	<dialog id="new_project_modal" class="modal" data-local-repo-path-enabled={ fmt.Sprintf("%t", localRepoPathEnabled) }>
 			<div class="modal-box">
 				@ModalCloseButton("new_project_modal", "Close new project dialog")
@@ -561,7 +601,7 @@ templ NewProjectDialog(agents []models.LLMConfig, localRepoPathEnabled bool, glo
 					<div id="new-project-github-fields" class="form-control mb-3" data-project-repo-fields hidden>
 						<label class="label"><span class="label-text">GitHub URL</span></label>
 							<input type="url" id="new-project-repo-url" name="repo_url" class="input input-bordered" placeholder="https://github.com/owner/repo"/>
-							<label class="label"><span class="label-text-alt opacity-60">The repository is cloned into managed storage using configured GitHub auth or your local git credentials.</span></label>
+							<label class="label"><span class="label-text-alt opacity-60">The repository is cloned into managed storage using your GitHub connection.</span></label>
 						</div>					<div id="new-project-create-dir-wrapper" class="form-control mb-2" data-project-repo-fields>
 						<label class="label cursor-pointer justify-start gap-3">
 							<input type="checkbox" id="new-project-create-dir" name="create_directory" value="true" class="checkbox checkbox-sm checkbox-primary"/>
@@ -578,9 +618,10 @@ templ NewProjectDialog(agents []models.LLMConfig, localRepoPathEnabled bool, glo
 					<div class="form-control mb-3">
 						<label class="label"><span class="label-text">GitHub URL</span></label>
 							<input type="url" id="new-project-repo-url" name="repo_url" class="input input-bordered" placeholder="https://github.com/owner/repo" required/>
-							<label class="label"><span class="label-text-alt opacity-60">The repository is cloned into managed storage using configured GitHub auth or your local git credentials.</span></label>
+							<label class="label"><span class="label-text-alt opacity-60">The repository is cloned into managed storage using your GitHub connection.</span></label>
 						</div>				}
-				@ProjectDefaultsFields("new-project", &models.Project{}, agents, globalMaxWorkers, models.ServerAdminFromContext(ctx))
+				@projectGitHubSelector(channels,true,!localRepoPathEnabled)
+    @ProjectDefaultsFields("new-project", &models.Project{}, agents, globalMaxWorkers, models.ServerAdminFromContext(ctx))
 				if models.ServerAdminFromContext(ctx) {
 					@ProjectComputerFormOption(false)
 				}
@@ -658,6 +699,11 @@ templ NewProjectDialog(agents []models.LLMConfig, localRepoPathEnabled bool, glo
 				var source = repoSourceSelect.value === 'github' ? 'github' : 'local';
 				localFields.hidden = source !== 'local';
 				githubFields.hidden = source !== 'github';
+                const picker = githubFields.closest('form')?.querySelector('[data-github-selector]');
+                if (picker) {
+                    picker.hidden = githubFields.hidden;
+                    picker.querySelector('select').disabled = githubFields.hidden;
+                }
 				if (createDirWrapper) {
 					createDirWrapper.hidden = source !== 'local';
 				}

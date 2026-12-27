@@ -123,6 +123,9 @@ func (s *GitHubService) installationID(ctx context.Context) (string, error) {
 	if b, ok := ctx.Value(githubBoundKey{}).(githubBound); ok {
 		return b.installation, nil
 	}
+	if n := selectedGitHub(ctx); n != nil {
+		return n.Installation, nil
+	}
 	return s.settingsRepo.Get(ctx, githubSettingInstallationID)
 }
 
@@ -161,7 +164,17 @@ func (s *GitHubService) bindGitHub(ctx context.Context, a channel.Action, repo *
 		return ctx, channel.ErrUnavailable
 	}
 	bound := githubBound{action: a, api: b.API, installation: b.Installation}
-	if b.Installation != "" {
+	if b.Named == 1 {
+		n, err := s.namedCredential(ctx, o.ConnectionID)
+		if err != nil || !n.fields().Enabled || n.Connection.Revision != o.Revision || n.gitBinding != b {
+			return ctx, channel.ErrUnavailable
+		}
+		ctx = context.WithValue(ctx, namedGitHubKey{}, n)
+		if b.Installation == "" {
+			bound.token = n.Secret
+			bound.revision = n.Connection.Revision
+		}
+	} else if b.Installation != "" {
 		if !s.localAppIdentity(ctx).matches(b, o.Account) {
 			return ctx, channel.ErrUnavailable
 		}

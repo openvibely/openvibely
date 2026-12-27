@@ -494,7 +494,7 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 				return "", err
 			}
 			repoRef.ProjectID = project.ID
-			if err := ConfigureGitHubRepoEndpoint(repoRef, opts.GitHub.GlobalAPIEndpoint(ctx)); err != nil {
+			if err := ConfigureProjectGitHub(ctx, opts.GitHub, repoRef); err != nil {
 				return "", err
 			}
 			if err := recordGitHubPullRequestOpened(ctx, opts, repoRef, task, req, result); err != nil {

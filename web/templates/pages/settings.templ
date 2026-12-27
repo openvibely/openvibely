@@ -292,10 +292,9 @@ templ settingsContent(view ChannelsSettingsView) {
 				</button>
 				<ul tabindex="0" class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content z-[100] menu w-48">
 					if view.NativeAvailable {
-						<li><button type="button" onclick="document.getElementById('add-github').showModal()">GitHub account</button></li>
 						<li><button type="button" onclick="document.getElementById('add-email').showModal()">Email mailbox</button></li>
 					}
-					if !view.HasGitHubChannel {
+					if view.GitHubPersonal || !view.HasGitHubChannel {
 						<li>
 							<button type="button" onclick="openGitHubChannelFromMenu(event)">
 								GitHub
@@ -750,10 +749,11 @@ templ settingsContent(view ChannelsSettingsView) {
 				}
 			if view.NativeAvailable {
 				@nativeDialog(view.CurrentProjectID,"email",service.NativeAccount{})
-				@nativeDialog(view.CurrentProjectID,"github",service.NativeAccount{})
 			}
 			for _, account := range view.NativeAccounts {
-				@nativeDialog(view.CurrentProjectID,account.Connection.Provider,account)
+				if account.GitHub==nil {
+     @nativeDialog(view.CurrentProjectID,account.Connection.Provider,account)
+    }
 			}
 			@OutboundTargetsModal(view.CurrentProjectID, view.ChannelTargets, view.XAccounts, view.SendMessageExplicitTargets,view.NativeAccounts...)
 			<dialog id="delete_channel_confirm_modal" class="modal">
@@ -913,6 +913,16 @@ templ settingsContent(view ChannelsSettingsView) {
 				</button>
 				<h3 class="font-bold text-lg mb-4 pr-10">Configure GitHub</h3>
 				<form id="github_config_form" method="post" action={ "/channels/github/configure?project_id=" + view.CurrentProjectID } hx-post={ "/channels/github/configure?project_id=" + view.CurrentProjectID } hx-swap="none">
+     if view.GitHubPersonal {
+      <input type="hidden" name="github_named" value="0"/>
+      <input type="hidden" name="github_connection_id"/>
+      <div id="github_channel_details" hidden>
+       <label class="form-control mb-3"><span class="label"><span class="label-text">Connection name</span></span>
+        <input class="input input-bordered" name="github_name" maxlength="120" placeholder="Work GitHub"/>
+       </label>
+       <label class="label justify-start gap-2 mb-3"><input type="checkbox" name="github_default" class="checkbox checkbox-sm"/>Default for new projects</label>
+      </div>
+     }
 					<div class="form-control mb-4">
 						<label class="label"><span class="label-text">Authentication</span></label>
 						<select id="github_auth_mode" name="github_auth_mode" class="select select-bordered w-full" onchange="toggleGitHubAuthMode(this.value)">
@@ -950,7 +960,7 @@ templ settingsContent(view ChannelsSettingsView) {
 						</div>
 					</div>
 					if view.GitHubPersonal {
-						<input type="hidden" name="github_revision" value={ view.GitHubRevision }/>
+						<input type="hidden" name="github_revision" value={ view.GitHubRevision } data-original={ view.GitHubRevision }/>
 						<div id="github_commit_identity" class="mb-4">
 							<div class="form-control mb-3">
 								<label class="label" for="github_author_name"><span class="label-text">Commit author</span></label>
@@ -964,6 +974,9 @@ templ settingsContent(view ChannelsSettingsView) {
 						</div>
 					}
 					<div id="github_app_section">
+      if view.GitHubPersonal {
+       <label id="github_installation_field" class="form-control mb-3" hidden><span class="label"><span class="label-text">Installation ID</span></span><input name="github_installation" class="input input-bordered" inputmode="numeric"/></label>
+      }
 						<div class="alert mb-3 text-sm">
 							GitHub App mode is for advanced/cloud deployments where one app installation is shared by your deployment.
 						</div>
@@ -1031,6 +1044,9 @@ templ settingsContent(view ChannelsSettingsView) {
 					<div class="modal-action sticky bottom-0 z-10 border-t border-base-300 bg-base-100 py-3">
 						<button type="button" class="btn" onclick="closeChannelConfigModal('github_config_modal')">Cancel</button>
 						<button type="submit" class="btn btn-primary">Save GitHub Settings</button>
+      if view.GitHubPersonal {
+       <button type="submit" name="github_disconnect" value="1" class="btn btn-ghost text-error mr-auto order-first" hidden formnovalidate onclick="return confirm('Disconnect this GitHub channel? Projects using it will lose access.')">Disconnect</button>
+      }
 					</div>
 				</form>
 			</div>
@@ -1361,8 +1377,8 @@ templ settingsContent(view ChannelsSettingsView) {
 
 			function openGitHubChannelFromMenu(event) {
 				if (event) event.stopPropagation();
-				closeAllDropdownMenus();
-				openGitHubConfigModal();
+				window.closeAllDropdownMenus?.();
+				openGitHubConfigModal({});
 			}
 
 				function openSlackChannelFromMenu(event) {
@@ -1383,14 +1399,50 @@ templ settingsContent(view ChannelsSettingsView) {
 				if (modal && modal.open) modal.close();
 			}
 
-			function openGitHubConfigModal() {
+			function openNativeCard(el) {
+                const card = el.closest('[data-modal]');
+                if (card.dataset.github) openGitHubConfigModal(JSON.parse(card.dataset.github));
+                else document.getElementById(card.dataset.modal).showModal();
+            }
+
+            function openGitHubConfigModal(channel) {
 				const modal = document.getElementById('github_config_modal');
 				if (!modal) return;
-				const modeSelect = document.getElementById('github_auth_mode');
+				const form = document.getElementById('github_config_form');
+                const fields = form.elements;
+                const modeSelect = fields.github_auth_mode;
+                form.reset();
+                if (fields.github_named) {
+                    const editing = !!channel?.ID;
+                    fields.github_named.value = channel ? '1' : '0';
+                    fields.github_connection_id.value = channel?.ID || '';
+                    document.getElementById('github_channel_details').hidden = !channel;
+                    document.getElementById('github_installation_field').hidden = !channel;
+                    fields.github_name.required = !!channel;
+                    fields.github_revision.value = channel ? channel.Revision || 0 : fields.github_revision.dataset.original;
+                    fields.github_disconnect.hidden = !editing || !channel.Enabled;
+                    fields.github_api_endpoint.readOnly = editing;
+                    fields.github_app_id.readOnly = fields.github_installation.readOnly = editing;
+                    if (channel) {
+                        fields.github_name.value = channel.Name || '';
+                        fields.github_default.checked = !!channel.Default;
+
+                        fields.github_api_endpoint.value = channel.API || '';
+                        fields.github_author_name.value = channel.AuthorName || '';
+                        fields.github_author_email.value = channel.AuthorEmail || '';
+                        fields.github_app_id.value = channel.AppID || '';
+                        fields.github_app_slug.value = channel.AppSlug || '';
+                        fields.github_installation.value = channel.Installation || '';
+                        modeSelect.value = channel.Mode || 'pat';
+                        fields.github_pat.placeholder = channel.Enabled ? 'Leave blank to keep the existing token' : 'Paste a GitHub personal access token';
+                        fields.github_app_private_key.placeholder = channel.Enabled ? 'Leave blank to keep the existing key' : 'Paste your GitHub App private key (PEM format)';
+                    }
+                    for (const opt of modeSelect.options) opt.disabled = editing && opt.value !== channel.Mode;
+                }
 					if (modeSelect) {
 						toggleGitHubAuthMode(modeSelect.value);
 					}
-					resetSecretInputVisibility('github_pat');
+					if (window.resetSecretInputVisibility) resetSecretInputVisibility('github_pat');
 					resetSecretTextareaVisibility('github_app_private_key');
 					modal.showModal();
 			}
@@ -1718,9 +1770,13 @@ templ settingsContent(view ChannelsSettingsView) {
                 const form = document.getElementById('github_config_form');
                 if (!form || !form.querySelector('[name="github_revision"]')) return;
                 try {
-                    const response = await fetch('/channels/github/identity', {method: 'POST', body: new FormData(form)});
+                    if (!form.elements.github_pat.value.trim()) return;
+                    const selected = form.elements.github_connection_id?.value;
+                    const token = form.elements.github_pat.value;
+                    const response = await fetch('/channels/github/identity' , {method: 'POST', body: new FormData(form)});
                     if (!response.ok) throw new Error('Identity lookup failed');
                     const identity = await response.json();
+                    if (form.elements.github_connection_id?.value !== selected || token !== form.elements.github_pat.value) return;
                     for (const [field, value] of [['github_author_name', identity.author_name], ['github_author_email', identity.author_email]]) {
                         const input = form.elements[field];
                         if (input && !input.value.trim()) input.value = value || '';

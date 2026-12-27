@@ -21,6 +21,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/openvibely/openvibely/web/templates/pages"
@@ -342,6 +343,22 @@ func (h *Handler) CreateProject(c echo.Context) error {
 	}
 	applog.Infof("[handler] CreateProject name=%q description=%q repo_source=%q repo_path=%q repo_url=%q default_agent=%v max_workers=%v local_repo_path_enabled=%v", p.Name, p.Description, settings.RepoSource, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, p.MaxWorkers, localRepoPathEnabled)
 
+	if settings.RepoSource == "github" && h.personalGitHub != nil {
+		actor := h.projectRuntimePrincipalContext(c.Request().Context())
+		id := c.FormValue("github_connection_id")
+		if id == "" {
+			choices := h.personalGitHub.GitHubChannels(actor, "")
+			id = service.NewProjectGitHubID(choices)
+			if id == "" && len(choices) > 0 {
+				return h.projectErrorResponse(c, http.StatusBadRequest, "Select a GitHub connection that can access this repository")
+			}
+		}
+		ctx, err := h.personalGitHub.SelectGitHubChannel(actor, "", p.RepoURL, id)
+		if err != nil {
+			return h.projectErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
+		c.SetRequest(c.Request().WithContext(ctx))
+	}
 	if err := h.projectSvc.Create(c.Request().Context(), p); err != nil {
 		applog.Infof("[handler] CreateProject error: %v", err)
 		if isHTMX(c) {
@@ -421,7 +438,7 @@ func (h *Handler) UpdateProject(c echo.Context) error {
 	applog.Infof("[handler] UpdateProject id=%s", projectID)
 
 	form := projectEditArgs{ProjectID: projectID, AgentID: c.FormValue("default_agent_config_id"), Values: map[string]string{}}
-	for _, key := range []string{"name", "description", "repo_source", "repo_url", "repo_path"} {
+	for _, key := range []string{"name", "description", "repo_source", "repo_url", "repo_path", "github_connection_id", "github_original_id"} {
 		form.Values[key] = c.FormValue(key)
 	}
 	if _, ok := c.Request().Form["max_workers"]; ok {
@@ -492,7 +509,7 @@ func (h *Handler) NewProjectDialog(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	return render(c, http.StatusOK, pages.NewProjectDialog(agents, h.isLocalRepoPathEnabled(), globalMaxWorkers))
+	return render(c, http.StatusOK, pages.NewProjectDialog(agents, h.isLocalRepoPathEnabled(), globalMaxWorkers, h.personalGitHub.GitHubChannels(h.projectRuntimePrincipalContext(c.Request().Context()), "")...))
 }
 
 func (h *Handler) RecoverProjectRepo(c echo.Context) error {
@@ -532,7 +549,11 @@ func (h *Handler) EditProjectDialog(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	return render(c, http.StatusOK, pages.EditProjectDialog(p, agents, h.isLocalRepoPathEnabled() && !remoteProject, settings.GlobalMaxWorkers, repoPathHealth, settings.CanManage, settings.ComputerEnabled))
+	var channels []service.GitHubChannel
+	if !remoteProject {
+		channels = h.personalGitHub.GitHubChannels(h.projectRuntimePrincipalContext(ctx), projectID)
+	}
+	return render(c, http.StatusOK, pages.EditProjectDialog(p, agents, h.isLocalRepoPathEnabled() && !remoteProject, settings.GlobalMaxWorkers, repoPathHealth, settings.CanManage, settings.ComputerEnabled, channels...))
 }
 
 func (h *Handler) DeleteProject(c echo.Context) error {

@@ -2842,7 +2842,7 @@ func (h *Handler) blockGitHubSDLCSuccessWithoutPullRequest(ctx context.Context, 
 		return true, fmt.Sprintf("GitHub SDLC pull request publication could not be verified: %v", err)
 	}
 	repoRef.ProjectID = project.ID
-	if err := service.ConfigureGitHubRepoEndpoint(repoRef, h.githubSvc.GlobalAPIEndpoint(ctx)); err != nil {
+	if err := service.ConfigureProjectGitHub(ctx, h.githubSvc, repoRef); err != nil {
 		return true, fmt.Sprintf("GitHub SDLC pull request publication could not be verified: %v", err)
 	}
 	targetRepo, err := service.TaskPullRequestTarget(pullRequest.PRURL, pullRequest.PRNumber, repoRef)

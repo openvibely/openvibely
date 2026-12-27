@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+ "encoding/json"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"net/url"
@@ -16,12 +17,13 @@ func nativeName(p string) string {
 
 templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 	{{ c := a.Connection }}
-	{{ name := nativeName(c.Provider) + " " + c.DisplayName }}
-	<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all" data-channel-type={ c.Provider } data-card-sort-name={ name } data-search-card data-search-text={ name } hidden?={ !channelCardMatchesFilters(view,c.Provider,true,a.Running,name) } data-modal={ "account-" + c.ID } onclick="if (!event.target.closest('button, a, summary, details')) document.getElementById(this.dataset.modal).showModal()">
+	{{ data, _ := json.Marshal(a.GitHub) }}
+ {{ name := nativeName(c.Provider) + " " + c.DisplayName }}
+	<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all" data-channel-type={ c.Provider } data-card-sort-name={ name } data-search-card if a.GitHub!=nil { data-github={ string(data) } } data-search-text={ name } hidden?={ !channelCardMatchesFilters(view,c.Provider,true,a.Running,name) } data-modal={ "account-" + c.ID } onclick="if (!event.target.closest('button, a, summary, details')) openNativeCard(this)">
 		<div class="card-body relative">
 			<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 				@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + name}) {
-					<li><button type="button" data-modal={ "account-" + c.ID } onclick="document.getElementById(this.dataset.modal).showModal()">Edit</button></li>
+					<li><button type="button" onclick="openNativeCard(this)">Edit</button></li>
 					if c.Provider == "email" {
 						<li><button type="button" onclick="document.getElementById('email_senders_modal').showModal()">Authorized senders</button></li>
 					}
@@ -37,7 +39,7 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 					} else {
 						<span class="badge badge-sm badge-outline">Unassigned</span>
 					}
-					if a.Assignment.Default {
+					if a.GitHub!=nil && a.GitHub.Default || a.GitHub==nil && a.Assignment.Default {
 						<span class="badge badge-sm badge-primary">Default</span>
 					}
 					if !c.Enabled {
@@ -85,9 +87,6 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 						</fieldset>
 					}
 					<label class="form-control">App password<input type="password" autocomplete="new-password" class="input input-bordered" name="password" required?={ c.ID=="" }/></label>
-				} else if c.ID=="" {
-					<label class="form-control">Credential<select class="select select-bordered" onchange="this.form.elements.installation.disabled=this.selectedIndex===0;this.form.elements.installation.hidden=this.selectedIndex===0"><option>My GitHub token</option><option>GitHub App</option></select></label>
-					<input type="text" inputmode="numeric" class="input input-bordered" name="installation" placeholder="Installation ID" aria-label="Installation ID" required disabled hidden/>
 				}
 				<label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" name="assigned" checked?={ c.ID=="" || a.Assignment.Active }/>Assign to current project</label>
 				<label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" name="default" checked?={ a.Assignment.Default }/>Project default</label>

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -16,6 +17,8 @@ import (
 func TestNativeChannelsBrowser(t *testing.T) {
 	v := defaultChannelsSettingsView("p")
 	v.NativeAvailable = true
+	v.GitHubPersonal = true
+	v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Connection: channel.Connection{ID: "gh", Provider: "github", Enabled: true, DisplayName: "Work"}, GitHub: &service.GitHubChannel{ID: "gh", Name: "Work", Mode: "pat", Default: true, Enabled: true, Revision: 3}})
 	var empty bytes.Buffer
 	require.NoError(t, OutboundTargetsSection("p", nil, nil, false, "", service.NativeAccount{Connection: channel.Connection{Provider: "email", Enabled: true}}, service.NativeAccount{Connection: channel.Connection{Provider: "email"}, Assignment: channel.Assignment{Active: true}}).Render(context.Background(), &empty))
 	require.Contains(t, empty.String(), `<option value="email" disabled>Email</option>`)
@@ -48,7 +51,29 @@ func TestNativeChannelsBrowser(t *testing.T) {
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": width < 500}, nil)
 			require.Equal(t, "ok", b.evaluate(`(()=>{const d=document.getElementById('email_senders_modal');document.querySelector('[data-channel-type=email] button[onclick*=email_senders_modal]').click();if(!d.open || d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'sender controls unavailable';d.close();return 'ok'})()`))
 			require.Equal(t, "one,two", b.evaluate(`Array.from(document.querySelector('select[name=mailbox]').options,o=>o.value).filter(Boolean).join(',')`))
-			require.Equal(t, "ok", b.evaluate(`(()=>{for(const id of ['one','two']){document.querySelector('[data-search-card][data-modal=account-'+id+']').click();const d=document.querySelector('dialog[open]');if(!d || d.querySelector('input[name=connection]').value!==id)return 'wrong account';if(d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'clipped';d.close()}const g=document.getElementById('add-github');g.showModal();const sel=g.querySelector('select');sel.selectedIndex=1;sel.dispatchEvent(new Event('change'));if(g.querySelector('[name=installation]').disabled)return 'app unavailable';g.close();return 'ok'})()`))
+			require.Equal(t, "ok", b.evaluate(`(()=>{for(const id of ['one','two']){document.querySelector('[data-search-card][data-modal=account-'+id+']').click();const d=document.querySelector('dialog[open]');if(!d || d.querySelector('input[name=connection]').value!==id)return 'wrong account';if(d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'clipped';d.close()}if(document.getElementById('add-github'))return 'duplicate modal';document.querySelector('[data-modal=account-gh]').click();const g=document.getElementById('github_config_modal'),f=g.querySelector('form').elements;if(!g.open||f.github_name.value!=='Work'||!f.github_default.checked)return 'edit';f.github_pat.value='private';g.close();openGitHubChannelFromMenu();if(!g.open||f.github_name.value||f.github_default.checked||f.github_pat.value||f.github_connection_id.value)return 'not reset';f.github_auth_mode.value='app';f.github_auth_mode.dispatchEvent(new Event('change'));if(!f.github_installation.getClientRects().length)return 'app unavailable';g.close();return 'ok'})()`))
 		}
+	})
+}
+
+func TestGitHubProjectSelectionBrowser(t *testing.T) {
+	channels := []service.GitHubChannel{{Name: "One", ID: "1", Enabled: true}, {Name: "Two", ID: "2", Enabled: true, Default: true}, {Name: "Three", ID: "3", Enabled: true, Selected: true}}
+	var html bytes.Buffer
+	require.NoError(t, NewProjectDialog(nil, true, 2, channels...).Render(t.Context(), &html))
+	require.NoError(t, EditProjectDialog(&models.Project{ID: "p", RepoURL: "https://github.com/acme/repo"}, nil, true, 2, models.ProjectRepoPathHealth{}, false, false, channels...).Render(t.Context(), &html))
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write(html.Bytes())
+	}))
+	defer s.Close()
+	runComposerFocusCDP(t, chatNavigationChromePath(t), s.URL, "github-project", func(b *composerFocusCDP) {
+		b.waitFor("render", `document.readyState`, "complete")
+		require.Equal(t, "ok", b.evaluate(`(()=>{
+ const [create,edit]=document.querySelectorAll('select[name=github_connection_id]');
+ if(!create.disabled||edit.disabled||edit.value!=='3')return 'wrong edit or local selection';
+ const source=document.getElementById('new-project-repo-source');source.value='github';source.dispatchEvent(new Event('change'));
+ if(create.disabled||create.value!=='2')return 'missing default';
+ create.value='1';if(new FormData(create.form).get('github_connection_id')!=='1'||edit.value!=='3')return 'override lost';
+ source.value='local';source.dispatchEvent(new Event('change'));if(new FormData(create.form).has('github_connection_id'))return 'local affected';return 'ok';})()`))
 	})
 }

@@ -552,6 +552,10 @@ func (s *GitHubService) lockProjectClone(ctx context.Context, projectID string) 
 }
 
 func (s *GitHubService) CloneProjectRepo(ctx context.Context, projectID, repoURL string) (string, string, error) {
+	ctx, selectErr := s.projectCredential(ctx, projectID)
+	if selectErr != nil {
+		return "", "", selectErr
+	}
 	return s.CloneProjectRepoWithEndpoint(ctx, projectID, repoURL, s.GlobalAPIEndpoint(ctx))
 }
 
@@ -590,6 +594,10 @@ func (s *GitHubService) CloneProjectRepoWithEndpoint(ctx context.Context, projec
 // RecoverProjectRepo restores only a missing managed checkout. Unlike URL-change
 // recloning, it never replaces an existing file, directory, or symlink.
 func (s *GitHubService) RecoverProjectRepo(ctx context.Context, projectID, currentRepoPath, repoURL string) error {
+	ctx, selectErr := s.projectCredential(ctx, projectID)
+	if selectErr != nil {
+		return selectErr
+	}
 	unlock, err := s.lockProjectClone(ctx, projectID)
 	if err != nil {
 		return err
@@ -636,6 +644,10 @@ func (s *GitHubService) RecoverProjectRepo(ctx context.Context, projectID, curre
 // RecloneProjectRepoAndSave keeps sync out until the replacement and its
 // project settings agree. A failed save restores the previous checkout.
 func (s *GitHubService) RecloneProjectRepoAndSave(ctx context.Context, projectID, currentRepoPath, repoURL string, save func(string, string) error) error {
+	ctx, selectErr := s.projectCredential(ctx, projectID)
+	if selectErr != nil {
+		return selectErr
+	}
 	apiEndpoint := s.GlobalAPIEndpoint(ctx)
 	unlock, err := s.lockProjectClone(ctx, projectID)
 	if err != nil {
@@ -2573,7 +2585,7 @@ func (s *GitHubService) getAuthenticatedUser(ctx context.Context, repo *GitHubRe
 		if s.settingsRepo == nil {
 			return nil, fmt.Errorf("settings repository not configured")
 		}
-		useGlobalAppLoginCache := ctx.Value(githubBoundKey{}) == nil && (repo == nil || strings.TrimSpace(repo.APIBaseURL) == "")
+		useGlobalAppLoginCache := selectedGitHub(ctx) == nil && ctx.Value(githubBoundKey{}) == nil && (repo == nil || strings.TrimSpace(repo.APIBaseURL) == "")
 		login := ""
 		if useGlobalAppLoginCache {
 			login, err = s.settingsRepo.Get(ctx, githubSettingAccountLogin)
@@ -3301,6 +3313,9 @@ func (s *GitHubService) createOperationAccessTokenWithMode(ctx context.Context, 
 	if err := checkTaskGitGrant(ctx); err != nil {
 		return "", "", err
 	}
+	if n := selectedGitHub(ctx); n != nil && n.API != apiBaseURL {
+		return "", "", channel.ErrUnavailable
+	}
 	if bound, ok := ctx.Value(githubBoundKey{}).(githubBound); ok {
 		if bound.api != apiBaseURL {
 			return "", "", channel.ErrUnavailable
@@ -3383,12 +3398,18 @@ func (s *GitHubService) createInstallationAccessToken(ctx context.Context, apiBa
 }
 
 func (s *GitHubService) cloneProjectRepo(ctx context.Context, tokenCloneURL, localCloneURL, destPath, apiBaseURL string) error {
+	if n := selectedGitHub(ctx); n != nil {
+		repo, err := ParseGitHubRepoURL(tokenCloneURL)
+		if err != nil || n.configure(&repo) != nil {
+			return channel.ErrUnavailable
+		}
+	}
 	token, tokenErr := s.createOperationAccessToken(ctx, apiBaseURL)
 	if tokenErr == nil {
 		return s.cloneWithToken(ctx, tokenCloneURL, destPath, token)
 	}
 
-	if gitidentity.Configured(s.GitContext(ctx)) {
+	if selectedGitHub(ctx) != nil || gitidentity.Configured(s.GitContext(ctx)) {
 		return fmt.Errorf("configure your GitHub connection before cloning: %w", tokenErr)
 	}
 	if err := s.cloneWithLocalGit(ctx, localCloneURL, destPath); err != nil {
@@ -3903,6 +3924,12 @@ func (cfg githubAppConfig) isConfigured() bool {
 }
 
 func (s *GitHubService) getAppConfig(ctx context.Context) (githubAppConfig, error) {
+	if n := selectedGitHub(ctx); n != nil {
+		if n.Installation == "" {
+			return githubAppConfig{ProjectRepoRoot: s.projectRepoRoot}, nil
+		}
+		return githubAppConfig{AppID: n.AppID, AppSlug: n.AppSlug, AppPrivateKey: n.Secret, ProjectRepoRoot: s.projectRepoRoot}, nil
+	}
 	cfg := githubAppConfig{
 		AppID:           strings.TrimSpace(s.appID),
 		AppSlug:         strings.TrimSpace(s.appSlug),
@@ -3949,6 +3976,9 @@ func NormalizeGitHubAuthMode(raw string) string {
 }
 
 func (s *GitHubService) resolveAuthMode(ctx context.Context, appCfg githubAppConfig) (string, error) {
+	if n := selectedGitHub(ctx); n != nil {
+		return n.fields().Mode, nil
+	}
 	if bound, ok := ctx.Value(githubBoundKey{}).(githubBound); ok {
 		if bound.installation != "" {
 			return GitHubAuthModeApp, nil
@@ -4013,6 +4043,9 @@ func (s *GitHubService) getPAT(ctx context.Context) (string, error) {
 // GlobalAPIEndpoint returns the GitHub API endpoint saved in the global settings.
 // An empty string means public GitHub (https://api.github.com is the implicit default).
 func (s *GitHubService) GlobalAPIEndpoint(ctx context.Context) string {
+	if n := selectedGitHub(ctx); n != nil {
+		return n.API
+	}
 	if s.personalConnections != nil {
 		appCfg, configErr := s.getAppConfig(ctx)
 		mode, modeErr := s.resolveAuthMode(ctx, appCfg)

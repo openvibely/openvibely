@@ -221,7 +221,7 @@ func (s *TaskPullRequestService) replaceBranchHeadForTask(ctx context.Context, p
 		return nil, fmt.Errorf("resolving repository: %w", err)
 	}
 	repoRef.ProjectID = project.ID
-	if err := ConfigureGitHubRepoEndpoint(repoRef, s.github.GlobalAPIEndpoint(ctx)); err != nil {
+	if err := ConfigureProjectGitHub(ctx, s.github, repoRef); err != nil {
 		return nil, fmt.Errorf("configuring GitHub API endpoint: %w", err)
 	}
 	targetRepo, err := TaskPullRequestTarget(existingPR.PRURL, existingPR.PRNumber, repoRef)
@@ -396,7 +396,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		return nil, publicationError("Could not identify the GitHub repository. Check the project remote URL.", fmt.Errorf("resolving repository: %w", err))
 	}
 	repoRef.ProjectID = project.ID
-	if err := ConfigureGitHubRepoEndpoint(repoRef, s.github.GlobalAPIEndpoint(ctx)); err != nil {
+	if err := ConfigureProjectGitHub(ctx, s.github, repoRef); err != nil {
 		return nil, publicationError("Could not configure the GitHub API endpoint. Check the repository host.", fmt.Errorf("configuring GitHub API endpoint: %w", err))
 	}
 	// Keep the project as the issue source even when publication uses a personal fork.

@@ -82,7 +82,7 @@ func (h *Handler) changesRepositories(ctx context.Context, project *models.Proje
 		return nil, nil, err
 	}
 	repo.ProjectID = project.ID
-	if err = service.ConfigureGitHubRepoEndpoint(repo, h.githubSvc.GlobalAPIEndpoint(ctx)); err != nil {
+	if err = service.ConfigureProjectGitHub(ctx, h.githubSvc, repo); err != nil {
 		return nil, nil, err
 	}
 	provider, ok := h.githubSvc.(service.GitHubRepositoryOptionsProvider)

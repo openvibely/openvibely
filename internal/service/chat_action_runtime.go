@@ -1122,7 +1122,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 		Discord:                    DiscordConnectionStatus{SendResponses: true},
 	}
 	if provider, ok := opts.GitHubConnection.(automationGitHubConnectionProvider); ok && provider != nil {
-		status, err := provider.GetConnectionStatus(ctx)
+		status, err := ProjectGitHubStatus(ctx, provider, projectID)
 		if err != nil {
 			return "", err
 		}
