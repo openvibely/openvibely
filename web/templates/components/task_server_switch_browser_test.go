@@ -109,6 +109,37 @@ setTimeout(async()=>{try{
  const local=new FormData(form);
  if(picker.dataset.savedAgent==='default'){
   if(local.get('agent_id')!=='new'||picker.innerText.trim()!=='New model'||local.get('reasoning_effort')!=='high'||local.get('service_tier')!=='priority')throw Error('stale Local default: '+picker.innerText+' '+local.get('agent_id'));
+  // Another pane can cache the new global default, but only this task's
+  // fresh snapshot supplies its controls. A manual edit takes precedence.
+  const cloud='bbbbbbbbbbbbbbbb';
+  const cached={user:'',server:'local',selected:'auto',options:'{}',html:'<li data-value="default" data-picker-effective-id="latest">Default</li>'+
+   '<li data-value="latest" data-picker-global="true" data-picker-model="gpt-6.2-sol" data-picker-efforts="medium,high" data-picker-fast="true" data-picker-provider="openai">Latest</li>'};
+  const push=detail=>document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail}));
+  // The project now inherits the global default, initially still New model.
+  push({...cached,html:cached.html.replaceAll('latest','new'),inherited:{agent_id:'new',reasoning_effort:'high',service_tier:'priority'}});
+  for(const edit of [false,true]){
+   window.watchTaskCatalog=watch;
+   await switchTo(cloud);
+   push({...cached,pane:document.createElement('section')});
+   let release;
+   window.watchTaskCatalog=()=>new Promise(resolve=>{
+    release=()=>{
+     const snapshot={...cached,inherited:{agent_id:'latest',reasoning_effort:'medium',service_tier:'default'}};
+     push(snapshot);
+     resolve(snapshot);
+    };
+   });
+   const immediate=await switchTo('local');
+   if(immediate.get('agent_id')!=='latest'||!release)throw Error('cached global default missing');
+   if(edit){
+    picker.click();
+    document.querySelector('.ov-mp-fast-toggle').click();
+    window.ovModelPicker.close();
+   }
+   release();
+   const result=new FormData(form);
+   if(result.get('reasoning_effort')!=='medium'||result.get('service_tier')!==(edit?'priority':'default'))throw Error('wrong cached controls: '+result.get('reasoning_effort')+' '+result.get('service_tier'));
+  }
  }else if(local.get('agent_id')!==(restored?'old':'auto')||local.get('reasoning_effort')||local.get('service_tier'))throw Error('original task settings lost');
  let rejectRefresh, retries=0;
  window.watchTaskCatalog=()=>new Promise((_,reject)=>rejectRefresh=reject);

@@ -499,11 +499,13 @@
   function restoreInheritedModel(btn, controls, previousID) {
     if (controls) btn._ovProjectDefault = btn.parentElement.querySelector('li[data-value="default"]')?.dataset.projectDefault;
     const selected = inheritedTaskID(btn);
-    if (controls?.agent_id === selected && selected !== previousID) {
-      const s = state(btn), id = key(options(btn).find(m => m.id === selected));
+    const s = state(btn);
+    if (controls?.agent_id === selected && (selected !== previousID || s.awaitingTaskControls)) {
+      const id = key(options(btn).find(m => m.id === selected));
       s.efforts[id] = btn.dataset.savedEffort = controls.reasoning_effort;
       s.tiers[id] = btn.dataset.savedTier = controls.service_tier;
     }
+    if (controls) s.awaitingTaskControls = false;
     return selected;
   }
 
@@ -673,6 +675,7 @@
   // A replacement picker must observe both outcomes of the in-flight save.
   function observeSave(btn, job, body) {
     const s = state(btn);
+    s.awaitingTaskControls = false;
     const saved = s.pending;
     if (job) {
       job.confirmed ??= {
@@ -1760,6 +1763,7 @@
       init(btn);
       const s = state(btn);
       s.followHandoffDefault = false;
+      s.awaitingTaskControls = false;
       if (s.catalogError && !s.catalogLoading) updateCatalogSendLock(btn, false);
       s.catalogError = "";
       s.loadToken++;
@@ -1771,8 +1775,12 @@
     },
     restore(btn, controls) {
       init(btn);
-      if (controls && btn.dataset.savedAgent === 'default') restoreInheritedModel(btn, controls);
       const s = state(btn);
+      // A cached server list knows the model, but not this task's overrides.
+      if (btn.dataset.savedAgent === 'default') {
+        if (controls) restoreInheritedModel(btn, controls);
+        else s.awaitingTaskControls = true;
+      }
       s.ready = load(btn, true);
       return s.ready;
     },
