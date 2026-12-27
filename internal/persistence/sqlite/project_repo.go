@@ -84,11 +84,7 @@ func (r *ProjectRepo) ListAPIProjects(ctx context.Context) ([]models.ProjectAPII
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	ids := map[string]bool{}
-	for _, p := range projects {
-		ids[p.ID] = true
-	}
-	r.identities.Retain(ids)
+	// Scoped or permission-filtered results cannot identify deleted projects.
 	return projects, nil
 }
 

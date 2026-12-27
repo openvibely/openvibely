@@ -4,9 +4,12 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
 
 func TestProjectRepo_ListAPIProjectsUsesCompactProjection(t *testing.T) {
@@ -144,4 +147,58 @@ func TestProjectRepo_ListAPIProjectsEmpty(t *testing.T) {
 	if len(projects) != 0 {
 		t.Fatalf("ListAPIProjects returned %d rows for an empty workspace", len(projects))
 	}
+}
+
+func TestProjectRepo_ListAPIProjectsScopedRefreshPreservesIdentities(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewProjectRepo(db)
+	ctx := defaultProjectFixtureContext(t.Context())
+	scoped := models.WithScopeProjects(ctx, []string{"selected"})
+	seedSelectorProject(t, db, "selected", "Selected", false, "", "", "https://example.com/selected")
+	// A directory without a remote resolves asynchronously to a known empty key.
+	path := t.TempDir()
+	seedSelectorProject(t, db, "other", "Other", false, "", path, "")
+	changes, stop := repo.SubscribeRepositoryChanges()
+	defer stop()
+	list := func(ctx context.Context) map[string]models.ProjectAPIItem {
+		t.Helper()
+		projects, err := repo.ListAPIProjects(ctx)
+		require.NoError(t, err)
+		byID := make(map[string]models.ProjectAPIItem)
+		for _, p := range projects {
+			byID[p.ID] = p
+		}
+		return byID
+	}
+	require.True(t, list(ctx)["other"].RepoPending)
+	select {
+	case <-changes:
+	case <-time.After(time.Second):
+		t.Fatal("repository lookup did not finish")
+	}
+	warm := list(ctx)
+	require.Contains(t, warm, "other")
+	require.False(t, warm["other"].RepoPending)
+	for range 5 {
+		visible := list(scoped)
+		require.Len(t, visible, 1)
+		require.Contains(t, visible, "selected")
+		require.Equal(t, warm, list(ctx))
+	}
+
+	selected, err := repo.GetByID(ctx, "selected")
+	require.NoError(t, err)
+	selected.RepoURL, selected.RepoPath = "", path
+	require.NoError(t, repo.UpdateSettings(ctx, selected))
+	shared := list(ctx)
+	require.Empty(t, shared["selected"].RepoKey)
+	require.False(t, shared["selected"].RepoPending)
+	require.Equal(t, warm["other"], shared["other"])
+
+	require.NoError(t, repo.Delete(ctx, "other"))
+	remaining := list(ctx)
+	require.NotContains(t, remaining, "other")
+	require.Equal(t, shared["selected"], remaining["selected"])
+	_, pending := repo.identities.State("other", "", path, false)
+	require.True(t, pending, "deleted project must lose its resolved state")
 }
