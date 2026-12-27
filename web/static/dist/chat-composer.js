@@ -1623,10 +1623,15 @@
 			var modeStorageKey = projectId ? 'chat-mode-' + projectId : '';
 
 			if (agentSelect && agentInput) {
-				// Initialize the custom select UI (set label from current value, bind click handler)
+				const serverSwitch = form.querySelector('[data-task-server-switch]');
+				// A pending return to the task's own server supersedes the saved transfer.
+				// Clear its placeholder before initialization so the normal catalog can load.
+				if (serverSwitch?.dataset.preferredServer && form.elements.server_id?.value === serverSwitch.dataset.currentServer && agentSelect.hasAttribute('data-picker-skeleton')) {
+					window.ovModelPicker?.endTaskLoading(agentSelect);
+				}
 				if (window._initChatCustomSelect) window._initChatCustomSelect(agentSelect);
 				if (window.ovModelPicker) window.ovModelPicker.init(agentSelect);
-                form.querySelector('[data-task-server-switch]')?._restoreServerModels?.();
+				serverSwitch?._restoreServerModels?.();
 				agentSelect.addEventListener('chat-select-change', function(e) {
 					agentInput.value = e.detail.value;
 					if (window.ovModelPicker) window.ovModelPicker.changed(agentSelect, true);

@@ -848,6 +848,26 @@ window.addEventListener('load',async()=>{try{
  await choose(replacement,'cloud');
  await window.flushTaskServer('right');
  if(window.pendingTaskServer('right')||saves.at(-1).destination[0]!=='cloud'||errors.length!==1)throw Error('server preference recovery failed');
+ // The response still contains Cloud while the user's return to Local is unsaved.
+ const send=socket.send.bind(socket);
+ let release;
+ socket.send=payload=>{
+  if(JSON.parse(payload).mode==='server_preference')release=()=>send(payload);
+  else send(payload);
+ };
+ await choose(offline,'local');
+ const saving=window.flushTaskServer('restored');
+ await wait(()=>release);
+ async function checkLocal(){
+  const form=await mount('restored');
+  const picker=form.querySelector('.chat-model-select');
+  if(server(form)!=='local'||picker.disabled||picker.hasAttribute('data-picker-skeleton')||picker.hasAttribute('aria-busy')||form.dataset.destinationModelsPending==='true')throw Error('local model picker stuck after reopening');
+ }
+ await checkLocal();
+ failSave=true;
+ release();await saving;
+ await wait(()=>errors.length===2);
+ await checkLocal();
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
 </script>`)
