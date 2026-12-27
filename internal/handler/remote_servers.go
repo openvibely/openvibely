@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -921,8 +922,11 @@ func (r *remoteSessions) projectsChanged(userID, serverID string, items []models
 	if r.projects == nil {
 		r.projects = map[remoteSessionKey]remoteProjectsCache{}
 	}
+	previous, exists := r.projects[key]
 	r.projects[key] = remoteProjectsCache{at: time.Now(), projects: projects}
-	r.notifyLocked(userID)
+	if !exists || !slices.Equal(previous.projects, projects) {
+		r.notifyLocked(userID)
+	}
 }
 
 // Names are local connection metadata, not part of the remote project projection.
