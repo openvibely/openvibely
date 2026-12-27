@@ -171,6 +171,81 @@ func TestVideoThumbnailReplacementBypassesFailureBackoff(t *testing.T) {
 	}
 }
 
+func TestVideoThumbnailDamagedCacheIsRegenerated(t *testing.T) {
+	path := testVideo(t, t.TempDir(), "clip")
+	var poster bytes.Buffer
+	require.NoError(t, jpeg.Encode(&poster, image.NewRGBA(image.Rect(0, 0, 32, 32)), nil))
+	// Damage the start-of-scan header while keeping dimensions and the end marker.
+	damaged := bytes.Clone(poster.Bytes())
+	i := bytes.Index(damaged, []byte{0xff, 0xda})
+	require.Positive(t, i)
+	damaged[i+2] = 0xff
+	dest := VideoThumbnailPath(path)
+	require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0700))
+	require.NoError(t, os.WriteFile(dest, damaged, 0600))
+	// The cache entry is newer than its source, so it is considered fresh.
+	now := time.Now()
+	require.NoError(t, os.Chtimes(dest, now, now))
+
+	calls := 0
+	v := VideoThumbnails{decode: func(context.Context, string) ([]byte, error) { calls++; return poster.Bytes(), nil }}
+	data, err := v.Get(t.Context(), "task", path, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, calls, "damaged cache must be regenerated")
+	require.Equal(t, poster.Bytes(), data)
+	disk, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	require.Equal(t, poster.Bytes(), disk, "damaged cache must be replaced on disk")
+
+	data, err = v.Get(t.Context(), "task", path, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, calls, "repaired cache must be reused")
+	require.Equal(t, poster.Bytes(), data)
+}
+
+func TestVideoThumbnailRejectsInvalidDecodedFrames(t *testing.T) {
+	var poster bytes.Buffer
+	require.NoError(t, jpeg.Encode(&poster, image.NewRGBA(image.Rect(0, 0, 32, 32)), nil))
+	damaged := bytes.Clone(poster.Bytes())
+	i := bytes.Index(damaged, []byte{0xff, 0xda})
+	require.Positive(t, i)
+	damaged[i+2] = 0xff
+	var oversized bytes.Buffer
+	require.NoError(t, jpeg.Encode(&oversized, image.NewRGBA(image.Rect(0, 0, 1025, 1)), nil))
+
+	for name, frame := range map[string][]byte{"malformed": damaged, "oversized": oversized.Bytes()} {
+		t.Run(name, func(t *testing.T) {
+			path := testVideo(t, t.TempDir(), "clip")
+			calls := 0
+			v := VideoThumbnails{decode: func(context.Context, string) ([]byte, error) { calls++; return frame, nil }}
+			data, err := v.Get(t.Context(), "task", path, nil)
+			require.ErrorContains(t, err, "invalid video thumbnail")
+			require.Empty(t, data)
+			require.Equal(t, 1, calls)
+			require.NoFileExists(t, VideoThumbnailPath(path))
+		})
+	}
+}
+
+func TestVideoThumbnailFreshValidCacheBypassesDecoder(t *testing.T) {
+	path := testVideo(t, t.TempDir(), "clip")
+	var poster bytes.Buffer
+	require.NoError(t, jpeg.Encode(&poster, image.NewRGBA(image.Rect(0, 0, 32, 32)), nil))
+	dest := VideoThumbnailPath(path)
+	require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0700))
+	require.NoError(t, os.WriteFile(dest, poster.Bytes(), 0600))
+	now := time.Now()
+	require.NoError(t, os.Chtimes(dest, now, now))
+
+	v := VideoThumbnails{decode: func(context.Context, string) ([]byte, error) {
+		t.Error("valid fresh cache must not invoke the video decoder")
+		return nil, errors.New("unexpected decode")
+	}}
+	data, err := v.Get(t.Context(), "task", path, nil)
+	require.NoError(t, err)
+	require.Equal(t, poster.Bytes(), data)
+}
+
 func TestVideoThumbnailFFmpeg(t *testing.T) {
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {

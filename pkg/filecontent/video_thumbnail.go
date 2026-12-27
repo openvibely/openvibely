@@ -181,7 +181,12 @@ func cachedJPEG(dest string, source os.FileInfo) []byte {
 
 func validThumbnail(data []byte) bool {
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
-	return err == nil && cfg.Width > 0 && cfg.Height > 0 && cfg.Width <= 1024 && cfg.Height <= 1024 && bytes.HasSuffix(data, []byte{0xff, 0xd9})
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 1024 || cfg.Height > 1024 || !bytes.HasSuffix(data, []byte{0xff, 0xd9}) {
+		return false
+	}
+	// DecodeConfig only reads headers, so a damaged scan still needs a full decode.
+	_, err = jpeg.Decode(bytes.NewReader(data))
+	return err == nil
 }
 
 func (v *VideoThumbnails) generate(ctx context.Context, path, dest string, info os.FileInfo) ([]byte, error) {
