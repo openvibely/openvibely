@@ -26,6 +26,7 @@ import (
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
@@ -207,6 +208,7 @@ func TestConfigureGitHubRepoEndpointForProject_PreservesRepositoryPortScope(t *t
 }
 
 func TestGitHubDefaultBranch_UsesRepositoryEndpointOverride(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var gotPath string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
@@ -218,11 +220,11 @@ func TestGitHubDefaultBranch_UsesRepositoryEndpointOverride(t *testing.T) {
 	defer server.Close()
 
 	svc := newPATGitHubService(t, "https://api.github.com")
-	if err := svc.settingsRepo.Set(context.Background(), GitHubSettingPAT, "enterprise-pat"); err != nil {
+	if err := svc.settingsRepo.Set(ctx, GitHubSettingPAT, "enterprise-pat"); err != nil {
 		t.Fatal(err)
 	}
 	repo := &GitHubRepoRef{Owner: "acme", Name: "widgets", APIBaseURL: server.URL + "/api/v3"}
-	branch, err := svc.DefaultBranch(context.Background(), repo)
+	branch, err := svc.DefaultBranch(ctx, repo)
 	if err != nil {
 		t.Fatalf("DefaultBranch: %v", err)
 	}
@@ -290,7 +292,7 @@ func TestGitHubTokenEnv_UsesBasicAuthHeader(t *testing.T) {
 func TestGitAuthEnvForRepo_PATMode(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
@@ -469,7 +471,7 @@ func TestGitHubServiceLowLevelHelpers(t *testing.T) {
 }
 
 func TestGitHubServiceConnectionStatusConnectCallbackAndDisconnect(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
 
@@ -542,7 +544,7 @@ func requireNoError(t *testing.T, err error) {
 func TestCloneProjectRepo_NoPATFallsBackToLocalGitCLI(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	root := t.TempDir()
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
@@ -586,7 +588,7 @@ func TestCloneProjectRepo_NoPATFallsBackToLocalGitCLI(t *testing.T) {
 func TestCloneProjectRepo_NoPATFallbackPreservesSSHCloneURL(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	root := t.TempDir()
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
@@ -617,7 +619,7 @@ func TestCloneProjectRepo_NoPATFallbackPreservesSSHCloneURL(t *testing.T) {
 func TestCloneProjectRepo_PATConfiguredUsesTokenClone(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	root := t.TempDir()
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
@@ -647,7 +649,7 @@ func TestCloneProjectRepo_PATConfiguredUsesTokenClone(t *testing.T) {
 func TestCloneProjectRepoWithEndpoint_ScopesPATToEnterpriseHost(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatal(err)
 	}
@@ -678,7 +680,7 @@ func TestCloneProjectRepoWithEndpoint_ScopesPATToEnterpriseHost(t *testing.T) {
 func TestRecloneProjectRepoAndSaveReplacesManagedCheckout(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	requireNoError(t, settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT))
 	requireNoError(t, settingsRepo.Set(ctx, GitHubSettingPAT, "pat"))
 	root := t.TempDir()
@@ -729,7 +731,7 @@ func TestRecloneProjectRepoAndSaveReplacesManagedCheckout(t *testing.T) {
 func TestCloneProjectRepo_LocalGitFallbackFailureIncludesGitFailure(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	root := t.TempDir()
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
@@ -759,7 +761,7 @@ func TestCloneProjectRepo_LocalGitFallbackFailureIncludesGitFailure(t *testing.T
 func TestCloneProjectRepo_LocalGitNonCredentialFailureOmitsPATContext(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	root := t.TempDir()
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
@@ -813,7 +815,7 @@ func envContainsValue(env []string, value string) bool {
 func TestGetPullRequestReturnsHeadRefAndMergedStateFromResolvedRepository(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -890,7 +892,7 @@ func TestGetPullRequestRetriesTransientGitHubFailures(t *testing.T) {
 		}
 	})}
 
-	pr, err := svc.GetPullRequest(t.Context(), &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, 4)
+	pr, err := svc.GetPullRequest(testOrgContext(t), &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, 4)
 	if err != nil {
 		t.Fatalf("GetPullRequest after transient failures: %v", err)
 	}
@@ -958,7 +960,7 @@ func TestCreatePullRequestDoesNotRetryWithoutReplayPermission(t *testing.T) {
 		}, nil
 	})}
 
-	_, err := svc.CreatePullRequest(t.Context(), &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubCreatePullRequestRequest{
+	_, err := svc.CreatePullRequest(testOrgContext(t), &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubCreatePullRequestRequest{
 		Title: "Retry safety", Head: "task/retry-safety", Base: "main", Body: "body",
 	})
 	if err == nil {
@@ -978,7 +980,7 @@ func TestDefaultGitHubSDLCLabelsDoNotUseProductPrefix(t *testing.T) {
 }
 
 func TestListPullRequestFeedbackFetchesSourcesConcurrentlyAndContinuesPagination(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 	var server *httptest.Server
 	var active atomic.Int32
 	var maxActive atomic.Int32
@@ -1085,7 +1087,7 @@ func TestListPullRequestFeedbackFetchesSourcesConcurrentlyAndContinuesPagination
 }
 
 func TestListPullRequestFeedbackCancelsOutstandingSourcesOnError(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID))
 	// Record initial source requests and every retry without blocking handlers.
 	entered := make(chan string, 3+httpretry.DefaultMaxRetries)
 	returnError := make(chan struct{})
@@ -1157,7 +1159,7 @@ func TestListPullRequestFeedbackCancelsOutstandingSourcesOnError(t *testing.T) {
 }
 
 func TestListPullRequestFeedbackTraversesAllPagesAndSortsMergedSources(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var server *httptest.Server
 	var requestsMu sync.Mutex
 	requests := map[string]int{}
@@ -1224,7 +1226,7 @@ func TestListPullRequestFeedbackTraversesAllPagesAndSortsMergedSources(t *testin
 }
 
 func TestDevInboxAssignedIssueScanSkipsDetailFetchesForCompleteListEntries(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	var listRequests, detailRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1273,7 +1275,7 @@ func TestDevInboxAssignedIssueScanSkipsDetailFetchesForCompleteListEntries(t *te
 }
 
 func TestDevInboxAssignedIssueScanDoesNotHydrateListEntries(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	var listRequests, detailRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1351,7 +1353,7 @@ func TestDevInboxAssignedIssueScanDoesNotHydrateListEntries(t *testing.T) {
 func newDevInboxGitHubRuntimeHandlers(t *testing.T, apiBaseURL string) map[string]chatcontrol.RuntimeActionHandler {
 	t.Helper()
 	storeEnv := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := storeEnv.Stores.Projects
 	project := &models.Project{Name: "Dev Inbox GitHub Runtime", RepoURL: "https://github.com/openvibely/openvibely"}
 	if err := projectRepo.Create(ctx, project); err != nil {
@@ -1372,7 +1374,7 @@ func newDevInboxGitHubRuntimeHandlers(t *testing.T, apiBaseURL string) map[strin
 }
 
 func TestListAssignedIssuesTraversesAllPagesAndFiltersPullRequests(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1395,7 +1397,7 @@ func TestListAssignedIssuesTraversesAllPagesAndFiltersPullRequests(t *testing.T)
 }
 
 func TestFindPullRequestForIssueFindsCrossReferenceOnSecondPage(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1418,7 +1420,7 @@ func TestFindPullRequestForIssueFindsCrossReferenceOnSecondPage(t *testing.T) {
 }
 
 func TestPaginatedGitHubGetReturnsSecondPageAPIErrorWithoutPartialResults(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var server *httptest.Server
 	var secondPageRequests atomic.Int32
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1451,7 +1453,7 @@ func TestPaginatedGitHubGetReturnsSecondPageAPIErrorWithoutPartialResults(t *tes
 }
 
 func TestGitHubServicePullRequestAndIssueHTTPActions(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var seenMu sync.Mutex
 	var seen []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1596,7 +1598,7 @@ func TestGitHubServicePullRequestAndIssueHTTPActions(t *testing.T) {
 }
 
 func TestGitHubServiceUpdatePullRequestBody(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var seenPayload map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPatch || r.URL.Path != "/repos/acme/widgets/pulls/22" {
@@ -1631,7 +1633,7 @@ func TestGitHubServiceUpdatePullRequestBody(t *testing.T) {
 func newPATGitHubService(t *testing.T, apiBaseURL string) *GitHubService {
 	t.Helper()
 	settingsRepo := teststores.New(t).Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -1646,7 +1648,7 @@ func newPATGitHubService(t *testing.T, apiBaseURL string) *GitHubService {
 func TestListAssignedIssuesWithPullRequestsSkipsIssuesWithoutAssociatedPR(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -1713,7 +1715,7 @@ func TestListAssignedIssuesWithPullRequestsSkipsIssuesWithoutAssociatedPR(t *tes
 func TestListAuthenticatedAssignedIssuesUsesConfiguredTokenUser(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -1779,7 +1781,7 @@ func TestListAuthenticatedAssignedIssuesUsesConfiguredTokenUser(t *testing.T) {
 func TestListAuthenticatedCreatedIssuesUsesConfiguredTokenCreator(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -1838,7 +1840,7 @@ func TestListAuthenticatedCreatedIssuesUsesConfiguredTokenCreator(t *testing.T) 
 func TestGetAuthenticatedUserForEnterpriseRepoBypassesGlobalPATLoginCache(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatal(err)
 	}
@@ -1897,7 +1899,7 @@ func TestGetAuthenticatedUserForEnterpriseRepoBypassesGlobalPATLoginCache(t *tes
 func TestGetAuthenticatedUserForEnterpriseRepoBypassesGlobalGitHubAppLoginCache(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -1962,7 +1964,7 @@ func TestGetAuthenticatedUserForEnterpriseRepoBypassesGlobalGitHubAppLoginCache(
 func TestListAuthenticatedAssignedIssuesUsesEnterpriseRepoEndpoint(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatal(err)
 	}
@@ -2000,7 +2002,7 @@ func TestListAuthenticatedAssignedIssuesUsesEnterpriseRepoEndpoint(t *testing.T)
 func TestListAuthenticatedAssignedIssuesRejectsGitHubAppInstallationAccount(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModeApp); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2037,7 +2039,7 @@ func TestListAuthenticatedAssignedIssuesRejectsGitHubAppInstallationAccount(t *t
 func TestGitHubClientRejectsRedirectWithoutReplayingAuthorization(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2088,7 +2090,7 @@ func TestGitHubClientRejectsRedirectWithoutReplayingAuthorization(t *testing.T) 
 func TestGitHubIssueLabelsRejectOpenVibelyPrefixBeforeTransport(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2121,7 +2123,7 @@ func TestGitHubIssueLabelsRejectOpenVibelyPrefixBeforeTransport(t *testing.T) {
 func TestPublishBranchUsesGitHubAPIWithoutGitPush(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2231,7 +2233,7 @@ func TestPublishBranchUsesGitHubAPIWithoutGitPush(t *testing.T) {
 func TestPublishBranchFiltersDeletionMissingFromTruncatedRemoteBaseTree(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2355,7 +2357,7 @@ func TestFilterNoOpGitHubTreeDeletionsRejectsTypeConflict(t *testing.T) {
 func TestPublishBranchPublishesCleanCommittedLocalBranchChanges(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2475,7 +2477,7 @@ func TestPublishBranchPublishesCleanCommittedLocalBranchChanges(t *testing.T) {
 func TestPublishBranchParentsBaseWhenRemoteTaskBranchIsBehind(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2566,7 +2568,7 @@ func TestPublishBranchNoOpsWhenDesiredTreeMatchesRemoteTaskBranch(t *testing.T) 
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2632,7 +2634,7 @@ func TestPublishBranchNoOpsWhenDesiredTreeMatchesRemoteTaskBranch(t *testing.T) 
 func TestPublishBranchRestoresRemoteTaskBranchToBaseWhenNoChanges(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2709,7 +2711,7 @@ func TestPublishBranchRestoresRemoteTaskBranchToBaseWhenNoChanges(t *testing.T) 
 func TestPublishBranchCreatesRemoteBranchAtBaseWhenNoChangesAndBranchAbsent(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2787,7 +2789,7 @@ func TestPublishBranchCreatesRemoteBranchAtBaseWhenNoChangesAndBranchAbsent(t *t
 func TestPublishBranchNoChangesConcurrentBranchCreationSucceeds(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2860,7 +2862,7 @@ func TestPublishBranchNoChangesConcurrentBranchCreationSucceeds(t *testing.T) {
 func TestPublishBranchNoChangesConcurrentBranchCreationBeforePatchSucceeds(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -2943,7 +2945,7 @@ func TestPublishBranchNoChangesConcurrentBranchCreationBeforePatchSucceeds(t *te
 func TestPublishBranchRetriesWithLatestRemoteBranchParentOnNonFastForward(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -3060,7 +3062,7 @@ func TestPublishBranchRetriesWithLatestRemoteBranchParentOnNonFastForward(t *tes
 func TestPublishBranchRetriesAfterConcurrentBranchCreation(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -3165,7 +3167,7 @@ func TestPublishBranchRetriesAfterConcurrentBranchCreation(t *testing.T) {
 func TestPublishBranchConcurrentBranchCreationNoOpsWhenDesiredTreeMatches(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -3245,7 +3247,7 @@ func TestPublishBranchConcurrentBranchCreationNoOpsWhenDesiredTreeMatches(t *tes
 func TestPublishBranchRaceNoOpsWhenLatestRemoteTreeMatchesDesiredTree(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -3574,7 +3576,7 @@ func runGitHubBranchFixtureGit(tb testing.TB, dir string, args ...string) string
 func TestGitHubIssueAPIMethods(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -3665,7 +3667,7 @@ func TestGitHubIssueAPIMethods(t *testing.T) {
 func TestGitHubServiceEnsureIssueLabelsReusesAndCreatesLabels(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -3707,7 +3709,7 @@ func TestGitHubServiceEnsureIssueLabelsReusesAndCreatesLabels(t *testing.T) {
 func TestGitHubServiceEnsureIssueLabelsFailsOnProvisioningDenial(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	if err := settingsRepo.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT); err != nil {
 		t.Fatalf("set auth mode: %v", err)
 	}
@@ -3734,7 +3736,7 @@ func TestGitHubServiceEnsureIssueLabelsFailsOnProvisioningDenial(t *testing.T) {
 }
 
 func TestReplaceBranchHeadUsesAtomicForceWithLease(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
 	if err := settingsRepo.Set(ctx, GitHubSettingPAT, "ghp_test"); err != nil {
@@ -3846,7 +3848,7 @@ func checkoutTestBranch(t *testing.T, repoDir, branch string) {
 }
 
 func TestReplaceBranchHeadDoesNotBypassFailedLease(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	storeEnv := teststores.New(t)
 	settingsRepo := storeEnv.Stores.Settings
 	if err := settingsRepo.Set(ctx, GitHubSettingPAT, "ghp_test"); err != nil {
@@ -4320,7 +4322,7 @@ func TestPublishExistingLocalCommitWithTokenUpdatesOrCreatesRefs(t *testing.T) {
 func TestRecoverProjectRepoPreservesExistingPathsAndAllowsRetry(t *testing.T) {
 	storeEnv := teststores.New(t)
 	settings := storeEnv.Stores.Settings
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	requireNoError(t, settings.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT))
 	requireNoError(t, settings.Set(ctx, GitHubSettingPAT, "pat"))
 	root := t.TempDir()
@@ -4387,7 +4389,7 @@ func TestProjectRecoveryAndURLChangeSerialize(t *testing.T) {
 	for _, recoveryFirst := range []bool{true, false} {
 		t.Run(fmt.Sprintf("recoveryFirst=%t", recoveryFirst), func(t *testing.T) {
 			env := teststores.New(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(testOrgContext(t), 5*time.Second)
 			defer cancel()
 			settings := env.Stores.Settings
 			requireNoError(t, settings.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT))
@@ -4469,7 +4471,7 @@ func TestProjectRecoveryAndURLChangeSerialize(t *testing.T) {
 
 func TestProjectCloneLockCancellationAndIndependentProjects(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settings := env.Stores.Settings
 	requireNoError(t, settings.Set(ctx, GitHubSettingAuthMode, GitHubAuthModePAT))
 	requireNoError(t, settings.Set(ctx, GitHubSettingPAT, "pat"))

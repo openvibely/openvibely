@@ -174,7 +174,7 @@ type emailPollReceiptTestHarness struct {
 func newEmailPollReceiptTestHarness(t *testing.T) *emailPollReceiptTestHarness {
 	t.Helper()
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := env.Settings
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -235,7 +235,7 @@ func TestEmailPollOncePreservesFilteringAndAcknowledgement(t *testing.T) {
 			opts := topology.opts
 			env := teststores.New(t, append(opts, teststores.WithIOCounting())...)
 			counter := env.IO
-			ctx := context.Background()
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			settingsRepo := env.Settings
 			require.NoError(t, settingsRepo.Set(ctx, EmailSettingAddress, "old@example.com"))
 			messageWithHeaders := func(id uint32, subject, envelopeFrom, headerFrom, extraHeaders, body string) *imap.Message {
@@ -683,7 +683,7 @@ func TestEmailPollOnceSkipsPostSuccessRecordAfterQueuedWithHandoff(t *testing.T)
 
 func TestEmailPollOnceMixedBatchRetriesRealTaskCreationFailure(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := db.Settings
 	projectRepo := db.Projects
 	llmConfigRepo := db.LLMConfigs
@@ -738,7 +738,7 @@ func TestEmailPollOnceMixedBatchRetriesRealTaskCreationFailure(t *testing.T) {
 
 func TestEmailPollOnceMixedBatchRetriesRealQueueWriteFailure(t *testing.T) {
 	db := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := db.Settings
 	projectRepo := db.Projects
 	llmConfigRepo := db.LLMConfigs
@@ -1036,7 +1036,7 @@ func newEmailPollAddressSnapshotBenchmarkFixture(tb testing.TB, messageCount int
 	tb.Helper()
 	db := teststores.New(tb, teststores.WithIOCounting())
 	counter := db.IO
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := db.Settings
 	if err := settingsRepo.Set(ctx, EmailSettingAddress, "bot@example.com"); err != nil {
 		tb.Fatalf("save email address: %v", err)
@@ -1754,7 +1754,7 @@ func TestChannelChatIngressReportsTaskAndQueuePersistenceFailures(t *testing.T) 
 
 func TestEmailService_ProcessIncomingUsesFreshNormalizedAddress(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := env.Settings
 	require.NoError(t, settingsRepo.Set(ctx, EmailSettingAddress, " Bot@Example.com "))
 	svc := &EmailService{settingsRepo: settingsRepo}
@@ -1775,7 +1775,7 @@ func TestEmailProcessIncomingAcknowledgesIntentionalIgnores(t *testing.T) {
 
 	env := teststores.New(t)
 	projectRepo := env.Projects
-	require.NoError(t, projectRepo.Create(context.Background(), &models.Project{Name: "Email"}))
+	require.NoError(t, projectRepo.Create(testOrgContext(t), &models.Project{Name: "Email"}))
 	svc = NewEmailService(nil, projectRepo, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, &TaskService{}, &LLMService{}, nil, env.EmailAuth, env.EmailTaskContexts)
 	assert.True(t, svc.ProcessIncoming(context.Background(), EmailInboundMessage{FromAddress: "unauthorized@example.com", Subject: "request", Body: "hello"}))
 }
@@ -1790,7 +1790,7 @@ func TestEmailService_IgnoresUnauthorizedAutomatedAndSelfSentMessages(t *testing
 
 func TestEmailService_AuthorizationRequiresConfiguredSender(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := env.Settings
 	projectRepo := env.Projects
 	emailAuthRepo := env.EmailAuth
@@ -1870,25 +1870,26 @@ func TestDefaultEmailSendMailRejectsInjectedReplyHeaders(t *testing.T) {
 }
 
 func TestEmailService_ReplyPathsBoundReferenceChains(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	paths := []struct {
 		name string
 		send func(*EmailService, models.Task)
 	}{
 		{name: "task completion to thread", send: func(svc *EmailService, _ models.Task) {
-			svc.SendTaskCompletionToThread(context.Background(), "alice@example.com", "<reply@example.com>", testEmailReferenceChain(80), "Question", "Task", "done", "")
+			svc.SendTaskCompletionToThread(ctx, "alice@example.com", "<reply@example.com>", testEmailReferenceChain(80), "Question", "Task", "done", "")
 		}},
 		{name: "chat response", send: func(svc *EmailService, task models.Task) {
-			svc.SendChatResponse(context.Background(), task, "done", "")
+			svc.SendChatResponse(ctx, task, "done", "")
 		}},
 		{name: "task completion notification", send: func(svc *EmailService, task models.Task) {
-			svc.SendTaskCompletionNotification(context.Background(), task, "done", "")
+			svc.SendTaskCompletionNotification(ctx, task, "done", "")
 		}},
 	}
 
 	for _, path := range paths {
 		t.Run(path.name, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+
 			settingsRepo := env.Settings
 			for key, value := range map[string]string{EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret", EmailSettingIMAPHost: "imap.example.com", EmailSettingSMTPHost: "smtp.example.com", EmailSettingSendResponses: "true"} {
 				require.NoError(t, settingsRepo.Set(ctx, key, value))
@@ -1991,7 +1992,7 @@ func startTestSMTPServer(t *testing.T) (string, int, <-chan []byte) {
 
 func TestEmailService_UsesThreadScopedSessionForInReplyToOnlyActiveChatAndHistory(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	settingsRepo := env.Settings
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -2021,6 +2022,7 @@ func TestEmailService_UsesThreadScopedSessionForInReplyToOnlyActiveChatAndHistor
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
 	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
@@ -2051,7 +2053,7 @@ func TestEmailService_UsesThreadScopedSessionForInReplyToOnlyActiveChatAndHistor
 
 func TestEmailService_UsesOutboundResponseIDForActiveChatQueue(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	settingsRepo := env.Settings
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -2078,6 +2080,7 @@ func TestEmailService_UsesOutboundResponseIDForActiveChatQueue(t *testing.T) {
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
 	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
@@ -2099,7 +2102,7 @@ func TestEmailService_UsesOutboundResponseIDForActiveChatQueue(t *testing.T) {
 
 func TestEmailService_UsesOutboundResponseIDForCompletedHistory(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	settingsRepo := env.Settings
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -2129,6 +2132,7 @@ func TestEmailService_UsesOutboundResponseIDForCompletedHistory(t *testing.T) {
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
 	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
@@ -2154,7 +2158,7 @@ func TestEmailService_UsesOutboundResponseIDForCompletedHistory(t *testing.T) {
 
 func TestEmailService_QueuesBehindProjectChatAcrossSessions(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	settingsRepo := env.Settings
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -2184,6 +2188,7 @@ func TestEmailService_QueuesBehindProjectChatAcrossSessions(t *testing.T) {
 	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	workerSvc := NewWorkerService(llmSvc, 0, nil)
+	workerSvc.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, true)
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
 	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
@@ -2214,7 +2219,7 @@ func TestEmailService_QueuesBehindProjectChatAcrossSessions(t *testing.T) {
 
 func TestEmailService_SendResponsesDisabledSkipsReplies(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := env.Settings
 	require.NoError(t, settingsRepo.Set(ctx, EmailSettingAddress, "bot@example.com"))
 	require.NoError(t, settingsRepo.Set(ctx, EmailSettingPassword, "secret"))
@@ -2233,7 +2238,7 @@ func TestEmailService_SendResponsesDisabledSkipsReplies(t *testing.T) {
 
 func TestEmailService_SendTaskCompletionPreservesThreading(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := env.Settings
 	for k, v := range map[string]string{EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret", EmailSettingIMAPHost: "imap.example.com", EmailSettingSMTPHost: "smtp.example.com", EmailSettingSendResponses: "true"} {
 		require.NoError(t, settingsRepo.Set(ctx, k, v))
@@ -2254,7 +2259,7 @@ func TestEmailService_SendTaskCompletionPreservesThreading(t *testing.T) {
 
 func TestEmailService_SendChatResponseRecordsOutboundMessageRef(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := env.Settings
 	for k, v := range map[string]string{EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret", EmailSettingIMAPHost: "imap.example.com", EmailSettingSMTPHost: "smtp.example.com", EmailSettingSendResponses: "true"} {
 		require.NoError(t, settingsRepo.Set(ctx, k, v))
@@ -2285,7 +2290,7 @@ func TestEmailService_SendChatResponseRecordsOutboundMessageRef(t *testing.T) {
 
 func TestEmailService_SendOutboundMessage_NewEmailUsesSMTPWithoutReplyHeaders(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := env.Settings
 	for k, v := range map[string]string{EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret", EmailSettingIMAPHost: "imap.example.com", EmailSettingSMTPHost: "smtp.example.com"} {
 		require.NoError(t, settingsRepo.Set(ctx, k, v))
@@ -2306,29 +2311,30 @@ func TestEmailService_SendOutboundMessage_NewEmailUsesSMTPWithoutReplyHeaders(t 
 }
 
 func TestEmailService_OutboundPathsLoadOneCurrentSettingsSnapshot(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	tests := []struct {
 		name string
 		send func(*EmailService, models.Task)
 	}{
 		{name: "direct outbound", send: func(svc *EmailService, _ models.Task) {
-			result := svc.SendOutboundMessage(context.Background(), "Person <person@example.com>", "Notice", "body")
+			result := svc.SendOutboundMessage(ctx, "Person <person@example.com>", "Notice", "body")
 			require.True(t, result.OK, result.Error)
 		}},
 		{name: "thread reply", send: func(svc *EmailService, _ models.Task) {
-			svc.SendTaskCompletionToThread(context.Background(), "person@example.com", "<message@example.com>", "<root@example.com>", "Question", "Task", "done", "")
+			svc.SendTaskCompletionToThread(ctx, "person@example.com", "<message@example.com>", "<root@example.com>", "Question", "Task", "done", "")
 		}},
 		{name: "chat reply", send: func(svc *EmailService, task models.Task) {
-			svc.SendChatResponse(context.Background(), task, "done", "")
+			svc.SendChatResponse(ctx, task, "done", "")
 		}},
 		{name: "task notification", send: func(svc *EmailService, task models.Task) {
-			svc.SendTaskCompletionNotification(context.Background(), task, "done", "")
+			svc.SendTaskCompletionNotification(ctx, task, "done", "")
 		}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			db := teststores.New(t, teststores.WithIOCounting())
-			ctx := context.Background()
+
 			settingsRepo := db.Settings
 			for key, value := range map[string]string{
 				EmailSettingProvider: EmailProviderCustom, EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret",
@@ -2374,7 +2380,7 @@ func TestEmailService_OutboundPathsLoadOneCurrentSettingsSnapshot(t *testing.T) 
 
 func TestEmailService_SettingsSnapshotsArePartialFreshAndPerOperation(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := env.Settings
 	for key, value := range map[string]string{
 		EmailSettingProvider: EmailProviderGmail,
@@ -2441,13 +2447,14 @@ func TestEmailService_SettingsSnapshotHonorsCancellation(t *testing.T) {
 }
 
 func TestEmailService_SendOutboundMessage_ValidationAndMissingConfig(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	env := teststores.New(t)
 	svc := NewEmailService(env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil, nil, nil, env.EmailAuth, env.EmailTaskContexts)
-	invalid := svc.SendOutboundMessage(context.Background(), "not-an-email", "Subject", "body")
+	invalid := svc.SendOutboundMessage(ctx, "not-an-email", "Subject", "body")
 	require.False(t, invalid.OK)
 	require.Contains(t, invalid.Error, "invalid email recipient")
 	require.True(t, invalid.SafeToRetry)
-	missing := svc.SendOutboundMessage(context.Background(), "person@example.com", "Subject", "body")
+	missing := svc.SendOutboundMessage(ctx, "person@example.com", "Subject", "body")
 	require.False(t, missing.OK)
 	require.Contains(t, missing.Error, "email channel is not fully configured")
 	require.True(t, missing.SafeToRetry)
@@ -2455,7 +2462,7 @@ func TestEmailService_SendOutboundMessage_ValidationAndMissingConfig(t *testing.
 
 func BenchmarkEmailServiceSettingsBurst(b *testing.B) {
 	db := teststores.New(b, teststores.WithIOCounting())
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	settingsRepo := db.Settings
 	for key, value := range map[string]string{
 		EmailSettingProvider: EmailProviderCustom, EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret",
@@ -2495,7 +2502,7 @@ func BenchmarkEmailServiceSettingsContention(b *testing.B) {
 	)
 	b.Run("current", func(b *testing.B) {
 		db := teststores.New(b)
-		ctx := context.Background()
+		ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 		settingsRepo := db.Settings
 		for key, value := range map[string]string{
 			EmailSettingProvider: EmailProviderCustom, EmailSettingAddress: "bot@example.com", EmailSettingPassword: "secret",
@@ -3059,7 +3066,7 @@ func TestEmailServiceStartWaitsForConcurrentStopFence(t *testing.T) {
 
 func TestEmailService_CompleteExecutionUsesSharedChatPromotion(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	taskRepo := env.Tasks
 	execRepo := env.Executions
 	project := &models.Project{Name: "Email Promotion Project"}
@@ -3095,7 +3102,7 @@ func TestEmailService_CompleteExecutionUsesSharedChatPromotion(t *testing.T) {
 // handed to the handler runner.
 func TestEmailServiceProcessIncomingPassesChannelRuntimeTools(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	settingsRepo := env.Settings
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -3139,7 +3146,7 @@ func TestEmailServiceProcessIncomingPassesChannelRuntimeTools(t *testing.T) {
 // actually persists the sender's active project in the email_sender_projects table.
 func TestEmailServiceSwitchProjectViaRuntimeToolsPersists(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	settingsRepo := env.Settings
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -3192,7 +3199,7 @@ func TestEmailServiceSwitchProjectViaRuntimeToolsPersists(t *testing.T) {
 
 func TestEmailServiceSwitchProjectViaRuntimeToolsNormalizesDisplayNameSender(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	settingsRepo := env.Settings
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -3376,7 +3383,7 @@ func TestReadEmailParts_SkippedInlineAttachmentIsNotAllocated(t *testing.T) {
 }
 
 func TestEmailService_InboundInlineTextAttachmentHonorsSkipSetting(t *testing.T) {
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	t.Run("skipped attachment-only message creates no execution", func(t *testing.T) {
 		mr, err := messagemail.CreateReader(bytes.NewReader(buildInlineTextEmailFixture(t, false)))
@@ -3428,7 +3435,7 @@ func newEmailAttachmentTestService(t *testing.T) (*EmailService, persistence.Cha
 }
 func newEmailAttachmentTestServiceWithStores(t *testing.T, env *teststores.Env) (*EmailService, persistence.ChatAttachmentStore, persistence.ThreadInputStore, *models.Project, *models.LLMConfig, *models.LLMConfig) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	settingsRepo := env.Settings
 	projectRepo := env.Projects
 	llmConfigRepo := env.LLMConfigs
@@ -3462,7 +3469,7 @@ func newEmailAttachmentTestServiceWithStores(t *testing.T, env *teststores.Env) 
 
 func TestEmailService_FirstTurnLinksImageAttachmentAndSelectsVisionModel(t *testing.T) {
 	svc, chatAttachmentRepo, _, _, _, visionAgent := newEmailAttachmentTestService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	var runReq ChannelChatRunRequest
 	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { runReq = req })
 	svc.ProcessIncoming(ctx, EmailInboundMessage{
@@ -3487,7 +3494,7 @@ func TestEmailService_FirstTurnLinksImageAttachmentAndSelectsVisionModel(t *test
 
 func TestEmailService_EmptyBodyWithAttachmentCreatesAndLinksFirstTurn(t *testing.T) {
 	svc, chatAttachmentRepo, _, _, _, visionAgent := newEmailAttachmentTestService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	var runReq ChannelChatRunRequest
 	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { runReq = req })
 	// Attachment-only email: empty body must still reach the ingress pipeline.
@@ -3509,7 +3516,7 @@ func TestEmailService_EmptyBodyWithAttachmentCreatesAndLinksFirstTurn(t *testing
 
 func TestEmailService_EmptyBodyNoAttachmentIsIgnored(t *testing.T) {
 	svc, _, _, _, _, _ := newEmailAttachmentTestService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	called := false
 	svc.SetChannelChatRunner(func(context.Context, ChannelChatRunRequest) { called = true })
 	svc.ProcessIncoming(ctx, EmailInboundMessage{
@@ -3523,7 +3530,7 @@ func TestEmailService_EmptyBodyNoAttachmentIsIgnored(t *testing.T) {
 
 func TestEmailService_OctetStreamImageBytesClassifiedAsImage(t *testing.T) {
 	svc, chatAttachmentRepo, _, _, _, visionAgent := newEmailAttachmentTestService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	var runReq ChannelChatRunRequest
 	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { runReq = req })
 	svc.ProcessIncoming(ctx, EmailInboundMessage{
@@ -3543,7 +3550,7 @@ func TestEmailService_OctetStreamImageBytesClassifiedAsImage(t *testing.T) {
 
 func TestEmailService_QueuedChatAttachmentStoresPendingSession(t *testing.T) {
 	svc, _, threadInputRepo, project, defaultAgent, visionAgent := newEmailAttachmentTestService(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 	// Seed an active chat execution for the same email session so the next message queues.
 	taskRepo := svc.taskRepo
 	execRepo := svc.execRepo

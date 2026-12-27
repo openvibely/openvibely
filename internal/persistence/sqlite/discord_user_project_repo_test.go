@@ -15,7 +15,7 @@ func TestDiscordUserProjectRepo_SetGetDelete(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Discord Project"}
-	if err := projectRepo.Create(ctx, project); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), project); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
@@ -50,10 +50,10 @@ func TestDiscordUserProjectRepo_Upsert(t *testing.T) {
 
 	p1 := &models.Project{Name: "Discord One"}
 	p2 := &models.Project{Name: "Discord Two"}
-	if err := projectRepo.Create(ctx, p1); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), p1); err != nil {
 		t.Fatalf("create p1: %v", err)
 	}
-	if err := projectRepo.Create(ctx, p2); err != nil {
+	if err := projectRepo.Create(defaultProjectFixtureContext(ctx), p2); err != nil {
 		t.Fatalf("create p2: %v", err)
 	}
 

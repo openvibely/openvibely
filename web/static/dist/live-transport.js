@@ -531,6 +531,7 @@
         }
     });
     var socket = null, nextID = 0, connected = false;
+    let nextLocalRetry = 0;
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
     // The connection owns these requests. Unlike subscriptions they are never
     // reissued when a connection is lost, even if the reply never arrived.
@@ -951,8 +952,9 @@
             }
             notify(entry, frame.event, typeof frame.data === 'string' ? frame.data : JSON.stringify(frame.data));
         };
-        ws.onclose = function () {
+        ws.onclose = function (event) {
             if (socket !== ws) return;
+            const dropped = connected && event?.code === 1006;
             socket = null;
             connected = false;
             uiPending.forEach(finish => finish(null));
@@ -968,6 +970,15 @@
                     notify(entry, 'error', 'Live connection interrupted');
                 } else entry.retry.cancel();
             });
+            // A dropped socket to a local app can recover in one round trip.
+            // Keep the usual jitter for shared servers, failed handshakes and
+            // repeated drops so a flapping connection cannot spin.
+            if (dropped && !protocols.length && !document.hidden && navigator.onLine &&
+                ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) &&
+                performance.now() >= nextLocalRetry) {
+                nextLocalRetry = performance.now() + 10000;
+                if (connectionRetry.start()) return;
+            }
             connectionRetry.fail();
         };
         ws.onerror = function () { ws.close(); };

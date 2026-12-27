@@ -130,14 +130,14 @@ var actAgentSave = defineAction("agent.save", func(h *Handler, ctx context.Conte
 				return err
 			}
 		}
-		if err := h.materializeAgentOnOwner(ctx, agent, root, h.usedAgentKeys(nil, root), true); err != nil {
+		if err := h.materializeAgentOnOwner(ctx, agent, root, h.usedAgentKeys(ctx, root), true); err != nil {
 			return err
 		}
 		return h.migrateAgentSkillsOnOwner(ctx, agent, root)
 	}
 	if err := finish(); err != nil {
 		if a.ID == "" {
-			return agentSaveResult{}, errors.Join(err, h.agentRepo.Delete(ctx, agent.ID), cleanupCreatedAgentMaterialization(agent, root, h.agentSkillRoot))
+			return agentSaveResult{}, errors.Join(err, h.agentRepo.Delete(ctx, agent.ID), cleanupCreatedAgentMaterialization(ctx, agent, root, h.agentSkillRoot))
 		}
 		return agentSaveResult{}, err
 	}
@@ -209,7 +209,7 @@ var actAgentMaintain = defineAction("agent.maintain", func(h *Handler, ctx conte
 		if agent.ProjectID != "" {
 			root = service.ProjectSkillRootForResolver(ctx, h.projectRepo, agent.ProjectID)
 		}
-		if err := h.materializeAgentOnOwner(ctx, agent, root, h.usedAgentKeys(nil, root), a.Overwrite); err != nil {
+		if err := h.materializeAgentOnOwner(ctx, agent, root, h.usedAgentKeys(ctx, root), a.Overwrite); err != nil {
 			return struct{}{}, err
 		}
 		return struct{}{}, h.migrateAgentSkillsOnOwner(ctx, agent, root)

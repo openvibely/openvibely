@@ -59,7 +59,7 @@ func TestCalendarPlannerRetainsDiscordScheduleIdentity(t *testing.T) {
 	require.Zero(t, count)
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM tasks WHERE parent_task_id=?`, parent.ID).Scan(&count))
 	require.Zero(t, count)
-	saved, err := tasks.GetByID(ctx, parent.ID)
+	saved, err := tasks.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), parent.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusPending, saved.Status)
 	_, err = db.Exec(`DROP TRIGGER fail_planner_audit`)
@@ -84,7 +84,7 @@ func TestCalendarPlannerRetainsDiscordScheduleIdentity(t *testing.T) {
 
 func TestCalendarPlannerLegacyAnonymousCompatibility(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	tasks := NewTaskRepo(db, nil)
 	parent := models.Task{ProjectID: "default", Title: "Legacy swarm", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2, SwarmRole: models.SwarmRoleParent}
 	require.NoError(t, tasks.Create(ctx, &parent))

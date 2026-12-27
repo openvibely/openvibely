@@ -265,7 +265,7 @@ func (h *Handler) prepareNewTaskDestination(next echo.HandlerFunc) echo.HandlerF
 			c.Request().PostForm.Set("attachment_session_id", transferred)
 			c.Request().Form.Set("attachment_session_id", transferred)
 		}
-		h.remoteSessions.serverChanged(principalUserID(ctx), server)
+		h.remoteSessions.serverChanged(remote.SessionOwner(ctx), server)
 		c.Request().PostForm.Set("destination_project", result.ProjectID)
 		c.Request().Form.Set("destination_project", result.ProjectID)
 		query := c.QueryParams()

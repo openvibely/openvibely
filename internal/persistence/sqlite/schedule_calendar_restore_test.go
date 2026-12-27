@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -13,7 +14,7 @@ import (
 func TestScheduleCalendarRestoreRunWithinSkippedDayAndUndo(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := createTestTask(t, NewTaskRepo(db, nil))
 	day := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
 	makeSchedule := func() *models.Schedule {
@@ -61,7 +62,7 @@ func TestScheduleCalendarRestoreRunWithinSkippedDayAndUndo(t *testing.T) {
 func TestScheduleCalendarResumeAllAdvancesOfflineMissedRuns(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewScheduleRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := createTestTask(t, NewTaskRepo(db, nil))
 	now := time.Now().UTC().Truncate(time.Second)
 	sched := &models.Schedule{TaskID: task.ID, RunAt: now.Add(-time.Hour), RepeatType: models.RepeatMinutes, RepeatInterval: 1, Enabled: true}

@@ -34,7 +34,7 @@ func TestWorkerDurableRunIdentityAndRevocation(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, bob.UserID, p.UserID)
 	// Project role is checked against persistence, never the saved role claim.
-	policy, err := env.ProjectAccess.Get(ctx, "default")
+	policy, err := env.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), "default")
 	require.NoError(t, err)
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, policy.ProjectID, bob.UserID, "viewer"))
 	_, err = worker.runPrincipalContext(ctx, task)
@@ -42,9 +42,10 @@ func TestWorkerDurableRunIdentityAndRevocation(t *testing.T) {
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", bob.UserID, "editor"))
 	restored, err = worker.runPrincipalContext(ctx, task)
 	require.NoError(t, err)
-	// Revocation does not stop a run already started; the next start is denied.
+	// An admitted provider call finishes, while new actions are denied.
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", bob.UserID, ""))
 	require.NoError(t, restored.Err())
+	require.ErrorIs(t, worker.checkRunPermission(restored, task), authz.ErrDenied)
 	_, err = worker.runPrincipalContext(ctx, task)
 	require.ErrorIs(t, err, authz.ErrDenied)
 	// A failed bind must leave the previous run-as user untouched.
@@ -60,7 +61,7 @@ func TestWorkerMissingIdentityAndAuthOff(t *testing.T) {
 	env := teststores.New(t)
 	ctx := t.Context()
 	task := models.Task{ProjectID: "default", Title: "Internal task", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
-	require.NoError(t, env.Tasks.Create(ctx, &task))
+	require.NoError(t, env.Tasks.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &task))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
 	_, err := worker.runPrincipalContext(ctx, task)
@@ -78,7 +79,7 @@ func TestWorkerSubmitAsDoesNotReplaceQueuedIdentity(t *testing.T) {
 	ctx := t.Context()
 	ownerCtx := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	task := models.Task{ProjectID: "default", Title: "Queued identity", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
-	require.NoError(t, env.Tasks.Create(ctx, &task))
+	require.NoError(t, env.Tasks.Create(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), &task))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetAdmissionGate(func() bool { return false })
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
@@ -97,7 +98,7 @@ func TestWorkerSubmitAsDoesNotReplaceQueuedIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.BootstrapUserID, userID)
 	require.Len(t, worker.queue, 1)
-	events, err := env.ProjectAccess.Audit(ctx, "default")
+	events, err := env.ProjectAccess.Audit(ownerCtx, "default")
 	require.NoError(t, err)
 	require.NotEmpty(t, events)
 	var runAsEvents []models.ProjectAuditEvent
@@ -118,7 +119,10 @@ func TestWebhookWorkerRequiresCurrentMaintainer(t *testing.T) {
 	user, err := org.Accept(ctx, invite, "webhook-worker", "long-password-value", "")
 	require.NoError(t, err)
 	task := models.Task{ProjectID: "default", Title: "Webhook work", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2, CreatedVia: models.TaskOriginWebhook}
+	require.ErrorIs(t, env.Tasks.Create(models.WithPrincipal(ctx, user.Principal), &task), authz.ErrDenied)
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "maintainer"))
 	require.NoError(t, env.Tasks.Create(models.WithPrincipal(ctx, user.Principal), &task))
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, ""))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
 	_, err = worker.runPrincipalContext(ctx, task)

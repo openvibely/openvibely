@@ -24,7 +24,7 @@ func TestExecuteChatTaskCreations(t *testing.T) {
 	// Create a project first
 	projectRepo := storeEnv.Stores.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -33,7 +33,7 @@ func TestExecuteChatTaskCreations(t *testing.T) {
 		{Title: "Task Two", Prompt: "Do task two", Category: "active", Priority: 1},
 	}
 
-	_, summary := service.ExecuteTaskCreationsWithReturn(context.Background(), requests, project.ID, taskSvc)
+	_, summary := service.ExecuteTaskCreationsWithReturn(targetOwnerContext(t), requests, project.ID, taskSvc)
 
 	if summary == "" {
 		t.Fatal("expected non-empty summary")
@@ -54,7 +54,7 @@ func TestExecuteChatTaskCreations(t *testing.T) {
 	}
 
 	// Verify tasks were actually created in the database
-	tasks, err := taskRepo.ListByProject(context.Background(), project.ID, "")
+	tasks, err := taskRepo.ListByProject(targetOwnerContext(t), project.ID, "")
 	if err != nil {
 		t.Fatalf("failed to list tasks: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestExecuteChatTaskCreations_DuplicateTitle(t *testing.T) {
 
 	projectRepo := storeEnv.Stores.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -127,7 +127,7 @@ func TestExecuteChatTaskCreations_DuplicateTitle(t *testing.T) {
 		Category:  models.CategoryBacklog,
 		Status:    models.StatusPending,
 	}
-	if err := taskRepo.Create(context.Background(), existing); err != nil {
+	if err := taskRepo.Create(targetOwnerContext(t), existing); err != nil {
 		t.Fatalf("failed to create existing task: %v", err)
 	}
 
@@ -152,7 +152,7 @@ func TestExecuteChatTaskCreations_InvalidCategory(t *testing.T) {
 
 	projectRepo := storeEnv.Stores.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -161,13 +161,13 @@ func TestExecuteChatTaskCreations_InvalidCategory(t *testing.T) {
 		{Title: "Task Invalid Category", Prompt: "Test", Category: "invalid", Priority: 2},
 	}
 
-	_, summary := service.ExecuteTaskCreationsWithReturn(context.Background(), requests, project.ID, taskSvc)
+	_, summary := service.ExecuteTaskCreationsWithReturn(targetOwnerContext(t), requests, project.ID, taskSvc)
 	if !contains(summary, "Created 1 task(s)") {
 		t.Errorf("expected success with defaulted category, got %q", summary)
 	}
 
 	// Verify category was defaulted to backlog
-	tasks, _ := taskRepo.ListByProject(context.Background(), project.ID, "backlog")
+	tasks, _ := taskRepo.ListByProject(targetOwnerContext(t), project.ID, "backlog")
 	if len(tasks) != 1 {
 		t.Fatalf("expected 1 backlog task, got %d", len(tasks))
 	}
@@ -282,7 +282,7 @@ func TestExecuteChatTaskEdits(t *testing.T) {
 
 	projectRepo := storeEnv.Stores.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -295,7 +295,7 @@ func TestExecuteChatTaskEdits(t *testing.T) {
 		Status:    models.StatusPending,
 		Priority:  2,
 	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
+	if err := taskRepo.Create(targetOwnerContext(t), task); err != nil {
 		t.Fatalf("failed to create task: %v", err)
 	}
 
@@ -303,7 +303,7 @@ func TestExecuteChatTaskEdits(t *testing.T) {
 		{ID: task.ID, Title: "Updated Title", Prompt: "Updated prompt"},
 	}
 
-	summary := executeChatTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
+	summary := executeChatTaskEdits(targetOwnerContext(t), requests, project.ID, taskSvc, nil, "")
 
 	if summary == "" {
 		t.Fatal("expected non-empty summary")
@@ -316,7 +316,7 @@ func TestExecuteChatTaskEdits(t *testing.T) {
 	}
 
 	// Verify task was actually updated
-	updated, err := taskRepo.GetByID(context.Background(), task.ID)
+	updated, err := taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	if err != nil {
 		t.Fatalf("failed to get task: %v", err)
 	}
@@ -337,7 +337,7 @@ func TestExecuteChatTaskEdits_TaskNotFound(t *testing.T) {
 
 	projectRepo := storeEnv.Stores.Projects
 	project := &models.Project{Name: "Test Project"}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
+	if err := projectRepo.Create(targetOwnerContext(t), project); err != nil {
 		t.Fatalf("failed to create project: %v", err)
 	}
 
@@ -356,7 +356,7 @@ func TestExecuteChatTaskEdits_TaskNotFound(t *testing.T) {
 
 func TestProcessChatAttachmentsForEdits(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create a project
 	project := &models.Project{Name: "Test Project"}
@@ -489,7 +489,7 @@ func TestProcessChatAttachmentsForEdits(t *testing.T) {
 
 func TestExecuteChatTaskEditRequestsCopiesChatAttachmentsAndAppliesEdits(t *testing.T) {
 	h, _, llmConfigRepo, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Wrapper Edit Project")
 	agent := createAgent(t, llmConfigRepo)
 	chatHost := createTask(t, h, project.ID, "Wrapper chat host", func(task *models.Task) {
@@ -537,7 +537,7 @@ func TestExecuteChatTaskEditRequestsTagClearingWithChatAttachments(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, llmConfigRepo, _ := setupTestHandlerWithStores(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			project := createProject(t, h, "Tag edit project")
 			agent := createAgent(t, llmConfigRepo)
 			chatHost := createTask(t, h, project.ID, "Chat host", func(task *models.Task) {
@@ -607,7 +607,7 @@ func TestProcessChatAttachmentsForEdits_NoChatKeyword(t *testing.T) {
 
 func TestProcessChatAttachmentsForEdits_NoChatAttachments(t *testing.T) {
 	h, _, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 
 	// Create project and agent config
 	project := &models.Project{Name: "Test Project"}
@@ -670,7 +670,7 @@ func mustParseTime(s string) time.Time {
 
 func TestExecuteChatTaskEditRequestsChatAttachmentMergeSettingsAndScope(t *testing.T) {
 	h, _, llmConfigRepo, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Wrapper Edit Project")
 	agent := createAgent(t, llmConfigRepo)
 	chatHost := createTask(t, h, project.ID, "Wrapper chat host", func(task *models.Task) {
@@ -728,7 +728,7 @@ func TestExecuteChatTaskEditRequestsChatAttachmentMergeSettingsAndScope(t *testi
 
 func TestExecuteChatTaskEditRequestsRejectsForeignChatAttachment(t *testing.T) {
 	h, _, llmConfigRepo, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Wrapper Edit Project")
 	agent := createAgent(t, llmConfigRepo)
 	chatHost := createTask(t, h, project.ID, "Wrapper chat host", func(task *models.Task) {

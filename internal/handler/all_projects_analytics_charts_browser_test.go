@@ -29,7 +29,7 @@ func TestAllProjectsEveryAnalyticsChartInChrome(t *testing.T) {
 	h, app, _, stores := setupTestHandlerWithStores(t)
 	h.usageAnalyticsSvc = service.NewUsageAnalyticsService(stores.Usage, stores.LLMConfigs)
 	h.SetAutomationServices(service.NewAutomationGraphService(stores.Automations), nil)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	// Keep every run in one daily bucket, even when the suite starts near
 	// midnight. The assertions sum per-bucket percentages, which are not
 	// additive across days. Yesterday at local noon is also inside the 7d range.

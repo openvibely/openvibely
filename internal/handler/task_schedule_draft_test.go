@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -37,7 +36,7 @@ func TestHandler_NewTaskRemovedAndReplacementSchedule(t *testing.T) {
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			id := rec.Header().Get("X-Created-Task-ID")
 			require.NotEmpty(t, id)
-			schedules, err := h.scheduleRepo.ListByTask(context.Background(), id)
+			schedules, err := h.scheduleRepo.ListByTask(targetOwnerContext(t), id)
 			require.NoError(t, err)
 			if !replacement {
 				require.Empty(t, schedules)

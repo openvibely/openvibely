@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +15,7 @@ import (
 
 func TestInsightsService_DetectBugPatterns(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -166,7 +165,7 @@ func TestInsightsService_DetectBugPatterns_LongTitleNoDuplicates(t *testing.T) {
 
 func TestInsightsService_RunAnalysisCreatesReportAcrossDetectors(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -283,7 +282,7 @@ func TestInsightsService_RunAnalysisStalePendingTasks(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := context.Background()
+			ctx := testOrgContext(t)
 			projectRepo := env.Projects
 			taskRepo := env.Tasks
 			insightsRepo := env.Insights
@@ -362,7 +361,7 @@ func TestInsightsService_RunAnalysisStalePendingTasks(t *testing.T) {
 
 func TestInsightsService_GenerateProactiveSuggestionsParsesAndDeduplicates(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -410,7 +409,7 @@ func TestInsightsService_GenerateProactiveSuggestionsParsesAndDeduplicates(t *te
 
 func TestInsightsService_ListAndDeleteInsights(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	insightsRepo := env.Insights
 	svc := NewInsightsService(insightsRepo, env.Tasks, env.Projects, env.LLMConfigs)
 	project := &models.Project{Name: "Insights Project"}
@@ -440,7 +439,7 @@ func TestInsightsService_ListAndDeleteInsights(t *testing.T) {
 
 func TestInsightsService_UpdateInsightStatus(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	taskRepo := env.Tasks
@@ -488,7 +487,7 @@ func TestInsightsService_UpdateInsightStatus(t *testing.T) {
 
 func TestInsightsService_ProjectScopedMutations(t *testing.T) {
 	env := teststores.New(t)
-	ctx := context.Background()
+	ctx := testOrgContext(t)
 
 	projectRepo := env.Projects
 	insightsRepo := env.Insights

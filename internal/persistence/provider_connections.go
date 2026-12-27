@@ -7,6 +7,7 @@ import (
 )
 
 var ErrProviderNameConflict = errors.New("Choose a distinct connection name")
+var ErrInvalidProviderModelSettings = errors.New("invalid model settings")
 
 type ProviderAccountConflict struct {
 	CardName    string

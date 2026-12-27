@@ -91,7 +91,7 @@ Pausing a schedule keeps its timing configuration, context setting, and next-run
 
 When `Clear context on start` is selected, each scheduled run starts a new model conversation segment. Earlier task-thread messages, executions, lifecycle records, goals, and audit history remain visible and stored; they are not sent as model conversation context for the new segment. Clear the checkbox when a recurring run should continue using earlier task conversation context. Existing schedules created before this option was introduced keep their previous context behavior until you change the setting.
 
-This is useful for precise per-task schedule maintenance.
+Each new recurring run reactivates an achieved or blocked goal and clears its previous blocker count. Paused goals stay paused. This applies with either context setting. One-time schedules and skipped occurrences leave goal status unchanged.
 
 ## How Schedule Relates To Tasks
 

@@ -59,7 +59,7 @@ func BenchmarkWriterOutputPersistence(b *testing.B) {
 
 func benchmarkWriterOutputPersistence(b *testing.B, transcriptBytes, snapshots int, appendDeltas bool) {
 	b.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(b)
 	env := teststores.New(b, teststores.WithProductionTopology())
 	execRepo := env.Executions
 	taskRepo := env.Tasks

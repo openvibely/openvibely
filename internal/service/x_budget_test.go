@@ -71,7 +71,7 @@ func TestXStreamBudgetPause(t *testing.T) {
 		router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
 		router.ConfigureConnections(db, m, db.Authorize)
 		base.SetRuntime(nil, nil, nil, func(_ context.Context, req ChannelChatRunRequest) { delivered <- req.Message }, nil, nil, nil, router)
-		x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+		x := OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
 		x.SetAlertService(NewAlertService(env.Alerts, nil))
 		t.Cleanup(func() { _ = m.Shutdown(ctx) })
 		return x, m
@@ -210,7 +210,7 @@ func TestXIntakeAccountAllowlist(t *testing.T) {
 				}
 				return 0, ""
 			}}
-			x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+			x := OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
 			defer manager.Shutdown(ctx)
 			var credentials xApp
 			if mode == "stream" {
@@ -410,7 +410,7 @@ func TestXStreamCapWarning(t *testing.T) {
 			router.ConfigureConnections(db, channel.NewManager(1, db), db.Authorize)
 			base.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
 			api := &xfixture.API{}
-			x := NewXAccounts(db, base, xfixture.Key, xfixture.Redirect, api)
+			x := OpenXAccounts(t.Context(), db, base, xfixture.Redirect, xfixture.LoadKey, api)
 			x.SetAlertService(NewAlertService(env.Alerts, nil))
 			c := channel.Connection{ID: "receiver", Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: "11", DisplayName: "Company", Config: `{"Intake":true,"AutomationConsent":true,"Scopes":["tweet.read"]}`}
 			token := xToken{Access: "access-11", Refresh: "refresh-11", Scope: "tweet.read", Until: time.Now().Unix() + 3600}
@@ -504,7 +504,7 @@ func TestXStreamCapWarning(t *testing.T) {
 			require.Contains(t, rows[0].Message, "$0.000004")
 			require.NotContains(t, rows[0].Message, "polling")
 			require.NoError(t, r.alerts.Delete(ctx, project.ID, ev.AlertID))
-			r2 := NewXAccounts(r.db, r.base, xfixture.Key, xfixture.Redirect, api)
+			r2 := OpenXAccounts(t.Context(), r.db, r.base, xfixture.Redirect, xfixture.LoadKey, api)
 			r2.SetAlertService(r.alerts)
 			restart := &xRuntime{XAccounts: r2, c: g.C}
 			require.NoError(t, env.Fixtures.ExpireXCosts(ctx, c.ID))

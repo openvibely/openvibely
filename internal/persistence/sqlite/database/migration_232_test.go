@@ -10,7 +10,7 @@ import (
 )
 
 func TestMigration232DiffInvalidation(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "diff-validity.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "diff-validity.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 231))

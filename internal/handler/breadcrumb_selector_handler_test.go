@@ -345,11 +345,11 @@ func TestCustomPageBreadcrumbIncludesSelectedItemBeyondFirstProjects(t *testing.
 	env := setupPluginPages(t)
 	for i := 0; i < 22; i++ {
 		p := createProject(t, env.h, fmt.Sprintf("Extra project %02d", i))
-		in, err := env.mgr.CreateInstance(t.Context(), p.ID, env.inA.PackageID, "")
+		in, err := env.mgr.CreateInstance(targetOwnerContext(t), p.ID, env.inA.PackageID, "")
 		require.NoError(t, err)
-		require.NoError(t, env.mgr.Enable(t.Context(), in.ID))
+		require.NoError(t, env.mgr.Enable(targetOwnerContext(t), in.ID))
 	}
-	entries, err := env.h.pluginNavigation(t.Context(), models.AllProjectsID)
+	entries, err := env.h.pluginNavigation(targetOwnerContext(t), models.AllProjectsID)
 	require.NoError(t, err)
 	require.Greater(t, len(entries), 21)
 	selected := entries[len(entries)-1]

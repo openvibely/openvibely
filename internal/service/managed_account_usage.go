@@ -4,13 +4,30 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/openvibely/openvibely/internal/managedinference"
-	"github.com/openvibely/openvibely/internal/models"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/openvibely/openvibely/internal/managedinference"
+	"github.com/openvibely/openvibely/internal/models"
 )
 
 var accountUsageProviders = []string{"openai", "anthropic", "gemini", "openvibely"}
+
+// The hosted workspace credential belongs to the installation's original
+// organization. A matching preset in another organization cannot borrow it.
+func (s *UsageAnalyticsService) accountUsageConfigs(ctx context.Context) ([]models.LLMConfig, error) {
+	configs, err := s.llmConfigRepo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if usageOrganization(ctx) != models.DefaultOrgID {
+		configs = slices.DeleteFunc(configs, func(cfg models.LLMConfig) bool {
+			return managedUsageConfig(cfg) && cfg.AuthMethod == models.AuthMethodAPIKey
+		})
+	}
+	return configs, nil
+}
 
 func managedUsageConfig(c models.LLMConfig) bool {
 	return c.Provider == models.ProviderOpenAICompatible && c.PresetSlug == "openvibely"

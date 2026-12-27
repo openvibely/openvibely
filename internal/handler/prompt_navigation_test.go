@@ -22,7 +22,7 @@ import (
 
 func TestPromptNavigationReader(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Prompt history")
 	for _, category := range []models.TaskCategory{models.CategoryChat, models.CategoryCompleted} {
 		t.Run(string(category), func(t *testing.T) {
@@ -101,13 +101,13 @@ func TestPromptNavigationReader(t *testing.T) {
 func TestRemotePromptNavigation(t *testing.T) {
 	h, e := setupHubHandler(t)
 	srv, _, owner := fakeRemoteOV(t, "secret")
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, owner, "Prompt owner")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Owner"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	serverID := savedServerID(t, h)
-	caller := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	caller := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	localServer := httptest.NewServer(e)
 	defer localServer.Close()
 	client := dialLive(t, localServer.URL)
@@ -142,7 +142,7 @@ func TestRemotePromptNavigation(t *testing.T) {
 
 func TestPromptNavigationKeepsThreadProjectScope(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Prompt owner")
 	task := &models.Task{ProjectID: project.ID, Title: "Prompt scope", Prompt: "Original", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	require.NoError(t, h.taskRepo.Create(ctx, task))
@@ -197,9 +197,9 @@ func TestPromptNavigationWebSocket(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	project := createProject(t, h, "Socket prompts")
 	task := &models.Task{ProjectID: project.ID, Title: "Socket", Prompt: "First", Category: models.CategoryCompleted, Status: models.StatusCompleted}
-	require.NoError(t, h.taskRepo.Create(t.Context(), task))
+	require.NoError(t, h.taskRepo.Create(targetOwnerContext(t), task))
 	execution := &models.Execution{TaskID: task.ID, PromptSent: "First", Status: models.ExecCompleted}
-	require.NoError(t, h.execRepo.Create(t.Context(), execution))
+	require.NoError(t, h.execRepo.Create(targetOwnerContext(t), execution))
 	server := httptest.NewServer(e)
 	defer server.Close()
 	client := dialLive(t, server.URL)
@@ -246,9 +246,9 @@ func TestPromptNavigationWebSocketCancellation(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	project := createProject(t, h, "Cancelled prompts")
 	task := &models.Task{ProjectID: project.ID, Title: "Cancel", Category: models.CategoryCompleted, Status: models.StatusCompleted}
-	require.NoError(t, h.taskRepo.Create(t.Context(), task))
+	require.NoError(t, h.taskRepo.Create(targetOwnerContext(t), task))
 	execution := &models.Execution{TaskID: task.ID, PromptSent: "Prompt", Status: models.ExecCompleted}
-	require.NoError(t, h.execRepo.Create(t.Context(), execution))
+	require.NoError(t, h.execRepo.Create(targetOwnerContext(t), execution))
 	store := &cancellablePromptStore{ExecutionStore: h.execRepo, reader: h.execRepo.(promptNavigationStore), started: make(chan struct{}), cancelled: make(chan struct{})}
 	h.execRepo = store
 	server := httptest.NewServer(e)

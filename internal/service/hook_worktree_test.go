@@ -2,16 +2,63 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/lifecycle"
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
+
+func TestWorkerLifecycleHooksStayInTaskProjectAndOrganization(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	require.NoError(t, env.Fixtures.SeedOrganizationOwner(ctx, "other", models.BootstrapUserID))
+	other := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "other"})
+	sibling := &models.Project{Name: "Sibling"}
+	require.NoError(t, env.Projects.Create(ctx, sibling))
+	task := models.Task{Title: "Task", ProjectID: "default", Category: models.CategoryActive, Status: models.StatusRunning}
+	require.NoError(t, env.Tasks.Create(ctx, &task))
+
+	addHook := func(ctx context.Context, name, projectID string) string {
+		t.Helper()
+		agent := &models.Agent{Name: name, ProjectID: projectID, Enabled: true}
+		if projectID != "" {
+			agent.Scope = models.AgentScopeProject
+		}
+		require.NoError(t, env.Agents.Create(ctx, agent))
+		hook := &models.AgentLifecycleHook{
+			AgentID: agent.ID, When: models.LifecycleBeforeRun, SkillKey: "local_context",
+			OutputContract: models.OutputContractContextBlock, Blocking: true, Enabled: true,
+		}
+		require.NoError(t, env.Lifecycle.CreateHook(ctx, hook))
+		return hook.ID
+	}
+	orgHook := addHook(ctx, "Organization hook", "")
+	projectHook := addHook(ctx, "Project hook", task.ProjectID)
+	siblingHook := addHook(ctx, "Sibling hook", sibling.ID)
+	foreignHook := addHook(other, "Foreign hook", "")
+
+	worker := NewWorkerService(nil, 0, env.Projects)
+	worker.SetLifecycleAgentRepo(env.Agents)
+	worker.SetLifecycleRunner(lifecycle.NewRunner(env.Lifecycle, routeHookInvokerFunc(func(_ context.Context, _ models.AgentLifecycleHook, _ lifecycle.HookInput) (json.RawMessage, error) {
+		return contextBlockPayload("local"), nil
+	}), nil))
+	result := worker.runLifecycleSlot(ctx, models.LifecycleBeforeRun, task, "run", nil, llmcontracts.ChatContext{})
+	var hookIDs []string
+	for _, output := range result.Outputs {
+		hookIDs = append(hookIDs, output.HookID)
+	}
+	require.Contains(t, hookIDs, orgHook)
+	require.Contains(t, hookIDs, projectHook)
+	require.NotContains(t, hookIDs, siblingHook)
+	require.NotContains(t, hookIDs, foreignHook)
+}
 
 func TestHookCheckoutReadOnlyAndTurnChanges(t *testing.T) {
 	repo := createTestGitRepo(t)
@@ -70,7 +117,7 @@ func TestHookPolicyConditions(t *testing.T) {
 }
 
 func TestHookWorktreePermissions(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := createTestGitRepo(t)
 	a := &models.Agent{Name: "custom", Enabled: true, Tools: []string{"Read", "Write", "worktree_diff"}}
@@ -97,7 +144,7 @@ func TestHookWorktreePermissions(t *testing.T) {
 }
 
 func TestPrepareLifecycleTurnTracksChangesOnFirstProjectHookSync(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := createTestGitRepo(t)
 	project := &models.Project{Name: "First sync", RepoPath: repo}

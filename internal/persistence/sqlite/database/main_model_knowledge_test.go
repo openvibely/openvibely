@@ -12,7 +12,7 @@ import (
 )
 
 func TestMainModelKnowledgeMigrationPreservesDenialsAndCustomHooksTwice(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "migration.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "migration.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 212))
@@ -46,7 +46,7 @@ func TestMainModelKnowledgeMigrationPreservesDenialsAndCustomHooksTwice(t *testi
 }
 
 func TestMainModelKnowledgeMigrationScopeAndExplicitOverrides(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "scopes.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "scopes.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 212))

@@ -6,13 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
 
 func TestProjectRepoListWorkerCapacityProjectsUsesCompactProjection(t *testing.T) {
 	db, counter := testutil.NewStatementCountingTestDB(t)
 	repo := NewProjectRepo(db)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	largeDescription := strings.Repeat("project description ", 2048)
 	largePath := "/private/worktrees/" + strings.Repeat("local-repository-path/", 512)

@@ -121,13 +121,13 @@ func TestChannelsDiscordConfigure(t *testing.T) {
 		service.DiscordSettingBotToken:      "bot-token",
 		service.DiscordSettingSendResponses: "true",
 	} {
-		got, err := h.settingsRepo.Get(context.Background(), key)
+		got, err := h.settingsRepo.Get(targetOwnerContext(t), key)
 		if err != nil || got != want {
 			t.Fatalf("setting %s = %q, %v; want %q", key, got, err, want)
 		}
 	}
 	for _, key := range []string{"discord_default_channel_id", "discord_free_response_channels", "discord_require_mention"} {
-		got, err := h.settingsRepo.Get(context.Background(), key)
+		got, err := h.settingsRepo.Get(targetOwnerContext(t), key)
 		if err != nil {
 			t.Fatalf("get legacy setting %s: %v", key, err)
 		}
@@ -159,7 +159,7 @@ func TestChannelsDiscordConfigureReturnsSuccessWhenReloadFailsAfterSave(t *testi
 		t.Fatalf("expected status 200 after saving settings despite reload failure, got %d (%s)", rec.Code, rec.Body.String())
 	}
 	assertChannelsRefreshTrigger(t, rec)
-	got, err := h.settingsRepo.Get(context.Background(), service.DiscordSettingBotToken)
+	got, err := h.settingsRepo.Get(targetOwnerContext(t), service.DiscordSettingBotToken)
 	if err != nil || got != "bot-token" {
 		t.Fatalf("expected saved bot token despite reload failure, got %q err=%v", got, err)
 	}
@@ -182,10 +182,10 @@ func TestChannelsDiscordRemoveClearsSettings(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	project := createProject(t, h, "Discord Remove Project")
 	otherProject := createProject(t, h, "Other Discord Remove Project")
-	if err := h.discordAuthRepo.Create(context.Background(), &models.DiscordAuthorizedUser{ProjectID: project.ID, DiscordUserID: "12345", DisplayName: "Alice", AddedBy: "test"}); err != nil {
+	if err := h.discordAuthRepo.Create(targetOwnerContext(t), &models.DiscordAuthorizedUser{ProjectID: project.ID, DiscordUserID: "12345", DisplayName: "Alice", AddedBy: "test"}); err != nil {
 		t.Fatalf("seed discord auth user: %v", err)
 	}
-	if err := h.discordAuthRepo.Create(context.Background(), &models.DiscordAuthorizedUser{ProjectID: otherProject.ID, DiscordUserID: "67890", DisplayName: "Bob", AddedBy: "test"}); err != nil {
+	if err := h.discordAuthRepo.Create(targetOwnerContext(t), &models.DiscordAuthorizedUser{ProjectID: otherProject.ID, DiscordUserID: "67890", DisplayName: "Bob", AddedBy: "test"}); err != nil {
 		t.Fatalf("seed other discord auth user: %v", err)
 	}
 	var disconnected bool
@@ -196,7 +196,7 @@ func TestChannelsDiscordRemoveClearsSettings(t *testing.T) {
 		},
 	})
 	for _, key := range []string{service.DiscordSettingBotToken, service.DiscordSettingSendResponses} {
-		if err := h.settingsRepo.Set(context.Background(), key, "value"); err != nil {
+		if err := h.settingsRepo.Set(targetOwnerContext(t), key, "value"); err != nil {
 			t.Fatalf("seed setting: %v", err)
 		}
 	}
@@ -213,11 +213,11 @@ func TestChannelsDiscordRemoveClearsSettings(t *testing.T) {
 	if !disconnected {
 		t.Fatalf("expected discord service disconnect")
 	}
-	users, err := h.discordAuthRepo.ListByProject(context.Background(), project.ID)
+	users, err := h.discordAuthRepo.ListByProject(targetOwnerContext(t), project.ID)
 	if err != nil || len(users) != 0 {
 		t.Fatalf("expected discord authorized users cleared for deleted project, got %d err=%v", len(users), err)
 	}
-	otherUsers, err := h.discordAuthRepo.ListByProject(context.Background(), otherProject.ID)
+	otherUsers, err := h.discordAuthRepo.ListByProject(targetOwnerContext(t), otherProject.ID)
 	if err != nil || len(otherUsers) != 0 {
 		t.Fatalf("expected global discord authorized users cleared, got %#v err=%v", otherUsers, err)
 	}

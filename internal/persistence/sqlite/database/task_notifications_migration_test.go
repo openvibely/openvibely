@@ -10,7 +10,7 @@ import (
 )
 
 func TestMigration267PersonalReadBackfillAndRoundTrip(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "notifications.db"))
+	db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "notifications.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 266))
@@ -38,7 +38,7 @@ func TestMigration267PersonalReadBackfillAndRoundTrip(t *testing.T) {
 }
 
 func TestMigration267FollowsExistingAccessibleCreatorsOnly(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "creator.db"))
+	db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "creator.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 266))
@@ -56,7 +56,7 @@ func TestMigration267FollowsExistingAccessibleCreatorsOnly(t *testing.T) {
 }
 
 func TestMigration267SkipEmptyTaskNotifications(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "empty-audience.db"))
+	db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "empty-audience.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 266))

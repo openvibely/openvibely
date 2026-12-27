@@ -29,6 +29,9 @@ func NewTelegramAuthRepo(db *sql.DB) *TelegramAuthRepo {
 
 // ListByProject returns the authorized Telegram users for the shared channel (projectID is retained for compatibility).
 func (r *TelegramAuthRepo) ListByProject(ctx context.Context, projectID string) ([]models.TelegramAuthorizedUser, error) {
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return nil, nil
+	}
 	rows, err := r.db.QueryContext(ctx, telegramAuthorizedUsersListQuery)
 	if err != nil {
 		return nil, fmt.Errorf("list telegram auth users: %w", err)
@@ -48,7 +51,7 @@ func (r *TelegramAuthRepo) ListByProject(ctx context.Context, projectID string) 
 
 // CountByProject returns the global sender count; projectID is retained for compatibility.
 func (r *TelegramAuthRepo) CountByProject(ctx context.Context, projectID string) (int, error) {
-	return countRows(ctx, r.db, "telegram_authorized_users", "telegram auth users")
+	return countLegacySenders(ctx, r.db, "telegram_authorized_users", "telegram auth users")
 }
 
 // IsAuthorized checks whether a Telegram user is authorized at the system channel level.
@@ -91,6 +94,9 @@ func (r *TelegramAuthRepo) IsAuthorizedAnywhere(ctx context.Context, telegramUse
 
 // Create adds an authorized Telegram user for one project.
 func (r *TelegramAuthRepo) Create(ctx context.Context, u *models.TelegramAuthorizedUser) error {
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return persistence.ErrProjectDenied
+	}
 	u.TelegramUsername = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(u.TelegramUsername, "@")))
 	if u.ApplicationUserID != "" && u.TelegramUserID <= 0 {
 		return persistence.ErrProjectDenied
@@ -139,6 +145,9 @@ func (r *TelegramAuthRepo) DeleteForProject(ctx context.Context, projectID, id s
 
 // GetByID returns a single authorized user by ID.
 func (r *TelegramAuthRepo) GetByID(ctx context.Context, id string) (*models.TelegramAuthorizedUser, error) {
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return nil, nil
+	}
 	var u models.TelegramAuthorizedUser
 	err := r.db.QueryRowContext(ctx,
 		`SELECT id, project_id, telegram_user_id, telegram_username, display_name, added_at, added_by, application_user_id, mapping_review, team_id

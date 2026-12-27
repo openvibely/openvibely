@@ -5,9 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/openvibely/openvibely/internal/pageintegration"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/pageintegration"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type PagePluginRepo struct {
@@ -99,13 +100,17 @@ func (r *PagePluginRepo) CreateInstance(ctx context.Context, in *models.PagePlug
 	if in.StateJSON == "" {
 		in.StateJSON = "{}"
 	}
-	return queryRowBoundSQLite(ctx, r.db, `INSERT INTO page_plugin_instances (project_id, package_id, page_id, title, enabled, config_json, state_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, created_at, updated_at`,
-		in.ProjectID, in.PackageID, in.PageID, in.Title, in.Enabled, in.ConfigJSON, in.StateJSON).Scan(&in.ID, &in.CreatedAt, &in.UpdatedAt)
+	err := queryRowBoundSQLite(ctx, r.db, `INSERT INTO page_plugin_instances (project_id, package_id, page_id, title, enabled, config_json, state_json)
+		SELECT id, ?, ?, ?, ?, ?, ? FROM projects WHERE id=? AND `+accessibleProjectPredicate(ctx, "id", true)+`
+		RETURNING id, created_at, updated_at`, in.PackageID, in.PageID, in.Title, in.Enabled, in.ConfigJSON, in.StateJSON, in.ProjectID).Scan(&in.ID, &in.CreatedAt, &in.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return persistence.ErrProjectDenied
+	}
+	return err
 }
 
 func (r *PagePluginRepo) GetInstance(ctx context.Context, id string) (*models.PagePluginInstance, error) {
-	in, err := scanPagePluginInstance(r.db.QueryRowContext(ctx, pagePluginInstanceSelect+` WHERE i.id = ?`, id).Scan)
+	in, err := scanPagePluginInstance(r.db.QueryRowContext(ctx, pagePluginInstanceSelect+` WHERE i.id = ? AND `+accessibleProjectPredicate(ctx, "i.project_id", false), id).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -113,7 +118,7 @@ func (r *PagePluginRepo) GetInstance(ctx context.Context, id string) (*models.Pa
 }
 
 func (r *PagePluginRepo) listInstances(ctx context.Context, where string, args ...any) ([]models.PagePluginInstance, error) {
-	rows, err := r.db.QueryContext(ctx, pagePluginInstanceSelect+where+` ORDER BY pr.name, i.title, i.created_at`, args...)
+	rows, err := r.db.QueryContext(ctx, pagePluginInstanceSelect+where+` AND `+accessibleProjectPredicate(ctx, "i.project_id", false)+` ORDER BY pr.name, i.title, i.created_at`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing page plugin instances: %w", err)
 	}
@@ -169,7 +174,7 @@ func (r *PagePluginRepo) DeleteInstance(ctx context.Context, id string) error {
 
 func (r *PagePluginRepo) GetConversationTask(ctx context.Context, instanceID string) (string, error) {
 	var taskID string
-	err := r.db.QueryRowContext(ctx, `SELECT task_id FROM page_conversations WHERE kind = 'plugin' AND instance_id = ?`, instanceID).Scan(&taskID)
+	err := r.db.QueryRowContext(ctx, `SELECT task_id FROM page_conversations WHERE kind = 'plugin' AND instance_id = ? AND `+accessibleProjectPredicate(ctx, "project_id", false), instanceID).Scan(&taskID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -203,7 +208,9 @@ func (r *PagePluginRepo) SaveTurnContext(ctx context.Context, executionID, insta
 
 func (r *PagePluginRepo) GetTurnContext(ctx context.Context, executionID string) (string, error) {
 	var raw string
-	err := r.db.QueryRowContext(ctx, `SELECT snapshot_json FROM page_turn_contexts WHERE execution_id = ?`, executionID).Scan(&raw)
+	err := r.db.QueryRowContext(ctx, `SELECT q.snapshot_json FROM page_turn_contexts q
+ JOIN executions e ON e.id=q.execution_id JOIN page_conversations c ON c.task_id=e.task_id
+ WHERE q.execution_id = ? AND `+accessibleProjectPredicate(ctx, "c.project_id", false), executionID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -262,7 +269,7 @@ func (r *PagePluginRepo) QueuedPageContext(ctx context.Context, instanceID, inpu
 // ConversationPage resolves a persisted page binding, including disabled instances.
 func (r *PagePluginRepo) ConversationPage(ctx context.Context, taskID string) (*pageintegration.PageRef, error) {
 	var ref pageintegration.PageRef
-	err := r.db.QueryRowContext(ctx, `SELECT c.kind,c.page_id,c.instance_id,c.project_id,i.title FROM page_conversations c JOIN page_plugin_instances i ON i.id=c.instance_id AND i.project_id=c.project_id WHERE c.task_id=? AND c.kind='plugin'`, taskID).Scan(&ref.Kind, &ref.PageID, &ref.InstanceID, &ref.ProjectID, &ref.Title)
+	err := r.db.QueryRowContext(ctx, `SELECT c.kind,c.page_id,c.instance_id,c.project_id,i.title FROM page_conversations c JOIN page_plugin_instances i ON i.id=c.instance_id AND i.project_id=c.project_id WHERE c.task_id=? AND c.kind='plugin' AND `+accessibleProjectPredicate(ctx, "c.project_id", false), taskID).Scan(&ref.Kind, &ref.PageID, &ref.InstanceID, &ref.ProjectID, &ref.Title)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

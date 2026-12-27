@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,7 +22,7 @@ func TestAllProjectsComposerIncludesRemoteProjects(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	serverID := savedServerID(t, h)
 	require.Eventually(t, func() bool {
-		groups := h.remoteServerGroups(context.Background())
+		groups := h.remoteServerGroups(targetOwnerContext(t))
 		for _, group := range groups {
 			for _, copy := range group.Projects {
 				if copy.ID == remoteid.ID(serverID, project.ID) {

@@ -9,7 +9,7 @@ import (
 )
 
 func TestMigration245GroupsCredentialsAndPreservesModelIDs(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "providers.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "providers.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 244))
@@ -49,7 +49,7 @@ func TestMigration245GroupsCredentialsAndPreservesModelIDs(t *testing.T) {
 }
 
 func TestMigration245PreservesCustomOAuthAccountsAndRestoresOwnerOnRollback(t *testing.T) {
-	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "custom-oauth.db"))
+	db := openMigrationFixture(t, 200, filepath.Join(t.TempDir(), "custom-oauth.db"))
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.UpTo(db, ".", 244))

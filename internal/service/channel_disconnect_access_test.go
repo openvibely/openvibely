@@ -27,7 +27,7 @@ func TestChannelDisconnectPreservesConfigurationAndRuntimeOnDenial(t *testing.T)
 	for _, provider := range []string{"github-pat", "github-app", "slack", "discord"} {
 		t.Run(provider, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			org := NewOrganizationService(env.Organizations, "secret")
 			invite, err := org.Invite(ctx, models.BootstrapUserID, "admin")
 			require.NoError(t, err)

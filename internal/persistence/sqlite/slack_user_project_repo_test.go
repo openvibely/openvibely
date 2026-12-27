@@ -16,7 +16,7 @@ func TestSlackUserProjectRepo_SetGetDelete(t *testing.T) {
 	ctx := context.Background()
 
 	project := &models.Project{Name: "Slack Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), project))
 
 	require.NoError(t, repo.SetUserProject(ctx, "T111", "U111", project.ID))
 
@@ -38,9 +38,9 @@ func TestSlackUserProjectRepo_Upsert(t *testing.T) {
 	ctx := context.Background()
 
 	p1 := &models.Project{Name: "Slack Project One"}
-	require.NoError(t, projectRepo.Create(ctx, p1))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), p1))
 	p2 := &models.Project{Name: "Slack Project Two"}
-	require.NoError(t, projectRepo.Create(ctx, p2))
+	require.NoError(t, projectRepo.Create(defaultProjectFixtureContext(ctx), p2))
 
 	require.NoError(t, repo.SetUserProject(ctx, "T222", "U222", p1.ID))
 	require.NoError(t, repo.SetUserProject(ctx, "T222", "U222", p2.ID))
@@ -56,7 +56,7 @@ func TestSlackSelectionRechecksBindingsAndAudits(t *testing.T) {
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('sender','sender'); INSERT INTO org_memberships VALUES('default','sender','member'); INSERT INTO project_members VALUES('default','sender','editor')`)
 	require.NoError(t, err)
 	target := &models.Project{Name: "Target"}
-	require.NoError(t, NewProjectRepo(db).Create(ctx, target))
+	require.NoError(t, NewProjectRepo(db).Create(defaultProjectFixtureContext(ctx), target))
 	require.NoError(t, NewProjectAccessRepo(db).SetMember(ctx, models.BootstrapUserID, target.ID, "sender", "editor"))
 	auth := NewSlackAuthRepo(db)
 	repo := NewSlackUserProjectRepo(db)

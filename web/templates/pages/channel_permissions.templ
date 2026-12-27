@@ -1,0 +1,97 @@
+package pages
+
+import "github.com/openvibely/openvibely/internal/models"
+import "github.com/openvibely/openvibely/web/templates/layout"
+
+templ ChannelPermissionsPage(projects []models.Project, project string) {
+	@layout.Base("Permissions", projects, project) {
+		@ChannelPermissionsContent(projects, project)
+	}
+}
+
+templ ChannelPermissionsContent(projects []models.Project, project string) {
+	<div id="channels-container" hx-history="false" data-permissions>
+		@layout.PageTitle("Permissions")
+		<style>
+ [data-permissions]{max-width:1100px;margin:auto;container-type:inline-size;font-size:13px}
+ [data-permissions] [hidden]{display:none!important}
+ [data-permissions] :is(.cp-line,.settings-footer){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+ [data-permissions] .settings-footer{justify-content:flex-end;margin-top:24px}
+ [data-permissions] .cp-tabs{display:flex;margin:16px 0 24px}
+ [data-permissions] .cp-tabs button{flex:1;border-bottom:2px solid var(--ov-border-subtle,#8883);padding:8px;opacity:.7}
+ [data-permissions] .cp-tabs [aria-pressed=true]{border-color:currentColor;opacity:1}
+ [data-permissions] .cp-tools{height:42px;display:flex;gap:8px;align-items:center;white-space:nowrap}
+ [data-permissions] :is(.input,.select,.btn){min-width:0;font-size:12px}
+ [data-permissions] .cp-tools .input{flex:1;width:0}
+ [data-permissions] .cp-tools .select{width:auto;max-width:26%}
+ [data-permissions] .cp-row{display:grid;align-items:center;gap:10px;grid-template-columns:22px minmax(120px,1fr) 3fr;padding:14px 0;border-bottom:1px solid var(--ov-border-subtle,#8883);overflow-wrap:anywhere}
+ [data-permissions] .cp-provider{grid-template-columns:minmax(120px,1fr) 3fr}
+ [data-permissions] .cp-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr));gap:12px}
+ [data-permissions] .cp-field{text-align:left;font-weight:500;font-size:12px;min-width:0}
+ [data-permissions] .cp-field small{display:block;opacity:.7;font-size:12px;margin-bottom:4px}
+ [data-permissions] .btn[aria-pressed=true],[data-permissions] .btn-active{background:color-mix(in srgb,currentColor 16%,transparent)!important}
+ [data-permissions] .cp-field:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+ [data-permissions] .cp-field[data-source-focus]{position:relative}
+ [data-permissions] .cp-field[data-source-focus]::before{content:attr(aria-description);position:absolute;bottom:100%;left:0;z-index:1;width:100%;padding:6px;border-radius:6px;background:var(--ov-menu-surface,#1e242c);color:var(--ov-text-primary,#fff)}
+ [data-permissions] .cp-field::after{content:"";display:inline-block;margin:0 0 3px 8px;width:5px;height:5px;transform:rotate(45deg);border:solid currentColor;border-width:0 1px 1px 0;opacity:.65}
+ [data-permissions] .cp-check{border-color:color-mix(in srgb,currentColor 36%,transparent)}
+ [data-permissions] .cp-custom{color:light-dark(#4f46e5,#a5b4fc)}
+ [data-permissions] .cp-popup{position:fixed;margin:0;inset:auto;width:min(340px,94vw);max-height:70dvh;overflow:auto;padding:10px;border-radius:12px;box-shadow:0 6px 30px #0004;color:inherit}
+ [data-permissions] .cp-popup .btn{justify-content:flex-start}
+ [data-permissions] .cp-popup .cp-line{margin:6px 0;overflow-wrap:anywhere}
+ [data-permissions] .cp-popup .cp-line>:first-child{flex:1;min-width:0}
+ [data-permissions] .cp-popup :is(select,output){max-width:58%}
+ [data-permissions] .cp-popup label{display:block;margin:6px}
+ [data-permissions] .cp-check{width:19px;height:19px;margin:0}
+ @container (max-width:680px){
+ [data-permissions] .cp-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:36px 36px;height:84px;gap:6px}
+ [data-permissions] .cp-tools>:first-child{grid-column:span 2}
+ [data-permissions] [data-bulk] .btn{padding:0 4px}
+ [data-permissions] .cp-tools .join{max-width:100%}
+ [data-permissions] .cp-tools .input{padding:0 6px}
+ [data-permissions] .cp-tools :is(.input,.select){width:100%;max-width:none}
+ [data-permissions] .cp-tools .join .btn{flex:1;padding:0 6px}
+ [data-permissions] .cp-row{grid-template-columns:22px minmax(0,1fr)}
+ [data-permissions] .cp-provider{grid-template-columns:minmax(0,1fr)}
+ [data-permissions] .cp-fields{grid-column:-2/-1;grid-template-columns:repeat(2,minmax(0,1fr))}
+ }
+ </style>
+		<div data-page-header class="cp-line justify-between">
+			<h2 class="text-2xl font-bold">Permissions</h2>
+			<label>
+				Project
+				<select class="select select-bordered select-sm" style="max-width:46vw" data-project>
+					if project=="" || models.IsAggregateProject(project) {
+						<option value="">Choose project</option>
+					}
+					for _,p:=range projects {
+						if !models.IsAggregateProject(p.ID) {
+							<option value={ p.ID } selected?={ p.ID==project }>{ p.Name }</option>
+						}
+					}
+				</select>
+			</label>
+		</div>
+		<template data-users>
+			for _,u:=range models.SenderOptions(ctx).Users {
+				if !u.Disabled {
+					<span data-user={ u.UserID }>{ u.DisplayName+" ("+u.Username+")" }</span>
+				}
+			}
+		</template>
+		<div class="cp-tabs" role="group" aria-label="Category"><button>Actions</button><button>Inbound</button><button>Outbound</button></div>
+		<div class="cp-tools" data-normal>
+			<div class="join" role="group" aria-label="Permission view"><button class="join-item btn btn-sm">Accounts</button><button class="join-item btn btn-sm">Defaults</button></div>
+			<input type="search" class="input input-sm input-bordered" aria-label="Search"/>
+			<button class="btn btn-sm" data-filters>Filters</button>
+			<select class="select select-bordered select-sm" aria-label="Sort" data-sort><option>Name A–Z</option><option>Name Z–A</option><option>Channel type</option></select>
+			<span data-count></span>
+		</div>
+		<div class="cp-tools" role="group" aria-label="Bulk editing" data-bulk hidden></div>
+		<div data-table role="table" aria-label="Permissions"></div>
+		<div class="cp-line justify-end mt-3" data-pages></div>
+		<div class="settings-footer"><span role="alert" class="text-error"></span><span role="status"></span><button class="btn btn-sm btn-ghost" data-cancel hidden>Cancel</button><button class="btn btn-sm btn-primary" data-save hidden>Save changes</button></div>
+		<div popover="auto" class="cp-popup ov-menu" role="dialog" aria-label="Permission settings"></div>
+		@templ.Raw("<script>" + channelPermissionsJS + "</script>")
+	</div>
+}

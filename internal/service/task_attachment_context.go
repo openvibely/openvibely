@@ -90,6 +90,12 @@ func (s *LLMService) taskAttachmentUploadsRoot() string {
 	return "uploads"
 }
 
+// SteeringAttachmentDirectory keeps uploads from different messages separate
+// and lets the model reference their final paths before delivery commits.
+func SteeringAttachmentDirectory(uploadsRoot, execID, sessionID string) string {
+	return filepath.Join(uploadsRoot, "chat", execID, "steering", sessionID)
+}
+
 // publishTaskSteeringAttachments copies steering uploads into task_attachments,
 // owned by the execution that consumed the steering message. Pending upload
 // directories are left in place; the caller must call finish(true) after the
@@ -121,7 +127,7 @@ func (s *LLMService) publishTaskSteeringAttachments(ctx context.Context, taskID,
 			rollback()
 			return nil, fmt.Errorf("reading steering attachments %s: %w", sessionID, err)
 		}
-		dest := filepath.Join(root, "chat", execID)
+		dest := SteeringAttachmentDirectory(root, execID, sessionID)
 		if err := os.MkdirAll(dest, 0o755); err != nil {
 			rollback()
 			return nil, err

@@ -134,16 +134,15 @@ func (r *CatalogSkillResolver) ResolveSkill(ctx context.Context, hook models.Age
 }
 
 func (r *CatalogSkillResolver) readAgentOwnedSkill(ctx context.Context, projectID, agentKey, skillKey string) (string, bool, error) {
-	roots := []string{}
+	projectRoot := ""
 	if r.projectRoot != nil && projectID != "" {
-		if root := r.projectRoot(ctx, projectID); root != "" {
-			roots = append(roots, root)
+		projectRoot = r.projectRoot(ctx, projectID)
+	}
+	roots := AgentReadRoots(ctx, r.globalRoot, projectRoot, agentKey)
+	for _, root := range []string{roots.Project, roots.Global} {
+		if root == "" {
+			continue
 		}
-	}
-	if r.globalRoot != "" {
-		roots = append(roots, r.globalRoot)
-	}
-	for _, root := range roots {
 		path, err := agentlibrary.AgentSkillDir(root, agentKey, skillKey)
 		if err != nil {
 			return "", false, err
@@ -169,7 +168,7 @@ func newAgentInspector(agentRepo persistence.AgentStore, lifecycleRepo persisten
 	return &agentInspector{agentRepo: agentRepo, lifecycleRepo: lifecycleRepo, catalogFn: catalogFn}
 }
 
-func isBuiltInSystemAgentKeyForList(key string) bool {
+func isBuiltInSystemAgentKey(key string) bool {
 	switch strings.TrimSpace(key) {
 	case models.AgentSystemKindSkillCurator, models.AgentSystemKindMemoryCurator, models.AgentSystemKindGoal:
 		return true
@@ -188,7 +187,7 @@ func (i *agentInspector) ListAgents(ctx context.Context) ([]agentskills.AgentSum
 	}
 	out := make([]agentskills.AgentSummary, 0, len(agentSummaries))
 	for _, agent := range agentSummaries {
-		if !agent.Enabled || agent.GeneratedStatus == models.AgentStatusProtected || agent.GeneratedStatus == models.AgentStatusArchived || agent.ArchivedAt != nil || strings.TrimSpace(agent.SystemKind) != "" || isBuiltInSystemAgentKeyForList(agent.Key) {
+		if !agent.Enabled || agent.GeneratedStatus == models.AgentStatusProtected || agent.GeneratedStatus == models.AgentStatusArchived || agent.ArchivedAt != nil || strings.TrimSpace(agent.SystemKind) != "" || isBuiltInSystemAgentKey(agent.Key) {
 			continue
 		}
 		out = append(out, agentskills.AgentSummary{

@@ -262,7 +262,7 @@ func TestTaskRepo_BreadcrumbSelectorWriteStorageScope(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	defer db.Close()
 	repo := sqlite.NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
 	fingerprint := func() string {
 		var schema string

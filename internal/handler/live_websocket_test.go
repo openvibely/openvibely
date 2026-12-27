@@ -91,6 +91,7 @@ func liveTestServer(t *testing.T) (*TestContext, *httptest.Server) {
 func liveTestServerWithLimits(t *testing.T, limits livelimits.Limits) (*TestContext, *httptest.Server) {
 	limits = limits.WithDefaults()
 	tc := NewStoreTestContext(t)
+	tc.handler.SetOrganizationService(service.NewOrganizationService(tc.stores.Organizations, "live-test"))
 	tc.handler.SetLiveLimits(limits)
 	tc.handler.SetExecutionStreamHub(events.NewExecutionStreamHubWithLimit(limits.ExecutionSubscriptions))
 	tc.handler.broadcaster = events.NewBroadcasterWithLimit(limits.LiveSubscriptions)
@@ -133,7 +134,7 @@ func TestLiveWebSocketConcurrentExecutionsCompletionCancellationAndFollowup(t *t
 			status = models.ExecCancelled
 		}
 		output := fmt.Sprintf("execution %d 日本語\nfinal", i)
-		require.NoError(t, tc.execRepo.Complete(context.Background(), exec.ID, status, output, "", 0, 0))
+		require.NoError(t, tc.execRepo.Complete(targetOwnerContext(t), exec.ID, status, output, "", 0, 0))
 		tc.handler.executionStreamHub.CloseTerminal(exec.ID, status, "")
 		require.Equal(t, "final", client.next(t, fmt.Sprint(i), "message").Data)
 		require.Equal(t, string(status), client.next(t, fmt.Sprint(i), "done").Data)
@@ -142,7 +143,7 @@ func TestLiveWebSocketConcurrentExecutionsCompletionCancellationAndFollowup(t *t
 	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: "default", TaskID: executions[0].TaskID, Status: "completed"})
 	client.next(t, "live", "task_status_changed")
 	followup := createExec(t, tc.handler, executions[0].TaskID, executions[0].AgentConfigID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
-	require.NoError(t, tc.execRepo.FinalizeOutput(context.Background(), followup.ID, "follow-up"))
+	require.NoError(t, tc.execRepo.FinalizeOutput(targetOwnerContext(t), followup.ID, "follow-up"))
 	client.send(t, executionCommand("followup", followup, 0))
 	require.Equal(t, "follow-up", client.next(t, "followup", "message").Data)
 	client.send(t, liveCommand{Op: "unsubscribe", ID: "followup"})
@@ -162,7 +163,7 @@ func TestLiveWebSocketReconnectReplayAndIndependentWindows(t *testing.T) {
 	require.Equal(t, "héllo", first.next(t, "first", "message").Data)
 	second.next(t, "second", "message")
 	first.conn.CloseNow()
-	require.NoError(t, tc.execRepo.FinalizeOutput(context.Background(), exec.ID, "héllo world"))
+	require.NoError(t, tc.execRepo.FinalizeOutput(targetOwnerContext(t), exec.ID, "héllo world"))
 	tc.handler.executionStreamHub.Publish(events.ExecutionStreamEvent{ExecID: exec.ID, Type: events.ExecutionStreamDelta, Delta: " world", Offset: len("héllo world")})
 	require.Equal(t, " world", second.next(t, "second", "message").Data)
 	recovered := dialLive(t, server.URL)
@@ -170,7 +171,7 @@ func TestLiveWebSocketReconnectReplayAndIndependentWindows(t *testing.T) {
 	frame := recovered.next(t, "recovered", "message")
 	require.Equal(t, " world", frame.Data)
 	require.Equal(t, len("héllo"), frame.Start)
-	require.NoError(t, tc.execRepo.Complete(context.Background(), exec.ID, models.ExecCancelled, "héllo world!", "", 0, 0))
+	require.NoError(t, tc.execRepo.Complete(targetOwnerContext(t), exec.ID, models.ExecCancelled, "héllo world!", "", 0, 0))
 	tc.handler.executionStreamHub.CloseTerminal(exec.ID, models.ExecCancelled, "")
 	recovered.next(t, "recovered", "message")
 	require.Equal(t, "cancelled", recovered.next(t, "recovered", "done").Data)
@@ -292,10 +293,10 @@ func TestLiveWebSocketGapRecoveryAndTerminalFailure(t *testing.T) {
 	// A lost hub delta followed by another delta before persistence catches up.
 	tc.handler.executionStreamHub.Publish(events.ExecutionStreamEvent{ExecID: exec.ID, Type: events.ExecutionStreamDelta, Delta: "tail", Offset: 11})
 	client.next(t, "run", "retry")
-	require.NoError(t, tc.execRepo.FinalizeOutput(context.Background(), exec.ID, "missed tail"))
+	require.NoError(t, tc.execRepo.FinalizeOutput(targetOwnerContext(t), exec.ID, "missed tail"))
 	client.send(t, executionCommand("run", exec, 0))
 	require.Equal(t, "missed tail", client.next(t, "run", "message").Data)
-	require.NoError(t, tc.execRepo.Complete(context.Background(), exec.ID, models.ExecFailed, "missed tail!", "line one\nline two", 0, 0))
+	require.NoError(t, tc.execRepo.Complete(targetOwnerContext(t), exec.ID, models.ExecFailed, "missed tail!", "line one\nline two", 0, 0))
 	tc.handler.executionStreamHub.CloseTerminal(exec.ID, models.ExecFailed, "line one\nline two")
 	require.Equal(t, "!", client.next(t, "run", "message").Data)
 	require.Equal(t, "line one\nline two", client.next(t, "run", "error").Data)
@@ -477,6 +478,7 @@ func TestLiveWebSocketTerminalReplayResetsUnpersistedTail(t *testing.T) {
 
 func TestLiveWebSocketSystemUpdateProgressSharesExecutionConnection(t *testing.T) {
 	tc, server := liveTestServer(t)
+	initializeTestServerAdmin(t, tc.stores)
 	coordinator := update.NewCoordinator(nil, update.CurrentBuild{Build: buildinfo.Build{Version: "1.0.0"}, Distribution: "docker"}, "stable", nil, nil, true, "", nil)
 	var state atomic.Value
 	state.Store(update.ManagedUpdateState{Active: true, State: update.StateWaitingForIdle, DesiredVersion: "1.2.3"})
@@ -514,12 +516,12 @@ func TestLiveWebSocketServerRestartRecoversFromPersistence(t *testing.T) {
 	waitForExecutionStreamSubscribers(t, tc.handler.executionStreamHub, 0)
 	address := server.Listener.Addr().String()
 	server.Close()
-	require.NoError(t, tc.execRepo.Complete(context.Background(), exec.ID, models.ExecCompleted, "before after restart", "", 0, 0))
+	require.NoError(t, tc.execRepo.Complete(targetOwnerContext(t), exec.ID, models.ExecCompleted, "before after restart", "", 0, 0))
 	// New handler and hub, same database and listening address: there is no
 	// in-memory stream state available to the replacement server.
 	h := &Handler{execRepo: tc.handler.execRepo, taskRepo: tc.handler.taskRepo, projectRepo: tc.handler.projectRepo, executionStreamHub: events.NewExecutionStreamHub()}
 	e := echo.New()
-	e.GET("/events/ws", h.LiveWebSocket)
+	e.GET("/events/ws", func(c echo.Context) error { c.SetRequest(bootstrapRequest(c.Request())); return h.LiveWebSocket(c) })
 	listener, err := net.Listen("tcp", address)
 	require.NoError(t, err)
 	restarted := httptest.NewUnstartedServer(e)
@@ -561,7 +563,7 @@ func TestLiveWebSocketAccountUsageInvalidation(t *testing.T) {
 	client.next(t, "projects", "subscribed")
 	client.send(t, liveCommand{Op: "account_usage", ID: "usage"})
 	client.next(t, "usage", "subscribed")
-	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
+	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: models.DefaultOrgID})
 	frame := client.next(t, "usage", "account_usage_updated")
 	encoded, err := json.Marshal(frame.Data)
 	require.NoError(t, err)
@@ -596,8 +598,11 @@ func TestAccountUsageSubscriptionRequiresCurrentAdmin(t *testing.T) {
 	require.False(t, tc.handler.liveSubscriptionAllowed(ctx, cmd))
 	require.NoError(t, tc.stores.Organizations.ChangeMember(t.Context(), models.BootstrapUserID, user.UserID, "admin", false))
 	require.True(t, tc.handler.liveSubscriptionAllowed(ctx, cmd))
+	frame := liveFrame{subscription: &liveSubscription{command: cmd}, Data: events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: user.OrgID}}
+	require.True(t, tc.handler.liveEventVisible(ctx, nil, frame))
 	require.NoError(t, tc.stores.Organizations.ChangeMember(t.Context(), models.BootstrapUserID, user.UserID, "member", false))
 	require.False(t, tc.handler.liveSubscriptionAllowed(ctx, cmd))
+	require.False(t, tc.handler.liveEventVisible(ctx, nil, frame))
 }
 
 func TestLiveWebSocketAccountUsageRevocation(t *testing.T) {
@@ -658,7 +663,7 @@ func TestLiveWebSocketPaneCatalogs(t *testing.T) {
 
 func TestLiveWebSocketProviderCatalogChanges(t *testing.T) {
 	tc, server := liveTestServer(t)
-	h, ctx := tc.handler, t.Context()
+	h, ctx := tc.handler, targetOwnerContext(t)
 	repo := h.llmConfigRepo
 	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "private-key", Model: "cached"}
 	p, err := repo.CreateProviderConnection(ctx, cfg, cfg.Name)
@@ -699,8 +704,8 @@ func TestLiveWebSocketMissingTaskOnReconnect(t *testing.T) {
 	first.next(t, cmd.ID, "subscribed")
 	first.conn.CloseNow()
 	cmd.TaskProjectID = project.ID
-	require.False(t, tc.handler.missingLiveTask(t.Context(), cmd))
-	require.NoError(t, tc.stores.Tasks.Delete(t.Context(), task.ID))
+	require.False(t, tc.handler.missingLiveTask(targetOwnerContext(t), cmd))
+	require.NoError(t, tc.stores.Tasks.Delete(targetOwnerContext(t), task.ID))
 	second := dialLive(t, server.URL)
 	second.send(t, cmd)
 	require.Equal(t, "task_not_found", second.next(t, cmd.ID, "error").Data)
@@ -757,7 +762,7 @@ func TestLiveWebSocketTaskOnlyKeepsProjectEventsSeparate(t *testing.T) {
 func TestLiveWebSocketOpenTaskSnapshots(t *testing.T) {
 	tc, server := liveTestServer(t)
 	task := tc.CreateTask("default").WithCategory(models.CategoryActive).WithStatus(models.StatusRunning).Build()
-	agent, err := tc.llmConfigRepo.GetDefault(context.Background())
+	agent, err := tc.llmConfigRepo.GetDefault(targetOwnerContext(t))
 	require.NoError(t, err)
 	exec := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("socket prompt").Build()
 	client := dialLive(t, server.URL)
@@ -865,7 +870,7 @@ func TestLiveWebSocketRunningDuringExecutionSnapshot(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			kind := test.kind
 			tc, server := liveTestServer(t)
-			ctx := context.Background()
+			ctx := targetOwnerContext(t)
 			task := tc.CreateTask("default").WithCategory(models.CategoryActive).WithStatus(models.StatusQueued).Build()
 			agent, err := tc.llmConfigRepo.GetDefault(ctx)
 			require.NoError(t, err)
@@ -978,8 +983,22 @@ func TestTaskThreadSocketModelLookups(t *testing.T) {
 	}
 }
 
+func TestAccountUsageDeliveryOrganization(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	tc.handler.SetOrganizationService(org)
+	require.NoError(t, tc.stores.Fixtures.SeedOrganizationOwner(t.Context(), "other", models.BootstrapUserID))
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "other"})
+	frame := liveFrame{subscription: &liveSubscription{command: liveCommand{Op: "account_usage"}}, Data: events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: "other"}}
+	require.True(t, tc.handler.liveEventVisible(ctx, nil, frame))
+	require.False(t, tc.handler.liveEventVisible(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), nil, frame))
+	frame.Data = events.TaskEvent{Type: events.AccountUsageUpdated, AudienceOrgID: models.DefaultOrgID}
+	require.False(t, tc.handler.liveEventVisible(ctx, nil, frame))
+}
+
 func TestLiveWebSocketWorkerCapacity(t *testing.T) {
 	tc, server := liveTestServer(t)
+	require.NoError(t, tc.stores.Organizations.InitializeServerAdmin(t.Context(), true))
 	project := createProject(t, tc.handler, "Live workers")
 	client := dialLive(t, server.URL)
 	client.send(t, liveCommand{Op: "worker_capacity", ID: "workers"})
@@ -997,7 +1016,7 @@ func TestLiveWebSocketWorkerCapacity(t *testing.T) {
 	task := createTask(t, tc.handler, project.ID, "Pending")
 	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: project.ID, TaskID: task.ID})
 	require.Contains(t, read(), `data-unit="queued">1</td>`)
-	require.NoError(t, tc.stores.Tasks.Delete(t.Context(), task.ID))
+	require.NoError(t, tc.stores.Tasks.Delete(targetOwnerContext(t), task.ID))
 	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskDeleted, ProjectID: project.ID, TaskID: task.ID})
 	require.NotContains(t, read(), `data-unit="queued">1</td>`)
 	client.send(t, liveCommand{Op: "unsubscribe", ID: "workers"})

@@ -28,7 +28,7 @@ func TestTaskRunActivityScopesAndAggregates(t *testing.T) {
 	}
 	r := NewExecutionRepo(db)
 	f := persistence.AnalyticsDashboardFilter{ProjectID: "p", DateFrom: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC), DateTo: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), GroupBy: "day"}
-	data, err := r.GetTaskRunActivity(context.Background(), f)
+	data, err := r.GetTaskRunActivity(persistence.WithServerMaintenance(context.Background()), f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestTaskRunActivityScopesAndAggregates(t *testing.T) {
 	}
 	for _, group := range []string{"day", "week", "month"} {
 		f.GroupBy = group
-		grouped, err := r.GetTaskRunActivity(context.Background(), f)
+		grouped, err := r.GetTaskRunActivity(persistence.WithServerMaintenance(context.Background()), f)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +74,7 @@ func TestTaskRunActivityScopesAndAggregates(t *testing.T) {
 	f.ProjectID = models.AllProjectsID
 	for _, group := range []string{"day", "week", "month"} {
 		f.GroupBy = group
-		combined, err := r.GetTaskRunActivity(context.Background(), f)
+		combined, err := r.GetTaskRunActivity(persistence.WithServerMaintenance(context.Background()), f)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +100,7 @@ func TestTaskRunActivityScopesAndAggregates(t *testing.T) {
 		}
 	}
 	f.ProjectID = "missing"
-	empty, err := r.GetTaskRunActivity(context.Background(), f)
+	empty, err := r.GetTaskRunActivity(persistence.WithServerMaintenance(context.Background()), f)
 	if err != nil || len(empty.Models) != 0 {
 		t.Fatalf("empty: %+v %v", empty, err)
 	}

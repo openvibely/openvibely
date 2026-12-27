@@ -109,7 +109,7 @@ func TestBuildAgentCatalog_EnumeratesAssignedAgentSkills(t *testing.T) {
 	writeAgentSkill(t, projectRoot, "other_agent", "other", "other")
 	writeSkill(t, projectRoot, "standalone", "standalone")
 
-	cat, err := BuildAgentCatalog("turn-agent", globalRoot, projectRoot, "task_agent")
+	cat, err := BuildAgentCatalogContext(t.Context(), "turn-agent", globalRoot, projectRoot, "task_agent")
 	if err != nil {
 		t.Fatalf("build agent catalog: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestBuildAgentCatalog_EnumeratesAssignedAgentSkills(t *testing.T) {
 }
 
 func TestBuildAgentCatalog_EmptyCatalogStillReportsAgentOwned(t *testing.T) {
-	cat, err := BuildAgentCatalog("turn-agent-empty", "", t.TempDir(), "task_agent")
+	cat, err := BuildAgentCatalogContext(t.Context(), "turn-agent-empty", "", t.TempDir(), "task_agent")
 	if err != nil {
 		t.Fatalf("build empty agent catalog: %v", err)
 	}
@@ -865,7 +865,7 @@ func TestBuildAgentCatalog_ExcludesDisabledAgentSkills(t *testing.T) {
 	writeAgentSkill(t, root, "task_agent", "enabled_skill", "---\nkind: openvibely.agent_skill\nversion: 1\nskill:\n    key: enabled_skill\n    enabled: true\n---\nbody")
 	writeAgentSkill(t, root, "task_agent", "disabled_skill", "---\nkind: openvibely.agent_skill\nversion: 1\nskill:\n    key: disabled_skill\n    enabled: false\n---\nbody")
 
-	cat, err := BuildAgentCatalog("t", root, "", "task_agent")
+	cat, err := BuildAgentCatalogContext(t.Context(), "t", root, "", "task_agent")
 	if err != nil {
 		t.Fatalf("build agent catalog: %v", err)
 	}
@@ -982,7 +982,7 @@ func TestRenderAvailableAgentSkillsMarkdown_ExcludesDisabledHandles(t *testing.T
 	// another enabled skill in project scope
 	writeAgentSkill(t, project, agent, "project_skill", "body")
 
-	out := RenderAvailableAgentSkillsMarkdown(global, project, agent)
+	out := RenderAvailableAgentSkillsMarkdownContext(t.Context(), global, project, agent)
 
 	if !strings.Contains(out, "## "+agent+"/enabled_skill") {
 		t.Errorf("expected enabled_skill present:\n%s", out)
@@ -1132,7 +1132,7 @@ func TestDisabledProjectOverrideCannotRevealGlobalSkill(t *testing.T) {
 	}
 	writeAgentSkill(t, global, "assigned", "documents", "Global agent instructions")
 	writeDisabledAgentSkill(t, project, "assigned", "documents")
-	private, err := BuildAgentCatalog("agent", global, project, "assigned")
+	private, err := BuildAgentCatalogContext(t.Context(), "agent", global, project, "assigned")
 	if err != nil {
 		t.Fatal(err)
 	}

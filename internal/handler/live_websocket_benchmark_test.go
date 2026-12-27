@@ -17,6 +17,15 @@ import (
 // Includes JSON encoding/decoding, loopback socket IO, queueing and dispatch.
 // Persistence setup is excluded, as live hub delivery precedes durable flushes.
 func BenchmarkLiveWebSocketDelivery(b *testing.B) {
+	benchmarkLiveWebSocketDelivery(b, 1, 1024)
+}
+
+// Model tokens arriving together after buffering upstream.
+func BenchmarkLiveWebSocketBurst(b *testing.B) {
+	benchmarkLiveWebSocketDelivery(b, 100, 4)
+}
+
+func benchmarkLiveWebSocketDelivery(b *testing.B, tokens, size int) {
 	stores := teststores.New(b)
 	env := wireTestHandler(b, stores.Stores, testHandlerOptions{})
 	hub := events.NewExecutionStreamHub()
@@ -40,15 +49,39 @@ func BenchmarkLiveWebSocketDelivery(b *testing.B) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	payload := strings.Repeat("x", 1024)
-	b.SetBytes(int64(len(payload)))
+	payload := strings.Repeat("x", size)
+	frames, offset := 0, 0
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
+	b.SetBytes(int64(len(payload) * tokens))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		hub.Publish(events.ExecutionStreamEvent{ExecID: "exec", Type: events.ExecutionStreamDelta, Delta: payload, Offset: (i + 1) * len(payload)})
-		client.next(b, "output", "message")
+		timer.Reset(5 * time.Second)
+		for j := 1; j <= tokens; j++ {
+			hub.Publish(events.ExecutionStreamEvent{ExecID: "exec", Type: events.ExecutionStreamDelta, Delta: payload, Offset: (i*tokens + j) * size})
+		}
+		for offset < (i+1)*tokens*size {
+			select {
+			case f, open := <-client.frames:
+				if !open || f.Event == "retry" || f.Event == "error" {
+					b.Fatalf("stream interrupted: %+v", f)
+				}
+				if f.ID != "output" || f.Event != "message" {
+					continue
+				}
+				if f.Start != offset || f.Offset-offset != len(f.Data.(string)) {
+					b.Fatalf("invalid range: %+v", f)
+				}
+				frames++
+				offset = f.Offset
+			case <-timer.C:
+				b.Fatal("timed out waiting for burst")
+			}
+		}
 	}
 	b.StopTimer()
+	b.ReportMetric(float64(frames)/float64(b.N), "frames/op")
 	b.ReportMetric(1, "connections")
 	b.ReportMetric(0, "SSE_connections")
 }

@@ -1,6 +1,7 @@
 package sqlite_test
 
 import (
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
@@ -13,9 +14,9 @@ func TestWorkerHandlerExactProjection(t *testing.T) {
 	r := sqlite.NewStores(db, nil)
 	c.Reset()
 	c.SetEnabled(true)
-	_, err := r.Projects.ListWorkerCapacityProjects(t.Context())
+	_, err := r.Projects.ListWorkerCapacityProjects(persistence.WithServerMaintenance(t.Context()))
 	require.NoError(t, err)
-	_, err = r.Tasks.CountPendingByProject(t.Context())
+	_, err = r.Tasks.CountPendingByProject(persistence.WithServerMaintenance(t.Context()))
 	require.NoError(t, err)
 	c.SetEnabled(false)
 	assertWorkerCapacityProjectProjection(t, c)

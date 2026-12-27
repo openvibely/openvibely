@@ -255,6 +255,7 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 
 	taskRepo := NewTaskRepo(r.db, nil)
 	taskIDs := make(map[string]string, len(in.Tasks))
+	createdTasks := make(map[string]bool)
 	taskRelations := make(map[string]string, len(in.Tasks))
 	for _, write := range in.Tasks {
 		taskRelation := "owned"
@@ -330,6 +331,7 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 			return nil, nil, fmt.Errorf("creating task for node %q: %w", write.NodeKey, err)
 		}
 		taskIDs[write.NodeKey] = task.ID
+		createdTasks[task.ID] = true
 	}
 
 	var runnable []models.Task
@@ -373,14 +375,26 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 			return nil, nil, fmt.Errorf("shared task for node %q cannot use custom topology", write.NodeKey)
 		}
 		if taskRelation != "shared" {
-			query := `UPDATE tasks SET title = ?, title_explicitly_set = 1, prompt = ?, category = ?, priority = ?, agent_id = ?, agent_definition_id = ?, updated_at = CURRENT_TIMESTAMP`
-			args := []any{write.Title, write.Prompt, category, write.Priority, write.AgentID, write.AgentDefinitionID}
+			query := `UPDATE tasks SET title = ?, title_explicitly_set = 1, prompt = ?, category = ?, priority = ?, agent_id = ?, updated_at = CURRENT_TIMESTAMP`
+			args := []any{write.Title, write.Prompt, category, write.Priority, write.AgentID}
+			// New tasks already assigned and checked the agent in the INSERT.
+			var guard string
+			var guardArgs []any
+			if !createdTasks[taskID] {
+				query += `, agent_definition_id = ?`
+				args = append(args, write.AgentDefinitionID)
+				guard, guardArgs = taskAgentGuard(ctx, write.AgentDefinitionID, in.ProjectID)
+			}
 			if write.ApplyTopology {
 				query += `, parent_task_id = ?, chain_config = ?, status = CASE WHEN status IN ('running','queued') THEN status ELSE ? END`
 				args = append(args, parentID, chainConfig, status)
 			}
 			query += ` WHERE id = ? AND project_id = ?`
 			args = append(args, taskID, in.ProjectID)
+			if guard != "" {
+				query += ` AND ` + guard
+				args = append(args, guardArgs...)
+			}
 			result, err := conn.ExecContext(ctx, query, args...)
 			if err != nil {
 				if strings.Contains(err.Error(), "UNIQUE constraint failed: tasks.project_id, tasks.title") {
@@ -389,6 +403,9 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 				return nil, nil, fmt.Errorf("saving task for node %q: %w", write.NodeKey, err)
 			}
 			if affected, _ := result.RowsAffected(); affected != 1 {
+				if guard != "" {
+					return nil, nil, persistence.ErrProjectDenied
+				}
 				return nil, nil, fmt.Errorf("task for node %q is unavailable", write.NodeKey)
 			}
 			if strings.TrimSpace(write.Goal) != "" {

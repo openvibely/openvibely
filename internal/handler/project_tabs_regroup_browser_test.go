@@ -250,13 +250,13 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 			app.ServeHTTP(w, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "icon": {"rocket"}, "url": {backend.URL}, "username": {"alice"}, "password": {"secret"}}))
 			return
 		case "/edit-other":
-			other, err := owner.taskRepo.GetByID(r.Context(), otherID)
+			other, err := owner.taskRepo.GetByID(bootstrapRequest(r).Context(), otherID)
 			if err != nil || other == nil {
 				http.Error(w, "task missing", http.StatusNotFound)
 				return
 			}
 			other.Title = "Edited task"
-			if err := owner.taskRepo.Update(r.Context(), other); err != nil {
+			if err := owner.taskRepo.Update(bootstrapRequest(r).Context(), other); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 			}
 			return
@@ -298,7 +298,7 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 		if state == "bulk-merge-skipped" {
 			return
 		}
-		remaining, err := h.taskRepo.GetByID(t.Context(), localTask.ID)
+		remaining, err := h.taskRepo.GetByID(testOrgContext(t), localTask.ID)
 		require.NoError(t, err)
 		if state == "bulk-run" {
 			require.NotNil(t, remaining)
@@ -309,7 +309,7 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 		} else {
 			require.Nil(t, remaining, "bulk delete missed the local task")
 		}
-		remaining, err = owner.taskRepo.GetByID(t.Context(), remoteTask.ID)
+		remaining, err = owner.taskRepo.GetByID(testOrgContext(t), remoteTask.ID)
 		require.NoError(t, err)
 		if state == "bulk-run" {
 			require.NotNil(t, remaining)

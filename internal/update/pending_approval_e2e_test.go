@@ -1,7 +1,6 @@
 package update
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -90,7 +89,7 @@ func preparePendingApprovalE2E(t *testing.T, appData string, workGate ...<-chan 
 	f := &pendingApprovalE2E{stores: backend.Stores()}
 	modelServer := httptest.NewServer(f.modelHandler(t, workGate...))
 	t.Cleanup(modelServer.Close)
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	model := models.LLMConfig{Name: "Update E2E model", Provider: models.ProviderOpenAICompatible, Model: "fixture", APIKey: "fixture", AuthMethod: models.AuthMethodAPIKey, BaseURL: modelServer.URL + "/v1", Transport: "chat_completions", PresetSlug: "vllm", MaxTokens: 4096, ContextWindow: 128000, IsDefault: true}
 	if err := f.stores.LLMConfigs.Create(ctx, &model); err != nil {
 		t.Fatal(err)
@@ -150,14 +149,15 @@ func (f *pendingApprovalE2E) startAndWait(t *testing.T, baseURL string, logs fun
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("start worker HTTP %d: %s\n%s", resp.StatusCode, body, logs())
 	}
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	deadline := time.Now().Add(45 * time.Second)
 	for time.Now().Before(deadline) {
-		executions, err := f.stores.Executions.ListByTask(context.Background(), f.task.ID)
+		executions, err := f.stores.Executions.ListByTask(ctx, f.task.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, execution := range executions {
-			questions, err := f.stores.ChatInputRequests.ListByExecutions(context.Background(), f.task.ProjectID, []string{execution.ID})
+			questions, err := f.stores.ChatInputRequests.ListByExecutions(ctx, f.task.ProjectID, []string{execution.ID})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -182,7 +182,7 @@ func (f *pendingApprovalE2E) startAndWait(t *testing.T, baseURL string, logs fun
 
 func (f *pendingApprovalE2E) answerAfterRestart(t *testing.T, baseURL string, logs func() string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	question, err := f.stores.ChatInputRequests.Get(ctx, f.question.ID)
 	if err != nil || question == nil || question.Status != persistence.ChatInputRequestPending {
 		t.Fatalf("question did not survive restart: %+v %v", question, err)

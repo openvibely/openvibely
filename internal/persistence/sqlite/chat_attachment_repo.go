@@ -47,7 +47,7 @@ func createChatAttachmentWithExecutor(ctx context.Context, exec sqlExecutor, att
 	var projectID string
 	query := `
 			INSERT INTO chat_attachments (execution_id, file_name, file_path, media_type, file_size, project_id)
-			VALUES (?, ?, ?, ?, ?, (SELECT t.project_id FROM executions e JOIN tasks t ON t.id = e.task_id WHERE e.id = ?))
+			SELECT ?, ?, ?, ?, ?, t.project_id FROM executions e JOIN tasks t ON t.id = e.task_id WHERE e.id = ? AND ` + scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true) + `
 			RETURNING id, created_at, project_id
 		`
 	err := exec.QueryRowContext(ctx, query, att.ExecutionID,
@@ -63,11 +63,18 @@ func createChatAttachmentWithExecutor(ctx context.Context, exec sqlExecutor, att
 	return projectID, nil
 }
 
+// All Projects shares a project ID. Resolve the chat owner through the
+// execution for every attachment, including history loaded for a provider.
+func chatAttachmentAccess(ctx context.Context, edit bool) string {
+	return `EXISTS (SELECT 1 FROM executions e JOIN tasks t ON t.id=e.task_id
+ WHERE e.id=chat_attachments.execution_id AND ` + scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", edit) + `)`
+}
+
 func (r *ChatAttachmentRepo) GetByID(ctx context.Context, id string) (*models.ChatAttachment, error) {
 	query := `
 			SELECT id, execution_id, file_name, file_path, media_type, file_size, created_at
 			FROM chat_attachments
-			WHERE id = ?
+			WHERE id = ? AND ` + chatAttachmentAccess(ctx, false) + `
 		`
 	return r.scanAttachment(ctx, query, id)
 }
@@ -108,7 +115,7 @@ func (r *ChatAttachmentRepo) ListByExecution(ctx context.Context, executionID st
 	query := `
 		SELECT id, execution_id, file_name, file_path, media_type, file_size, created_at
 		FROM chat_attachments
-		WHERE execution_id = ?
+		WHERE execution_id = ? AND ` + chatAttachmentAccess(ctx, false) + `
 		ORDER BY created_at ASC
 	`
 	rows, err := r.db.QueryContext(ctx, query, executionID)
@@ -143,7 +150,7 @@ func (r *ChatAttachmentRepo) ListByTask(ctx context.Context, taskID string) ([]m
 	query := `
 		SELECT id, execution_id, file_name, file_path, media_type, file_size, created_at
 		FROM chat_attachments
-		WHERE execution_id IN (SELECT id FROM executions WHERE task_id = ?)
+		WHERE execution_id IN (SELECT id FROM executions WHERE task_id = ?) AND ` + chatAttachmentAccess(ctx, false) + `
 		ORDER BY created_at ASC
 	`
 	rows, err := r.db.QueryContext(ctx, query, taskID)
@@ -178,7 +185,7 @@ func (r *ChatAttachmentRepo) ListByProject(ctx context.Context, projectID string
 	query := `
 		SELECT id, execution_id, file_name, file_path, media_type, file_size, created_at
 		FROM chat_attachments
-		WHERE project_id = ?
+		WHERE project_id = ? AND ` + chatAttachmentAccess(ctx, false) + `
 		ORDER BY created_at ASC, id ASC
 	`
 	rows, err := r.db.QueryContext(ctx, query, projectID)
@@ -224,7 +231,7 @@ func (r *ChatAttachmentRepo) ListByExecutionIDs(ctx context.Context, execIDs []s
 	}
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT id, execution_id, file_name, file_path, media_type, file_size, created_at
-		 FROM chat_attachments WHERE execution_id IN (`+string(placeholders)+`) ORDER BY created_at ASC`, args...)
+		 FROM chat_attachments WHERE execution_id IN (`+string(placeholders)+`) AND `+chatAttachmentAccess(ctx, false)+` ORDER BY created_at ASC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("batch listing chat attachments: %w", err)
 	}
@@ -253,7 +260,7 @@ func (r *ChatAttachmentRepo) ListByExecutionIDs(ctx context.Context, execIDs []s
 }
 
 func (r *ChatAttachmentRepo) Delete(ctx context.Context, id string) error {
-	return r.deleteChatAttachment(ctx, `DELETE FROM chat_attachments WHERE id = ? RETURNING project_id`, id)
+	return r.deleteChatAttachment(ctx, `DELETE FROM chat_attachments WHERE id = ? AND `+chatAttachmentAccess(ctx, true)+` RETURNING project_id`, id)
 }
 
 func (r *ChatAttachmentRepo) deleteChatAttachment(ctx context.Context, query string, args ...any) error {
@@ -278,7 +285,7 @@ func (r *ChatAttachmentRepo) DeleteByIDForProject(ctx context.Context, id, proje
 			SELECT 1
 			FROM executions e
 			JOIN tasks t ON t.id = e.task_id
-			WHERE e.id = chat_attachments.execution_id AND t.project_id = ?
+			WHERE e.id = chat_attachments.execution_id AND t.project_id = ? AND ` + scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true) + `
 		)
  RETURNING project_id
 	`
@@ -289,6 +296,9 @@ const selectAllChatAttachmentFilePathsSQL = `SELECT file_path FROM chat_attachme
 
 // GetAllFilePaths returns all file paths currently in the database
 func (r *ChatAttachmentRepo) GetAllFilePaths(ctx context.Context) ([]string, error) {
+	if !persistence.ServerMaintenance(ctx) {
+		return nil, persistence.ErrProjectDenied
+	}
 	rows, err := r.db.QueryContext(ctx, selectAllChatAttachmentFilePathsSQL)
 	if err != nil {
 		return nil, fmt.Errorf("querying file paths: %w", err)

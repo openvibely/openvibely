@@ -41,19 +41,19 @@ func TestProjectLookupRequestReuse(t *testing.T) {
 	setRepoURL(t, h, project.ID, "https://example.com/team/project.git")
 	counter := &countedProjectLookup{ProjectStore: h.projectRepo}
 	h.projectSvc = service.NewProjectService(counter)
-	ctx := withProjectLookups(context.Background())
+	ctx := withProjectLookups(targetOwnerContext(t))
 	id := models.SharedProjectID("example.com/team/project")
 	require.NotNil(t, h.sharedProject(ctx, id))
 	require.NotNil(t, h.virtualProject(ctx, id))
 	require.NotEmpty(t, h.repoGroups(layout.WithDesktopMode(ctx, true), nil))
 	require.EqualValues(t, 1, counter.calls.Load())
-	require.NotNil(t, h.sharedProject(withProjectLookups(context.Background()), id))
+	require.NotNil(t, h.sharedProject(withProjectLookups(targetOwnerContext(t)), id))
 	require.EqualValues(t, 2, counter.calls.Load(), "a new request must read current data")
 	// A changed principal or routing scope cannot reuse another caller's result.
 	selectMap := func(c *projectLookupCache) map[string][]layout.SharedProject { return c.groups }
 	calls := 0
 	load := func() []layout.SharedProject { calls++; return nil }
-	root := withProjectLookups(context.Background())
+	root := withProjectLookups(targetOwnerContext(t))
 	memoProjectLookup(root, selectMap, load)
 	memoProjectLookup(models.WithPrincipal(root, models.Principal{UserID: "another-user"}), selectMap, load)
 	memoProjectLookup(remote.WithServer(root, "0123456789abcdef"), selectMap, load)
@@ -79,7 +79,7 @@ func TestRemoteRepositoryIdentityPushUpdatesCachedProjects(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	sid := savedServerID(t, h)
 	key := remoteSessionKey{models.BootstrapUserID, sid}
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	require.Eventually(t, func() bool {
 		groups := h.remoteServerGroups(ctx)
 		return len(groups) > 0 && len(groups[0].Projects) > 0
@@ -103,17 +103,17 @@ func TestRemoteRepositoryIdentityPushUpdatesCachedProjects(t *testing.T) {
 	output, initErr := exec.Command("git", "init", "-q", root).CombinedOutput()
 	require.NoError(t, initErr, string(output))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"origin\"]\n url = https://example.com/team/from-disk.git\n"), 0600))
-	p, err := owner.projectSvc.GetByID(context.Background(), project.ID)
+	p, err := owner.projectSvc.GetByID(targetOwnerContext(t), project.ID)
 	require.NoError(t, err)
 	p.RepoURL = ""
 	p.RepoPath = root
-	require.NoError(t, owner.projectSvc.Update(context.Background(), p))
+	require.NoError(t, owner.projectSvc.Update(targetOwnerContext(t), p))
 	require.Eventually(t, func() bool { return has("example.com/team/from-disk") }, 5*time.Second, 10*time.Millisecond)
 	p.RepoPath = ""
-	require.NoError(t, owner.projectSvc.Update(context.Background(), p))
+	require.NoError(t, owner.projectSvc.Update(targetOwnerContext(t), p))
 	require.Eventually(t, func() bool { return has("") }, 5*time.Second, 10*time.Millisecond)
 	require.Greater(t, deltas.Load(), int32(0), "subsequent updates must be deltas")
-	require.NoError(t, owner.projectSvc.Delete(context.Background(), project.ID))
+	require.NoError(t, owner.projectSvc.Delete(targetOwnerContext(t), project.ID))
 	require.Eventually(t, func() bool {
 		h.remoteSessions.Lock()
 		defer h.remoteSessions.Unlock()
@@ -145,7 +145,7 @@ func TestRepositoryIdentityPushFiltersPrivateProjects(t *testing.T) {
 	token, err := h.organizationSvc.NewSession(ctx, user.UserID, time.Hour)
 	require.NoError(t, err)
 	project := createProject(t, h, "Project 1")
-	policy, err := tc.stores.ProjectAccess.Get(ctx, project.ID)
+	policy, err := tc.stores.ProjectAccess.Get(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), project.ID)
 	require.NoError(t, err)
 	policy.Visibility = "private"
 	require.NoError(t, tc.stores.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
@@ -200,7 +200,7 @@ func TestPendingRepositoryPreservesSharedTab(t *testing.T) {
 	h.projectSvc = service.NewProjectService(store)
 	shared := models.SharedProjectID("example.com/team/project")
 	pinned := `["` + shared + `"]`
-	require.NoError(t, h.settingsRepo.Set(context.Background(), uiPreferencePinnedProjectIDsKey, pinned))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), uiPreferencePinnedProjectIDsKey, pinned))
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Accept", "text/html")
@@ -214,7 +214,7 @@ func TestPendingRepositoryPreservesSharedTab(t *testing.T) {
 	require.Contains(t, rec.Body.String(), "data-repository-waiting")
 	rec = request(http.MethodPost, "/ui/preferences", `{"pinned_project_ids":`+pinned+`}`)
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
-	saved, err := h.settingsRepo.Get(context.Background(), uiPreferencePinnedProjectIDsKey)
+	saved, err := h.settingsRepo.Get(targetOwnerContext(t), uiPreferencePinnedProjectIDsKey)
 	require.NoError(t, err)
 	require.Equal(t, pinned, saved)
 	store.pending.Store(false)
@@ -239,7 +239,7 @@ func TestRemotePendingRepositoryPreservesSharedTab(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	sid := savedServerID(t, h)
 	key := remoteSessionKey{models.BootstrapUserID, sid}
-	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	require.Eventually(t, func() bool {
 		groups := h.remoteServerGroups(ctx)
 		for _, g := range groups {
@@ -253,7 +253,7 @@ func TestRemotePendingRepositoryPreservesSharedTab(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 	shared := models.SharedProjectID("example.com/team/project")
 	pinned := `["` + shared + `"]`
-	require.NoError(t, h.settingsRepo.Set(context.Background(), uiPreferencePinnedProjectIDsKey, pinned))
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), uiPreferencePinnedProjectIDsKey, pinned))
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Accept", "text/html")
@@ -267,7 +267,7 @@ func TestRemotePendingRepositoryPreservesSharedTab(t *testing.T) {
 	require.Contains(t, rec.Body.String(), "data-repository-waiting")
 	rec = request(http.MethodPost, "/ui/preferences", `{"pinned_project_ids":`+pinned+`}`)
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
-	saved, err := h.settingsRepo.Get(context.Background(), uiPreferencePinnedProjectIDsKey)
+	saved, err := h.settingsRepo.Get(targetOwnerContext(t), uiPreferencePinnedProjectIDsKey)
 	require.NoError(t, err)
 	require.Equal(t, pinned, saved)
 	store.pending.Store(false)

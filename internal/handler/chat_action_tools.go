@@ -272,7 +272,7 @@ func (h *Handler) cleanupRuntimeAgentMaterializationFromChat(ctx context.Context
 	if h == nil || agent == nil || h.agentSkillRoot == "" {
 		return nil
 	}
-	return cleanupCreatedAgentMaterialization(agent, h.runtimeAgentMaterializationProjectRoot(ctx, projectID, agent), h.agentSkillRoot)
+	return cleanupCreatedAgentMaterialization(ctx, agent, h.runtimeAgentMaterializationProjectRoot(ctx, projectID, agent), h.agentSkillRoot)
 }
 
 func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *chatActionSummaryCollector, mode models.ChatMode, surface chatcontrol.Surface) map[string]chatcontrol.RuntimeActionHandler {

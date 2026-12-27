@@ -11,7 +11,7 @@ import (
 func TestNativeCheckpointRowsAndCompatibility(t *testing.T) {
 	db, repo, _ := conversationTestRepo(t)
 	createCheckpointTask(t, db, "rows")
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	for _, raw := range []string{`[{"type":"compaction","encrypted_content":"opaque"},{"type":"function_call_output","output":"tool text"}]`, `{"version":1,"messages":[{"role":"assistant","content":[{"type":"compaction","content":"summary"}]}]}`} {
 		cp := models.ChatCompactionCheckpoint{ScopeType: "task", ScopeID: "rows", ProviderStateJSON: raw}
 		require.NoError(t, repo.UpsertChatCompactionCheckpoint(ctx, cp))
@@ -36,7 +36,7 @@ func TestNativeCheckpointRowsAndCompatibility(t *testing.T) {
 }
 func TestExecutionPayloadProjection(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	require.NoError(t, repo.FinalizeOutput(ctx, owner.ExecutionID, "display must not load"))
 	_, err := db.Exec(`UPDATE executions SET prompt_sent='prompt',reasoning_content='reason',error_message='error',cli_session_id='session',diff_output='diff' WHERE id=?`, owner.ExecutionID)
 	require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestExecutionPayloadProjection(t *testing.T) {
 
 func TestExecutionListPayloadProjectionPreservesMetadata(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	require.NoError(t, repo.FinalizeOutput(ctx, owner.ExecutionID, "retained display"))
 	_, err := db.Exec(`UPDATE executions SET prompt_sent='prompt',reasoning_content='reason',error_message='error',cli_session_id='session',diff_output='diff',tokens_used=123,duration_ms=456 WHERE id=?`, owner.ExecutionID)
 	require.NoError(t, err)

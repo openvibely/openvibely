@@ -11,14 +11,14 @@ import (
 
 func TestAggregateAccessMatchesProjectRoles(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('reader','reader'); INSERT INTO org_memberships VALUES('default','reader','member')`)
 	require.NoError(t, err)
 	projects := NewProjectRepo(db)
 	access := NewProjectAccessRepo(db)
 	reader := models.WithPrincipal(ctx, models.Principal{UserID: "reader", Role: "owner"}) // stale claims do not grant access
 	project := &models.Project{Name: "Aggregate permissions"}
-	require.NoError(t, projects.Create(ctx, project))
+	require.NoError(t, projects.Create(defaultProjectFixtureContext(ctx), project))
 	policy, err := access.Get(ctx, project.ID)
 	require.NoError(t, err)
 	for _, visibility := range []string{"private", "org"} {
@@ -53,7 +53,7 @@ func TestAggregateAccessMatchesProjectRoles(t *testing.T) {
 
 func TestAggregateAlertsFilterBeforePaginationAndProtectBulkWrites(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	_, err := db.Exec(`INSERT INTO users(id,username) VALUES('reader','reader'); INSERT INTO org_memberships VALUES('default','reader','member')`)
 	require.NoError(t, err)
 	reader := models.WithPrincipal(ctx, models.Principal{UserID: "reader"})
@@ -62,7 +62,7 @@ func TestAggregateAlertsFilterBeforePaginationAndProtectBulkWrites(t *testing.T)
 	alerts := NewAlertRepo(db)
 	create := func(name, visibility, role string) *models.Alert {
 		p := &models.Project{Name: name}
-		require.NoError(t, projects.Create(ctx, p))
+		require.NoError(t, projects.Create(defaultProjectFixtureContext(ctx), p))
 		policy, err := access.Get(ctx, p.ID)
 		require.NoError(t, err)
 		policy.Visibility = visibility

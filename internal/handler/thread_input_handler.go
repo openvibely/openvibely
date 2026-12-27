@@ -258,6 +258,7 @@ func (h *Handler) RecoverExpiredInputEdits(ctx context.Context) {
 	if h.threadInputRepo == nil {
 		return
 	}
+	ctx = persistence.WithServerMaintenance(ctx)
 	inputs, err := h.threadInputRepo.ReleaseExpiredEditHolds(ctx)
 	if err != nil {
 		applog.Infof("recover expired input edits: %v", err)

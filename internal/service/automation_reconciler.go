@@ -117,7 +117,7 @@ func (r *AutomationReconciler) ReconcileOnce(ctx context.Context) error {
 		return err
 	}
 	for _, dispatch := range terminal {
-		execution, err := r.executionRepo.GetByID(persistence.WithExecutionPayload(ctx, persistence.ExecutionError), dispatch.ExecutionID)
+		execution, err := r.executionRepo.GetByID(persistence.WithExecutionPayload(persistence.WithServerMaintenance(ctx), persistence.ExecutionError), dispatch.ExecutionID)
 		if err != nil {
 			return err
 		}
@@ -173,7 +173,7 @@ func (r *AutomationReconciler) ReconcileOnce(ctx context.Context) error {
 		return err
 	}
 	for _, dispatch := range recoverable {
-		envelope, err := r.automationRepo.GetDispatchEnvelope(ctx, dispatch.ID)
+		envelope, err := r.automationRepo.GetDispatchEnvelope(persistence.WithServerMaintenance(ctx), dispatch.ID)
 		if err != nil {
 			return err
 		}

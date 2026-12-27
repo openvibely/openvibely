@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
 )
 
 func TestDisplayStreamWindowsRoundTripAndResume(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	// A structured prefix followed by raw live chunks exercises both cursor kinds.
 	prefix := "stored prefix\n"
 	_, err := repo.AppendConversationChanges(ctx, owner, []models.ConversationChange{{ItemID: "prefix", Lane: models.ConversationDisplay, Operation: models.ConversationPut, Payload: []byte(`{"type":"text","text":"stored prefix\n"}`), MutationID: "prefix"}})
@@ -64,7 +65,7 @@ func TestDisplayStreamWindowsRoundTripAndResume(t *testing.T) {
 
 func TestDisplayPlanProjectionAcrossAppendsAndBlocks(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	c := conversationChange("create-plan", "plan", `{"type":"text","text":"intro"}`)
 	changes, err := repo.AppendConversationChanges(ctx, owner, []models.ConversationChange{c})
 	require.NoError(t, err)
@@ -85,7 +86,7 @@ func TestDisplayPlanProjectionAcrossAppendsAndBlocks(t *testing.T) {
 
 func TestDisplayIndexFollowsEditsAndRemoval(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var records []models.ConversationChange
 	for i := 0; i < 5; i++ {
 		c := conversationChange(fmt.Sprint(i), fmt.Sprint(i), `{"type":"text","text":"original"}`)
@@ -134,7 +135,7 @@ func TestDisplayIndexFollowsEditsAndRemoval(t *testing.T) {
 
 func TestDisplayLivePlanRemainsOutsideWindow(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	var full strings.Builder
 	appendText := func(text string) {
 		t.Helper()
@@ -164,17 +165,17 @@ func TestDisplayLivePlanRemainsOutsideWindow(t *testing.T) {
 func TestDisplayPlanSpansStructuredAndLiveOutput(t *testing.T) {
 	_, repo, owner := conversationTestRepo(t)
 	c := conversationChange("prefix", "prefix", `{"type":"text","text":"<proposed_"}`)
-	_, err := repo.AppendConversationChanges(t.Context(), owner, []models.ConversationChange{c})
+	_, err := repo.AppendConversationChanges(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner, []models.ConversationChange{c})
 	require.NoError(t, err)
-	require.NoError(t, repo.AppendOutput(t.Context(), owner.ExecutionID, "plan>approval</proposed_plan>"))
-	page, err := repo.ReadProjectDisplayTail(t.Context(), "default", owner.ExecutionID, 0, 1)
+	require.NoError(t, repo.AppendOutput(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID, "plan>approval</proposed_plan>"))
+	page, err := repo.ReadProjectDisplayTail(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), "default", owner.ExecutionID, 0, 1)
 	require.NoError(t, err)
 	require.Equal(t, "<proposed_plan>approval</proposed_plan>\n", page.Plan)
 }
 
 func TestDisplayByteRangeAcrossStorageBoundary(t *testing.T) {
 	db, repo, owner := conversationTestRepo(t)
-	ctx, id := t.Context(), owner.ExecutionID
+	ctx, id := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), owner.ExecutionID
 	prefix := "café\n[Using tool: shell | echo]\n[Tool shell done]\n🌍\n[/Tool]\n"
 	require.NoError(t, repo.FinalizeOutput(ctx, id, prefix))
 	raw := "αβγ" + strings.Repeat("x", 65536) + "tail"

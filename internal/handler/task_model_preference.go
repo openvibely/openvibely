@@ -12,6 +12,7 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
@@ -72,7 +73,7 @@ func (h *Handler) writeTaskModelPreference(ctx context.Context, server string, p
 	if err := h.settingsRepo.SetMany(ctx, taskPreferenceValues(server, p, selection, effort, tier)); err != nil {
 		return err
 	}
-	h.taskPreferences.notify(persistence.PreferenceUser(ctx), server)
+	h.taskPreferences.notify(remote.SessionOwner(ctx), server)
 	return nil
 }
 

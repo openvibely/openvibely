@@ -24,30 +24,30 @@ func TestHandler_ApproveAlertIsProjectScoped(t *testing.T) {
 	foreign := createProject(t, h, "Foreign Approval Project")
 	a := &models.Alert{ProjectID: project.ID, Scope: models.AlertScopeProject, Type: models.AlertType("suggestion"), Severity: models.SeverityInfo,
 		Title: "Review suggestion", Body: "Inspect me", Source: "test", DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed}
-	require.NoError(t, h.alertSvc.Create(context.Background(), a))
+	require.NoError(t, h.alertSvc.Create(targetOwnerContext(t), a))
 
 	foreignReq := httptest.NewRequest(http.MethodPost, "/alerts/"+a.ID+"/approve?project_id="+foreign.ID, nil)
 	foreignRec := httptest.NewRecorder()
-	foreignCtx := e.NewContext(foreignReq, foreignRec)
+	foreignCtx := e.NewContext(bootstrapRequest(foreignReq), foreignRec)
 	foreignCtx.SetParamNames("id")
 	foreignCtx.SetParamValues(a.ID)
 	err := h.ApproveAlert(foreignCtx)
 	require.Error(t, err)
-	unchanged, getErr := h.alertSvc.GetByID(context.Background(), project.ID, a.ID)
+	unchanged, getErr := h.alertSvc.GetByID(targetOwnerContext(t), project.ID, a.ID)
 	require.NoError(t, getErr)
 	require.Equal(t, models.AlertDecisionPending, unchanged.DecisionState)
 
 	req := httptest.NewRequest(http.MethodPost, "/alerts/"+a.ID+"/approve?project_id="+project.ID, nil)
 	req.Header.Set("HX-Request", "true")
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("id")
 	c.SetParamValues(a.ID)
 	require.NoError(t, h.ApproveAlert(c))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), "approved")
 	require.NotContains(t, rec.Body.String(), ">Approve<")
-	approved, getErr := h.alertSvc.GetByID(context.Background(), project.ID, a.ID)
+	approved, getErr := h.alertSvc.GetByID(targetOwnerContext(t), project.ID, a.ID)
 	require.NoError(t, getErr)
 	require.Equal(t, models.AlertDecisionApproved, approved.DecisionState)
 	require.Equal(t, models.AlertProcessingUnclaimed, approved.ProcessingState)
@@ -59,17 +59,17 @@ func TestHandler_RejectAlertAndActionableVisibilityAreProjectScoped(t *testing.T
 	foreign := createProject(t, h, "Foreign Review Project")
 	alert := &models.Alert{ProjectID: project.ID, Scope: models.AlertScopeProject, Type: "suggestion", Severity: models.SeverityInfo,
 		Title: "Reject this suggestion", Body: "Project-only review body", Source: "test", DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed}
-	require.NoError(t, h.alertSvc.Create(context.Background(), alert))
+	require.NoError(t, h.alertSvc.Create(targetOwnerContext(t), alert))
 
 	foreignListReq := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+foreign.ID, nil)
 	foreignListRec := httptest.NewRecorder()
-	require.NoError(t, h.ListAlerts(e.NewContext(foreignListReq, foreignListRec)))
+	require.NoError(t, h.ListAlerts(e.NewContext(bootstrapRequest(foreignListReq), foreignListRec)))
 	require.NotContains(t, foreignListRec.Body.String(), alert.Title)
 	require.NotContains(t, foreignListRec.Body.String(), alert.Body)
 
 	projectListReq := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID, nil)
 	projectListRec := httptest.NewRecorder()
-	require.NoError(t, h.ListAlerts(e.NewContext(projectListReq, projectListRec)))
+	require.NoError(t, h.ListAlerts(e.NewContext(bootstrapRequest(projectListReq), projectListRec)))
 	require.Contains(t, projectListRec.Body.String(), alert.Title)
 	// The list fragment must not embed the full body; it is lazily loaded per alert.
 	require.NotContains(t, projectListRec.Body.String(), alert.Body)
@@ -80,7 +80,7 @@ func TestHandler_RejectAlertAndActionableVisibilityAreProjectScoped(t *testing.T
 	// The lazy detail fragment returns the full body scoped to the current project.
 	detailReq := httptest.NewRequest(http.MethodGet, "/alerts/"+alert.ID+"/details?project_id="+project.ID, nil)
 	detailRec := httptest.NewRecorder()
-	detailCtx := e.NewContext(detailReq, detailRec)
+	detailCtx := e.NewContext(bootstrapRequest(detailReq), detailRec)
 	detailCtx.SetParamNames("id")
 	detailCtx.SetParamValues(alert.ID)
 	require.NoError(t, h.GetAlertDetail(detailCtx))
@@ -90,14 +90,14 @@ func TestHandler_RejectAlertAndActionableVisibilityAreProjectScoped(t *testing.T
 	// Project isolation: a foreign project must not be able to load the detail.
 	foreignDetailReq := httptest.NewRequest(http.MethodGet, "/alerts/"+alert.ID+"/details?project_id="+foreign.ID, nil)
 	foreignDetailRec := httptest.NewRecorder()
-	foreignDetailCtx := e.NewContext(foreignDetailReq, foreignDetailRec)
+	foreignDetailCtx := e.NewContext(bootstrapRequest(foreignDetailReq), foreignDetailRec)
 	foreignDetailCtx.SetParamNames("id")
 	foreignDetailCtx.SetParamValues(alert.ID)
 	require.Error(t, h.GetAlertDetail(foreignDetailCtx))
 
 	foreignRejectReq := httptest.NewRequest(http.MethodPost, "/alerts/"+alert.ID+"/reject?project_id="+foreign.ID, nil)
 	foreignRejectRec := httptest.NewRecorder()
-	foreignRejectCtx := e.NewContext(foreignRejectReq, foreignRejectRec)
+	foreignRejectCtx := e.NewContext(bootstrapRequest(foreignRejectReq), foreignRejectRec)
 	foreignRejectCtx.SetParamNames("id")
 	foreignRejectCtx.SetParamValues(alert.ID)
 	require.Error(t, h.RejectAlert(foreignRejectCtx))
@@ -105,13 +105,13 @@ func TestHandler_RejectAlertAndActionableVisibilityAreProjectScoped(t *testing.T
 	rejectReq := httptest.NewRequest(http.MethodPost, "/alerts/"+alert.ID+"/reject?project_id="+project.ID, nil)
 	rejectReq.Header.Set("HX-Request", "true")
 	rejectRec := httptest.NewRecorder()
-	rejectCtx := e.NewContext(rejectReq, rejectRec)
+	rejectCtx := e.NewContext(bootstrapRequest(rejectReq), rejectRec)
 	rejectCtx.SetParamNames("id")
 	rejectCtx.SetParamValues(alert.ID)
 	require.NoError(t, h.RejectAlert(rejectCtx))
 	require.Contains(t, rejectRec.Body.String(), "rejected")
 	require.NotContains(t, rejectRec.Body.String(), ">Approve<")
-	stored, err := h.alertSvc.GetByID(context.Background(), project.ID, alert.ID)
+	stored, err := h.alertSvc.GetByID(targetOwnerContext(t), project.ID, alert.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.AlertDecisionRejected, stored.DecisionState)
 }
@@ -122,7 +122,7 @@ func TestHandler_AlertMutationHTMXRefreshContract(t *testing.T) {
 		req := httptest.NewRequest(method, target, nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		if alertID != "" {
 			c.SetParamNames("id")
 			c.SetParamValues(alertID)
@@ -159,7 +159,7 @@ func TestHandler_AlertMutationHTMXRefreshContract(t *testing.T) {
 					DecisionState:   models.AlertDecisionPending,
 					ProcessingState: models.AlertProcessingUnclaimed,
 				}
-				require.NoError(t, h.alertSvc.Create(context.Background(), alert))
+				require.NoError(t, h.alertSvc.Create(targetOwnerContext(t), alert))
 				switch tc.want {
 				case models.AlertDecisionApproved:
 					tc.apply = h.ApproveAlert
@@ -175,7 +175,7 @@ func TestHandler_AlertMutationHTMXRefreshContract(t *testing.T) {
 				assertNotContains(t, rec, ">Approve<")
 				assertNotContains(t, rec, ">Reject<")
 
-				stored, err := h.alertSvc.GetByID(context.Background(), project.ID, alert.ID)
+				stored, err := h.alertSvc.GetByID(targetOwnerContext(t), project.ID, alert.ID)
 				require.NoError(t, err)
 				require.Equal(t, tc.want, stored.DecisionState)
 			})
@@ -190,7 +190,7 @@ func TestHandler_AlertMutationHTMXRefreshContract(t *testing.T) {
 		rec := performHTMXMutation(t, e, http.MethodPost, "/alerts/"+alert.ID+"/read?project_id="+project.ID, alert.ID, h.MarkAlertRead)
 		assertContains(t, rec, alert.Title)
 		assertNotContains(t, rec, `title="Mark as read"`)
-		stored, err := h.alertSvc.GetByIDAdmin(context.Background(), alert.ID)
+		stored, err := h.alertSvc.GetByIDAdmin(targetOwnerContext(t), alert.ID)
 		require.NoError(t, err)
 		require.True(t, stored.IsRead)
 	})
@@ -205,7 +205,7 @@ func TestHandler_AlertMutationHTMXRefreshContract(t *testing.T) {
 		assertContains(t, rec, alert1.Title)
 		assertContains(t, rec, alert2.Title)
 		assertNotContains(t, rec, `badge-error">0 unread`)
-		count, err := h.alertSvc.CountUnread(context.Background(), project.ID)
+		count, err := h.alertSvc.CountUnread(targetOwnerContext(t), project.ID)
 		require.NoError(t, err)
 		require.Zero(t, count)
 	})
@@ -239,7 +239,7 @@ func TestHandler_AlertMutationHTMXRefreshContract(t *testing.T) {
 
 		rec := performHTMXMutation(t, e, http.MethodDelete, "/alerts?project_id="+project.ID, "", h.DeleteAllAlerts)
 		assertContains(t, rec, "No alerts. You're all clear!")
-		count, err := h.alertSvc.CountUnread(context.Background(), project.ID)
+		count, err := h.alertSvc.CountUnread(targetOwnerContext(t), project.ID)
 		require.NoError(t, err)
 		require.Zero(t, count)
 	})
@@ -247,7 +247,7 @@ func TestHandler_AlertMutationHTMXRefreshContract(t *testing.T) {
 
 func TestHandler_IntegratedNotificationApprovalToImplementationTask(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	taskRepo := db.Tasks
 	project := createProject(t, h, "Integrated Notification Project")
 	caller := &models.Task{ProjectID: project.ID, Title: "Scheduled scanner", Prompt: "scan approved notifications", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
@@ -263,14 +263,14 @@ func TestHandler_IntegratedNotificationApprovalToImplementationTask(t *testing.T
 
 	listReq := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID, nil)
 	listRec := httptest.NewRecorder()
-	require.NoError(t, h.ListAlerts(e.NewContext(listReq, listRec)))
+	require.NoError(t, h.ListAlerts(e.NewContext(bootstrapRequest(listReq), listRec)))
 	require.Contains(t, listRec.Body.String(), "Integrated suggestion")
 	require.Contains(t, listRec.Body.String(), "pending")
 
 	approveReq := httptest.NewRequest(http.MethodPost, "/alerts/"+created.Notification.ID+"/approve?project_id="+project.ID, nil)
 	approveReq.Header.Set("HX-Request", "true")
 	approveRec := httptest.NewRecorder()
-	approveCtx := e.NewContext(approveReq, approveRec)
+	approveCtx := e.NewContext(bootstrapRequest(approveReq), approveRec)
 	approveCtx.SetParamNames("id")
 	approveCtx.SetParamValues(created.Notification.ID)
 	require.NoError(t, h.ApproveAlert(approveCtx))
@@ -312,7 +312,7 @@ func TestHandler_ListAlerts(t *testing.T) {
 		// List alerts
 		req := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 
 		err := h.ListAlerts(c)
 		require.NoError(t, err)
@@ -335,7 +335,7 @@ func TestHandler_ListAlerts(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID, nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 
 		err := h.ListAlerts(c)
 		require.NoError(t, err)
@@ -358,7 +358,7 @@ func TestHandler_ListAlerts(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 
 		err := h.ListAlerts(c)
 		require.NoError(t, err)
@@ -385,7 +385,7 @@ func TestHandler_ListAlertsSupportsWorkflowFiltersAndRefreshPreservation(t *test
 			DecisionState:   decision,
 			ProcessingState: processing,
 		}
-		require.NoError(t, h.alertSvc.Create(context.Background(), alert))
+		require.NoError(t, h.alertSvc.Create(targetOwnerContext(t), alert))
 		return alert
 	}
 
@@ -396,7 +396,7 @@ func TestHandler_ListAlertsSupportsWorkflowFiltersAndRefreshPreservation(t *test
 	linkedCompleted := createFilteredAlert(project.ID, "Completed with implementation task", models.AlertDecisionApproved, models.AlertProcessingCompleted, "cleanup target")
 	unlinkedCompleted := createFilteredAlert(project.ID, "Completed without implementation task", models.AlertDecisionApproved, models.AlertProcessingCompleted, "cleanup target")
 	implementationTask := &models.Task{ProjectID: project.ID, Title: "Implemented notification", Category: models.CategoryBacklog, Priority: 2, Status: models.StatusCompleted, Prompt: "Implemented", ChainConfig: "{}", SwarmConfig: "{}"}
-	require.NoError(t, db.Tasks.Create(t.Context(), implementationTask))
+	require.NoError(t, db.Tasks.Create(targetOwnerContext(t), implementationTask))
 	err := db.Fixtures.LinkHistoricalAlertTask(t.Context(), project.ID, linkedCompleted.ID, implementationTask.ID)
 	require.NoError(t, err)
 	createFilteredAlert(project.ID, "Operational excluded", models.AlertDecisionNotRequired, models.AlertProcessingNotApplicable, "other")
@@ -405,7 +405,7 @@ func TestHandler_ListAlertsSupportsWorkflowFiltersAndRefreshPreservation(t *test
 	t.Run("completed notifications can be filtered by implementation task linkage", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID+"&processing_state=completed&implementation_task_linked=true", nil)
 		rec := httptest.NewRecorder()
-		require.NoError(t, h.ListAlerts(e.NewContext(req, rec)))
+		require.NoError(t, h.ListAlerts(e.NewContext(bootstrapRequest(req), rec)))
 		require.Equal(t, http.StatusOK, rec.Code)
 		body := rec.Body.String()
 		require.Contains(t, body, linkedCompleted.Title)
@@ -430,7 +430,7 @@ func TestHandler_ListAlertsSupportsWorkflowFiltersAndRefreshPreservation(t *test
 	t.Run("combined filters and search are project scoped", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID+"&decision_state=pending&processing_state=failed&search=needle", nil)
 		rec := httptest.NewRecorder()
-		require.NoError(t, h.ListAlerts(e.NewContext(req, rec)))
+		require.NoError(t, h.ListAlerts(e.NewContext(bootstrapRequest(req), rec)))
 		require.Equal(t, http.StatusOK, rec.Code)
 		body := rec.Body.String()
 		for _, want := range []string{pendingFailedFirst.Title, pendingFailedSecond.Title, `data-card-pagination-preserve-params="read,severity,decision_state,processing_state,implementation_task_linked,type,source,sort,search"`, `value="pending" selected`, `value="failed" selected`, `value="needle"`, `data-card-search-initial="needle"`, `data-card-filter-group="processing_state"`, "7 unread"} {
@@ -447,13 +447,13 @@ func TestHandler_ListAlertsSupportsWorkflowFiltersAndRefreshPreservation(t *test
 	t.Run("filtered page keeps both predicates and page boundary", func(t *testing.T) {
 		firstReq := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID+"&decision_state=pending&processing_state=failed&search=needle&page=0&page_size=1&card_page=1", nil)
 		firstRec := httptest.NewRecorder()
-		require.NoError(t, h.ListAlerts(e.NewContext(firstReq, firstRec)))
+		require.NoError(t, h.ListAlerts(e.NewContext(bootstrapRequest(firstReq), firstRec)))
 		require.Equal(t, http.StatusOK, firstRec.Code)
 		require.Equal(t, "true", firstRec.Header().Get(cardPageHasMoreHeader))
 		firstBody := firstRec.Body.String()
 		secondReq := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID+"&decision_state=pending&processing_state=failed&search=needle&page=1&page_size=1&card_page=1", nil)
 		secondRec := httptest.NewRecorder()
-		require.NoError(t, h.ListAlerts(e.NewContext(secondReq, secondRec)))
+		require.NoError(t, h.ListAlerts(e.NewContext(bootstrapRequest(secondReq), secondRec)))
 		require.Equal(t, http.StatusOK, secondRec.Code)
 		secondBody := secondRec.Body.String()
 		require.NotEqual(t, strings.Contains(firstBody, pendingFailedFirst.Title), strings.Contains(secondBody, pendingFailedFirst.Title))
@@ -465,7 +465,7 @@ func TestHandler_ListAlertsSupportsWorkflowFiltersAndRefreshPreservation(t *test
 		req := httptest.NewRequest(http.MethodPost, "/alerts/"+pendingUnclaimed.ID+"/approve?project_id="+project.ID+"&decision_state=pending&processing_state=unclaimed&search=needle", nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		ctx := e.NewContext(req, rec)
+		ctx := e.NewContext(bootstrapRequest(req), rec)
 		ctx.SetParamNames("id")
 		ctx.SetParamValues(pendingUnclaimed.ID)
 		require.NoError(t, h.ApproveAlert(ctx))
@@ -483,7 +483,7 @@ func TestHandler_ListAlertsSupportsWorkflowFiltersAndRefreshPreservation(t *test
 	t.Run("search-only empty results use the filtered empty state", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID+"&search=does-not-exist", nil)
 		rec := httptest.NewRecorder()
-		require.NoError(t, h.ListAlerts(e.NewContext(req, rec)))
+		require.NoError(t, h.ListAlerts(e.NewContext(bootstrapRequest(req), rec)))
 		body := rec.Body.String()
 		require.Contains(t, body, "No alerts match the selected filters.")
 		require.NotContains(t, body, "No alerts. You're all clear!")
@@ -495,7 +495,7 @@ func TestHandler_ListAlertsSupportsWorkflowFiltersAndRefreshPreservation(t *test
 	t.Run("invalid values fall back to unfiltered project list", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID+"&decision_state=unknown&processing_state=unknown&implementation_task_linked=unknown", nil)
 		rec := httptest.NewRecorder()
-		require.NoError(t, h.ListAlerts(e.NewContext(req, rec)))
+		require.NoError(t, h.ListAlerts(e.NewContext(bootstrapRequest(req), rec)))
 		body := rec.Body.String()
 		for _, want := range []string{pendingFailedFirst.Title, pendingFailedSecond.Title, approvedFailed.Title, "Operational excluded"} {
 			require.Contains(t, body, want)
@@ -518,7 +518,7 @@ func TestHandler_MarkAlertRead(t *testing.T) {
 		// Mark as read
 		req := httptest.NewRequest(http.MethodPatch, "/alerts/"+alert.ID+"/read?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(alert.ID)
 
@@ -528,7 +528,7 @@ func TestHandler_MarkAlertRead(t *testing.T) {
 		assertNoHTTPBadgeUpdate(t, rec)
 
 		// Verify alert is marked as read
-		updatedAlert, err := h.alertSvc.GetByIDAdmin(context.Background(), alert.ID)
+		updatedAlert, err := h.alertSvc.GetByIDAdmin(targetOwnerContext(t), alert.ID)
 		require.NoError(t, err)
 		require.True(t, updatedAlert.IsRead)
 	})
@@ -545,7 +545,7 @@ func TestHandler_MarkAlertRead(t *testing.T) {
 		// Mark first alert as read
 		req := httptest.NewRequest(http.MethodPatch, "/alerts/"+alert1.ID+"/read?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(alert1.ID)
 
@@ -570,7 +570,7 @@ func TestHandler_MarkAllAlertsRead(t *testing.T) {
 		// Mark all as read
 		req := httptest.NewRequest(http.MethodPost, "/alerts/read-all?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 
 		err := h.MarkAllAlertsRead(c)
 		require.NoError(t, err)
@@ -579,7 +579,7 @@ func TestHandler_MarkAllAlertsRead(t *testing.T) {
 		assertNotContains(t, rec, "badge-error badge-sm ml-2")
 
 		// Verify all alerts are marked as read
-		ctx := context.Background()
+		ctx := targetOwnerContext(t)
 		for _, alertID := range []string{alert1.ID, alert2.ID, alert3.ID} {
 			alert, err := h.alertSvc.GetByIDAdmin(ctx, alertID)
 			require.NoError(t, err)
@@ -599,13 +599,13 @@ func TestHandler_MarkAllAlertsRead(t *testing.T) {
 		// Mark all as read for project 1
 		req := httptest.NewRequest(http.MethodPost, "/alerts/read-all?project_id="+project1.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 
 		err := h.MarkAllAlertsRead(c)
 		require.NoError(t, err)
 
 		// Verify only project 1 alert is marked as read
-		ctx := context.Background()
+		ctx := targetOwnerContext(t)
 		updatedAlert1, err := h.alertSvc.GetByIDAdmin(ctx, alert1.ID)
 		require.NoError(t, err)
 		require.True(t, updatedAlert1.IsRead)
@@ -622,8 +622,8 @@ func TestHandler_MarkAlertsReadBulkPreflightsProject(t *testing.T) {
 	foreignProject := createProject(t, h, "Foreign bulk read alerts")
 	own := &models.Alert{ProjectID: project.ID, Type: models.AlertCustom, Severity: models.SeverityInfo, Title: "own"}
 	foreign := &models.Alert{ProjectID: foreignProject.ID, Type: models.AlertCustom, Severity: models.SeverityInfo, Title: "foreign"}
-	require.NoError(t, h.alertSvc.Create(context.Background(), own))
-	require.NoError(t, h.alertSvc.Create(context.Background(), foreign))
+	require.NoError(t, h.alertSvc.Create(targetOwnerContext(t), own))
+	require.NoError(t, h.alertSvc.Create(targetOwnerContext(t), foreign))
 
 	request := func(ids ...string) *httptest.ResponseRecorder {
 		payload, err := json.Marshal(bulkIDsRequest{IDs: ids})
@@ -637,14 +637,14 @@ func TestHandler_MarkAlertsReadBulkPreflightsProject(t *testing.T) {
 
 	rec := request(own.ID, foreign.ID)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
-	unchanged, err := h.alertSvc.GetByIDAdmin(context.Background(), own.ID)
+	unchanged, err := h.alertSvc.GetByIDAdmin(targetOwnerContext(t), own.ID)
 	require.NoError(t, err)
 	require.False(t, unchanged.IsRead)
 
 	rec = request(own.ID, own.ID)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.JSONEq(t, `{"updated":1}`, rec.Body.String())
-	updated, err := h.alertSvc.GetByIDAdmin(context.Background(), own.ID)
+	updated, err := h.alertSvc.GetByIDAdmin(targetOwnerContext(t), own.ID)
 	require.NoError(t, err)
 	require.True(t, updated.IsRead)
 }
@@ -655,8 +655,8 @@ func TestHandler_DeleteAlertsBulkDeduplicatesAndPreflightsProject(t *testing.T) 
 	foreignProject := createProject(t, h, "Foreign bulk alerts")
 	own := &models.Alert{ProjectID: project.ID, Type: models.AlertCustom, Severity: models.SeverityInfo, Title: "own"}
 	foreign := &models.Alert{ProjectID: foreignProject.ID, Type: models.AlertCustom, Severity: models.SeverityInfo, Title: "foreign"}
-	require.NoError(t, h.alertSvc.Create(context.Background(), own))
-	require.NoError(t, h.alertSvc.Create(context.Background(), foreign))
+	require.NoError(t, h.alertSvc.Create(targetOwnerContext(t), own))
+	require.NoError(t, h.alertSvc.Create(targetOwnerContext(t), foreign))
 
 	body := strings.NewReader(fmt.Sprintf(`{"ids":[%q,%q]}`, own.ID, foreign.ID))
 	req := httptest.NewRequest(http.MethodDelete, "/alerts/bulk?project_id="+project.ID, body)
@@ -664,7 +664,7 @@ func TestHandler_DeleteAlertsBulkDeduplicatesAndPreflightsProject(t *testing.T) 
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
-	remaining, err := h.alertSvc.ListSummariesPage(context.Background(), project.ID, models.AlertListFilter{Limit: 10})
+	remaining, err := h.alertSvc.ListSummariesPage(targetOwnerContext(t), project.ID, models.AlertListFilter{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, remaining, 1)
 
@@ -686,7 +686,7 @@ func TestHandler_DeleteAlert(t *testing.T) {
 		// Delete alert
 		req := httptest.NewRequest(http.MethodDelete, "/alerts/"+alert.ID+"?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(alert.ID)
 
@@ -695,7 +695,7 @@ func TestHandler_DeleteAlert(t *testing.T) {
 		require.Equal(t, http.StatusSeeOther, rec.Code)
 
 		// Verify alert is deleted
-		_, err = h.alertSvc.GetByIDAdmin(context.Background(), alert.ID)
+		_, err = h.alertSvc.GetByIDAdmin(targetOwnerContext(t), alert.ID)
 		require.Error(t, err)
 	})
 
@@ -709,7 +709,7 @@ func TestHandler_DeleteAlert(t *testing.T) {
 		req := httptest.NewRequest(http.MethodDelete, "/alerts/"+alert1.ID+"?project_id="+project.ID, nil)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 		c.SetParamNames("id")
 		c.SetParamValues(alert1.ID)
 
@@ -734,19 +734,19 @@ func TestHandler_GetPendingAlertCountIsProjectScoped(t *testing.T) {
 	pending := &models.Alert{ProjectID: project.ID, Scope: models.AlertScopeProject, Type: models.AlertCustom,
 		Severity: models.SeverityWarning, Title: "Pending", Body: "pending body", Source: "test",
 		DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed}
-	require.NoError(t, h.alertSvc.Create(context.Background(), pending))
+	require.NoError(t, h.alertSvc.Create(targetOwnerContext(t), pending))
 	approved := &models.Alert{ProjectID: project.ID, Scope: models.AlertScopeProject, Type: models.AlertCustom,
 		Severity: models.SeverityInfo, Title: "Approved", Body: "approved body", Source: "test",
 		DecisionState: models.AlertDecisionApproved, ProcessingState: models.AlertProcessingCompleted}
-	require.NoError(t, h.alertSvc.Create(context.Background(), approved))
+	require.NoError(t, h.alertSvc.Create(targetOwnerContext(t), approved))
 	foreignPending := &models.Alert{ProjectID: foreign.ID, Scope: models.AlertScopeProject, Type: models.AlertCustom,
 		Severity: models.SeverityWarning, Title: "Foreign pending", Body: "foreign body", Source: "test",
 		DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed}
-	require.NoError(t, h.alertSvc.Create(context.Background(), foreignPending))
+	require.NoError(t, h.alertSvc.Create(targetOwnerContext(t), foreignPending))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/alerts/pending-count?project_id="+project.ID, nil)
 	rec := httptest.NewRecorder()
-	require.NoError(t, h.GetPendingAlertCount(e.NewContext(req, rec)))
+	require.NoError(t, h.GetPendingAlertCount(e.NewContext(bootstrapRequest(req), rec)))
 	require.Equal(t, http.StatusOK, rec.Code)
 	var response struct {
 		Count int `json:"count"`
@@ -756,7 +756,7 @@ func TestHandler_GetPendingAlertCountIsProjectScoped(t *testing.T) {
 
 	emptyReq := httptest.NewRequest(http.MethodGet, "/api/alerts/pending-count?project_id="+empty.ID, nil)
 	emptyRec := httptest.NewRecorder()
-	require.NoError(t, h.GetPendingAlertCount(e.NewContext(emptyReq, emptyRec)))
+	require.NoError(t, h.GetPendingAlertCount(e.NewContext(bootstrapRequest(emptyReq), emptyRec)))
 	var emptyResponse struct {
 		Count int `json:"count"`
 	}
@@ -765,7 +765,7 @@ func TestHandler_GetPendingAlertCountIsProjectScoped(t *testing.T) {
 
 	badReq := httptest.NewRequest(http.MethodGet, "/api/alerts/pending-count", nil)
 	badRec := httptest.NewRecorder()
-	badErr := h.GetPendingAlertCount(e.NewContext(badReq, badRec))
+	badErr := h.GetPendingAlertCount(e.NewContext(bootstrapRequest(badReq), badRec))
 	var httpErr *echo.HTTPError
 	require.ErrorAs(t, badErr, &httpErr)
 	require.Equal(t, http.StatusBadRequest, httpErr.Code)
@@ -784,7 +784,7 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 		// Delete all
 		req := httptest.NewRequest(http.MethodPost, "/alerts/delete-all?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 
 		err := h.DeleteAllAlerts(c)
 		require.NoError(t, err)
@@ -793,7 +793,7 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 		assertContains(t, rec, "No alerts. You're all clear!")
 
 		// Verify all alerts are deleted
-		ctx := context.Background()
+		ctx := targetOwnerContext(t)
 		for _, alertID := range []string{alert1.ID, alert2.ID, alert3.ID} {
 			_, err := h.alertSvc.GetByIDAdmin(ctx, alertID)
 			require.Error(t, err, "Alert %s should be deleted", alertID)
@@ -812,13 +812,13 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 		// Delete all for project 1
 		req := httptest.NewRequest(http.MethodPost, "/alerts/delete-all?project_id="+project1.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 
 		err := h.DeleteAllAlerts(c)
 		require.NoError(t, err)
 
 		// Verify only project 1 alert is deleted
-		ctx := context.Background()
+		ctx := targetOwnerContext(t)
 		_, err = h.alertSvc.GetByIDAdmin(ctx, alert1.ID)
 		require.Error(t, err)
 
@@ -837,7 +837,7 @@ func TestHandler_DeleteAllAlerts(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodPost, "/alerts/delete-all?project_id="+project.ID, nil)
 		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
+		c := e.NewContext(bootstrapRequest(req), rec)
 
 		err := h.DeleteAllAlerts(c)
 		require.NoError(t, err)
@@ -891,7 +891,7 @@ func (i *notificationHookInvoker) Invoke(ctx context.Context, _ models.AgentLife
 func TestCustomHookFollowupNotificationDetail(t *testing.T) {
 	h, e, configs, db := setupTestHandlerWithStores(t)
 	project := createProject(t, h, "Hook alert")
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	task := models.Task{ProjectID: project.ID, Title: "source task", Category: models.CategoryCompleted, Status: models.StatusCompleted, Priority: 2}
 	require.NoError(t, db.Tasks.Create(ctx, &task))
 	config := createAgent(t, configs)
@@ -940,7 +940,7 @@ func TestCustomHookFollowupNotificationDetail(t *testing.T) {
 	require.Equal(t, &exec.ID, a.ExecutionID)
 	req := httptest.NewRequest(http.MethodGet, "/alerts/"+a.ID+"?project_id="+project.ID, nil)
 	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
+	c := e.NewContext(bootstrapRequest(req), rec)
 	c.SetParamNames("id")
 	c.SetParamValues(a.ID)
 	require.NoError(t, h.GetAlertDetail(c))

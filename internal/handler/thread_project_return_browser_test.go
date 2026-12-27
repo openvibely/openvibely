@@ -40,7 +40,7 @@ func testTaskProjectReturn(t *testing.T, mode string) {
 	other := createProject(t, h, "Other project")
 	otherTask := createTask(t, h, other.ID, "Other task", func(task *models.Task) { task.Status = models.StatusCompleted })
 	otherExec := createExec(t, h, otherTask.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecCompleted })
-	require.NoError(t, h.execRepo.Complete(t.Context(), otherExec.ID, models.ExecCompleted, "Other task answer", "", 0, 0))
+	require.NoError(t, h.execRepo.Complete(testOrgContext(t), otherExec.ID, models.ExecCompleted, "Other task answer", "", 0, 0))
 	task := createTask(t, h, project.ID, "Finishes while away", func(task *models.Task) { task.Status = models.StatusRunning; task.Category = models.CategoryActive })
 	for i := 0; i < 5; i++ {
 		old := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
@@ -48,7 +48,7 @@ func testTaskProjectReturn(t *testing.T, mode string) {
 			ex.PromptSent = fmt.Sprintf("old prompt %d", i)
 			ex.StartedAt = time.Now().Add(time.Duration(i-10) * time.Hour)
 		})
-		require.NoError(t, h.execRepo.Complete(t.Context(), old.ID, models.ExecCompleted, strings.Repeat("Old answer paragraph.\n\n", 30), "", 0, 0))
+		require.NoError(t, h.execRepo.Complete(testOrgContext(t), old.ID, models.ExecCompleted, strings.Repeat("Old answer paragraph.\n\n", 30), "", 0, 0))
 	}
 	current := &models.Execution{ID: "new-followup", TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "CURRENT RUN PROMPT", IsFollowup: true}
 	path := "/tasks/" + task.ID
@@ -172,20 +172,20 @@ async function until(fn,label){for(let i=0;i<600;i++){if(fn())return;await wait(
 			}
 		}
 		if r.URL.Path == "/start" {
-			if err := h.execRepo.Create(r.Context(), current); err != nil {
+			if err := h.execRepo.Create(bootstrapRequest(r).Context(), current); err != nil {
 				t.Error(err)
 			}
-			if err := h.execRepo.AppendOutput(r.Context(), current.ID, strings.Repeat("**Partial work**\n[Using tool: shell | inspect]\n[Tool shell done]\nresult\n[/Tool]\n", 180)); err != nil {
+			if err := h.execRepo.AppendOutput(bootstrapRequest(r).Context(), current.ID, strings.Repeat("**Partial work**\n[Using tool: shell | inspect]\n[Tool shell done]\nresult\n[/Tool]\n", 180)); err != nil {
 				t.Error(err)
 			}
 			w.WriteHeader(204)
 			return
 		}
 		if r.URL.Path == "/finish" {
-			if err := h.execRepo.Complete(r.Context(), current.ID, models.ExecCompleted, strings.Repeat("**Partial work**\n[Using tool: shell | inspect]\n[Tool shell done]\nresult\n[/Tool]\n", 180)+strings.Repeat("Latest response paragraph.\n\n", 10)+"LATEST COMPLETED ANSWER", "", 0, 0); err != nil {
+			if err := h.execRepo.Complete(bootstrapRequest(r).Context(), current.ID, models.ExecCompleted, strings.Repeat("**Partial work**\n[Using tool: shell | inspect]\n[Tool shell done]\nresult\n[/Tool]\n", 180)+strings.Repeat("Latest response paragraph.\n\n", 10)+"LATEST COMPLETED ANSWER", "", 0, 0); err != nil {
 				t.Error(err)
 			}
-			if err := h.taskRepo.UpdateStatus(r.Context(), task.ID, models.StatusCompleted); err != nil {
+			if err := h.taskRepo.UpdateStatus(bootstrapRequest(r).Context(), task.ID, models.StatusCompleted); err != nil {
 				t.Error(err)
 			}
 			w.WriteHeader(204)

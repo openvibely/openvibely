@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"context"
-
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -106,7 +104,7 @@ func newAPIProjectProjectionFixture(tb testing.TB, projectCount int) *apiProject
 
 func seedAPIProjectionProjects(tb testing.TB, env *teststores.Env, projectCount int) {
 	tb.Helper()
-	ctx := context.Background()
+	ctx := testOrgContext(tb)
 	if err := env.Fixtures.ClearProjects(ctx); err != nil {
 		tb.Fatal(err)
 	}
@@ -125,7 +123,7 @@ func seedAPIProjectionProjects(tb testing.TB, env *teststores.Env, projectCount 
 func (fixture *apiProjectProjectionFixture) renderCompactHandler(tb testing.TB) (string, error) {
 	tb.Helper()
 	rec := httptest.NewRecorder()
-	ctx := fixture.e.NewContext(httptest.NewRequest(http.MethodGet, "/api/projects", nil), rec)
+	ctx := fixture.e.NewContext(httptest.NewRequestWithContext(testOrgContext(tb), http.MethodGet, "/api/projects", nil), rec)
 	if err := fixture.h.APIGetProjects(ctx); err != nil {
 		return "", err
 	}
@@ -199,7 +197,7 @@ func (fixture *apiProjectProjectionFixture) queryMetrics(tb testing.TB, render f
 func (fixture *apiProjectProjectionFixture) selectedRowBytes(tb testing.TB) int {
 	tb.Helper()
 	fixture.counter.SetEnabled(false)
-	projects, err := fixture.projectRepo.ListAPIProjects(context.Background())
+	projects, err := fixture.projectRepo.ListAPIProjects(testOrgContext(tb))
 	if err != nil {
 		tb.Fatalf("compact project rows for byte metric: %v", err)
 	}

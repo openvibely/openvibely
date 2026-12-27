@@ -119,7 +119,7 @@ func (g Grant[T]) run(ctx context.Context) (T, error) {
 			}
 		}
 		defer func() {
-			release, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			_ = g.Store.ReleaseOAuthRefreshLease(release, g.ID, owner)
 		}()

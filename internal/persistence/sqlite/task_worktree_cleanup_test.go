@@ -8,8 +8,46 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
+
+func TestListWithWorktreesProjectAccess(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`INSERT INTO organizations VALUES ('second','Second');
+ INSERT INTO users(id, username) VALUES ('owner','owner');
+ INSERT INTO org_memberships VALUES ('second','owner','owner'),('second','local-owner','member');
+ INSERT INTO projects(id,name) VALUES ('p2','Second');
+ UPDATE project_organizations SET org_id='second', owner_user_id='owner' WHERE project_id='p2';
+ INSERT INTO project_members VALUES ('p2','local-owner','viewer')`)
+	require.NoError(t, err)
+	repo := NewTaskRepo(db, nil)
+	for project, org := range map[string]string{"default": "default", "p2": "second"} {
+		task := &models.Task{ProjectID: project, Title: project, Category: models.CategoryActive, Status: models.StatusCompleted, Priority: 1, WorktreePath: "/tmp/" + project, WorktreeBranch: "task/" + project}
+		require.NoError(t, repo.Create(persistence.WithMaintenanceOrg(t.Context(), org), task))
+	}
+	check := func(ctx context.Context, projects ...string) {
+		t.Helper()
+		tasks, err := repo.ListWithWorktrees(ctx)
+		require.NoError(t, err)
+		var got []string
+		for _, task := range tasks {
+			got = append(got, task.ProjectID)
+		}
+		require.ElementsMatch(t, projects, got)
+	}
+	viewer := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"})
+	check(t.Context())
+	check(viewer, "p2")
+	check(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "default")
+	check(persistence.WithMaintenanceOrg(t.Context(), "second"), "p2")
+	check(persistence.WithServerMaintenance(t.Context()), "default", "p2")
+	_, err = db.Exec(`DELETE FROM project_members WHERE project_id='p2' AND user_id='local-owner'`)
+	require.NoError(t, err)
+	check(viewer)
+	check(persistence.WithServerMaintenance(viewer))
+}
 
 func TestTaskRepoListWithWorktreesUsesCleanupProjection(t *testing.T) {
 	if got, want := worktreeCleanupTaskSelectColumns, "id, project_id, status, worktree_path, worktree_branch, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, git_auto_run, git_auto_error, merge_target_branch, merge_status"; got != want {
@@ -18,7 +56,7 @@ func TestTaskRepoListWithWorktreesUsesCleanupProjection(t *testing.T) {
 
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 
 	withTarget := createWorktreeProjectionTask(t, ctx, repo, "with target", models.StatusCompleted, "/tmp/worktree-with-target", "task/with-target", "main", models.MergeStatusPending)
 	withTarget.AutoMergeOnGoalAchieved = true
@@ -115,7 +153,7 @@ func assertWorktreeCleanupTask(t *testing.T, got models.Task, id, projectID stri
 
 func benchmarkListWithWorktreesCleanupProjection(b *testing.B, repo *TaskRepo) {
 	b.Helper()
-	ctx := context.Background()
+	ctx := persistence.WithServerMaintenance(context.Background())
 	var payloadBytes int64
 
 	b.ReportAllocs()

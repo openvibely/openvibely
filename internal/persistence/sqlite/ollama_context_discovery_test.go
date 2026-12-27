@@ -6,12 +6,13 @@ import (
 
 	"github.com/openvibely/openvibely/internal/llm/contextlimits"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
 func TestOllamaCatalogContextBudgetRefresh(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	cfg := &models.LLMConfig{Name: "Ollama", Provider: models.ProviderOllama, Model: "muse-ember:latest", OllamaBaseURL: "http://localhost:11434"}
 	connection, err := repo.CreateProviderConnection(ctx, cfg, "Local")

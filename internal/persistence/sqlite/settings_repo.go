@@ -24,7 +24,10 @@ func NewSettingsRepo(db *sql.DB) *SettingsRepo {
 
 // Get retrieves a setting value by key. Returns empty string if not found.
 func (r *SettingsRepo) Get(ctx context.Context, key string) (string, error) {
-	const query = "SELECT value FROM app_settings WHERE key = ?"
+	if !hasOrganizationScope(ctx) {
+		return "", persistence.ErrOrgDenied
+	}
+	query := "SELECT value FROM " + settingsSource(ctx) + " WHERE key = ?"
 	r.observeQuery(query)
 	rows, err := r.db.QueryContext(ctx, query, key)
 	if err != nil {
@@ -45,12 +48,15 @@ func (r *SettingsRepo) Get(ctx context.Context, key string) (string, error) {
 // GetMany retrieves a coherent snapshot of the requested settings in one query.
 // Missing keys are omitted from the returned map.
 func (r *SettingsRepo) GetMany(ctx context.Context, keys []string) (map[string]string, error) {
+	if !hasOrganizationScope(ctx) {
+		return nil, persistence.ErrOrgDenied
+	}
 	values := make(map[string]string, len(keys))
 	if len(keys) == 0 {
 		return values, nil
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")
-	query := "SELECT key, value FROM app_settings WHERE key IN (" + placeholders + ")"
+	query := "SELECT key, value FROM " + settingsSource(ctx) + " WHERE key IN (" + placeholders + ")"
 	args := make([]any, len(keys))
 	for i, key := range keys {
 		args[i] = key
@@ -97,6 +103,9 @@ func (r *SettingsRepo) observeQueryAcquired(query string) {
 
 // SetMany atomically replaces a coherent settings snapshot.
 func (r *SettingsRepo) SetMany(ctx context.Context, values map[string]string) error {
+	if !hasOrganizationScope(ctx) {
+		return persistence.ErrOrgDenied
+	}
 	if len(values) == 0 {
 		return nil
 	}
@@ -110,12 +119,12 @@ func (r *SettingsRepo) SetMany(ctx context.Context, values map[string]string) er
 		}
 		for key, value := range values {
 			if _, err := tx.ExecContext(ctx,
-				"INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+				settingsUpsert(ctx),
 				key, value); err != nil {
 				return err
 			}
 		}
-		if identified && len(keys) > 0 {
+		if identified && len(keys) > 0 && activeOrg(ctx) == models.DefaultOrgID {
 			details, _ := json.Marshal(keys)
 			return projectAudit(ctx, tx, "default", actor.UserID, "channel.credentials_changed", "instance", string(details))
 		}
@@ -135,6 +144,9 @@ func (r *SettingsRepo) RemoveDiscordChannel(ctx context.Context, projectID strin
 }
 
 func (r *SettingsRepo) removeChannels(ctx context.Context, projectID string, values map[string]string, webhookIDs []string, removeDiscordAuthorization bool) error {
+	if !hasOrganizationScope(ctx) {
+		return persistence.ErrOrgDenied
+	}
 	if len(values) == 0 && len(webhookIDs) == 0 {
 		return fmt.Errorf("at least one channel is required")
 	}
@@ -177,12 +189,12 @@ func (r *SettingsRepo) removeChannels(ctx context.Context, projectID string, val
 		}
 		for key, value := range values {
 			if _, err := tx.ExecContext(ctx,
-				"INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+				settingsUpsert(ctx),
 				key, value); err != nil {
 				return err
 			}
 		}
-		if removeDiscordAuthorization {
+		if removeDiscordAuthorization && activeOrg(ctx) == models.DefaultOrgID {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM discord_authorized_users`); err != nil {
 				return err
 			}
@@ -209,6 +221,9 @@ func (r *SettingsRepo) CompareAndSet(ctx context.Context, key, expected, value s
 // CompareAndSetMany validates identity before reading guards, and records an
 // audit only when the comparison succeeds and the change commits.
 func (r *SettingsRepo) CompareAndSetMany(ctx context.Context, expected, values, guards map[string]string) (bool, error) {
+	if !hasOrganizationScope(ctx) {
+		return false, persistence.ErrOrgDenied
+	}
 	updated := false
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		actor, identified := models.PrincipalFromContext(ctx)
@@ -227,15 +242,19 @@ func (r *SettingsRepo) CompareAndSetMany(ctx context.Context, expected, values, 
 			return err
 		}
 		for key, value := range values {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value); err != nil {
+			if _, err := tx.ExecContext(ctx, settingsUpsert(ctx), key, value); err != nil {
 				return err
 			}
 		}
-		if identified && len(keys) > 0 {
+		if identified && len(keys) > 0 && activeOrg(ctx) == models.DefaultOrgID {
 			details, _ := json.Marshal(keys)
 			if err := projectAudit(ctx, tx, "default", actor.UserID, "channel.credentials_changed", "instance", string(details)); err != nil {
 				return err
 			}
+		}
+		if activeOrg(ctx) != models.DefaultOrgID {
+			updated = true
+			return nil
 		}
 		// In-place edits keep migrated targets on the same verified connection.
 		// A fresh setup after removal must not inherit the previous bot's destinations.
@@ -263,7 +282,7 @@ func (r *SettingsRepo) CompareAndSetMany(ctx context.Context, expected, values, 
 func matchesSettingsWithExecutor(ctx context.Context, exec sqlExecutor, expected map[string]string) (bool, error) {
 	for key, value := range expected {
 		var current string
-		if err := exec.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM app_settings WHERE key = ?), '')`, key).Scan(&current); err != nil {
+		if err := exec.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM `+settingsSource(ctx)+` WHERE key = ?), '')`, key).Scan(&current); err != nil {
 			return false, err
 		}
 		if current != value {
@@ -275,11 +294,14 @@ func matchesSettingsWithExecutor(ctx context.Context, exec sqlExecutor, expected
 
 // Set upserts a setting value.
 func (r *SettingsRepo) Set(ctx context.Context, key, value string) error {
+	if !hasOrganizationScope(ctx) {
+		return persistence.ErrOrgDenied
+	}
 	if len(channelCredentialKeys(map[string]string{key: value})) > 0 {
 		return r.SetMany(ctx, map[string]string{key: value})
 	}
 	_, err := execBoundSQLite(ctx, r.db,
-		"INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+		settingsUpsert(ctx),
 		key, value)
 	return err
 }
@@ -300,4 +322,25 @@ func channelCredentialKeys(values map[string]string) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// Existing singleton integrations still read the original installation's keys.
+// An organization with no settings has no inherited secrets or defaults.
+func settingsSource(ctx context.Context) string {
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return `(SELECT key,value FROM organization_settings WHERE org_id=` + memberOrgSQL(ctx) + `)`
+	}
+	if _, ok := models.PrincipalFromContext(ctx); ok {
+		return `(SELECT key,value FROM app_settings WHERE ` + memberOrgSQL(ctx) + ` IS NOT NULL)`
+	}
+	return "app_settings"
+}
+func settingsUpsert(ctx context.Context) string {
+	if activeOrg(ctx) != models.DefaultOrgID {
+		return `INSERT INTO organization_settings(org_id,key,value) VALUES (` + memberOrgSQL(ctx) + `,?,?) ON CONFLICT(org_id,key) DO UPDATE SET value=excluded.value`
+	}
+	if _, ok := models.PrincipalFromContext(ctx); ok {
+		return `INSERT INTO app_settings(key,value) SELECT ?,? WHERE ` + memberOrgSQL(ctx) + ` IS NOT NULL ON CONFLICT(key) DO UPDATE SET value=excluded.value`
+	}
+	return "INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
 }
