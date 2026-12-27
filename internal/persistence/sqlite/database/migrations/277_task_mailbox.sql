@@ -49,6 +49,7 @@ BEGIN
  AND project_id=NEW.project_id AND swarm_status='dynamic' AND swarm_role='swarm_parent'
  AND json_extract(NULLIF(swarm_config,''),'$.worker_batch_failed')=1
  AND NOT EXISTS (SELECT 1 FROM tasks w WHERE w.parent_task_id=tasks.id AND w.id<>NEW.id
+   AND w.swarm_role='worker' AND w.swarm_status='dynamic'
    AND (w.status IN ('running','queued') OR (w.status='pending' AND w.category='active')));
 END;
 -- +goose StatementEnd

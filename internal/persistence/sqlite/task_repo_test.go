@@ -61,8 +61,33 @@ func TestTaskRepo_ActiveMergeConflictOwnerIsProjectScoped(t *testing.T) {
 	}
 }
 
+func TestTaskRepo_WorkerRetryIgnoresRunningChainedTask(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	tasks := NewTaskRepo(testutil.NewTestDB(t), nil)
+	lead := &models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
+	worker := &models.Task{ProjectID: lead.ProjectID, Title: "Worker", Status: models.StatusRunning, Category: models.CategoryActive, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	chain := &models.Task{ProjectID: lead.ProjectID, Title: "Run tests", Status: models.StatusRunning, Category: models.CategoryActive, ParentTaskID: &lead.ID}
+	for _, task := range []*models.Task{lead, worker, chain} {
+		if err := tasks.Create(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, status := range []models.TaskStatus{models.StatusFailed, models.StatusRunning, models.StatusCompleted} {
+		if err := tasks.UpdateStatus(ctx, worker.ID, status); err != nil {
+			t.Fatal(err)
+		}
+		current, err := tasks.GetByID(ctx, lead.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.HoldSharedGit() != (status == models.StatusFailed) {
+			t.Fatalf("unexpected Git hold after worker %s with running chained task: %s", status, current.SwarmConfig)
+		}
+	}
+}
+
 func TestTaskRepo_StaleSettingsPreserveWorkerBatchOutcome(t *testing.T) {
-	ctx := context.Background()
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	tasks := NewTaskRepo(testutil.NewTestDB(t), nil)
 	lead := &models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
 	if err := tasks.Create(ctx, lead); err != nil {
