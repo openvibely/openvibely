@@ -939,10 +939,10 @@
             const items = read(oldKey), existing = read(newKey);
             if (!Array.isArray(items) || !items.length || !Array.isArray(existing) || existing.length) return;
             pastes[newKey] = items;
-            delete pastes[oldKey];
             try {
                 sessionStorage.setItem(workspaceKey + newKey, JSON.stringify(items));
                 sessionStorage.removeItem(workspaceKey + oldKey);
+                delete pastes[oldKey];
             } catch (_) { /* In-memory drafts still work when session storage is unavailable. */ }
             destination?._refreshPastedTextDraft?.();
         }

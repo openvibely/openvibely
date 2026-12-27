@@ -2767,6 +2767,10 @@ window.oldTask='` + rightID + `';window.newTask='` + movedID + `';'ready'`)
 			if external {
 				b.evaluate(`const input=document.querySelector('[data-task-server-switch][data-task-id="'+oldTask+'"]').closest('form').querySelector('[name=message]');
 input.value='external draft';input.dispatchEvent(new Event('input',{bubbles:true}));
+if (` + fmt.Sprint(deletedSide == "external-roundtrip") + `) {
+ const clipboard=new DataTransfer();clipboard.setData('text/plain','original log '.repeat(600));
+ input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
+}
 if (` + fmt.Sprint(deletedSide == "external-reconnect") + `) {
  const originalFetch=window.fetch;
  window.fetch=(url,opts)=>originalFetch(url,{...opts,headers:{...opts?.headers,'X-Test-Reconnect':'1'}});
@@ -2798,12 +2802,18 @@ lastVisited(movedInput);'previous task'`)
 			b.waitFor("moved pair restored", `String(typeof leftPane==='undefined' && `+movedPair+`)`, "true")
 			if deletedSide == "external-roundtrip" {
 				b.evaluate(`const reply=document.querySelector('[data-task-pane][data-task-id="` + movedID + `"] [name=message]');
+reply.form.querySelector('[aria-label="Edit pasted text"]').click();
+const dialog=document.querySelector('dialog[open]');
+dialog.querySelector('textarea').value='updated log';
+Array.from(dialog.querySelectorAll('button')).find(button=>button.textContent==='Save').click();
 reply.value='edited on second server';reply.dispatchEvent(new Event('input',{bubbles:true}));
 document.querySelector('a[data-nav-base="/tasks"]').click();'leave'`)
 				b.waitFor("composer unmounted before return", `String(!!document.querySelector('[data-project-page]') && !document.querySelector('[data-task-pane]'))`, "true")
 				b.evaluate(`openVibelyTaskTabs.moveTask('` + movedID + `','` + rightID + `','p2');'returned'`)
 				b.waitFor("latest draft follows return move", `sessionStorage.getItem('openvibely-task-thread-draft-`+rightID+`') || ''`, "edited on second server")
 				require.Equal(t, "true", b.evaluate(`String(!sessionStorage.getItem('openvibely-task-thread-draft-`+movedID+`'))`))
+				require.Equal(t, "updated log", b.evaluate(`JSON.parse(sessionStorage.getItem('openvibely-task-thread-attachments-`+rightID+`-pasted-text'))?.[0]?.text.slice(0,20)`))
+				require.Equal(t, "true", b.evaluate(`String(!sessionStorage.getItem('openvibely-task-thread-attachments-`+movedID+`-pasted-text'))`))
 				require.Eventually(t, func() bool {
 					mu.Lock()
 					defer mu.Unlock()

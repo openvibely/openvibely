@@ -54,8 +54,8 @@ templ TaskServerSwitch(taskID, projectID string) {
     }
     function readPastes(key){
      let items=window._ovPasteDrafts?.[key];
-     if(!items){try{items=JSON.parse(sessionStorage.getItem(workspacePrefix+key)||'[]');}catch(_){return [];}}
-     return Array.isArray(items)?items:[];
+     if(!items){try{items=JSON.parse(sessionStorage.getItem(workspacePrefix+key));}catch(_){return null;}}
+     return Array.isArray(items)?items:null;
     }
     function preserveDraft(root,target){
      window.ovTaskChecklist?.clearMovedSelection?.(root.dataset.taskId);
@@ -67,7 +67,6 @@ templ TaskServerSwitch(taskID, projectID string) {
      const input=destination?.querySelector('[name="message"]');
      // A tab may already have a composer or only a saved draft. Never overwrite
      // its edits. Ordinary page replacements still recapture edits at cleanup.
-     const alreadyOpen=window.openVibelyTaskTabs?.hasTask?.(target);
      const drafts=window._taskThreadDrafts=window._taskThreadDrafts||{};
      const key='task-thread-draft-'+target;
      const storageKey=workspacePrefix+'openvibely-'+key;
@@ -104,13 +103,23 @@ templ TaskServerSwitch(taskID, projectID string) {
      }
      const scope=form?.getAttribute('data-attachment-state-key');
      const targetKey='openvibely-task-thread-attachments-'+target+'-pasted-text';
-     if(!scope||(alreadyOpen&&readPastes(targetKey).length))return;
-     const copied=readPastes(scope+'-pasted-text')
+     const sourcePasteKey=scope+'-pasted-text';
+     if(!scope||sourcePasteKey===targetKey)return;
+     const items=readPastes(sourcePasteKey);
+     if(!items)return;
+     // A second capture at cleanup may update only our own previous copy.
+     const existingPastes=readPastes(targetKey);
+     if(existingPastes?.length&&existingPastes!==root._copiedPastes)return;
+     const copied=items
       .filter(item=>!sentPastes.some(sent=>sent.id===item.id&&sent.text===item.text))
       .map(item=>({...item}));
      window._ovPasteDrafts=window._ovPasteDrafts||{};
-     window._ovPasteDrafts[targetKey]=copied;
-     try{sessionStorage.setItem(workspacePrefix+targetKey,JSON.stringify(copied));}catch(_){}
+     root._copiedPastes=window._ovPasteDrafts[targetKey]=copied;
+     try{
+      sessionStorage.setItem(workspacePrefix+targetKey,JSON.stringify(copied));
+      sessionStorage.removeItem(workspacePrefix+sourcePasteKey);
+      delete window._ovPasteDrafts[sourcePasteKey];
+     }catch(_){ /* Retain the source if storage is unavailable. */ }
      destination?._refreshPastedTextDraft?.();
     }
     // Moves made in another window arrive through the existing task event stream.
