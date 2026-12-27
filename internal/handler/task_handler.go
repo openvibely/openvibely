@@ -563,6 +563,7 @@ func (h *Handler) renderNewTask(c echo.Context) error {
 	} else {
 		agentDefs = h.listTaskFormAgentDefinitions(ctx, projectID, nil)
 	}
+	c.SetRequest(c.Request().WithContext(h.withTaskServerPreference(ctx, "")))
 	if isHTMX(c) {
 		return render(c, http.StatusOK, pages.NewTaskContent(project, nil, agentDefs, projects...))
 	}
@@ -3894,7 +3895,7 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 				selection.Effort, selection.Tier = saved.Effort, saved.Tier
 			}
 		}
-		c.SetRequest(c.Request().WithContext(components.WithTaskSelection(c.Request().Context(), selection)))
+		c.SetRequest(c.Request().WithContext(components.WithTaskSelection(h.withTaskServerPreference(c.Request().Context(), taskID), selection)))
 	}
 	if detail == nil && c.Get("newTaskThread") == true {
 		detail, err = h.loadTaskDetailContentData(ctx, taskID)

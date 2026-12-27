@@ -1631,6 +1631,7 @@
 				// Initialize the custom select UI (set label from current value, bind click handler)
 				if (window._initChatCustomSelect) window._initChatCustomSelect(agentSelect);
 				if (window.ovModelPicker) window.ovModelPicker.init(agentSelect);
+                form.querySelector('[data-task-server-switch]')?._restoreServerModels?.();
 				agentSelect.addEventListener('chat-select-change', function(e) {
 					agentInput.value = e.detail.value;
 					if (window.ovModelPicker) window.ovModelPicker.changed(agentSelect, true);
@@ -1689,6 +1690,8 @@
 			var projectInput = projectSelect ? document.getElementById(projectSelect.getAttribute('data-project-input')) : null;
 			var serverSelect = form.querySelector('[data-composer-server]');
             if (serverSelect && form.querySelector('[data-task-server-switch]')) window._initChatCustomSelect(serverSelect);
+            var newTask = projectInput?.id === 'new-task-project';
+            var preferredServer = newTask ? projectSelect.dataset.preferredServer : '';
             var selectedServer = '';
             var recoveringDestination = false;
             var projectSendPending = false;
@@ -1700,6 +1703,7 @@
 			}
 			if (projectSelect && projectInput) {
 				if (window._initChatCustomSelect) window._initChatCustomSelect(projectSelect);
+                if (preferredServer && serverSelect?.parentElement.querySelector('li[data-value="' + CSS.escape(preferredServer) + '"]')) selectedServer = preferredServer;
                 var setupServers = [];
                 var setupID = form.dataset.projectSetup;
                 var setupEnabled = setupID && setupID !== '__all_projects__';
@@ -1760,6 +1764,7 @@
                     window._initChatCustomSelect(serverSelect);
                     serverSelect.addEventListener('chat-select-change', function(event) {
                         selectedServer = event.detail.value;
+                        if (newTask) window.saveTaskServer?.('', selectedServer);
                         recoveringDestination = false;
                         var current = projectSelect.parentElement.querySelector('li[data-value="' + CSS.escape(projectInput.value) + '"]');
                         if (!current || current.dataset.destinationServer !== selectedServer) {
@@ -1869,6 +1874,7 @@
                         }
                         return;
                     }
+                    if (newTask && !serverSelect) rememberProjectServer(e.detail.value);
                     if (destinationStorageKey && usableDestination(e.detail.value)) {
                         try { localStorage.setItem(destinationStorageKey, e.detail.value); } catch (_) {}
                     }
@@ -1888,12 +1894,30 @@
                     readyObserver.observe(form, {attributes:true, attributeFilter:['data-destination-catalog-pending', 'data-destination-models-pending', 'data-destination-attachments-pending']});
                     resumeDestinationSend();
 				});
+                function rememberProjectServer(value) {
+                    var server = projectSelect.parentElement.querySelector('li[data-value="' + CSS.escape(value) + '"]')?.dataset.destinationServer;
+                    if (server && usableDestination(value)) window.saveTaskServer?.('', server);
+                }
                 // Run after page-specific destination listeners and draft restoration are installed.
                 function applyDefaultDestination() {
                     if (!form.isConnected || projectInput.value) return;
                     var savedDestination = '';
                     try { if (destinationStorageKey) savedDestination = localStorage.getItem(destinationStorageKey) || ''; } catch (_) {}
                     var destination = usableDestination(savedDestination) ? savedDestination : projectSelect.dataset.defaultDestination;
+                    if (newTask && projectSelect.dataset.preferredServer !== preferredServer) {
+                        preferredServer = projectSelect.dataset.preferredServer;
+                        if (serverSelect && serverSelect.parentElement.querySelector('li[data-value="' + CSS.escape(preferredServer) + '"]')) {
+                            selectedServer = preferredServer;
+                            syncProjectLabel();
+                        }
+                    }
+                    if (preferredServer) {
+                        var matching = Array.from(projectSelect.parentElement.querySelectorAll('li[data-destination-server]')).filter(item => item.dataset.destinationServer === preferredServer && usableDestination(item.dataset.value));
+                        // All Projects still requires a project choice. Shared tabs have one copy per server.
+                        if (matching.length && !matching.some(item => item.dataset.value === destination)) {
+                            destination = serverSelect ? '' : matching[0].dataset.value;
+                        }
+                    }
                     if (!destination) return;
                     projectInput.value = destination;
                     projectInput.dispatchEvent(new Event('change', {bubbles: true}));
@@ -1915,7 +1939,11 @@
                 projectSelect.addEventListener('chat-select-change', function() { explicitDestination = true; });
                 form.querySelector('[id$="-agent-select"]')?.addEventListener('chat-select-change', function() { explicitDestination = true; });
                 form.closest(':is(#task-detail-content,[id^=task-detail-content--])')?.querySelector(':is(#task-property-picker,[id^="task-property-picker--"])')?.addEventListener('click', function(event) {
-                    if (event.target.closest('[data-options="destination_project"] button[data-value]')) explicitDestination = true;
+                    var choice = event.target.closest('[data-options="destination_project"] button[data-value]');
+                    if (choice) {
+                        explicitDestination = true;
+                        if (newTask) rememberProjectServer(choice.dataset.value);
+                    }
                 }, true);
                 function clearUnavailableDraftDestination() {
                     projectSendPending = false;

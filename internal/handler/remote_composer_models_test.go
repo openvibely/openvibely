@@ -107,6 +107,38 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	browser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { e.ServeHTTP(w, signedIn(r)) }))
 	defer browser.Close()
 	client := dialLive(t, browser.URL)
+	localTask := createTask(t, h, "default", "Pending move", backlog)
+	pref := liveCommand{ID: "ui-1", Mode: "server_preference", Fields: url.Values{"user": {models.BootstrapUserID}, "task_id": {localTask.ID}, "destination": {sid}}}
+	client.ui(t, pref, 204)
+	for _, key := range []string{localTask.ID, ""} {
+		value, err := h.settingsRepo.Get(ctx, taskServerKey(ctx, key))
+		require.NoError(t, err)
+		require.Equal(t, sid, value)
+	}
+	checkPicker := func(id, dest string) {
+		view := httptest.NewRecorder()
+		e.ServeHTTP(view, serversRequest(http.MethodGet, "/tasks/"+id+"?tab=chat", nil))
+		require.Equal(t, 200, view.Code)
+		require.Contains(t, view.Body.String(), `data-task-server-switch data-preferred-server="`+dest+`"`)
+	}
+	checkPicker(localTask.ID, sid)
+	pref.ID = "ui-2"
+	pref.Fields.Set("destination", "local")
+	client.ui(t, pref, 204)
+	value, err := h.settingsRepo.Get(ctx, taskServerKey(ctx, localTask.ID))
+	require.NoError(t, err)
+	require.Empty(t, value)
+	checkPicker(localTask.ID, "")
+	pref.ID = "ui-3"
+	pref.Fields.Set("task_id", remoteid.ID(sid, task.ID))
+	client.ui(t, pref, 204)
+	value, err = h.settingsRepo.Get(ctx, taskServerKey(ctx, remoteid.ID(sid, task.ID)))
+	require.NoError(t, err)
+	require.Equal(t, "local", value)
+	checkPicker(remoteid.ID(sid, task.ID), "local")
+	pref.ID = "ui-4"
+	pref.Fields.Set("user", "other")
+	client.ui(t, pref, 400)
 	client.send(t, liveCommand{Op: "task_catalog", ID: "task_catalog", ServerID: sid})
 	snapshot := client.next(t, "task_catalog", "task_catalog").Data.(map[string]any)
 	require.Contains(t, snapshot["html"], remoteid.ID(sid, rm.ID))

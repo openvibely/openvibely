@@ -40,6 +40,7 @@ func (h *Handler) uiRoutes() map[string]liveUIRoute {
 		"chat_queued_steer":   {"POST", "/chat/queued/:inputId/steer", h.ChatQueuedInputSteer},
 		"update_status":       {"GET", "/api/system/update", h.SystemUpdate},
 		"health":              {"GET", "/api/system/health", h.SystemHealth},
+		"server_preference":   {"POST", "/ui/task-server", h.saveTaskServerPreference},
 		"servers":             {"GET", "/servers", h.Servers},
 		"git_settings":        {"GET", "/tasks/:taskId/worktree/action-settings", h.GetChangesActionSettings},
 		"git_save":            {"POST", "/tasks/:taskId/worktree/action-settings", h.SaveChangesActionSettings},

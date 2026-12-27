@@ -1143,6 +1143,9 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	c.Response().Header().Set("HX-Reswap", "none")
 	c.Response().Header().Set("X-Task-Handoff-Project", destinationProject)
 	c.Response().Header().Set("X-Task-Handoff-URL", "/tasks/"+url.PathEscape(moved.TaskID)+"?tab=chat")
+	if err := h.settingsRepo.Set(remote.WithServer(ctx, ""), taskServerKey(ctx, c.Param("taskId")), ""); err != nil {
+		applog.Infof("[task-handoff] clearing destination preference: %v", err)
+	}
 	applog.Infof("[task-handoff] stage=followup-submission task=%s transfer=%s accepted=%t error=%v context_error=%v", moved.TaskID, moved.TransferID, result.Accepted, sendErr, ctx.Err())
 	// Import completion was confirmed before submitting the prompt. Even if
 	// prompt admission fails, the destination owns the task and the source can

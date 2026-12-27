@@ -17,7 +17,7 @@ import (
 func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	projects := []models.Project{{ID: "local", Name: "openvibely"}, {ID: remoteid.ID("0123456789abcdef", "one"), Name: "openvibely"}, {ID: remoteid.ID("fedcba9876543210", "two"), Name: "openvibely"}, {ID: "other", Name: "Other project"}}
-	var omitLocalModel atomic.Bool
+	var omitLocalModel, preferRemote atomic.Bool
 	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -52,6 +52,9 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 			return templateui.ServerDisplay{Name: "Server two", Icon: layout.ServerIcon("", "server")}
 		})
 		ctx = layout.WithSharedProjects(ctx, []layout.SharedProject{{ID: "__repo_test", Name: "openvibely", Members: []layout.SharedMember{{ID: projects[0].ID}, {ID: projects[1].ID}, {ID: projects[2].ID}}}})
+		if preferRemote.Load() {
+			ctx = components.WithTaskServerPreference(ctx, "0123456789abcdef", "Server one")
+		}
 		project := models.AllProjectsOption()
 		if err := NewTask(projects, &project, nil, nil).Render(ctx, w); err != nil {
 			t.Error(err)
@@ -92,9 +95,10 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.waitFor("project search", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]:not([hidden])')).map(el=>el.dataset.value).join('|')`, "other")
 		b.click(`[data-composer-destination-picker] button[data-value="other"]`)
 		b.waitFor("local destination", `document.getElementById('new-task-project').value`, "other")
-		b.evaluate(`window.oldOptions=window.ovModelPicker.taskCatalogOptions;window.ovModelPicker.taskCatalogOptions=()=>new Promise((_,reject)=>window.rejectSwitchedModels=reject);'pause switched models'`)
+		b.evaluate(`window.saveTaskServer=(id,dest)=>window.rememberedServer=id+":"+dest;window.oldOptions=window.ovModelPicker.taskCatalogOptions;window.ovModelPicker.taskCatalogOptions=()=>new Promise((_,reject)=>window.rejectSwitchedModels=reject);'pause switched models'`)
 		b.click("[data-composer-server]")
 		b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
+		b.waitFor("manual server remembered", `window.rememberedServer`, ":0123456789abcdef")
 		b.waitFor("old project cleared", `document.getElementById('new-task-project').value`, "")
 		b.waitFor("switched models requested", `typeof window.rejectSwitchedModels`, "function")
 		b.waitFor("switch blocks Send", `String(document.querySelector('#task-thread-form button[type="submit"]').disabled)`, "true")
@@ -147,8 +151,11 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.evaluate(`window.ovModelPicker.close(false); 'closed'`)
 		b.waitFor("local model draft saved", `JSON.parse(sessionStorage.getItem('openvibely.new-task-composer.__all_projects__')).model`, "local-model")
 		b.evaluate(`localStorage.removeItem("ov.composer.destination.__all_projects__"); "cleared old destination"`)
+		preferRemote.Store(true)
 		b.reload()
 		waitForCatalog()
+		b.waitFor("draft server wins over newer preference", `document.querySelector('[data-composer-server]').dataset.currentValue`, "local")
+		preferRemote.Store(false)
 		b.waitFor("models loaded after reload", `String(!document.getElementById('task-thread-form-agent-select').disabled && !!document.querySelector('#task-thread-form-agent-select + ul li[data-value="local-model"]'))`, "true")
 		b.waitFor("restore model without project", `document.getElementById('task-thread-form-agent-id').value`, "local-model")
 		omitLocalModel.Store(true)
@@ -178,15 +185,18 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 func TestBrowserFunctional_AllProjectsDefaultServer(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, tc := range []struct {
-		name    string
-		local   bool
-		remotes int
-		want    string
+		name      string
+		local     bool
+		remotes   int
+		want      string
+		preferred string
 	}{
-		{"local enabled", true, 2, "local"},
-		{"one remote with several projects", false, 1, "0123456789abcdef"},
-		{"multiple remotes", false, 2, ""},
-		{"no destinations", false, 0, ""},
+		{"local enabled", true, 2, "local", ""},
+		{"remembered remote", true, 2, "0123456789abcdef", "0123456789abcdef"},
+		{"remembered remote offline", true, 1, "local", "fedcba9876543210"},
+		{"one remote with several projects", false, 1, "0123456789abcdef", ""},
+		{"multiple remotes", false, 2, "", ""},
+		{"no destinations", false, 0, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			projects := []models.Project{{ID: "local-project", Name: "Local project"}}
@@ -216,6 +226,7 @@ func TestBrowserFunctional_AllProjectsDefaultServer(t *testing.T) {
 					return
 				}
 				ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), tc.local)
+				ctx = components.WithTaskServerPreference(ctx, tc.preferred, "Cloud")
 				all := models.AllProjectsOption()
 				view := NewTask(projects, &all, nil, nil)
 				if r.Header.Get("HX-Request") == "true" {
@@ -281,8 +292,13 @@ func TestBrowserFunctional_AllProjectsServerAvailability(t *testing.T) {
 
 func TestBrowserFunctional_ProjectTabServerAvailability(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, remotes := range []int{1, 2} {
-		t.Run(fmt.Sprint(remotes), func(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		remotes    int
+		remembered bool
+	}{{"one", 1, false}, {"two", 2, false}, {"remembered", 2, true}} {
+		remotes := tc.remotes
+		t.Run(tc.name, func(t *testing.T) {
 			projects := []models.Project{{ID: "local-project", Name: "Local project"}, {ID: remoteid.ID("0123456789abcdef", "one"), Name: "One"}}
 			if remotes == 2 {
 				projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "two"), Name: "Two"})
@@ -296,6 +312,9 @@ func TestBrowserFunctional_ProjectTabServerAvailability(t *testing.T) {
 					return
 				}
 				ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), true)
+				if tc.remembered {
+					ctx = components.WithTaskServerPreference(ctx, "0123456789abcdef", "Cloud")
+				}
 				all := models.Project{ID: "__repo_1234567890abcdef", Name: "Project"}
 				if err := NewTask(projects, &all, nil, nil).Render(ctx, w); err != nil {
 					t.Error(err)
@@ -305,6 +324,10 @@ func TestBrowserFunctional_ProjectTabServerAvailability(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id=__repo_1234567890abcdef", "server-availability", func(b *composerFocusCDP) {
 				b.waitFor("ready", `document.readyState`, "complete")
 				b.waitFor("initial catalog", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
+				if tc.remembered {
+					b.waitFor("preferred server copy", `document.getElementById("new-task-project").value`, projects[1].ID)
+					return
+				}
 				b.waitFor("Local default", `document.getElementById("new-task-project").value`, "local-project")
 				b.evaluate(`var originalFetch=window.fetch;window.fetch=async function(url,opts){var response=await originalFetch(url,opts);if(String(url).startsWith('/tasks/new?project_id=')){var doc=new DOMParser().parseFromString(await response.text(),'text/html');doc.querySelector('[data-project-input]').dataset.localEnabled='false';doc.querySelectorAll('li[data-destination-server="local"], [data-composer-server] + ul li[data-value="local"]').forEach(el=>el.remove());return new Response(doc.documentElement.outerHTML,{status:200});}return response;};window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'disabled'`)
 				want := ""

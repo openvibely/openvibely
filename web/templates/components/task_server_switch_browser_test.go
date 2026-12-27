@@ -20,7 +20,11 @@ func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
 		t.Run(fmt.Sprintf("accepted=%t/mini=%t", accepted, mini), func(t *testing.T) {
 			chrome := testChromePath(t)
 			var content bytes.Buffer
-			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true, RememberTaskModel: true}).Render(WithTaskSelection(context.Background(), TaskModelPreference{AgentID: "auto"}), &content); err != nil {
+			ctx := WithTaskSelection(context.Background(), TaskModelPreference{AgentID: "auto"})
+			if mini {
+				ctx = WithTaskServerPreference(ctx, "bbbbbbbbbbbbbbbb", "Cloud")
+			}
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true, RememberTaskModel: true}).Render(ctx, &content); err != nil {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +63,9 @@ setTimeout(async()=>{try{
   await wait(()=>form.dataset.destinationModelsPending==='false');
   return new FormData(form);
  };
- const remote=await switchTo('bbbbbbbbbbbbbbbb');
+ const restored = !!root.dataset.preferredServer;
+ if(restored)await wait(()=>form.dataset.destinationModelsPending==='false');
+ const remote=restored?new FormData(form):await switchTo('bbbbbbbbbbbbbbbb');
  if(remote.get('agent_id')!=='r-bbbbbbbbbbbbbbbb-model'||picker.innerText.trim()!=='Cloud model')throw Error('destination model '+remote.get('agent_id')+' label '+picker.innerText);
  if(remote.get('reasoning_effort')!=='high'||remote.get('service_tier')!=='priority')throw Error('missing destination settings');
  const local=await switchTo('local');
@@ -668,14 +674,18 @@ window.addEventListener('load',async()=>{try{
 func TestBrowserFunctional_TaskServerPickerSplitPanes(t *testing.T) {
 	chrome := testChromePath(t)
 	forms := map[string]string{}
-	for _, id := range []string{"left", "right"} {
+	for _, id := range []string{"left", "right", "restored"} {
 		var content bytes.Buffer
 		config := ChatInputFormConfig{
 			FormID: "task-thread-form--" + id, InputID: "task-message-input--" + id,
 			PostEndpoint: "/send", TargetID: "messages--" + id, TaskID: id,
 			ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true,
 		}
-		if err := ChatInputForm(config).Render(context.Background(), &content); err != nil {
+		ctx := context.Background()
+		if id == "restored" {
+			ctx = WithTaskServerPreference(ctx, "cloud", "Cloud")
+		}
+		if err := ChatInputForm(config).Render(ctx, &content); err != nil {
 			t.Fatal(err)
 		}
 		forms["/"+id] = content.String()
@@ -691,15 +701,17 @@ func TestBrowserFunctional_TaskServerPickerSplitPanes(t *testing.T) {
 		fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script>
 <script>
 document.documentElement.dataset.preferenceUserId='tester';
-let requests=0, httpCatalogs=0, socket;
+const saves=[];let requests=0, httpCatalogs=0, socket;
 window.WebSocket=class {
  static OPEN=1;readyState=1;
- constructor(){socket=this;setTimeout(()=>this.frame('ready',{server_catalog:'1'}),0)}
- send(payload){const cmd=JSON.parse(payload);if(cmd.op==='server_catalog'){requests++;this.id=cmd.id}}
+ constructor(){socket=this;setTimeout(()=>this.frame('ready',{server_catalog:'1',ui_commands:'1'}),0)}
+ send(payload){const cmd=JSON.parse(payload);if(cmd.mode==='server_preference'){
+  saves.push(cmd.fields);this.onmessage({data:JSON.stringify({event:'ui_result',id:cmd.id,data:{status:204}})});
+ }else if(cmd.op==='server_catalog'){requests++;this.id=cmd.id}}
  frame(event,data){this.onmessage({data:JSON.stringify({event,id:this.id,data:{user:'tester',...data}})})}
 };
 </script><script src="/static/retry.js"></script><script src="/static/live-transport.js"></script>
-<div data-remote-server-group></div><section id="left" data-task-pane></section><section id="right" data-task-pane></section><script>
+<div data-remote-server-group></div><section id="left" data-task-pane></section><section id="right" data-task-pane></section><section id="restored" data-task-pane></section><script>
 const catalogs=new Map();
 window.watchTaskCatalog=async({server},pane)=>{
  catalogs.set(pane,server);
@@ -713,7 +725,7 @@ window.addEventListener('load',async()=>{try{
  const wait=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error('timeout '+fn)};
  const cloud={id:'cloud',name:'Cloud'};
  const push=(...servers)=>socket.frame('server_catalog',{servers});
- const mount=async id=>{
+ const mount=async (id,online=true)=>{
   await htmx.ajax('GET','/'+id,{target:'#'+id,swap:'innerHTML'});
   const form=document.querySelector('#'+id+' form');
   if(id==='left'){
@@ -739,7 +751,7 @@ window.addEventListener('load',async()=>{try{
    form._destinationPicker.close();
   }
   await wait(()=>form.querySelector('[data-task-server-switch]').dataset.loaded==='true');
-  if(!form.querySelector('[data-task-server-picker] [data-value="cloud"]'))throw Error('missing option in '+id);
+  if(!!form.querySelector('[data-task-server-picker] [data-value="cloud"]')!==online)throw Error('wrong options in '+id);
   return form;
  };
  const choose=async(form,value)=>{
@@ -758,6 +770,10 @@ window.addEventListener('load',async()=>{try{
  right.parentElement.hidden=false;
  await choose(right,'local');
  if(server(left)!=='cloud'||server(right)!=='local')throw Error('selection lost after showing pane');
+ if(saves.map(s=>s.task_id[0]+':'+s.destination[0]).join()!=='right:cloud,left:cloud,right:local')throw Error('incorrect preference writes '+JSON.stringify(saves));
+ const restored=await mount('restored');
+ await wait(()=>restored.dataset.destinationModelsPending==='false');
+ if(server(restored)!=='cloud'||catalogs.get(restored.closest('[data-task-pane]'))!=='cloud'||restored.querySelector('[data-composer-server] .chat-custom-select-label').textContent!=='Cloud'||saves.length!==3)throw Error('incorrect restored destination');
  const replacement=await mount('right');
  await choose(replacement,'cloud');
  if(server(replacement)!=='cloud'||server(left)!=='cloud')throw Error('replacement picker not bound');
@@ -783,6 +799,11 @@ window.addEventListener('load',async()=>{try{
  window._openChatCustomSelectPanel(button);
  push();
  if(left._destinationPicker.isOpen()||!left.querySelector('[data-task-server-picker]').hidden)throw Error('single server still visible');
+ const offline=await mount('restored',false);
+ if(server(offline)!=='cloud'||offline.querySelector('.chat-model-select .chat-custom-select-label').textContent!=='Server offline'||offline.dispatchEvent(new CustomEvent('htmx:beforeRequest',{cancelable:true,detail:{elt:offline}})))throw Error('offline destination lost on reopen');
+ push(cloud);
+ await wait(()=>offline.dataset.destinationModelsPending==='false');
+ if(server(offline)!=='cloud'||offline.querySelector('.chat-model-select').disabled)throw Error('pending destination did not recover');
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
 </script>`)

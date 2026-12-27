@@ -371,7 +371,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       try { sessionStorage.removeItem(composerDraftKey(pageRoot)); } catch (_) {}
       return;
      }
-     var draft = {message: message.value};
+     var draft = {message: message.value, destination: pageRoot.querySelector('#new-task-project')?.value, server: pageRoot.querySelector('[data-composer-server]')?.dataset.currentValue};
      if (pageRoot._draftModelReady || pageRoot._explicitModel || pageRoot._pendingDraftModel) draft.model = model.value;
      if (!pageRoot._explicitModel) draft.inheritModel = true;
      draft.modelOverrides = pageRoot._modelOverrides;
@@ -392,6 +392,15 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      var saved;
      try { saved = JSON.parse(sessionStorage.getItem(composerDraftKey(pageRoot))); } catch (_) { return; }
      if (!saved) return;
+     var project = pageRoot.querySelector('#new-task-project');
+     var projectPicker = pageRoot.querySelector('.chat-project-select');
+     if (project && !project.value && projectPicker) {
+      if (saved.server) projectPicker.dataset.preferredServer = saved.server;
+      if (saved.destination && projectPicker.parentElement.querySelector('li[data-value="' + CSS.escape(saved.destination) + '"]:not([data-offline="true"])')) {
+       project.value = saved.destination;
+       project.dispatchEvent(new Event('change', {bubbles:true}));
+      }
+     }
      var message = pageRoot.querySelector('#task-message-input');
      var model = pageRoot.querySelector('#task-thread-form-agent-id');
      var picker = pageRoot.querySelector('#task-thread-form-agent-select');

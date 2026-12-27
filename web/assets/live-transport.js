@@ -564,24 +564,25 @@
             } catch (error) { finish(null,error); }
         });
     }
+    function waitForInitialConnection() {
+        // Page scripts can run just before the initial capability handshake.
+        initialConnection ||= new Promise(resolve => {
+            const timer = setTimeout(done,1500);
+            function done() {
+                clearTimeout(timer);
+                window.removeEventListener('live-transport-connected',done);
+                window.removeEventListener('live-transport-disconnected',done);
+                resolve();
+            }
+            window.addEventListener('live-transport-connected',done);
+            window.addEventListener('live-transport-disconnected',done);
+        });
+        return initialConnection;
+    }
     // Keep existing response consumers (including validation and abort guards).
     // Only the named operation and its parameters travel over the socket.
     window.openVibelyJSON = async function(mode, path, options = {}, ids = {}) {
-        if (!connected && !options.method) {
-            // Page scripts can run just before the initial capability handshake.
-            initialConnection ||= new Promise(resolve => {
-                const timer = setTimeout(done,1500);
-                function done() {
-                    clearTimeout(timer);
-                    window.removeEventListener('live-transport-connected',done);
-                    window.removeEventListener('live-transport-disconnected',done);
-                    resolve();
-                }
-                window.addEventListener('live-transport-connected',done);
-                window.addEventListener('live-transport-disconnected',done);
-            });
-            await initialConnection;
-        }
+        if (!connected && !options.method) await waitForInitialConnection();
         if (mode === 'property' && !gitProperties && ['git_auto_action','git_auto_trigger','merge_target_branch'].includes(options.body.get('field'))) return fetch(path, options);
         if (mode.startsWith('git_')) {
             // Never replay a write on a different transport after a disconnect.
@@ -702,6 +703,16 @@
         serverSnapshot = data;
         document.dispatchEvent(new CustomEvent('openvibely:server-catalog', {detail:data}));
     }
+    window.saveTaskServer = async function(taskID, destination) {
+        const user = document.documentElement.dataset.preferenceUserId;
+        try {
+            if (!connected) await waitForInitialConnection();
+            const result = await uiCommand({mode:'server_preference', fields:{task_id:[taskID], destination:[destination], user:[user]}});
+            if (result.status !== 204) throw Error(result.message);
+        } catch (_) {
+            window.showToast?.('Could not remember the selected server.', 'failed');
+        }
+    };
     window.watchServerCatalog = function (retry = false) {
         if (!serverCatalogID || retry) subscribeServers();
         return connected && !serverCatalogSupported ? {legacy:true} : serverSnapshot;

@@ -3,7 +3,7 @@ package components
 import templateui "github.com/openvibely/openvibely/web/templates"
 
 templ TaskServerSwitch(taskID, projectID string) {
- <div id={ "task-server-switch-" + taskID } class="contents" data-task-server-switch data-task-id={ taskID } data-current-server={ composerDestinationServer(projectID) } data-current-server-name={ templateui.ProjectServerName(ctx, projectID) }>
+ <div id={ "task-server-switch-" + taskID } class="contents" data-task-server-switch data-preferred-server={ preferredTaskServer(ctx).ID } data-task-id={ taskID } data-current-server={ composerDestinationServer(projectID) } data-current-server-name={ templateui.ProjectServerName(ctx, projectID) }>
   <input type="hidden" name="server_id" value={ composerDestinationServer(projectID) }/>
   <script>
    (()=>{
@@ -261,9 +261,12 @@ templ TaskServerSwitch(taskID, projectID string) {
     const notify=message=>window.showToast?.(message,'info');
     const current=root.dataset.currentServer;
     let currentName=current==='local'?'Local':root.dataset.currentServerName||'Remote server';
-    const pendingKey=workspacePrefix+'ov.task-handoff.'+root.dataset.taskId;let destination=current,servers=[],modelRequest=0,modelsReady=true,submittedText=null;
+    const pendingKey=workspacePrefix+'ov.task-handoff.'+root.dataset.taskId;let destination=root.dataset.preferredServer||current,servers=[],modelRequest=0,modelsReady=destination===current,submittedText=null;
+    if(destination!==current){
+     form.dataset.handoffDestination=form.dataset.destinationModelsPending='true';
+    }
     // The task supplies the label before the first destination snapshot.
-    if(current==='local')button.parentElement.hidden=!(window._taskHasRemoteServers??document.querySelector('[data-remote-server-group]'));
+    if(destination===current&&current==='local')button.parentElement.hidden=!(window._taskHasRemoteServers??document.querySelector('[data-remote-server-group]'));
     label();
     async function loadModels(){
      const picker=form.querySelector('.chat-model-select'),field=form.querySelector('[name="agent_id"]');
@@ -298,10 +301,15 @@ templ TaskServerSwitch(taskID, projectID string) {
      // A disconnected manual destination must still let the user switch back.
      if(root.dataset.loaded)button.parentElement.hidden=!servers.length&&destination===current;
     }
-    button.addEventListener('chat-select-change',event=>{destination=event.detail.value;label();loadModels();});
+    button.addEventListener('chat-select-change',event=>{
+     destination=event.detail.value;
+     try{sessionStorage.removeItem(pendingKey);}catch(_){}
+     window.saveTaskServer?.(root.dataset.taskId,destination);
+     label();loadModels();
+    });
     form.addEventListener('htmx:beforeRequest',event=>{
      if(event.detail.elt!==form||destination===current)return;
-     if(root.dataset.loaded&&!servers.some(s=>s.id===destination)){event.preventDefault();notify('Destination unavailable. Choose another server.');return;}
+     if(!servers.some(s=>s.id===destination)){event.preventDefault();notify('Destination unavailable. Choose another server.');return;}
      if(!modelsReady){event.preventDefault();return;}
      const input=form.querySelector('[name="message"]');
      event.detail.xhr._handoffGeneration=window.openVibelyNavigationGeneration?.();
@@ -388,12 +396,22 @@ templ TaskServerSwitch(taskID, projectID string) {
       if(icon){const span=document.createElement('span');span.dataset.serverIcon='';span.className='inline-flex shrink-0 [&_svg]:w-3.5 [&_svg]:h-3.5';span.append(icon.cloneNode(true));item.append(span);}
       options.append(item);
      }
-     if(!root.dataset.loaded)try{const saved=JSON.parse(sessionStorage.getItem(pendingKey)||'null');if(saved&&servers.some(s=>s.id===saved.destination)){
+     if(!root.dataset.loaded)try{const saved=JSON.parse(sessionStorage.getItem(pendingKey)||'null');if(saved&&(!root.dataset.preferredServer||saved.destination===destination)&&servers.some(s=>s.id===saved.destination)){
       const input=form.querySelector('[name="message"]');if(input&&!input.value){input.value=saved.message;input.dispatchEvent(new Event('input',{bubbles:true}));}
-      if(!modelRequest){destination=saved.destination;loadModels();}
+      if(!modelRequest)destination=saved.destination;
      }}catch(_){}
      root.dataset.loaded='true';label();status('ready');
+     root._restoreServerModels();
     }
+    // The catalog may arrive before the model picker is mounted, or after it.
+    root._restoreServerModels=()=>{
+     const picker=form.querySelector('.chat-model-select');
+     if(!picker||modelRequest||destination===current||!root.dataset.loaded)return;
+     if(servers.some(s=>s.id===destination))return loadModels();
+     window.ovModelPicker.endTaskLoading(picker);
+     picker.disabled=true;
+     picker.querySelector('.chat-custom-select-label').textContent='Server offline';
+    };
     root._applyServers=applyServers;
     button._retryServers=()=>{status('loading');if(!window.watchServerCatalog||window.watchServerCatalog(true)?.legacy)legacyServers();};
     applyServers(window.watchServerCatalog?window.watchServerCatalog():{legacy:true});
