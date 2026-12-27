@@ -3,12 +3,16 @@ package channel
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 )
 
 var ErrInvalidPolicy = errors.New("invalid channel permission change or unverified member")
 var ErrReview = errors.New("channel action requires review in Alerts")
+
+// ErrEmailSenderDenied is a definitive policy decision, never a lookup or verification failure.
+var ErrEmailSenderDenied = fmt.Errorf("email sender denied: %w", ErrUnavailable)
 
 type Member struct {
 	ID    string `json:"id"`
@@ -251,6 +255,7 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 	}
 	fields := Fields(o.Provider)
 	ask := false
+	admissionErr := ErrUnavailable
 	gate := func(key, target string) bool {
 		f, ok := fields[key]
 		if !ok {
@@ -270,6 +275,10 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 				}
 			}
 		}
+		// A matching list entry whose verification failed above must remain retryable.
+		if o.Provider == "email" && a.Operation == "ingest" && key == "inbound.sender" && (v.Mode == "off" || v.Mode == "list") {
+			admissionErr = ErrEmailSenderDenied
+		}
 		return false
 	}
 	if (a.Operation == "reply" || a.Operation == "ack") && (o.Sender == "" || a.Kind != o.TargetKind || a.Target != o.Conversation || a.Thread != o.Parent) {
@@ -285,7 +294,7 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 		}
 		kind = policyKind(policyKind(kind, o.Conversation), target)
 		if o.Sender == "" || o.Provider != "email" && !gate("inbound."+kind, target) || o.Provider != "webhook" && !gate("inbound.sender", o.Sender) {
-			return ErrUnavailable
+			return admissionErr
 		}
 	}
 	if a.Operation != "ingest" {

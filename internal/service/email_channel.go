@@ -125,7 +125,13 @@ func (s *EmailService) mailEvent(ctx context.Context, p mailboxPoll, msg EmailIn
 	o.Parent = normalizeEmailMessageID(msg.MessageID)
 	o.EmailSubject = msg.Subject
 	o.EmailReferences = strings.Join(boundEmailReferenceIDs(emailReferenceIDs(msg.References)), " ")
-	if r.policy == nil || r.policy(ctx, channel.Action{Origin: o, Operation: "ingest", Kind: "email", Target: sender}) != nil {
+	if r.policy == nil {
+		return channel.Event{}, channel.ErrUnavailable
+	}
+	if err := r.policy(ctx, channel.Action{Origin: o, Operation: "ingest", Kind: "email", Target: sender}); err != nil {
+		if errors.Is(err, channel.ErrEmailSenderDenied) {
+			return channel.Event{}, err
+		}
 		return channel.Event{}, channel.ErrUnavailable
 	}
 	return channel.Event{Origin: o, Kind: "mail", TargetKind: "email", Route: sender, ID: key, Checkpoint: key, Lease: p.lease}, nil

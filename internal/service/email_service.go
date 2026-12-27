@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -398,7 +399,8 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 
 	// Use the connection snapshot for the entire poll.
 	mailboxIdentity := emailMailboxIdentity(cfg)
-	if p, ok := ctx.Value(mailboxKey{}).(mailboxPoll); ok {
+	p, managed := ctx.Value(mailboxKey{}).(mailboxPoll)
+	if managed {
 		mailboxIdentity = "mail:" + p.c.ID + cfg.InboxGeneration
 	}
 	selfAddress := persistence.NormalizeEmailAddress(cfg.Address)
@@ -407,6 +409,13 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 		return channel.ErrUnavailable
 	}
 
+	if managed && len(unresolved) > 0 {
+		allowed, err := s.admitMailboxHeaders(ctx, p, mailboxIdentity, unresolved)
+		if err != nil {
+			return err
+		}
+		unresolved = allowed
+	}
 	if len(unresolved) > 0 {
 		uids := make([]uint32, 0, len(unresolved))
 		for _, candidate := range unresolved {
@@ -429,7 +438,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 					return channel.ErrUnavailable
 				}
 				fetched, ok := messagesByUID[candidate.UID]
-				if !ok || fetched.UID != candidate.UID {
+				if !ok || fetched.UID != candidate.UID || (managed && fetched.Message.FromAddress != candidate.Sender) {
 					continue
 				}
 				messageKey := candidate.MessageKey
@@ -459,6 +468,12 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 					result.handled = s.processIncomingMessageFn(ctx, fetched.Message)
 				} else {
 					result = s.processIncomingMessageWithNormalizedSelfAddress(ctx, fetched.Message, mailboxIdentity, cfg.InboxGeneration+messageKey, selfAddress)
+				}
+				if result.denied {
+					if err := s.emailInboundReceiptStore.Record(ctx, mailboxIdentity, candidate.ignoredKey()); err != nil {
+						return err
+					}
+					continue
 				}
 				if result.handled && s.emailInboundReceiptStore != nil && !result.receiptRecorded {
 					if err := s.emailInboundReceiptStore.Record(ctx, mailboxIdentity, messageKey); err != nil {
@@ -491,18 +506,58 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 	return pollErr
 }
 
+// Normal receipts cause IMAP acknowledgement. Ignored receipts must leave mail unread.
+// Include the sender so a denied sender cannot reserve another sender's Message-ID.
+func (c emailMessageCandidate) ignoredKey() string {
+	return "ignored:" + c.Sender + "\x00" + c.MessageKey
+}
+
+func (s *EmailService) admitMailboxHeaders(ctx context.Context, p mailboxPoll, identity string, candidates []emailMessageCandidate) ([]emailMessageCandidate, error) {
+	if s.emailInboundReceiptStore == nil || s.channelMessageRouter == nil {
+		return nil, channel.ErrUnavailable
+	}
+	ctx, err := channelCredentialPrincipalContext(ctx, s.workerSvc)
+	if err != nil {
+		return nil, err
+	}
+	allowed := candidates[:0]
+	for _, c := range candidates {
+		if c.MessageKey == "" {
+			continue
+		}
+		_, err := s.mailEvent(ctx, p, EmailInboundMessage{FromAddress: c.Sender}, c.MessageKey)
+		switch {
+		case err == nil:
+			allowed = append(allowed, c)
+		case errors.Is(err, channel.ErrEmailSenderDenied):
+			if err := s.emailInboundReceiptStore.Record(ctx, identity, c.ignoredKey()); err != nil {
+				return nil, err
+			}
+		default:
+			// Ambiguous routes and failed lookups stay pending without fetching the body.
+			continue
+		}
+	}
+	return allowed, nil
+}
+
 func (s *EmailService) filterEmailReceiptCandidates(ctx context.Context, mailboxAddress string, uidValidity uint32, metadata []emailMessageMetadata) (map[uint32]struct{}, []emailMessageCandidate, error) {
+	_, managed := ctx.Value(mailboxKey{}).(mailboxPoll)
 	acknowledgementSet := make(map[uint32]struct{}, len(metadata))
 	metadataCandidates := make([]emailMessageCandidate, 0, len(metadata))
 	stableKeys := make([]string, 0, len(metadata))
 	seenStableKeys := make(map[string]struct{}, len(metadata))
 	for _, meta := range metadata {
 		messageKey, stable := emailInboundMessageKey(EmailInboundMessage{MessageID: meta.MessageID}, uidValidity, meta.UID)
-		metadataCandidates = append(metadataCandidates, emailMessageCandidate{UID: meta.UID, MessageKey: messageKey})
+		candidate := emailMessageCandidate{UID: meta.UID, MessageKey: messageKey, Sender: meta.Sender}
+		metadataCandidates = append(metadataCandidates, candidate)
 		if stable {
 			if _, seen := seenStableKeys[messageKey]; !seen {
 				seenStableKeys[messageKey] = struct{}{}
 				stableKeys = append(stableKeys, messageKey)
+			}
+			if managed {
+				stableKeys = append(stableKeys, candidate.ignoredKey())
 			}
 		}
 	}
@@ -515,6 +570,15 @@ func (s *EmailService) filterEmailReceiptCandidates(ctx context.Context, mailbox
 	unresolved := make([]emailMessageCandidate, 0, len(metadataCandidates))
 	for _, candidate := range metadataCandidates {
 		if candidate.MessageKey != "" {
+			if managed {
+				key := candidate.ignoredKey()
+				if _, ignored := receivedKeys[key]; ignored {
+					continue
+				}
+				if _, failed := failedReceiptKeys[key]; failed {
+					continue
+				}
+			}
 			if _, failed := failedReceiptKeys[candidate.MessageKey]; failed {
 				continue
 			}
@@ -681,11 +745,13 @@ func emailLoginError(err error) error {
 }
 
 type emailMessageMetadata struct {
+	Sender    string
 	UID       uint32
 	MessageID string
 }
 
 type emailMessageCandidate struct {
+	Sender     string
 	UID        uint32
 	MessageKey string
 }
@@ -700,7 +766,7 @@ func emailMessageIDHeaderSection() *imap.BodySectionName {
 		Peek: true,
 		BodyPartName: imap.BodyPartName{
 			Specifier: imap.HeaderSpecifier,
-			Fields:    []string{"Message-ID"},
+			Fields:    []string{"Message-ID", "From"},
 		},
 	}
 }
@@ -729,16 +795,11 @@ func fetchEmailMessageMetadata(client emailIMAPClient, uids []uint32) ([]emailMe
 		if _, ok := requested[msg.Uid]; !ok {
 			continue
 		}
-		messageID := ""
-		if msg.Envelope != nil {
-			messageID = strings.TrimSpace(msg.Envelope.MessageId)
+		header, err := parseIMAPMessage(msg, section, true)
+		if err != nil {
+			header.FromAddress = ""
 		}
-		if body := msg.GetBody(section); body != nil {
-			if mr, err := messagemail.CreateReader(body); err == nil {
-				messageID = firstNonEmpty(mr.Header.Get("Message-ID"), messageID)
-			}
-		}
-		byUID[msg.Uid] = emailMessageMetadata{UID: msg.Uid, MessageID: messageID}
+		byUID[msg.Uid] = emailMessageMetadata{UID: msg.Uid, MessageID: header.MessageID, Sender: header.FromAddress}
 	}
 
 	metadata := make([]emailMessageMetadata, 0, len(uids))
@@ -840,6 +901,9 @@ func parseIMAPMessage(msg *imap.Message, section *imap.BodySectionName, skipAtta
 			inbound.Subject = subj
 		}
 		inbound.MessageID = firstNonEmpty(h.Get("Message-ID"), inbound.MessageID)
+		if section.Specifier == imap.HeaderSpecifier {
+			return inbound, nil
+		}
 		inbound.References = firstNonEmpty(h.Get("References"), inbound.References)
 		inbound.InReplyTo = firstNonEmpty(h.Get("In-Reply-To"), inbound.InReplyTo)
 		inbound.AutoSubmitted = h.Get("Auto-Submitted")
@@ -979,6 +1043,7 @@ func firstNonEmpty(a, b string) string {
 }
 
 type emailIncomingProcessResult struct {
+	denied          bool
 	handled         bool
 	receiptRecorded bool
 }
@@ -1007,6 +1072,9 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	poll, managed := ctx.Value(mailboxKey{}).(mailboxPoll)
 	if managed {
 		event, err = s.mailEvent(ctx, poll, msg, messageKey)
+		if errors.Is(err, channel.ErrEmailSenderDenied) {
+			return emailIncomingProcessResult{denied: true}
+		}
 		projectID = event.Origin.Project
 		authorized = err == nil
 	} else if s.channelMessageRouter == nil && s.resolveFixtureProject != nil {
@@ -1030,12 +1098,19 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		return emailIncomingProcessResult{}
 	}
 	handedOff := false
+	denied := false
+	// The policy can change during attachment staging or before the transaction.
+	accept := func(ctx context.Context, kind string, id *string, fn func(persistence.Tx) error) (bool, error) {
+		ok, err := s.acceptMail(ctx, event, kind, id, fn)
+		denied = errors.Is(err, channel.ErrEmailSenderDenied)
+		return ok, err
+	}
 	receiptRecorded := false
 	var durable func(context.Context, *models.Task, *models.Execution, []models.ChatAttachment) (bool, error)
 	if managed {
 		event.Origin.EmailSession = sessionKey
 		durable = func(ctx context.Context, task *models.Task, execution *models.Execution, files []models.ChatAttachment) (bool, error) {
-			return s.acceptMail(ctx, event, "task", &task.ID, func(tx persistence.Tx) error {
+			return accept(ctx, "task", &task.ID, func(tx persistence.Tx) error {
 				if err := s.taskRepo.CreateInTx(ctx, tx, task); err != nil {
 					return err
 				}
@@ -1098,7 +1173,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 				return false, fmt.Errorf("thread input repository is not configured")
 			}
 			if managed {
-				return s.acceptMail(ctx, event, "input", &input.ID, func(tx persistence.Tx) error { return s.threadInputRepo.CreateQueuedInTx(ctx, tx, input) })
+				return accept(ctx, "input", &input.ID, func(tx persistence.Tx) error { return s.threadInputRepo.CreateQueuedInTx(ctx, tx, input) })
 			}
 			if s.emailInboundReceiptStore == nil || mailboxIdentity == "" || messageKey == "" {
 				return false, s.threadInputRepo.CreateQueued(ctx, input)
@@ -1152,7 +1227,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 			FilterChatHistory: filterEmailChatHistory,
 		},
 	})
-	return emailIncomingProcessResult{handled: handedOff, receiptRecorded: receiptRecorded}
+	return emailIncomingProcessResult{handled: handedOff, receiptRecorded: receiptRecorded, denied: denied}
 }
 
 // emailUploadsDir returns the configured uploads root, defaulting to "uploads"

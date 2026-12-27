@@ -273,3 +273,114 @@ func TestEmailMailboxSMTPVerification(t *testing.T) {
 	require.NoError(t, sendEmailSMTP(context.Background(), EmailRuntimeConfig{SMTPHost: host, SMTPPort: port, Address: "bot@example.org", Password: "test"}, "", nil, time.Second, time.Second))
 	require.Empty(t, received)
 }
+
+func newMailboxPollFixture(t *testing.T) (*emailPollReceiptTestHarness, context.Context, mailboxPoll, EmailRuntimeConfig) {
+	h := newEmailPollReceiptTestHarness(t)
+	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := h.env.ChannelConnections
+	m := channel.NewManager(2, db)
+	t.Cleanup(func() { m.Shutdown(ctx) })
+	r := NewChannelMessageRouter(h.env.ChannelTargets, h.env.Settings)
+	r.SetProjectAuthorization(NewProjectAccessService(h.env.ProjectAccess), true)
+	r.ConfigureConnections(db, m, db.Authorize)
+	h.svc.SetChannelMessageRouter(r)
+	r.OpenNative(h.svc, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) {
+		return newFakeEmailIMAPClient(), nil
+	}
+	h.svc.sendMail = func(_ context.Context, c EmailRuntimeConfig, to, subject, body, id, parent, refs string) error {
+		panic("unexpected send")
+	}
+	cfg := EmailRuntimeConfig{Address: "one@example.com", Password: "secret-one", IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", IMAPPort: 993, SMTPPort: 587}
+	require.NoError(t, r.ManageNative(ctx, h.project.ID, NativeChange{Provider: "email", Operation: "save", Assignment: channel.Assignment{Active: true}, Email: cfg}))
+	cards := r.NativeAccounts(ctx, h.project.ID)
+	require.Len(t, cards, 1)
+	c := cards[0].Connection
+	require.Eventually(t, func() bool { return m.Status(c.ID, 0).State == "ready" }, 4*time.Second, 10*time.Millisecond)
+	require.NoError(t, m.Shutdown(ctx))
+	require.NoError(t, db.Acquire(ctx, c, "fixture"))
+	t.Cleanup(func() { db.Release(ctx, c.ID, "fixture") })
+	return h, ctx, mailboxPoll{c, "fixture"}, cfg
+}
+
+func TestEmailMailboxDeniedBeforeBodyFetch(t *testing.T) {
+	for _, scenario := range []string{"off", "excluded", "timeout", "ambiguous", "revoked during fetch", "revoked before commit"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, ctx, p, cfg := newMailboxPollFixture(t)
+			db, a, r := h.env.ChannelConnections, h.project.ID, h.svc.channelMessageRouter
+			const sender = "newmail@example.com"
+			allow := func() {
+				nativePolicy(t, ctx, db, a, "email", nativeMode("inbound.sender", "list"), nativeList("", "inbound.sender", sender))
+			}
+			off := func() { nativePolicy(t, ctx, db, a, "email", nativeMode("inbound.sender", "off")) }
+			client := newFakeEmailIMAPClient(testIMAPMessageWithBody(1, "old", sender, "old request"))
+			restore := allow
+			retry := false
+			switch scenario {
+			case "off":
+				off()
+			case "excluded":
+				nativePolicy(t, ctx, db, a, "email", nativeMode("inbound.sender", "list"), nativeList("", "inbound.sender", "other@example.com"))
+			case "timeout":
+				allow()
+				retry = true
+				old := r.policy
+				r.policy = func(context.Context, channel.Action) error { return context.DeadlineExceeded }
+				restore = func() { r.policy = old }
+			case "ambiguous":
+				allow()
+				retry = true
+				b := &models.Project{Name: "Other"}
+				require.NoError(t, h.env.Projects.Create(ctx, b))
+				require.NoError(t, db.Assign(ctx, b.ID, p.c.ID, true, false, 0))
+				nativePolicy(t, ctx, db, b.ID, "email", nativeMode("inbound.sender", "all"))
+				restore = func() { require.NoError(t, db.Bind(ctx, a, p.c.ID, "conversation", sender)) }
+			case "revoked before commit":
+				allow()
+				old := r.policy
+				r.policy = func(ctx context.Context, action channel.Action) error {
+					err := old(ctx, action)
+					if action.Origin.Parent != "" {
+						off()
+					}
+					return err
+				}
+				restore = func() { r.policy = old; nativePolicy(t, ctx, db, a, "email", nativeMode("inbound.sender", "list")) }
+			case "revoked during fetch":
+				allow()
+				client.afterUIDFetch = func(full bool) {
+					if full {
+						off()
+					}
+				}
+				restore = func() {
+					client.afterUIDFetch = nil
+					nativePolicy(t, ctx, db, a, "email", nativeMode("inbound.sender", "list"))
+				}
+			}
+			h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
+			poll := func(n int) {
+				require.NoError(t, h.svc.pollOnce(context.WithValue(ctx, mailboxKey{}, p), cfg))
+				tasks, err := h.taskRepo.ListByProject(ctx, a, "")
+				require.NoError(t, err)
+				require.Len(t, tasks, n)
+			}
+			poll(0)
+			require.Empty(t, client.seenIDs())
+			if scenario != "revoked during fetch" && scenario != "revoked before commit" {
+				require.Zero(t, client.fullBodyFetches)
+			}
+			restore()
+			if retry {
+				poll(1)
+				require.Equal(t, []uint32{1}, client.seenIDs())
+				return
+			}
+			client = newFakeEmailIMAPClient(testIMAPMessageWithBody(1, "old", sender, "old request"), testIMAPMessageWithBody(2, "new", sender, "new request"))
+			poll(1)
+			poll(1)
+			require.Equal(t, [][]uint32{{2}}, client.fullBodyFetchIDs)
+			require.Equal(t, []uint32{2}, client.seenIDs())
+		})
+	}
+}
