@@ -426,8 +426,13 @@ func (s *ScheduleActionService) Modify(ctx context.Context, projectID string, re
 		// anchor can be historical, and the new zone may be on another date.
 		useUpcomingDate := req.Time != "" && !weekdayChanged && repeatType != models.RepeatOnce &&
 			((repeatType.IsCalendarRepeat() && original.RepeatType != repeatType) || len(original.OccurrenceMoves) > 0)
-		if original.NextRun != nil && (convertingToOnce || useUpcomingDate) {
+		if original.NextRun != nil && convertingToOnce {
 			oldLocal = original.NextRun.In(original.Location())
+		} else if original.NextRun != nil && useUpcomingDate {
+			// An explicit time resets the pending move. Use its original
+			// recurrence date, including when the move crossed midnight.
+			unmoved := original.WithCadence(original.RepeatType, original.RepeatInterval, now)
+			oldLocal = unmoved.RunAt.In(original.Location())
 		}
 		if req.Time == "" {
 			hour, minute = oldLocal.Hour(), oldLocal.Minute()

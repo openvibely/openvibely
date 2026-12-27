@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -46,6 +47,13 @@ func GuardBrowserProcess(cmd *exec.Cmd) {
 	// many seconds when several test browsers launch concurrently.
 	if browserSupportsMockKeychain(cmd.Path) {
 		guardArgs = append(guardArgs, "--use-mock-keychain")
+		if runtime.GOOS == "darwin" {
+			// Crashpad forks during startup. On macOS its child can deadlock in
+			// xpc_atfork_child's allocator mutex while Chrome waits in waitpid,
+			// before the debugging endpoint exists. Test browsers do not need
+			// Chrome's external crash reporter; retain normal process failures.
+			guardArgs = append(guardArgs, "--disable-crashpad-for-testing")
+		}
 	}
 	cmd.Args = append(guardArgs, cmd.Args[1:]...)
 	cmd.Path = "/bin/sh"
