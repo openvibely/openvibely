@@ -222,9 +222,22 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
     if(original.scrollHeight-original.clientHeight-top<275)throw Error('Failed to scroll up');
     await switchTo('two');
     if(warm)await fetch('/advance');
+    // HTMX mounts the cached page before sending the refresh. Hold that
+    // request so a slow paint cannot race the server replacing the page.
+    let release;
+    const restored=new Promise(resolve=>{release=resolve});
+    function holdRefresh({detail:{target,xhr}}){
+     if(target.id!=='main-content')return;
+     const send=xhr.send.bind(xhr);
+     xhr.send=(...args)=>restored.then(()=>send(...args));
+    }
+    document.addEventListener('htmx:beforeSend',holdRefresh);
     const returning=switchTo('one');
-    await paint();
-    if(messages()!==original||Math.abs(original.scrollTop-top)>3)throw Error('Reading position lost on restore '+JSON.stringify({warm,top,actual:original.scrollTop}));
+    document.removeEventListener('htmx:beforeSend',holdRefresh);
+    try {
+     await paint();
+     if(messages()!==original||Math.abs(original.scrollTop-top)>3)throw Error('Reading position lost on restore '+JSON.stringify({warm,top,actual:original.scrollTop}));
+    } finally {release();}
     await returning;
     const current=messages();
     const sameRow=row&&current.querySelector('[data-chat-lazy-row="'+row.dataset.chatLazyRow+'"]');
