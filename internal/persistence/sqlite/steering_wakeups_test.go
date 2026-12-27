@@ -5,13 +5,14 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
 func TestThreadInputRepo_SubscribeSteeringWakeupsCoalescesConcurrentNotification(t *testing.T) {
 	db := testutil.NewTestDB(t)
-	ctx := t.Context()
+	ctx := persistence.WithServerMaintenance(t.Context())
 	repo := NewThreadInputRepo(db)
 	task := createThreadInputTask(t, ctx, db, "default")
 	agent := createThreadInputLLMConfig(t, ctx, db)

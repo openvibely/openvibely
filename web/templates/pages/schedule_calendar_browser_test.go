@@ -633,6 +633,14 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
 	}
 }
 
+func reloadScheduleCalendar(b *composerFocusCDP) {
+	b.t.Helper()
+	// Consume the initial navigation's load event before waiting for the reload.
+	b.waitForPageLoad(0)
+	b.evaluate(`window.calendarBeforeReload=true; "marked"`)
+	b.reload()
+}
+
 func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, mode := range []string{"day", "hour", "partial", "exception"} {
@@ -706,7 +714,7 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+"/schedule?project_id="+project.ID, "calendar-aggregate-"+mode, func(b *composerFocusCDP) {
 				// Reload so selection cannot depend on an in-memory Undo action.
-				b.evaluate(`window.calendarBeforeReload=true; location.reload(); "reloading"`)
+				reloadScheduleCalendar(b)
 				b.waitFor("calendar loaded", `String(!window.calendarBeforeReload && document.readyState==='complete' && !!document.querySelector('#schedule-calendar-controls') && typeof updateScheduleSelection==='function')`, "true")
 				daySelector := fmt.Sprintf(`[data-calendar-day="%s"]`, friday.Format("2006-01-02"))
 				expectedMarker := "true"
@@ -776,7 +784,7 @@ func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *te
 				name := fmt.Sprintf("%s-%s-move%g", modifier, target, move)
 				t.Run(name, func(t *testing.T) {
 					runComposerFocusCDP(t, chrome, server.URL+"/schedule?project_id="+project.ID, "calendar-empty-press-"+name, func(b *composerFocusCDP) {
-						b.evaluate(`window.calendarBeforeReload=true; location.reload(); "reloading"`)
+						reloadScheduleCalendar(b)
 						b.waitFor("calendar loaded", `String(!window.calendarBeforeReload && document.readyState==='complete' && !!document.querySelector('#schedule-calendar-controls') && typeof updateScheduleSelection==='function')`, "true")
 						selector := fmt.Sprintf(`[data-calendar-day="%s"]`, monday.Format("2006-01-02"))
 						if target == "hour" {

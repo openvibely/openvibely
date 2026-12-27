@@ -37,6 +37,7 @@ func sweepRegisteredRoutes(t *testing.T, role string) {
 	tc, e := organizationTestApp(t, true)
 	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
 	tc.handler.SetThreadInputRepo(tc.stores.ThreadInputs)
+	tc.handler.SetAgentSkillRoot(t.TempDir())
 	tc.handler.SetProjectFolderPicker(func(context.Context) (string, bool, error) { return "", true, nil })
 	guarded := authz.NewProjectStore(tc.stores.Projects, &authz.Authorizer{Store: tc.stores.ProjectAccess})
 	tc.handler.projectRepo = guarded
@@ -150,6 +151,14 @@ func sweepRegisteredRoutes(t *testing.T, role string) {
 				for _, header := range rec.Header().Values("HX-Trigger") {
 					require.NotContains(t, header, marker)
 				}
+			}
+			// Creation selects the new organization and makes the sweeper its owner.
+			// Restore the original membership before exercising any other route.
+			if route.Path == "/organization/create" {
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				restored := orgRequest(e, http.MethodPost, "/organization/switch", url.Values{"org_id": {models.DefaultOrgID}}, cookie)
+				require.Equal(t, http.StatusOK, restored.Code, restored.Body.String())
+				return
 			}
 			// Read receipts belong to the viewer. The owner must still see an unread alert below.
 			if role == "viewer" && route.Method == http.MethodPost && (route.Path == "/alerts/:id/read" || route.Path == "/alerts/read-all" || route.Path == "/alerts/read-bulk") {
