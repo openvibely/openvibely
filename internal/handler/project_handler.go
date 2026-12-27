@@ -550,8 +550,8 @@ func (h *Handler) EditProjectDialog(c echo.Context) error {
 		return err
 	}
 	var channels []service.GitHubChannel
-	if !remoteProject {
-		channels = h.personalGitHub.GitHubChannels(h.projectRuntimePrincipalContext(ctx), projectID)
+	for _, c := range settings.GitHub {
+		channels = append(channels, service.GitHubChannel{ID: c.ID, Name: c.Name, Enabled: c.Enabled, Selected: c.Selected})
 	}
 	return render(c, http.StatusOK, pages.EditProjectDialog(p, agents, h.isLocalRepoPathEnabled() && !remoteProject, settings.GlobalMaxWorkers, repoPathHealth, settings.CanManage, settings.ComputerEnabled, channels...))
 }

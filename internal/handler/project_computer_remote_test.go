@@ -11,8 +11,10 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
@@ -282,4 +284,69 @@ func TestRemoteProjectEditUsesOwningServerPermissions(t *testing.T) {
 	require.Equal(t, "Renamed", updated.Name)
 	require.NotNil(t, updated.MaxWorkers)
 	require.Equal(t, 3, *updated.MaxWorkers)
+}
+
+func TestRemoteProjectGitHubSelection(t *testing.T) {
+	ctx := targetOwnerContext(t)
+	hub, app := setupHubHandler(t)
+	srv, _, host := fakeRemoteOV(t, "secret")
+	stores := host.remoteExecutor.Stores
+	db := stores.ChannelConnections.(*sqlite.ChannelStore)
+	github := service.NewGitHubService(stores.Settings, "", "", "", "")
+	router := service.NewChannelMessageRouter(stores.ChannelTargets, stores.Settings)
+	router.ConfigureConnections(db, nil, db.Authorize)
+	router.OpenNative(nil, github, "")
+	github.SetChannelMessageRouter(router)
+	host.SetPersonalGitHubService(github)
+	host.SetGitHubService(github)
+	project := createProject(t, host, "Hosted project")
+	project.RepoURL = "https://github.com/team/backend"
+	for _, c := range []channel.Connection{
+		{ID: persistence.NewID(), DisplayName: "Host token", Scope: "github.com", Config: `{"Named":1,"API":"https://api.github.com"}`},
+		{ID: persistence.NewID(), DisplayName: "Host enterprise", Scope: "git.example.org", Config: `{"Named":1,"API":"https://git.example.org/api/v3"}`},
+	} {
+		c.OwnerKind, c.OwnerID, c.Enabled, c.Account = "user", models.BootstrapUserID, true, c.ID
+		require.NoError(t, db.SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: c, Secret: "host-only-secret", AuthorEmail: "private@example.org", Default: c.Scope != "github.com"}))
+	}
+	var selected, other string
+	for _, c := range github.GitHubChannels(ctx, project.ID) {
+		if c.Default {
+			other = c.ID
+		} else {
+			selected = c.ID
+		}
+	}
+	require.NotEmpty(t, selected)
+	require.NotEmpty(t, other)
+	bound, err := github.SelectGitHubChannel(ctx, project.ID, "", selected)
+	require.NoError(t, err)
+	require.NoError(t, host.projectRepo.UpdateSettings(bound, project))
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, serversRequest("POST", "/servers", url.Values{"name": {"Remote"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, 200, rec.Code)
+	server := savedServerID(t, hub)
+	require.Eventually(t, func() bool { return hub.remoteSignedIn(ctx, server) && !hub.remoteDown(ctx, server) }, 5*time.Second, 50*time.Millisecond)
+	path := "/projects/" + remoteid.ID(server, project.ID)
+	rec = httptest.NewRecorder()
+	app.ServeHTTP(rec, serversRequest("GET", path+"/edit", nil).WithContext(ctx))
+	require.Equal(t, 200, rec.Code)
+	body := rec.Body.String()
+	require.Contains(t, body, `name="github_connection_id"`)
+	require.Contains(t, body, `value="`+selected+`" selected`)
+	require.Contains(t, body, `value="`+other+`"`)
+	require.Contains(t, body, "Host enterprise")
+	require.NotContains(t, body, "host-only-secret")
+	require.NotContains(t, body, "private@example.org")
+	form := url.Values{"name": {"Edited"}, "repo_source": {"github"}, "repo_url": {project.RepoURL}, "github_original_id": {selected}, "github_connection_id": {other}}
+	rec = httptest.NewRecorder()
+	app.ServeHTTP(rec, serversRequest("PUT", path, form).WithContext(ctx))
+	require.Equal(t, 204, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Header().Get("HX-Trigger"), "different server")
+	form.Set("github_connection_id", selected)
+	rec = httptest.NewRecorder()
+	app.ServeHTTP(rec, serversRequest("PUT", path, form).WithContext(ctx))
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	saved, err := db.SelectedGitHub(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, selected, saved)
 }
