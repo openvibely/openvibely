@@ -214,6 +214,7 @@ templ searchableSelectorScript() {
                     heading.firstElementChild.textContent = q && label === 'Recent' ? 'Matches' : label;
                     rows.push(heading, ...matches.map(item => item.row));
                 }
+                highlight(root, null);
                 list.replaceChildren(...rows);
                 if (!rows.length) {
                     const empty = document.createElement('div');
