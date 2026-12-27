@@ -292,7 +292,14 @@ templ TaskServerSwitch(taskID, projectID string) {
       if(token!==modelRequest||!root.isConnected)return;
       window.ovModelPicker.endTaskLoading(picker);
       modelsReady=true;form.dataset.destinationModelsPending='false';
-     }catch(error){if(token===modelRequest){window.ovModelPicker.endTaskLoading(picker,true);picker.querySelector('.chat-custom-select-label').textContent='Model';notify(error.message);}}
+     }catch(error){
+      if(token!==modelRequest||!root.isConnected)return;
+      // Let the next server catalog retry this destination after reconnect.
+      modelRequest=null;
+      window.ovModelPicker.endTaskLoading(picker,true);
+      picker.querySelector('.chat-custom-select-label').textContent='Model';
+      notify(error.message);
+     }
     }
 
     function label(state=button.dataset.serverState){

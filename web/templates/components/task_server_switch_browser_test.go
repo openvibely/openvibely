@@ -802,6 +802,21 @@ window.addEventListener('load',async()=>{try{
  if(saves.map(s=>s.task_id[0]+':'+s.destination[0]).join()!=='left:cloud,right:local')throw Error('incorrect preference writes '+JSON.stringify(saves));
  socket.frame('server_preferences_changed',{});
  await wait(()=>server(right)==='cloud'&&right.dataset.destinationModelsPending==='false');
+ // Cloud disconnects while the restored task is waiting for its first model list.
+ const watch=window.watchTaskCatalog;
+ let rejectModels;
+ window.watchTaskCatalog=(request,pane)=>pane?.id==='restored'?new Promise((_,reject)=>{rejectModels=reject}):watch(request,pane);
+ const interrupted=await mount('restored');
+ await wait(()=>rejectModels);
+ window.watchTaskCatalog=watch;
+ push();
+ rejectModels(Error('Server disconnected'));
+ const model=interrupted.querySelector('.chat-model-select');
+ await wait(()=>model.querySelector('.chat-custom-select-label').textContent==='Model');
+ push(cloud);
+ await wait(()=>interrupted.dataset.destinationModelsPending==='false');
+ const sendAttempt=new CustomEvent('htmx:beforeRequest',{cancelable:true,detail:{elt:interrupted,xhr:{}}});
+ if(model.disabled||server(interrupted)!=='cloud'||!interrupted.dispatchEvent(sendAttempt))throw Error('destination did not recover after interrupted model load');
  const restored=await mount('restored');
  await wait(()=>restored.dataset.destinationModelsPending==='false');
  if(server(restored)!=='cloud'||catalogs.get(restored.closest('[data-task-pane]'))!=='cloud'||restored.querySelector('[data-composer-server] .chat-custom-select-label').textContent!=='Cloud'||saves.length!==2)throw Error('incorrect restored destination');
