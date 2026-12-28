@@ -30,6 +30,7 @@ templ InspectorStyles() {
  .inspector-property-row:hover:not(:disabled):not([aria-expanded="true"]):not(:has([aria-expanded="true"])) .inspector-chevron, .inspector-summary:hover:not(:disabled):not([aria-expanded="true"]) .inspector-chevron { opacity:.9; transform:translateX(1px); }
  .inspector-property-row:is([aria-expanded="true"], :has([aria-expanded="true"])) .inspector-chevron { opacity:.9; transform:rotate(90deg); }
  .inspector-section { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; min-width:0; }
+ .inspector-section[hidden] { display:none; }
  .inspector-section + .inspector-section { margin-top:18px; }
  .inspector-section-header { display:grid; grid-template-columns:var(--inspector-label-width, 7rem) minmax(0,1fr) auto; grid-template-rows:20px; align-items:center; gap:var(--inspector-col-gap, 12px); height:20px; margin-bottom:4px; }
  .inspector-section-header > h3 { margin:0; }

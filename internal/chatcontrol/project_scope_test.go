@@ -61,9 +61,16 @@ func TestOrdinarySchemasRetainRegistryFields(t *testing.T) {
 	for _, surface := range AllSurfaces {
 		for _, def := range ToolDefsForContext(models.ChatModeOrchestrate, surface, true) {
 			original := Get(def.Name).Schema
-			if (def.Name == "create_task") && surface != SurfaceWeb && surface != SurfaceAPI {
-				require.NotContains(t, def.Schema.Properties, "server_id")
-				require.Contains(t, original.Properties, "server_id", "surface filtering must not mutate the registry")
+			var omitted string
+			switch {
+			case def.Name == "create_task" && surface != SurfaceWeb && surface != SurfaceAPI:
+				omitted = "server_id"
+			case def.Name == "create_project" && surface == SurfaceEmail:
+				omitted = "switch_after_create"
+			}
+			if omitted != "" {
+				require.NotContains(t, def.Schema.Properties, omitted)
+				require.Contains(t, original.Properties, omitted, "surface filtering must not mutate the registry")
 				require.Len(t, def.Schema.Properties, len(original.Properties)-1)
 				for key, value := range def.Schema.Properties {
 					require.Equal(t, original.Properties[key], value)
