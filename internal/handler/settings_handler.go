@@ -513,6 +513,14 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		SendMessageExplicitTargets: sendMessageExplicitTargets,
 	}
 	if channelView.ManagedBots {
+		if !models.IsAggregateProject(resolvedProjectID) {
+			rows, err := h.channelMessageRouter.InboundMessages(h.projectRuntimePrincipalContext(ctx), resolvedProjectID)
+			if err == nil {
+				channelView.ManageInbound = true
+				channelView.Inbound = inboundFailures(rows)
+				c.Response().Header().Set("Cache-Control", "no-store")
+			}
+		}
 		channelView.HasTelegramChannel = false
 		channelView.HasDiscordChannel = false
 		channelView.HasSlackChannel = false

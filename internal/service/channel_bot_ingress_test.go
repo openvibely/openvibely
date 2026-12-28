@@ -191,31 +191,129 @@ func TestBotRetryAfterConnectionEdit(t *testing.T) {
 				require.NoError(t, err)
 				return true
 			}
-			require.False(t, r.receiveInstallation(ctx, msg, deliver))
+			now := time.Now().Add(time.Second)
+			r.inboundNow = func() time.Time { return now }
+			msg.payload = []byte("first")
+			resume := func(actor context.Context, e channel.Event, payload []byte) bool {
+				require.Equal(t, "first", string(payload))
+				return deliver(actor)
+			}
+			process := func() bool { return r.processInbound(ctx, c.ID, msg.lease, resume) }
+			require.True(t, r.receiveInstallation(ctx, msg))
+			require.True(t, process())
+			require.True(t, process())
+			require.False(t, process())
 			require.Equal(t, []string{"default"}, created)
 			revoked := msg
 			revoked.id = "pending-before-revocation"
-			require.False(t, r.receiveInstallation(ctx, revoked, func(context.Context) bool { return false }))
-
+			require.True(t, r.receiveInstallation(ctx, revoked))
 			c.DisplayName = "Renamed"
 			require.NoError(t, db.Save(ctx, c, c.Revision))
 			c.Revision++
-			require.False(t, r.receiveInstallation(ctx, msg, deliver), "old lease must be fenced")
+			require.False(t, r.receiveInstallation(ctx, msg))
 			msg.lease = "after"
 			require.NoError(t, db.Acquire(ctx, c, msg.lease))
-			changed := msg
-			changed.parent = "different-thread"
-			require.True(t, r.receiveInstallation(ctx, changed, deliver))
-			require.Equal(t, []string{"default"}, created)
-			require.True(t, r.receiveInstallation(ctx, msg, deliver))
-			require.True(t, r.receiveInstallation(ctx, msg, deliver))
+			msg.payload = []byte("changed")
+			require.True(t, r.receiveInstallation(ctx, msg))
+			now = now.Add(time.Second)
+			require.True(t, process())
 			require.Equal(t, []string{"default", other.ID}, created)
-
 			nativePolicy(t, ctx, db, other.ID, provider, nativeMode("inbound.sender", "off"))
-			revoked.lease = msg.lease
 			created = nil
-			require.True(t, r.receiveInstallation(ctx, revoked, deliver))
+			nativePolicy(t, ctx, db, other.ID, provider, nativeMode("inbound.sender", "all"))
+			require.True(t, process())
+			require.False(t, process())
 			require.Equal(t, []string{"default"}, created)
 		})
 	}
+}
+
+func TestChannelInboundAccessBetweenAttempts(t *testing.T) {
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			env := teststores.New(t)
+			db := env.ChannelConnections
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+			actor := discordTestMember(t, env, "sender")
+			c := channel.Connection{ID: "original", Provider: provider, Scope: provider, Account: "42", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots", Revision: 1}
+			msg := botMessage{connection: c.ID, provider: provider, scope: c.Scope, account: c.Account, id: "first", sender: "71", conversation: "123", kind: "channel", lease: "before", payload: []byte("body")}
+			switch provider {
+			case "slack":
+				msg.sender, msg.conversation = "U1", "C1"
+			case "telegram":
+				msg.kind, msg.conversation = "chat", "-123"
+			}
+			msg.target = msg.conversation
+			require.NoError(t, db.Save(ctx, c, 0))
+			require.NoError(t, db.Assign(ctx, "default", c.ID, true, false, 0))
+			require.NoError(t, db.Acquire(ctx, c, msg.lease))
+			allow := nativeMode("inbound.sender", "all")
+			allow.RunAs = actor
+			nativePolicy(t, ctx, db, "default", provider, allow, nativeMode("inbound."+msg.kind, "all"))
+			r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+			r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+			r.ConfigureConnections(db, nil, db.Authorize)
+			now := time.Now().Add(time.Second)
+			r.inboundNow = func() time.Time { return now }
+			require.True(t, r.receiveInstallation(ctx, msg))
+			require.True(t, r.processInbound(t.Context(), c.ID, msg.lease, func(context.Context, channel.Event, []byte) bool { return false }))
+			replacement := allow
+			replacement.RunAs = models.BootstrapUserID
+			nativePolicy(t, ctx, db, "default", provider, replacement)
+			nativePolicy(t, ctx, db, "default", provider, allow)
+			msg.id = "second"
+			require.True(t, r.receiveInstallation(ctx, msg))
+			require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", actor, "viewer"))
+			require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", actor, "editor"))
+			viewer := models.WithPrincipal(ctx, models.Principal{UserID: actor, OrgID: models.DefaultOrgID})
+			_, err := r.InboundMessages(viewer, "default")
+			require.Error(t, err)
+			rows, err := r.InboundMessages(ctx, "default")
+			require.NoError(t, err)
+			require.Len(t, rows, 2)
+			for _, row := range rows {
+				require.False(t, row.Retryable)
+				require.Error(t, r.ChangeInbound(viewer, "default", row.ID, row.Version, "dismiss"))
+				require.Error(t, r.ChangeInbound(ctx, "default", row.ID, row.Version, "retry"))
+			}
+			msg.id = "third"
+			require.True(t, r.receiveInstallation(ctx, msg))
+			c.Enabled = false
+			require.NoError(t, db.Save(ctx, c, c.Revision))
+			c.Revision++
+			require.NoError(t, db.(interface {
+				MarkBotDisconnected(context.Context, channel.Connection) error
+			}).MarkBotDisconnected(persistence.WithServerMaintenance(t.Context()), c))
+			now = now.Add(time.Hour)
+			resume := func(ctx context.Context, e channel.Event, _ []byte) bool {
+				require.Equal(t, "third", e.ID)
+				require.Equal(t, actor, e.Origin.Principal)
+				_, err := r.acceptBot(ctx, e, "task", func(persistence.Tx) (string, error) { return "accepted", nil })
+				require.NoError(t, err)
+				return true
+			}
+			require.False(t, r.processInbound(t.Context(), c.ID, msg.lease, resume))
+			c.Enabled = true
+			require.NoError(t, db.Save(ctx, c, c.Revision))
+			c.Revision++
+			msg.lease = "reconnected"
+			require.NoError(t, db.Acquire(ctx, c, msg.lease))
+			require.True(t, r.processInbound(t.Context(), c.ID, msg.lease, resume))
+			require.False(t, r.processInbound(t.Context(), c.ID, msg.lease, resume))
+		})
+	}
+}
+
+// Drive one claim at a time under the fixture clock.
+func (r *ChannelMessageRouter) processInbound(ctx context.Context, id, lease string, resume inboundResume) bool {
+	db, ok := r.connections.(inboundStore)
+	if !ok {
+		return false
+	}
+	e, payload, err := db.ClaimInbound(ctx, id, lease, r.inboundTime())
+	if err != nil || e.Claim == "" {
+		return false
+	}
+	r.handoffInbound(ctx, db, e, payload, resume)
+	return true
 }

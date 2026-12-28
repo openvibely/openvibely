@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -82,6 +83,7 @@ type outboundTelegramAuthorizedUserStore interface {
 }
 
 type ChannelMessageRouter struct {
+	inboundNow      func() time.Time
 	issueStore      persistence.AutomationStore
 	native          *NativeAccounts
 	xAccounts       *XAccounts

@@ -137,6 +137,10 @@ func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, projec
 			AND connection_id IN (SELECT id FROM channel_connections WHERE legacy=0)`, active, def, project, id, expected)); err != nil {
 		return err
 	}
+	if !active && channel.IsBot(provider) {
+		_, err := q.ExecContext(ctx, revokeInboundSQL+` AND connection_id=?`, project, id)
+		return err
+	}
 	if !active {
 		return files.recheckX(ctx, q, project, id, 0, 0)
 	}
@@ -386,6 +390,13 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 				return err
 			}
 		}
+		// Fence stale claims before invoking the work callback. A callback error
+		// rolls this state change back together with the provisional receipt.
+		if e.Claim != "" {
+			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_inbound_events SET status='accepted',payload=NULL,reason='',claim='',lease='',updated=unixepoch(),version=version+1 WHERE connection_id=? AND event_id=? AND project_id=? AND status='processing' AND claim=? AND lease=?`, o.ConnectionID, e.ID, o.Project, e.Claim, e.Lease)); err != nil {
+				return err
+			}
+		}
 		id, err := work(storeTx(q))
 		if err != nil {
 			return err
@@ -397,11 +408,6 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 		}
 		if err := rememberChannel(ctx, q, e.WorkKind, id, o); err != nil {
 			return err
-		}
-		if o.Provider == "telegram" && e.Kind == "message" {
-			if _, err := q.ExecContext(ctx, `DELETE FROM telegram_retries WHERE connection_id=? AND event_id=? AND project_id=?`, o.ConnectionID, e.ID, o.Project); err != nil {
-				return err
-			}
 		}
 		accepted = true
 		return channelChange(q.ExecContext(ctx, `UPDATE channel_receipts SET work_id=? WHERE connection_id=? AND kind=? AND event_id=? AND project_id=?`, id, o.ConnectionID, e.Kind, e.ID, o.Project))

@@ -249,6 +249,9 @@ func (s *SlackService) startInstallation(ctx context.Context, ready chan<- error
 		i.lease = lease
 	}
 	s.ctx, s.cancel = context.WithCancel(ctx)
+	if s.channelMessageRouter != nil {
+		go s.channelMessageRouter.runInbound(s.ctx, i.connection, i.lease, s.resumeSlack)
+	}
 	if i.app == "" {
 		s.running = true
 		return false, nil

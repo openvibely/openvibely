@@ -1137,6 +1137,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/channels/x/remove", h.handleXRemove)
 	e.POST("/channels/x/authorized-users", h.AddXAuthorizedUser)
 	e.DELETE("/channels/x/authorized-users/:id", h.RemoveXAuthorizedUser)
+	e.GET("/channels/inbound", h.channelInbound)
+	e.POST("/channels/inbound", h.channelInbound)
 	e.GET("/channels/permissions", h.channelPermissions)
 	e.POST("/channels/permissions", h.channelPermissions)
 	e.POST("/channels/account", h.manageNativeChannel)

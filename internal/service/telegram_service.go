@@ -784,7 +784,9 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 		text = fmt.Sprintf("User sent an attachment: %s", fileName)
 	}
 
-	applog.Infof("[telegram] chat message from user=%d text=%q hasAttachment=%v", userID, text, fileID != "")
+	if s.installation == nil {
+		applog.Infof("[telegram] chat message from user=%d text=%q hasAttachment=%v", userID, text, fileID != "")
+	}
 
 	projectID, managed := parentCtx.Value(botProjectKey{}).(string)
 	if s.installation != nil && (!managed || projectID == "") {

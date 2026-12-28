@@ -431,6 +431,8 @@ func (s *DiscordService) handleMessageCreate(ctx context.Context, sess *discordg
 		if err != nil || guild != msg.GuildID || (kind == "user") != incoming.IsDM || ctx.Err() != nil {
 			if ctx.Err() == nil && (err == nil || errors.Is(err, channel.ErrUnavailable)) {
 				s.recordDiscordDenial(ctx, msg.ID)
+			} else {
+				reportDiscordIntakeFailure(msg.ID)
 			}
 			return
 		}
@@ -470,8 +472,8 @@ type discordIncomingAttachment struct {
 	FileName    string
 	ContentType string
 	Size        int
-	URL         string
-	ProxyURL    string
+	URL         string `json:"-"`
+	ProxyURL    string `json:"-"`
 }
 
 func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
@@ -479,10 +481,6 @@ func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
 }
 func (s *DiscordService) processDiscordEvent(parent context.Context, msg discordIncomingMessage) {
 	if msg.ChannelID == "" || msg.UserID == "" || strings.TrimSpace(msg.Text) == "" {
-		return
-	}
-	if s.taskRepo == nil || s.execRepo == nil || s.llmConfigRepo == nil || s.llmSvc == nil || s.taskSvc == nil || s.projectRepo == nil {
-		applog.Infof("[discord] incoming message ignored: service dependencies are not fully configured")
 		return
 	}
 	ctx, cancel := context.WithTimeout(parent, discordProcessTimeout)
@@ -496,55 +494,56 @@ func (s *DiscordService) processDiscordEvent(parent context.Context, msg discord
 	}
 	event := botMessage{provider: "discord", scope: msg.GuildID, account: msg.BotID, sender: msg.UserID, conversation: msg.replyChannelID(), parent: msg.MessageID, kind: kind, target: target, id: msg.MessageID}
 	if s.installation != nil {
-		if s.channelMessageRouter == nil || ctx.Err() != nil || msg.BotID != s.installation.account || s.installation.id == "" || s.installation.lease == "" {
+		// Discord uses the thread channel itself as the conversation. Parent
+		// identifies the message being answered, never the ordering key.
+		event.connection, event.lease = s.installation.id, s.installation.lease
+		payload, err := json.Marshal(msg)
+		if err != nil || ctx.Err() != nil || msg.BotID != s.installation.account || event.connection == "" || event.lease == "" {
+			reportDiscordIntakeFailure(msg.MessageID)
 			return
 		}
-		event.connection, event.lease = s.installation.id, s.installation.lease
+		event.payload = payload
+		if _, done := s.channelMessageRouter.receiveBot(ctx, event, nil, nil); !done {
+			reportDiscordIntakeFailure(msg.MessageID)
+		}
+		return
 	}
-	// Discord gateway callbacks have no per-message negative acknowledgement.
-	for attempt := 0; attempt < 3; attempt++ {
-		managed, done := s.channelMessageRouter.receiveBot(ctx, event, func(ctx context.Context, project string) (context.Context, error) {
-			if s.installation != nil {
-				return ctx, authz.ErrDenied
-			}
-			ctx, err := s.senderPrincipalContext(ctx, msg.UserID)
+	if !s.discordHandoffReady() {
+		applog.Infof("[discord] incoming message ignored: service dependencies are not fully configured")
+		return
+	}
+	managed, _ := s.channelMessageRouter.receiveBot(ctx, event, func(ctx context.Context, project string) (context.Context, error) {
+		ctx, err := s.senderPrincipalContext(ctx, msg.UserID)
+		if err != nil {
+			return ctx, err
+		}
+		if s.requiresVerifiedDiscordIdentity() {
+			return s.authorizeSenderAction(ctx, project, msg.UserID)
+		}
+		if s.discordAuthRepo != nil {
+			ok, err := s.discordAuthRepo.IsAuthorizedAnywhere(ctx, msg.UserID)
 			if err != nil {
 				return ctx, err
 			}
-			if s.requiresVerifiedDiscordIdentity() {
-				return s.authorizeSenderAction(ctx, project, msg.UserID)
+			if !ok {
+				return ctx, authz.ErrDenied
 			}
-			if s.discordAuthRepo != nil {
-				ok, err := s.discordAuthRepo.IsAuthorizedAnywhere(ctx, msg.UserID)
-				if err != nil {
-					return ctx, err
-				}
-				if !ok {
-					return ctx, authz.ErrDenied
-				}
-			}
-			return ctx, nil
-		}, func(ctx context.Context) bool {
-			handed := false
-			s.ingestDiscordMessage(ctx, msg, func() { handed = true })
-			return handed
-		})
-		if !managed {
-			if attempt == 0 && s.installation == nil {
-				s.ingestDiscordMessage(ctx, msg, nil)
-			}
-			return
 		}
-		if done || attempt == 2 {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Duration(attempt+1) * time.Second):
-		}
+		return ctx, nil
+	}, func(ctx context.Context) bool {
+		handed := false
+		s.ingestDiscordMessage(ctx, msg, func() { handed = true })
+		return handed
+	})
+	if !managed {
+		s.ingestDiscordMessage(ctx, msg, nil)
 	}
 }
+
+func (s *DiscordService) discordHandoffReady() bool {
+	return s.taskRepo != nil && s.execRepo != nil && s.llmConfigRepo != nil && s.llmSvc != nil && s.taskSvc != nil && s.projectRepo != nil
+}
+
 func (s *DiscordService) ingestDiscordMessage(ctx context.Context, msg discordIncomingMessage, handoff func()) {
 	start := time.Now()
 	event, _ := ctx.Value(botDeliveryKey{}).(channel.Event)
@@ -598,6 +597,10 @@ func (s *DiscordService) ingestDiscordMessage(ctx context.Context, msg discordIn
 				return channelChatIngressDownloadResult{}, nil
 			}
 			attCtx, imgAtts, chatAtts, err := s.downloadDiscordAttachments(ctx, msg.Attachments)
+			if err != nil && s.installation != nil {
+				// Transport errors may contain the signed CDN URL.
+				err = errors.New("Discord attachment download failed")
+			}
 			return channelChatIngressDownloadResult{AttachmentContext: attCtx, ImageAttachments: imgAtts, ChatAttachments: chatAtts}, err
 		},
 		IncomingAttachmentsNeedVision: func() bool { return discordIncomingAttachmentsRequireVision(msg.Attachments) },

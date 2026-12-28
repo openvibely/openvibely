@@ -339,7 +339,10 @@ if view.ManagedBots {
 				</ul>
 			</div>
 		</div>
-		@CardListToolbar(collectionToolbarConfigWithState("channels", channelCardListState(view)))
+		if view.ManageInbound {
+ @InboundMessages(view.CurrentProjectID,view.Inbound)
+ }
+ @CardListToolbar(collectionToolbarConfigWithState("channels", channelCardListState(view)))
 			<!-- Active Channels -->
 			<div id="channel-card-list" data-card-pagination-list>
 				<div class="grid gap-4">

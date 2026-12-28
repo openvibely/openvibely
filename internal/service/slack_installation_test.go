@@ -26,9 +26,10 @@ import (
 // Only the in-process fake receives requests. Both workspaces deliberately
 // return the same team name, bot/user IDs, channel, file URL and thread.
 type slackInstallationFixture struct {
-	posts       chan string
-	socket      string
-	checkScopes bool
+	posts          chan string
+	socket         string
+	checkScopes    bool
+	failFileLookup bool
 }
 
 func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -80,6 +81,10 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 			return nil, io.ErrUnexpectedEOF
 		}
 		body = `{"ok":true,"channel":"C1","ts":"23.01"}`
+	case "/api/files.info":
+		if !f.failFileLookup && team == "T1" && req.FormValue("file") == "F1" {
+			body = `{"ok":true,"file":{"id":"F1","name":"note.txt","mimetype":"text/plain","url_private_download":"https://files.slack.com/attachment"}}`
+		}
 	case "/attachment":
 		body = "workspace " + team
 	default:
@@ -215,12 +220,14 @@ func TestSlackInstallationOAuthStaging(t *testing.T) {
 	verifySlackFixture(t, draft, "T1")
 }
 
-func TestSlackInstallationSocketAndEventIsolation(t *testing.T) {
+func newSlackQueueFixture(t *testing.T) (*SlackService, *slackInstallationFixture, *teststores.Env, context.Context, string, <-chan ChannelChatRunRequest) {
+	t.Helper()
 	p, env, _, _, _, _, project := newSlackSocketIngressTestService(t)
 	f := newSlackInstallationFixture(t, p)
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	db := env.ChannelConnections
-	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	p.SetUploadsDir(t.TempDir())
+	p.SetChatAttachmentRepo(env.ChatAttachments)
 	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
 	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
 	router.ConfigureConnections(db, nil, db.Authorize)
@@ -238,6 +245,13 @@ func TestSlackInstallationSocketAndEventIsolation(t *testing.T) {
 		require.NoError(t, db.Acquire(ctx, c, "lease-"+id))
 	}
 	nativePolicy(t, ctx, db, project, "slack", nativeMode("inbound.sender", "list"), nativeList("", "inbound.sender", "U1"), nativeMode("inbound.channel", "all"), nativeMode("inbound.user", "all"))
+	return p, f, env, ctx, project, calls
+}
+
+func TestSlackInstallationSocketAndEventIsolation(t *testing.T) {
+	p, f, env, ctx, project, calls := newSlackQueueFixture(t)
+	db := env.ChannelConnections
+	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
 	a, b := stagedSlack(t, p, "one", "a", true), stagedSlack(t, p, "two", "b", true)
 	verifySlackFixture(t, a, "T1")
 	verifySlackFixture(t, b, "T2")
@@ -282,12 +296,16 @@ func TestSlackInstallationSocketAndEventIsolation(t *testing.T) {
 	case req := <-calls:
 		require.Equal(t, "one", req.ReplyContext.ConnectionID)
 		require.Equal(t, "9.01", req.ReplyContext.SlackThreadTS)
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("missing first delivery", ack)
 	}
 	dm := slackevents.MessageEvent{ChannelType: "im", Channel: "D1", Text: "hello", User: "U1", TimeStamp: "10.01"}
 	send("T2", "U9", dm)
 	send("T2", "U9", dm)
+	require.Eventually(t, func() bool {
+		pending, err := env.ThreadInputs.ListPendingForChat(ctx, project)
+		return err == nil && len(pending) == 1
+	}, 5*time.Second, 10*time.Millisecond)
 	pending, err := env.ThreadInputs.ListPendingForChat(ctx, project)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -14,15 +15,18 @@ import (
 	"github.com/bwmarrin/discordgo"
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
 type discordFixture struct {
 	sync.Mutex
-	revoked bool
-	failAt  int
-	posts   []string
+	revoked            bool
+	failAt             int
+	posts              []string
+	downloads, lookups int
+	failLookup         bool
 }
 
 func (f *discordFixture) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -34,6 +38,15 @@ func (f *discordFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 	at := func(s string) bool { return strings.HasSuffix(path, s) }
 	code, body := 200, ""
 	switch {
+	case req.URL.Host == "cdn.discordapp.com" && at("/attachments/21/81/note.txt") && token == "" && req.URL.Query().Get("signature") == "fresh":
+		f.downloads++
+		body = "hello"
+	case bot == "101" && at("/channels/21/messages/80"):
+		f.lookups++
+		if f.failLookup {
+			return nil, context.DeadlineExceeded
+		}
+		body = `{"id":"80","author":{"id":"41"},"channel_id":"21","content":"edited","attachments":[{"id":"81","filename":"note.txt","size":5,"url":"https://cdn.discordapp.com/attachments/21/81/note.txt?signature=fresh"}]}`
 	case bot == "":
 		code, body = 401, `{"message":"redact me"}`
 	case at("/users/@me"):
@@ -80,7 +93,7 @@ func (f *discordFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 func discordInstall(t *testing.T, prototype *DiscordService, id, token string) *DiscordService {
 	t.Helper()
 	ctx := t.Context()
-	svc, err := prototype.NewInstallation(ctx, &botSettings{values: map[string]string{"connection_id": id, "lease": "lease-" + id, DiscordSettingBotToken: token}})
+	svc, err := prototype.NewInstallation(ctx, &botSettings{values: map[string]string{"connection_id": id, "lease": persistence.NewID(), DiscordSettingBotToken: token}})
 	require.NoError(t, err)
 	scope, bot, err := svc.VerifyInstallation(ctx)
 	require.NoError(t, err)
@@ -330,7 +343,7 @@ func discordRepeatedEvents(t *testing.T, authOff bool) {
 				require.NoError(t, err)
 				require.Equal(t, o, saved)
 			}
-		case <-time.After(time.Second):
+		case <-time.After(5 * time.Second):
 			t.Fatal("missing managed Discord run")
 		}
 	}
@@ -342,6 +355,10 @@ func discordRepeatedEvents(t *testing.T, authOff bool) {
 	}
 	emit(a)
 	emit(a)
+	require.Eventually(t, func() bool {
+		pending, err := env.ThreadInputs.ListPendingForChat(ctx, "default")
+		return err == nil && len(pending) == 1
+	}, 5*time.Second, 10*time.Millisecond)
 	for _, project := range []string{"default", second.ID} {
 		pending, err := env.ThreadInputs.ListPendingForChat(ctx, project)
 		require.NoError(t, err)
@@ -395,4 +412,162 @@ func TestDiscordInstallationInterruptedStart(t *testing.T) {
 			require.True(t, live.IsRunning())
 		})
 	}
+}
+
+func TestDiscordDurableGatewayRecovery(t *testing.T) {
+	env := teststores.New(t)
+	teststores.ClearLLMConfigs(t, env.LLMConfigs)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	db.(interface{ SetEmailAuthOff(bool) }).SetEmailAuthOff(true)
+	r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
+	r.ConfigureConnections(db, channel.NewManager(2, db), db.Authorize)
+	defer r.manager.Shutdown(ctx)
+	now := time.Now().Add(10 * time.Second)
+	r.inboundNow = func() time.Time { return now }
+	llm := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
+	worker := channelTestWorker(env)
+	proto := NewDiscordService(env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, NewTaskService(env.Tasks, env.Attachments, worker), llm, worker, env.DiscordAuth, env.DiscordTaskContexts)
+	f := &discordFixture{}
+	proto.httpClient = &http.Client{Transport: f}
+	proto.SetChatAttachmentRepo(env.ChatAttachments)
+	proto.SetUploadsDir(t.TempDir())
+	proto.SetThreadInputRepo(env.ThreadInputs)
+	calls := make(chan ChannelChatRunRequest, 8)
+	proto.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { calls <- req })
+	// Attach the router after opening so the test drives each claim itself.
+	bot := discordInstall(t, proto, "one", "a")
+	bot.SetChannelMessageRouter(r)
+	c := channel.Connection{Provider: "discord", Scope: "discord", ID: "one", Account: "101", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots", Revision: 1}
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, "default", c.ID, true, false, 0))
+	nativePolicy(t, ctx, db, "default", "discord", nativeMode("inbound.channel", "all"), nativeMode("inbound.sender", "all"), nativeMode("inbound.user", "all"))
+	require.NoError(t, db.Acquire(ctx, c, bot.installation.lease))
+	process := func() bool { return r.processInbound(ctx, c.ID, bot.installation.lease, bot.resumeDiscord) }
+	msg := &discordgo.MessageCreate{Message: &discordgo.Message{Author: &discordgo.User{ID: "41"}, ID: "80", GuildID: "1", ChannelID: "21", Content: "<@101> original", Attachments: []*discordgo.MessageAttachment{{ID: "81", Filename: "note.txt", ContentType: "text/plain", Size: 5, URL: "https://cdn.discordapp.com/expired?signature=secret"}}}}
+	emit := func() { bot.handleMessageCreate(ctx, bot.session, msg) }
+	emit()
+	msg.Content = "<@101> duplicate"
+	emit()
+	require.Zero(t, f.lookups, "intake should not fetch attachments")
+	require.True(t, process())
+	require.Equal(t, 1, f.downloads)
+	require.Empty(t, calls)
+	rows, err := r.InboundMessages(ctx, "default")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "model selection failed", rows[0].Reason)
+	require.Equal(t, 1, rows[0].Attempts)
+	require.False(t, process(), "backoff must survive duplicate intake")
+	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	msg.ID, msg.Attachments = "82", nil
+	emit()
+	require.False(t, process(), "next message cannot pass the failed head of the thread")
+	msg.ID, msg.GuildID, msg.ChannelID, msg.Content = "83", "", "24", "private"
+	emit()
+	require.True(t, process(), "an independent DM can progress")
+	expect := func(text, id string) {
+		t.Helper()
+		select {
+		case req := <-calls:
+			require.Equal(t, text, req.Message)
+			require.Equal(t, id, req.ReplyContext.DiscordMessageID)
+			require.Equal(t, c.ID, req.ReplyContext.ConnectionID)
+			if id == "80" {
+				require.Equal(t, "21", req.ReplyContext.DiscordThreadID)
+				require.Contains(t, req.AttachmentContext, "note.txt")
+				files, err := env.ChatAttachments.ListByExecution(ctx, req.ExecID)
+				require.NoError(t, err)
+				require.Len(t, files, 1)
+				data, err := os.ReadFile(files[0].FilePath)
+				require.NoError(t, err)
+				require.Equal(t, "hello", string(data))
+			}
+			require.NoError(t, env.Executions.Complete(ctx, req.ExecID, models.ExecCompleted, "done", "", 1, 1))
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing Discord run", id)
+		}
+	}
+	expect("private", "83")
+	bot.StopInstallation()
+	require.NoError(t, db.Release(ctx, c.ID, bot.installation.lease))
+	bot = discordInstall(t, proto, "one", "rotated")
+	bot.SetChannelMessageRouter(r)
+	require.NoError(t, db.Acquire(ctx, c, bot.installation.lease))
+	now = now.Add(2 * time.Second)
+	f.failLookup = true
+	require.True(t, process())
+	require.Empty(t, calls, "failed attachment lookup cannot hand off just the text")
+	rows, err = r.InboundMessages(ctx, "default")
+	require.NoError(t, err)
+	require.NotEmpty(t, rows)
+	require.Equal(t, "attachment download failed", rows[0].Reason)
+	f.failLookup = false
+	now = now.Add(3 * time.Second)
+	require.True(t, process())
+	expect("original", "80")
+	require.Equal(t, 3, f.lookups)
+	require.Equal(t, 2, f.downloads)
+	f.revoked = true
+	require.True(t, process())
+	f.revoked = false
+	msg.ID, msg.GuildID, msg.ChannelID, msg.Content = "82", "1", "21", "<@101> restored"
+	emit()
+	msg.ID = "80"
+	emit()
+	now = now.Add(time.Minute)
+	require.False(t, process(), "neither a rejected nor a handed-off message may be revived")
+	require.Empty(t, calls)
+	require.Empty(t, f.posts)
+}
+
+func TestDiscordInboundPayloadOmitsSignedURLs(t *testing.T) {
+	msg := discordIncomingMessage{Attachments: []discordIncomingAttachment{{ID: "81", FileName: "note.txt", URL: "https://cdn.discordapp.com/?secret", ProxyURL: "https://media.discordapp.net/?secret"}}}
+	raw, err := json.Marshal(msg)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "secret")
+	require.Contains(t, string(raw), "81")
+}
+
+func TestDiscordGatewayAdmissionOrder(t *testing.T) {
+	bot := discordInstall(t, &DiscordService{httpClient: &http.Client{Transport: &discordFixture{}}}, "one", "a")
+	require.True(t, bot.session.SyncEvents)
+	ready, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	got := make(chan string, 3)
+	bot.processIncomingMessageFn = func(msg discordIncomingMessage) {
+		if msg.MessageID == "51" {
+			<-release
+		}
+		got <- msg.MessageID
+	}
+	handler := bot.discordGatewayHandler(bot.ctx, ready)
+	emit := func(id, channel string) {
+		handler(bot.session, &discordgo.MessageCreate{Message: &discordgo.Message{Author: &discordgo.User{ID: "41"}, ID: id, GuildID: "1", ChannelID: channel, Content: "<@101> hello"}})
+	}
+	emit("51", "21")
+	emit("52", "21")
+	emit("53", "20")
+	require.Empty(t, got)
+	close(ready)
+	expect := func(id string) {
+		t.Helper()
+		select {
+		case actual := <-got:
+			require.Equal(t, id, actual)
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing gateway callback", id)
+		}
+	}
+	expect("53")
+	close(release)
+	expect("51")
+	expect("52")
 }

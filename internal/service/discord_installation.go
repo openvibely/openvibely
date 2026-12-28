@@ -109,7 +109,7 @@ func discordReadError(err error) error {
 }
 
 // Only definitive provider denials should consume a receipt. A failed
-// transport or throttled lookup may succeed when the gateway replays it.
+// transport or throttled lookup may succeed on a later retry.
 func discordLookupError(err error) error {
 	if err == nil {
 		return channel.ErrUnavailable
@@ -125,12 +125,14 @@ func discordLookupError(err error) error {
 }
 
 func (s *DiscordService) recordDiscordDenial(ctx context.Context, id string) {
-	if s.channelMessageRouter == nil || s.installation == nil || s.installation.lease == "" {
-		return
+	if s.channelMessageRouter != nil && s.installation != nil && s.installation.lease != "" {
+		if db, ok := s.channelMessageRouter.connections.(botStore); ok {
+			if _, err := db.BotEvent(persistence.WithServerMaintenance(ctx), s.installation.id, id, s.installation.lease, nil); err == nil {
+				return
+			}
+		}
 	}
-	if db, ok := s.channelMessageRouter.connections.(botStore); ok {
-		_, _ = db.BotEvent(persistence.WithServerMaintenance(ctx), s.installation.id, id, s.installation.lease, nil)
-	}
+	reportDiscordIntakeFailure(id)
 }
 
 func (s *DiscordService) StartInstallation() error {
@@ -159,14 +161,8 @@ func (s *DiscordService) StartInstallationContext(parent context.Context) error 
 	sess := s.session
 	account := s.installation.account
 	ready := make(chan struct{})
-	sess.AddHandler(func(session *discordgo.Session, msg *discordgo.MessageCreate) {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ready:
-			s.handleMessageCreate(ctx, session, msg)
-		}
-	})
+	sess.SyncEvents = true
+	sess.AddHandler(s.discordGatewayHandler(ctx, ready))
 	sess.AddHandler(func(_ *discordgo.Session, _ *discordgo.Disconnect) { cancel() })
 	s.mu.Unlock()
 	// discordgo.Open waits for HELLO and READY without a read deadline.
@@ -203,6 +199,9 @@ func (s *DiscordService) StartInstallationContext(parent context.Context) error 
 		return channel.ErrTerminal
 	}
 	s.running = true
+	if s.channelMessageRouter != nil {
+		go s.channelMessageRouter.runInbound(ctx, s.installation.id, lease, s.resumeDiscord)
+	}
 	close(ready)
 	s.mu.Unlock()
 	return nil

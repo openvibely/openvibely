@@ -196,6 +196,7 @@ type Ownership interface {
 	Release(context.Context, string, string) error
 }
 type Event struct {
+	Claim                                                                string `json:"-"`
 	Origin                                                               Origin
 	TargetKind, Route, Lease, Kind, ID, Checkpoint, Pagination, WorkKind string
 }
@@ -231,8 +232,11 @@ func SendDestinations() string {
 	return strings.Join(parts, ", ")
 }
 
-// TelegramRetry retains the input for one admitted project until handoff.
-type TelegramRetry struct {
-	EventID, Project, Reason string
-	Payload                  []byte
+// InboundSummary is the entire administrator projection. Never expose native
+// identifiers, message bodies, attachment references or raw provider errors.
+type InboundSummary struct {
+	ID, Provider, Connection, Project, Status, Reason string
+	Attempts                                          int
+	Received, Updated, Due, Version                   int64
+	Retryable                                         bool
 }

@@ -18,6 +18,11 @@ func (s *ChannelStore) BotCheckpoint(ctx context.Context, c channel.Connection, 
 	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE channel_runtime SET checkpoint=? WHERE connection_id=? AND lease=? AND expires>unixepoch() AND CAST(checkpoint AS INTEGER)<=? AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled AND revision=?)`, offset, c.ID, lease, n, c.ID, c.Revision))
 }
 func (s *ChannelStore) BotEvent(ctx context.Context, id, event, lease string, origins []channel.Origin) ([]channel.Origin, error) {
+	return s.StoreInbound(ctx, id, event, lease, origins, nil, "")
+}
+
+func (s *ChannelStore) StoreInbound(ctx context.Context, id, event, lease string, origins []channel.Origin, payload []byte, thread string) ([]channel.Origin, error) {
+	var saved []channel.Origin
 	raw, err := json.Marshal(origins)
 	if err != nil {
 		return nil, err
@@ -33,15 +38,52 @@ func (s *ChannelStore) BotEvent(ctx context.Context, id, event, lease string, or
 		if _, err := q.ExecContext(ctx, `INSERT OR IGNORE INTO channel_bot_events VALUES(?,?,?)`, id, event, raw); err != nil {
 			return err
 		}
-		return q.QueryRowContext(ctx, `SELECT origins FROM channel_bot_events WHERE connection_id=? AND event_id=?`, id, event).Scan(&raw)
+		if err := q.QueryRowContext(ctx, `SELECT origins FROM channel_bot_events WHERE connection_id=? AND event_id=?`, id, event).Scan(&raw); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			return err
+		}
+		if len(payload) == 0 {
+			return nil
+		}
+		// An admission from before upgrade may still await provider redelivery.
+		// Require the same route and grant before filling a missing payload.
+		live := make(map[string]channel.Origin, len(origins))
+		for _, o := range origins {
+			live[o.Project] = o
+		}
+		for _, o := range saved {
+			current, ok := o.WithCurrentRevision(live[o.Project])
+			if !ok || current != live[o.Project] {
+				continue
+			}
+			origin, err := json.Marshal(o)
+			if err != nil {
+				return err
+			}
+			if _, err = q.ExecContext(ctx, `INSERT INTO channel_inbound_events(connection_id,event_id,project_id,origin,conversation,thread,payload)
+ SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS (SELECT 1 FROM channel_receipts WHERE connection_id=?1 AND kind='message' AND event_id=?2 AND project_id=?3)
+ ON CONFLICT(connection_id,event_id,project_id) DO NOTHING`, id, event, o.Project, string(origin), o.Conversation, thread, payload); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	var saved []channel.Origin
-	err = json.Unmarshal(raw, &saved)
+
 	return saved, err
 }
+
+func (s *ChannelStore) inboundActor(d channel.Document, o channel.Origin) string {
+	if s.emailAuthOff {
+		return models.BootstrapUserID
+	}
+	return d.SenderActor(o.ConnectionID, o.Sender)
+}
+
 func (s *ChannelStore) BotActor(ctx context.Context, o channel.Origin) (models.Principal, error) {
 	var org string
 	if err := s.db.QueryRowContext(ctx, `SELECT org_id FROM project_organizations WHERE project_id=?`, o.Project).Scan(&org); err != nil {
@@ -52,10 +94,7 @@ func (s *ChannelStore) BotActor(ctx context.Context, o channel.Origin) (models.P
 	if err != nil {
 		return models.Principal{}, err
 	}
-	actor := d.SenderActor(o.ConnectionID, o.Sender)
-	if s.emailAuthOff {
-		actor = models.BootstrapUserID
-	}
+	actor := s.inboundActor(d, o)
 	if actor == "" || o.Principal != "" && actor != o.Principal || !canChannelAct(ctx, s.db, o.Project, actor, false) {
 		return models.Principal{}, channel.ErrUnavailable
 	}

@@ -318,13 +318,17 @@ func TestTelegramInstallationCollidingEventsAndTopicOrigins(t *testing.T) {
 		settings.checkpoint = func(ctx context.Context, v string) error {
 			return r.connections.(botStore).BotCheckpoint(ctx, c, settings.values["lease"], v)
 		}
-		require.ErrorIs(t, svc.pollInstallation(t.Context()), channel.ErrUnavailable)
+		require.ErrorIs(t, svc.pollTelegramUpdates(t.Context(), 0), channel.ErrUnavailable)
 		offset, _, err := db.Checkpoint(ctx, c.ID)
 		require.NoError(t, err)
 		require.Equal(t, "10", offset)
 		replacement, err := proto.NewInstallation(ctx, settings)
 		require.NoError(t, err)
 		require.True(t, replacement.receiveInstallationUpdate(t.Context(), 9, msg, 12))
+		require.Empty(t, calls)
+		require.True(t, r.processInbound(t.Context(), c.ID, settings.values["lease"], replacement.resumeTelegram))
+		require.True(t, replacement.receiveInstallationUpdate(t.Context(), 9, msg, 12))
+		require.False(t, r.processInbound(t.Context(), c.ID, settings.values["lease"], replacement.resumeTelegram))
 		select {
 		case call := <-calls:
 			require.Equal(t, c.ID, call.ReplyContext.ConnectionID)
@@ -370,6 +374,7 @@ func TestTelegramInstallationCollidingEventsAndTopicOrigins(t *testing.T) {
 		require.Empty(t, pending)
 		private.Text = "allowed private"
 		require.True(t, replacement.receiveInstallationUpdate(t.Context(), 10, private, 0))
+		require.True(t, r.processInbound(t.Context(), c.ID, settings.values["lease"], replacement.resumeTelegram))
 		select {
 		case call := <-calls:
 			require.Equal(t, c.ID, call.ReplyContext.ConnectionID)
@@ -462,7 +467,7 @@ func TestTelegramPollMissingModelRecovery(t *testing.T) {
 	proto.llmConfigRepo = telegramMissingModel{env.LLMConfigs}
 	svc, err := proto.NewInstallation(ctx, settings)
 	require.NoError(t, err)
-	require.ErrorIs(t, svc.pollInstallation(t.Context()), channel.ErrUnavailable)
+	require.ErrorIs(t, svc.pollTelegramUpdates(t.Context(), 0), channel.ErrUnavailable)
 	offset, _, err := db.Checkpoint(ctx, c.ID)
 	require.NoError(t, err)
 	require.Equal(t, "12", offset)
@@ -482,17 +487,28 @@ func TestTelegramPollMissingModelRecovery(t *testing.T) {
 			t.Fatal("expected project delivery", project)
 		}
 	}
+	require.Empty(t, calls)
+	now := time.Now()
+	r.inboundNow = func() time.Time { return now }
+	// Two project deliveries, a command notice, and a private message.
+	for range 4 {
+		require.True(t, r.processInbound(t.Context(), c.ID, lease, svc.resumeTelegram))
+	}
 	expectRun(other.ID)
-	store := db.(telegramRetryStore)
-	pending, err := store.TelegramRetries(ctx, c.ID, lease)
+	pending, err := r.InboundMessages(ctx, "default")
 	require.NoError(t, err)
 	require.Len(t, pending, 2)
-	require.Equal(t, "9", pending[0].EventID)
-	require.Equal(t, "11", pending[1].EventID)
+	var due int64
 	for _, item := range pending {
-		require.Equal(t, "default", item.Project)
+		require.Equal(t, "pending", item.Status)
 		require.Equal(t, "model selection failed", item.Reason)
+		require.Equal(t, 1, item.Attempts)
+		require.Greater(t, item.Due, item.Updated)
+		if item.Due > due {
+			due = item.Due
+		}
 	}
+	now = time.Unix(due, 0)
 
 	// Replace the listener after restoring model availability. A revoked DM
 	// must be retired while the original group message resumes exactly once.
@@ -511,19 +527,26 @@ func TestTelegramPollMissingModelRecovery(t *testing.T) {
 	}).installationClient
 	replacement, err := proto.NewInstallation(ctx, settings)
 	require.NoError(t, err)
-	require.NoError(t, svc.retryTelegramBatch(t.Context(), store, "lease-41"))
+	require.False(t, r.processInbound(t.Context(), c.ID, "lease-41", svc.resumeTelegram))
 	require.Empty(t, calls)
 	require.NoError(t, replacement.StartInstallationContext(t.Context()))
 	defer replacement.StopInstallation()
 	expectRun("default")
 	require.Eventually(t, func() bool {
-		pending, err := store.TelegramRetries(ctx, c.ID, lease)
-		return err == nil && len(pending) == 0
+		pending, err := r.InboundMessages(ctx, "default")
+		return err == nil && len(pending) == 1 && pending[0].Status == "failed" && !pending[0].Retryable
 	}, 2*time.Second, 10*time.Millisecond)
 	replacement.StopInstallation()
 	nativePolicy(t, ctx, db, "default", "telegram", nativeMode("inbound.user", "all"))
-	require.NoError(t, replacement.retryTelegramBatch(t.Context(), store, lease))
-	pending, err = store.TelegramRetries(ctx, c.ID, lease)
+	require.False(t, r.processInbound(t.Context(), c.ID, lease, replacement.resumeTelegram))
+	pending, err = r.InboundMessages(ctx, "default")
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, "failed", pending[0].Status)
+	require.False(t, pending[0].Retryable)
+	require.Error(t, r.ChangeInbound(ctx, "default", pending[0].ID, pending[0].Version, "retry"))
+	require.NoError(t, r.ChangeInbound(ctx, "default", pending[0].ID, pending[0].Version, "dismiss"))
+	pending, err = r.InboundMessages(ctx, "default")
 	require.NoError(t, err)
 	require.Empty(t, pending)
 	for _, pid := range []string{"default", other.ID} {
@@ -574,22 +597,26 @@ func TestTelegramAttachmentRetryAfterCheckpointFailure(t *testing.T) {
 	nativePolicy(t, ctx, db, "default", "telegram", nativeMode("inbound.sender", "all"), nativeMode("inbound.user", "all"))
 	svc, err := proto.NewInstallation(ctx, settings)
 	require.NoError(t, err)
-	store := db.(telegramRetryStore)
 	settings.checkpoint = func(context.Context, string) error { return channel.ErrConflict }
-	require.ErrorIs(t, svc.pollInstallation(t.Context()), channel.ErrConflict)
-	pending, err := store.TelegramRetries(ctx, c.ID, lease)
+	require.ErrorIs(t, svc.pollTelegramUpdates(t.Context(), 0), channel.ErrConflict)
+	pending, err := r.InboundMessages(ctx, "default")
 	require.NoError(t, err)
-	require.Empty(t, pending)
+	require.Len(t, pending, 1, "intake survives checkpoint failure")
+	require.Equal(t, 0, pending[0].Attempts)
 	settings.checkpoint = func(ctx context.Context, v string) error { return db.(botStore).BotCheckpoint(ctx, c, lease, v) }
-	require.ErrorIs(t, svc.pollInstallation(t.Context()), channel.ErrUnavailable)
-	pending, err = store.TelegramRetries(ctx, c.ID, lease)
+	require.ErrorIs(t, svc.pollTelegramUpdates(t.Context(), 0), channel.ErrUnavailable)
+	offset, _, err := db.Checkpoint(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, "2", offset)
+	require.True(t, r.processInbound(t.Context(), c.ID, lease, svc.resumeTelegram))
+	pending, err = r.InboundMessages(ctx, "default")
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	require.Equal(t, "attachment download failed", pending[0].Reason)
-	require.NotContains(t, string(pending[0].Payload), "41:fixture")
 	require.Empty(t, calls)
 	available = true
-	require.NoError(t, svc.retryTelegramBatch(t.Context(), store, lease))
+	require.NoError(t, r.ChangeInbound(ctx, "default", pending[0].ID, pending[0].Version, "retry"))
+	require.True(t, r.processInbound(t.Context(), c.ID, lease, svc.resumeTelegram))
 	select {
 	case call := <-calls:
 		require.Contains(t, call.AttachmentContext, "note.txt")
@@ -600,7 +627,56 @@ func TestTelegramAttachmentRetryAfterCheckpointFailure(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no recovered attachment")
 	}
-	pending, err = store.TelegramRetries(ctx, c.ID, lease)
+	pending, err = r.InboundMessages(ctx, "default")
 	require.NoError(t, err)
 	require.Empty(t, pending)
+}
+
+func TestTelegramInboundPayloadAndRoute(t *testing.T) {
+	ctx := t.Context()
+	svc, err := telegramTestPrototype(nil).NewInstallation(ctx, telegramSettingsForBot("41"))
+	require.NoError(t, err)
+	m := &tgbotapi.Message{
+		MessageID: 19, From: &tgbotapi.User{ID: 71, UserName: "same", FirstName: "private name"},
+		Chat:           &tgbotapi.Chat{ID: -900, Type: "supergroup", Title: "private title"},
+		ReplyToMessage: &tgbotapi.Message{Text: "unrelated history"},
+		Document:       &tgbotapi.Document{FileID: "stored-id", FileName: "note.txt"}, Caption: "review",
+	}
+	payload, err := telegramPayload(m, 12)
+	require.NoError(t, err)
+	for _, excluded := range []string{"41:fixture", "private name", "private title", "unrelated history"} {
+		require.NotContains(t, string(payload), excluded)
+	}
+	var input telegramRetryPayload
+	require.NoError(t, json.Unmarshal(payload, &input))
+	require.Equal(t, "stored-id", input.Message.Document.FileID)
+	require.Equal(t, "review", input.Message.Caption)
+	route, ok := svc.telegramRoute(&input.Message, input.Topic)
+	require.True(t, ok)
+	require.Equal(t, "12", route.thread)
+	require.Equal(t, "-900:12", route.target)
+	e := channel.Event{ID: "9", Kind: "message", Lease: "lease-41", TargetKind: "chat", Route: "-900:12",
+		Origin: channel.Origin{ConnectionID: "bot-41", Provider: "telegram", Scope: "telegram", Account: "41", Project: "default", Principal: "actor", Sender: "71", Conversation: "-900", Parent: "12", TargetKind: "chat", AdmissionTarget: "-900:12"}}
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: "actor"})
+	ctx = context.WithValue(ctx, botProjectKey{}, "default")
+	for _, mutate := range []func(*channel.Event){
+		func(e *channel.Event) { e.Origin.Account = "42" },
+		func(e *channel.Event) { e.Origin.Sender = "72" },
+		func(e *channel.Event) { e.Origin.Principal = "other" },
+		func(e *channel.Event) { e.Origin.Conversation = "-901" },
+		func(e *channel.Event) { e.Origin.Parent = "13" },
+		func(e *channel.Event) { e.Origin.AdmissionTarget = "-900:13" },
+		func(e *channel.Event) { e.Route = "-900:13" },
+	} {
+		changed := e
+		mutate(&changed)
+		failures := make(chan inboundFailure, 1)
+		attempt := context.WithValue(ctx, inboundFailureKey{}, failures)
+		require.False(t, svc.resumeTelegram(context.WithValue(attempt, botDeliveryKey{}, changed), changed, payload))
+		require.Len(t, failures, 1)
+		require.True(t, (<-failures).permanent)
+	}
+	m.Text, m.Entities = "/start", []tgbotapi.MessageEntity{{Type: "bot_command", Length: 100}}
+	_, ok = svc.telegramRoute(m, 12)
+	require.False(t, ok)
 }

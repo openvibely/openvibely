@@ -491,6 +491,11 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				if _, err := q.ExecContext(ctx, `INSERT INTO channel_permission_audit(project_id,provider,revision,actor,changes) VALUES(?,?,?,?,?)`, project, provider, rev+1, p.UserID, string(delta)); err != nil {
 					return err
 				}
+				if channel.IsBot(provider) {
+					if err := s.revokeInbound(ctx, q, project, provider, d); err != nil {
+						return err
+					}
+				}
 				if provider == "x" {
 					if err := files.recheckX(ctx, q, project, "", 0, rev+1); err != nil {
 						return err

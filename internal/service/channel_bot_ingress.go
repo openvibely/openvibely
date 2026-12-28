@@ -14,7 +14,8 @@ import (
 // Socket and long-poll adapters authenticate the receiving bot before routing.
 // No active-project selection or sender-supplied ID chooses a connection.
 type botMessage struct {
-	retryProject                                                             string // Only a previously admitted Telegram project may resume.
+	payload                                                                  []byte
+	thread                                                                   string
 	connection, lease                                                        string
 	provider, scope, account, sender, conversation, parent, kind, target, id string
 }
@@ -24,7 +25,7 @@ type telegramBotKey struct{}
 
 func (r *ChannelMessageRouter) receiveBot(ctx context.Context, msg botMessage, verify func(context.Context, string) (context.Context, error), deliver func(context.Context) bool) (managed, complete bool) {
 	if msg.connection != "" {
-		return true, r != nil && r.receiveInstallation(ctx, msg, deliver)
+		return true, r != nil && r.receiveInstallation(ctx, msg)
 	}
 	if r.ManagedBots() {
 		return true, false
@@ -121,10 +122,11 @@ func prepareBotHandoff(opts *channelChatIngressOptions, e channel.Event) {
 	first.OnExecutionCreateFailure, first.OnTaskCreateFailure, first.OnAttachmentLinkFailure = nil, nil, nil
 	opts.OnQueued, opts.OnQueueFailure, opts.OnModelSelectionFailed, opts.OnActiveLookupFailed = nil, nil, nil, nil
 	opts.OnAttachmentDownloadFailed, opts.OnQueuedAttachmentDownloadFailed, opts.OnAttachmentStoreFailed, opts.RecordAttachmentFailure = nil, nil, nil, nil
-	if e.Origin.Provider == "telegram" && e.Lease != "" {
-		opts.OnModelSelectionFailed = func(ctx context.Context, _ error) { recordTelegramFailure(ctx, "model selection failed") }
-		opts.OnAttachmentDownloadFailed = func(ctx context.Context, _ string) { recordTelegramFailure(ctx, "attachment download failed") }
-		opts.OnAttachmentStoreFailed = func(ctx context.Context, _ string) { recordTelegramFailure(ctx, "attachment storage failed") }
+	if e.Claim != "" {
+		opts.OnModelSelectionFailed = func(ctx context.Context, _ error) { failInbound(ctx, "model selection failed", false) }
+		opts.OnAttachmentDownloadFailed = func(ctx context.Context, _ string) { failInbound(ctx, "attachment download failed", false) }
+		opts.OnQueuedAttachmentDownloadFailed = opts.OnAttachmentDownloadFailed
+		opts.OnAttachmentStoreFailed = func(ctx context.Context, _ string) { failInbound(ctx, "attachment storage failed", false) }
 	}
 	opts.CreateQueuedInput = func(ctx context.Context, in *models.ThreadInput) (bool, error) {
 		if opts.ThreadInputRepo == nil {
@@ -171,7 +173,12 @@ type botStore interface {
 }
 
 func (r *ChannelMessageRouter) authorizeBotAction(ctx context.Context, o channel.Origin) (context.Context, error) {
-	bound := o.Principal != ""
+	return r.authorizeBotOrigin(ctx, o, o.Principal != "")
+}
+
+// New intake already persists provenance through Accept. Follow-ups instead
+// ask the task and input stores to inherit the existing origin.
+func (r *ChannelMessageRouter) authorizeBotOrigin(ctx context.Context, o channel.Origin, followup bool) (context.Context, error) {
 	db, ok := r.connections.(botStore)
 	if !ok || r.policy == nil {
 		return ctx, channel.ErrUnavailable
@@ -185,14 +192,14 @@ func (r *ChannelMessageRouter) authorizeBotAction(ctx context.Context, o channel
 	if err := r.requireProject(ctx, o.Project, authz.Edit); err != nil {
 		return ctx, err
 	}
-	if bound && o.Conversation != "" {
+	if followup && o.Conversation != "" {
 		ctx = persistence.WithFollowupOrigin(ctx, o)
 	}
 	return ctx, r.policy(ctx, channel.Action{Origin: o, Operation: "ingest", Kind: o.TargetKind, Target: o.AdmissionTarget})
 }
-func (r *ChannelMessageRouter) receiveInstallation(ctx context.Context, m botMessage, deliver func(context.Context) bool) bool {
-	db, ok := r.connections.(botStore)
-	if !ok || m.lease == "" || m.id == "" || m.sender == "" || m.conversation == "" {
+func (r *ChannelMessageRouter) receiveInstallation(ctx context.Context, m botMessage) bool {
+	db, ok := r.connections.(inboundStore)
+	if !ok || len(m.payload) == 0 || m.lease == "" || m.id == "" || m.sender == "" || m.conversation == "" {
 		return false
 	}
 	inventory := persistence.WithServerMaintenance(ctx)
@@ -200,16 +207,8 @@ func (r *ChannelMessageRouter) receiveInstallation(ctx context.Context, m botMes
 	if err != nil {
 		return false
 	}
-	type admission struct {
-		origin channel.Origin
-		actor  context.Context
-	}
-	admitted := make(map[string]admission, len(origins))
 	var eligible []channel.Origin
 	for _, o := range origins {
-		if m.retryProject != "" && o.Project != m.retryProject {
-			continue
-		}
 		if o.Provider != m.provider || o.Account != m.account || o.Scope != m.scope && !(m.provider == "discord" && o.Scope == "discord") {
 			return false
 		}
@@ -223,29 +222,8 @@ func (r *ChannelMessageRouter) receiveInstallation(ctx context.Context, m botMes
 		}
 		p, _ := models.PrincipalFromContext(actor)
 		o.Principal = p.UserID
-		admitted[o.Project] = admission{o, context.WithValue(actor, botProjectKey{}, o.Project)}
 		eligible = append(eligible, o)
 	}
-	saved, err := db.BotEvent(inventory, m.connection, m.id, m.lease, eligible)
-	if err != nil {
-		return false
-	}
-	complete := true
-	for _, original := range saved {
-		current, ok := admitted[original.Project]
-		if !ok {
-			continue
-		}
-		// A retry may cross a configuration edit. Only the revision may
-		// advance, never the original grant, principal or message route.
-		o, ok := original.WithCurrentRevision(current.origin)
-		if !ok || o != current.origin {
-			continue
-		}
-		e := channel.Event{Origin: o, ID: m.id, Lease: m.lease, Route: m.target, TargetKind: m.kind, Kind: "message"}
-		if !deliver(context.WithValue(current.actor, botDeliveryKey{}, e)) {
-			complete = false
-		}
-	}
-	return complete
+	_, err = db.StoreInbound(inventory, m.connection, m.id, m.lease, eligible, m.payload, m.thread)
+	return err == nil
 }

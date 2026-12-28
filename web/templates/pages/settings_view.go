@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
@@ -8,6 +9,8 @@ import (
 
 // ChannelsSettingsView contains all channel state rendered by the Channels settings page and fragment.
 type ChannelsSettingsView struct {
+	ManageInbound          bool
+	Inbound                []channel.InboundSummary
 	ManagedBots            bool
 	NativeAvailable        bool
 	NativeAccounts         []service.NativeAccount

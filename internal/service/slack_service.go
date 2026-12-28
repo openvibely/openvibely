@@ -916,19 +916,30 @@ func firstSlackAck(ackFns []func()) func() {
 	return func() {}
 }
 
-func (s *SlackService) processIncoming(ctx context.Context, msg slackIncomingMessage, ack func()) {
+func (msg slackIncomingMessage) botMessage() botMessage {
 	kind, target := "channel", msg.ChannelID
 	if strings.HasPrefix(target, "D") {
 		kind, target = "user", msg.UserID
 	}
-	event := botMessage{provider: "slack", scope: msg.TeamID, account: msg.BotID, sender: msg.UserID, conversation: msg.ChannelID, parent: msg.ThreadTS, kind: kind, target: target, id: msg.EventKey}
+	return botMessage{provider: "slack", scope: msg.TeamID, account: msg.BotID, sender: msg.UserID, conversation: msg.ChannelID, parent: msg.ThreadTS, kind: kind, target: target, id: msg.EventKey}
+}
+
+func (s *SlackService) processIncoming(ctx context.Context, msg slackIncomingMessage, ack func()) {
+	event := msg.botMessage()
 	if i := s.installation; i != nil {
-		if i.connection == "" || i.lease == "" || i.team != msg.TeamID || i.bot != msg.BotID ||
-			!slackUserTargetPattern.MatchString(msg.UserID) || !slackNativeTargetPattern.MatchString(msg.ChannelID) || !slackThreadPattern.MatchString(msg.ThreadTS) {
+		if i.connection == "" || i.lease == "" || i.team != msg.TeamID || i.bot != msg.BotID {
+			return
+		}
+		if !msg.validSlackRoute() {
 			ack()
 			return
 		}
-		event.connection, event.lease = i.connection, i.lease
+		event.connection, event.lease, event.thread = i.connection, i.lease, msg.ThreadTS
+		payload, err := json.Marshal(msg.inboundPayload())
+		if err != nil {
+			return
+		}
+		event.payload = payload
 	}
 	if managed, done := s.channelMessageRouter.receiveBot(ctx, event, func(ctx context.Context, project string) (context.Context, error) {
 		if s.installation != nil {
@@ -1407,6 +1418,10 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 	}
 	if s.taskRepo == nil || s.execRepo == nil || s.llmConfigRepo == nil || s.llmSvc == nil || s.taskSvc == nil || s.projectRepo == nil {
 		applog.Infof("[slack] incoming message ignored: service dependencies are not fully configured")
+		if s.installation != nil {
+			failInbound(parent, "provider unavailable", false)
+			return
+		}
 		onDurableHandoff() // Configuration errors are not transient event persistence failures.
 		return
 	}
@@ -1473,7 +1488,9 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 	if identity, ok := models.SlackIngressIdentityFromContext(ctx); ok && identity.ProjectID != projectID {
 		return
 	}
-	msg.Files = s.resolveSlackIncomingFilesForRouting(ctx, msg.Files)
+	if s.installation == nil {
+		msg.Files = s.resolveSlackIncomingFilesForRouting(ctx, msg.Files)
+	}
 	var recordAttachmentFailure func(context.Context, string, string)
 	if !asyncPreACKFailures {
 		recordAttachmentFailure = func(ctx context.Context, agentID, msgText string) {
@@ -1548,6 +1565,10 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 				return channelChatIngressDownloadResult{}, nil
 			}
 			attCtx, imgAtts, chatAtts, err := s.downloadSlackAttachmentsBounded(ctx, msg.Files)
+			if err != nil && s.installation != nil {
+				// Transport errors can include private file URLs.
+				err = errors.New("Slack attachment download failed")
+			}
 			return channelChatIngressDownloadResult{AttachmentContext: attCtx, ImageAttachments: imgAtts, ChatAttachments: chatAtts}, err
 		},
 		IncomingAttachmentsNeedVision:     func() bool { return slackIncomingFilesRequireVision(msg.Files) },
@@ -2045,9 +2066,11 @@ func (s *SlackService) downloadSlackFiles(ctx context.Context, files []slackInco
 	attachments := make([]models.ChatAttachment, 0, len(files))
 	for _, f := range files {
 		var err error
-		f, err = s.resolveSlackFileInfo(ctx, f)
-		if err != nil {
-			return nil, err
+		if s.installation == nil {
+			f, err = s.resolveSlackFileInfo(ctx, f)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if f.Size > slackMaxFileSize {
 			return nil, fmt.Errorf("file %q too large (%d bytes, max %d)", slackFileDisplayName(f), f.Size, slackMaxFileSize)

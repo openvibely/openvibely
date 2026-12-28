@@ -164,15 +164,17 @@ func (s *TelegramService) pollInstallation(ctx context.Context) error {
 			return channel.ErrTerminal
 		}
 	}
-	if store, ok := s.channelMessageRouter.connections.(telegramRetryStore); ok {
-		retryCtx, cancel := context.WithCancel(ctx)
-		stopped := make(chan struct{})
-		go func(resume bool) {
-			defer close(stopped)
-			s.runTelegramRetries(retryCtx, store, lease, resume)
-		}(offset > 0)
-		defer func() { cancel(); <-stopped }()
-	}
+	workerCtx, cancel := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		s.channelMessageRouter.runInbound(workerCtx, s.installation.id, lease, s.resumeTelegram)
+	}()
+	defer func() { cancel(); <-stopped }()
+	return s.pollTelegramUpdates(ctx, offset)
+}
+
+func (s *TelegramService) pollTelegramUpdates(ctx context.Context, offset int) error {
 	bot := s.telegramBotWithContext(ctx)
 	for ctx.Err() == nil {
 		res, err := bot.MakeRequest("getUpdates", tgbotapi.Params{"offset": strconv.Itoa(offset), "timeout": "30", "allowed_updates": `["message"]`})
@@ -211,55 +213,63 @@ func (s *TelegramService) pollInstallation(ctx context.Context) error {
 }
 
 func (s *TelegramService) receiveInstallationUpdate(ctx context.Context, id int, m *tgbotapi.Message, topic int) bool {
-	return s.routeTelegramUpdate(ctx, id, m, topic, "")
-}
-
-func (s *TelegramService) routeTelegramUpdate(ctx context.Context, id int, m *tgbotapi.Message, topic int, retryProject string) bool {
-	if m == nil || m.Chat == nil || m.From == nil || m.From.IsBot || m.From.ID <= 0 || m.SenderChat != nil || topic < 0 {
+	event, ok := s.telegramRoute(m, topic)
+	if !ok {
 		return true
 	}
-	switch m.Chat.Type {
-	case "private":
-		if m.Chat.ID != m.From.ID || topic != 0 {
-			return true
-		}
-	case "group":
-		if m.Chat.ID >= 0 || topic != 0 {
-			return true
-		}
-	case "supergroup":
-		if m.Chat.ID >= 0 {
-			return true
-		}
-	default:
-		return true
-	}
-
 	lease, err := s.settingsRepo.Get(ctx, "lease")
 	if err != nil || lease == "" || s.installation.id == "" {
 		return false
 	}
+	event.id, event.lease = strconv.Itoa(id), lease
+	event.payload, err = telegramPayload(m, topic)
+	if err != nil {
+		return false
+	}
+	managed, done := s.channelMessageRouter.receiveBot(ctx, event, nil, nil)
+	return managed && done
+}
+
+// Apply the same numeric identity and topic rules at intake and replay.
+func (s *TelegramService) telegramRoute(m *tgbotapi.Message, topic int) (botMessage, bool) {
+	if m == nil || m.Chat == nil || m.From == nil || m.From.IsBot || m.From.ID <= 0 || m.SenderChat != nil || topic < 0 {
+		return botMessage{}, false
+	}
+	switch m.Chat.Type {
+	case "private":
+		if m.Chat.ID != m.From.ID || topic != 0 {
+			return botMessage{}, false
+		}
+	case "group":
+		if m.Chat.ID >= 0 || topic != 0 {
+			return botMessage{}, false
+		}
+	case "supergroup":
+		if m.Chat.ID >= 0 {
+			return botMessage{}, false
+		}
+	default:
+		return botMessage{}, false
+	}
+	fileID, _, _, _ := extractTelegramAttachment(m)
+	if m.Text == "" && m.Caption == "" && fileID == "" {
+		return botMessage{}, false
+	}
+	// Command() slices Text using the provider-supplied entity length.
+	if m.IsCommand() && (m.Entities[0].Length < 2 || m.Entities[0].Length > len(m.Text) || m.Text[0] != '/') {
+		return botMessage{}, false
+	}
 	chat := strconv.FormatInt(m.Chat.ID, 10)
+	thread := threadIDString(topic)
 	event := botMessage{
 		provider: "telegram", scope: "telegram", account: strconv.FormatInt(s.bot.Self.ID, 10),
-		connection: s.installation.id, lease: lease, sender: strconv.FormatInt(m.From.ID, 10),
-		conversation: chat, parent: threadIDString(topic), kind: "chat", target: chat,
-		id: strconv.Itoa(id), retryProject: retryProject,
+		connection: s.installation.id, sender: strconv.FormatInt(m.From.ID, 10),
+		conversation: chat, parent: thread, thread: thread, kind: "chat", target: chat,
 	}
 	if topic > 0 {
-		event.target += ":" + event.parent
+		event.target += ":" + thread
 	}
-	managed, done := s.channelMessageRouter.receiveBot(ctx, event, nil, func(ctx context.Context) bool {
-		reason := s.tryTelegramHandoff(ctx, m)
-		if reason == "" {
-			return true
-		}
-		if retryProject != "" || ctx.Err() != nil {
-			return false
-		}
-		return s.deferTelegramMessage(ctx, m, topic, reason)
-	})
-	return managed && done
+	return event, true
 }
 
 func telegramDestination(chat, topic string) (int64, int, error) {
