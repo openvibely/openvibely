@@ -193,11 +193,16 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
   assert(crumb?.textContent===title&&crumb.getBoundingClientRect().height,'immediate title '+title);
   assert(editor?.disabled&&editor.closest('[inert]')&&editor.form.getBoundingClientRect().height&&!editor.form._chatInputInitialized,'visible inert composer');
   assert(spinner?.getBoundingClientRect().height&&spinner.getBoundingClientRect().bottom<=editor.form.getBoundingClientRect().top+1,'spinner above composer');
+  const box=spinner.getBoundingClientRect(), form=editor.form.getBoundingClientRect();
+  const top=crumb.closest('[data-page-header]').getBoundingClientRect().bottom;
+  assert(Math.abs(form.bottom-slot.getBoundingClientRect().bottom)<40,'loading composer not at bottom');
+  assert(Math.abs((box.top+box.bottom-top-form.top)/2)<16,'spinner not centered in conversation');
   assert(!editor.form.hasAttribute('hx-post')&&!editor.form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})),'premature send');
   return editor;
  };
- click(a);const firstEditor=opening(a,'First OV_TASK <b>');await wait(()=>input(a)?.closest('form')._chatInputInitialized);
+ click(a);const firstEditor=opening(a,'First OV_TASK <b>'),loadingBottom=firstEditor.form.getBoundingClientRect().bottom;await wait(()=>input(a)?.closest('form')._chatInputInitialized);
  assert(firstEditor===input(a)&&!firstEditor.disabled&&!firstEditor.closest('[inert]')&&!root(a).querySelector('.task-pane-loading'),'first composer replaced');
+ assert(Math.abs(firstEditor.form.getBoundingClientRect().bottom-loadingBottom)<2,'composer moved after loading');
  assert(root(a).querySelector('ov-task-checklist').dataset.task===a,'checklist owner');
  const first=input(a).form, picker=first.querySelector('.chat-model-select');
  await wait(()=>resumeModels);
