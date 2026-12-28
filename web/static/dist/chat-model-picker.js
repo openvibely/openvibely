@@ -875,6 +875,8 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     const s = state(btn);
     s.awaitingTaskControls = false;
     const saved = s.pending;
+    // Swarm controls save directly, outside the personal preference queue.
+    if (!job) s.directSavePending = true;
     if (job) {
       job.confirmed ??= {
         previous_agent_id: btn.dataset.savedAgent || 'auto',
@@ -898,6 +900,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
           btn.dataset.savedTier = job.confirmed.previous_tier;
         }
         if (s.pending !== saved) return;
+        s.directSavePending = false;
         s.error = "";
         s.permissionError = false;
         s.failedSave = false;
@@ -911,6 +914,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       },
       (err) => {
         if (s.pending !== saved) return;
+        s.directSavePending = false;
         // Every picker observing a Details save, including a reopened one,
         // must accept the inspector's rollback instead of retrying on Send.
         if (job?.model?.fromInspector) {
@@ -2044,7 +2048,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     // which loads preferences and writes the selection back to the server.
     applyTaskModel(btn, value, label, effort = "", tier = "") {
       const s = state(btn), form = btn.closest("form");
-      if (!s || s.selectionPending || s.failedSave || form.dataset.handoffDestination === "true") return;
+      if (!s || s.selectionPending || s.directSavePending || s.failedSave || form.dataset.handoffDestination === "true") return;
       const restoringSavedModel = btn.dataset.savedAgent === value;
       if (btn.hasAttribute('data-remember-task-model')) {
         // A board update can arrive while a newer local edit is debouncing or saving.
@@ -2077,11 +2081,9 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
           s.catalogError = '';
           updateCatalogSendLock(btn, false);
         }
-        if (btn.hasAttribute('data-remember-task-model')) {
-          s.savedControlsKey = key(model);
-          s.efforts[key(model)] = effort;
-          s.tiers[key(model)] = tier;
-        }
+        if (btn.hasAttribute('data-remember-task-model')) s.savedControlsKey = key(model);
+        s.efforts[key(model)] = effort;
+        s.tiers[key(model)] = tier;
         window._setChatCustomSelectValue(btn, value);
         sync(btn);
       } else {

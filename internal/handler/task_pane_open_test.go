@@ -458,3 +458,80 @@ func TestTaskPaneLiveModelBeforeDetailsInChrome(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskPaneLiveModelControlsInChrome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := handlerTestChromePath(t)
+	for _, role := range []models.SwarmRole{models.SwarmRoleParent, models.SwarmRoleWorker, models.SwarmRoleNone} {
+		t.Run("role="+string(role), func(t *testing.T) {
+			bus := events.NewBroadcaster()
+			stores := teststores.New(t, teststores.WithBroadcaster(bus))
+			env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+			env.Handler.SetDesktopMode(true)
+			first := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+			other := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) {
+				m.Provider = models.ProviderOpenAI
+				m.Model = "gpt-6.2-sol"
+				m.Name = "Other"
+				m.IsDefault = false
+			})
+			task := createTask(t, env.Handler, "default", "Live controls", func(task *models.Task) {
+				task.Category, task.SwarmRole, task.AgentID = models.CategoryBacklog, role, &first.ID
+			})
+			runner := `<script>addEventListener('load',async()=>{
+ const id='` + task.ID + `',first='` + first.ID + `',other='` + other.ID + `';
+ const wait=async fn=>{for(let i=0;i<250;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)};
+ const sock=new WebSocket('ws://'+location.host+'/events/ws');
+ let result='pass';try{
+  const board=()=>window.openVibelyTasks?.tasks.get(id);
+  await wait(()=>board()&&sock.readyState===1);
+  document.querySelector('[data-task-list-row="'+id+'"]').click();
+  const pane=()=>document.querySelector('[data-task-pane][data-task-id="'+id+'"]');
+  await wait(()=>pane()?.querySelector('.chat-model-select')?._ovModels&&!pane().querySelector('form.chat-input-container').dataset.modelCatalogPending);
+  const picker=pane().querySelector('.chat-model-select'),form=picker.form;
+  await picker._ovModelState.ready;
+  const input=form.querySelector('[name=message]');input.value='Draft';input.dispatchEvent(new Event('input',{bubbles:true}));
+  // Save from a separate connection and inspect the actual outgoing Send parameters.
+  async function update(name,model,effort,tier){
+   sock.send(JSON.stringify({id:name,op:'task_model_save',task_id:id,project_id:'default',model_save:{
+    user:document.documentElement.dataset.preferenceUserId,agent_id:model,reasoning_effort:effort,service_tier:tier}}));
+   await wait(()=>board().model_id===model&&(board().reasoning_effort||'')===effort&&(board().service_tier||'')===tier);
+  }
+  async function change(name,model,effort,tier){
+   await update(name,model,effort,tier);
+   let sent;
+   form.addEventListener('htmx:configRequest',e=>{if(e.target===form){e.preventDefault();sent=e.detail.parameters}},{once:true});
+   form.requestSubmit();await wait(()=>sent);
+   if(sent.agent_id!==model||sent.reasoning_effort!==effort||sent.service_tier!==tier)throw Error(name+' sent '+[sent.agent_id,sent.reasoning_effort,sent.service_tier]);
+   if(input.value!=='Draft')throw Error('lost draft');
+  }
+  await change('controls',first,'high','priority');
+  await change('switch',other,'medium','priority');
+  window.taskWorkspaceFor(pane()).openPanel('details');
+  await wait(()=>pane().querySelector('[data-workspace-role=task-detail-metrics]'));
+  await change('reset',other,'','');
+  await change('mounted',first,'high','priority');
+  if(!picker.hasAttribute('data-remember-task-model')){
+   // Delay the local speed edit while the other window publishes different settings.
+   const http=window.openVibelyHTTP;
+   let release;
+   window.openVibelyHTTP=async(url,opts)=>{
+    if(opts?.method==='POST'&&String(url).includes('model-settings'))await new Promise(resolve=>release=resolve);
+    return http(url,opts);
+   };
+   picker.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
+   await wait(()=>release);
+   await update('competing',first,'medium','priority');
+   if(form.elements.reasoning_effort.value!=='high'||form.elements.service_tier.value!=='default')throw Error('lost pending edit');
+   release();await picker._ovModelState.pending;window.openVibelyHTTP=http;
+   await wait(()=>board().service_tier==='default');
+   await change('after-save',first,'medium','priority');
+  }
+ }catch(e){result=String(e.stack||e)}sock.close();await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+			runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
+		})
+	}
+}

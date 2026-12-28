@@ -688,19 +688,21 @@ templ TaskWorkspaceScript() {
                 view && (view.dataset.taskCategory !== task.category ||
                     (metrics && (metrics.querySelector('[data-detail-property="agent_id"]')?.dataset.value !== (task.model_id || '') ||
                     metrics.querySelector('[data-detail-property="agent_definition_id"]')?.dataset.value !== (task.agent_id || ''))));
-            // The details editor normally propagates saved model changes to the composer.
-            if (!metrics && root.querySelector('[data-deferred-panel=details]')) {
-                const picker = view?.querySelector('.chat-model-select');
-                const model = task.model_id || 'auto';
-                // Swarm selections can be local to the composer. Only a changed assignment supersedes them.
-                const modelChanged = picker?.hasAttribute('data-remember-task-model')
-                    ? model !== (picker.dataset.savedAgent || 'auto') || previous?.reasoning_effort !== task.reasoning_effort || previous?.service_tier !== task.service_tier
-                    : previous ? model !== (previous.model_id || 'auto') || (task.model_auto && !previous.model_auto)
-                    : (task.model_id || task.model_auto) && model !== (view.dataset.taskAgent || 'auto');
-                if (picker && modelChanged) {
-                    const label = model === 'default' ? 'Default' : model === 'auto' ? 'Auto' : task.model || 'Unknown model';
-                    window.ovModelPicker?.applyTaskModel(picker, model, label, task.reasoning_effort, task.service_tier);
-                }
+            // Details propagates model changes once mounted. Swarm control-only edits
+            // also need to reach the composer when the Details row stays the same.
+            const picker = view?.querySelector('.chat-model-select');
+            const model = task.model_id || 'auto';
+            const remembers = picker?.hasAttribute('data-remember-task-model');
+            const controlsChanged = (previous?.reasoning_effort || '') !== (task.reasoning_effort || '') ||
+                (previous?.service_tier || '') !== (task.service_tier || '');
+            const updateControls = !remembers && controlsChanged && picker?.dataset.currentValue === model;
+            const modelChanged = remembers
+                ? model !== (picker.dataset.savedAgent || 'auto') || controlsChanged
+                : previous ? model !== (previous.model_id || 'auto') || (task.model_auto && !previous.model_auto)
+                : (task.model_id || task.model_auto) && model !== (view?.dataset.taskAgent || 'auto');
+            if (picker && (updateControls || (modelChanged && !metrics && root.querySelector('[data-deferred-panel=details]')))) {
+                const label = model === 'default' ? 'Default' : model === 'auto' ? 'Auto' : task.model || 'Unknown model';
+                window.ovModelPicker?.applyTaskModel(picker, model, label, task.reasoning_effort, task.service_tier);
             }
             root.dispatchEvent(new CustomEvent('task-inspector-changed', {detail:task}));
             if (changed) refreshThread();
