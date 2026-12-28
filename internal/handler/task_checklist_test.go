@@ -341,7 +341,11 @@ func TestTaskChecklistBrowser(t *testing.T) {
  $('.ov-mini [aria-label="Send message"]').click();
  check(quoted.endsWith('\n\nPlan the implementation. Wait for approval before making changes.\ncheck mobile'),'lost optional instruction');
  const sendQuote=()=>{
-   $('.ov-spark').click();choose('Custom');$('.ov-mini ov-editor').value='compare';
+   $('.ov-spark').click();
+   submitCustomQuote();
+ };
+ const submitCustomQuote=()=>{
+   choose('Custom');$('.ov-mini ov-editor').value='compare';
    $('.ov-mini [aria-label="Send message"]').click();
  };
  firstLine.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
@@ -357,7 +361,14 @@ func TestTaskChecklistBrowser(t *testing.T) {
    await new Promise(requestAnimationFrame);
    const button=$('.ov-spark');
    check(button && Math.abs(button.getBoundingClientRect().right+10-firstLine.getBoundingClientRect().left)<1,'missing table sparkle in gutter');
-   sendQuote();
+   button.click();
+   const [highlight]=CSS.highlights.get('ov-passage');
+   const scope=target.closest('thead') ? table : target.closest('tr');
+   const cells=scope.querySelectorAll('th,td');
+   check(highlight.startContainer.nodeType===Node.TEXT_NODE && cells[0].contains(highlight.startContainer) &&
+         highlight.endContainer.nodeType===Node.TEXT_NODE && cells[cells.length-1].contains(highlight.endContainer) &&
+         highlight.toString()===scope.textContent,'table highlight escaped cell text');
+   submitCustomQuote();
    check(quoted==='> Quoted context\n> '+expected+'\n\ncompare','table quote '+quoted);
  };
  await quoteCell(finding,'High\tLogin fails');

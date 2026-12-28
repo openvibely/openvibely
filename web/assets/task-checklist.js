@@ -464,6 +464,20 @@
         const wholeTable = !selected && node.matches('table');
         if (!selected) {
             range.selectNodeContents(node);
+            // WebKit can paint element-boundary highlights beyond a table or row.
+            // Anchor both ends in cell text, skipping whitespace between rows.
+            if (node.matches('table,tr')) {
+                const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
+                    acceptNode: n => n.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+                });
+                const first = text.firstChild();
+                text.currentNode = node;
+                const last = text.lastChild();
+                if (first && last) {
+                    range.setStart(first, 0);
+                    range.setEnd(last, last.length);
+                }
+            }
             const list = node.matches('ol,ul') ? node : node.matches('p,h1,h2,h3,h4,h5,h6') && node.nextElementSibling;
             if (wholeTable) {
                 nodes = [...node.querySelectorAll(':scope > tbody > tr')];
