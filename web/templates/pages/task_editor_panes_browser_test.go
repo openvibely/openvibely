@@ -18,7 +18,7 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><body><script src="/static/task-mentions.js"></script><script>window.saves=[];window.fetch=(url,options)=>new Promise((resolve,reject)=>{saves.push({url,options,resolve,reject});options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});</script>`)
+		fmt.Fprint(w, `<!doctype html><body><script src="/static/task-mentions.js"></script><script>window.saves=[];window.fetch=(url,options)=>url.startsWith('/api/tasks/git-targets?')?Promise.resolve(Response.json({project_default:'https://github.com/me/fork',repositories:[{name:'team/repo',url:'https://github.com/team/repo',upstream:true}],linked_pr:{repository:'https://github.com/team/repo',branch:'release'}})):new Promise((resolve,reject)=>{saves.push({url,options,resolve,reject});options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});</script>`)
 		ctx := components.WithTaskPane(r.Context())
 		for _, id := range []string{"left", "right"} {
 			task := &models.Task{ID: id, ProjectID: "project-" + id, Prompt: "prompt-" + id}
@@ -29,6 +29,11 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 			if err := TaskAutoMergePanel(task).Render(ctx, w); err != nil {
 				t.Error(err)
 			}
+			fmt.Fprint(w, `<form>`)
+			if err := TaskGitForm(task).Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+			fmt.Fprint(w, `</form>`)
 			if err := TaskDetailEditors(task, nil, nil).Render(ctx, w); err != nil {
 				t.Error(err)
 			}
@@ -75,9 +80,36 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 		b.waitFor("unrelated event preserves pending priority", `right.querySelector('[data-detail-property="priority"]').dataset.value`, "4")
 		b.evaluate(`saves[3].reject(new Error('offline'));saves[4].resolve(new Response(null,{status:200}));'settled'`)
 		b.waitFor("connection loss restores latest server value", `right.querySelector('[data-detail-property="priority"]').dataset.value`, "2")
+		b.evaluate(`window.repository=right.querySelector('[data-detail-property=auto_pr_target]');pick('auto_pr_target','upstream');'selected'`)
+		b.waitFor("repository saves on the same task", `String(!repository.hidden && saves[5]?.url===saves[1].url && saves[5].options.body.get('field')==='auto_pr_target' && saves[5].options.body.get('value')==='upstream:team/repo')`, "true")
+		b.evaluate(`saves[5].reject(new Error('no fork'));'rejected'`)
+		b.waitFor("failed repository save rolls back", `repository.dataset.value`, "inherit")
+		b.evaluate(`right.dispatchEvent(new CustomEvent('task-inspector-changed',{detail:{git_auto_action:'merge',auto_pr_target:'project'}}));'merge'`)
+		b.waitFor("local merge hides repository", `String(repository.hidden && !repository.getClientRects().length)`, "true")
+		b.evaluate(`right.dispatchEvent(new CustomEvent('task-inspector-changed',{detail:{git_auto_action:'create_pr',auto_pr_target:'inherit',merge_target_branch:'main'}}));'linked'`)
+		b.waitFor("linked PR leaves Auto-PR editable", `String(!repository.hidden && !repository.disabled && repository.querySelector('[data-property-label]').textContent==='me/fork' && right.querySelector('[data-detail-property=merge_target_branch]:enabled [data-property-label]')?.textContent==='main')`, "true")
+		b.waitFor("task edit form uses the automatic destination", `String(right.querySelector('[name=auto_pr_target]:enabled')?.value==='inherit' && right.querySelector('[name=merge_target_branch]:enabled')?.value==='main')`, "true")
+		b.evaluate(`window.targetReads=[];window.openVibelyJSON=(mode,url,options)=>{
+   if(mode!=='git_targets')return fetch(url,options);
+   targetReads.push(url);
+   return Promise.resolve(Response.json({project_default:'https://github.com/team/current',default_branch:'trunk',repositories:[{name:'team/current',url:'https://github.com/team/current',upstream:true,default_branch:'release'}]}));
+  }; repository.click();'refresh'`)
+		b.waitFor("opening the picker refreshes the inherited repository without changing the branch", `String(targetReads.length===1 && targetReads[0]==='/api/tasks/git-targets?project_id=project-right' && repository.dataset.value==='inherit' && repository.querySelector('[data-property-label]').textContent==='team/current' && right.querySelector('[data-detail-property=merge_target_branch]').dataset.value==='main' && saves.length===6)`, "true")
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
+		b.evaluate(`right.dispatchEvent(new CustomEvent('task-inspector-changed',{detail:{auto_pr_target:'inherit',merge_target_branch:''}}));'default'`)
+		b.waitFor("normal inspector updates reuse the refreshed branch names", `String(targetReads.length===1 && right.querySelector('[data-detail-property=merge_target_branch] [data-property-label]').textContent==='trunk' && right.querySelector('[data-pr-target-note]').textContent.includes('release'))`, "true")
+		b.evaluate(`right.dispatchEvent(new Event('task-pane-visibility'));'visible'`)
+		b.waitFor("returning to the pane rechecks the project default", `String(targetReads.length===2)`, "true")
+		b.evaluate(`right.dispatchEvent(new CustomEvent('task-inspector-changed',{detail:{auto_pr_target:'upstream',auto_pr_target_url:'https://github.com/team/old'}}));'renamed'`)
+		b.waitFor("inspector keeps saved repository and offers current upstream", `String(repository.querySelector('[data-property-label]').textContent==='team/old' && right.querySelector('[data-options=auto_pr_target] [data-value=upstream]').textContent==='team/current')`, "true")
+		b.evaluate(`pick('auto_pr_target','upstream');'refresh'`)
+		b.waitFor("explicit refresh submits the selected parent", `String(saves[6]?.options.body.get('value')==='upstream:team/current' && repository.querySelector('[data-property-label]').textContent==='team/current')`, "true")
+		b.evaluate(`saves[6].reject(new Error('parent changed'));'rejected'`)
+		b.waitFor("rejected refresh restores the saved URL", `repository.querySelector('[data-property-label]').textContent`, "team/old")
 		b.evaluate(`pick('priority','3');right.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement',{detail:{elt:right}}));right.remove();'closed'`)
-		b.waitFor("save survives closing its task before dispatch", `String(saves.length===6 && saves[5].url===saves[1].url && saves[5].options.body.get('value')==='3')`, "true")
-		b.evaluate(`saves[5].resolve(new Response(null,{status:200}));'done'`)
+		b.waitFor("save survives closing its task before dispatch", `String(saves.length===8 && saves[7].url===saves[1].url && saves[7].options.body.get('value')==='3')`, "true")
+		b.evaluate(`saves[7].resolve(new Response(null,{status:200}));'done'`)
 
 	})
 }

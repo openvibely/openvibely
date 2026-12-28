@@ -148,8 +148,8 @@ func TestTaskChangesWorktreeContent_RendersLinkedPRAction(t *testing.T) {
 	if !strings.Contains(out, `target="_blank"`) {
 		t.Fatal("expected View PR anchor to use target=\"_blank\" so the desktop bridge can intercept it")
 	}
-	if strings.Contains(out, `data-changes-pr-transport hx-post=`) {
-		t.Fatal("linked task must not render a Create PR transport")
+	if !strings.Contains(out, `data-changes-pr-transport hx-post=`) {
+		t.Fatal("linked task must still allow publication to another destination")
 	}
 	for _, want := range []string{`data-linked-pr="true"`, `data-linked-pr-action aria-disabled="true" tabindex="-1" href=`, `rel="noopener noreferrer"`, `data-changes-primary disabled aria-disabled="true" aria-busy="true" hidden`, `data-changes-settings-toggle`} {
 		if !strings.Contains(out, want) {

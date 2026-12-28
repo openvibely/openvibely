@@ -40,7 +40,7 @@ func (h *Handler) UpdateTaskDetailProperty(c echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	}
 	switch field {
-	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
+	case "git_auto_action", "git_auto_trigger", "auto_pr_target", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
 		return render(c, http.StatusOK, pages.TaskAutoMergePanel(task))
 	case "prompt":
 		return render(c, http.StatusOK, pages.TaskPromptPanel(task))
@@ -64,7 +64,7 @@ var actTaskPropertyChecked = defineAction("task.property.checked", taskPropertyO
 func taskPropertyOwner(h *Handler, ctx context.Context, a taskPropertyArgs) (string, authz.Permission, error) {
 	id, permission, err := a.TaskRef.owner(h, ctx)
 	switch a.Field {
-	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
+	case "git_auto_action", "git_auto_trigger", "auto_pr_target", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
 		permission = authz.Manage
 	}
 	return id, permission, err
@@ -77,17 +77,28 @@ func updateTaskProperty(h *Handler, ctx context.Context, a taskPropertyArgs) (*m
 	}
 	value := a.Value
 	switch a.Field {
-	case "git_auto_action", "git_auto_trigger", "merge_target_branch":
+	case "git_auto_action", "git_auto_trigger", "auto_pr_target", "merge_target_branch":
+		if value == "" && a.Field != "merge_target_branch" {
+			return nil, statusErr(http.StatusBadRequest, "Missing Git setting")
+		}
 		switch a.Field {
 		case "git_auto_action":
 			task.GitAutoAction = value
 		case "git_auto_trigger":
 			task.GitAutoTrigger = value
+		case "auto_pr_target":
+			if task.GitAutoAction != models.GitCreatePR {
+				return nil, statusErr(http.StatusBadRequest, "Select Create PR and a repository.")
+			}
+			target, err := h.resolveAutoPRTarget(ctx, task.ProjectID, value, nil)
+			if err != nil {
+				return nil, err
+			}
+			if target != nil {
+				value = *target
+			}
 		default:
 			task.MergeTargetBranch = value
-		}
-		if value == "" && a.Field != "merge_target_branch" {
-			return nil, statusErr(http.StatusBadRequest, "Missing Git setting")
 		}
 		if err := task.NormalizeGitSettings(); err != nil {
 			return nil, statusErr(http.StatusBadRequest, err.Error())
@@ -180,13 +191,13 @@ func updateTaskProperty(h *Handler, ctx context.Context, a taskPropertyArgs) (*m
 		ctx = persistence.WithTaskEditBase(ctx, task.ID, *a.OriginalPrompt)
 	}
 	if err := h.taskRepo.UpdateDetailProperty(ctx, task.ID, a.Field, value); err != nil {
-		if errors.Is(err, persistence.ErrTaskEditConflict) {
+		if errors.Is(err, persistence.ErrTaskEditConflict) || errors.Is(err, models.ErrAutoPRTargetLocked) {
 			return nil, statusErr(http.StatusConflict, err.Error())
 		}
 		return nil, err
 	}
 	switch a.Field {
-	case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
+	case "git_auto_action", "git_auto_trigger", "auto_pr_target", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
 		return h.loadTask(ctx, task.ID)
 	case "prompt":
 		task.Prompt = value
@@ -225,4 +236,62 @@ func (h *Handler) GetGitBranches(c echo.Context) error {
 	}
 	c.Response().Header().Set("Cache-Control", "no-store")
 	return c.JSON(http.StatusOK, branches)
+}
+
+// Auto-PR uses the composer's GitHub choices, but its base is a local worktree
+// branch. Reading the choices must not apply the user's manual PR preferences.
+type gitTargets struct {
+	Repositories   []changesRepositoryChoice `json:"repositories"`
+	ProjectDefault string                    `json:"project_default"`
+	DefaultBranch  string                    `json:"default_branch"`
+	LinkedPR       *changesActionPreferences `json:"linked_pr,omitempty"`
+	Unavailable    bool                      `json:"unavailable,omitempty"`
+}
+
+var actGitTargets = defineAction("task.git-targets", func(h *Handler, ctx context.Context, a TaskRef) (string, authz.Permission, error) {
+	if a.TaskID != "" {
+		return a.checkProject(viewTask(h, ctx, a.TaskID))
+	}
+	return a.ProjectID, authz.View, nil
+}, func(h *Handler, ctx context.Context, a TaskRef) (gitTargets, error) {
+	var result gitTargets
+	project, err := h.projectRepo.GetByID(ctx, a.ProjectID)
+	if err != nil || project == nil {
+		return result, err
+	}
+	result.DefaultBranch, err = service.DefaultAutoPRBranch(ctx, h.settingsRepo, project)
+	if err != nil {
+		return result, err
+	}
+	choices, source, lookupErr := h.changesRepositories(ctx, project)
+	result.Unavailable = lookupErr != nil
+	if source == nil {
+		if ref, parseErr := service.ParseGitHubRepoURL(project.RepoURL); parseErr == nil {
+			source = &ref
+		}
+	}
+	if len(choices) == 0 && source != nil {
+		choices = []changesRepositoryChoice{{URL: source.HTMLURL, Name: source.FullName}}
+	}
+	result.Repositories = choices
+	result.ProjectDefault = project.AutoPRTargetURL
+	if result.ProjectDefault == "" && source != nil {
+		result.ProjectDefault = source.HTMLURL
+	}
+	result.LinkedPR, err = h.linkedPRTarget(ctx, a.TaskID, source)
+	return result, err
+})
+
+// GetGitTargets resolves repository names for task, schedule and webhook editors.
+func (h *Handler) GetGitTargets(c echo.Context) error {
+	id, err := h.getCurrentProjectID(c)
+	if err != nil {
+		return err
+	}
+	targets, err := actGitTargets(h, c.Request().Context(), TaskRef{ProjectID: id, TaskID: c.QueryParam("task_id")})
+	if err != nil {
+		return actionHTTPError(err)
+	}
+	c.Response().Header().Set("Cache-Control", "no-store")
+	return c.JSON(http.StatusOK, targets)
 }

@@ -20,6 +20,7 @@ import (
 type changesGitHubProvider struct {
 	*fakeGitHubService
 	calls       int
+	parentURL   string
 	upstreamErr error
 	sourceErr   error
 }
@@ -30,7 +31,11 @@ func (p *changesGitHubProvider) RepositoryOptions(_ context.Context, repo *servi
 		if p.sourceErr != nil {
 			return nil, p.sourceErr
 		}
-		parent, _ := service.ParseGitHubRepoURL("https://github.com/maintainer/original")
+		url := p.parentURL
+		if url == "" {
+			url = "https://github.com/maintainer/original"
+		}
+		parent, _ := service.ParseGitHubRepoURL(url)
 		return &service.GitHubRepositoryOptions{DefaultBranch: "main", Parent: &parent}, nil
 	}
 	if p.upstreamErr != nil {
@@ -82,6 +87,11 @@ func TestChangesActionSettingsDefaultPersistAndScope(t *testing.T) {
 	if defaults.Preferences.Mode != "pr" || defaults.Preferences.Repository != "https://github.com/maintainer/original" || defaults.Preferences.Branch != "trunk" {
 		t.Fatalf("wrong fork defaults: %+v", defaults)
 	}
+	// The last created PR and Auto-PR settings are independent of the composer.
+	require.NoError(t, h.taskRepo.UpdateDetailProperty(ctx, tasks[0].ID, "git_auto_action", models.GitCreatePR))
+	require.NoError(t, h.taskRepo.UpdateDetailProperty(ctx, tasks[0].ID, "auto_pr_target", defaults.Preferences.Repository))
+	require.NoError(t, h.taskRepo.UpdateDetailProperty(ctx, tasks[0].ID, "merge_target_branch", "main"))
+	require.NoError(t, h.taskPullRequestRepo.Upsert(ctx, &models.TaskPullRequest{TaskID: tasks[0].ID, PRNumber: 42, PRURL: defaults.Preferences.Repository + "/pull/42", PRState: "open", BaseBranch: "main"}))
 	selected := defaults.Preferences
 	selected.Repository = project.RepoURL
 	selected.Branch = "release"
@@ -96,6 +106,16 @@ func TestChangesActionSettingsDefaultPersistAndScope(t *testing.T) {
 	if get(tasks[0]).Preferences != selected || get(tasks[1]).Preferences != defaults.Preferences {
 		t.Fatal("saving must change only the selected task")
 	}
+	auto, err := h.taskRepo.GetByID(ctx, tasks[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, defaults.Preferences.Repository, *auto.AutoPRTargetURL)
+	require.Equal(t, "main", auto.MergeTargetBranch)
+	require.NoError(t, h.taskRepo.UpdateDetailProperty(ctx, auto.ID, "merge_target_branch", "develop"))
+	require.Equal(t, selected, get(auto).Preferences)
+	latest, err := h.taskPullRequestRepo.GetByTaskID(ctx, auto.ID)
+	require.NoError(t, err)
+	require.Equal(t, 42, latest.PRNumber)
+	require.Equal(t, "main", latest.BaseBranch)
 	next := &models.Task{ProjectID: project.ID, Title: "Three", Category: models.CategoryBacklog, Status: models.StatusCompleted}
 	if err := h.taskRepo.Create(ctx, next); err != nil {
 		t.Fatal(err)
@@ -359,4 +379,48 @@ func TestLocalChangesBranchesIgnoresMatchingTag(t *testing.T) {
 	branches, err := service.LocalChangesBranches(t.Context(), dir)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"main", "release"}, branches)
+}
+
+func TestGitTargets(t *testing.T) {
+	ctx := targetOwnerContext(t)
+	h, e, _, _ := setupTestHandlerWithStores(t)
+	p := &models.Project{Name: "Contribution", RepoPath: createHandlerTestGitRepo(t), RepoURL: "https://github.com/contributor/fork", AutoPRTargetURL: "https://github.com/maintainer/original"}
+	require.NoError(t, h.projectSvc.Create(ctx, p))
+	provider := &changesGitHubProvider{fakeGitHubService: &fakeGitHubService{resolveRepoFn: func(_ context.Context, raw, path string) (*service.GitHubRepoRef, error) {
+		ref, err := service.ParseGitHubRepoURL(raw)
+		return &ref, err
+	}}}
+	h.SetGitHubService(provider)
+	get := func(taskID string) gitTargets {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/tasks/git-targets?project_id="+p.ID+"&task_id="+taskID, nil))
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		var targets gitTargets
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &targets))
+		return targets
+	}
+	// New databases seed the target with main. Clear it to exercise both fallbacks.
+	require.NoError(t, h.settingsRepo.Set(ctx, "worktree_merge_target", ""))
+	targets := get("")
+	require.Len(t, targets.Repositories, 2)
+	require.Equal(t, "maintainer/original", targets.Repositories[0].Name)
+	require.Equal(t, "contributor/fork", targets.Repositories[1].Name)
+	require.Equal(t, p.AutoPRTargetURL, targets.ProjectDefault)
+	require.Equal(t, service.GetDefaultBranch(p.RepoPath), targets.DefaultBranch)
+	p.RepositorySync = models.RepositorySync{Mode: models.SyncFastForward, Remote: "origin", Trigger: models.SyncBeforeTask, Branch: "develop"}
+	require.NoError(t, h.projectRepo.UpdateSettings(ctx, p))
+	require.Equal(t, "develop", get("").DefaultBranch)
+	require.NoError(t, h.settingsRepo.Set(ctx, "worktree_merge_target", "release"))
+	require.Equal(t, "release", get("").DefaultBranch)
+	task := &models.Task{ProjectID: p.ID, Title: "Linked", Category: models.CategoryActive, Status: models.StatusCompleted}
+	require.NoError(t, h.taskRepo.Create(ctx, task))
+	require.NoError(t, h.taskPullRequestRepo.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 4, PRURL: p.RepoURL + "/pull/4", PRState: "open", BaseBranch: "release"}))
+	provider.sourceErr = errors.New("offline")
+	linked := get(task.ID)
+	require.True(t, linked.Unavailable)
+	require.NotNil(t, linked.LinkedPR)
+	require.Equal(t, p.RepoURL, linked.LinkedPR.Repository)
+	require.Equal(t, "release", linked.LinkedPR.Branch)
+	_, err := actGitTargets(h, ctx, TaskRef{ProjectID: "different", TaskID: task.ID})
+	require.Error(t, err)
 }

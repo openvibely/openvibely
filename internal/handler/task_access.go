@@ -148,7 +148,7 @@ func (h *Handler) authorizeTaskResource(c echo.Context) error {
 		permission = authz.Manage
 	case path == "/tasks/:taskId/details/property":
 		switch c.FormValue("field") {
-		case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
+		case "git_auto_action", "git_auto_trigger", "auto_pr_target", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
 			permission = authz.Manage
 		}
 	case path == "/tasks/:taskId" && c.Request().Method == http.MethodPut:
@@ -163,6 +163,7 @@ func (h *Handler) authorizeTaskResource(c echo.Context) error {
 		}
 		if (c.FormValue("git_auto_action") != "" && c.FormValue("git_auto_action") != full.GitAutoAction) || (c.FormValue("git_auto_trigger") != "" && c.FormValue("git_auto_trigger") != full.GitAutoTrigger) || (c.FormValue("auto_merge_present") != "" && formBoolEnabled(c, "auto_merge", false) != full.AutoMerge) ||
 			(c.FormValue("auto_merge_on_goal_achieved_present") != "" && formBoolEnabled(c, "auto_merge_on_goal_achieved", false) != full.AutoMergeOnGoalAchieved) ||
+			(c.FormValue("auto_pr_target") != "" && c.FormValue("auto_pr_target") != full.AutoPRTarget()) ||
 			(c.FormValue("merge_target_branch") != "" && c.FormValue("merge_target_branch") != full.MergeTargetBranch) {
 			permission = authz.Manage
 		}

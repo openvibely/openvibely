@@ -57,6 +57,7 @@ type XMention struct {
 
 type XStore interface {
 	XKeyProbe(context.Context) (*XGrant, error)
+	XBindLocalSenders(context.Context) error
 	XSavePoll(context.Context, channel.Connection, string, string, string) error
 	XAdvanceCheckpoint(context.Context, channel.Connection, string, string) error
 	XStagePoll(context.Context, channel.Connection, string, string, []XMention) error

@@ -187,7 +187,7 @@ func ThemesContent(catalog []themes.Theme) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		for _, opt := range [][2]string{{"default", "Text color"}, {"accent-start", "Accent to text"}, {"accent-end", "Fade to accent"}} {
+		for _, opt := range [][2]string{{"default", "Default"}, {"accent-start", "Accent to text"}, {"accent-end", "Fade to accent"}} {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<button type=\"button\" class=\"display-option card bg-base-100 border border-base-300 p-3 text-left hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary\" data-display-pref=\"promptRail\" data-display-option=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

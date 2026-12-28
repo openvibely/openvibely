@@ -607,7 +607,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		writeFrame(liveFrame{Event: "servers_changed", Data: data})
 	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"org_id": principal.OrgID, "ui_commands": "1", "git_properties": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "server_catalog": "1", "chat_snapshots": "1", "task_panes": "2", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"org_id": principal.OrgID, "ui_commands": "1", "git_properties": "1", "git_actions": "1", "git_targets": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "server_catalog": "1", "chat_snapshots": "1", "task_panes": "2", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():
@@ -818,12 +818,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: map[string]string{"reconnect": "/servers?reconnect=" + url.QueryEscape(server)}})
 				continue
 			}
-			// Inactive tabs subscribe to project notifications at startup. Check
-			// remote feeds in their own worker so an offline peer cannot stall
-			// local opens. Remote events use the session owner, not visible.
-			_, remoteProject := remoteid.ServerOf(cmd.ProjectID)
-			backgroundFeed := remoteProject && cmd.Op == "live" && cmd.TaskID == "" && !cmd.TaskState && !cmd.LocalOnly
-			if cmd.Offset < 0 || (!cmd.oneShotRead() && !backgroundFeed && !h.admitLiveSubscription(ctx, &cmd)) {
+			if cmd.Offset < 0 || (!cmd.oneShotRead() && !h.admitLiveSubscription(ctx, &cmd)) {
 				updateWatchProjects()
 				reason := "subscription denied"
 				if cmd.Offset >= 0 && h.missingLiveTask(ctx, cmd) {
@@ -838,7 +833,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription denied"})
 					continue
 				}
-			} else if !cmd.nonProjectScoped() && !cmd.oneShotRead() && !backgroundFeed {
+			} else if !cmd.nonProjectScoped() && !cmd.oneShotRead() {
 				visible[cmd.ProjectID] = true
 			}
 			if cmd.Op == "live" && !cmd.LocalOnly && cmd.PromptTaskIDs != nil {
@@ -897,10 +892,6 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					f.ID = cmd.ID
 					f.subscription = subscription
 					return send(f)
-				}
-				if backgroundFeed && !h.admitLiveSubscription(subctx, &cmd) {
-					emit(liveFrame{Event: "error", Data: "subscription denied"})
-					return
 				}
 				if cmd.oneShotRead() {
 					requestctx, cancelRequest := context.WithTimeout(subctx, 30*time.Second)

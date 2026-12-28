@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"context"
 	"net/url"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
 
@@ -63,6 +65,34 @@ func TestLiveUICommands(t *testing.T) {
 	require.Equal(t, execution.ID, client.ui(t, cmd, 200).(map[string]any)["id"])
 }
 
+func TestLiveUIGitTargets(t *testing.T) {
+	tc, server := liveTestServer(t)
+	h := tc.handler
+	project := &models.Project{Name: "Fork", RepoPath: createHandlerTestGitRepo(t), RepoURL: "https://github.com/contributor/fork"}
+	require.NoError(t, h.projectSvc.Create(targetOwnerContext(t), project))
+	h.SetGitHubService(&changesGitHubProvider{fakeGitHubService: &fakeGitHubService{resolveRepoFn: func(_ context.Context, raw, path string) (*service.GitHubRepoRef, error) {
+		ref, err := service.ParseGitHubRepoURL(raw)
+		return &ref, err
+	}}})
+	client := dialLive(t, server.URL)
+	cmd := liveCommand{ID: "ui-1", Mode: "git_targets", ProjectID: project.ID}
+	first := client.ui(t, cmd, 200).(map[string]any)
+	require.Equal(t, project.RepoURL, first["project_default"])
+	require.NotContains(t, first, "preferences")
+	repos := first["repositories"].([]any)
+	require.Len(t, repos, 2)
+	require.Equal(t, "maintainer/original", repos[0].(map[string]any)["name"])
+	require.Equal(t, "trunk", repos[0].(map[string]any)["default_branch"])
+	require.Equal(t, "main", repos[1].(map[string]any)["default_branch"])
+
+	project.AutoPRTargetURL = "https://github.com/maintainer/original"
+	require.NoError(t, h.projectRepo.UpdateSettings(targetOwnerContext(t), project))
+	cmd.ID = "ui-2"
+	require.Equal(t, project.AutoPRTargetURL, client.ui(t, cmd, 200).(map[string]any)["project_default"])
+	cmd.ID, cmd.ProjectID = "ui-3", "missing-project"
+	client.ui(t, cmd, 404)
+}
+
 func TestLiveUIGitProperties(t *testing.T) {
 	tc, server := liveTestServer(t)
 	task := createTask(t, tc.handler, "default", "Inspector Git", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
@@ -75,11 +105,13 @@ func TestLiveUIGitProperties(t *testing.T) {
 	save("ui-2", "git_auto_trigger", "goal_achieved", 200)
 	save("ui-3", "merge_target_branch", "release", 200)
 	save("ui-4", "git_auto_action", "invalid", 400)
+	save("ui-5", "auto_pr_target", "project", 200)
 	saved, err := tc.handler.taskRepo.GetByID(targetOwnerContext(t), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, "create_pr", saved.GitAutoAction)
 	require.Equal(t, "goal_achieved", saved.GitAutoTrigger)
 	require.Equal(t, "release", saved.MergeTargetBranch)
+	require.Equal(t, "project", saved.AutoPRTarget())
 }
 
 func TestLiveUIRunCancel(t *testing.T) {

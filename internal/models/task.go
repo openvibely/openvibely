@@ -252,24 +252,26 @@ type Task struct {
 	WorktreeBranch           string       `json:"worktree_branch"`
 	GitAutoAction            string       `json:"git_auto_action,omitempty" enums:"off,merge,create_pr"`
 	GitAutoTrigger           string       `json:"git_auto_trigger,omitempty" enums:"completion,goal_achieved"`
+	AutoPRTargetURL          *string      `json:"auto_pr_target_url,omitempty"` // Nil inherits, empty selects the project repository.
 	GitAutoRun               string       `json:"git_auto_run,omitempty" swaggerignore:"true"`
 	GitAutoError             string       `json:"git_auto_error,omitempty"`
 	AutoMerge                bool         `json:"auto_merge"`
 	AutoMergeOnGoalAchieved  bool         `json:"auto_merge_on_goal_achieved"`
 	MergeTargetBranch        string       `json:"merge_target_branch"`
 	MergeStatus              MergeStatus  `json:"merge_status"`
-	BaseBranch               string       `json:"base_branch"`                     // Git branch this task should base its worktree on (from parent lineage)
-	BaseCommitSHA            string       `json:"base_commit_sha"`                 // Git commit SHA to base worktree on (from parent lineage)
-	LineageDepth             int          `json:"lineage_depth"`                   // Depth in chain: 0 = root, 1 = child, 2 = grandchild, etc.
-	CreatedVia               string       `json:"created_via"`                     // Origin: "web", "telegram", etc.
-	TelegramChatID           int64        `json:"telegram_chat_id"`                // Telegram chat ID for sending completion notifications
-	HasGoal                  bool         `json:"has_goal,omitempty"`              // Derived: task has a non-cleared persisted goal
-	HasOpenPullRequest       bool         `json:"has_open_pull_request,omitempty"` // Derived from the linked PR record
-	GoalMet                  bool         `json:"goal_met,omitempty"`              // Derived: task's persisted goal is achieved
-	WorkerCapacityQueued     bool         `json:"-"`                               // Board projection: reserved execution waiting for worker admission.
-	AutomationCapacityQueued bool         `json:"-"`                               // Runtime-only board projection: an unfinished Automation dispatch is waiting for worker admission
-	ScheduledRun             bool         `json:"-"`                               // Runtime-only: claimed from a calendar occurrence
-	StartsNewContext         bool         `json:"-"`                               // Runtime-only: this dispatch starts a new model replay context
+	BaseBranch               string       `json:"base_branch"`                       // Git branch this task should base its worktree on (from parent lineage)
+	BaseCommitSHA            string       `json:"base_commit_sha"`                   // Git commit SHA to base worktree on (from parent lineage)
+	LineageDepth             int          `json:"lineage_depth"`                     // Depth in chain: 0 = root, 1 = child, 2 = grandchild, etc.
+	CreatedVia               string       `json:"created_via"`                       // Origin: "web", "telegram", etc.
+	TelegramChatID           int64        `json:"telegram_chat_id"`                  // Telegram chat ID for sending completion notifications
+	HasGoal                  bool         `json:"has_goal,omitempty"`                // Derived: task has a non-cleared persisted goal
+	HasLinkedPullRequest     bool         `json:"has_linked_pull_request,omitempty"` // Includes closed PRs.
+	HasOpenPullRequest       bool         `json:"has_open_pull_request,omitempty"`   // Derived from the linked PR record
+	GoalMet                  bool         `json:"goal_met,omitempty"`                // Derived: task's persisted goal is achieved
+	WorkerCapacityQueued     bool         `json:"-"`                                 // Board projection: reserved execution waiting for worker admission.
+	AutomationCapacityQueued bool         `json:"-"`                                 // Runtime-only board projection: an unfinished Automation dispatch is waiting for worker admission
+	ScheduledRun             bool         `json:"-"`                                 // Runtime-only: claimed from a calendar occurrence
+	StartsNewContext         bool         `json:"-"`                                 // Runtime-only: this dispatch starts a new model replay context
 	CreatedAt                time.Time    `json:"created_at"`
 	UpdatedAt                time.Time    `json:"updated_at"`
 	CompletedAt              *time.Time   `json:"completed_at,omitempty"`

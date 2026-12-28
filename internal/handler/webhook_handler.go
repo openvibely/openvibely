@@ -168,6 +168,9 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		GitAutoTrigger:    defaults.GitAutoTrigger,
 		MergeTargetBranch: endpoint.MergeTargetBranch,
 	}
+	if task.GitAutoAction == models.GitCreatePR {
+		task.AutoPRTargetURL = defaults.AutoPRTargetURL
+	}
 	h.applyTaskModel(ctx, task, defaults.AgentID)
 	if err := task.NormalizeGitSettings(); err != nil {
 		return nil, err
@@ -616,6 +619,7 @@ type webhookEndpointForm struct {
 	PromptTemplate       string
 	DefaultPriority      int
 	GitAutoAction        string
+	AutoPRTarget         string
 	MergeTargetBranch    string
 	AgentDefinitionID    string
 }
@@ -645,6 +649,7 @@ func parseWebhookEndpointForm(c echo.Context) webhookEndpointForm {
 		PromptTemplate:     strings.TrimSpace(c.FormValue("prompt_template")),
 		DefaultPriority:    parseIntClamped(c.FormValue("default_priority"), 1, 4),
 		GitAutoAction:      strings.TrimSpace(c.FormValue("git_auto_action")),
+		AutoPRTarget:       strings.TrimSpace(c.FormValue("auto_pr_target")),
 		MergeTargetBranch:  strings.TrimSpace(c.FormValue("merge_target_branch")),
 		AgentDefinitionID:  strings.TrimSpace(agent),
 	}
@@ -689,6 +694,15 @@ func (h *Handler) applyWebhookEndpointForm(ctx context.Context, w *models.Webhoo
 		}
 		if !sw.MergerEnabled && git.HasGitAutomation() {
 			return statusErr(http.StatusBadRequest, models.ErrGitRequiresMerger.Error())
+		}
+	}
+	// Only the saved endpoint can set a destination. Never accept a repository
+	// URL from the form or from an inbound delivery.
+	d.AutoPRTargetURL = nil
+	if git.GitAutoAction == models.GitCreatePR {
+		d.AutoPRTargetURL, err = h.resolveAutoPRTarget(ctx, w.ProjectID, form.AutoPRTarget, w.TaskDefaults.AutoPRTargetURL)
+		if err != nil {
+			return err
 		}
 	}
 	d.GitAutoTrigger = git.GitAutoTrigger

@@ -97,8 +97,8 @@ func TestForkPullRequestPublishesToForkAndKeepsLinkedDestination(t *testing.T) {
 	if record.HeadRepoURL != source.HTMLURL || record.BaseBranch != "release" || record.PRURL != pr.URL {
 		t.Fatalf("routing metadata lost: %+v", record)
 	}
-	// Changing project preferences must not redirect a linked PR on the next publication.
-	result, err = svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{TargetRepoURL: source.HTMLURL, Base: "main"})
+	// A follow-up without a new destination continues on the linked PR.
+	result, err = svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,8 +206,8 @@ func TestAutomaticForkPullRequestKeepsLinkedDestination(t *testing.T) {
 	if record.HeadRepoURL != source.HTMLURL || record.BaseBranch != "release" || record.PRURL != pr.URL {
 		t.Fatalf("routing metadata lost: %+v", record)
 	}
-	// Changing project preferences must not redirect a linked PR on the next publication.
-	result, err = svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{TargetRepoURL: source.HTMLURL, Base: "main"})
+	// A follow-up without a new destination continues on the linked PR.
+	result, err = svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,6 +279,97 @@ func TestManualForkPullRequestRecreatesDeletedBranch(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, result.Created)
 			require.Equal(t, 8, result.Record.PRNumber)
+		})
+	}
+}
+
+func TestManualPullRequestChecksLiveBase(t *testing.T) {
+	for _, tc := range []struct {
+		name, liveBase       string
+		upstream, reuseOlder bool
+	}{
+		{name: "retargeted project PR", liveBase: "release"},
+		{name: "retargeted upstream PR with older match", liveBase: "release", upstream: true, reuseOlder: true},
+		{name: "still matches", liveBase: "main"},
+		{name: "unverified branch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := testOrgContext(t)
+			db := teststores.New(t).Stores
+			source, _ := ParseGitHubRepoURL("https://github.com/contributor/fork")
+			target := source
+			if tc.upstream {
+				target, _ = ParseGitHubRepoURL("https://github.com/maintainer/original")
+			}
+			project := &models.Project{Name: "Fork", RepoPath: t.TempDir(), RepoURL: source.HTMLURL}
+			require.NoError(t, db.Projects.Create(ctx, project))
+			task := &models.Task{ProjectID: project.ID, Title: "Contribution", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreeBranch: "task/contribution", WorktreePath: project.RepoPath}
+			require.NoError(t, db.Tasks.Create(ctx, task))
+			sha := strings.Repeat("a", 40)
+			linked := GitHubPullRequest{Number: 7, URL: target.HTMLURL + "/pull/7", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: source.FullName, HeadSHA: sha, BaseRef: tc.liveBase}
+			require.NoError(t, db.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 7, PRURL: linked.URL, PRState: "open", BaseBranch: "main", HeadRepoURL: source.HTMLURL, PublishedHeadSHA: sha}))
+			match := linked
+			match.Number, match.URL, match.BaseRef = 6, target.HTMLURL+"/pull/6", "main"
+			reads, pushes, drafts := 0, 0, 0
+			provider := &forkPRProvider{parent: &target, fakeTaskPullRequestGitHubProvider: &fakeTaskPullRequestGitHubProvider{
+				resolveRepoFn: func(context.Context, string, string) (*GitHubRepoRef, error) { return &source, nil },
+				getPullRequestFn: func(_ context.Context, repo *GitHubRepoRef, n int) (*GitHubPullRequest, error) {
+					require.Equal(t, target.FullName, repo.FullName)
+					require.Equal(t, 7, n)
+					reads++
+					return &linked, nil
+				},
+				publishBranchFn: func(_ context.Context, repo *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+					require.Positive(t, reads)
+					require.Equal(t, source.FullName, repo.FullName)
+					require.Equal(t, sha, req.ExpectedHeadSHA)
+					require.Equal(t, "main", req.BaseBranch)
+					pushes++
+					return &GitHubPublishBranchResult{HeadSHA: sha}, nil
+				},
+				findPRFn: func(context.Context, *GitHubRepoRef, string) (*GitHubPullRequest, error) {
+					if tc.reuseOlder {
+						return &match, nil
+					}
+					return &linked, nil // Branch-only lookup may return the retargeted PR.
+				},
+				createPRFn: func(_ context.Context, repo *GitHubRepoRef, req GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+					require.Equal(t, target.FullName, repo.FullName)
+					require.Equal(t, "main", req.Base)
+					match.Number, match.URL = 8, target.HTMLURL+"/pull/8"
+					return &match, nil
+				},
+			}}
+			opts := OpenTaskPullRequestOptions{TargetRepoURL: target.HTMLURL, Base: "main", GenerateDraft: func(_ context.Context, _ *models.Task, base string) (string, string) {
+				require.Equal(t, "main", base)
+				drafts++
+				return "Contribution", "Description"
+			}}
+			result, err := NewTaskPullRequestService(provider, db.TaskPullRequests).OpenForTask(ctx, project, task, opts)
+			if tc.liveBase == "" {
+				require.Error(t, err)
+				require.Zero(t, pushes)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, 1, pushes)
+			require.Equal(t, "main", result.PullRequest.BaseRef)
+			record, err := db.TaskPullRequests.GetByTaskID(ctx, task.ID)
+			require.NoError(t, err)
+			switch {
+			case tc.liveBase == "main":
+				require.True(t, result.ReusedExistingRecord)
+				require.Zero(t, drafts)
+			case tc.reuseOlder:
+				require.True(t, result.ReusedRemote)
+				require.Equal(t, 6, result.PullRequest.Number)
+				require.Equal(t, 7, record.PRNumber)
+				require.Equal(t, "release", record.BaseBranch)
+			default:
+				require.True(t, result.Created)
+				require.Equal(t, 8, record.PRNumber)
+				require.Equal(t, 1, drafts)
+			}
 		})
 	}
 }

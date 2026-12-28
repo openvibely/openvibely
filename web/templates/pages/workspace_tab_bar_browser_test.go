@@ -847,8 +847,6 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("second project loading", `String(openVibelyNavigationSelectionURL()?.includes('project_id=p2'))`, "true")
 			b.evaluate(`stepTab('ArrowLeft');'interrupt'`)
 			b.waitFor("split selected", `String(openVibelyTaskTabs.snapshot().selected==='task:right' && !!document.querySelector('[data-task-pane][data-task-id=right]') && !window.openVibelyProtectedProjectID)`, "true")
-			const focusedComposer = `document.activeElement.matches('[name=message]') ? document.activeElement.closest('[data-task-pane-slot]')?.dataset.taskPaneSlot : ''`
-			b.waitFor("initial split composer focus", focusedComposer, "right")
 			close(releaseSwitch)
 			for _, id := range []string{"project:p2", "task:five", "project:p1", "task:left", "task:four", "task:right"} {
 				b.evaluate(`stepTab('ArrowRight');'next'`)
@@ -860,11 +858,6 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 					b.waitFor("first project remembers Analytics", `location.pathname+location.search`, "/analytics?project_id=p1")
 				}
 			}
-			b.waitFor("return to cached split composer", focusedComposer, "right")
-			b.click(`[data-workspace-tab="task:left"]`)
-			b.waitFor("single task composer focus", focusedComposer, "left")
-			b.click(`[data-workspace-tab="task:right"]`)
-			b.waitFor("click back to cached split composer", focusedComposer, "right")
 			// The last selection can still be uploading when Chrome is torn down.
 			b.waitFor("final project preferences acknowledged", `String(!Object.keys(localStorage).some(key => key.includes(".project-preference-outbox.")))`, "true")
 			require.Equal(t, "[]", b.evaluate(`JSON.stringify(switchErrors)`))
@@ -980,14 +973,6 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.click(`[data-task-list-row=left]`)
 			b.waitFor("left task", `location.pathname`, "/tasks/left")
 			require.Equal(t, "true", b.evaluateAwait(`new Promise(resolve => setTimeout(() => resolve(`+hidden+`), 650))`))
-
-			const editor = `[data-task-pane-slot=left] [name=message]`
-			b.waitFor("first sidebar task focus", `String(document.activeElement === document.querySelector('`+editor+`'))`, "true")
-			b.typeText("hello")
-			b.waitFor("sidebar task typing", `document.querySelector('`+editor+`').value`, "hello")
-
-			b.click(`[data-task-list-row=left]`)
-			b.waitFor("reselected sidebar task focus", `String(document.activeElement === document.querySelector('`+editor+`'))`, "true")
 
 			// Let the next preview open before clicking the same spot.
 			var center struct{ X, Y float64 }
@@ -1272,7 +1257,6 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			b.waitFor("project tab restored", `openVibelyTaskTabs.snapshot().selected`, "project:p1")
 			require.Equal(t, "/tasks/third", b.evaluate(`location.pathname`))
 			b.waitFor("original editor restored", `String(!!projectEditor.offsetWidth && document.querySelector('#project-selector').value==='p1')`, "true")
-			b.waitFor("project tab restores sidebar focus", `String(document.activeElement === projectEditor)`, "true")
 			b.waitFor("initial sidebar transcript ready", `String(document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for third'))`, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("task tab", tab, "true")
@@ -2081,10 +2065,6 @@ window.tabVisible=id=>{
 			b.click(`[data-workspace-tab="task:right"]`)
 			b.waitFor("right task active", `String(!!document.querySelector('[data-task-pane-slot=right]:not([hidden]) [data-task-pane]'))`, "true")
 			checkSelection("task:right")
-			const rightEditor = `document.querySelector('[data-task-pane-slot=right] [name=message]')`
-			b.waitFor("first open of saved tab focuses composer", `String(document.activeElement === `+rightEditor+`)`, "true")
-			b.typeText("hello")
-			b.waitFor("typing without clicking the composer", rightEditor+`.value`, "hello")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("left task active", `String(!!document.querySelector('[data-task-pane-slot=left]:not([hidden]) [data-task-pane]'))`, "true")
 			checkSelection("task:left")

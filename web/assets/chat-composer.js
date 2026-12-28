@@ -83,8 +83,6 @@
 					if (!slot || !window.openVibelyTaskTabs) return true;
 					var state = window.openVibelyTaskTabs.snapshot();
 					var tab = state.tabs.find(entry => entry.id === state.selected);
-					// Sidebar tasks live under the project tab, which has no task list.
-					if (tab?.kind === 'project') return window.openVibelyTaskTabs.sidebarTaskID === slot.dataset.taskPaneSlot;
 					return (tab?.focused_task_id || tab?.tasks?.[0]?.task_id) === slot.dataset.taskPaneSlot;
 				}
 
@@ -105,8 +103,6 @@
 					var token = _composerFocusState.token;
 					var interaction = _composerFocusState.interaction;
 					var trigger = options.trigger || null;
-					var row = document.activeElement?.closest('[data-task-list-row]');
-					if (row && row.dataset.taskListRow === form.closest('[data-task-pane-slot]')?.dataset.taskPaneSlot) trigger = row;
 					_composerFocusState.timer = window.setTimeout(function() {
 						_composerFocusState.timer = window.setTimeout(function() {
 							_composerFocusState.timer = 0;
@@ -119,8 +115,6 @@
 							if (!_composerOwnsSelection(liveForm) || _composerFocusOverlayActive()) return;
 							var active = document.activeElement;
 							var allowedTrigger = trigger || _composerFocusState.navigationTrigger;
-							// The selected tab can still hold focus when its composer finishes loading.
-							if (active?.matches(':is([data-project-tab], [data-workspace-tab])[aria-selected="true"]') && liveForm.closest('#main-content')) allowedTrigger = active;
 							_composerFocusState.navigationTrigger = null;
 							if (_composerFocusMeaningful(active) && active !== liveEditor && active !== allowedTrigger) return;
 							liveEditor.focus({ preventScroll: true });

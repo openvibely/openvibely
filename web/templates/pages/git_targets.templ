@@ -1,0 +1,99 @@
+package pages
+
+var gitTargetsOnce = templ.NewOnceHandle()
+
+// Keep symbolic form values so inheriting a project default never pins a repository.
+templ gitTargetsScript() {
+ @gitTargetsOnce.Once() {
+ <script>
+ window.ovGitTargets = window.ovGitTargets || function({project, row, picker, select, input, saved, signal}) {
+  let key, data, request;
+  const options=select || picker.querySelector('[data-options="auto_pr_target"]');
+  const option=value=>options.querySelector('[value="'+value+'"],[data-value="'+value+'"]');
+  const enabled=()=>row ? row('git_auto_action')?.dataset.value==='create_pr' : !input || !select.parentElement.hidden;
+  const selected=()=>select ? select.value : row('auto_pr_target').dataset.value;
+  const label=(button,text,detail)=>{
+   button.querySelector('[data-property-label]').textContent=text;
+   button.title=detail||text;
+   const field=button.dataset.detailProperty==='auto_pr_target'?'Target repository':'Target branch';
+   button.setAttribute('aria-label',field+': '+text);
+  };
+  function render(data={}){
+   const repo=row?.('auto_pr_target'), branch=row?.('merge_target_branch');
+   const pr=enabled();
+   const value=selected();
+   const choices=data.repositories||[];
+   const local=choices.find(c=>!c.upstream), parent=choices.find(c=>c.upstream);
+   const name=url=>choices.find(c=>c.url===url)?.name || url?.split('/').slice(-2).join('/');
+   const pinned=saved?.();
+   const names={inherit:name(data.project_default),project:local?.name,upstream:name(pinned)||parent?.name};
+   // Keep the saved selection until the user explicitly picks the current parent.
+   const replacement=parent?.name ? 'upstream:'+parent.name : '';
+   const upstream=option('upstream');
+   if(select){
+    // Keep a pending selection intact if a refresh discovers another parent.
+    const changed=!!replacement && pinned!==parent.url;
+    for(const item of select.querySelectorAll('[data-current-parent]')){
+     item.hidden=!changed || item.value!==replacement;
+     if(item.hidden && !item.selected) item.remove();
+    }
+    if(changed && !option(replacement)){
+     const item=new Option(parent.name,replacement);
+     item.dataset.currentParent='';
+     select.add(item);
+    }
+    upstream.hidden=changed;
+   }else{
+    upstream.dataset.replacement=replacement;
+    upstream.dataset.url=parent?.url||'';
+   }
+   const roles={inherit:'Project default',project:'Project repository',upstream:'Upstream parent'};
+   for(const [id,role] of Object.entries(roles)){
+    const item=option(id);
+    if(!item) continue;
+    const text=id==='upstream' && !select ? parent?.name : names[id];
+    item.textContent=!text ? role : id==='inherit' ? role+' · '+text : text;
+    item.title=role;
+    item.disabled=id==='upstream' && !(select ? pinned : replacement);
+   }
+   if(repo){
+    label(repo,names[value]||roles[value],names[value] ? roles[value]+' · '+names[value] : roles[value]);
+    const base=branch.dataset.value || (pr && data.default_branch);
+    label(branch,base||'Default branch',pr ? 'Choose a local branch that also exists in the target repository.' : base);
+    const note=branch.parentElement.querySelector('[data-pr-target-note]');
+    if(note){
+     const remote=choices.find(c=>c.name===names[value])?.default_branch;
+     note.hidden=!pr || !remote || !base || remote===base || !!branch.dataset.value;
+     if(!note.hidden) note.textContent='The local default is '+base+'. The target repository defaults to '+remote+'.';
+    }
+    picker.querySelector('[data-options="merge_target_branch"] [data-value=""]').textContent=pr && data.default_branch?'Default branch · '+data.default_branch:'Default branch';
+   }
+   if(input && pr){
+    input.placeholder=data.default_branch || 'Default branch';
+   }
+  }
+  return async function refresh({reload=false}={}){
+   if(row && !row('auto_pr_target')) return;
+   const id=project();
+   const pr=enabled();
+   if(id!==key){key=id;data=undefined;request=null;}
+   render(data);
+   if(!pr || !id || id==='__all_projects__' || request || (data && !reload)) return;
+   const path='/api/tasks/git-targets?'+new URLSearchParams({project_id:id});
+   const pending=window.openVibelyJSON ? window.openVibelyJSON('git_targets',path,{signal}) : fetch(path,{signal});
+   request=pending;
+   let result;
+   try {
+    const response=await pending;
+    if(response.ok) result=await response.json();
+   } catch { /* Show the saved choice instead of a stale repository name. */ }
+   if(request!==pending) return;
+   request=null;
+   if(signal?.aborted || id!==project()) return;
+   data=result;
+   render(data);
+  };
+ };
+ </script>
+ }
+}

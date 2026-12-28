@@ -623,7 +623,10 @@
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
             if (selected().kind !== 'project' || selected().project_id !== options.project()) model.openProject(options.project());
             const ref = {task_id:id, project_id:project};
-            return show(push, {linkView, origin:params, sidebar:{id:'sidebar:'+id, tasks:[ref], href, onLoadFailure, onLoadEnd}});
+            const shown = show(push, {linkView, origin:params, sidebar:{id:'sidebar:'+id, tasks:[ref], href, onLoadFailure, onLoadEnd}});
+            const input = hostElement?.querySelector('[data-task-pane-slot]:not([hidden]) [name=message]');
+            input?.focus({preventScroll:true});
+            return shown;
         }
         // Pinned and ordinary rows select the same pane. Only explicit tabs own strip entries.
         document.addEventListener('task-pointer-dragend', () => { suppressClick = true; setTimeout(() => { suppressClick = false; }, 0); });
@@ -1087,7 +1090,6 @@
                 return true;
             },
             decorate, sync, activate, projectSelected, projectReturnPath, currentConversation, drop, previewDrop, clearDropPreview, openMenu, deleteTask, revalidateProject,
-            get sidebarTaskID() { return sidebarID; },
             snapshot: () => model.snapshot(),
             task: id => model.snapshot().tabs.find(tab => tab.id === id && tab.kind === 'task')?.tasks[0],
             reconcileAvailability(available) {
