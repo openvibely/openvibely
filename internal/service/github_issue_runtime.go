@@ -470,7 +470,7 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 			if req.IssueNumber > 0 {
 				issueNumber = &req.IssueNumber
 			}
-			pullRequestService := NewTaskPullRequestService(opts.GitHub, opts.TaskPullRequestRepo).SetTaskCommitStatRepo(opts.TaskCommitStatRepo)
+			pullRequestService := NewTaskPullRequestService(opts.GitHub, opts.TaskPullRequestRepo).SetTaskRepo(opts.TaskRepo).SetTaskCommitStatRepo(opts.TaskCommitStatRepo)
 			var result *OpenTaskPullRequestResult
 			if automationBound {
 				result, err = pullRequestService.OpenForAutomationTask(ctx, project, task, OpenTaskPullRequestOptions{

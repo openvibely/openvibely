@@ -4016,13 +4016,20 @@ func (ws *WorktreeService) CheckSharedMerge(ctx context.Context, t *models.Task)
 }
 
 func (ws *WorktreeService) checkSharedWriters(ctx context.Context, t *models.Task) error {
+	return checkSharedWriters(ctx, ws.taskRepo, t)
+}
+
+func checkSharedWriters(ctx context.Context, repo persistence.TaskStore, t *models.Task) error {
 	if t == nil || t.SwarmStatus != models.DynamicSwarm {
 		return nil
 	}
 	if t.SharedWorker() {
 		return fmt.Errorf("only the lead can manage the shared worktree")
 	}
-	idle, err := sharedWorkersIdle(ctx, ws.taskRepo, t)
+	if repo == nil {
+		return errors.New("cannot verify swarm worker activity")
+	}
+	idle, err := sharedWorkersIdle(ctx, repo, t)
 	if err == nil && !idle {
 		return errSwarmWorkersActive
 	}

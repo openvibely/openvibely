@@ -99,11 +99,11 @@ func cardMutationSource(c echo.Context) bool {
 	return c.FormValue("merge_source") == "task_card"
 }
 
-func (h *Handler) taskCardPullRequestEligibility(task *models.Task, project *models.Project) (bool, string) {
-	return h.taskCardPullRequestEligibilityWithLocks(task, project, nil)
+func (h *Handler) taskCardPullRequestEligibility(ctx context.Context, task *models.Task, project *models.Project) (bool, string) {
+	return h.taskCardPullRequestEligibilityWithLocks(ctx, task, project, nil)
 }
 
-func (h *Handler) taskCardPullRequestEligibilityWithLocks(task *models.Task, project *models.Project, worktreeLocks map[string]bool) (bool, string) {
+func (h *Handler) taskCardPullRequestEligibilityWithLocks(ctx context.Context, task *models.Task, project *models.Project, worktreeLocks map[string]bool) (bool, string) {
 	if task == nil || strings.TrimSpace(task.WorktreeBranch) == "" {
 		return false, "A task worktree branch is required."
 	}
@@ -115,6 +115,9 @@ func (h *Handler) taskCardPullRequestEligibilityWithLocks(task *models.Task, pro
 	}
 	if taskCardWorktreeLocked(project, task, worktreeLocks) {
 		return false, "The task worktree is locked."
+	}
+	if err := h.newTaskPullRequestService().CheckSharedPublication(ctx, task); err != nil {
+		return false, err.Error()
 	}
 	if h.githubSvc == nil {
 		return false, "GitHub integration is not configured."
@@ -168,7 +171,7 @@ func (h *Handler) taskCardMergeMenu(ctx context.Context, taskID string) (compone
 	}
 	menu.LocalEligible = eligible
 	menu.RebaseEligible = eligible && state.RebaseAvailable
-	menu.PullEligible, _ = h.taskCardPullRequestEligibility(task, project)
+	menu.PullEligible, _ = h.taskCardPullRequestEligibility(ctx, task, project)
 	menu.TargetBranch = task.MergeTargetBranch
 	return menu, nil
 }
@@ -989,7 +992,7 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 		}
 		h.recoverTaskWorktreeState(ctx, currentTask, currentProject)
 		if a.FromTaskCard {
-			if eligible, reason := h.taskCardPullRequestEligibility(currentTask, currentProject); !eligible {
+			if eligible, reason := h.taskCardPullRequestEligibility(ctx, currentTask, currentProject); !eligible {
 				eligibilityReason = reason
 				return nil, nil, errTaskMutationEligibilityChanged
 			}

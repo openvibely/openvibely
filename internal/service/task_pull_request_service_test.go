@@ -1729,3 +1729,45 @@ func TestManualPullRequestRetryAfterSuccessfulPush(t *testing.T) {
 		})
 	}
 }
+
+func TestDynamicSwarmManualPullRequestWaitsForWorkerFollowup(t *testing.T) {
+	ctx := testOrgContext(t)
+	env := teststores.New(t)
+	project := models.Project{Name: "shared", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
+	require.NoError(t, env.Projects.Create(ctx, &project))
+	lead := models.Task{ProjectID: project.ID, Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+	dir, _, err := ws.SetupWorktree(ctx, &lead, project.RepoPath)
+	require.NoError(t, err)
+	worker := models.Task{ProjectID: project.ID, Title: "Worker", Category: models.CategoryActive, Status: models.StatusRunning, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, env.Tasks.Create(ctx, &worker))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, lead.ID, models.StatusCompleted))
+	current, err := env.Tasks.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "followup.txt"), []byte("unfinished"), 0644))
+	published := 0
+	github := &fakeTaskPullRequestGitHubProvider{publishBranchFn: func(context.Context, *GitHubRepoRef, GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+		published++
+		return &GitHubPublishBranchResult{HeadSHA: strings.Repeat("a", 40)}, nil
+	}}
+	svc := NewTaskPullRequestService(github, env.Stores.TaskPullRequests).SetTaskRepo(env.Tasks)
+	for _, status := range []models.TaskStatus{models.StatusPending, models.StatusQueued, models.StatusRunning} {
+		require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, status))
+		_, err := svc.OpenForTask(ctx, &project, current, OpenTaskPullRequestOptions{})
+		require.ErrorContains(t, err, "Wait for swarm workers to finish", status)
+	}
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	_, err = svc.OpenForTaskValidated(ctx, &project, current, OpenTaskPullRequestOptions{GenerateDraft: func(context.Context, *models.Task, string) (string, string) {
+		require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusRunning))
+		return "Draft", "Description"
+	}}, func() (*models.Project, *models.Task, error) { return &project, current, nil })
+	require.ErrorContains(t, err, "Wait for swarm workers to finish")
+	require.Zero(t, published)
+	require.Equal(t, "?? followup.txt", runGitTest(t, dir, "status", "--porcelain"))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	_, err = svc.OpenForTask(ctx, &project, current, OpenTaskPullRequestOptions{})
+	require.NoError(t, err)
+	require.Equal(t, 1, published)
+}

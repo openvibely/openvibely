@@ -37,6 +37,7 @@ type TaskPullRequestService struct {
 	github             TaskPullRequestGitHubProvider
 	repo               persistence.TaskPullRequestStore
 	taskCommitStatRepo persistence.TaskCommitStatStore
+	taskRepo           persistence.TaskStore
 }
 
 var errPublicationUnchanged = errors.New("no new changes since the last PR")
@@ -75,6 +76,19 @@ type OpenTaskPullRequestResult struct {
 
 func NewTaskPullRequestService(github TaskPullRequestGitHubProvider, repo persistence.TaskPullRequestStore) *TaskPullRequestService {
 	return &TaskPullRequestService{github: github, repo: repo}
+}
+
+func (s *TaskPullRequestService) SetTaskRepo(repo persistence.TaskStore) *TaskPullRequestService {
+	s.taskRepo = repo
+	return s
+}
+
+func (s *TaskPullRequestService) CheckSharedPublication(ctx context.Context, task *models.Task) error {
+	err := checkSharedWriters(ctx, s.taskRepo, task)
+	if errors.Is(err, errSwarmWorkersActive) {
+		return errors.New("Wait for swarm workers to finish before publishing a pull request.")
+	}
+	return err
 }
 
 func (s *TaskPullRequestService) SetTaskCommitStatRepo(repo persistence.TaskCommitStatStore) *TaskPullRequestService {
@@ -302,18 +316,29 @@ func (s *TaskPullRequestService) openForTaskWithRepositoryMutation(ctx context.C
 				return err
 			}
 		}
+		if err := s.CheckSharedPublication(ctx, currentTask); err != nil {
+			return err
+		}
 		var err error
 		result, err = s.openForTask(ctx, currentProject, currentTask, opts)
 		return err
 	}
-	err := WithRepositoryMutation(project.RepoPath, publish)
+	// Match merge lock order and release both locks while generating a draft.
+	attempt := func() error {
+		if task != nil && task.SwarmStatus == models.DynamicSwarm && task.SwarmRole == models.SwarmRoleParent {
+			unlock := persistence.LockTaskLifecycle(task.ID)
+			defer unlock()
+		}
+		return WithRepositoryMutation(project.RepoPath, publish)
+	}
+	err := attempt()
 	var draft *manualPRDraftNeeded
 	if errors.As(err, &draft) && opts.GenerateDraft != nil {
 		// Generate outside the lease, then revalidate before the only push.
 		opts.Title, opts.Body = opts.GenerateDraft(ctx, currentTask, draft.base)
 		opts.BodyForCreationOnly = true
 		opts.GenerateDraft = nil
-		err = WithRepositoryMutation(project.RepoPath, publish)
+		err = attempt()
 	}
 	return result, err
 }

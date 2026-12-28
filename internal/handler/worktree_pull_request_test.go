@@ -1010,3 +1010,25 @@ func TestCreateTaskPullRequest_ChangesRechecksRunningStatusInsideLease(t *testin
 		t.Fatalf("running task reached GitHub %d times", githubCalls)
 	}
 }
+
+func TestCreateTaskPullRequest_SharedWorkerActivity(t *testing.T) {
+	ctx := targetOwnerContext(t)
+	h, _, _, db := setupTestHandlerWithStores(t)
+	h.SetTaskPullRequestRepo(db.TaskPullRequests)
+	h.SetGitHubService(&fakeGitHubService{})
+	project := &models.Project{Name: "Shared PR", RepoPath: t.TempDir()}
+	require.NoError(t, h.projectSvc.Create(ctx, project))
+	lead := &models.Task{ProjectID: project.ID, Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning, WorktreeBranch: "task/shared"}
+	require.NoError(t, h.taskRepo.Create(ctx, lead))
+	worker := &models.Task{ProjectID: project.ID, Title: "Worker", Category: models.CategoryActive, Status: models.StatusRunning, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, h.taskRepo.Create(ctx, worker))
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, lead.ID, models.StatusCompleted))
+	current, err := h.taskRepo.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	eligible, reason := h.taskCardPullRequestEligibility(ctx, current, project)
+	require.False(t, eligible)
+	require.Contains(t, reason, "Wait for swarm workers to finish")
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	eligible, reason = h.taskCardPullRequestEligibility(ctx, current, project)
+	require.True(t, eligible, reason)
+}

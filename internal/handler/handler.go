@@ -549,7 +549,7 @@ func (h *Handler) SetTaskCommitStatRepo(repo persistence.TaskCommitStatStore) {
 }
 
 func (h *Handler) newTaskPullRequestService() *service.TaskPullRequestService {
-	return service.NewTaskPullRequestService(h.githubSvc, h.taskPullRequestRepo).SetTaskCommitStatRepo(h.taskCommitStatRepo)
+	return service.NewTaskPullRequestService(h.githubSvc, h.taskPullRequestRepo).SetTaskRepo(h.taskRepo).SetTaskCommitStatRepo(h.taskCommitStatRepo)
 }
 
 func (h *Handler) SetGitHubPRFeedbackRepo(repo persistence.GitHubPRFeedbackStore) {
