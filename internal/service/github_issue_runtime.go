@@ -1340,6 +1340,12 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 		return fmt.Errorf("resolving automation pull request repository: %w", err)
 	}
 	prResourceID := githubPullRequestResourceID(prRepo, result.PullRequest.Number)
+	// Keep one activity per PR, but record each execution's choice for review.
+	// Retrying the same publication reuses its transition.
+	reviewKey := prResourceID + ":review"
+	if opts.ExecutionID != "" {
+		reviewKey += ":" + opts.ExecutionID
+	}
 	for _, sourceBinding := range automationContext.Bindings {
 		openPRNode, err := opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, sourceBinding.NodeID, "open_pull_request", true)
 		if err != nil {
@@ -1393,7 +1399,7 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 		if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
 			Context: automationContext, Binding: prBinding,
 			ActivityKey: prResourceID + ":open", ActivityType: "open_pull_request", ActivityStatus: models.AutomationActivityCompleted,
-			Resources: resources, EventKey: prResourceID + ":review", FromNodeID: openPRNode.ID,
+			Resources: resources, EventKey: reviewKey, FromNodeID: openPRNode.ID,
 			ToNodeID: reviewNode.ID, Transition: models.AutomationTransitionWaiting,
 		}); err != nil {
 			return err

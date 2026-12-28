@@ -3011,8 +3011,10 @@ func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, project
 				AND task_resource.resource_type = 'task' AND task_resource.resource_id = pr.task_id
 			JOIN automation_activity_resources pull_resource ON pull_resource.activity_id = a.id
 				AND pull_resource.resource_type = 'pull_request'
+			LEFT JOIN automation_transitions review ON review.work_item_id = a.work_item_id
+				AND review.activity_id = a.id AND review.state = 'waiting'
 			WHERE a.project_id = t.project_id AND a.automation_id = ?
-			ORDER BY (a.activity_type = 'open_pull_request') DESC, a.started_at DESC, a.rowid DESC LIMIT 1
+			ORDER BY (a.activity_type = 'open_pull_request') DESC, review.rowid DESC, a.started_at DESC, a.rowid DESC LIMIT 1
 		)
 		WHERE t.project_id = ?
 		ORDER BY pr.updated_at, pr.id LIMIT ?`, automationID, projectID, limit)

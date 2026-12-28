@@ -137,6 +137,51 @@ func TestAutomationReplacementPRTakesOverReview(t *testing.T) {
 	require.Equal(t, "open", latest.PRState)
 }
 
+func TestAutomationReviewReturnsToReusedPullRequest(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	f, task := newUpstreamReviewTask(t, ctx)
+	fork, err := ParseGitHubRepoURL(f.project.RepoURL)
+	require.NoError(t, err)
+	upstream := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 77, PRURL: "https://github.com/upstream/original/pull/77", PRState: "open"}
+	local := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 87, PRURL: f.project.RepoURL + "/pull/87", PRState: "open"}
+	publish := func(run string, record *models.TaskPullRequest, created bool) {
+		t.Helper()
+		if created {
+			require.NoError(t, f.stores.TaskPullRequests.Upsert(ctx, record))
+		}
+		opts := githubIssueRuntimeOptions{ProjectID: f.project.ID, AutomationRepo: f.repo, ExecutionID: run}
+		result := &OpenTaskPullRequestResult{Created: created, ReusedRemote: !created, Record: record,
+			PullRequest: &GitHubPullRequest{Number: record.PRNumber, URL: record.PRURL, State: "open"}}
+		require.NoError(t, recordGitHubPullRequestOpened(ctx, opts, &fork, task, GitHubIssueActionRequest{IssueNumber: 42}, result))
+	}
+	publish("first", upstream, true)
+	publish("second", local, true)
+	publish("third", upstream, false)
+	publish("second", local, false) // A delayed retry of the earlier run must not move review back to the fork.
+
+	tracked, err := f.repo.ListAutomationPullRequests(ctx, f.project.ID, f.definition.Automation.ID, 20)
+	require.NoError(t, err)
+	require.Len(t, tracked, 1)
+	require.Equal(t, "github:upstream/original:pull:77", tracked[0].ResourceID)
+	require.Equal(t, local.PRURL, tracked[0].PRURL)
+	count, err := f.stores.Fixtures.CountAutomationResourceLinks(ctx, "pull_request", tracked[0].ResourceID)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+
+	now := time.Now().UTC()
+	require.NoError(t, f.stores.Fixtures.SetTaskPullRequestUpdatedAt(ctx, task.ID, now.Add(-time.Hour)))
+	provider := &upstreamTrackingProvider{}
+	provider.pull = GitHubPullRequest{Number: 77, URL: upstream.PRURL, State: "closed", Merged: true}
+	_, err = NewAutomationExternalStateService(f.repo, f.stores.TaskPullRequests, f.stores.Projects, provider).Refresh(ctx, f.project.ID, f.definition.Automation.ID, now)
+	require.NoError(t, err)
+	require.Equal(t, "upstream/original", provider.requestedRepo)
+	require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: f.definition.Automation.ID, Status: "completed"}))
+	latest, err := f.stores.TaskPullRequests.GetByTaskID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, local.PRURL, latest.PRURL)
+	require.Equal(t, "open", latest.PRState)
+}
+
 func TestAutomationExternalRefreshPreservesConcurrentPublication(t *testing.T) {
 	const original = "https://github.com/upstream/original/pull/77"
 	for _, tc := range []struct {
