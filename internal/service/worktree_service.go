@@ -3987,8 +3987,8 @@ func (ws *WorktreeService) SharedDirectory(ctx context.Context, worker *models.T
 	if lead == nil || lead.ProjectID != worker.ProjectID || lead.SwarmStatus != models.DynamicSwarm || lead.SwarmRole != models.SwarmRoleParent || lead.Status == models.StatusCancelled {
 		return "", fmt.Errorf("shared lead worktree unavailable")
 	}
-	// Auto-merge may have cleaned the lead checkout before a late worker follow-up.
-	if lead.Status == models.StatusCompleted && lead.MergeStatus == models.MergeStatusMerged && lead.WorktreePath == "" && ws.projectRepo != nil {
+	// Cleanup can remove an unchanged checkout without marking the lead merged.
+	if lead.Status == models.StatusCompleted && lead.WorktreePath == "" && ws.projectRepo != nil {
 		project, err := ws.projectRepo.GetByID(ctx, lead.ProjectID)
 		if err != nil {
 			return "", err

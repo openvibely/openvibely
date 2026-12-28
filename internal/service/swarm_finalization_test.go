@@ -42,6 +42,20 @@ func TestDynamicSwarmCleanupWaitsForWorkerFollowup(t *testing.T) {
 	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
 	require.NoError(t, ws.CleanupMergedWorktrees(ctx))
 	require.NoDirExists(t, dir)
+
+	// Cleanup of an unchanged branch does not mark the lead as merged.
+	cleaned, err := env.Tasks.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Empty(t, cleaned.WorktreePath)
+	require.NotEqual(t, models.MergeStatusMerged, cleaned.MergeStatus)
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusRunning))
+	restored, _, _, err := ws.SetupFollowupWorktree(ctx, &worker, project.RepoPath)
+	require.NoError(t, err)
+	require.DirExists(t, restored)
+	current, err := env.Tasks.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Equal(t, current.WorktreePath, restored)
+	require.NotEqual(t, project.RepoPath, restored)
 }
 
 type stopOnWorkerCheck struct {
