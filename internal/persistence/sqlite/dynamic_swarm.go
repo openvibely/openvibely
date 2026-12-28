@@ -8,7 +8,15 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
-const swarmLimitSQL = `COALESCE((SELECT CAST(value AS INTEGER) FROM app_settings WHERE key='swarm_max_workers' AND CAST(value AS INTEGER) BETWEEN 1 AND 8),4)`
+// Match SettingsRepo's storage split using the task's organization, since
+// background dispatch can run without an organization-scoped principal.
+const swarmLimitSQL = `COALESCE((
+ SELECT CASE WHEN po.org_id='` + models.DefaultOrgID + `' THEN
+   (SELECT CAST(value AS INTEGER) FROM app_settings WHERE key='swarm_max_workers' AND CAST(value AS INTEGER) BETWEEN 1 AND 8)
+ ELSE
+   (SELECT CAST(value AS INTEGER) FROM organization_settings WHERE org_id=po.org_id AND key='swarm_max_workers' AND CAST(value AS INTEGER) BETWEEN 1 AND 8)
+ END FROM project_organizations po WHERE po.project_id=t.project_id
+),4)`
 
 var errSwarmLeadCancelled = errors.New("swarm lead was cancelled")
 var errSwarmWorkerLimit = errors.New("swarm worker limit reached, wait for an active worker to finish")
@@ -16,7 +24,11 @@ var errSwarmWorkerLimit = errors.New("swarm worker limit reached, wait for an ac
 // Called under the same immediate transaction as insertion or reactivation.
 func reserveSharedWorker(ctx context.Context, tx sqlExecutor, parent, except string) (int, error) {
 	var used, limit, next int
-	err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE id<>? AND (status IN ('running','queued') OR (status='pending' AND category='active'))),`+swarmLimitSQL+`,COALESCE(max(swarm_sequence),0)+1 FROM tasks WHERE parent_task_id=? AND swarm_role='worker' AND swarm_status='dynamic'`, except, parent).Scan(&used, &limit, &next)
+	err := tx.QueryRowContext(ctx, `SELECT
+		count(*) FILTER (WHERE id<>? AND (status IN ('running','queued') OR (status='pending' AND category='active'))),
+		(SELECT `+swarmLimitSQL+` FROM tasks t WHERE t.id=?), COALESCE(max(swarm_sequence),0)+1
+		FROM tasks WHERE parent_task_id=? AND swarm_role='worker' AND swarm_status='dynamic'`,
+		except, parent, parent).Scan(&used, &limit, &next)
 	if err != nil {
 		return 0, err
 	}

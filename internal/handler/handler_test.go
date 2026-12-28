@@ -2409,7 +2409,7 @@ func TestHandler_UpdateWorkerSettings(t *testing.T) {
 			rec = htmxPost(e, "/workers", url.Values{"swarm_max_workers": {v}})
 			assertCode(t, rec, http.StatusNoContent)
 		}
-		saved, err := h.settingsRepo.Get(t.Context(), "swarm_max_workers")
+		saved, err := h.settingsRepo.Get(targetOwnerContext(t), "swarm_max_workers")
 		require.NoError(t, err)
 		require.Equal(t, "6", saved)
 		require.Equal(t, before, h.workerSvc.NumWorkers())
