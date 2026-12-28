@@ -386,6 +386,15 @@ func TestTaskChecklistBrowser(t *testing.T) {
  await wait(()=>!s.busy && s.base.items.length,'save table rows');
  const rows=s.base.items.map(i=>i.content);
  check(rows.join('\n')==='High\tLogin fails\nHigh\tLogout fails\nLow\tTypo' && rows.length===3,'expected one item per data row '+JSON.stringify(rows));
+ table.innerHTML='<thead><tr><th> </th></tr></thead><tbody><tr><td></td></tr></tbody>';
+ await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ for (const cell of table.querySelectorAll('th,td')) {
+   cell.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+   await wait(()=>$('.ov-spark'),'empty table hover');
+   $('.ov-spark').click();
+   check(!CSS.highlights.has('ov-passage'),'empty table or row registered a highlight');
+   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+ }
  table.remove();
  document.querySelectorAll('.ov-list-row .btn').forEach(button=>button.click());
  await wait(()=>!s.busy && !host.firstChild,'cleanup table rows');
