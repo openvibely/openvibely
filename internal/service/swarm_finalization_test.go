@@ -20,7 +20,7 @@ import (
 )
 
 func TestDynamicSwarmCleanupWaitsForWorkerFollowup(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	project := models.Project{Name: "shared", RepoPath: createTestGitRepo(t)}
 	require.NoError(t, env.Projects.Create(ctx, &project))
@@ -104,7 +104,7 @@ func TestDynamicSwarmSharedFinalization(t *testing.T) {
 }
 
 func testSharedFinalization(t *testing.T, action, trigger string) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	p := models.Project{Name: "shared", RepoPath: createTestGitRepo(t)}
 	require.NoError(t, env.Projects.Create(ctx, &p))
@@ -236,7 +236,7 @@ func TestWaitForDeletedWorker(t *testing.T) {
 }
 
 func TestTaskMailboxWakeAndConsume(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	bus := events.NewBroadcaster()
 	env := teststores.New(t, teststores.WithBroadcaster(bus))
 	s := &LLMService{taskRepo: env.Tasks}
@@ -280,7 +280,7 @@ func TestDynamicSwarmMixedOutcomes(t *testing.T) {
 	for _, bad := range []models.TaskStatus{models.StatusFailed, models.StatusCancelled} {
 		for _, first := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s-first=%t", bad, first), func(t *testing.T) {
-				ctx := t.Context()
+				ctx := testOrgContext(t)
 				env := teststores.New(t)
 				project := models.Project{Name: "mixed", RepoPath: createTestGitRepo(t)}
 				require.NoError(t, env.Projects.Create(ctx, &project))
@@ -337,7 +337,7 @@ func TestDynamicSwarmMixedOutcomes(t *testing.T) {
 }
 
 func TestTaskMailboxProviderRetry(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	svc := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, env.Schedules, env.Attachments)
 	task := models.Task{ProjectID: "default", Title: "Mailbox", Prompt: "check", Status: models.StatusPending, Category: models.CategoryActive, Priority: 2}
@@ -407,7 +407,7 @@ func TestTaskMailboxProviderRetry(t *testing.T) {
 }
 
 func TestWorkerFinalAnswersReachIdleLead(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	lead := models.Task{ProjectID: "default", Title: "Lead", Prompt: "lead", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2}
 	require.NoError(t, env.Tasks.Create(ctx, &lead))

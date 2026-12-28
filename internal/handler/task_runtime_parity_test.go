@@ -206,7 +206,7 @@ func TestTaskFollowupCombinedRuntimeCannotRestoreAuditorTools(t *testing.T) {
 
 func TestDynamicSwarmScopedMessaging(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
-	ctx := t.Context()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Scoped messaging")
 	running := func(task *models.Task) { task.Status = models.StatusRunning; task.Category = models.CategoryActive }
 	lead := createTask(t, h, project.ID, "Lead", running)
@@ -272,7 +272,7 @@ func TestDynamicSwarmScopedMessaging(t *testing.T) {
 func TestDynamicSwarmTwoSlotRoundTrip(t *testing.T) {
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, _, configs := setupTestHandler(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(targetOwnerContext(t), 20*time.Second)
 	defer cancel()
 	h.worktreeSvc = service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo)
 	h.llmSvc.SetWorktreeService(h.worktreeSvc)

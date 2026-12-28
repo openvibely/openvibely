@@ -15,7 +15,7 @@ import (
 )
 
 func TestDynamicSwarmSingleSlotLimits(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	one := 1
 	project := &models.Project{Name: "Limited", MaxWorkers: &one}
@@ -56,7 +56,7 @@ func (failedWorkerBinding) BindTask(context.Context, string) error {
 }
 
 func TestDynamicSwarmPendingSubmission(t *testing.T) {
-	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	ctx := models.WithPrincipal(testOrgContext(t), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	env := teststores.New(t)
 	require.NoError(t, env.Settings.Set(ctx, "swarm_max_workers", "1"))
 	model := ensureDefaultAgent(t, env.LLMConfigs)
@@ -89,7 +89,7 @@ func TestDynamicSwarmPendingSubmission(t *testing.T) {
 }
 
 func TestDynamicSwarmRuntime(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := env.Tasks
 	model := &models.LLMConfig{Name: "shared", Provider: models.ProviderOpenAI, Model: "gpt-5.5", APIKey: "test"}
@@ -184,7 +184,7 @@ func TestDynamicSwarmRuntime(t *testing.T) {
 }
 
 func TestDynamicSwarmStopDuringPromotion(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	pool := newTestWorkerService(t)
 	tasks := NewTaskService(env.Tasks, nil, pool)
@@ -219,7 +219,7 @@ func TestDynamicSwarmStopDuringPromotion(t *testing.T) {
 
 func TestDynamicSwarmConcurrentLimit(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	require.NoError(t, env.Settings.Set(ctx, "swarm_max_workers", "2"))
 	lead := models.Task{ProjectID: "default", Title: "lead", Prompt: "lead", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2}
 	require.NoError(t, env.Tasks.Create(ctx, &lead))
@@ -249,7 +249,7 @@ func TestDynamicSwarmConcurrentLimit(t *testing.T) {
 
 func TestDynamicSwarmChainSavePreservesPromotion(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	svc := NewTaskService(env.Tasks, nil, nil)
 	lead := models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
 	require.NoError(t, env.Tasks.Create(ctx, &lead))
@@ -271,7 +271,7 @@ func TestDynamicSwarmChainSavePreservesPromotion(t *testing.T) {
 
 func TestDynamicSwarmManualRerunLimit(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	require.NoError(t, env.Settings.Set(ctx, "swarm_max_workers", "1"))
 	lead := models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
 	require.NoError(t, env.Tasks.Create(ctx, &lead))
@@ -298,7 +298,7 @@ func TestDynamicSwarmManualRerunLimit(t *testing.T) {
 
 func TestDynamicSwarmRestart(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	lead := models.Task{ProjectID: "default", Title: "Lead", Prompt: "Lead", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2}
 	require.NoError(t, env.Tasks.Create(ctx, &lead))
 	child := models.Task{ProjectID: lead.ProjectID, Title: "Build", Prompt: "Build", Status: models.StatusRunning, Category: models.CategoryActive, Priority: 2, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm, ParentTaskID: &lead.ID}
@@ -320,7 +320,7 @@ func TestDynamicSwarmRestart(t *testing.T) {
 func TestDynamicSwarmWaitCapacity(t *testing.T) {
 	pool := newTestWorkerService(t)
 	pool.numWorkers = 1
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(testOrgContext(t), 3*time.Second)
 	defer cancel()
 	require.NoError(t, pool.AcquireWorkerSlots(ctx, "default", ""))
 	owned := true
@@ -358,7 +358,7 @@ func (s *promoteDuringEdit) GetByID(ctx context.Context, id string) (*models.Tas
 }
 
 func TestExecuteTaskEditsPreservesConcurrentSwarmPromotion(t *testing.T) {
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	repo := teststores.New(t).Tasks
 	lead := models.Task{ProjectID: "default", Title: "Lead", Prompt: "delegate", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2}
 	require.NoError(t, repo.Create(ctx, &lead))
@@ -382,7 +382,7 @@ func TestExecuteTaskEditsPreservesConcurrentSwarmPromotion(t *testing.T) {
 
 func TestDynamicSwarmScheduledRerunLimit(t *testing.T) {
 	env := teststores.New(t)
-	ctx := t.Context()
+	ctx := testOrgContext(t)
 	require.NoError(t, env.Settings.Set(ctx, "swarm_max_workers", "1"))
 	lead := models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
 	require.NoError(t, env.Tasks.Create(ctx, &lead))
@@ -420,7 +420,7 @@ func TestDynamicSwarmScheduleCancelledLead(t *testing.T) {
 	for _, when := range []string{"before occurrence", "before dispatch"} {
 		t.Run(when, func(t *testing.T) {
 			env := teststores.New(t)
-			ctx := t.Context()
+			ctx := testOrgContext(t)
 			lead := models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
 			require.NoError(t, env.Tasks.Create(ctx, &lead))
 			worker := models.Task{ProjectID: lead.ProjectID, Title: "Scheduled", Status: models.StatusCompleted, Category: models.CategoryCompleted, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
