@@ -785,12 +785,17 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			b.waitFor("composer and Git settings agree", `String(new FormData(document.querySelector('#task-thread-form')).get('git_auto_action')==='`+choice+`' && document.querySelector('[data-detail-property="git_auto_action"]').dataset.value==='`+choice+`' && [...document.querySelectorAll('[data-quick-git]')].every(el=>el.getAttribute('aria-pressed')===String(el.dataset.quickGit==='`+choice+`')))`, "true")
 		}
 		b.click(`[data-quick-git="create_pr"]`)
-		b.evaluate(`document.querySelector('[name="swarm_mode"]').click();document.querySelector('input[type=checkbox][name="swarm_merger_enabled"]').click();'unchecked'`)
-		b.waitFor("swarm without merger clears and disables automation", `String(new FormData(document.querySelector('#task-thread-form')).get('git_auto_action')==='off' && document.querySelector('[data-git-settings]').hidden && [...document.querySelectorAll('[data-quick-git],[data-detail-property="git_auto_action"]')].every(el=>el.disabled && el.dataset.ovTooltip==='Git automation requires the swarm Merger to be enabled.'))`, "true")
-		b.evaluate(`document.querySelector('input[type=checkbox][name="swarm_merger_enabled"]').click();'checked'`)
-		b.waitFor("restoring merger leaves automation off", `String([...document.querySelectorAll('[data-quick-git],[data-detail-property="git_auto_action"]')].every(el=>!el.disabled && !el.dataset.ovTooltip && el.getAttribute('aria-pressed')!=='true') && document.querySelector('[data-detail-property="git_auto_action"]').dataset.value==='off')`, "true")
-		b.evaluate(`document.querySelector('[name="swarm_mode"]').click();'regular'`)
-		b.click(`[data-quick-git="create_pr"]`)
+		for _, mode := range []string{"dynamic", "off"} {
+			b.evaluate(`document.querySelector('[name="swarm_mode"]').click();'toggled'`)
+			b.waitFor("delegation "+mode+" preserves Create PR", `(() => {
+				const form = new FormData(document.querySelector('#task-thread-form'));
+				const action = document.querySelector('[data-detail-property="git_auto_action"]');
+				const createPR = document.querySelector('[data-quick-git="create_pr"]');
+				return String((form.get('swarm_mode') ?? 'off') === '`+mode+`' && form.get('git_auto_action') === 'create_pr'
+					&& !action.disabled && action.dataset.value === 'create_pr'
+					&& !createPR.disabled && createPR.getAttribute('aria-pressed') === 'true');
+			})()`, "true")
+		}
 		for _, field := range []struct{ name, value string }{{"git_auto_trigger", "goal_achieved"}, {"merge_target_branch", "release"}} {
 			b.evaluate(`document.querySelector('[data-detail-property="` + field.name + `"]').click();'open'`)
 			option := `[data-options="` + field.name + `"] [data-value="` + field.value + `"]`
