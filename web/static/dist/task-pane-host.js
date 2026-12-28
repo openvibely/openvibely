@@ -305,10 +305,50 @@
                 event.preventDefault();
                 resizeSplit(next);
             });
+            // Only the focused pane reserves inspector space. Keep its shell inert and
+            // defer panel requests until the task controller has verified the owner.
+            function clearLoadingPanel(pane) {
+                pane.releasePanel?.();
+                pane.releasePanel = null;
+            }
+            function layoutLoadingPanel(pane) {
+                clearLoadingPanel(pane);
+                const id = pane.ref.task_id;
+                if (pane.loaded || pane.element.hidden || id !== focusedTaskID) return;
+                const root = pane.element.querySelector(':scope > [inert]');
+                const panel = root?.querySelector('[data-side-panel]');
+                if (!panel) return;
+                const tabs = Array.from(panel.querySelectorAll('[role="tab"]'));
+                let tab = tabs.find(el => el.dataset.tab === viewStates[id]);
+                if (!tab) {
+                    try {
+                        if (localStorage.getItem('task-inspector-open-' + id) !== 'true') return;
+                        const saved = localStorage.getItem('task-inspector-tab-' + id);
+                        tab = tabs.find(el => el.dataset.tab === saved) || tabs[0];
+                    } catch (_) { return; }
+                }
+                const section = panel.querySelector('[data-deferred-panel="' + tab.dataset.tab + '"]');
+                tab.classList.add('tab-active');
+                section.classList.remove('hidden');
+                section.textContent = 'Loading…';
+                panel.hidden = false;
+                const layout = window.createSidePanel({root, panel, storageKey:'task-inspector-width'});
+                pane.releasePanel = () => {
+                    layout.destroy();
+                    panel.hidden = true;
+                    section.textContent = '';
+                    section.classList.add('hidden');
+                    tab.classList.remove('tab-active');
+                };
+            }
             function onFocus(event) {
                 const root = event.detail?.root;
                 const pane = panes.get(root?.dataset.taskId);
-                if (!disposed && pane && !pane.element.hidden && pane.element.contains(root)) focusedTaskID = pane.ref.task_id;
+                if (!disposed && pane && !pane.element.hidden && pane.element.contains(root)) {
+                    const previous = panes.get(focusedTaskID);
+                    if (previous && previous !== pane) clearLoadingPanel(previous);
+                    focusedTaskID = pane.ref.task_id;
+                }
             }
             // Keep pending loads in sync with user intent. Inspector toggles and
             // view navigation also select a task, without firing focusin.
@@ -317,6 +357,7 @@
             function setPaneHidden(pane, hidden) {
                 if (pane.element.hidden === hidden) return;
                 if (hidden) {
+                    clearLoadingPanel(pane);
                     // An explicitly open tab still owns its initial request. retain()
                     // immediately discards and aborts incomplete sidebar panes.
                     if (pane.loaded) pane.request?.abort();
@@ -391,6 +432,7 @@
                 });
             }
             function clearPane(pane) {
+                clearLoadingPanel(pane);
                 stopNotifications(pane);
                 pane.request?.abort();
                 // HTMX cleanup releases controllers, subscriptions and uploads
@@ -579,6 +621,8 @@
                         }
                     }
                     if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                    // Never serialize the temporary panel into the HTML cache.
+                    clearLoadingPanel(pane);
                     if (snapshot) {
                         // A send, disconnect or live event can invalidate the preview
                         // while this request is in flight. Keep the active editor.
@@ -666,6 +710,7 @@
                         clearPane(pane);
                         pane.loaded = false;
                     }
+                    clearLoadingPanel(pane);
                     onLoadFailure?.(error?.status);
                     const message = document.createElement('p');
                     message.className = 'text-sm p-6';
@@ -674,7 +719,7 @@
                     const retry = document.createElement('button');
                     retry.className = 'btn btn-sm btn-ghost';
                     retry.textContent = 'Retry';
-                    retry.addEventListener('click', () => load(pane));
+                    retry.addEventListener('click', () => { load(pane); layoutLoadingPanel(pane); });
                     pane.element.replaceChildren(message, retry);
                 } finally {
                     if (pane.request === request) {
@@ -749,6 +794,7 @@
                     viewStates = {...viewStates, [ref.task_id]: 'chat'};
                     window.openVibelyTaskWorkspaces.syncToggle(host);
                     load(next);
+                    layoutLoadingPanel(next);
                 },
                 show(tab, views, restoreViews) {
                     if (disposed || !tab?.tasks?.length || tab.tasks.length > 2) return false;
@@ -836,7 +882,9 @@
                     if (focused) window.openVibelyTaskWorkspaces.activate(focused);
                     // Restore background views first; only the focused pane owns the shared panel.
                     for (const ref of [...tab.tasks].sort((a,b) => Number(a.task_id === focusedTaskID) - Number(b.task_id === focusedTaskID))) {
-                        const root = panes.get(ref.task_id)?.element.querySelector('[data-task-workspace-root]');
+                        const pane = panes.get(ref.task_id);
+                        if (!pane.loaded) layoutLoadingPanel(pane);
+                        const root = pane.element.querySelector('[data-task-workspace-root]');
                         if (root && (changedSelection || restoreViews) && views?.[ref.task_id]) window.openVibelyTaskWorkspaces.get(root)?.applyView(views[ref.task_id], ref.task_id === focusedTaskID);
                     }
                     window.openVibelyTaskWorkspaces.syncToggle(host);
