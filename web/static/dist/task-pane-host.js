@@ -806,7 +806,8 @@
                         }
                         const resumeRefresh = pane.refreshPending && !pane.live;
                         if (pane.request?.signal.aborted || (!pane.request && (!pane.loaded || resumeRefresh))) {
-                            load(pane, true, tab.onLoadFailure);
+                            const pending = load(pane, true, tab.onLoadFailure);
+                            if (tab.onLoadEnd) pending.finally(tab.onLoadEnd);
                         }
                         setPaneHidden(pane, false);
                         startNotifications(pane);

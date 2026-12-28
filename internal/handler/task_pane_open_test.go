@@ -574,9 +574,6 @@ func TestProjectTabTaskPaneInChrome(t *testing.T) {
  const arrow=key=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key,metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));
  let result='pass';try{
  await wait(()=>window.openVibelyLive?.taskPanes && document.querySelector('[data-task-list-row="'+a+'"]')&&document.querySelector('[data-project-tab="'+right+'"]'));
- document.querySelector('[data-task-list-row="'+a+'"]').click();
- await wait(()=>editor(a)?.form._chatInputInitialized);
- const first=editor(a);first.value='left draft';first.dispatchEvent(new Event('input',{bubbles:true}));
  let pages=0;
  document.addEventListener('htmx:beforeRequest',e=>{if(e.detail.target?.id==='main-content')pages++});
  // A cold project switch must roll back if both transports fail.
@@ -590,6 +587,19 @@ func TestProjectTabTaskPaneInChrome(t *testing.T) {
    const failed=new Response('temporarily unavailable',{status:503});
    return failures===1?Promise.resolve(failed):new Promise(resolve=>{release=()=>resolve(failed)});
  };
+ // Returning to a board must keep its live DOM and search without a history GET.
+ const board=document.getElementById('kanban-board'),search=document.querySelector('[data-kanban-search-input]');
+ search.value='First';search.dispatchEvent(new Event('input',{bubbles:true}));
+ arrow('ArrowRight');
+ assert(editor(b)?.disabled&&!document.getElementById('kanban-board'),'board switch did not show pending pane');
+ await wait(()=>failures===1&&location.pathname==='/tasks'&&document.getElementById('kanban-board'));
+ assert(document.getElementById('kanban-board')===board&&search.isConnected&&search.value==='First','board or search replaced');
+ assert(!pages&&alerts===1&&document.getElementById('project-selector').value===left,'board project rollback');
+ await wait(()=>document.querySelector('[data-task-list-row="'+a+'"]'));
+ failures=alerts=0;
+ document.querySelector('[data-task-list-row="'+a+'"]').click();
+ await wait(()=>editor(a)?.form._chatInputInitialized);
+ const first=editor(a);first.value='left draft';first.dispatchEvent(new Event('input',{bubbles:true}));
  arrow('ArrowRight');
  await wait(()=>failures===1&&location.pathname==='/tasks/'+a&&editor(a)===first);
  assert(document.getElementById('project-selector').value===left&&first.value==='left draft'&&alerts===1&&!pages,'failed project rollback');
@@ -624,5 +634,12 @@ func TestProjectTabTaskPaneInChrome(t *testing.T) {
  assert(fallback==='/chat?project_id='+right,'missing task fallback '+fallback);
  }catch(e){result=String(e.stack||e)+' '+location.href}await fetch('/browser-result',{method:'POST',body:result});
 });</script>`
-	runLiveBoardBrowser(t, chrome, env.Echo, left.ID, runner)
+	var historyLoads atomic.Int32
+	runLiveBoardBrowser(t, chrome, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tasks" && r.Header.Get("HX-History-Restore-Request") == "true" {
+			historyLoads.Add(1)
+		}
+		env.Echo.ServeHTTP(w, r)
+	}), left.ID, runner)
+	require.Zero(t, historyLoads.Load(), "failed switch refetched the board")
 }
