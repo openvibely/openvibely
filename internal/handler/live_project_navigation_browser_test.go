@@ -404,12 +404,20 @@ func TestLiveWebSocketBrowserSwarmWorkflow(t *testing.T) {
   if(links.length!==2 || links[1].querySelector('[data-summary-title]').textContent!=='Merge' || !links[1].querySelector('.inspector-chevron'))throw Error('wrong inspector rows');
   const heading=root().querySelector('h3').getBoundingClientRect(), title=links[1].querySelector('[data-summary-title]').getBoundingClientRect();
   if(Math.abs(heading.left-title.left)>1 || root().scrollWidth>root().clientWidth+12)throw Error('inspector alignment');
+  // The initial standalone task and the reusable pane must reserve the same docked panel gap.
+  const parentBox=document.querySelector('#main-content form.chat-input-container').getBoundingClientRect();
+  const checkPosition=form=>{
+   const box=form.getBoundingClientRect();
+   if(Math.abs(box.left-parentBox.left)>0.5 || Math.abs(box.width-parentBox.width)>0.5)throw Error('Workflow composer moved '+parentBox.left+'/'+parentBox.width+' to '+box.left+'/'+box.width);
+  };
   links[1].click();
   const loading=document.querySelector('[data-task-pane-slot]:not([hidden]) .task-pane-loading');
   const composer=loading?.closest('[data-task-pane-slot]').querySelector('[name=message]');
   if(!composer?.disabled || !composer.form.offsetHeight)throw Error('missing Workflow loading composer');
+  checkPosition(composer.form);
   await wait(()=>root()?.innerText.includes('Swarm parent · In progress') && root().offsetWidth);
   if(!composer.form.offsetHeight)throw Error('replaced Workflow composer');
+  checkPosition(composer.form);
   await change('completed');
   await wait(()=>root().innerText.includes('Swarm parent · Waiting'));
   root().querySelector('a').click();
