@@ -1907,6 +1907,9 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		if e == nil && current != nil && current.SwarmStatus == models.DynamicSwarm {
 			task.SwarmRole, task.SwarmStatus = current.SwarmRole, current.SwarmStatus
 			releaseGit, e = s.LockSharedFinalization(ctx, &task)
+			if errors.Is(e, context.Canceled) {
+				return completeCancelled()
+			}
 			if e == nil {
 				releaseGit = sync.OnceFunc(releaseGit)
 				defer releaseGit()

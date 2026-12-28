@@ -44,6 +44,59 @@ func TestDynamicSwarmCleanupWaitsForWorkerFollowup(t *testing.T) {
 	require.NoDirExists(t, dir)
 }
 
+type stopOnWorkerCheck struct {
+	persistence.TaskStore
+	stop func()
+}
+
+func (r stopOnWorkerCheck) ListSwarmChildrenForInspection(ctx context.Context, project, parent string) ([]models.Task, error) {
+	children, err := r.TaskStore.ListSwarmChildrenForInspection(ctx, project, parent)
+	if err == nil && len(children) > 0 {
+		r.stop()
+	}
+	return children, err
+}
+
+func TestDynamicSwarmStopDuringFinalizationWait(t *testing.T) {
+	ctx := testOrgContext(t)
+	env := teststores.New(t)
+	lead := models.Task{ProjectID: "default", Title: "Lead", Prompt: "delegate", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pool := newTestWorkerService(t)
+	pool.cancelFuncs[lead.ID] = cancel
+	swarm := NewSwarmService(nil, env.Tasks, env.Executions, pool)
+	// Stop after the finalization check sees a running worker, without relying on timing.
+	repo := stopOnWorkerCheck{env.Tasks, sync.OnceFunc(func() {
+		require.NoError(t, swarm.CancelSwarm(ctx, lead.ID))
+	})}
+	svc := NewLLMService(env.LLMConfigs, env.Executions, repo, env.Projects, env.Schedules, env.Attachments)
+	svc.alertSvc = NewAlertService(env.Alerts, nil)
+	agent := ensureDefaultAgent(t, env.LLMConfigs)
+	agent.Provider = "stop-wait-test"
+	svc.routing = nil
+	svc.providerAdapters = map[models.LLMProvider]ProviderAdapter{agent.Provider: providerAdapterFunc(func(req llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
+		worker := models.Task{ProjectID: lead.ProjectID, Title: "Worker", Prompt: "check", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+		require.NoError(t, env.Tasks.Create(ctx, &worker))
+		return llmcontracts.AgentResult{Output: "done"}, nil
+	})}
+	run, err := svc.ExecuteTaskWithAgent(runCtx, lead, *agent)
+	require.NotNil(t, run)
+	require.Equal(t, models.ExecCancelled, run.Status)
+	require.ErrorContains(t, err, "task cancelled")
+	saved, err := env.Executions.GetByID(ctx, run.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.ExecCancelled, saved.Status)
+	task, err := env.Tasks.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusCancelled, task.Status)
+	require.Equal(t, models.CategoryBacklog, task.Category)
+	alerts, err := env.Alerts.ListByProject(ctx, lead.ProjectID, 10)
+	require.NoError(t, err)
+	require.Empty(t, alerts)
+}
+
 func TestDynamicSwarmSharedFinalization(t *testing.T) {
 	for _, tc := range []struct{ action, trigger string }{{models.GitOff, models.GitCompletion}, {models.GitMerge, models.GitCompletion}, {models.GitMerge, models.GitGoal}} {
 		t.Run(tc.action+"/"+tc.trigger, func(t *testing.T) { testSharedFinalization(t, tc.action, tc.trigger) })
