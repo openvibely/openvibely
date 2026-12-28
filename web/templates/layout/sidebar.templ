@@ -219,7 +219,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 					const desktopProjectNavigation = document.documentElement.getAttribute('data-openvibely-runtime') === 'desktop';
 					const projectLocations = new Map(Object.entries(desktopProjectNavigation ? (recoveredPreferences.project_locations || JSON.parse(document.documentElement.getAttribute('data-project-locations') || '{}')) : {}));
 
-                    const restoreDesktopLocation = desktopProjectNavigation && location.pathname === '/chat' && !location.search;
+                    const restoreDesktopLocation = desktopProjectNavigation && location.pathname === '/chat' && !Array.from(new URLSearchParams(location.search).keys()).some(key => key !== 'ov_org');
                     const recoveredProjectID = recoveredPreferences.project_id;
                     const startupProjectID = window.openVibelyProjectPage(restoreDesktopLocation && Array.from(sel.options).some(function(option) { return option.value === recoveredProjectID; }) ? recoveredProjectID : sel.value);
                     if (restoreDesktopLocation && (projectLocations.has(startupProjectID) || startupProjectID !== sel.value || window.openVibelyIsAggregateProject(startupProjectID))) {
@@ -1665,9 +1665,10 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     dialog.querySelector('.ov-modal-close').onclick = form.querySelector('[type=button]').onclick = () => dialog.close();
                     const shell = document.documentElement.dataset;
                     let switching = false;
-                    function enterWorkspace(settings = false) {
+                    function enterWorkspace(settings = false, org = "") {
                         try { localStorage.removeItem('htmx-history-cache'); } catch (_) {}
-                        location.replace(settings ? '/organization?resume=organization' : '/tasks?resume=organization');
+                        const path = settings ? '/organization?resume=organization' : '/tasks?resume=organization';
+                        location.replace(org ? path + '&ov_org=' + encodeURIComponent(org) : path);
                     }
                     function followOrganizationChange() {
                         const warning = document.getElementById('workspace-draft-dialog');
@@ -1703,9 +1704,6 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     document.addEventListener('htmx:configRequest', event => {
                         if (shell.preferenceOrgId) event.detail.headers['X-Workspace-Org-ID'] = shell.preferenceOrgId;
                     });
-                    window.addEventListener('storage', event => {
-                        if (event.key === 'openvibely.workspace-change' && event.newValue) window.refreshAccount();
-                    });
                     async function selectOrganization(path, body, settings = false) {
                         if (switching) return;
                         switching = submit.disabled = true;
@@ -1726,8 +1724,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                 const reason = await result.json();
                                 throw Error(result.status === 403 ? 'Organization unavailable. Check your membership.' : reason.message);
                             }
-                            try { localStorage.setItem('openvibely.workspace-change', String(Date.now())); } catch (_) {}
-                            enterWorkspace(settings);
+                            const selected = await result.json();
+                            enterWorkspace(settings, selected.org_id);
                         } catch (err) {
                             switching = submit.disabled = false;
                             const message = err.message || 'Unable to open organization. Try again.';

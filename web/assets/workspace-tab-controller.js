@@ -4,10 +4,12 @@
     'use strict';
     // Capture bare launch routes before the sidebar adds project_id. Explicit
     // Tasks links must retain their requested project, search and filters.
-    const resumingOrganization = ['/tasks', '/organization'].includes(location.pathname) && location.search === '?resume=organization';
+    const launch = new URLSearchParams(location.search);
+    launch.delete('ov_org');
+    const resumingOrganization = ['/tasks', '/organization'].includes(location.pathname) && launch.toString() === 'resume=organization';
     if (resumingOrganization) history.replaceState(history.state, '', location.pathname);
-    const bareTasksLaunch = !location.search && (location.pathname === '/tasks' || location.pathname === '/');
-    const desktopLaunch = location.pathname === '/tasks/new' && !location.search &&
+    const bareTasksLaunch = (resumingOrganization || !launch.size) && (location.pathname === '/tasks' || location.pathname === '/');
+    const desktopLaunch = location.pathname === '/tasks/new' && !launch.size &&
         !document.referrer && document.documentElement.dataset.openvibelyRuntime === 'desktop';
     window.openVibelyInstallWorkspaceTabs = function (options) {
         const list = options.list, select = options.select;
@@ -317,7 +319,7 @@
             const origin = host.origin(focused.task_id);
             if (origin?.has('from')) historyState.taskOrigin = {id: focused.task_id, params: origin.toString()};
             else delete historyState.taskOrigin;
-            if (push && !restoring && location.pathname + location.search !== url.pathname + url.search) history.pushState(historyState, '', url);
+            if (push && !restoring && location.href !== (window.openVibelyWorkspaceURL?.(url) || url.href)) history.pushState(historyState, '', url);
             else history.replaceState(historyState, '', url);
             if (scope !== select.value) {
                 window.openVibelyRestoreWorkspaceProject();

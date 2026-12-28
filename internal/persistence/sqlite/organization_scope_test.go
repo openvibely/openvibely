@@ -161,7 +161,8 @@ func TestOrganizationMembershipScope(t *testing.T) {
 	another, err := s.Login(other, "alice", "alice-password", time.Hour)
 	require.NoError(t, err)
 	require.NoError(t, s.Logout(ctx, another))
-	require.Empty(t, defaultWatch.Drain())
+	// The same login can have live tabs in both organizations.
+	require.Len(t, defaultWatch.Drain(), 1)
 	require.Len(t, otherWatch.Drain(), 1)
 	require.NoError(t, s.ChangePassword(other, joined.Principal, "localhost", secondary, "alice-password", "alice-updated-password"))
 	require.Len(t, defaultWatch.Drain(), 1)

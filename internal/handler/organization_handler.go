@@ -56,6 +56,29 @@ func requireOrgSameOrigin(c echo.Context) error {
 	}
 	return nil
 }
+
+// Root visits use the last selection. For links and subresources that the
+// browser follows itself, inherit only a same-origin document's workspace.
+func tabOrganization(c echo.Context) (string, error) {
+	r := c.Request()
+	if r.Header.Get("Authorization") != "" {
+		return "", nil
+	}
+	id := r.Header.Get("X-OV-Tab-Org")
+	if values, ok := r.URL.Query()["ov_org"]; ok {
+		if len(values) != 1 || values[0] == "" || (id != "" && id != values[0]) {
+			return "", echo.NewHTTPError(http.StatusBadRequest, "Invalid organization selection")
+		}
+		return values[0], nil
+	}
+	if id == "" && r.URL.Path != "/" && r.URL.Path != "/invite" && r.URL.Path != "/login" && !strings.HasPrefix(r.URL.Path, "/auth/sso/") {
+		if ref, err := url.Parse(r.Referer()); err == nil && ref.Scheme == c.Scheme() && strings.EqualFold(ref.Host, r.Host) {
+			id = ref.Query().Get("ov_org")
+		}
+	}
+	return id, nil
+}
+
 func (h *Handler) organizationAuth(c echo.Context, next echo.HandlerFunc) error {
 	// The inbound handler verifies the endpoint secret and restores its saved
 	// actor. A browser cookie or auth-off owner must not select the tenant.
@@ -90,6 +113,27 @@ func (h *Handler) organizationAuth(c echo.Context, next echo.HandlerFunc) error 
 		}
 	}
 	if principal != nil && !principal.Disabled && principal.Role != "" {
+		org, err := tabOrganization(c)
+		if err != nil {
+			return err
+		}
+		if org != "" {
+			ctx := persistence.WithTabOrganization(c.Request().Context(), org)
+			if principal.OrgID != org {
+				// Look up the actual role, never carry one across workspaces.
+				lookup := models.WithPrincipal(ctx, models.Principal{UserID: principal.UserID, OrgID: org})
+				member, err := h.organizationSvc.Store.UserByID(lookup, principal.UserID)
+				if err != nil {
+					return err
+				}
+				if member == nil || member.Disabled || member.Role == "" {
+					return echo.NewHTTPError(http.StatusForbidden, "Organization unavailable")
+				}
+				member.SessionExpiresAt = principal.SessionExpiresAt
+				principal = member
+			}
+			c.SetRequest(c.Request().WithContext(ctx))
+		}
 		if h.hostedServer() {
 			principal.IsServerAdmin = false
 		}
@@ -634,7 +678,10 @@ func (h *Handler) AcceptOrgInvitation(c echo.Context) error {
 		}
 		return err
 	}
-	const landing = "/organization?resume=organization"
+	landing := "/organization?resume=organization"
+	if persistence.TabOrganization(c.Request().Context()) != "" {
+		landing += "&ov_org=" + url.QueryEscape(user.OrgID)
+	}
 	if sessionToken != "" {
 		// A signed-in member already has a session. Do not replace a revoked one.
 		return c.Redirect(http.StatusSeeOther, landing)

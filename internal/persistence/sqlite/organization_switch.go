@@ -64,7 +64,8 @@ func (r *OrganizationRepo) SelectOrganization(ctx context.Context, hash, id, cre
 }
 
 // Compare the source session under the same write lock as creation or joining.
-// A concurrent logout, removal or switch rolls the entire mutation back.
+// URL-scoped tabs can select independently of the last visited organization.
+// Legacy clients still have to match the session's previous selection.
 func moveSession(ctx context.Context, tx sqlExecutor, hash, target string) error {
 	p, ok := models.PrincipalFromContext(ctx)
 	if !ok {
@@ -73,8 +74,8 @@ func moveSession(ctx context.Context, tx sqlExecutor, hash, target string) error
 	if _, err := memberRole(ctx, tx, p.UserID); err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE user_sessions SET org_id=? WHERE token_hash=? AND user_id=? AND org_id=? AND expires_at>?
- AND EXISTS(SELECT 1 FROM org_memberships WHERE user_id=? AND org_id=?)`, target, hash, p.UserID, p.OrgID, time.Now().Unix(), p.UserID, target)
+	result, err := tx.ExecContext(ctx, `UPDATE user_sessions SET org_id=? WHERE token_hash=? AND user_id=? AND COALESCE(NULLIF(?,''),org_id)=? AND expires_at>?
+ AND EXISTS(SELECT 1 FROM org_memberships WHERE user_id=? AND org_id=?)`, target, hash, p.UserID, persistence.TabOrganization(ctx), p.OrgID, time.Now().Unix(), p.UserID, target)
 	if err != nil {
 		return err
 	}

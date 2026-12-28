@@ -60,6 +60,19 @@ type OrganizationStore interface {
 	ComparePreferences(ctx context.Context, userID string, expected, values, guards map[string]string) (bool, error)
 }
 
+// TabOrganization pins session rechecks to a browser workspace whose membership
+// the request middleware has already resolved. Unscoped clients keep the session default.
+type tabOrganizationKey struct{}
+
+func WithTabOrganization(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, tabOrganizationKey{}, id)
+}
+
+func TabOrganization(ctx context.Context) string {
+	id, _ := ctx.Value(tabOrganizationKey{}).(string)
+	return id
+}
+
 // MaintenanceOrg is for installation jobs iterating persisted organizations.
 // It never creates a user or overrides a session.
 type maintenanceOrgKey struct{}

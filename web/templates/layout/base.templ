@@ -132,6 +132,55 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 			<link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=2"/>
 			<title>{ documentTitle(title) }</title>
 			<meta id="ov-theme-catalog" data-catalog={ themes.RuntimeCatalogJSON() }/>
+            if _, signedIn := models.PrincipalFromContext(ctx); signedIn {
+                <script id="workspace-url">
+                    // Pin this document to the membership resolved by the server. Only a
+                    // full navigation can change it, including when following history.
+                    (function() {
+                        const org = document.documentElement.dataset.preferenceOrgId;
+                        const local = url => url.protocol === location.protocol && url.host === location.host;
+                        function scoped(path) {
+                            const url = new URL(path, location.href);
+                            if (!local(url)) return path;
+                            if (!url.searchParams.has('ov_org')) url.searchParams.set('ov_org',org);
+                            return url.href;
+                        }
+                        window.openVibelyWorkspaceURL = scoped;
+                        for (const method of ['pushState','replaceState']) {
+                            const original = history[method].bind(history);
+                            history[method] = (state,title,path) => original(state,title,path == null ? location.href : scoped(path));
+                        }
+                        history.replaceState(history.state,'',location.href);
+                        // Include the workspace even with referrer transmission disabled.
+                        const send = window.fetch.bind(window);
+                        window.fetch = function(input, options) {
+                            const url = new URL(input instanceof Request ? input.url : input, location.href);
+                            if (local(url) && !url.searchParams.has('ov_org')) {
+                                const headers = new Headers(options?.headers ?? (input instanceof Request ? input.headers : undefined));
+                                headers.set('X-OV-Tab-Org',org);
+                                options = {...options,headers};
+                            }
+                            return send(input,options);
+                        };
+                        document.addEventListener('htmx:configRequest', event => {
+                            if (local(new URL(event.detail.path,location.href))) event.detail.headers['X-OV-Tab-Org'] = org;
+                        });
+                        // Native open-in-new-tab and copy-link actions bypass HTMX.
+                        function scopeLink(event) {
+                            const link = event.target.closest?.('a[href]');
+                            if (!(link instanceof HTMLAnchorElement) || link.download || !link.href || link.getAttribute('href').startsWith('#')) return;
+                            const url = new URL(link.href,location.href);
+                            if (!local(url) || /^\/(invite|login|logout|auth|static)(\/|$)/.test(url.pathname)) return;
+                            if (url.searchParams.has('ov_org') && url.searchParams.get('ov_org') !== org && event.type==='click' && !event.ctrlKey && !event.metaKey && link.target!=='_blank') {
+                                event.preventDefault(); event.stopImmediatePropagation(); location.assign(url.href);
+                            } else if (event.type!=='click' || event.ctrlKey || event.metaKey || event.shiftKey || link.target==='_blank' || !link.hasAttribute('hx-get')) {
+                                link.href = scoped(link.href);
+                            }
+                        }
+                        for (const type of ['click','auxclick','contextmenu']) document.addEventListener(type,scopeLink,true);
+                    })();
+                </script>
+            }
             <script>
                 // Keep the original installation's keys for existing local drafts.
                 (function() {

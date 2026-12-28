@@ -305,7 +305,7 @@ func (s *OrganizationService) Logout(ctx context.Context, token string) error {
 	}
 	err = s.Store.RevokeSession(ctx, hash)
 	if err == nil && user != nil {
-		s.changes.notify(AccessChange{UserID: user.UserID, OrgID: user.OrgID, CloseConnections: true})
+		s.changes.notify(AccessChange{UserID: user.UserID, CloseConnections: true})
 	}
 	return err
 }

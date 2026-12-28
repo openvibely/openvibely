@@ -422,7 +422,8 @@ templ pluginHostBridgeScript() {
 		}
 		function startEvents() {
 			if (events || dead) return;
-			events = new EventSource(eventsURL + '&handle=' + encodeURIComponent(handle));
+			const streamURL = eventsURL + '&handle=' + encodeURIComponent(handle);
+            events = new EventSource(window.openVibelyWorkspaceURL?.(streamURL) || streamURL);
 			events.onopen = function () { if (subscribed) post('event', null, {type: 'page.refresh'}); };
 			events.onmessage = function (e) {
 				if (dead) return;

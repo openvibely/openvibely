@@ -859,6 +859,11 @@
                 url = ticket.url;
                 protocols = ['openvibely-live', 'ticket.' + ticket.ticket];
             }
+            if (window.openVibelyWorkspaceURL) {
+                const target = new URL(url);
+                target.searchParams.set('ov_org', document.documentElement.dataset.preferenceOrgId);
+                url = target.href;
+            }
             ws = new WebSocket(url, protocols);
         } catch (error) {
             attempt.fail();

@@ -415,9 +415,9 @@ func (r *OrganizationRepo) AcceptInvitation(ctx context.Context, hash string, no
 					return persistence.ErrOrgDenied
 				}
 				err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_sessions s
- JOIN org_memberships m ON m.user_id=s.user_id AND m.org_id=s.org_id
+ JOIN org_memberships m ON m.user_id=s.user_id AND m.org_id=COALESCE(NULLIF(?,''),s.org_id)
  JOIN users u ON u.id=s.user_id AND u.disabled=0
- WHERE s.token_hash=? AND s.user_id=? AND s.org_id=? AND s.expires_at>?)`, sessionHash, id, p.OrgID, time.Now().Unix()).Scan(&valid)
+ WHERE s.token_hash=? AND s.user_id=? AND m.org_id=? AND s.expires_at>?)`, persistence.TabOrganization(ctx), sessionHash, id, p.OrgID, time.Now().Unix()).Scan(&valid)
 			} else {
 				err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND disabled=0 AND password_hash<>'' AND password_hash=?)`, id, newUser.PasswordHash).Scan(&valid)
 			}
@@ -485,9 +485,9 @@ func (r *OrganizationRepo) CreateSession(ctx context.Context, hash, id string, e
 	})
 }
 func (r *OrganizationRepo) SessionUser(ctx context.Context, hash string, now int64) (*models.OrgUser, error) {
-	query := `SELECT s.expires_at,` + userColumns + membershipJoin + `JOIN user_sessions s ON s.user_id=u.id AND s.org_id=m.org_id WHERE s.token_hash=? AND s.expires_at>? AND u.disabled=0`
+	query := `SELECT s.expires_at,` + userColumns + membershipJoin + `JOIN user_sessions s ON s.user_id=u.id AND m.org_id=COALESCE(NULLIF(?,''),s.org_id) WHERE s.token_hash=? AND s.expires_at>? AND u.disabled=0`
 	u := &models.OrgUser{}
-	err := r.db.QueryRowContext(ctx, query, hash, now).Scan(&u.SessionExpiresAt, &u.UserID, &u.OrgID, &u.Username, &u.DisplayName, &u.Role, &u.PasswordHash, &u.Disabled, &u.IsServerAdmin)
+	err := r.db.QueryRowContext(ctx, query, persistence.TabOrganization(ctx), hash, now).Scan(&u.SessionExpiresAt, &u.UserID, &u.OrgID, &u.Username, &u.DisplayName, &u.Role, &u.PasswordHash, &u.Disabled, &u.IsServerAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -636,7 +636,7 @@ func (r *OrganizationRepo) ChangePassword(ctx context.Context, userID, oldHash, 
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		result, err := tx.ExecContext(ctx, `UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND disabled=0
- AND EXISTS (SELECT 1 FROM user_sessions s JOIN org_memberships m ON m.user_id=s.user_id AND m.org_id=s.org_id WHERE s.user_id=users.id AND s.org_id=? AND s.token_hash=? AND s.expires_at>?)`, newHash, userID, oldHash, activeOrg(ctx), sessionHash, time.Now().Unix())
+ AND EXISTS (SELECT 1 FROM user_sessions s JOIN org_memberships m ON m.user_id=s.user_id AND m.org_id=COALESCE(NULLIF(?,''),s.org_id) WHERE s.user_id=users.id AND m.org_id=? AND s.token_hash=? AND s.expires_at>?)`, newHash, userID, oldHash, persistence.TabOrganization(ctx), activeOrg(ctx), sessionHash, time.Now().Unix())
 		if err != nil {
 			return err
 		}

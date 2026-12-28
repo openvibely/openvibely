@@ -145,11 +145,17 @@ func TestOrganizationSwitchAndInvite(t *testing.T) {
 	require.Equal(t, 200, switchTo(first.OrgID))
 	require.Equal(t, "member", session(bob).Role)
 	require.Equal(t, 403, post("/organization", url.Values{"name": {"No"}}).Code)
+	require.Equal(t, 403, orgRequest(e, "GET", "/organization?ov_org=private", nil, bob).Code)
+	require.Equal(t, 403, orgRequest(e, "GET", "/auth/me?ov_org=missing", nil, bob).Code)
+	require.Equal(t, 400, orgRequest(e, "GET", "/organization?ov_org=default&ov_org=private", nil, bob).Code)
 	fallback := orgRequest(e, "GET", "/tasks?resume=organization", nil, bob)
 	require.Equal(t, 200, fallback.Code)
 	require.NotContains(t, fallback.Body.String(), "studio-tab")
 	require.NotContains(t, fallback.Body.String(), project.ID)
 	require.Equal(t, 200, switchTo(second.OrgID))
+	require.Equal(t, 403, post("/organization?ov_org=default", url.Values{"name": {"No"}}).Code)
+	require.Contains(t, orgRequest(e, "GET", "/auth/me?ov_org=default", nil, bob).Body.String(), `"role":"member"`)
+	require.NotContains(t, orgRequest(e, "GET", "/tasks?ov_org=default&resume=organization", nil, bob).Body.String(), "studio-tab")
 	restored := orgRequest(e, "GET", "/tasks?resume=organization", nil, bob)
 	require.Equal(t, 200, restored.Code)
 	require.Contains(t, restored.Body.String(), "studio-tab")
@@ -210,6 +216,8 @@ func TestOrganizationAuthOffSelection(t *testing.T) {
 	require.Equal(t, workspaceCookie, cookie.Name)
 	require.Contains(t, orgRequest(e, "GET", "/auth/me", nil, cookie).Body.String(), `"org_name":"Local studio"`)
 	require.NotContains(t, orgRequest(e, "GET", "/auth/me", nil, nil).Body.String(), `"org_name":"Local studio"`)
+	require.Contains(t, orgRequest(e, "GET", "/auth/me?ov_org=default", nil, cookie).Body.String(), `"org_id":"default"`)
+	require.Equal(t, 403, orgRequest(e, "GET", "/auth/me?ov_org=missing", nil, cookie).Code)
 	u, err := tc.handler.organizationSvc.Session(t.Context(), cookie.Value)
 	require.NoError(t, err)
 	require.Nil(t, u)
@@ -425,52 +433,39 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  chooseOther();assert(prompt.open,'second discard prompt');prompt.close('confirm');await ready('My Organization');
  assert(win().location.pathname==='/organization' && picker().value==='default','return to settings');
  checkInvite(win().openVibelyTaskTabs.snapshot().tabs);
- const editor=f.contentDocument.createElement('textarea');
- editor.dataset.automationYamlBuilder='';editor.value='name: unsaved';
- editor.hasUnsavedAutomationChanges=()=>true;
- editor.automationDraftForCopy=()=>({yaml:editor.value,edits:'name: edited'});
- f.contentDocument.body.append(editor);
- open();
- const target=q('#account-org-list button:not([aria-current=true])');
- const other=target.dataset.orgId;
- target.click();
- const discard=q('#app_confirm_modal');
- assert(discard.open,'missing discard prompt before other window switch');
- const changed=await fetch('/organization/switch',{method:'POST',body:new URLSearchParams({org_id:other})});
- assert(changed.ok,'other window switch');
- const refresh=win().refreshAccount;
- let recheck;
- win().refreshAccount=()=>recheck=refresh();
- localStorage.setItem('openvibely.workspace-change',String(Date.now()));
- await wait(()=>recheck,'other window account refresh');
- await recheck;
- assert(discard.open && !q('#workspace-draft-dialog').open,'interrupted discard prompt');
- // Check cancellation itself before a later live reconnect can retry.
- const closed=new Promise(resolve=>discard.addEventListener('close',resolve,{once:true}));
- recheck=null;
- discard.close();
- await closed;
- assert(recheck,'cancel did not recheck the workspace');
- await wait(()=>q('#workspace-draft-dialog')?.open,'copy draft after canceling switch');
- const warning=q('#workspace-draft-dialog');
+ // Two independent documents sharing a login. One has a draft while the
+ // other changes the default organization, including a live reconnect.
+ const firstURL=win().location.href;
+ assert(new URL(firstURL).searchParams.get('ov_org')==='default','first URL');
+ chooseOther();await ready('Team Two');
+ const otherOrg=win().currentAccount.org_id;
+ const draft=q('#org-name');draft.value='Keep this draft';draft.dispatchEvent(new (win().Event)('input',{bubbles:true}));
+ const other=document.createElement('iframe');other.src=firstURL;document.body.append(other);
+ const second=()=>other.contentWindow;
+ await wait(()=>second().currentAccount?.org_id==='default','open first link in another tab');
+ const secondPicker=()=>other.contentDocument.getElementById('org-picker');
+ const switchSecond=async id=>{
+    const select=secondPicker();select.value=id;select.dispatchEvent(new (second().Event)('change',{bubbles:true}));
+    await wait(()=>second().currentAccount?.org_id===id,'switch second '+id);
+ };
+ await switchSecond(otherOrg);await switchSecond('default');
  await win().refreshAccount();
- assert(warning.open && editor.isConnected && editor.matches(':not(:focus)'),'duplicate refresh lost draft');
- const [yaml,edits]=warning.querySelectorAll('textarea');
- assert(yaml.readOnly && yaml.value===editor.value && !edits.hidden && edits.value==='name: edited','draft unavailable');
- assert(!warning.dispatchEvent(new (win().Event)('cancel',{cancelable:true})),'dismissed into stale workspace');
- warning.querySelector('.ov-modal-close').click();
- assert(q('#app_confirm_modal').open && warning.open,'draft close must confirm discard');
- q('#app_confirm_modal').close();
- await new Promise(resolve=>q('#app_confirm_modal').addEventListener('close',resolve,{once:true}));
- assert(warning.open && yaml.value===editor.value,'cancel lost draft');
- warning.querySelector('.modal-action button').click();await ready('Team Two');
+ assert(win().currentAccount.org_id===otherOrg && picker().value===otherOrg && draft.isConnected && draft.value==='Keep this draft','another tab replaced settings');
+ assert((await (await fetch('/auth/me')).json()).org_id==='default','new visit default');
+ assert((await (await win().fetch('/auth/me',{referrerPolicy:'no-referrer'})).json()).org_id===otherOrg,'fetch lost scope');
+ win().history.pushState({},'','/organization?project_id=default');
+ assert(new URL(win().location.href).searchParams.get('ov_org')===otherOrg,'history lost scope');
+ const previous=f.contentDocument;win().location.reload();
+ await wait(()=>f.contentDocument!==previous && win().currentAccount?.org_id===otherOrg,'reload pinned workspace');
+ assert(picker().value===otherOrg && secondPicker().value==='default','picker mismatch');
+ chooseOther();await ready('My Organization');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e)+' '+e.stack})}
  })()</script>`)
 	}))
 }
 
-func TestOrganizationSwitchClosesOldLiveView(t *testing.T) {
+func TestOrganizationSwitchPreservesScopedLiveView(t *testing.T) {
 	tc, e := organizationTestApp(t, true)
 	token, err := tc.handler.organizationSvc.NewSession(t.Context(), models.BootstrapUserID, time.Hour)
 	require.NoError(t, err)
@@ -479,8 +474,8 @@ func TestOrganizationSwitchClosesOldLiveView(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	dial := func(org string) *websocket.Conn {
-		conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/events/ws", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {server.URL}, "Cookie": {cookie.String()}}})
+	dial := func(org, scope string) *websocket.Conn {
+		conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/events/ws"+scope, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {server.URL}, "Cookie": {cookie.String()}}})
 		require.NoError(t, err)
 		var frame struct {
 			Event string            `json:"event"`
@@ -491,7 +486,9 @@ func TestOrganizationSwitchClosesOldLiveView(t *testing.T) {
 		require.Equal(t, org, frame.Data["org_id"])
 		return conn
 	}
-	first := dial(models.DefaultOrgID)
+	pinned := dial(models.DefaultOrgID, "?ov_org=default")
+	defer pinned.CloseNow()
+	first := dial(models.DefaultOrgID, "")
 	defer first.CloseNow()
 	result := orgRequest(e, "POST", "/organization/create", url.Values{"name": {"Second"}}, cookie)
 	require.Equal(t, 200, result.Code)
@@ -500,6 +497,19 @@ func TestOrganizationSwitchClosesOldLiveView(t *testing.T) {
 	_, _, err = first.Read(ctx)
 	require.Error(t, err)
 	require.NoError(t, ctx.Err())
-	second := dial(created["org_id"])
-	second.CloseNow()
+	second := dial(created["org_id"], "")
+	defer second.CloseNow()
+	// A live tab and a reconnect keep their own membership after the default changes.
+	reconnect := dial(models.DefaultOrgID, "?ov_org=default")
+	reconnect.CloseNow()
+	go func() {
+		for {
+			if _, _, err := pinned.Read(ctx); err != nil {
+				return
+			}
+		}
+	}()
+	require.NoError(t, pinned.Ping(ctx))
+	require.Equal(t, 200, orgRequest(e, "POST", "/organization/switch?ov_org=default", url.Values{"org_id": {"default"}}, cookie).Code)
+	require.NoError(t, pinned.Ping(ctx))
 }
