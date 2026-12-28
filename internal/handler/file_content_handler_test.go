@@ -3,9 +3,11 @@ package handler
 import (
 	"bytes"
 	"context"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,4 +148,60 @@ func TestFilePreviewReportsUnsupportedEncoding(t *testing.T) {
 	c = e.NewContext(httptest.NewRequest(http.MethodGet, "/file?download=1", nil), rec)
 	require.NoError(t, serveFileContent(c, path, "legacy.txt"))
 	require.Equal(t, []byte("caf\xe9"), rec.Body.Bytes())
+}
+
+func TestHTMLPreviewKeepsTabOrganization(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	tc, e := organizationTestApp(t, true)
+	useTempUploadsDir(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	execution := tc.CreateExecution(task.ID, "").Build()
+	path := filepath.Join(uploadsDir, "result.html")
+	const html = `<script>parent.postMessage('preview-loaded','*')</script>`
+	require.NoError(t, os.WriteFile(path, []byte(html), 0600))
+	file := &models.GeneratedFile{ProjectID: project.ID, ExecutionID: execution.ID, FileName: "result.html", FilePath: path, Display: "canvas", MediaType: "text/html", FileSize: int64(len(html))}
+	require.NoError(t, tc.handler.attachmentRepo.CreateGeneratedFile(targetOwnerContext(t), file))
+	cookie := orgCookie(t, orgRequest(e, "POST", "/login", url.Values{"username": {"alice"}, "password": {"alice-password-long"}}, nil))
+	require.Equal(t, 200, orgRequest(e, "POST", "/organization/create", url.Values{"name": {"Second"}}, cookie).Code)
+	// The session now defaults to Second, but the tab still belongs to the first organization.
+	runLiveBrowser(t, handlerTestChromePath(t), "/fixture", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/fixture" {
+			e.ServeHTTP(w, r)
+			return
+		}
+		http.SetCookie(w, cookie)
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<iframe src="/tasks?ov_org=default&project_id=`+project.ID+`"></iframe><script>
+ document.querySelector('iframe').onload=async function(){
+ const win=this.contentWindow, doc=this.contentDocument, url='/files/`+file.ID+`?project_id=`+project.ID+`';
+ const loaded=new Set();win.addEventListener('message',e=>{if(e.data==='preview-loaded')loaded.add(e.source)});
+ async function check(selector){
+  for(let i=0;i<100;i++){
+   const frame=doc.querySelector(selector);
+   if(frame){
+    if(new URL(frame.src).searchParams.get('ov_org')!=='default'||frame.referrerPolicy!=='no-referrer')throw Error(frame.src);
+    if(loaded.has(frame.contentWindow))return;
+   }
+   await new Promise(r=>setTimeout(r,30));
+  }
+  throw Error('Preview failed: '+selector);
+ }
+ try{
+  const link=doc.createElement('a');link.href=url;link.textContent='Result';doc.body.append(link);
+  await check('.file-html-canvas iframe');
+  const original=doc.querySelector('.file-html-canvas iframe');
+  doc.querySelector('.file-html-canvas button').click();
+  await check('#image-gallery iframe');
+  if(doc.body.moveBefore && doc.querySelector('#image-gallery iframe')!==original)throw Error('Expanded preview lost its state');
+  win.imageGallery.close();
+  link.remove();doc.querySelector('.file-html-canvas').remove();
+  await win.OVFileViewer.open(url);
+  await check('#image-gallery iframe');
+  await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e)})}
+ };</script>`)
+	}))
 }

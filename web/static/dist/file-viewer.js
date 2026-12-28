@@ -64,6 +64,13 @@
   if(canvas.isConnected&&frame.isConnected&&canvas.moveBefore)canvas.moveBefore(frame,canvas.firstChild);
   else canvas.insertBefore(frame,canvas.firstChild);
  }
+ // Sandboxed previews send neither the viewer's fetch headers nor a referrer.
+ // Match the server's query ordering so expansion can reuse the running frame.
+ function scopedPreviewURL(raw){
+  const url=new URL(window.openVibelyWorkspaceURL?.(raw) || raw,location.href);
+  url.searchParams.sort();
+  return url;
+ }
  const pendingHTMLFrames=new Map();
  function prepareHTMLFrames(root){
   root.querySelectorAll('iframe').forEach(frame=>{
@@ -126,8 +133,9 @@
    const canvas=item.element?.closest('.file-html-canvas')||item.element?.nextElementSibling;
    const liveFrame=canvas?.classList.contains('file-html-canvas')?canvas.querySelector('iframe'):null;
    const replacement=template.content.querySelector('[data-file-viewer="html"] iframe');
+   if(replacement)replacement.src=scopedPreviewURL(replacement.getAttribute('src')).href;
    let marker;
-   if(replacement&&liveFrame?.isConnected&&content.moveBefore&&liveFrame.src===new URL(replacement.getAttribute('src'),location.href).href){
+   if(replacement&&liveFrame?.isConnected&&content.moveBefore&&liveFrame.src===replacement.src){
     marker=document.createComment('Expanded HTML preview');replacement.replaceWith(marker);
    }
    prepareHTMLFrames(template.content);
@@ -195,7 +203,7 @@
   // Snapshot a list before replacing an in-dialog Files panel.
   group=trigger?.closest('[data-image-gallery-group],[data-files-list],.chat-markdown');
   let candidates=group?Array.from(group.querySelectorAll(selector)):[];
-  const identity=raw=>{const url=new URL(raw,location.href);for(const key of ['view','raw','download','thumbnail'])url.searchParams.delete(key);return url.href};
+  const identity=raw=>{const url=scopedPreviewURL(raw);for(const key of ['view','raw','download','thumbnail'])url.searchParams.delete(key);return url.href};
   const linkIdentity=link=>identity(link.href||link.dataset.imageUrl||link.dataset.filePreview);
   if(conversation){
    group=conversation;
@@ -528,7 +536,7 @@
  link.dataset.fileName=file.file_name;
  // Thinking links open the viewer on demand without embedding a live mockup.
  if(link.closest('details.stream-thinking'))return;
- const canvas=document.createElement('div');canvas.className='file-html-canvas';const frame=document.createElement('iframe');frame.title=file.file_name;frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src=mode(url,'raw');const expand=document.createElement('button');expand.type='button';expand.textContent='Expand';canvas.append(frame,expand);prepareHTMLFrames(canvas);link.after(canvas);
+ const canvas=document.createElement('div');canvas.className='file-html-canvas';const frame=document.createElement('iframe');frame.title=file.file_name;frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer';frame.src=scopedPreviewURL(mode(url,'raw')).href;const expand=document.createElement('button');expand.type='button';expand.textContent='Expand';canvas.append(frame,expand);prepareHTMLFrames(canvas);link.after(canvas);
  }).catch(()=>{});
  })}
  let scanQueued=false;new MutationObserver(()=>{
