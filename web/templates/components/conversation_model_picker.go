@@ -10,6 +10,9 @@ import (
 //go:embed conversation_model_picker.css
 var conversationModelPickerCSS string
 
+//go:embed picker_loading.css
+var pickerLoadingCSS string
+
 // ProviderIconKey identifies the shared brand mark for a provider connection.
 func ProviderIconKey(provider models.LLMProvider, preset string) string {
 	return pickerProvider(models.LLMConfig{Provider: provider, PresetSlug: preset})

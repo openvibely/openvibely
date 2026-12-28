@@ -1707,7 +1707,7 @@ templ chatScript(name string) {
 // ChatInputForm renders a shared chat input form with attachment support.
 templ ChatInputForm(config ChatInputFormConfig) {
 	@templateui.MenuStyles()
-	@templ.Raw("<style>" + conversationModelPickerCSS + "</style>")
+	@templ.Raw("<style>" + conversationModelPickerCSS + pickerLoadingCSS + "</style>")
 	if templateui.ChatScriptMode(ctx) == 0 {
 		@chatScript("task-mentions.js")
 	}
@@ -2339,4 +2339,8 @@ templ taskMentionText(text string) {
             <button type="button" title={ part.Text } data-task-mention={ part.ID } if part.Project != "" { data-origin-project={ part.Project } }>{ part.Text }</button>
         }
     }
+}
+
+templ PickerLoadingStyles() {
+	@templ.Raw("<style>" + pickerLoadingCSS + "</style>")
 }

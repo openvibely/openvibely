@@ -315,11 +315,20 @@ func TestBrowserFunctional_ChangesSplitActionInitialLoadingDisabled(t *testing.T
 	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-initial-loading", func(b *composerFocusCDP) {
 		b.waitFor("initial ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
 		b.evaluate(`(()=>{const original=window.fetch;window.fetch=async function(url,options){const response=await original(url,options);if(new URL(url,location.href).pathname.endsWith('/action-settings')&&!options?.method)await new Promise(resolve=>window.releaseSettings=resolve);return response;};window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});return 'ok';})()`)
-		b.waitFor("both halves disabled during loading", `(()=>{const el=document.querySelector('[data-changes-primary]');return String(document.querySelector('[data-changes-split]')!==window.oldSplit&&typeof window.releaseSettings==='function'&&el.textContent==='Loading…'&&el.disabled&&document.querySelector('[data-changes-settings-toggle]').disabled&&el.getAttribute('aria-disabled')==='true'&&el.getAttribute('aria-busy')==='true'&&getComputedStyle(el).backgroundColor===getComputedStyle(document.querySelector('[data-changes-settings-toggle]')).backgroundColor);})()`, "true")
+		b.waitFor("disabled action with shimmer and hidden chevron", `(()=>{
+ const el=document.querySelector('[data-changes-primary]'), toggle=document.querySelector('[data-changes-settings-toggle]');
+ const shimmer=el.querySelector('.composer-action-skeleton');
+ return String(document.querySelector('[data-changes-split]')!==window.oldSplit&&typeof window.releaseSettings==='function'&&
+  shimmer?.getBoundingClientRect().width>0&&getComputedStyle(shimmer).backgroundImage.includes('gradient')&&
+  getComputedStyle(toggle.querySelector('svg')).visibility==='hidden'&&el.disabled&&toggle.disabled&&
+  el.getAttribute('aria-disabled')==='true'&&el.getAttribute('aria-busy')==='true'&&
+  getComputedStyle(el).backgroundColor===getComputedStyle(toggle).backgroundColor);
+})()`, "true")
 		b.evaluate(`document.querySelector('[data-changes-primary]').click();fetch('/fixture-state').then(r=>r.json()).then(s=>window.initialActions=s.actions.length);'ok'`)
 		b.waitFor("loading click blocked", `String(window.initialActions===0)`, "true")
 		b.evaluate(`window.releaseSettings();'ok'`)
 		b.waitFor("action ready", `String(!document.querySelector('[data-changes-settings-toggle]').disabled&&document.querySelector('[data-changes-primary]').getAttribute('aria-disabled')==='false'&&document.querySelector('[data-changes-primary]').getAttribute('aria-busy')==='false')`, "true")
+		b.waitFor("action label and chevron visible", `String(!!document.querySelector('[data-changes-primary]').textContent.trim()&&getComputedStyle(document.querySelector('[data-changes-settings-toggle] svg')).visibility==='visible')`, "true")
 	})
 }
 
