@@ -94,7 +94,7 @@ templ TaskWorkspaceScript() {
             const project = root.dataset.projectId;
             const ref = {task_id: taskID, project_id: project};
             const options = {panel:name};
-            if (name === 'details') options.workspace_id = root.dataset.workspaceId || project;
+            if (name === 'details' || name === 'chaining') options.workspace_id = root.dataset.workspaceId || project;
             const initialTask = previousTask;
             try {
                 let html;

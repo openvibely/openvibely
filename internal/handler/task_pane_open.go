@@ -150,6 +150,12 @@ func (h *Handler) taskInspectorSection(ctx context.Context, task *models.Task, n
 	case "schedules":
 		data.schedules, err = h.scheduleRepo.ListByTask(ctx, task.ID)
 	case "chaining":
+		// Only navigation links use the workspace. Workflow data stays scoped to the task owner.
+		if workspaceID == models.AllProjectsID {
+			ctx = layout.WithWorkspaceProject(ctx, workspaceID)
+		} else if group := h.sharedProject(ctx, workspaceID); group != nil && sharedHasMember(group, task.ProjectID) {
+			ctx = layout.WithWorkspaceProject(ctx, workspaceID)
+		}
 		h.populateTaskWorkflow(ctx, task)
 		data.agents, err = h.llmConfigRepo.ListBadgeOptions(ctx)
 	case "attachments":

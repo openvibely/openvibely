@@ -257,6 +257,9 @@
             if (sidebar) {
                 const url = new URL(sidebar.href, location.href);
                 if (!url.searchParams.has('project_id')) url.searchParams.set('project_id', select.value);
+                if (window.openVibelySharedProjects?.[url.searchParams.get('project_id')]) {
+                    url.searchParams.set('task_project', sidebar.tasks[0].project_id);
+                }
                 const previousProject = new URLSearchParams(location.search).get('project_id');
                 const state = {htmx:false, sidebarTask:{...sidebar.tasks[0], view:views[sidebarID]}};
                 if (push && url.href !== location.href) {
@@ -583,7 +586,7 @@
             const match = /^\/tasks\/([\w-]+)$/.exec(url.pathname);
             const orgs = url.searchParams.getAll('ov_org');
             if (orgs.length && (orgs.length !== 1 || orgs[0] !== document.documentElement.dataset.preferenceOrgId)) return false;
-            const allowed = ['project_id', 'from', 'tab', 'ov_org'];
+            const allowed = ['project_id', 'from', 'tab', 'ov_org', 'task_project'];
             if (url.searchParams.get('from') === 'automation') allowed.push('automation_id', 'automation_name');
             if (!match || [...url.searchParams.keys()].some(key => !allowed.includes(key))) return false;
             // Kanban child-task Logs links use the legacy name for Chat.
@@ -759,19 +762,26 @@
             if (ref && window.openVibelyProjectInScope(ref.project_id, scope)) {
                 return selectSidebar(id, ref.project_id, url.href, push);
             }
-            // A saved task can predate the pane host. Only a single project
-            // identifies its owner without an existing pane or a server lookup.
-            if (ref || window.openVibelyIsAggregateProject(scope) || !/^(?:r-[0-9a-f]{16}-)?[0-9a-f]{32}$/.test(id)) return false;
+            if (ref || !/^(?:r-[0-9a-f]{16}-)?[0-9a-f]{32}$/.test(id)) return false;
+            let project = scope;
+            if (window.openVibelyIsAggregateProject(scope)) {
+                // Older locations lack an owner. Only infer it for a unique copy on the task's machine.
+                const machine = value => value.match(/^r-[0-9a-f]{16}-/)?.[0] || '';
+                const copies = window.openVibelySharedProjects?.[scope]?.filter(copy => machine(copy) === machine(id));
+                if (!copies?.length) return false;
+                project = url.searchParams.get('task_project') || (copies.length === 1 ? copies[0] : null);
+                if (!copies.includes(project)) return false;
+            }
             const switchingProject = push && new URLSearchParams(location.search).get('project_id') !== scope;
             // Keep the outgoing board only until the cold task request settles.
             const main = document.getElementById('main-content');
             const board = switchingProject && !model.owner(id) && main.querySelector('#kanban-board')
                 ? {href:location.href, page:window.parkThreadContent(main)} : null;
-            const shown = selectSidebar(id, scope, url.href, push, null, {
+            const shown = selectSidebar(id, project, url.href, push, null, {
                 onLoadFailure(status) {
                     if (sidebarID !== id || select.value !== scope || window.openVibelyNavigationSelectionURL?.()) return;
                     if (status === 404 || status === 410) {
-                        returnToPage('/chat?project_id=' + encodeURIComponent(scope));
+                        returnToPage((project === scope ? '/chat' : '/tasks') + '?project_id=' + encodeURIComponent(scope));
                     } else if (switchingProject && history.state?.sidebarTask?.task_id === id) {
                         // Back restores the retained editor or the board in the previous project.
                         boardRollback = board;
