@@ -1536,7 +1536,8 @@
     }
     acceptCatalog(detail);
     if (!detail.models && !detail.html) return;
-    document.querySelectorAll('.chat-model-select[data-remember-task-model]').forEach(btn => {
+    // Swarm panes receive catalog updates without saving personal preferences.
+    document.querySelectorAll('.chat-model-select[data-remember-task-model], .chat-model-select[data-pane-catalog="true"]').forEach(btn => {
       const project = modelProject(btn);
       if (btn.closest('[data-task-pane]') !== (detail.pane || null)) return;
       if (!project || taskServer(project) !== server || !state(btn)) return;
