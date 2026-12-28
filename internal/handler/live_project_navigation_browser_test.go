@@ -371,6 +371,10 @@ func TestLiveWebSocketBrowserSwarmWorkflow(t *testing.T) {
 	worker := createTask(t, h, "default", "Build", func(task *models.Task) {
 		task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRoleWorker
 	})
+	createTask(t, h, parent.ProjectID, "Chained lead", func(task *models.Task) {
+		task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRoleParent
+		task.SwarmStatus, task.Status = models.DynamicSwarm, models.StatusRunning
+	})
 	app.POST("/test/add-merger", func(c echo.Context) error {
 		return h.taskSvc.Create(c.Request().Context(), &models.Task{
 			ProjectID: parent.ProjectID, Title: "Merge", Prompt: "Merge", Category: models.CategoryActive,
@@ -389,6 +393,7 @@ func TestLiveWebSocketBrowserSwarmWorkflow(t *testing.T) {
   if(document.querySelector('#task-details-panel').hidden)document.querySelector('#task-details-opener').click();
   document.querySelector('#inspector-tab-chaining').click();
   await wait(()=>root().offsetWidth && root().innerText.includes('Worker · Queued'));
+  if(root().innerText.includes('Chained lead'))throw Error('chained lead shown in swarm workflow');
   const editor=document.querySelector('#task-chain-panel');
   if(!(await fetch('/test/add-merger',{method:'POST'})).ok)throw Error('creating merger');
   await wait(()=>root().innerText.includes('Merger · Waiting'));
@@ -425,7 +430,17 @@ func TestLiveWebSocketBrowserDynamicSwarmBoard(t *testing.T) {
 	h, app := env.Handler, env.Echo
 	h.SetDesktopMode(true)
 	project := createProject(t, h, "Swarm")
-	parent := createTask(t, h, project.ID, "Lead", func(task *models.Task) { task.Status = models.StatusRunning })
+	parent := createTask(t, h, project.ID, "Lead", func(task *models.Task) {
+		task.Status, task.SwarmRole, task.SwarmStatus = models.StatusRunning, models.SwarmRoleParent, models.DynamicSwarm
+	})
+	followup := createTask(t, h, project.ID, "Chained lead", func(task *models.Task) {
+		task.ParentTaskID, task.SwarmRole = &parent.ID, models.SwarmRoleParent
+		task.Status, task.SwarmStatus = models.StatusRunning, models.DynamicSwarm
+	})
+	createTask(t, h, project.ID, "Review", func(task *models.Task) {
+		task.ParentTaskID, task.SwarmRole = &followup.ID, models.SwarmRoleWorker
+		task.Status, task.SwarmStatus = models.StatusRunning, models.DynamicSwarm
+	})
 	child := createTask(t, h, project.ID, "Worker", func(task *models.Task) {
 		task.Status = models.StatusRunning
 		task.ParentTaskID = &parent.ID
@@ -436,14 +451,15 @@ func TestLiveWebSocketBrowserDynamicSwarmBoard(t *testing.T) {
 		return h.taskRepo.UpdateStatus(c.Request().Context(), child.ID, models.StatusCompleted)
 	})
 	runner := `<script>(async()=>{
- const details=()=>document.querySelector('#kanban-board .card details');
+ const details=(id='` + parent.ID + `')=>document.querySelector('#kanban-board .card[data-task-id="'+id+'"] details');
  const wait=async text=>{for(let i=0;i<240;i++){if(window.openVibelyTasks?.sequence && details()?.textContent.includes(text))return;await new Promise(r=>setTimeout(r,25))}throw Error('missing '+text+' '+details()?.textContent)};
  try {
- await wait('1 running');
+ await wait('1 worker · 0/1 done · 1 running');
  details().querySelector('summary').click();
  await fetch('/test/done',{method:'POST'});
- await wait('1/1 done');
- if(!details().open || document.querySelectorAll('#kanban-board .card').length!==1)throw Error('lost grouping');
+ await wait('1 worker · 1/1 done · 0 running');
+ if(!details('` + followup.ID + `')?.textContent.includes('1 worker · 0/1 done · 1 running'))throw Error('wrong chained swarm progress');
+ if(!details().open || document.querySelectorAll('#kanban-board .card').length!==2)throw Error('lost grouping');
  const links=details().querySelectorAll('a');
  if(!links[0].href.includes('/tasks/` + child.ID + `?') || !links[1].href.includes('/tasks/` + parent.ID + `?tab=changes') || links[1].textContent!=='Shared diff')throw Error('incorrect shared diff or conversation link');
  await fetch('/browser-result',{method:'POST',body:'pass'});

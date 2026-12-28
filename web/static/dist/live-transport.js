@@ -162,6 +162,10 @@
         }
         refreshMachineBadges();
     });
+    // A chained lead has a parent ID but manages its own swarm.
+    function isSwarmChild(task) {
+        return task.swarm && task.swarm !== 'swarm_parent';
+    }
     function swarmProgress(children) {
         const count = status => children.filter(([,t]) => t.icon === status).length;
         const workers = children.filter(([,t]) => t.swarm === 'worker').length;
@@ -235,7 +239,7 @@
         const children = [];
         for (const entry of this.tasks) {
             const child = entry[1];
-            if (child.parent === parentID && Object.hasOwn(roles, child.swarm) && child.project_id === parent.project_id) children.push(entry);
+            if (child.parent === parentID && isSwarmChild(child) && Object.hasOwn(roles, child.swarm) && child.project_id === parent.project_id) children.push(entry);
         }
         if (progress) {
             children.sort(swarmOrder);
@@ -316,7 +320,7 @@
         return Array.from(content.children);
     }
     function laneOf(t, row, children) {
-        if (row && t.parent || !row && t.swarm && t.swarm !== 'swarm_parent') return '';
+        if (row && t.parent || !row && isSwarmChild(t)) return '';
         if (t.category === 'scheduled') {
             if (row) return t.capacity || t.worker_queued || ['running','queued'].includes(t.status) ? 'active' : 'scheduled';
             if (t.status !== 'running' && !(t.capacity && ['queued','pending'].includes(t.status))) return '';
@@ -373,7 +377,7 @@
         const lanes = new Map((row ? ['active','completed','backlog','scheduled'] : ['running','pending','backlog','completed']).map(key=>[key,[]]));
         const children = new Map();
         for (const [id,t] of state.tasks) {
-            if (!t.parent || !t.swarm) continue;
+            if (!t.parent || !isSwarmChild(t)) continue;
             if (!children.has(t.parent)) children.set(t.parent,[]);
             children.get(t.parent).push([id,t]);
         }
