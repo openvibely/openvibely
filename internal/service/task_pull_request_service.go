@@ -548,7 +548,8 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		if manualTarget && (livePR.Number != number || livePR.BaseRef == "") {
 			return nil, fmt.Errorf("could not verify the target branch of linked pull request #%d", number)
 		}
-		if opts.Base != "" && livePR.BaseRef != "" && opts.Base != livePR.BaseRef {
+		// A closed PR's last base does not constrain its automatic replacement.
+		if !(opts.automatic && replacing) && opts.Base != "" && livePR.BaseRef != "" && opts.Base != livePR.BaseRef {
 			if !manualTarget {
 				return nil, publicationError("The linked PR now targets a different branch.", fmt.Errorf("linked pull request target has changed"))
 			}

@@ -867,6 +867,7 @@ func testUpstreamPRPublication(t *testing.T, webhook bool) {
 			require.Equal(t, "fork", req.HeadRepo)
 			require.Equal(t, "main", req.Base)
 			pull.Number = 11 + creates
+			pull.BaseRef = req.Base
 			pull.URL = fmt.Sprintf("%s/pull/%d", parent.HTMLURL, pull.Number)
 			pull.State = "open"
 			return &pull, nil
@@ -894,8 +895,13 @@ func testUpstreamPRPublication(t *testing.T, webhook bool) {
 	// First publication and replacement must both validate before pushing.
 	for _, prior := range []int{0, 1} {
 		if prior == 1 {
+			// A GitHub retarget blocks updates while open. Once closed, the
+			// replacement must validate and use the configured main branch.
+			pull.BaseRef = "release"
+			writeAndCommitTestFile(t, dir, "replacement.txt", "change", "After retarget")
+			require.ErrorContains(t, run(), "now targets a different branch")
+			require.Equal(t, prior, pushes)
 			pull.State = "closed"
-			writeAndCommitTestFile(t, dir, "replacement.txt", "change", "After closure")
 		}
 		github.parent = nil
 		require.ErrorContains(t, run(), "upstream parent")
