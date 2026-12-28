@@ -526,11 +526,20 @@
                         if ((cached && cache.pages.get(key) !== cached) || (memory && !memory.current())) return;
                         let p = snapshot.pane;
                         if (p?.task !== pane.ref.task_id || p.project !== pane.ref.project_id || !Array.isArray(p.messages)) throw Error('Invalid pane owner');
-                        // A swarm assignment can change after the server captured this window.
-                        // An unchanged empty board value may still have a resolved project default.
+                        // A live edit can arrive after the server captured this window. Keep the
+                        // newer assignment in both the composer and the remembered snapshot.
                         const latest = boardTask();
-                        if (!p.selection && initialTask && latest && initialTask.model_id !== latest.model_id) {
-                            p = {...p, model:latest.model_id || ''};
+                        if (initialTask && latest) {
+                            const changedModel = initialTask.model_id !== latest.model_id;
+                            if (p.selection && (changedModel || initialTask.reasoning_effort !== latest.reasoning_effort ||
+                                initialTask.service_tier !== latest.service_tier)) {
+                                const agent = latest.model_id || 'auto';
+                                p = {...p, model:agent === p.selection.agent_id ? p.model : latest.model_id || '',
+                                    selection:{agent_id:agent, reasoning_effort:latest.reasoning_effort || '', service_tier:latest.service_tier || ''}};
+                            } else if (!p.selection && changedModel) {
+                                // An unchanged empty swarm assignment can still inherit a project default.
+                                p = {...p, model:latest.model_id || ''};
+                            }
                         }
                         if (!pane.loaded) {
                             const root = instantiate(pane, p);

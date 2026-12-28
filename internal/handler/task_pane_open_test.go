@@ -400,8 +400,19 @@ func TestTaskPaneLiveModelBeforeDetailsInChrome(t *testing.T) {
    await checkSend(next);
    window._setChatCustomSelectValue(local,initial);local.form.elements.agent_id.value=initial;
   }
-  live.paneSnapshot=open;
+  // A live edit can reach the cached composer after the server captured the refresh.
+  click(second);await wait(()=>document.querySelector('[data-task-pane][data-task-id="'+second+'"]'));
+  openVibelyTaskTabs.clearInactive();release=null;click(id);
+  if(!pane())throw Error('missing cached preview for live edit');
+  await wait(()=>release&&ready());
   const picker=pane().querySelector('.chat-model-select'),field=picker.form.elements.agent_id;
+  await edit('agent_id',next);
+  await wait(()=>openVibelyTasks.tasks.get(id).model_id===next&&field.value===next);
+  release();await wait(()=>pane().closest('[data-task-pane-slot]').getAttribute('aria-busy')!=='true');
+  await checkSend(next);
+  live.paneSnapshot=open;
+  await edit('agent_id',initial);
+  await wait(()=>field.value===initial);
   if(field.value!==initial||!pane().querySelector('[data-deferred-panel=details]'))throw Error('unexpected initial pane');
   await edit('agent_id',next);
   await wait(()=>openVibelyTasks.tasks.get(id).model_id===next);
