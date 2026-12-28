@@ -64,7 +64,7 @@ func TestPaneBootstrapHTTP(t *testing.T) {
 	require.Equal(t, task.Title, first.Pane.Title)
 	require.Empty(t, first.HTML)
 	require.Len(t, first.Pane.Messages, 5)
-	require.True(t, first.Pane.Earlier)
+	require.Contains(t, first.Pane.Header, `data-earlier-loader="true"`)
 	require.Contains(t, first.Pane.Messages[4].RichPrompt, "message.pdf")
 	require.NotContains(t, rec.Body.String(), "panel.pdf")
 	require.Equal(t, "reply-2", first.Pane.Messages[0].Output)

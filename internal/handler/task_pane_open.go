@@ -37,7 +37,6 @@ type paneBootstrap struct {
 	Turn            string                          `json:"turn"`
 	Stop            string                          `json:"stop"`
 	Messages        []components.PaneMessage        `json:"messages"`
-	Earlier         bool                            `json:"earlier"`
 	Header          string                          `json:"header,omitempty"`
 	Pending         string                          `json:"pending,omitempty"`
 	Indicator       string                          `json:"indicator,omitempty"`
@@ -53,7 +52,7 @@ func (h *Handler) openTaskPane(ctx context.Context, task *models.Task) (taskSnap
 	p := &paneBootstrap{Task: task.ID, Project: task.ProjectID, Title: task.Title,
 		Suffix: components.TaskPaneDOMID(ctx, task.ID, ""), Status: task.Status, Category: task.Category,
 		Agent: optionalString(task.AgentDefinitionID), Selection: h.taskSelection(ctx, task),
-		Movable: task.SwarmRole == "" && task.ParentTaskID == nil, Earlier: earlier}
+		Movable: task.SwarmRole == "" && task.ParentTaskID == nil}
 	p.Server, _ = remoteid.ServerOf(task.ProjectID)
 	if p.Movable {
 		p.PreferredServer, p.PreferredName = components.TaskServerPreference(h.withTaskServerPreference(ctx, task.ID))

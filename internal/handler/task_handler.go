@@ -1515,14 +1515,6 @@ func (h *Handler) resolveTaskMergeActionStateForProjectWithLocks(ctx context.Con
 	return state
 }
 
-func (h *Handler) resolveTaskMergeActionState(ctx context.Context, task *models.Task) taskMergeActionState {
-	if task == nil {
-		return taskMergeActionState{}
-	}
-	project, _ := h.projectRepo.GetByID(ctx, task.ProjectID)
-	return h.resolveTaskMergeActionStateForProject(ctx, task, project)
-}
-
 // Order snapshots on the task owner before reading Git state. SQLite updated_at
 // has second precision, and a merge and follow-up can happen in the same second.
 // Unix microseconds fit exactly in JS numbers. Keep consecutive reads monotonic.
