@@ -677,16 +677,21 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
 	if onRemote {
 		taskHost, projectID = owner, cloud.ID
 	}
-	lead := createTask(t, taskHost, projectID, "Lead", func(task *models.Task) {
-		task.Status, task.SwarmRole, task.SwarmStatus = models.StatusRunning, models.SwarmRoleParent, models.DynamicSwarm
-	})
-	worker := createTask(t, taskHost, projectID, "Worker", func(task *models.Task) {
-		task.ParentTaskID, task.SwarmRole, task.SwarmStatus = &lead.ID, models.SwarmRoleWorker, models.DynamicSwarm
-	})
-	if onRemote {
-		remote.Tag(sid, lead)
-		remote.Tag(sid, worker)
+	newSwarm := func(name string) (*models.Task, *models.Task) {
+		lead := createTask(t, taskHost, projectID, name+" lead", func(task *models.Task) {
+			task.Status, task.SwarmRole, task.SwarmStatus = models.StatusRunning, models.SwarmRoleParent, models.DynamicSwarm
+		})
+		worker := createTask(t, taskHost, projectID, name+" worker", func(task *models.Task) {
+			task.ParentTaskID, task.SwarmRole, task.SwarmStatus = &lead.ID, models.SwarmRoleWorker, models.DynamicSwarm
+		})
+		if onRemote {
+			remote.Tag(sid, lead)
+			remote.Tag(sid, worker)
+		}
+		return lead, worker
 	}
+	lead, worker := newSwarm("Sidebar")
+	pinned, child := newSwarm("Pinned")
 	require.NoError(t, h.settingsRepo.Set(ctx, uiPreferencePinnedProjectIDsKey, `["`+other.ID+`","`+scope+`"]`))
 	require.NoError(t, h.settingsRepo.Set(ctx, "ui.project_locations", `{"`+scope+`":"/tasks/`+lead.ID+`?project_id=`+scope+`&ov_org=default"}`))
 	runner := `<script>addEventListener('load',async()=>{
@@ -719,6 +724,17 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
  arrow('ArrowLeft');await wait(()=>editor(a)&&row(a));
  openVibelyTaskTabs.clearInactive();assert(!openVibelyTaskTabs.ownsPane(lead),'lead still retained');
  tab().click();await opened(lead,'evicted project');
+ // Open a separate swarm directly in a task tab, without a previously mounted sidebar pane.
+ const pinned='` + pinned.ID + `',child='` + child.ID + `';
+ await wait(()=>openVibelyTasks.scope===scope&&openVibelyTasks.tasks.has(child));
+ const area=document.getElementById('main-content').getBoundingClientRect();
+ assert(openVibelyTaskTabs.drop({task_id:pinned,project_id:owner},area.x+40,area.y+40,null),'open dedicated tab');
+ const pinnedEditor=await opened(pinned,'dedicated lead');
+ window.taskWorkspaceFor(slot(pinned).querySelector('[data-task-pane]')).openPanel('chaining');
+ await wait(()=>link(pinned)?.offsetWidth);
+ link(pinned).click();await opened(child,'dedicated Workflow worker');
+ await wait(()=>link(child)?.offsetWidth);
+ link(child).click();assert(await opened(pinned,'return to dedicated lead')===pinnedEditor,'lost dedicated editor');
  }catch(e){result=String(e)+' '+String(e.stack||'')}await fetch('/browser-result',{method:'POST',body:result});
 });</script>`
 	runLiveBoardBrowser(t, chrome, env.Echo, other.ID, runner)

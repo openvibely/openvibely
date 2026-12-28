@@ -94,7 +94,12 @@ templ TaskWorkspaceScript() {
             const project = root.dataset.projectId;
             const ref = {task_id: taskID, project_id: project};
             const options = {panel:name};
-            if (name === 'details' || name === 'chaining') options.workspace_id = root.dataset.workspaceId || project;
+            if (name === 'details') options.workspace_id = root.dataset.workspaceId || project;
+            if (name === 'chaining') {
+                // Dedicated tabs can mount without a sidebar URL. Keep Workflow links in the browsing scope.
+                const scope = document.getElementById('project-selector')?.value;
+                options.workspace_id = scope && window.openVibelyProjectInScope(project, scope) ? scope : root.dataset.workspaceId || project;
+            }
             const initialTask = previousTask;
             try {
                 let html;
