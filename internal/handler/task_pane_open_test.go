@@ -133,7 +133,7 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
 	h.SetDesktopMode(true)
 	agent := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 	var ids []string
-	for _, title := range []string{`First OV_TASK <b>`, "Second", "Delayed", "Fallback"} {
+	for _, title := range []string{`First OV_TASK <b>`, "Second", "Delayed", "Fallback", "Retry"} {
 		task := createTask(t, h, "default", title, func(task *models.Task) { task.Category = models.CategoryBacklog })
 		if title == "Fallback" {
 			effort, tier := "high", "priority"
@@ -149,7 +149,7 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
 	}
 	raw, _ := json.Marshal(ids)
 	runner := `<script>addEventListener('load',async()=>{
- const [a,b,c,d]=` + string(raw) + `, wait=async fn=>{for(let i=0;i<400;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)},assert=(ok,label)=>{if(!ok)throw Error(label)};
+ const [a,b,c,d,retryID]=` + string(raw) + `, wait=async fn=>{for(let i=0;i<400;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)},assert=(ok,label)=>{if(!ok)throw Error(label)};
  const click=id=>document.querySelector('[data-task-list-row="'+id+'"]').click(),root=id=>document.querySelector('[data-task-pane-slot="'+id+'"]:not([hidden]) [data-task-pane]'),input=id=>root(id)?.querySelector('[name=message]');
  let result='pass';try{
  await wait(()=>window.openVibelyLive?.taskPanes && window.openVibelyTasks?.tasks.has(d));
@@ -183,6 +183,7 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  const api=window.openVibelyLive,orig=api.paneSnapshot.bind(api),calls=[];let release;
  api.paneSnapshot=(ref,mode,options,signal)=>{
   calls.push([ref.task_id,mode,options]);if(ref.task_id===d&&mode==='inspector')return null;
+  if(ref.task_id===retryID&&mode==='open')return null;
   const response=orig(ref,mode,options,signal);
   if(ref.task_id===c&&mode==='open')return response.then(data=>new Promise(resolve=>release=()=>resolve(data)));
   return response;
@@ -260,6 +261,23 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  cache.runs.delete('partial');
  assert(intact.current()&&cache.restorePane(ref),'original conversation unavailable after removing partial run');
  const fetchBefore=window.fetch;
+ // An incomplete HTTP response automatically retries before the task is mounted.
+ localStorage.setItem('task-inspector-open-'+retryID,'true');
+ let attempts=0,resumeRetry;
+ window.fetch=async(url,...args)=>{
+  if(String(url).includes('/tasks/'+retryID+'?')&&String(url).includes('task_pane=1')){
+   if(++attempts===1)return new Response('');
+   await new Promise(resolve=>resumeRetry=resolve);
+  }
+  return fetchBefore(url,...args);
+ };
+ click(retryID);const initial=opening(retryID,'Retry').form.getBoundingClientRect();
+ await wait(()=>resumeRetry);
+ const retryBox=opening(retryID,'Retry').form.getBoundingClientRect();
+ assert(retryBox.left===initial.left&&retryBox.width===initial.width,'automatic retry shifted composer');
+ resumeRetry();await wait(()=>input(retryID)?.form._chatInputInitialized);
+ const readyBox=input(retryID).form.getBoundingClientRect();
+ assert(attempts===2&&readyBox.left===initial.left&&readyBox.width===initial.width,'retry completion shifted composer');
  let fallbackCatalog=false;
  window.fetch=(url,...args)=>{if(String(url).includes('/conversation/model-options?')&&String(url).includes('format=json'))fallbackCatalog=true;return fetchBefore(url,...args)};
  window.watchTaskCatalog=(req,pane)=>pane?.dataset.taskId===d?new Promise(()=>{}):watch(req,pane);
