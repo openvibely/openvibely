@@ -2997,32 +2997,34 @@ func (r *AutomationRepo) ReleaseExternalActivityReservation(ctx context.Context,
 	})
 }
 
-func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, projectID, automationID string, limit int) ([]models.TaskPullRequest, error) {
+func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, projectID, automationID string, limit int) ([]models.AutomationPullRequest, error) {
 	if limit <= 0 || limit > 20 {
 		limit = 20
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT pr.id, pr.task_id, pr.pr_number, pr.pr_url, pr.pr_state, pr.published_head_sha,
-		pr.needs_republish, pr.issue_number, pr.issue_url, pr.created_at, pr.updated_at
+	rows, err := r.db.QueryContext(ctx, `SELECT pr.id, pr.task_id, pr.pr_number, pr.pr_url, pr.pr_state, pr.published_head_sha,
+		pr.needs_republish, pr.issue_number, pr.issue_url, pr.created_at, pr.updated_at, workflow.resource_id
 		FROM task_pull_requests pr
 		JOIN tasks t ON t.id = pr.task_id
-		WHERE t.project_id = ? AND EXISTS (
-			SELECT 1 FROM automation_activities a
+		JOIN automation_activity_resources workflow ON workflow.id = (
+			SELECT pull_resource.id FROM automation_activities a
 			JOIN automation_activity_resources task_resource ON task_resource.activity_id = a.id
 				AND task_resource.resource_type = 'task' AND task_resource.resource_id = pr.task_id
 			JOIN automation_activity_resources pull_resource ON pull_resource.activity_id = a.id
 				AND pull_resource.resource_type = 'pull_request'
-			WHERE a.project_id = ? AND a.automation_id = ?
+			WHERE a.project_id = t.project_id AND a.automation_id = ?
+			ORDER BY (a.activity_type = 'open_pull_request') DESC, a.started_at DESC, a.rowid DESC LIMIT 1
 		)
-		ORDER BY pr.updated_at, pr.id LIMIT ?`, projectID, projectID, automationID, limit)
+		WHERE t.project_id = ?
+		ORDER BY pr.updated_at, pr.id LIMIT ?`, automationID, projectID, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var result []models.TaskPullRequest
+	var result []models.AutomationPullRequest
 	for rows.Next() {
-		var pull models.TaskPullRequest
+		var pull models.AutomationPullRequest
 		if err := rows.Scan(&pull.ID, &pull.TaskID, &pull.PRNumber, &pull.PRURL, &pull.PRState, &pull.PublishedHeadSHA, &pull.NeedsRepublish,
-			&pull.IssueNumber, &pull.IssueURL, &pull.CreatedAt, &pull.UpdatedAt); err != nil {
+			&pull.IssueNumber, &pull.IssueURL, &pull.CreatedAt, &pull.UpdatedAt, &pull.ResourceID); err != nil {
 			return nil, err
 		}
 		result = append(result, pull)

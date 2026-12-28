@@ -670,12 +670,13 @@ var paramNames = map[string]map[string][]string{
 		"UpdateStatus":        {"taskID", "goalID", "status", "reason", "clearAudit"},
 	},
 	"TaskPullRequests": {
-		"GetByTaskID":         {"taskID"},
-		"GetPendingHead":      {"taskID", "repoURL", "branch"},
-		"ListOpenByProjectID": {"projectID"},
-		"SavePendingHead":     {"taskID", "repoURL", "branch", "sha"},
-		"SetNeedsRepublish":   {"taskID", "needsRepublish"},
-		"Upsert":              {"pr"},
+		"GetByTaskID":             {"taskID"},
+		"GetPendingHead":          {"taskID", "repoURL", "branch"},
+		"ListOpenByProjectID":     {"projectID"},
+		"MarkAutomationRefreshed": {"taskID"},
+		"SavePendingHead":         {"taskID", "repoURL", "branch", "sha"},
+		"SetNeedsRepublish":       {"taskID", "needsRepublish"},
+		"Upsert":                  {"pr"},
 	},
 	"Tasks": {
 		"AbortTaskMove":                                    {"taskID", "transferID"},
@@ -2179,7 +2180,7 @@ func (s *AutomationStore) ListAutomationInvocations(ctx context.Context, a1 stri
 	return s.local.ListAutomationInvocations(ctx, a1, a2, a3, a4)
 }
 
-func (s *AutomationStore) ListAutomationPullRequests(ctx context.Context, a1 string, a2 string, a3 int) (r0 []models.TaskPullRequest, r1 error) {
+func (s *AutomationStore) ListAutomationPullRequests(ctx context.Context, a1 string, a2 string, a3 int) (r0 []models.AutomationPullRequest, r1 error) {
 	if s.r.Remote(ctx, "Automations", "ListAutomationPullRequests", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.ListAutomationPullRequests(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
@@ -5017,6 +5018,13 @@ func (s *TaskPullRequestStore) ListOpenByProjectID(ctx context.Context, a1 strin
 		return
 	}
 	return s.local.ListOpenByProjectID(ctx, a1)
+}
+
+func (s *TaskPullRequestStore) MarkAutomationRefreshed(ctx context.Context, a1 string) (r0 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "MarkAutomationRefreshed", []any{a1}, func() []any { r0 = s.local.MarkAutomationRefreshed(ctx, a1); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.MarkAutomationRefreshed(ctx, a1)
 }
 
 func (s *TaskPullRequestStore) SavePendingHead(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 error) {

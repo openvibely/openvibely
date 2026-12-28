@@ -137,7 +137,7 @@ type AutomationStore interface {
 	ListAutomationActivities(ctx context.Context, projectID string, automationID string, invocationID string, workItemID string, limit int, cursorValue string) (models.AutomationActivityPage, error)
 	ListAutomationInvocationNodeIDs(ctx context.Context, projectID string, automationID string, invocationID string, limit int) ([]string, error)
 	ListAutomationInvocations(ctx context.Context, projectID string, automationID string, limit int, cursorValue string) (models.AutomationInvocationPage, error)
-	ListAutomationPullRequests(ctx context.Context, projectID string, automationID string, limit int) ([]models.TaskPullRequest, error)
+	ListAutomationPullRequests(ctx context.Context, projectID string, automationID string, limit int) ([]models.AutomationPullRequest, error)
 	ListAutomationTransitions(ctx context.Context, projectID string, automationID string, invocationID string, workItemID string, limit int, cursorValue string) (models.AutomationTransitionPage, error)
 	ListAutomationWorkItems(ctx context.Context, projectID string, automationID string, status string, limit int, cursorValue string) (models.AutomationWorkItemPage, error)
 	ListAutomationsWithStaleExternalPullRequests(ctx context.Context, staleBefore time.Time, limit int) ([][2]string, error)
@@ -630,6 +630,7 @@ type TaskGoalStore interface {
 
 // TaskPullRequestStore persists task pull request records.
 type TaskPullRequestStore interface {
+	MarkAutomationRefreshed(ctx context.Context, taskID string) error
 	GetPendingHead(ctx context.Context, taskID, repoURL, branch string) (string, error)
 	SavePendingHead(ctx context.Context, taskID, repoURL, branch, sha string) error
 	GetByTaskID(ctx context.Context, taskID string) (*models.TaskPullRequest, error)

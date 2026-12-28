@@ -393,6 +393,12 @@ type AutomationLiveEdge struct {
 	Highlighted           bool `json:"highlighted"`
 }
 
+// AutomationPullRequest pairs the task's latest link with the workflow's own PR.
+type AutomationPullRequest struct {
+	TaskPullRequest
+	ResourceID string `json:"resource_id"`
+}
+
 type AutomationExternalState struct {
 	TrackedResources int        `json:"tracked_resources"`
 	LastUpdatedAt    *time.Time `json:"last_updated_at,omitempty"`

@@ -107,6 +107,13 @@ func (r *TaskPullRequestRepo) Upsert(ctx context.Context, pr *models.TaskPullReq
 	return nil
 }
 
+// Advance the refresh cursor without overwriting a different PR in View PR.
+func (r *TaskPullRequestRepo) MarkAutomationRefreshed(ctx context.Context, taskID string) error {
+	_, err := execBoundSQLite(ctx, r.db,
+		`UPDATE task_pull_requests SET updated_at = datetime('now') WHERE task_id = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", true), taskID)
+	return err
+}
+
 func (r *TaskPullRequestRepo) SetNeedsRepublish(ctx context.Context, taskID string, needsRepublish bool) error {
 	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE task_pull_requests SET needs_republish = ? WHERE task_id = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", true),

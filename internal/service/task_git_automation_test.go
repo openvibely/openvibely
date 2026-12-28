@@ -762,7 +762,7 @@ func (p *upstreamAutoPRProvider) FindPullRequestForTarget(_ context.Context, tar
 	return nil, nil
 }
 
-func TestAutoPRGitHubSDLCReplacementValidatesLinkedUpstream(t *testing.T) {
+func TestAutoPRExplicitFollowupValidatesLinkedUpstream(t *testing.T) {
 	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	project := &models.Project{Name: "Fork", RepoPath: t.TempDir(), RepoURL: "https://github.com/contributor/fork"}
@@ -793,7 +793,6 @@ func TestAutoPRGitHubSDLCReplacementValidatesLinkedUpstream(t *testing.T) {
 	}}
 	svc := NewTaskPullRequestService(github, db.TaskPullRequests)
 	replace := func() error {
-		// SDLC follow-ups identify the destination by linked PR, without a target URL.
 		_, err := svc.OpenForAutomationTask(ctx, project, task, OpenTaskPullRequestOptions{automatic: true, followupPR: closed.Number, Base: closed.BaseRef, Body: "Replacement draft"})
 		return err
 	}

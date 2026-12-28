@@ -476,7 +476,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		if err != nil {
 			return nil, publicationError("Could not verify the source or target repository for the PR.", err)
 		}
-		// Workflow follow-ups and callers without a selection use the linked PR.
+		// Explicit follow-ups and manual callers without a selection use the linked PR.
 		if opts.followupPR != 0 || (!opts.automatic && opts.TargetRepoURL == "") {
 			repoRef = linked
 		} else if !strings.EqualFold(repoRef.FullName, linked.FullName) || (opts.Base != "" && existingPR.BaseBranch != "" && opts.Base != existingPR.BaseBranch) {
@@ -572,8 +572,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		}
 	}
 
-	// SDLC follow-ups take their target from the linked PR, so they can
-	// replace an upstream PR without an explicit TargetRepoURL.
+	// An explicit follow-up can replace a linked upstream PR without a target URL.
 	linkedUpstream := opts.automatic && replacing && !strings.EqualFold(repoRef.FullName, projectSource.FullName)
 	validateTarget := linkedUpstream || (opts.TargetRepoURL != "" && (existingPR == nil || replacing))
 	if validateTarget {

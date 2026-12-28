@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,29 +80,51 @@ func (s *AutomationExternalStateService) refreshAfterValidation(ctx context.Cont
 		if targetErr != nil {
 			return models.AutomationExternalState{}, targetErr
 		}
-		fullName = targetRepo.FullName
-		if pull.UpdatedAt.UTC().Before(cacheCutoff) {
-			live, getErr := s.github.GetPullRequest(ctx, targetRepo, pull.PRNumber)
+		resourceID := githubPullRequestResourceID(targetRepo, pull.PRNumber)
+		// Older activities stored a local row ID. Only canonical GitHub resources
+		// identify a workflow PR independently of the task's latest link.
+		differentPR := strings.HasPrefix(pull.ResourceID, "github:") && !strings.EqualFold(resourceID, pull.ResourceID)
+		stale := pull.UpdatedAt.UTC().Before(cacheCutoff)
+		number, state := pull.PRNumber, pull.PRState
+		if differentPR {
+			if !stale {
+				continue // The cached state belongs to the manual PR.
+			}
+			targetRepo, number, err = automationPullRequestTarget(pull.ResourceID, repoRef)
+			if err != nil {
+				return models.AutomationExternalState{}, err
+			}
+			resourceID = pull.ResourceID
+		}
+		if stale {
+			live, getErr := s.github.GetPullRequest(ctx, targetRepo, number)
 			if getErr != nil {
 				return models.AutomationExternalState{}, getErr
 			}
-			if live == nil || live.Number != pull.PRNumber {
-				return models.AutomationExternalState{}, fmt.Errorf("GitHub pull request %d was not returned", pull.PRNumber)
+			if live == nil || live.Number != number {
+				return models.AutomationExternalState{}, fmt.Errorf("GitHub pull request %d was not returned", number)
 			}
-			pull.PRState = strings.ToLower(strings.TrimSpace(live.State))
+			state = strings.ToLower(strings.TrimSpace(live.State))
 			if live.Merged {
-				pull.PRState = "merged"
+				state = "merged"
 			}
-			if strings.TrimSpace(live.URL) != "" {
-				pull.PRURL = strings.TrimSpace(live.URL)
-			}
-			if err := s.pulls.Upsert(ctx, pull); err != nil {
-				return models.AutomationExternalState{}, err
+			if !differentPR {
+				pull.PRState = state
+				if strings.TrimSpace(live.URL) != "" {
+					pull.PRURL = strings.TrimSpace(live.URL)
+				}
+				if err := s.pulls.Upsert(ctx, &pull.TaskPullRequest); err != nil {
+					return models.AutomationExternalState{}, err
+				}
 			}
 		}
-		resourceID := fmt.Sprintf("github:%s:pull:%d", fullName, pull.PRNumber)
-		if err := s.reconcilePullRequestState(ctx, projectID, automationID, pull.TaskID, resourceID, pull.PRState); err != nil {
+		if err := s.reconcilePullRequestState(ctx, projectID, automationID, pull.TaskID, resourceID, state); err != nil {
 			return models.AutomationExternalState{}, err
+		}
+		if differentPR {
+			if err := s.pulls.MarkAutomationRefreshed(ctx, pull.TaskID); err != nil {
+				return models.AutomationExternalState{}, err
+			}
 		}
 	}
 	state, err := s.automations.AutomationExternalState(ctx, projectID, automationID, now.UTC().Add(-persistence.AutomationExternalStaleAfter))
@@ -112,6 +135,23 @@ func (s *AutomationExternalStateService) refreshAfterValidation(ctx context.Cont
 		return models.AutomationExternalState{}, err
 	}
 	return state, nil
+}
+
+func automationPullRequestTarget(resourceID string, source *GitHubRepoRef) (*GitHubRepoRef, int, error) {
+	parts := strings.Split(resourceID, ":")
+	if len(parts) != 4 || parts[0] != "github" || parts[2] != "pull" {
+		return nil, 0, errors.New("invalid workflow pull request reference")
+	}
+	number, err := strconv.Atoi(parts[3])
+	if err != nil || number <= 0 {
+		return nil, 0, errors.New("invalid workflow pull request number")
+	}
+	host, err := githubRepositoryWebHost(source)
+	if err != nil {
+		return nil, 0, err
+	}
+	repo, err := TaskPullRequestTarget(fmt.Sprintf("https://%s/%s/pull/%d", host, parts[1], number), number, source)
+	return repo, number, err
 }
 
 func (s *AutomationExternalStateService) reconcilePullRequestState(ctx context.Context, projectID, automationID, taskID, resourceID, state string) error {

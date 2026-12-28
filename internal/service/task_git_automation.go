@@ -321,12 +321,10 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	if err != nil {
 		return errors.New("Could not check the linked PR.")
 	}
-	opts := OpenTaskPullRequestOptions{Base: t.MergeTargetBranch, automatic: true}
-	if issue == nil || existing == nil {
-		opts.TargetRepoURL = p.AutoPRTargetURL
-		if t.AutoPRTargetURL != nil {
-			opts.TargetRepoURL = *t.AutoPRTargetURL
-		}
+	// The latest linked PR can be a manual publication to another destination.
+	opts := OpenTaskPullRequestOptions{Base: t.MergeTargetBranch, TargetRepoURL: p.AutoPRTargetURL, automatic: true}
+	if t.AutoPRTargetURL != nil {
+		opts.TargetRepoURL = *t.AutoPRTargetURL
 	}
 	runtime := githubIssueRuntimeOptions{GitHub: s.githubIssueRuntime, WorkerSvc: ws.gitWorker, ProjectID: p.ID, TaskRepo: ws.taskRepo, TaskID: t.ID, ExecutionID: t.GitAutoRun, AutomationRepo: s.automationRepo, ProjectRepo: ws.projectRepo}
 	runtime.GitHub = guardGitHubRuntimeProvider(runtime)
@@ -351,15 +349,6 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 		req.IssueNumber, req.IssueURL = source.Number, source.URL
 		opts.Base, opts.Draft, opts.IssueNumber, opts.IssueURL = req.Base, req.Draft, &req.IssueNumber, req.IssueURL
 		t.MergeTargetBranch = req.Base
-	}
-	if issue != nil && existing != nil {
-		if existing.PRNumber <= 0 || (opts.Base != "" && existing.BaseBranch != "" && opts.Base != existing.BaseBranch) {
-			return errors.New("Check the linked PR state and target branch.")
-		}
-		opts.followupPR = existing.PRNumber
-		if opts.Base == "" {
-			opts.Base = existing.BaseBranch
-		}
 	}
 	if opts.Base == "" {
 		opts.Base, err = DefaultAutoPRBranch(ctx, ws.settingsRepo, p)
