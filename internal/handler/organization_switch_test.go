@@ -227,6 +227,7 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
 	user, err := s.Accept(t.Context(), token, "bob", "bob-long-password", "")
 	require.NoError(t, err)
 	ctx := models.WithPrincipal(t.Context(), user.Principal)
+	require.NoError(t, s.Store.UpdateProfile(ctx, user.UserID, "Bob Jones", nil))
 	project := &models.Project{Name: "First workspace project"}
 	require.NoError(t, tc.projectRepo.Create(ctx, project))
 	task := &models.Task{ProjectID: project.ID, Title: "Accessible task", Category: models.CategoryActive, Status: models.StatusPending}
@@ -338,6 +339,27 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  await checkDiscard(()=>q('[data-org-id=default]').click());await ready('My Organization');
  assert(q('#project-selector').value===project,'saved project');
  await wait(()=>win().openVibelyTaskTabs?.snapshot().tabs.some(t=>t.id==='another'),'saved tabs');
+ const taskID='`+task.ID+`';
+ const taskTab=()=>q('[data-close-workspace-task="'+taskID+'"]')?.parentElement.querySelector('[data-workspace-tab]');
+ assert(taskTab(),'missing saved task tab');
+ q('[data-close-workspace-task="'+taskID+'"]').click();
+ await wait(()=>!taskTab()&&!Object.keys(localStorage).some(k=>k.endsWith('outbox.workspace_tabs')),'close saved task tab');
+ // With storage unavailable, a switch must wait for the latest layout to reach the server.
+ const source=win(), originalFetch=source.fetch.bind(source);
+ const setItem=source.Storage.prototype.setItem;
+ source.Storage.prototype.setItem=function(k,v){if(k.endsWith('outbox.workspace_tabs'))throw Error('quota');return setItem.call(this,k,v)};
+ source.fetch=async (url,opts)=>{
+   if(url==='/ui/preferences')await new Promise(resolve=>setTimeout(resolve,250));
+   return originalFetch(url,opts);
+ };
+ source.openVibelySaveProjectPreferences({project_id:project});
+ const menu=q('template[data-tab-task="'+taskID+'"]').parentElement;
+ source.openVibelyTaskTabs.prepareTaskMenu(menu);
+ menu.__runTaskTabAction('open');
+ assert(taskTab()?.getAttribute('aria-selected')==='true','open new task tab');
+ open();q('#account-org-list button:not([aria-current=true])').click();await ready('Team Two');
+ open();q('[data-org-id=default]').click();await ready('My Organization');
+ await wait(()=>taskTab()?.getAttribute('aria-selected')==='true','return to selected task');
  const fallback={version:1,selected:'gone',tabs:[{id:'gone',kind:'project',project_id:'removed'},{id:'keep',kind:'task',tasks:[{task_id:'`+task.ID+`',project_id:project}]}]};
  win().openVibelySaveProjectPreferences({workspace_tabs:fallback});
  await wait(()=>!Object.keys(localStorage).some(k=>k.endsWith('.project-preference-outbox.workspace_tabs')),'fallback setup');
@@ -359,6 +381,24 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  const checkInvite=tabs=>{checkFallback(tabs);assert(!tabs.some(t=>t.id==='revoked'),'revoked tab after invitation')};
  checkInvite(win().openVibelyTaskTabs.snapshot().tabs);
  checkInvite(await reloadSaved());
+ const picker=()=>q('#org-picker');
+ const chooseOther=()=>{
+   const field=picker();
+   field.value=Array.from(field.options).find(o=>!o.selected).value;
+   field.dispatchEvent(new (win().Event)('change',{bubbles:true}));
+ };
+ assert(!picker().hidden && picker().options.length===2 && picker().value==='default','member picker');
+ const identity=q('#org-members [data-user="`+user.UserID+`"] .org-identity');
+ assert(identity.textContent.includes('Bob Jones') && identity.textContent.includes('bob') && identity.querySelector('.account-avatar').textContent==='BJ','member identity');
+ chooseOther();await ready('Team Two');
+ assert(win().location.pathname==='/organization' && picker().value===win().currentAccount.org_id && q('#sidebar-org-badge').textContent==='TT','settings destination');
+ const orgName=q('#org-name');orgName.value='Edited';orgName.dispatchEvent(new (win().Event)('input',{bubbles:true}));
+ chooseOther();const prompt=q('#app_confirm_modal');assert(prompt.open,'discard organization edits');prompt.close();
+ await wait(()=>!picker().disabled,'cancel switch');
+ assert(orgName.value==='Edited' && picker().value===win().currentAccount.org_id,'lost draft');
+ chooseOther();assert(prompt.open,'second discard prompt');prompt.close('confirm');await ready('My Organization');
+ assert(win().location.pathname==='/organization' && picker().value==='default','return to settings');
+ checkInvite(win().openVibelyTaskTabs.snapshot().tabs);
  const editor=f.contentDocument.createElement('textarea');
  editor.dataset.automationYamlBuilder='';editor.value='name: unsaved';
  editor.hasUnsavedAutomationChanges=()=>true;

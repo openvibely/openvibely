@@ -249,6 +249,7 @@ type organizationPageData struct {
 	Org         *models.Organization
 	Principal   models.Principal
 	Members     []models.OrgUser
+	Photos      map[string]string
 	Invitations []models.OrgInvitation
 	Admin       bool
 	Local       bool
@@ -310,7 +311,8 @@ var organizationTemplate = template.Must(template.New("organization").Parse(`{{i
 </script>{{end}}
 </div></section></main></body></html>{{else}}
 <div id="organization-container" class="focused-settings" data-owner="{{eq .Principal.Role "owner"}}" hx-history="false">
-<h1>Manage organization</h1>
+<div class="org-header"><h1>Manage organization</h1>
+<select id="org-picker" aria-label="Switch organization" class="select select-bordered" hidden></select></div>
 <div id="organization-error" role="alert" tabindex="-1" class="text-error hidden"></div>
 <h2>General</h2>
 <form id="organization-settings" method="post" action="/organization" hx-post="/organization" hx-target="#main-content" class="setting-row">
@@ -326,7 +328,9 @@ var organizationTemplate = template.Must(template.New("organization").Parse(`{{i
 <p class="muted">Owners and admins can access every project. Members need a role on each project they use.</p>
 <div id="org-members">{{range .Members}}
 <div class="setting-row" data-user="{{.UserID}}">
-<div>{{.Username}}{{if eq .UserID $.Principal.UserID}} <span class="muted">(you)</span>{{end}}</div>
+<div class="org-identity"><span class="account-avatar" aria-hidden="true" data-photo="{{index $.Photos .UserID}}" data-username="{{.Username}}" data-display="{{.DisplayName}}"></span>
+<div>{{or .DisplayName .Username}}{{if eq .UserID $.Principal.UserID}} <span class="muted">(you)</span>{{end}}
+{{if and .DisplayName (ne .DisplayName .Username)}}<div class="muted">{{.Username}}</div>{{end}}</div></div>
 {{if and $.Admin $.Local (or (eq $.Principal.Role "owner") (eq .Role "member"))}}
 <form method="post" action="/organization/members/{{.UserID}}" hx-post="/organization/members/{{.UserID}}" hx-target="this" hx-disabled-elt="find button" class="org-actions" data-remove>
 <select class="select select-bordered select-sm" aria-label="New role for {{.Username}}" data-member="{{.UserID}}" data-active="{{not .Disabled}}" data-original="{{.Role}}" {{if or (eq .UserID $.LastOwnerID) (ne $.Principal.Role "owner")}}disabled{{end}}>
@@ -411,7 +415,11 @@ func (h *Handler) organizationData(c echo.Context) (organizationPageData, error)
 	if err != nil {
 		return organizationPageData{}, orgActionError(err)
 	}
-	data := organizationPageData{Org: org, Principal: p, Members: members, Admin: p.IsOrgAdmin(), Local: h.authMode == auth.AuthModeLocal, AuthOff: !h.authEnabled()}
+	photos, err := h.organizationSvc.Store.MemberPhotos(c.Request().Context())
+	if err != nil {
+		return organizationPageData{}, orgActionError(err)
+	}
+	data := organizationPageData{Org: org, Principal: p, Members: members, Photos: photos, Admin: p.IsOrgAdmin(), Local: h.authMode == auth.AuthModeLocal, AuthOff: !h.authEnabled()}
 	owners := 0
 	for _, member := range members {
 		if member.Role == "owner" && !member.Disabled {

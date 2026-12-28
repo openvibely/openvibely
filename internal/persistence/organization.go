@@ -43,6 +43,7 @@ type OrganizationStore interface {
 	// UserByUsername resolves credentials only and never confers a role.
 	UserByUsername(context.Context, string) (*models.Account, error)
 	Members(context.Context) ([]models.OrgUser, error)
+	MemberPhotos(context.Context) (map[string]string, error)
 	ChangeMember(ctx context.Context, actorID, userID, role string, remove bool) error
 	CreateInvitation(ctx context.Context, actorID, id, tokenHash, role string, expiresAt int64) error
 	Invitations(context.Context) ([]models.OrgInvitation, error)

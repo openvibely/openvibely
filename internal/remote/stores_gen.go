@@ -85,6 +85,7 @@ var paramNames = map[string]map[string][]string{
 		"InitializeServerAdmin":    {"authOff"},
 		"InvitationOrganization":   {"hash", "now"},
 		"Invitations":              {},
+		"MemberPhotos":             {},
 		"Members":                  {},
 		"Memberships":              {},
 		"Organization":             {},
@@ -1040,6 +1041,13 @@ func (s *OrganizationStore) Invitations(ctx context.Context) (r0 []models.OrgInv
 		return
 	}
 	return s.local.Invitations(ctx)
+}
+
+func (s *OrganizationStore) MemberPhotos(ctx context.Context) (r0 map[string]string, r1 error) {
+	if s.r.Remote(ctx, "Organizations", "MemberPhotos", []any{}, func() []any { r0, r1 = s.local.MemberPhotos(ctx); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.MemberPhotos(ctx)
 }
 
 func (s *OrganizationStore) Members(ctx context.Context) (r0 []models.OrgUser, r1 error) {

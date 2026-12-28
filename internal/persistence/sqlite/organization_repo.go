@@ -129,6 +129,31 @@ func (r *OrganizationRepo) Members(ctx context.Context) ([]models.OrgUser, error
 	}
 	return out, rows.Err()
 }
+
+// MemberPhotos exposes only the profile pictures of the active organization's members.
+func (r *OrganizationRepo) MemberPhotos(ctx context.Context) (map[string]string, error) {
+	tx, err := r.beginOrgRead(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT p.user_id,p.value FROM org_memberships m
+ JOIN user_preferences p ON p.user_id=m.user_id WHERE m.org_id=? AND p.key=? AND p.value<>''`, activeOrg(ctx), persistence.ProfilePhotoKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	photos := make(map[string]string)
+	for rows.Next() {
+		var id, photo string
+		if err := rows.Scan(&id, &photo); err != nil {
+			return nil, err
+		}
+		photos[id] = photo
+	}
+	return photos, rows.Err()
+}
+
 func memberRole(ctx context.Context, tx sqlExecutor, id string) (string, error) {
 	return membershipRole(ctx, tx, activeOrg(ctx), id)
 }

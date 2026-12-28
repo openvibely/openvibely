@@ -16,11 +16,18 @@ templ OrganizationContent(content templ.Component) {
     @content
     <style>
  #organization-container{font-size:13px}
- #organization-container .muted{font-size:12px;opacity:.65;line-height:1.5;margin-top:5px}
- #organization-container h2{font-size:13px;font-weight:600;margin-top:24px}
+ #organization-container .muted{font-size:12px;opacity:.55;line-height:1.5;margin-top:5px}
+ #organization-container h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;opacity:.5;margin:24px 0 6px;font-weight:500}
+ #organization-container .org-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+ #organization-container h1{font-size:18px;font-weight:500;margin:0}
+ #organization-container #org-picker{width:min(255px,100%);font-size:13px;text-overflow:ellipsis}
+ #organization-container #org-picker[hidden]{display:none}
+ #organization-container .org-identity{display:flex;align-items:center;gap:10px}
+ #organization-container .org-identity .account-avatar{flex:none}
+ #organization-container .org-identity .muted{margin:0}
  #organization-container .setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid oklch(var(--bc)/.07);min-height:58px;padding:10px 0;overflow-wrap:anywhere}
  #organization-container .btn,#organization-container select{font-size:12px;height:32px;min-height:32px;border-radius:7px}
- #organization-container select{min-width:0;max-width:100%;width:112px}
+ #organization-container select{height:34px;min-height:34px;min-width:0;max-width:100%;width:112px}
  #organization-container .input {font-size:13px;height:34px;min-height:34px;border-radius:7px;width:min(255px,100%)}
  #organization-container .settings-footer {display:flex;justify-content:flex-end;align-items:center;gap:14px;margin-top:24px;flex-wrap:wrap}
  #organization-container .setting-row {flex-wrap:wrap}
@@ -73,6 +80,17 @@ templ OrganizationContent(content templ.Component) {
 
             const root = document.getElementById('organization-container');
             const settings = root?.querySelector('#organization-settings');
+            function paintMembers(container) {
+                for (const avatar of container.querySelectorAll('.account-avatar[data-username]')) {
+                    const {display, username, photo} = avatar.dataset;
+                    window.paintAccountAvatar(avatar, display || username, photo, username);
+                }
+            }
+            if (root) {
+                if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => paintMembers(root), {once:true});
+                else paintMembers(root);
+                window.populateOrganizationPicker?.(window.currentAccount);
+            }
             if (settings?.elements.original_name) {
                 function edits() {
                     const roles = Object.create(null);
@@ -90,6 +108,7 @@ templ OrganizationContent(content templ.Component) {
                     const changed = name !== settings.elements.original_name.value || Object.keys(edits()).length;
                     const error = !name || Array.from(name).length > 100 ? 'Organization name must be 1–100 characters.' : '';
                     settings.elements.name.setCustomValidity(error);
+                    root.toggleAttribute('data-unsaved', !!changed);
                     save.disabled = saving || !!error || !changed;
                     root.querySelector('#org-feedback').textContent = error || (changed ? 'Unsaved changes' : '');
                 }
@@ -121,6 +140,7 @@ templ OrganizationContent(content templ.Component) {
                         const members = root.querySelector('#org-members');
                         for (const row of page.querySelectorAll('#org-members [data-user]')) {
                             if (members.querySelector('[data-user="'+CSS.escape(row.dataset.user)+'"]')) continue;
+                            paintMembers(row);
                             members.append(row);
                             htmx.process(row);
                         }

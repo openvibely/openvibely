@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -57,6 +58,16 @@ func TestAccountProfile(t *testing.T) {
 	require.Equal(t, "My Organization", data["org_name"])
 	require.Equal(t, map[string]any{"create_path": "/organization/create", "memberships": []any{map[string]any{"id": data["org_id"], "name": "My Organization", "role": "member"}}}, data["org_menu"])
 	require.NotEmpty(t, data["photo"])
+	owner := orgCookie(t, orgRequest(e, "POST", "/login", url.Values{"username": {"alice"}, "password": {"alice-password-long"}}, nil))
+	profiles := func() string {
+		page := orgRequest(e, "GET", "/organization", nil, owner)
+		require.Equal(t, 200, page.Code)
+		return html.UnescapeString(page.Body.String())
+	}
+	require.Contains(t, profiles(), `data-photo="`+data["photo"].(string)+`"`)
+	require.Equal(t, 200, orgRequest(e, "POST", "/organization/create", url.Values{"name": {"Other"}}, owner).Code)
+	require.NotContains(t, profiles(), "Nico Mercer")
+	require.NotContains(t, profiles(), data["photo"].(string))
 	form.Del("photo")
 	form.Set("display_name", "")
 	require.Equal(t, 204, save())

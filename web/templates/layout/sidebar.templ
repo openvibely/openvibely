@@ -102,7 +102,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     // start from the same latest state being recovered to the database.
                     const recoveredPreferences = {...pendingPreferences};
                     window.openVibelyRecoveredProjectPreferences = recoveredPreferences;
-                    let savingPreferences = false;
+                    let savingPreferences = null;
                     let preferenceRetry = null;
                     let preferenceRetryDelay = 1000;
                     function saveProjectPreferences(values) {
@@ -118,10 +118,14 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         });
                         flushProjectPreferences();
                     }
-                    async function flushProjectPreferences() {
-                        if (!preferenceAccountActive() || savingPreferences || !Object.keys(pendingPreferences).length) return;
+                    function flushProjectPreferences() {
+                        if (savingPreferences) return savingPreferences;
+                        if (!preferenceAccountActive() || !Object.keys(pendingPreferences).length) return;
                         clearTimeout(preferenceRetry);
-                        savingPreferences = true;
+                        savingPreferences = sendProjectPreferences().finally(() => { savingPreferences = null; });
+                        return savingPreferences;
+                    }
+                    async function sendProjectPreferences() {
                         const snapshot = {...pendingPreferences};
                         const versions = {...preferenceVersions};
                         let failed = false;
@@ -173,7 +177,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             });
                             preferenceRetryDelay = 1000;
                         } catch (_) { failed = true; }
-                        finally { clearTimeout(deadline); activePreferenceController = null; savingPreferences = false; }
+                        finally { clearTimeout(deadline); activePreferenceController = null; }
                         if (preferenceAccountActive() && Object.keys(pendingPreferences).length) {
                             preferenceRetry = setTimeout(flushProjectPreferences, failed ? preferenceRetryDelay : 0);
                             if (failed) preferenceRetryDelay = Math.min(preferenceRetryDelay * 2, 30000);
@@ -182,6 +186,15 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     // Replay without waiting for another interaction or an unload event.
                     flushProjectPreferences();
                     window.openVibelySaveProjectPreferences = saveProjectPreferences;
+                    // The session changes organization on the server. Finish the in-flight
+                    // write and any layout queued behind it while it still belongs here.
+                    window.flushWorkspaceBeforeSwitch = async function() {
+                        if (savingPreferences) await savingPreferences;
+                        if (Object.keys(pendingPreferences).length) await flushProjectPreferences();
+                        if (preferenceAccountActive() && pendingPreferences.workspace_tabs) {
+                            throw Error('Could not save your open tabs. Please try again.');
+                        }
+                    };
                     window.addEventListener('online', flushProjectPreferences);
                     window.addEventListener('pagehide', flushProjectPreferences);
                     function persistSelectedProject(projectID) {
@@ -1645,9 +1658,9 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     dialog.querySelector('.ov-modal-close').onclick = form.querySelector('[type=button]').onclick = () => dialog.close();
                     const shell = document.documentElement.dataset;
                     let switching = false;
-                    function enterWorkspace() {
+                    function enterWorkspace(settings = false) {
                         try { localStorage.removeItem('htmx-history-cache'); } catch (_) {}
-                        location.replace('/tasks?resume=organization');
+                        location.replace(settings ? '/organization?resume=organization' : '/tasks?resume=organization');
                     }
                     function followOrganizationChange() {
                         const warning = document.getElementById('workspace-draft-dialog');
@@ -1686,26 +1699,28 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     window.addEventListener('storage', event => {
                         if (event.key === 'openvibely.workspace-change' && event.newValue) window.refreshAccount();
                     });
-                    async function selectOrganization(path, body) {
+                    async function selectOrganization(path, body, settings = false) {
                         if (switching) return;
                         switching = submit.disabled = true;
                         error.textContent = '';
                         try {
                             const confirmation = window.openVibelyTaskTabs?.confirmAutomationDiscard();
                             const permissions = document.querySelector('[data-permissions]');
-                            if ((confirmation && !await confirmation) || (permissions?.confirmLeave && !await permissions.confirmLeave())) {
+                            if ((confirmation && !await confirmation) || (permissions?.confirmLeave && !await permissions.confirmLeave()) ||
+                                (document.querySelector('#organization-container[data-unsaved]') && !await window.openVibelyConfirm('Discard unsaved organization changes and switch organizations?'))) {
                                 switching = submit.disabled = false;
                                 window.refreshAccount();
                                 return;
                             }
+                            await window.flushWorkspaceBeforeSwitch?.();
                             const result = await fetch(path, {method:'POST', body, headers:{'X-Workspace-Org-ID':shell.preferenceOrgId}});
-                            if (result.redirected || result.status === 409) return enterWorkspace();
+                            if (result.redirected || result.status === 409) return enterWorkspace(settings);
                             if (!result.ok) {
                                 const reason = await result.json();
                                 throw Error(result.status === 403 ? 'Organization unavailable. Check your membership.' : reason.message);
                             }
                             try { localStorage.setItem('openvibely.workspace-change', String(Date.now())); } catch (_) {}
-                            enterWorkspace();
+                            enterWorkspace(settings);
                         } catch (err) {
                             switching = submit.disabled = false;
                             const message = err.message || 'Unable to open organization. Try again.';
@@ -1714,7 +1729,24 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             window.refreshAccount();
                         }
                     }
+                    window.populateOrganizationPicker = function(data) {
+                        const picker = document.getElementById('org-picker');
+                        if (!picker || !data) return;
+                        const memberships = data.org_menu?.memberships || [];
+                        picker.hidden = memberships.length < 2;
+                        picker.replaceChildren(...memberships.map(org => new Option(org.name, org.id, false, org.id === data.org_id)));
+                        picker.onchange = async () => {
+                            const target = picker.value;
+                            picker.value = data.org_id;
+                            if (target === data.org_id) return;
+                            picker.disabled = true;
+                            try {
+                                await selectOrganization('/organization/switch', new URLSearchParams({org_id:target}), true);
+                            } finally { picker.disabled = false; }
+                        };
+                    };
                     function renderOrganizations(data) {
+                        window.populateOrganizationPicker(data);
                         const menu = data.org_menu || {};
                         const memberships = menu.memberships || (data.org_name ? [{id:data.org_id, name:data.org_name, role:data.role}] : []);
                         document.getElementById('account-menu-membership').hidden = !memberships.length;
