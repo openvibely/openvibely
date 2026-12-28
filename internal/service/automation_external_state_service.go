@@ -109,20 +109,20 @@ func (s *AutomationExternalStateService) refreshAfterValidation(ctx context.Cont
 				state = "merged"
 			}
 			if !differentPR {
-				updated, err := s.pulls.RefreshStateIfCurrent(ctx, pull.TaskID, number, pull.PRURL, state, strings.TrimSpace(live.URL))
+				updated, err := s.pulls.RefreshStateIfCurrent(ctx, automationID, *pull, state, strings.TrimSpace(live.URL))
 				if err != nil {
 					return models.AutomationExternalState{}, err
 				}
 				if !updated {
-					continue // Another publication changed the link during the GitHub request.
+					continue // Another publication changed the task link or review.
 				}
 			}
 		}
-		if err := s.reconcilePullRequestState(ctx, projectID, automationID, pull.TaskID, resourceID, state); err != nil {
+		if err := s.reconcilePullRequestState(ctx, projectID, automationID, pull, resourceID, state); err != nil {
 			return models.AutomationExternalState{}, err
 		}
 		if differentPR {
-			if err := s.pulls.MarkAutomationRefreshed(ctx, pull.TaskID); err != nil {
+			if err := s.pulls.MarkAutomationRefreshed(ctx, automationID, *pull); err != nil {
 				return models.AutomationExternalState{}, err
 			}
 		}
@@ -154,7 +154,7 @@ func automationPullRequestTarget(resourceID string, source *GitHubRepoRef) (*Git
 	return repo, number, err
 }
 
-func (s *AutomationExternalStateService) reconcilePullRequestState(ctx context.Context, projectID, automationID, taskID, resourceID, state string) error {
+func (s *AutomationExternalStateService) reconcilePullRequestState(ctx context.Context, projectID, automationID string, pull *models.AutomationPullRequest, resourceID, state string) error {
 	state = strings.ToLower(strings.TrimSpace(state))
 	if state != "merged" && state != "closed" {
 		return nil
@@ -174,9 +174,9 @@ func (s *AutomationExternalStateService) reconcilePullRequestState(ctx context.C
 		binding := sourceBinding
 		binding.NodeID = review.ID
 		event := persistence.AutomationProjectionEvent{
-			Context: automationContext, Binding: binding,
+			Context: automationContext, Binding: binding, ExpectedReviewKey: pull.ReviewKey,
 			ActivityKey: resourceID + ":state:" + state, ActivityType: "pull_request_state",
-			Resources: []models.AutomationActivityResource{{ResourceType: "task", ResourceID: taskID}, {ResourceType: "pull_request", ResourceID: resourceID}},
+			Resources: []models.AutomationActivityResource{{ResourceType: "task", ResourceID: pull.TaskID}, {ResourceType: "pull_request", ResourceID: resourceID}},
 			EventKey:  resourceID + ":state:" + state, FromNodeID: review.ID,
 		}
 		if state == "merged" {

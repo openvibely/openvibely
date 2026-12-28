@@ -631,8 +631,8 @@ type TaskGoalStore interface {
 
 // TaskPullRequestStore persists task pull request records.
 type TaskPullRequestStore interface {
-	MarkAutomationRefreshed(ctx context.Context, taskID string) error
-	RefreshStateIfCurrent(ctx context.Context, taskID string, number int, expectedURL, state, liveURL string) (bool, error)
+	MarkAutomationRefreshed(ctx context.Context, automationID string, pull models.AutomationPullRequest) error
+	RefreshStateIfCurrent(ctx context.Context, automationID string, pull models.AutomationPullRequest, state, liveURL string) (bool, error)
 	GetPendingHead(ctx context.Context, taskID, repoURL, branch string) (string, error)
 	SavePendingHead(ctx context.Context, taskID, repoURL, branch, sha string) error
 	GetByTaskID(ctx context.Context, taskID string) (*models.TaskPullRequest, error)

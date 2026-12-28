@@ -397,6 +397,7 @@ type AutomationLiveEdge struct {
 type AutomationPullRequest struct {
 	TaskPullRequest
 	ResourceID string `json:"resource_id"`
+	ReviewKey  string `json:"review_key,omitempty"`
 }
 
 type AutomationExternalState struct {

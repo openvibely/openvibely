@@ -674,8 +674,8 @@ var paramNames = map[string]map[string][]string{
 		"GetByTaskID":             {"taskID"},
 		"GetPendingHead":          {"taskID", "repoURL", "branch"},
 		"ListOpenByProjectID":     {"projectID"},
-		"MarkAutomationRefreshed": {"taskID"},
-		"RefreshStateIfCurrent":   {"taskID", "number", "expectedURL", "state", "liveURL"},
+		"MarkAutomationRefreshed": {"automationID", "pull"},
+		"RefreshStateIfCurrent":   {"automationID", "pull", "state", "liveURL"},
 		"SavePendingHead":         {"taskID", "repoURL", "branch", "sha"},
 		"SetNeedsRepublish":       {"taskID", "needsRepublish"},
 		"Upsert":                  {"pr"},
@@ -5029,18 +5029,18 @@ func (s *TaskPullRequestStore) ListOpenByProjectID(ctx context.Context, a1 strin
 	return s.local.ListOpenByProjectID(ctx, a1)
 }
 
-func (s *TaskPullRequestStore) MarkAutomationRefreshed(ctx context.Context, a1 string) (r0 error) {
-	if s.r.Remote(ctx, "TaskPullRequests", "MarkAutomationRefreshed", []any{a1}, func() []any { r0 = s.local.MarkAutomationRefreshed(ctx, a1); return []any{r0} }, &r0) {
+func (s *TaskPullRequestStore) MarkAutomationRefreshed(ctx context.Context, a1 string, a2 models.AutomationPullRequest) (r0 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "MarkAutomationRefreshed", []any{a1, a2}, func() []any { r0 = s.local.MarkAutomationRefreshed(ctx, a1, a2); return []any{r0} }, &r0) {
 		return
 	}
-	return s.local.MarkAutomationRefreshed(ctx, a1)
+	return s.local.MarkAutomationRefreshed(ctx, a1, a2)
 }
 
-func (s *TaskPullRequestStore) RefreshStateIfCurrent(ctx context.Context, a1 string, a2 int, a3 string, a4 string, a5 string) (r0 bool, r1 error) {
-	if s.r.Remote(ctx, "TaskPullRequests", "RefreshStateIfCurrent", []any{a1, a2, a3, a4, a5}, func() []any { r0, r1 = s.local.RefreshStateIfCurrent(ctx, a1, a2, a3, a4, a5); return []any{r0, r1} }, &r0, &r1) {
+func (s *TaskPullRequestStore) RefreshStateIfCurrent(ctx context.Context, a1 string, a2 models.AutomationPullRequest, a3 string, a4 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "RefreshStateIfCurrent", []any{a1, a2, a3, a4}, func() []any { r0, r1 = s.local.RefreshStateIfCurrent(ctx, a1, a2, a3, a4); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
-	return s.local.RefreshStateIfCurrent(ctx, a1, a2, a3, a4, a5)
+	return s.local.RefreshStateIfCurrent(ctx, a1, a2, a3, a4)
 }
 
 func (s *TaskPullRequestStore) SavePendingHead(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 error) {

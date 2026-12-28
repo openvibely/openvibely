@@ -1704,6 +1704,9 @@ func (r *AutomationRepo) RecordProjectionEvent(ctx context.Context, in persisten
 		if err != nil {
 			return nil, nil, err
 		}
+		if reviewKey != in.ExpectedReviewKey {
+			return nil, nil, nil // The same PR was published again during the refresh.
+		}
 		// Auto-PR records a review key per execution. A reopened PR can close
 		// again, but repeated checks of one review must count only once.
 		if in.Transition == models.AutomationTransitionFailed && reviewKey != "" {
@@ -3026,6 +3029,12 @@ const automationPullRequestFromSQL = `FROM task_pull_requests pr
 				AND review.activity_id = a.id AND review.state = 'waiting'
 			WHERE a.project_id = t.project_id AND a.automation_id = ?
 			ORDER BY (a.activity_type = 'open_pull_request') DESC, review.rowid DESC, a.started_at DESC, a.rowid DESC LIMIT 1
+		)
+		JOIN automation_activities activity ON activity.id = workflow.activity_id
+		LEFT JOIN automation_transitions review ON review.rowid = (
+			SELECT rowid FROM automation_transitions
+			WHERE work_item_id = activity.work_item_id AND activity_id = activity.id AND state = 'waiting'
+			ORDER BY rowid DESC LIMIT 1
 		)`
 
 func currentAutomationPullRequestReview(ctx context.Context, exec sqlExecutor, in persistence.AutomationProjectionEvent) (string, error) {
@@ -3040,11 +3049,9 @@ func currentAutomationPullRequestReview(ctx context.Context, exec sqlExecutor, i
 	}
 	var reviewKey string
 	err := exec.QueryRowContext(ctx, `SELECT COALESCE(review.event_key, '') `+automationPullRequestFromSQL+`
-		LEFT JOIN automation_transitions review ON review.work_item_id = ?
-			AND review.activity_id = workflow.activity_id AND review.state = 'waiting'
 		WHERE t.project_id = ? AND pr.task_id = ? AND workflow.resource_id = ? COLLATE NOCASE
-		ORDER BY review.rowid DESC LIMIT 1`,
-		in.Binding.AutomationID, in.Binding.WorkItemID, in.Context.ProjectID, taskID, pullID).Scan(&reviewKey)
+			AND (review.rowid IS NULL OR review.work_item_id = ?)`,
+		in.Binding.AutomationID, in.Context.ProjectID, taskID, pullID, in.Binding.WorkItemID).Scan(&reviewKey)
 	return reviewKey, err
 }
 
@@ -3068,7 +3075,7 @@ func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, project
 		limit = 20
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT pr.id, pr.task_id, pr.pr_number, pr.pr_url, pr.pr_state, pr.published_head_sha,
-		pr.needs_republish, pr.issue_number, pr.issue_url, pr.created_at, pr.updated_at, workflow.resource_id
+		pr.needs_republish, pr.issue_number, pr.issue_url, pr.created_at, pr.updated_at, workflow.resource_id, COALESCE(review.event_key, '')
 		`+automationPullRequestFromSQL+`
 		WHERE t.project_id = ?
 		ORDER BY pr.updated_at, pr.id LIMIT ?`, automationID, projectID, limit)
@@ -3080,7 +3087,7 @@ func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, project
 	for rows.Next() {
 		var pull models.AutomationPullRequest
 		if err := rows.Scan(&pull.ID, &pull.TaskID, &pull.PRNumber, &pull.PRURL, &pull.PRState, &pull.PublishedHeadSHA, &pull.NeedsRepublish,
-			&pull.IssueNumber, &pull.IssueURL, &pull.CreatedAt, &pull.UpdatedAt, &pull.ResourceID); err != nil {
+			&pull.IssueNumber, &pull.IssueURL, &pull.CreatedAt, &pull.UpdatedAt, &pull.ResourceID, &pull.ReviewKey); err != nil {
 			return nil, err
 		}
 		result = append(result, pull)

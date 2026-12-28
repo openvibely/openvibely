@@ -107,7 +107,10 @@ func TestAutomationReplacementPRTakesOverReview(t *testing.T) {
 	publishReviewPR(t, ctx, f, task, 77, "https://github.com/upstream/original/pull/77")
 	provider := &upstreamTrackingProvider{}
 	external := NewAutomationExternalStateService(f.repo, f.stores.TaskPullRequests, f.stores.Projects, provider)
-	require.NoError(t, external.reconcilePullRequestState(ctx, f.project.ID, f.definition.Automation.ID, task.ID, "github:upstream/original:pull:77", "closed"))
+	original, err := f.repo.ListAutomationPullRequests(ctx, f.project.ID, f.definition.Automation.ID, 1)
+	require.NoError(t, err)
+	require.Len(t, original, 1)
+	require.NoError(t, external.reconcilePullRequestState(ctx, f.project.ID, f.definition.Automation.ID, &original[0], original[0].ResourceID, "closed"))
 
 	// Replacing the closed PR puts the same work item back into review.
 	const replacement = "https://github.com/upstream/original/pull/87"
@@ -168,6 +171,65 @@ func TestAutomationExternalRefreshCountsEachClosureAfterRepublication(t *testing
 			require.NoError(t, err)
 			require.Equal(t, i+1, count, run)
 		}
+	}
+}
+
+func TestAutomationExternalRefreshIgnoresClosureBeforeRepublication(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		name := "workflow PR in View PR"
+		if manual {
+			name = "manual PR in View PR"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+			f, task := newUpstreamReviewTask(t, ctx)
+			fork, err := ParseGitHubRepoURL(f.project.RepoURL)
+			require.NoError(t, err)
+			const url = "https://github.com/upstream/original/pull/77"
+			automationID := f.definition.Automation.ID
+			pulls := f.stores.TaskPullRequests
+			publish := func(run string) {
+				t.Helper()
+				record := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 77, PRURL: url, PRState: "open", PublishedHeadSHA: run}
+				if manual && run == "reopened" {
+					record.PRNumber, record.PRURL = 99, f.project.RepoURL+"/pull/99"
+				}
+				require.NoError(t, pulls.Upsert(ctx, record))
+				opts := githubIssueRuntimeOptions{ProjectID: f.project.ID, AutomationRepo: f.repo, ExecutionID: run}
+				result := &OpenTaskPullRequestResult{PullRequest: &GitHubPullRequest{Number: 77, URL: url, State: "open", HeadSHA: run}}
+				require.NoError(t, recordGitHubPullRequestOpened(ctx, opts, &fork, task, GitHubIssueActionRequest{IssueNumber: 42}, result))
+			}
+			publish("first")
+			provider := &fakeGitHubIssueRuntimeProvider{}
+			external := NewAutomationExternalStateService(f.repo, pulls, f.stores.Projects, provider)
+			closePR := func(duringRequest func()) {
+				t.Helper()
+				provider.getPullRequestFn = func(_ context.Context, repo *GitHubRepoRef, n int) (*GitHubPullRequest, error) {
+					require.Equal(t, 77, n)
+					if duringRequest != nil {
+						duringRequest()
+					}
+					return &GitHubPullRequest{Number: n, URL: url, State: "closed"}, nil
+				}
+				now := time.Now().UTC()
+				require.NoError(t, f.stores.Fixtures.SetTaskPullRequestUpdatedAt(ctx, task.ID, now.Add(-time.Hour)))
+				_, err := external.Refresh(ctx, f.project.ID, automationID, now)
+				require.NoError(t, err)
+			}
+			closePR(nil)
+			require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: "failed"}))
+			if manual {
+				require.NoError(t, pulls.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 99, PRURL: f.project.RepoURL + "/pull/99", PRState: "open"}))
+			}
+			closePR(func() { publish("reopened") })
+			latest, err := pulls.GetByTaskID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, "open", latest.PRState)
+			require.Equal(t, "reopened", latest.PublishedHeadSHA)
+			require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: "waiting"}))
+			closePR(nil)
+			require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: "failed"}))
+		})
 	}
 }
 

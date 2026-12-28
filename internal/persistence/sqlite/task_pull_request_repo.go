@@ -102,13 +102,16 @@ func (r *TaskPullRequestRepo) Upsert(ctx context.Context, pr *models.TaskPullReq
 	return nil
 }
 
-// RefreshStateIfCurrent checks the original link in the same write as the status
-// update. PR numbers alone can match across the fork and its upstream.
-func (r *TaskPullRequestRepo) RefreshStateIfCurrent(ctx context.Context, taskID string, number int, expectedURL, state, liveURL string) (bool, error) {
+// A reopened PR has the same URL and number, but a new review key. Guard both
+// the cached state and the refresh cursor in the write that updates them.
+const currentPullRequestReviewSQL = ` AND EXISTS (SELECT 1 ` + automationPullRequestFromSQL + `
+	WHERE pr.task_id = task_pull_requests.task_id AND workflow.resource_id = ? AND COALESCE(review.event_key, '') = ?)`
+
+func (r *TaskPullRequestRepo) RefreshStateIfCurrent(ctx context.Context, automationID string, pull models.AutomationPullRequest, state, liveURL string) (bool, error) {
 	result, err := execBoundSQLite(ctx, r.db, `UPDATE task_pull_requests
 		SET pr_state = ?, pr_url = COALESCE(NULLIF(?, ''), pr_url), updated_at = datetime('now')
-		WHERE task_id = ? AND pr_number = ? AND pr_url = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", true),
-		state, liveURL, taskID, number, expectedURL)
+		WHERE task_id = ? AND pr_number = ? AND pr_url = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", true)+currentPullRequestReviewSQL,
+		state, liveURL, pull.TaskID, pull.PRNumber, pull.PRURL, automationID, pull.ResourceID, pull.ReviewKey)
 	if err != nil {
 		return false, fmt.Errorf("refreshing task pull request: %w", err)
 	}
@@ -116,7 +119,7 @@ func (r *TaskPullRequestRepo) RefreshStateIfCurrent(ctx context.Context, taskID 
 	if err != nil || updated == 0 {
 		return false, err
 	}
-	r.notifyBoard(ctx, taskID)
+	r.notifyBoard(ctx, pull.TaskID)
 	return true, nil
 }
 
@@ -130,9 +133,10 @@ func (r *TaskPullRequestRepo) notifyBoard(ctx context.Context, taskID string) {
 }
 
 // Advance the refresh cursor without overwriting a different PR in View PR.
-func (r *TaskPullRequestRepo) MarkAutomationRefreshed(ctx context.Context, taskID string) error {
+func (r *TaskPullRequestRepo) MarkAutomationRefreshed(ctx context.Context, automationID string, pull models.AutomationPullRequest) error {
 	_, err := execBoundSQLite(ctx, r.db,
-		`UPDATE task_pull_requests SET updated_at = datetime('now') WHERE task_id = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", true), taskID)
+		`UPDATE task_pull_requests SET updated_at = datetime('now') WHERE task_id = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", true)+currentPullRequestReviewSQL,
+		pull.TaskID, automationID, pull.ResourceID, pull.ReviewKey)
 	return err
 }
 
