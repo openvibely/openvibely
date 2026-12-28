@@ -85,7 +85,6 @@ type DiscordService struct {
 	usageAnalyticsSvc                    *UsageAnalyticsService
 	upcomingSvc                          *UpcomingService
 	emailStatus                          func(context.Context, string) EmailConnectionStatus
-	emailAuthRepo                        persistence.EmailAuthStore
 	webhookRepo                          persistence.WebhookStore
 	chatBroadcaster                      *events.ChatBroadcaster
 	executionStreamHub                   *events.ExecutionStreamHub
@@ -180,9 +179,8 @@ func (s *DiscordService) SetUpcomingService(svc *UpcomingService)  { s.upcomingS
 func (s *DiscordService) SetEmailStatusProvider(provider func(context.Context, string) EmailConnectionStatus) {
 	s.emailStatus = provider
 }
-func (s *DiscordService) SetEmailAuthRepo(repo persistence.EmailAuthStore) { s.emailAuthRepo = repo }
-func (s *DiscordService) SetWebhookRepo(repo persistence.WebhookStore)     { s.webhookRepo = repo }
-func (s *DiscordService) SetTaskGoalService(svc *TaskGoalService)          { s.taskGoalSvc = svc }
+func (s *DiscordService) SetWebhookRepo(repo persistence.WebhookStore) { s.webhookRepo = repo }
+func (s *DiscordService) SetTaskGoalService(svc *TaskGoalService)      { s.taskGoalSvc = svc }
 func (s *DiscordService) SetAutomationGraphService(svc *AutomationGraphService) {
 	s.automationGraphSvc = svc
 }
@@ -922,7 +920,6 @@ func (s *DiscordService) discordActionHandlersForTask(projectID, callerTaskID st
 		DiscordStatus:     s.GetConnectionStatus,
 		DiscordAuthRepo:   s.discordAuthRepo,
 		EmailStatus:       s.emailStatus,
-		EmailAuthRepo:     s.emailAuthRepo,
 		WebhookRepo:       s.webhookRepo,
 		ChannelTargets:    channelTargetsFromRouter(s.channelMessageRouter),
 	}))

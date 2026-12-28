@@ -1919,17 +1919,15 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 	require.NoError(t, env.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "target-1", ProjectID: project.ID, Platform: "slack", TargetKind: "channel", Name: "ops", TargetID: "RAW-TARGET-ID-MUST-NOT-LEAK", Home: true}))
 	router := NewChannelMessageRouter(channelTargetRepo, settingsRepo)
 	emailStatus := func(context.Context, string) EmailConnectionStatus {
-		return EmailConnectionStatus{Configured: true, Running: true, Address: "bot@example.com", Provider: EmailProviderCustom, IMAPHost: "imap.example.com", IMAPPort: 993, SMTPHost: "smtp.example.com", SMTPPort: 587}
+		return EmailConnectionStatus{Configured: true, Running: true, Accounts: []EmailAccountStatus{{ConnectionID: "mail", Address: "bot@example.com", Provider: EmailProviderCustom, Status: "connected", InboundSenders: "access_list", SendResponses: true}}}
 	}
 
 	slackSvc := NewSlackService(settingsRepo, projectRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	slackSvc.SetEmailStatusProvider(emailStatus)
-	slackSvc.SetEmailAuthRepo(emailAuthRepo)
 	slackSvc.SetWebhookRepo(webhookRepo)
 	slackSvc.SetChannelMessageRouter(router)
 	discordSvc := NewDiscordService(settingsRepo, projectRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	discordSvc.SetEmailStatusProvider(emailStatus)
-	discordSvc.SetEmailAuthRepo(emailAuthRepo)
 	discordSvc.SetWebhookRepo(webhookRepo)
 	discordSvc.SetChannelMessageRouter(router)
 	discordSvc.mu.Lock()
@@ -1937,7 +1935,6 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 	discordSvc.mu.Unlock()
 	telegramSvc := &TelegramService{settingsRepo: settingsRepo, projectRepo: projectRepo}
 	telegramSvc.SetEmailStatusProvider(emailStatus)
-	telegramSvc.SetEmailAuthRepo(emailAuthRepo)
 	telegramSvc.SetWebhookRepo(webhookRepo)
 	telegramSvc.SetChannelMessageRouter(router)
 
@@ -1987,10 +1984,10 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 					Status     string `json:"status"`
 				} `json:"x"`
 				Email struct {
-					Configured            bool   `json:"configured"`
-					Running               bool   `json:"running"`
-					Status                string `json:"status"`
-					AuthorizedSenderCount int    `json:"authorized_sender_count"`
+					Configured bool                 `json:"configured"`
+					Running    bool                 `json:"running"`
+					Status     string               `json:"status"`
+					Accounts   []EmailAccountStatus `json:"accounts"`
 				} `json:"email"`
 				Webhooks struct {
 					Total      int  `json:"total"`
@@ -2062,7 +2059,9 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 			require.True(t, result.Email.Configured)
 			require.True(t, result.Email.Running)
 			require.Equal(t, "running", result.Email.Status)
-			require.Equal(t, 1, result.Email.AuthorizedSenderCount)
+			require.Equal(t, emailStatus(ctx, project.ID).Accounts, result.Email.Accounts)
+			require.NotContains(t, out, "authorized_sender_count")
+			require.NotContains(t, out, "sender@example.com")
 			require.True(t, result.Webhooks.Configured)
 			require.Equal(t, 1, result.Webhooks.Total)
 			require.Equal(t, 1, result.Webhooks.Active)

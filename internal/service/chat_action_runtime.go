@@ -391,7 +391,6 @@ type channelUtilityActionHandlerOptions struct {
 	DiscordAuthRepo           persistence.DiscordAuthStore
 	XAccounts                 *XAccounts
 	EmailStatus               func(context.Context, string) EmailConnectionStatus
-	EmailAuthRepo             persistence.EmailAuthStore
 	WebhookRepo               persistence.WebhookStore
 	ChannelTargets            channelTargetStore
 	PrepareImplementationTask func(context.Context, *models.AlertImplementationTaskInput) error
@@ -973,7 +972,7 @@ type channelStatusActionResponse struct {
 	Telegram               channelTelegramStatusActionSummary `json:"telegram"`
 	Discord                channelDiscordStatusActionSummary  `json:"discord"`
 	X                      channelXStatusActionSummary        `json:"x"`
-	Email                  channelEmailStatusActionSummary    `json:"email"`
+	Email                  ChannelStatusEmail                 `json:"email"`
 	Webhooks               channelWebhookStatusActionSummary  `json:"webhooks"`
 	OutboundTargets        channelTargetStatusActionSummary   `json:"outbound_message_targets"`
 }
@@ -1031,21 +1030,6 @@ type channelXStatusActionSummary struct {
 	SendResponses       bool   `json:"send_responses"`
 	LastError           string `json:"last_error,omitempty"`
 	AuthorizedUserCount int    `json:"authorized_user_count"`
-}
-
-type channelEmailStatusActionSummary struct {
-	Configured            bool   `json:"configured"`
-	Running               bool   `json:"running"`
-	Status                string `json:"status"`
-	Provider              string `json:"provider,omitempty"`
-	Address               string `json:"address,omitempty"`
-	IMAPHost              string `json:"imap_host,omitempty"`
-	IMAPPort              int    `json:"imap_port,omitempty"`
-	SMTPHost              string `json:"smtp_host,omitempty"`
-	SMTPPort              int    `json:"smtp_port,omitempty"`
-	SendResponses         bool   `json:"send_responses"`
-	SkipAttachments       bool   `json:"skip_attachments"`
-	AuthorizedSenderCount int    `json:"authorized_sender_count"`
 }
 
 type channelWebhookStatusActionSummary struct {
@@ -1148,7 +1132,6 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 		input.X = opts.XAccounts.ProjectStatus(ctx, projectID)
 		if opts.EmailStatus != nil {
 			input.Email = opts.EmailStatus(ctx, projectID)
-
 		}
 
 		if opts.SlackAuthRepo != nil {
@@ -1169,11 +1152,6 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 		if opts.XAccounts != nil && opts.XAccounts.base.authRepo != nil {
 			if count, err := opts.XAccounts.base.authRepo.CountByProject(ctx, projectID); err == nil {
 				input.AuthorizationCounts.XUsers = count
-			}
-		}
-		if opts.EmailAuthRepo != nil {
-			if count, err := opts.EmailAuthRepo.CountByProject(ctx, projectID); err == nil {
-				input.AuthorizationCounts.EmailSenders = count
 			}
 		}
 		if opts.WebhookRepo != nil {
@@ -1250,20 +1228,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 			LastError:           snapshot.X.LastError,
 			AuthorizedUserCount: snapshot.X.AuthorizedUserCount,
 		},
-		Email: channelEmailStatusActionSummary{
-			Configured:            snapshot.Email.Configured,
-			Running:               snapshot.Email.Running,
-			Status:                snapshot.Email.Status,
-			Provider:              snapshot.Email.Provider,
-			Address:               snapshot.Email.Address,
-			IMAPHost:              snapshot.Email.IMAPHost,
-			IMAPPort:              snapshot.Email.IMAPPort,
-			SMTPHost:              snapshot.Email.SMTPHost,
-			SMTPPort:              snapshot.Email.SMTPPort,
-			SendResponses:         snapshot.Email.SendResponses,
-			SkipAttachments:       snapshot.Email.SkipAttachments,
-			AuthorizedSenderCount: snapshot.Email.AuthorizedSenderCount,
-		},
+		Email: snapshot.Email,
 		Webhooks: channelWebhookStatusActionSummary{
 			Total:      snapshot.Webhooks.Total,
 			Active:     snapshot.Webhooks.Active,

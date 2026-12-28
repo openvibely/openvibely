@@ -171,15 +171,9 @@ func parseEmailPort(value string, fallback int) (int, error) {
 }
 
 type EmailConnectionStatus struct {
-	SendResponses bool
-	Configured    bool
-	Running       bool
-	Address       string
-	Provider      string
-	IMAPHost      string
-	IMAPPort      int
-	SMTPHost      string
-	SMTPPort      int
+	Configured bool
+	Running    bool
+	Accounts   []EmailAccountStatus
 }
 
 type emailIMAPClient interface {

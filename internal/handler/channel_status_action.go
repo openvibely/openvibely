@@ -20,7 +20,7 @@ type channelStatusToolResponse struct {
 	Telegram               telegramChannelStatusSummary `json:"telegram"`
 	Discord                discordChannelStatusSummary  `json:"discord"`
 	X                      xChannelStatusSummary        `json:"x"`
-	Email                  emailChannelStatusSummary    `json:"email"`
+	Email                  service.ChannelStatusEmail   `json:"email"`
 	Webhooks               webhookStatusSummary         `json:"webhooks"`
 	OutboundTargets        outboundTargetsStatusSummary `json:"outbound_message_targets"`
 }
@@ -79,21 +79,6 @@ type xChannelStatusSummary struct {
 	SendResponses       bool   `json:"send_responses"`
 	AuthorizedUserCount int    `json:"authorized_user_count"`
 	LastError           string `json:"last_error,omitempty"`
-}
-
-type emailChannelStatusSummary struct {
-	Configured            bool   `json:"configured"`
-	Running               bool   `json:"running"`
-	Status                string `json:"status"`
-	Provider              string `json:"provider,omitempty"`
-	Address               string `json:"address,omitempty"`
-	IMAPHost              string `json:"imap_host,omitempty"`
-	IMAPPort              int    `json:"imap_port,omitempty"`
-	SMTPHost              string `json:"smtp_host,omitempty"`
-	SMTPPort              int    `json:"smtp_port,omitempty"`
-	SendResponses         bool   `json:"send_responses"`
-	SkipAttachments       bool   `json:"skip_attachments"`
-	AuthorizedSenderCount int    `json:"authorized_sender_count"`
 }
 
 type webhookStatusSummary struct {
@@ -180,11 +165,6 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 				input.AuthorizationCounts.XUsers = count
 			}
 		}
-		if h.emailAuthRepo != nil {
-			if count, err := h.emailAuthRepo.CountByProject(ctx, projectID); err == nil {
-				input.AuthorizationCounts.EmailSenders = count
-			}
-		}
 		if h.webhookRepo != nil {
 			if listed, err := h.webhookRepo.ListCardsByProject(ctx, projectID); err == nil {
 				webhooks = listed
@@ -256,20 +236,7 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 			AuthorizedUserCount: snapshot.X.AuthorizedUserCount,
 			LastError:           snapshot.X.LastError,
 		},
-		Email: emailChannelStatusSummary{
-			Configured:            snapshot.Email.Configured,
-			Running:               snapshot.Email.Running,
-			Status:                snapshot.Email.Status,
-			Provider:              snapshot.Email.Provider,
-			Address:               snapshot.Email.Address,
-			IMAPHost:              snapshot.Email.IMAPHost,
-			IMAPPort:              snapshot.Email.IMAPPort,
-			SMTPHost:              snapshot.Email.SMTPHost,
-			SMTPPort:              snapshot.Email.SMTPPort,
-			SendResponses:         snapshot.Email.SendResponses,
-			SkipAttachments:       snapshot.Email.SkipAttachments,
-			AuthorizedSenderCount: snapshot.Email.AuthorizedSenderCount,
-		},
+		Email: snapshot.Email,
 		Webhooks: webhookStatusSummary{
 			Total:       snapshot.Webhooks.Total,
 			Active:      snapshot.Webhooks.Active,

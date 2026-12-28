@@ -174,24 +174,49 @@ func (r *ChannelMessageRouter) EmailInputTools(ctx context.Context, input models
 	return r.native.mail.buildEmailActionToolRuntime(o)
 }
 
-// EmailProjectStatus summarizes only assigned mailboxes. Avoid reporting an
-// arbitrary sender address for projects with multiple mailboxes.
+// EmailProjectStatus lists only mailboxes assigned to the current project.
 func (r *ChannelMessageRouter) EmailProjectStatus(ctx context.Context, project string) EmailConnectionStatus {
 	var status EmailConnectionStatus
+	modes := map[string]string{}
+	if snapshots, err := r.Permissions(ctx, project, []channel.Changes{{Provider: "email"}}, false); err == nil {
+		for _, snapshot := range snapshots {
+			for _, account := range snapshot.Accounts {
+				switch account.Values["inbound.sender"].Mode {
+				case "list":
+					modes[account.ID] = "access_list"
+				case "all":
+					modes[account.ID] = "allow_all"
+				case "off":
+					modes[account.ID] = "off"
+				}
+			}
+		}
+	}
 	for _, a := range r.NativeAccounts(ctx, project) {
-		if a.Connection.Provider != "email" || !a.Assignment.Active {
+		c := a.Connection
+		if c.Provider != "email" || !a.Assignment.Active {
 			continue
 		}
-		if status.Configured {
-			status.Address = ""
-		} else {
-			status.Address = a.Connection.Account
+		m := EmailAccountStatus{ConnectionID: c.ID, Name: c.DisplayName, Address: c.Account, InboundSenders: modes[c.ID]}
+		if m.InboundSenders == "" {
+			m.InboundSenders = "unknown"
 		}
+		if a.Mailbox != nil {
+			m.Provider, m.SendResponses = a.Mailbox.Provider, a.Mailbox.SendResponses
+		}
+		switch {
+		case !c.Enabled:
+			m.Status = "disabled"
+		case a.Status != "":
+			m.Status = strings.ReplaceAll(strings.ToLower(a.Status), " ", "_")
+		case a.Running:
+			m.Status = "connected"
+		default:
+			m.Status = "configured"
+		}
+		status.Accounts = append(status.Accounts, m)
 		status.Configured = true
 		status.Running = status.Running || a.Running
-		if a.Running && a.Mailbox != nil && a.Mailbox.SendResponses {
-			status.SendResponses = true
-		}
 	}
 	return status
 }

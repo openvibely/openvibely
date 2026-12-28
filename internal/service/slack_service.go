@@ -117,7 +117,6 @@ type SlackService struct {
 	upcomingSvc                *UpcomingService
 	channelMessageRouter       *ChannelMessageRouter
 	emailStatus                func(context.Context, string) EmailConnectionStatus
-	emailAuthRepo              persistence.EmailAuthStore
 	webhookRepo                persistence.WebhookStore
 	uploadsDir                 string
 
@@ -281,10 +280,6 @@ func (s *SlackService) SetChannelMessageRouter(router *ChannelMessageRouter) {
 
 func (s *SlackService) SetEmailStatusProvider(provider func(context.Context, string) EmailConnectionStatus) {
 	s.emailStatus = provider
-}
-
-func (s *SlackService) SetEmailAuthRepo(repo persistence.EmailAuthStore) {
-	s.emailAuthRepo = repo
 }
 
 func (s *SlackService) SetWebhookRepo(repo persistence.WebhookStore) {
@@ -1685,7 +1680,6 @@ func (s *SlackService) slackActionHandlersForTask(projectID, callerTaskID string
 		SlackStatus:           s.GetConnectionStatus,
 		SlackAuthRepo:         s.slackAuthRepo,
 		EmailStatus:           s.emailStatus,
-		EmailAuthRepo:         s.emailAuthRepo,
 		WebhookRepo:           s.webhookRepo,
 		ChannelTargets:        channelTargetsFromRouter(s.channelMessageRouter),
 		UnavailableAgentsText: "Agent listing is currently unavailable on Slack (no agent repository configured on this surface).",

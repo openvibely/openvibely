@@ -224,10 +224,6 @@ type channelEmailStatusProviderSetter interface {
 	SetEmailStatusProvider(func(context.Context, string) service.EmailConnectionStatus)
 }
 
-type channelEmailAuthRepoSetter interface {
-	SetEmailAuthRepo(persistence.EmailAuthStore)
-}
-
 type channelWebhookRepoSetter interface {
 	SetWebhookRepo(persistence.WebhookStore)
 }
@@ -484,9 +480,6 @@ func (h *Handler) SetSlackAuthRepo(repo persistence.SlackAuthStore) {
 // SetEmailAuthRepo sets the Email authorization repo for managing authorized senders.
 func (h *Handler) SetEmailAuthRepo(repo persistence.EmailAuthStore) {
 	h.emailAuthRepo = repo
-	h.wireChannelIntegrationSummaryDeps(h.slackSvc)
-	h.wireChannelIntegrationSummaryDeps(h.discordSvc)
-	h.wireChannelIntegrationSummaryDeps(h.telegramService)
 }
 
 // SetDiscordAuthRepo sets the Discord authorization repo for managing authorized users.
@@ -668,9 +661,6 @@ func (h *Handler) wireChannelIntegrationSummaryDeps(svc any) {
 	}
 	if setter, ok := svc.(channelEmailStatusProviderSetter); ok {
 		setter.SetEmailStatusProvider(h.channelMessageRouter.EmailProjectStatus)
-	}
-	if setter, ok := svc.(channelEmailAuthRepoSetter); ok {
-		setter.SetEmailAuthRepo(h.emailAuthRepo)
 	}
 	if setter, ok := svc.(channelWebhookRepoSetter); ok {
 		setter.SetWebhookRepo(h.webhookRepo)

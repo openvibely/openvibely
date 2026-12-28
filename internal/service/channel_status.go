@@ -17,7 +17,6 @@ type ChannelStatusAuthorizationCounts struct {
 	TelegramUsers int
 	DiscordUsers  int
 	XUsers        int
-	EmailSenders  int
 }
 
 // ChannelStatusPreparationInput contains normalized provider status callbacks
@@ -113,19 +112,22 @@ type ChannelStatusX struct {
 	LastError           string
 }
 
+// Only expose the effective permission mode, never sender identities or Run as users.
+type EmailAccountStatus struct {
+	ConnectionID   string `json:"connection_id"`
+	Name           string `json:"name"`
+	Address        string `json:"address"`
+	Provider       string `json:"provider"`
+	Status         string `json:"status"`
+	SendResponses  bool   `json:"send_responses"`
+	InboundSenders string `json:"inbound_senders"`
+}
+
 type ChannelStatusEmail struct {
-	Configured            bool
-	Running               bool
-	Status                string
-	Provider              string
-	Address               string
-	IMAPHost              string
-	IMAPPort              int
-	SMTPHost              string
-	SMTPPort              int
-	SendResponses         bool
-	SkipAttachments       bool
-	AuthorizedSenderCount int
+	Configured bool                 `json:"configured"`
+	Running    bool                 `json:"running"`
+	Status     string               `json:"status"`
+	Accounts   []EmailAccountStatus `json:"accounts"`
 }
 
 type ChannelStatusWebhooks struct {
@@ -281,18 +283,10 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 
 	email := input.Email
 	out.Email = ChannelStatusEmail{
-		Configured:    email.Configured,
-		Running:       email.Running,
-		Status:        channelStatusRunning(email.Configured, email.Running),
-		Provider:      email.Provider,
-		Address:       email.Address,
-		IMAPHost:      email.IMAPHost,
-		IMAPPort:      email.IMAPPort,
-		SMTPHost:      email.SMTPHost,
-		SMTPPort:      email.SMTPPort,
-		SendResponses: email.SendResponses,
-
-		AuthorizedSenderCount: input.AuthorizationCounts.EmailSenders,
+		Configured: email.Configured,
+		Running:    email.Running,
+		Status:     channelStatusRunning(email.Configured, email.Running),
+		Accounts:   append([]EmailAccountStatus{}, email.Accounts...),
 	}
 	if out.Email.Configured {
 		out.ConfiguredChannels = append(out.ConfiguredChannels, "email")

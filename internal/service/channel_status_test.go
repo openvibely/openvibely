@@ -44,7 +44,6 @@ func TestPrepareChannelStatusKeepsDirectAndChannelCommonFieldsInParity(t *testin
 		TelegramUsers: 3,
 		DiscordUsers:  4,
 		XUsers:        5,
-		EmailSenders:  6,
 	}
 	discordStatus := DiscordConnectionStatus{
 		Configured:    true,
@@ -79,12 +78,7 @@ func TestPrepareChannelStatusKeepsDirectAndChannelCommonFieldsInParity(t *testin
 		Email: EmailConnectionStatus{
 			Configured: true,
 			Running:    true,
-			Provider:   EmailProviderCustom,
-			Address:    "alerts@example.com",
-			IMAPHost:   "imap.example.com",
-			IMAPPort:   993,
-			SMTPHost:   "smtp.example.com",
-			SMTPPort:   587,
+			Accounts:   []EmailAccountStatus{{ConnectionID: "alerts", Address: "alerts@example.com", Provider: EmailProviderCustom, Status: "connected", InboundSenders: "off"}},
 		},
 
 		AuthorizationCounts: counts,
@@ -113,7 +107,7 @@ func TestPrepareChannelStatusKeepsDirectAndChannelCommonFieldsInParity(t *testin
 	require.Equal(t, "gateway unavailable with a second line", direct.Discord.LastError)
 	require.NotContains(t, direct.X.LastError, "\n")
 	require.LessOrEqual(t, len(direct.X.LastError), 240)
-	require.Equal(t, counts.EmailSenders, direct.Email.AuthorizedSenderCount)
+	require.Equal(t, base.Email.Accounts, direct.Email.Accounts)
 	require.Equal(t, 3, direct.Webhooks.Total)
 	require.Equal(t, 2, direct.Webhooks.Active)
 	require.Equal(t, 1, direct.Webhooks.Disabled)

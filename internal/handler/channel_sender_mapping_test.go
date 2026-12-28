@@ -139,7 +139,7 @@ func TestLegacySenderListsStayInDefaultOrganization(t *testing.T) {
 	require.Zero(t, counts.Telegram.AuthorizedUserCount)
 	require.Zero(t, counts.Slack.AuthorizedUserCount)
 	require.Zero(t, counts.Discord.AuthorizedUserCount)
-	require.Zero(t, counts.Email.AuthorizedSenderCount)
+	require.Empty(t, counts.Email.Accounts)
 
 	form := url.Values{"user_id_or_username": {"12345"}, "display_name": {"Changed"}}
 	require.Equal(t, http.StatusNotFound, call(otherOwner, http.MethodPost, "/channels/telegram/authorized-users", form).Code)

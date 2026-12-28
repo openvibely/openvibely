@@ -79,7 +79,10 @@ func TestNativeChannelMailboxes(t *testing.T) {
 	status := r.EmailProjectStatus(ctx, project)
 	require.True(t, status.Configured)
 	require.True(t, status.Running)
-	require.Empty(t, status.Address)
+	require.Len(t, status.Accounts, 2)
+	for _, mailbox := range status.Accounts {
+		require.Equal(t, "off", mailbox.InboundSenders)
+	}
 	sealed, err := r.native.db.Mailbox(ctx, a)
 	require.NoError(t, err)
 	require.NotContains(t, string(sealed), "secret-")
@@ -93,6 +96,23 @@ func TestNativeChannelMailboxes(t *testing.T) {
 	snap := nativePolicy(t, ctx, db, project, "email", nativeMode("actions.send", "allow"), nativeMode("actions.reply", "allow"), nativeMode("inbound.sender", "list"), nativeList("", "inbound.sender", sender), nativeList("", "outbound.email", sender), nativeList(a.ID, "outbound.email", "extra@example.com"))
 	require.True(t, snap.Accounts[0].Values["outbound.email"].InheritsMode)
 	require.False(t, snap.Accounts[0].Values["outbound.email"].InheritsList)
+	override := channel.Edit{IDs: []string{a.ID}, Field: "inbound.sender", Op: "mode", Mode: "all"}
+	nativePolicy(t, ctx, db, project, "email", override)
+	out, err := channelListChannelsResult(ctx, channelUtilityActionHandlerOptions{ProjectID: project, SettingsRepo: h.env.Settings, EmailStatus: r.EmailProjectStatus})
+	require.NoError(t, err)
+	for _, private := range []string{sender, "secret-", "authorized_sender_count", "imap.example.com", "smtp.example.com"} {
+		require.NotContains(t, out, private)
+	}
+	var summary struct {
+		Email ChannelStatusEmail `json:"email"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &summary))
+	require.ElementsMatch(t, []EmailAccountStatus{
+		{ConnectionID: a.ID, Name: a.DisplayName, Address: a.Account, Provider: EmailProviderCustom, Status: "connected", SendResponses: true, InboundSenders: "allow_all"},
+		{ConnectionID: b.ID, Name: b.DisplayName, Address: b.Account, Provider: EmailProviderCustom, Status: "connected", SendResponses: true, InboundSenders: "access_list"},
+	}, summary.Email.Accounts)
+	override.Mode = "list"
+	nativePolicy(t, ctx, db, project, "email", override)
 	send := func(id, target string) bool {
 		return r.Send(ctx, project, SendMessageRequest{ConnectionID: id, Target: "email:" + target, Subject: "hello", Message: "test"}).OK
 	}
@@ -136,6 +156,9 @@ func TestNativeChannelMailboxes(t *testing.T) {
 	require.Len(t, again, 2)
 
 	require.NoError(t, db.Assign(ctx, project, a.ID, false, false, 1))
+	remaining := r.EmailProjectStatus(ctx, project).Accounts
+	require.Len(t, remaining, 1)
+	require.Equal(t, b.ID, remaining[0].ConnectionID)
 	for _, alert := range again {
 		if alert.ID != alerts[0].ID {
 			_, _ = r.ReviewChannelAction(ctx, project, alert.ID, "approved")
