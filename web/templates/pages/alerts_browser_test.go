@@ -755,13 +755,16 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	}
 
 	var mu sync.Mutex
-	alerts := make([]models.AlertSummary, 30)
-	for i := range alerts {
+	// Keep the viewport anchors, their focus neighbors, all nine search
+	// matches and the off-screen deletion targets across repeated HTMX swaps.
+	rows := []int{0, 1, 2, 3, 5, 8, 9, 11, 12, 14, 15, 16, 17, 20, 24, 27, 28, 29}
+	alerts := make([]models.AlertSummary, len(rows))
+	for index, i := range rows {
 		message := strings.Repeat("Long alert content ", 5)
 		if i == 2 || i == 5 || i == 8 || i == 11 || i == 14 || i == 17 || i == 20 || i == 24 || i == 27 {
 			message += " filtered-focus"
 		}
-		alerts[i] = models.AlertSummary{
+		alerts[index] = models.AlertSummary{
 			ID:        fmt.Sprintf("item-%02d", i),
 			ProjectID: "project-alerts-browser",
 			Title:     fmt.Sprintf("Notification %02d", i),
@@ -769,9 +772,9 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 			IsRead:    i%3 == 0,
 		}
 		if i%2 == 1 {
-			alerts[i].DecisionState = models.AlertDecisionPending
+			alerts[index].DecisionState = models.AlertDecisionPending
 		} else {
-			alerts[i].DecisionState = models.AlertDecisionNotRequired
+			alerts[index].DecisionState = models.AlertDecisionNotRequired
 		}
 	}
 	renderAlerts := func() string {
