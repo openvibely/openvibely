@@ -201,9 +201,10 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
   assert(!editor.form.hasAttribute('hx-post')&&!editor.form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})),'premature send');
   return editor;
  };
- click(a);const firstEditor=opening(a,'First OV_TASK <b>'),loadingBottom=firstEditor.form.getBoundingClientRect().bottom;await wait(()=>input(a)?.closest('form')._chatInputInitialized);
+ localStorage.setItem('task-inspector-width','460');
+ click(a);const firstEditor=opening(a,'First OV_TASK <b>'),loadingBox=firstEditor.form.getBoundingClientRect();await wait(()=>input(a)?.closest('form')._chatInputInitialized);
  assert(firstEditor===input(a)&&!firstEditor.disabled&&!firstEditor.closest('[inert]')&&!root(a).querySelector('.task-pane-loading'),'first composer replaced');
- assert(Math.abs(firstEditor.form.getBoundingClientRect().bottom-loadingBottom)<2,'composer moved after loading');
+ assert(Math.abs(firstEditor.form.getBoundingClientRect().bottom-loadingBox.bottom)<2,'composer moved after loading');
  assert(root(a).querySelector('ov-task-checklist').dataset.task===a,'checklist owner');
  const first=input(a).form, picker=first.querySelector('.chat-model-select');
  await wait(()=>resumeModels);
@@ -230,7 +231,11 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  assert(root(a).querySelector('[data-breadcrumb-title]').textContent==='First OV_TASK <b>','title');
  const editor=input(a);editor.value='private draft';editor.dispatchEvent(new Event('input',{bubbles:true}));
  localStorage.setItem('task-inspector-open-'+b,'true');localStorage.setItem('task-inspector-tab-'+b,'schedules');
- click(b);await wait(()=>input(b)&&root(b).querySelector('[id^=task-schedule-panel]'));
+ click(b);const pendingB=opening(b,'Second'),before=pendingB.form.getBoundingClientRect();
+ assert(!calls.some(([id,mode])=>id===b&&mode==='inspector'),'premature panel request');
+ await wait(()=>input(b)&&root(b).querySelector('[id^=task-schedule-panel]'));
+ const after=input(b).form.getBoundingClientRect();
+ assert(Math.abs(before.left-after.left)<1&&Math.abs(before.width-after.width)<1,'saved panel shifted composer '+before.left+' -> '+after.left);
  assert(calls.some(([id,mode,opts])=>id===b&&mode==='open'&&!opts.pane_version)&&root(b).matches('[data-pane-clone]'),'template reuse');
  assert(bind===window.ovBindTaskWorkspace && !root(b).querySelector('[id^=task-thread-runtime-] script'),'shared runtime');
  const hasTranscript=()=>root(b)?.querySelector('[data-execution-pair]')?.innerHTML.includes('message.pdf');
@@ -238,7 +243,9 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  assert(input(b).value!==editor.value && input(b).id!==editor.id,'composer isolation');
  const schedule=root(b).querySelector('[id^=task-schedule-panel]');root(b).querySelector('[data-tab=details]').click();await wait(()=>root(b).querySelector('[id^=task-detail-metrics]'));
  root(b).querySelector('[data-tab=schedules]').click();assert(schedule.isConnected,'remounted schedule');
- click(c);const delayed=opening(c,'Delayed');await wait(()=>release);assert(opening(c,'Delayed')===delayed,'changed while waiting');click(a);release();await wait(()=>input(a));assert(input(a)===editor&&editor.value==='private draft','lost editor');
+ localStorage.setItem('task-inspector-open-'+c,'true');
+ click(c);const delayed=opening(c,'Delayed');assert(delayed.form.getBoundingClientRect().width===after.width,'pending Details width');await wait(()=>release);assert(opening(c,'Delayed')===delayed,'changed while waiting');click(a);release();await wait(()=>input(a));assert(input(a)===editor&&editor.value==='private draft','lost editor');
+ assert(input(a).form.getBoundingClientRect().width===loadingBox.width,'abandoned panel kept space');
  const cache=openVibelyThreadCache,ref={project_id:'default',task_id:b};
  openVibelyTaskTabs.clearInactive();assert(!schedule.isConnected,'evict rendered');
  assert([...cache.pages.values()].some(page=>page.threadKey===cache.threadKey('default',b)),'missing html');
@@ -718,7 +725,10 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
  await wait(()=>openVibelyTasks.scope===scope&&openVibelyTasks.tasks.has(worker));
  window.taskWorkspaceFor(slot(lead).querySelector('[data-task-pane]')).openPanel('chaining');
  await wait(()=>link(lead)?.offsetWidth);
- link(lead).click();await opened(worker,'Workflow worker');
+ const leadBox=first.form.getBoundingClientRect();
+ link(lead).click();const pendingBox=editor(worker).form.getBoundingClientRect();
+ assert(Math.abs(leadBox.left-pendingBox.left)<1&&Math.abs(leadBox.width-pendingBox.width)<1,'Workflow link shifted loading composer');
+ await opened(worker,'Workflow worker');
  await wait(()=>link(worker)?.offsetWidth);
  link(worker).click();assert(await opened(lead,'Workflow lead')===first,'lost lead editor');
  arrow('ArrowLeft');await wait(()=>editor(a)&&row(a));
