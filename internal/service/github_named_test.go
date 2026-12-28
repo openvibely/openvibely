@@ -194,12 +194,26 @@ func TestGitHubNamedChannels(t *testing.T) {
 	}
 	_, _, err = g.CloneProjectRepo(ctx, p.ID, p.RepoURL)
 	require.NoError(t, err)
+	staleDefault := all["two"]
 	first := all["one"]
 	first.Default = true
 	require.NoError(t, g.SaveGitHubChannel(ctx, first, "", false))
 	all = list()
 	require.False(t, all["two"].Default)
 	require.True(t, all["one"].Default)
+	// A rename from a form opened before the switch must not switch it back.
+	staleDefault.Name = "renamed"
+	require.NoError(t, g.SaveGitHubChannel(ctx, staleDefault, "", false))
+	require.True(t, list()["one"].Default)
+	restored := list()["renamed"]
+	require.False(t, restored.Default)
+	restored.Name = "two"
+	require.NoError(t, g.SaveGitHubChannel(ctx, restored, "", false))
+	first = list()["one"]
+	first.Default = false
+	require.NoError(t, g.SaveGitHubChannel(ctx, first, "", false))
+	all = list()
+	require.False(t, all["one"].Default)
 	require.True(t, all["three"].Selected)
 	for project, want := range map[string]string{newProject.ID: "two", p.ID: "three"} {
 		bound, err := g.projectCredential(ctx, project)

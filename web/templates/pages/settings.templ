@@ -915,6 +915,7 @@ templ settingsContent(view ChannelsSettingsView) {
 				<form id="github_config_form" method="post" action={ "/channels/github/configure?project_id=" + view.CurrentProjectID } hx-post={ "/channels/github/configure?project_id=" + view.CurrentProjectID } hx-swap="none">
      if view.GitHubPersonal {
       <input type="hidden" name="github_named" value="0"/>
+      <input type="hidden" name="github_original_default" value="off"/>
       <input type="hidden" name="github_connection_id"/>
       <div id="github_channel_details" hidden>
        <label class="form-control mb-3"><span class="label"><span class="label-text">Connection name</span></span>
@@ -1408,6 +1409,7 @@ templ settingsContent(view ChannelsSettingsView) {
                     const editing = !!channel?.ID;
                     fields.github_named.value = channel ? '1' : '0';
                     fields.github_connection_id.value = channel?.ID || '';
+                    fields.github_original_default.value = channel?.Default ? 'on' : 'off';
                     document.getElementById('github_channel_details').hidden = !channel;
                     document.getElementById('github_installation_field').hidden = !channel;
                     fields.github_name.required = !!channel;

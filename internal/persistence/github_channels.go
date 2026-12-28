@@ -13,6 +13,7 @@ type GitHubCredential struct {
 	Secret                            string `json:"-" remote:"-"`
 	AuthorName, AuthorEmail, AppSlug  string
 	Default, OriginalPAT, OriginalApp bool
+	KeepDefault                       bool // Leave the user preference untouched on unrelated edits.
 }
 
 type githubChoiceKey struct{}

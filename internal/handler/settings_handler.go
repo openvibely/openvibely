@@ -730,7 +730,7 @@ func (h *Handler) configureGitHubOnOwner(ctx context.Context, form url.Values) e
 		if err != nil || h.personalGitHub == nil {
 			return echo.NewHTTPError(400, "Reload GitHub settings and try again")
 		}
-		f := service.GitHubChannel{ID: get("connection_id"), Name: get("name"), Mode: get("auth_mode"), Revision: rev, Default: get("default") == "on", API: get("api_endpoint")}
+		f := service.GitHubChannel{ID: get("connection_id"), Name: get("name"), Mode: get("auth_mode"), Revision: rev, Default: get("default") == "on", OriginalDefault: get("original_default") == "on", API: get("api_endpoint")}
 		secret := get("pat")
 		if f.Mode == service.GitHubAuthModeApp {
 			f.AppID = get("app_id")

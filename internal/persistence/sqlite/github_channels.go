@@ -72,12 +72,14 @@ func (s *ChannelStore) SaveGitHubCredential(ctx context.Context, v persistence.G
 			if _, err := q.ExecContext(ctx, `DELETE FROM github_channel_defaults WHERE connection_id=?`, c.ID); err != nil {
 				return err
 			}
-		} else if v.Default {
+		} else if !v.KeepDefault && v.Default {
 			if _, err := q.ExecContext(ctx, `INSERT INTO github_channel_defaults VALUES(`+memberOrgSQL(ctx)+`,?,?) ON CONFLICT(org_id,user_id) DO UPDATE SET connection_id=excluded.connection_id`, p.UserID, c.ID); err != nil {
 				return err
 			}
-		} else if _, err := q.ExecContext(ctx, `DELETE FROM github_channel_defaults WHERE user_id=? AND connection_id=?`, p.UserID, c.ID); err != nil {
-			return err
+		} else if !v.KeepDefault {
+			if _, err := q.ExecContext(ctx, `DELETE FROM github_channel_defaults WHERE user_id=? AND connection_id=?`, p.UserID, c.ID); err != nil {
+				return err
+			}
 		}
 		return projectAudit(ctx, q, "", p.UserID, "github.channel.updated", c.ID, `{}`)
 	})

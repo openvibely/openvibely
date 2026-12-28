@@ -17,6 +17,7 @@ import (
 
 // GitHubChannel contains only modal fields safe to return to the owner.
 type GitHubChannel struct {
+	OriginalDefault                                                            bool `json:"-"`
 	ID, Name, Mode, API, AppID, AppSlug, Installation, AuthorName, AuthorEmail string
 	Revision                                                                   int64
 	Default, Selected, Enabled, Migrated, Private                              bool
@@ -66,7 +67,7 @@ func (n *namedGitHub) fields() GitHubChannel {
 	return GitHubChannel{
 		ID: c.ID, Name: c.DisplayName, Mode: mode, API: n.API, Revision: c.Revision,
 		AppID: n.AppID, AppSlug: n.AppSlug, Installation: n.Installation,
-		AuthorName: n.AuthorName, AuthorEmail: n.AuthorEmail, Default: n.Default,
+		AuthorName: n.AuthorName, AuthorEmail: n.AuthorEmail, Default: n.Default, OriginalDefault: n.Default,
 		Migrated: n.OriginalApp || n.OriginalPAT, Enabled: c.Enabled && n.Secret != "",
 	}
 }
@@ -179,6 +180,7 @@ func (s *GitHubService) SaveGitHubChannel(ctx context.Context, f GitHubChannel, 
 		}
 		n.Connection.ID = f.ID
 		n.Connection.Revision = f.Revision
+		n.KeepDefault = f.Default == f.OriginalDefault
 		n.Login = old.Login
 		n.OriginalRevision = old.OriginalRevision
 		n.OriginalPAT = old.OriginalPAT
