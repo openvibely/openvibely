@@ -690,9 +690,13 @@ templ TaskWorkspaceScript() {
                     metrics.querySelector('[data-detail-property="agent_definition_id"]')?.dataset.value !== (task.agent_id || ''))));
             // The details editor normally propagates saved model changes to the composer.
             if (!metrics && root.querySelector('[data-deferred-panel=details]')) {
-                const picker = view?.querySelector('[data-remember-task-model]');
+                const picker = view?.querySelector('.chat-model-select');
                 const model = task.model_id || 'auto';
-                if (picker && (model !== (picker.dataset.savedAgent || 'auto') || previous?.reasoning_effort !== task.reasoning_effort || previous?.service_tier !== task.service_tier)) {
+                // Swarm selections can be local to the composer. Only a changed assignment supersedes them.
+                const modelChanged = picker?.hasAttribute('data-remember-task-model')
+                    ? model !== (picker.dataset.savedAgent || 'auto') || previous?.reasoning_effort !== task.reasoning_effort || previous?.service_tier !== task.service_tier
+                    : previous && model !== (previous.model_id || 'auto');
+                if (picker && modelChanged) {
                     const label = model === 'default' ? 'Default' : model === 'auto' ? 'Auto' : task.model || 'Unknown model';
                     window.ovModelPicker?.applyTaskModel(picker, model, label, task.reasoning_effort, task.service_tier);
                 }

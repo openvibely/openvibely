@@ -330,3 +330,53 @@ func TestTaskPaneCatalogRetryInChrome(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskPaneLiveModelBeforeDetailsInChrome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := handlerTestChromePath(t)
+	for _, role := range []models.SwarmRole{models.SwarmRoleParent, models.SwarmRoleWorker, models.SwarmRoleNone} {
+		t.Run("role="+string(role), func(t *testing.T) {
+			bus := events.NewBroadcaster()
+			stores := teststores.New(t, teststores.WithBroadcaster(bus))
+			env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+			env.Handler.SetDesktopMode(true)
+			first := createAgent(t, env.LLMConfigRepo)
+			other := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Name = "Other model"; m.Model = "alternate"; m.IsDefault = false })
+			task := createTask(t, env.Handler, "default", "Live selection", func(task *models.Task) {
+				task.Category, task.SwarmRole, task.AgentID = models.CategoryBacklog, role, &first.ID
+			})
+			runner := `<script>addEventListener('load',async()=>{
+ const id='` + task.ID + `',initial='` + first.ID + `',next='` + other.ID + `',swarm=` + fmt.Sprint(role != models.SwarmRoleNone) + `;
+ const wait=async fn=>{for(let i=0;i<250;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)};
+ const edit=async(field,value)=>{
+  const res=await fetch('/tasks/'+id+'/details/property?project_id=default',{method:'PATCH',body:new URLSearchParams({field,value})});
+  if(!res.ok)throw Error('property edit '+res.status);
+ };
+ let result='pass';try{
+  await wait(()=>window.openVibelyTasks?.tasks.has(id));
+  document.querySelector('[data-task-list-row="'+id+'"]').click();
+  const pane=()=>document.querySelector('[data-task-pane][data-task-id="'+id+'"]');
+  await wait(()=>pane()?.querySelector('.chat-model-select')?._ovModels);
+  const picker=pane().querySelector('.chat-model-select'),field=picker.form.elements.agent_id;
+  if(field.value!==initial||!pane().querySelector('[data-deferred-panel=details]'))throw Error('unexpected initial pane');
+  await edit('agent_id',next);
+  await wait(()=>openVibelyTasks.tasks.get(id).model_id===next);
+  await wait(()=>field.value===next&&picker.dataset.currentValue===next);
+  if(picker.hasAttribute('data-remember-task-model')===swarm)throw Error('preference scope changed');
+  if(swarm){
+   // Simulate an unsaved local choice while another window edits the task tag.
+   window._setChatCustomSelectValue(picker,initial);field.value=initial;
+   await edit('tag','bug');
+   await wait(()=>openVibelyTasks.tasks.get(id).tag_value==='bug');
+   if(field.value!==initial||picker.dataset.currentValue!==initial)throw Error('unrelated update reset local selection');
+   await edit('agent_id','');
+   await wait(()=>field.value==='auto'&&picker.dataset.currentValue==='auto');
+  }
+ }catch(e){result=String(e.stack||e)}await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+			runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
+		})
+	}
+}
