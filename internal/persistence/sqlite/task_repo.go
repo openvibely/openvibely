@@ -2875,12 +2875,15 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	}
 	// Check the selected lifecycle state under the same write transaction that
 	// captures cleanup and deletes the row, before any runtime cancellation.
+	// Only check the observed status here. This immediate transaction may
+	// itself cancel a shared worker before removing it.
+	checkWhere, checkArgs := where, args
 	if len(observed) > 0 && observed[0] != nil {
-		where += ` AND status = ?`
-		args = append(args, observed[0].Status)
+		checkWhere += ` AND status = ?`
+		checkArgs = append(checkArgs, observed[0].Status)
 	}
 	var exists int
-	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE `+where, args...).Scan(&exists); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE `+checkWhere, checkArgs...).Scan(&exists); err != nil {
 		return manifest, false, fmt.Errorf("checking task for deletion: %w", err)
 	}
 	if exists == 0 {
@@ -3024,6 +3027,13 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		if err = beforeDelete(manifest); err != nil {
 			return manifest, false, err
 		}
+	}
+	// The worker's edits survive deletion in the lead's checkout. Fire the
+	// normal cancellation triggers while the parent link still exists.
+	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET status='cancelled'
+		WHERE id=? AND swarm_role='worker' AND swarm_status='dynamic' AND parent_task_id IS NOT NULL
+		AND (status IN ('running','queued') OR (status='pending' AND category='active'))`, id); err != nil {
+		return manifest, false, fmt.Errorf("cancelling shared worker before deletion: %w", err)
 	}
 	if len(manifest.SwarmChildTaskIDs) > 0 {
 		if _, err = tx.ExecContext(ctx, `

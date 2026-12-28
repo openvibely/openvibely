@@ -61,6 +61,52 @@ func TestTaskRepo_ActiveMergeConflictOwnerIsProjectScoped(t *testing.T) {
 	}
 }
 
+func TestTaskRepo_DeleteSharedWorker(t *testing.T) {
+	for _, status := range []models.TaskStatus{models.StatusRunning, models.StatusQueued, models.StatusPending, models.StatusCompleted} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+			tasks := NewTaskRepo(testutil.NewTestDB(t), nil)
+			lead := &models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
+			worker := &models.Task{ProjectID: lead.ProjectID, Title: "Worker", Status: status, Category: models.CategoryActive, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+			for _, task := range []*models.Task{lead, worker} {
+				if err := tasks.Create(ctx, task); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var deleted bool
+			var err error
+			if status == models.StatusRunning {
+				stale := *worker
+				stale.Status = models.StatusPending
+				if _, removed, err := tasks.DeleteWithCleanupManifestIfObserved(ctx, &stale, nil); err != nil || removed {
+					t.Fatalf("stale deletion: removed=%v err=%v", removed, err)
+				}
+				_, deleted, err = tasks.DeleteWithCleanupManifest(ctx, worker.ID, nil)
+			} else {
+				_, deleted, err = tasks.DeleteWithCleanupManifestIfObserved(ctx, worker, nil)
+			}
+			if err != nil || !deleted {
+				t.Fatalf("deleted=%v err=%v", deleted, err)
+			}
+			current, err := tasks.GetByID(ctx, lead.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mail, err := tasks.TaskMailbox().TaskMail(ctx, lead.ID, 0, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status == models.StatusCompleted {
+				if current.HoldSharedGit() || len(mail) != 0 {
+					t.Fatalf("completed worker treated as cancelled: %s %+v", current.SwarmConfig, mail)
+				}
+			} else if !current.HoldSharedGit() || len(mail) != 1 || mail[0].Kind != "cancelled" || mail[0].Sender != worker.ID {
+				t.Fatalf("expected Git hold and cancellation notice, got %s %+v", current.SwarmConfig, mail)
+			}
+		})
+	}
+}
+
 func TestTaskRepo_WorkerRetryIgnoresRunningChainedTask(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	tasks := NewTaskRepo(testutil.NewTestDB(t), nil)
