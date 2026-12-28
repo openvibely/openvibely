@@ -158,6 +158,40 @@ func TestTaskRepo_DeleteLeadIsAtomic(t *testing.T) {
 	}
 }
 
+func TestTaskMailboxAcknowledgementUsesDedicatedWriter(t *testing.T) {
+	connections, err := database.NewReadWrite(poolTestPath(t, "task-mailbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connections.Close()
+	defer RegisterDedicatedWriter(connections.Reader, connections.Writer)()
+
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	project := createThreadInputProject(t, ctx, connections.Writer)
+	lead := createThreadInputTask(t, ctx, connections.Writer, project.ID)
+	repo := NewTaskRepo(connections.Reader, nil)
+	worker := &models.Task{ProjectID: project.ID, Title: "Worker", Category: models.CategoryActive, Status: models.StatusRunning}
+	if err := repo.Create(ctx, worker); err != nil {
+		t.Fatal(err)
+	}
+	box := repo.TaskMailbox()
+	first, err := box.PostTaskMail(ctx, project.ID, lead.ID, worker.ID, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := box.PostTaskMail(ctx, project.ID, lead.ID, worker.ID, "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := box.AcknowledgeTaskMail(ctx, lead.ID, first); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := box.TaskMail(ctx, lead.ID, 0, true)
+	if err != nil || len(pending) != 1 || pending[0].ID != second {
+		t.Fatalf("expected only the later message, got %+v, err=%v", pending, err)
+	}
+}
+
 func TestTaskRepo_DeleteSharedWorker(t *testing.T) {
 	for _, status := range []models.TaskStatus{models.StatusRunning, models.StatusQueued, models.StatusPending, models.StatusCompleted} {
 		t.Run(string(status), func(t *testing.T) {

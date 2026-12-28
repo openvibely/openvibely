@@ -68,6 +68,6 @@ func (r taskMailbox) TaskMail(ctx context.Context, task string, after int64, bod
 }
 
 func (r taskMailbox) AcknowledgeTaskMail(ctx context.Context, task string, through int64) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM task_mailbox WHERE recipient=? AND id<=?`, task, through)
+	_, err := execBoundSQLite(ctx, r.db, `DELETE FROM task_mailbox WHERE recipient=? AND id<=?`, task, through)
 	return err
 }
