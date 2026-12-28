@@ -249,7 +249,7 @@
             }
             const sweep = setInterval(trim, 60000);
             function clearInactive() { for (const id of inactive.keys()) discard(id); }
-            let disposed = false, focusedTaskID = null, selection = null, viewStates = {};
+            let disposed = false, suspended = false, focusedTaskID = null, selection = null, viewStates = {};
             host.setAttribute('data-task-pane-group', '');
             host._taskPaneSelectionManaged = true;
             host.style.cssText += ';position:relative;display:flex;height:100%;min-width:0';
@@ -893,6 +893,14 @@
                     }
                     window.openVibelyTaskWorkspaces.syncToggle(host);
                     for (const id of visibleIDs) window.openVibelyThreadPositions?.restore(panes.get(id).element);
+                    // Returning to a mounted thread skips the composer's fragment initialization.
+                    if ((changedSelection || suspended) && focused) {
+                        window.openVibelyRequestComposerFocus?.({
+                            root: focused, reason: 'workspace-tab', force: true,
+                            trigger: document.activeElement?.closest('[data-workspace-tab]')
+                        });
+                    }
+                    suspended = false;
                     return true;
                 },
                 refreshVisible() {
@@ -901,6 +909,8 @@
                     }
                 },
                 suspend() {
+                    // Returning from a project page can select the same tab again.
+                    suspended = true;
                     for (const pane of panes.values()) {
                         stopNotifications(pane);
                         pane.request?.abort();

@@ -847,6 +847,8 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("second project loading", `String(openVibelyNavigationSelectionURL()?.includes('project_id=p2'))`, "true")
 			b.evaluate(`stepTab('ArrowLeft');'interrupt'`)
 			b.waitFor("split selected", `String(openVibelyTaskTabs.snapshot().selected==='task:right' && !!document.querySelector('[data-task-pane][data-task-id=right]') && !window.openVibelyProtectedProjectID)`, "true")
+			const focusedComposer = `document.activeElement.matches('[name=message]') ? document.activeElement.closest('[data-task-pane-slot]')?.dataset.taskPaneSlot : ''`
+			b.waitFor("initial split composer focus", focusedComposer, "right")
 			close(releaseSwitch)
 			for _, id := range []string{"project:p2", "task:five", "project:p1", "task:left", "task:four", "task:right"} {
 				b.evaluate(`stepTab('ArrowRight');'next'`)
@@ -858,6 +860,11 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 					b.waitFor("first project remembers Analytics", `location.pathname+location.search`, "/analytics?project_id=p1")
 				}
 			}
+			b.waitFor("return to cached split composer", focusedComposer, "right")
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("single task composer focus", focusedComposer, "left")
+			b.click(`[data-workspace-tab="task:right"]`)
+			b.waitFor("click back to cached split composer", focusedComposer, "right")
 			// The last selection can still be uploading when Chrome is torn down.
 			b.waitFor("final project preferences acknowledged", `String(!Object.keys(localStorage).some(key => key.includes(".project-preference-outbox.")))`, "true")
 			require.Equal(t, "[]", b.evaluate(`JSON.stringify(switchErrors)`))
