@@ -70,7 +70,7 @@ func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
 		{"chat", "/chat?project_id=first", "/chat?project_id=second", "chat-form"},
 		{"task", "/tasks/one", "/tasks/two", "task-thread-form"},
 	} {
-		scenarios := []string{"back", "retry", "while-away", "switch"}
+		scenarios := []string{"back", "retry", "while-away", "switch", "image"}
 		if view.name == "task" {
 			scenarios = append(scenarios, "scroll")
 		}
@@ -89,14 +89,14 @@ window.fetch = function(url, options) {
         disconnect: () => reject(new TypeError('Connection lost')),
         body: options.body,
         finish(ok) {
-            const attachments = options.body.getAll('files').map(file => ({filename:file.name, size:file.size}));
+            const attachments = options.body.getAll('files').map(file => ({filename:file.name, size:file.size, media_type:file.type, session_id:"ready"}));
             resolve(new Response(JSON.stringify({session_id:'ready', attachments}), {status:ok ? 200 : 503}));
         }
     }));
 };
-window.attach = name => {
+window.attach = (name, fileToUpload) => {
     const dt = new DataTransfer();
-    dt.items.add(new File(['hello'], name, {type:'text/plain'}));
+    dt.items.add(fileToUpload || new File(['hello'], name, {type:'text/plain'}));
     const file = composer().querySelector('input[type=file]');
     file.files = dt.files;
     file.dispatchEvent(new Event('change', {bubbles:true}));
@@ -106,7 +106,27 @@ window.statusOfUpload = () => JSON.stringify([
     composer().innerText.includes('draft.txt'),
     composer().dataset.destinationAttachmentsPending === 'true'
 ]);
-attach('draft.txt');'started'`)
+'installed'`)
+					if scenario == "image" {
+						b.evaluate(`const canvas = document.createElement('canvas');
+canvas.width=32; canvas.height=16;
+const bytes=Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), c=>c.charCodeAt(0));
+attach('capture.png',new File([bytes],'capture.png',{type:'image/png'}));
+window.thumb=composer().querySelector('[data-pending-attachment] img'); 'started'`)
+						b.waitFor("image decoded before server reply", `String(thumb?.naturalWidth===32 && thumb.offsetWidth>0 && !thumb.closest('a'))`, "true")
+						b.waitFor("send still blocked", `statusOfUpload()`, `["",false,true]`)
+						b.evaluate(`uploads[0].disconnect();'failed'`)
+						b.waitFor("retry keeps preview", `String(thumb.isConnected && thumb.naturalWidth===32 && !composer().querySelector('[data-attachment-retry]').hidden)`, "true")
+						b.evaluate(`composer().querySelector('[data-attachment-retry]').click();'retry'`)
+						b.waitFor("retry started", `String(uploads.length)`, "2")
+						b.evaluate(`uploads[1].finish(true);'finish'`)
+						b.waitFor("uploaded image keeps preview and uses server gallery link", `String(thumb.naturalWidth===32 && thumb.isConnected && thumb.closest('a')?.pathname==='/chat/attachments/pending/ready/capture.png')`, "true")
+						b.waitFor("saved draft has no object URL", `String(sessionStorage.getItem(owner)?.includes('blob:'))`, "false")
+						b.evaluate(`composer().querySelector('[data-clear-func]').click();'clear'`)
+						b.waitFor("preview cleared", `String(thumb.isConnected)`, "false")
+						return
+					}
+					b.evaluate(`attach('draft.txt');'started'`)
 					b.waitFor("upload started", `String(uploads.length)`, "1")
 					if scenario == "scroll" {
 						b.waitFor("transcript scroll helper loaded", `typeof window.chatAutoScroll?.scrollToBottom`, "function")
