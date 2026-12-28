@@ -460,6 +460,11 @@ func (ws *WorktreeService) existingStoredWorktree(task *models.Task) (string, st
 }
 
 func (ws *WorktreeService) shouldContinueFollowupFromCurrentTarget(task *models.Task, repoDir string) bool {
+	// Cleanup clears both fields, and follow-up admission may already have
+	// queued the lead. Restore from the target just as SharedDirectory does.
+	if task != nil && task.SwarmRole == models.SwarmRoleParent && task.SwarmStatus == models.DynamicSwarm && task.WorktreePath == "" && task.WorktreeBranch == "" {
+		return true
+	}
 	if task == nil || !models.IsTerminalStatus(task.Status) {
 		return false
 	}

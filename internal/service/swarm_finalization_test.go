@@ -59,6 +59,11 @@ func TestDynamicSwarmCleanupWaitsForWorkerFollowup(t *testing.T) {
 }
 
 func TestDynamicSwarmCleanupRestoresChainedLeadFromCurrentTarget(t *testing.T) {
+	t.Run("worker", func(t *testing.T) { testChainedLeadRestoration(t, false) })
+	t.Run("direct lead", func(t *testing.T) { testChainedLeadRestoration(t, true) })
+}
+
+func testChainedLeadRestoration(t *testing.T, direct bool) {
 	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	repo := createTestGitRepo(t)
@@ -85,8 +90,16 @@ func TestDynamicSwarmCleanupRestoresChainedLeadFromCurrentTarget(t *testing.T) {
 	runGitTest(t, repo, "commit", "--allow-empty", "-m", "later target changes")
 	tip := gitRevParseTest(t, repo, "develop")
 
-	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusRunning))
-	restored, err := ws.SharedDirectory(ctx, &worker)
+	recipient := &worker
+	if direct {
+		// Direct follow-up admission queues the task before resolving its checkout.
+		require.NoError(t, env.Tasks.UpdateStatus(ctx, lead.ID, models.StatusQueued))
+		recipient, err = env.Tasks.GetByID(ctx, lead.ID)
+		require.NoError(t, err)
+	} else {
+		require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusRunning))
+	}
+	restored, _, _, err := ws.SetupFollowupWorktree(ctx, recipient, repo)
 	require.NoError(t, err)
 	require.Equal(t, tip, gitRevParseTest(t, restored, "HEAD"))
 	require.NotEqual(t, "develop", GetCurrentBranch(restored))
