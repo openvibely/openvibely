@@ -1573,7 +1573,15 @@ func (s *SwarmService) cancelSwarmObservedLocked(ctx context.Context, observed, 
 	if current.SwarmStatus == models.DynamicSwarm && s.taskSvc != nil {
 		s.taskSvc.pauseGoalOnStop(context.WithoutCancel(ctx), current.ID)
 	}
-	return s.cancelSwarmLocked(ctx, observed.ID)
+	if err := s.cancelSwarmLocked(ctx, observed.ID); err != nil {
+		return err
+	}
+	// A pending lead has no execution callback to return it to Backlog.
+	if current.SwarmStatus == models.DynamicSwarm && current.Category == models.CategoryActive {
+		_, err = s.taskRepo.MoveCancelledToBacklogIfStillCancelled(context.WithoutCancel(ctx), current.ID)
+		return err
+	}
+	return nil
 }
 
 // cancelSwarmLocked requires the parent lifecycle lock. The orchestration lock

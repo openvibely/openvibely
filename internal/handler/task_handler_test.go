@@ -546,6 +546,27 @@ func TestHandler_TaskThreadComposerAction_RendersStopAndSendStates(t *testing.T)
 	}
 }
 
+func TestHandler_StopPendingDynamicLeadReturnsToBacklog(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := targetOwnerContext(t)
+	project := tc.CreateProject().Build()
+	lead := &models.Task{ProjectID: project.ID, Title: "Pending lead", Category: models.CategoryActive, Status: models.StatusPending, SwarmRole: models.SwarmRoleParent, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, tc.taskRepo.Create(ctx, lead))
+
+	// No execution has started, so there is no completion callback to move the card.
+	req := httptest.NewRequest(http.MethodPost, "/tasks/"+lead.ID+"/cancel", nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Target", "kanban-board")
+	req.Header.Set("X-OpenVibely-Live-Board", "1")
+	rec := httptest.NewRecorder()
+	tc.echo.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	current, err := tc.taskRepo.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusCancelled, current.Status)
+	require.Equal(t, models.CategoryBacklog, current.Category)
+}
+
 func TestHandler_DynamicLeadStaleStopPreservesDirectFollowup(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	ctx := targetOwnerContext(t)
