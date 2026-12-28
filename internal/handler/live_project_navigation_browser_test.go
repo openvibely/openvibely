@@ -465,7 +465,7 @@ func TestLiveWebSocketBrowserDynamicSwarmBoard(t *testing.T) {
  if(!details('` + followup.ID + `')?.textContent.includes('1 worker · 0/1 done · 1 running'))throw Error('wrong chained swarm progress');
  if(!details().open || document.querySelectorAll('#kanban-board .card').length!==2)throw Error('lost grouping');
  const links=details().querySelectorAll('a');
- if(!links[0].href.includes('/tasks/` + child.ID + `?') || !links[1].href.includes('/tasks/` + parent.ID + `?tab=changes') || links[1].textContent!=='Shared diff')throw Error('incorrect shared diff or conversation link');
+ if(links.length!==1 || !links[0].href.includes('/tasks/` + child.ID + `?'))throw Error('expected only the worker conversation link');
  const worker='` + child.ID + `', lead='` + parent.ID + `';
  const slot=id=>document.querySelector('[data-task-pane-slot="'+id+'"]:not([hidden])');
  const until=async fn=>{for(let i=0;i<240;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
