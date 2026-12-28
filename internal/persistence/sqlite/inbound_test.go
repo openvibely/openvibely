@@ -128,8 +128,6 @@ func TestChannelInboundLifecycle(t *testing.T) {
 			require.True(t, row.Retryable)
 			store("3", o)
 			e = claim("3")
-			require.NoError(t, s.FailInbound(ctx, e, now+86400, "chat handoff failed", false))
-			require.Equal(t, "pending", list()[1].Status)
 			_, err = s.InboundMessages(models.WithPrincipal(ctx, models.Principal{UserID: "outsider"}), o.Project)
 			require.Error(t, err)
 			require.Error(t, s.ChangeInbound(ctx, "another", row.ID, row.Version, "dismiss"))
@@ -137,6 +135,38 @@ func TestChannelInboundLifecycle(t *testing.T) {
 			require.Error(t, s.ChangeInbound(ctx, o.Project, row.ID, row.Version, "dismiss"))
 			row = list()[0]
 			require.Equal(t, "pending", row.Status)
+			// Retrying 2 must wait for the later handoff already in progress.
+			claim("")
+			now += 300
+			retried := claim("2")
+			require.Equal(t, "pending", list()[1].Status)
+			e.WorkKind = "task"
+			_, err = s.Accept(ctx, e, work)
+			require.Error(t, err, "expired handoff must be fenced")
+			require.NoError(t, s.FailInbound(ctx, retried, now, "model selection failed", false))
+
+			// A competing worker selected 3 before the administrator retried 2.
+			// Even though 3's version is unchanged, its claim must lose.
+			rows := list()
+			candidate := rows[1]
+			require.NoError(t, s.ChangeInbound(ctx, o.Project, rows[0].ID, rows[0].Version, "retry"))
+			assertBlocked := func() {
+				t.Helper()
+				lost, _, err := s.claimInboundCandidate(ctx, c.ID, lease, now, candidate.ID, candidate.Version)
+				require.NoError(t, err)
+				require.Empty(t, lost.Claim)
+			}
+			assertBlocked()
+			retried = claim("2")
+			assertBlocked()
+			require.NoError(t, s.FailInbound(ctx, retried, now, "model selection failed", false))
+			e = claim("3")
+			row = list()[0]
+			require.NoError(t, s.ChangeInbound(ctx, o.Project, row.ID, row.Version, "retry"))
+			claim("")
+			require.NoError(t, s.FailInbound(ctx, e, now+86400, "chat handoff failed", false))
+			require.Equal(t, "pending", list()[1].Status)
+			row = list()[0]
 			results := make(chan error, 2)
 			for _, action := range []string{"retry", "dismiss"} {
 				go func() { results <- s.ChangeInbound(ctx, o.Project, row.ID, row.Version, action) }()

@@ -11,30 +11,58 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-// Read first so idle installations don't compete for the SQLite writer. The
-// version comparison fences concurrent claim, retry, dismissal and completion.
+// A manual retry can put an earlier row back in front of a live handoff.
+// Check both sequence order and active claims, including at the write boundary
+// because changing a sibling row doesn't change the candidate's version.
+const inboundEligible = `i.connection_id=?1
+ AND ((i.status='pending' AND i.due<=?2) OR (i.status='processing' AND (i.due<=?2 OR i.lease<>?3)))
+ AND NOT EXISTS (
+   SELECT 1 FROM channel_inbound_events x
+   WHERE x.connection_id=i.connection_id AND x.project_id=i.project_id
+     AND x.conversation=i.conversation AND x.thread=i.thread
+     AND x.status IN ('pending','processing')
+     AND (x.seq<i.seq OR (x.seq>i.seq AND x.status='processing' AND x.lease=?3 AND x.due>?2))
+ )`
+
+// Read first so idle installations don't compete for the SQLite writer.
 func (s *ChannelStore) ClaimInbound(ctx context.Context, id, lease string, now int64) (channel.Event, []byte, error) {
-	var e channel.Event
 	var key string
 	var version int64
 	err := s.db.QueryRowContext(ctx, `SELECT i.id,i.version FROM channel_inbound_events i
- WHERE i.connection_id=?1 AND ((i.status='pending' AND i.due<=?2) OR (i.status='processing' AND (i.due<=?2 OR i.lease<>?3)))
- AND NOT EXISTS (SELECT 1 FROM channel_inbound_events x WHERE x.connection_id=i.connection_id AND x.project_id=i.project_id AND x.conversation=i.conversation AND x.thread=i.thread AND x.seq<i.seq AND x.status IN ('pending','processing'))
- ORDER BY i.seq LIMIT 1`, id, now, lease).Scan(&key, &version)
+ WHERE `+inboundEligible+` ORDER BY i.seq LIMIT 1`, id, now, lease).Scan(&key, &version)
 	if errors.Is(err, sql.ErrNoRows) {
-		return e, nil, nil
+		return channel.Event{}, nil, nil
 	}
 	if err != nil {
-		return e, nil, err
+		return channel.Event{}, nil, err
 	}
+	return s.claimInboundCandidate(ctx, id, lease, now, key, version)
+}
+
+func (s *ChannelStore) claimInboundCandidate(ctx context.Context, id, lease string, now int64, key string, version int64) (channel.Event, []byte, error) {
 	var raw, project string
 	var payload []byte
-	e.Claim, e.Lease, e.Kind = persistence.NewID(), lease, "message"
-	err = withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
-		return q.QueryRowContext(ctx, `UPDATE channel_inbound_events SET status='processing',claim=?1,lease=?2,due=?3+300,updated=?3,version=version+1
- WHERE id=?4 AND version=?5 AND EXISTS(SELECT 1 FROM channel_runtime r JOIN channel_connections c ON c.id=r.connection_id WHERE c.id=?6 AND c.enabled AND r.lease=?2 AND r.lease<>'' AND r.expires>unixepoch())
- RETURNING origin,event_id,project_id,payload`, e.Claim, lease, now, key, version, id).Scan(&raw, &e.ID, &project, &payload)
+	e := channel.Event{Claim: persistence.NewID(), Lease: lease, Kind: "message"}
+	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		err := q.QueryRowContext(ctx, `UPDATE channel_inbound_events AS i
+ SET status='processing',claim=?6,lease=?3,due=?2+300,updated=?2,version=version+1
+ WHERE i.id=?4 AND i.version=?5 AND `+inboundEligible+`
+ AND EXISTS(SELECT 1 FROM channel_runtime r JOIN channel_connections c ON c.id=r.connection_id WHERE c.id=?1 AND c.enabled AND r.lease=?3 AND r.lease<>'' AND r.expires>unixepoch())
+ RETURNING origin,event_id,project_id,payload`, id, now, lease, key, version, e.Claim).Scan(&raw, &e.ID, &project, &payload)
+		if err != nil {
+			return err
+		}
+		// Fence any expired handoff overtaken by a manual retry. Its old
+		// claim must no longer authorize Accept after this transaction.
+		_, err = q.ExecContext(ctx, `UPDATE channel_inbound_events
+ SET status='pending',claim='',lease='',due=?1,updated=?1,version=version+1
+ WHERE connection_id=?2 AND project_id=?3 AND status='processing' AND (due<=?1 OR lease<>?4)
+ AND (conversation,thread)=(SELECT conversation,thread FROM channel_inbound_events WHERE id=?5)`, now, id, project, lease, key)
+		return err
 	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return channel.Event{}, nil, nil
+	}
 	if err != nil {
 		return channel.Event{}, nil, err
 	}
