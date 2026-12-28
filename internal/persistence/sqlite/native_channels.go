@@ -136,31 +136,6 @@ func (s *ChannelStore) EmailActor(ctx context.Context, o channel.Origin, sender 
 	return u.Principal, nil
 }
 
-// SwitchEmailProject moves the sender route recorded by Accept. A stale turn
-// cannot redirect a conversation that has already moved to another project.
-func (s *ChannelStore) SwitchEmailProject(ctx context.Context, o channel.Origin, project string) error {
-	if !s.emailAuthOff || o.Provider != "email" || o.Assignment == 0 || o.Principal != models.BootstrapUserID || o.Sender != o.Conversation || !channel.ValidAddress(o.Sender) {
-		return channel.ErrUnavailable
-	}
-	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
-		action := channel.Action{Origin: o, Operation: "ingest", Kind: "email", Target: o.Sender}
-		if _, err := checkChannelAction(ctx, q, action); err != nil {
-			return err
-		}
-		target, err := resolveChannel(ctx, q, project, "email", o.ConnectionID)
-		if err != nil {
-			return err
-		}
-		action.Origin.Project = target.Project
-		action.Origin.Assignment = target.Assignment
-		if _, err := checkChannelAction(ctx, q, action); err != nil {
-			return err
-		}
-		return channelChange(q.ExecContext(ctx, `UPDATE channel_routes SET project_id=?
-            WHERE connection_id=? AND kind='conversation' AND native_id=? AND project_id=?`, project, o.ConnectionID, o.Sender, o.Project))
-	})
-}
-
 // ResolveGitHub considers only this actor's grants on the resolved server.
 // A tombstone or a grant on another server still prevents singleton fallback.
 func (s *ChannelStore) ResolveGitHub(ctx context.Context, project, host, id string) (channel.Origin, string, error) {

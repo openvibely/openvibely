@@ -872,13 +872,28 @@ func TestRegistry_ModelFlowActions(t *testing.T) {
 	}
 }
 
+func TestEmailProjectTools(t *testing.T) {
+	for _, surface := range []Surface{SurfaceEmail, SurfaceSlack} {
+		defs := ToolDefsForContext(models.ChatModeOrchestrate, surface, true)
+		mustContain(t, toolDefNames(defs), "create_project")
+		for _, def := range defs {
+			if def.Name == "create_project" {
+				_, offered := def.Schema.Properties["switch_after_create"]
+				if offered != (surface == SurfaceSlack) {
+					t.Fatalf("unexpected switch_after_create availability on %s", surface)
+				}
+			}
+		}
+	}
+}
+
 func TestRegistry_SwitchProjectChannelSurfaces(t *testing.T) {
 	def := Get("switch_project")
 	if def == nil {
 		t.Fatal("missing switch_project")
 	}
 	for _, s := range AllSurfaces {
-		want := s != SurfaceWeb && s != SurfaceAPI && s != SurfaceX
+		want := s == SurfaceSlack || s == SurfaceTelegram || s == SurfaceDiscord
 		if surfaceAllowed(*def, s) != want {
 			t.Errorf("switch_project availability for %s, want %v", s, want)
 		}

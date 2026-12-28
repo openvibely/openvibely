@@ -2319,7 +2319,7 @@ var registry = []ActionDef{
 		Access:       AccessWrite,
 		Sensitivity:  SensitivityNormal,
 		AllowedModes: []models.ChatMode{models.ChatModeOrchestrate},
-		Surfaces:     []Surface{SurfaceTelegram, SurfaceSlack, SurfaceEmail, SurfaceDiscord},
+		Surfaces:     []Surface{SurfaceTelegram, SurfaceSlack, SurfaceDiscord},
 		Schema: &toolschema.Schema{
 			Type: "object",
 			Properties: map[string]*toolschema.Schema{
@@ -2690,12 +2690,19 @@ func toolDefsForContext(mode models.ChatMode, surface Surface, includeThreadTool
 		// always include non-thread tools.
 		if !a.IncludeThreadTools || includeThreadTools {
 			schema := a.Schema
-			if (a.Name == "create_task" || a.Name == "create_swarm_task") && surface != SurfaceWeb && surface != SurfaceAPI {
+			var omit string
+			switch {
+			case (a.Name == "create_task" || a.Name == "create_swarm_task") && surface != SurfaceWeb && surface != SurfaceAPI:
 				// Channel and automation runtimes only create on their owning server.
+				omit = "server_id"
+			case a.Name == "create_project" && surface == SurfaceEmail:
+				omit = "switch_after_create"
+			}
+			if omit != "" {
 				copySchema := *schema
 				copySchema.Properties = make(map[string]*toolschema.Schema, len(schema.Properties))
 				for key, value := range schema.Properties {
-					if key != "server_id" {
+					if key != omit {
 						copySchema.Properties[key] = value
 					}
 				}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/emersion/go-imap"
 	"github.com/openvibely/openvibely/internal/channel"
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
@@ -174,55 +175,23 @@ func TestNativeChannelMailboxes(t *testing.T) {
 	require.Equal(t, b.ID, second.ConnectionID)
 	require.NotEqual(t, first.EmailSession, second.EmailSession)
 
-	// Both mailboxes received the same sender. Switch only the first one.
-	dest := &models.Project{Name: "Other mail project"}
-	require.NoError(t, h.env.Projects.Create(ctx, dest))
-	require.NotNil(t, initial.RuntimeTools)
-	switchFirst := func() error {
-		_, handled, _, err := initial.RuntimeTools.Executor(ctx, "switch_project", []byte(`{"project":"Other mail project"}`))
-		require.True(t, handled)
-		return err
-	}
-	require.Error(t, switchFirst(), "unassigned destination")
-	require.NoError(t, db.Bind(ctx, project, a.ID, "conversation", "bob@example.com"))
-	require.NoError(t, db.Assign(ctx, dest.ID, a.ID, true, false, 0))
-	require.Error(t, switchFirst(), "destination sender policy is off")
-	nativePolicy(t, ctx, db, dest.ID, "email", nativeMode("inbound.sender", "list"), nativeList("", "inbound.sender", sender))
-	require.NoError(t, switchFirst())
-	next := func(c channel.Connection) string {
-		e, err := h.svc.mailEvent(ctx, mailboxPoll{c: c}, EmailInboundMessage{FromAddress: sender}, "next")
-		require.NoError(t, err)
-		return e.Origin.Project
-	}
-	require.Equal(t, dest.ID, next(a))
-	require.Equal(t, project, next(b))
-	other, err := db.Inbound(ctx, a.ID, "bob@example.com", "bob@example.com")
-	require.NoError(t, err)
-	require.Equal(t, project, other.Project)
-	legacy, err := h.env.EmailSenderProjects.GetSenderProject(ctx, sender)
-	require.NoError(t, err)
-	require.Equal(t, project, legacy)
-	require.Error(t, switchFirst(), "stale turn")
-
+	// First and queued turns must both stay in their permission-selected project.
 	mismatch := inputs[0]
 	mismatch.ConnectionID = a.ID
 	require.Nil(t, r.EmailInputTools(ctx, mismatch))
 	queued := r.EmailInputTools(ctx, inputs[0])
-	require.NotNil(t, queued)
-	require.NoError(t, db.Assign(ctx, dest.ID, b.ID, true, false, 0))
-	nativePolicy(t, ctx, db, project, "email", nativeMode("inbound.sender", "off"))
-	_, _, _, err = queued.Executor(ctx, "switch_project", []byte(`{"project":"Other mail project"}`))
-	require.Error(t, err, "revoked source sender access")
-	nativePolicy(t, ctx, db, project, "email", nativeMode("inbound.sender", "list"))
-	require.Equal(t, project, next(b))
-	_, handled, _, err := queued.Executor(ctx, "switch_project", []byte(`{"project":"Other mail project"}`))
-	require.NoError(t, err)
-	require.True(t, handled)
-	require.Equal(t, dest.ID, next(b))
-	require.NoError(t, db.Assign(ctx, dest.ID, a.ID, false, false, 1))
-	_, err = h.svc.mailEvent(ctx, mailboxPoll{c: a}, EmailInboundMessage{FromAddress: sender}, "revoked")
-	require.Error(t, err)
-	require.Equal(t, dest.ID, next(b))
+	for _, tools := range []*llmcontracts.RuntimeTools{initial.RuntimeTools, queued} {
+		require.NotNil(t, tools)
+		for _, def := range tools.Definitions {
+			require.NotEqual(t, "switch_project", def.Name)
+		}
+		_, handled, _, err := tools.Executor(ctx, "switch_project", []byte(`{"project":"Other"}`))
+		require.NoError(t, err)
+		require.False(t, handled)
+		_, handled, _, err = tools.Executor(ctx, "list_projects", []byte(`{}`))
+		require.NoError(t, err)
+		require.True(t, handled)
+	}
 	r.authOff = false
 	r.native.db.SetEmailAuthOff(false)
 	_, err = h.svc.mailEvent(ctx, mailboxPoll{c: b}, EmailInboundMessage{FromAddress: sender}, "event")

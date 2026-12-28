@@ -31,7 +31,6 @@ type nativeStore interface {
 	Mailbox(context.Context, channel.Connection) ([]byte, error)
 	SetEmailAuthOff(bool)
 	EmailActor(context.Context, channel.Origin, string) (models.Principal, error)
-	SwitchEmailProject(context.Context, channel.Origin, string) error
 	ResolveGitHub(context.Context, string, string, string) (channel.Origin, string, error)
 	GitHubCurrent(context.Context, channel.Action) error
 }

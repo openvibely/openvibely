@@ -2328,10 +2328,6 @@ func TestEmailService_CompleteExecutionUsesSharedChatPromotion(t *testing.T) {
 	require.Equal(t, []string{project.ID}, promoted)
 }
 
-// TestEmailServiceProcessIncomingPassesChannelRuntimeTools verifies that
-// processIncomingMessage populates FirstTurn.RuntimeTools so the channel-specific
-// switch_project executor (with persistence) is wired into the ChannelChatRunRequest
-// handed to the handler runner.
 func TestEmailServiceProcessIncomingPassesChannelRuntimeTools(t *testing.T) {
 	env := teststores.New(t)
 	ctx := testOrgContext(t)

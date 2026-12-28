@@ -377,7 +377,7 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 		} else if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint=?,pagination=? WHERE connection_id=? AND lease=? AND expires>unixepoch()`, e.Checkpoint, e.Pagination, o.ConnectionID, e.Lease)); err != nil {
 			return err
 		}
-		if o.Conversation != "" {
+		if o.Provider != "email" && o.Conversation != "" {
 			if _, err := q.ExecContext(ctx, `INSERT INTO channel_routes(connection_id,kind,native_id,project_id) VALUES(?,'conversation',?,?) ON CONFLICT DO NOTHING`, o.ConnectionID, o.Conversation, o.Project); err != nil {
 				return err
 			}

@@ -1439,11 +1439,7 @@ func emailIncomingAttachmentsRequireVision(parts []EmailInboundAttachment) bool 
 	return false
 }
 
-// buildEmailActionToolRuntime returns channel-specific RuntimeTools for an
-// inbound email chat turn. It covers only the project-sensitive tools
-// (switch_project with persistence, get_current_project). The handler's
-// generic runtime supplies the remaining tools (task creation, scheduling, etc.)
-// via CompositeRuntimeTools in processStreamingResponse.
+// buildEmailActionToolRuntime supplies project tools for the authorized Email turn.
 func (s *EmailService) buildEmailActionToolRuntime(origin channel.Origin) *llmcontracts.RuntimeTools {
 	handlers := s.emailActionHandlers(origin)
 	defs := make([]llmcontracts.RuntimeToolDefinition, 0, len(handlers))
@@ -1475,14 +1471,9 @@ func (s *EmailService) emailActionHandlers(origin channel.Origin) map[string]cha
 			MemorySvc:                  s.memorySvc,
 			AgentLibraryMaintenanceSvc: s.agentLibraryMaintenanceSvc,
 		},
-		SwitchProject: func(ctx context.Context, project *models.Project) error {
-			r := s.channelMessageRouter
-			if origin.ConnectionID == "" || r == nil || !r.authOff || r.native == nil {
-				return authz.ErrDenied
-			}
-			return r.native.db.SwitchEmailProject(ctx, origin, project.ID)
-		},
 	})
+	// Each mailbox assignment independently authorizes delivery on every message.
+	delete(handlers, "switch_project")
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelContextModeActionHandlers(channelContextModeActionHandlerOptions{
 		ChannelDisplayName: "Email",
 		ProjectID:          projectID,
