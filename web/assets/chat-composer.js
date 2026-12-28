@@ -119,8 +119,8 @@
 							if (!_composerOwnsSelection(liveForm) || _composerFocusOverlayActive()) return;
 							var active = document.activeElement;
 							var allowedTrigger = trigger || _composerFocusState.navigationTrigger;
-							// Project tabs can restore either a page or an already mounted task.
-							if (active?.matches('[data-project-tab][aria-selected="true"]') && liveForm.closest('#main-content')) allowedTrigger = active;
+							// The selected tab can still hold focus when its composer finishes loading.
+							if (active?.matches(':is([data-project-tab], [data-workspace-tab])[aria-selected="true"]') && liveForm.closest('#main-content')) allowedTrigger = active;
 							_composerFocusState.navigationTrigger = null;
 							if (_composerFocusMeaningful(active) && active !== liveEditor && active !== allowedTrigger) return;
 							liveEditor.focus({ preventScroll: true });
