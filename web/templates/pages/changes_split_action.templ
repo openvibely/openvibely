@@ -28,6 +28,9 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
  if task.ID != "OV_TASK" {
   @templates.MenuStyles()
  }
+ if !composer {
+  @components.PickerLoadingStyles()
+ }
  @components.InspectorStyles()
  <div data-changes-split data-composer-action={ fmt.Sprint(composer) } data-task-id={ task.ID } data-project-id={ task.ProjectID } data-local-available={ fmt.Sprint(!localUnavailable && task.MergeStatus != models.MergeStatusMerged) } data-task-merged={ fmt.Sprint(task.MergeStatus == models.MergeStatusMerged) } data-linked-pr={ fmt.Sprint(taskPR != nil) } data-task-running={ fmt.Sprint(task.Status == models.StatusRunning) } data-primary-disabled="true">
   <div class="join ov-changes-split">
@@ -36,13 +39,9 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
     <a class={ "btn join-item btn-disabled", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer) } data-linked-pr-action aria-disabled="true" tabindex="-1" href={ templ.SafeURL(link.PRURL) } target="_blank" rel="noopener noreferrer">View PR #{ fmt.Sprint(link.PRNumber) }</a>
    }
    <button type="button" class={ "btn join-item", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer) } data-changes-primary disabled aria-disabled="true" aria-busy="true" hidden?={ taskPR != nil }>
-    if composer {
-     <span class="composer-action-skeleton" role="status" aria-label="Loading Git action"></span>
-    } else {
-     Loading…
-    }
+    <span class="composer-action-skeleton" role="status" aria-label="Loading Git action"></span>
    </button>
-   <button type="button" class={ "btn join-item", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer) } data-changes-settings-toggle data-picker-skeleton?={ composer && taskPR == nil } disabled popovertarget={ prefix + "-split-settings" } aria-label="Action settings" aria-expanded="false">
+   <button type="button" class={ "btn join-item", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer) } data-changes-settings-toggle data-picker-skeleton?={ taskPR == nil } disabled popovertarget={ prefix + "-split-settings" } aria-label="Action settings" aria-expanded="false">
     if composer {
      @components.ComposerActionChevron()
     } else {
@@ -308,7 +307,7 @@ templ changesSplitActionScript() {
    function updateGroup(locked=false){
     window.ovMenuController.updatePickerLoading(toggle,{
      loading:settingsLoading,
-     known:!composer||primary.hidden||!!primary.textContent.trim(),
+     known:primary.hidden||!!primary.textContent.trim(),
      locked:locked||(root.dataset.taskMerged==='true'&&prefs?.mode==='local')
     });
     const disabled=settingsLoading||locked;
