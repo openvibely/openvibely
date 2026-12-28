@@ -1363,24 +1363,26 @@ func (s *TaskService) deleteAllByCategory(ctx context.Context, projectID string,
 		return 0, fmt.Errorf("listing %s tasks: %w", category, err)
 	}
 
-	deleted := 0
 	var deletionErrors []error
 	removed := make(map[string]bool)
 	for _, task := range tasks {
-		// A lead can delete workers that are also in this category snapshot.
-		if removed[task.ID] {
-			deleted++
+		// Grouped children belong to their lead, even across board categories.
+		if task.ParentTaskID != nil && models.IsSwarmChildRole(task.SwarmRole) {
 			continue
 		}
 		ids, deleteErr := s.deleteTask(ctx, task.ID, task.ProjectID, category)
 		for _, id := range ids {
 			removed[id] = true
 		}
-		if len(ids) > 0 {
-			deleted++
-		}
 		if deleteErr != nil {
 			deletionErrors = append(deletionErrors, fmt.Errorf("deleting task %s: %w", task.ID, deleteErr))
+		}
+	}
+	// Count cascaded deletions only within the original category, in either order.
+	deleted := 0
+	for _, task := range tasks {
+		if removed[task.ID] {
+			deleted++
 		}
 	}
 	if err := errors.Join(deletionErrors...); err != nil {

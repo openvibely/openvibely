@@ -3025,15 +3025,26 @@ func TestTaskService_DeleteAll_SkipsWorkersDeletedWithLead(t *testing.T) {
 			require.NoError(t, tasks.Create(ctx, lead))
 			worker := &models.Task{ProjectID: lead.ProjectID, Title: "Worker", Category: models.CategoryActive, Status: status, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
 			require.NoError(t, tasks.Create(ctx, worker))
+			require.NoError(t, tasks.UpdateCategory(ctx, worker.ID, category))
+			// Only the ordinary chained task is visible in this category while the lead is active.
+			chained := &models.Task{ProjectID: lead.ProjectID, Title: "Follow-up", Category: category, Status: status, ParentTaskID: &lead.ID}
+			require.NoError(t, tasks.Create(ctx, chained))
+			count, err := svc.deleteAllByCategory(ctx, lead.ProjectID, category)
+			require.NoError(t, err)
+			require.Equal(t, 1, count)
+			kept, err := tasks.GetByID(ctx, worker.ID)
+			require.NoError(t, err)
+			require.NotNil(t, kept)
+			require.Equal(t, &lead.ID, kept.ParentTaskID)
+
 			require.NoError(t, tasks.UpdateStatus(ctx, lead.ID, status))
 			require.NoError(t, tasks.UpdateCategory(ctx, lead.ID, category))
-			require.NoError(t, tasks.UpdateCategory(ctx, worker.ID, category))
 			selected, err := tasks.ListByProject(ctx, lead.ProjectID, string(category))
 			require.NoError(t, err)
 			require.Len(t, selected, 2)
-			require.Equal(t, lead.ID, selected[0].ID)
+			require.ElementsMatch(t, []string{lead.ID, worker.ID}, []string{selected[0].ID, selected[1].ID})
 
-			count, err := svc.deleteAllByCategory(ctx, lead.ProjectID, category)
+			count, err = svc.deleteAllByCategory(ctx, lead.ProjectID, category)
 			require.NoError(t, err)
 			require.Equal(t, 2, count)
 			remaining, err := tasks.ListByProject(ctx, lead.ProjectID, "")
