@@ -981,6 +981,14 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("left task", `location.pathname`, "/tasks/left")
 			require.Equal(t, "true", b.evaluateAwait(`new Promise(resolve => setTimeout(() => resolve(`+hidden+`), 650))`))
 
+			const editor = `[data-task-pane-slot=left] [name=message]`
+			b.waitFor("first sidebar task focus", `String(document.activeElement === document.querySelector('`+editor+`'))`, "true")
+			b.typeText("hello")
+			b.waitFor("sidebar task typing", `document.querySelector('`+editor+`').value`, "hello")
+
+			b.click(`[data-task-list-row=left]`)
+			b.waitFor("reselected sidebar task focus", `String(document.activeElement === document.querySelector('`+editor+`'))`, "true")
+
 			// Let the next preview open before clicking the same spot.
 			var center struct{ X, Y float64 }
 			require.NoError(t, json.Unmarshal([]byte(b.evaluate(`(() => {const r = document.querySelector('[data-task-list-row=third]').getBoundingClientRect(); return JSON.stringify({X:r.left+r.width/2, Y:r.top+r.height/2})})()`)), &center))
@@ -1264,6 +1272,7 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			b.waitFor("project tab restored", `openVibelyTaskTabs.snapshot().selected`, "project:p1")
 			require.Equal(t, "/tasks/third", b.evaluate(`location.pathname`))
 			b.waitFor("original editor restored", `String(!!projectEditor.offsetWidth && document.querySelector('#project-selector').value==='p1')`, "true")
+			b.waitFor("project tab restores sidebar focus", `String(document.activeElement === projectEditor)`, "true")
 			b.waitFor("initial sidebar transcript ready", `String(document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for third'))`, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("task tab", tab, "true")

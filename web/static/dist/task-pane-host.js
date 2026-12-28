@@ -894,7 +894,8 @@
                     window.openVibelyTaskWorkspaces.syncToggle(host);
                     for (const id of visibleIDs) window.openVibelyThreadPositions?.restore(panes.get(id).element);
                     // Returning to a mounted thread skips the composer's fragment initialization.
-                    if ((changedSelection || suspended) && focused) {
+                    const rowSelected = document.activeElement?.dataset.taskListRow === focusedTaskID;
+                    if (focused && (changedSelection || suspended || rowSelected)) {
                         window.openVibelyRequestComposerFocus?.({
                             root: focused, reason: 'workspace-tab', force: true,
                             trigger: document.activeElement?.closest('[data-workspace-tab]')
