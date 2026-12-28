@@ -858,6 +858,9 @@ func TestTaskCard_SwarmAccordionIsFullWidthAndCollapsedByDefault(t *testing.T) {
 	if !strings.Contains(body, "1 worker") || !strings.Contains(body, "1/1 done") {
 		t.Fatalf("expected existing swarm summary labels in accordion header, got %s", body)
 	}
+	if !strings.Contains(body, `role="img" aria-label="completed" title="completed"`) || strings.Contains(body, `>completed<`) {
+		t.Fatal("expected completed status only on the worker icon")
+	}
 }
 
 func TestTaskCard_RendersGoalBadge(t *testing.T) {
