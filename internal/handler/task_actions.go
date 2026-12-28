@@ -374,14 +374,18 @@ var actSwarm = defineAction("task.swarm", ownTaskRef[swarmArgs], func(h *Handler
 	case "start":
 		return "", h.swarmSvc.StartPlanner(ctx, a.TaskID)
 	case "cancel":
-		observed, _, err := h.taskSvc.ObserveTaskCancellation(ctx, a.TaskID)
+		observed, cutoff, err := h.taskSvc.ObserveTaskCancellation(ctx, a.TaskID)
 		if err != nil {
 			return "", err
 		}
 		if observed == nil {
 			return "", statusErr(http.StatusNotFound, "swarm parent not found")
 		}
-		err = h.swarmSvc.CancelSwarmObservedWithPending(ctx, observed, nil)
+		if observed.SwarmRole == models.SwarmRoleParent && observed.SwarmStatus == models.DynamicSwarm {
+			err = h.taskSvc.CancelTaskObserved(ctx, observed, cutoff)
+		} else {
+			err = h.swarmSvc.CancelSwarmObservedWithPending(ctx, observed, nil)
+		}
 		if errors.Is(err, service.ErrTaskCancellationSuperseded) {
 			return "", statusErr(http.StatusConflict, err.Error())
 		}

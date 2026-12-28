@@ -546,6 +546,48 @@ func TestHandler_TaskThreadComposerAction_RendersStopAndSendStates(t *testing.T)
 	}
 }
 
+func TestHandler_DynamicLeadStaleStopPreservesDirectFollowup(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := targetOwnerContext(t)
+	project := tc.CreateProject().Build()
+	agent := tc.CreateLLMConfig().Build()
+	lead := &models.Task{ProjectID: project.ID, Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, tc.taskRepo.Create(ctx, lead))
+	old := tc.CreateExecution(lead.ID, agent.ID).WithStatus(models.ExecRunning).Build()
+	observed, cutoff, err := tc.handler.taskSvc.ObserveTaskCancellation(ctx, lead.ID)
+	require.NoError(t, err)
+
+	require.NoError(t, tc.execRepo.Complete(ctx, old.ID, models.ExecCompleted, "done", "", 0, 1))
+	require.NoError(t, tc.taskRepo.UpdateStatus(ctx, lead.ID, models.StatusCompleted))
+	next := &models.Execution{TaskID: lead.ID, AgentConfigID: agent.ID, IsFollowup: true, PromptSent: "next"}
+	started, err := tc.execRepo.CreateDirectTaskFollowupOrQueue(ctx, next, &models.ThreadInput{Content: "next"})
+	require.NoError(t, err)
+	require.True(t, started)
+	require.NoError(t, tc.execRepo.MarkRunning(ctx, next.ID))
+	require.NoError(t, tc.taskRepo.UpdateStatus(ctx, lead.ID, models.StatusRunning))
+	worker := &models.Task{ProjectID: project.ID, Title: "Worker", Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm, ParentTaskID: &lead.ID}
+	require.NoError(t, tc.taskRepo.Create(ctx, worker))
+
+	_, err = tc.handler.cancelTaskWork(ctx, observed, cutoff, false, "CancelTask")
+	require.ErrorIs(t, err, service.ErrTaskCancellationSuperseded)
+	for _, id := range []string{lead.ID, worker.ID} {
+		current, err := tc.taskRepo.GetByID(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, models.StatusRunning, current.Status)
+		require.False(t, tc.handler.workerSvc.IsCancellationRequested(id))
+	}
+
+	fresh, cutoff, err := tc.handler.taskSvc.ObserveTaskCancellation(ctx, lead.ID)
+	require.NoError(t, err)
+	_, err = tc.handler.cancelTaskWork(ctx, fresh, cutoff, false, "CancelTask")
+	require.NoError(t, err)
+	for _, id := range []string{lead.ID, worker.ID} {
+		current, err := tc.taskRepo.GetByID(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, models.StatusCancelled, current.Status)
+	}
+}
+
 func TestHandler_TaskThreadStopRejectsDelayedPreviousTurn(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	ctx := targetOwnerContext(t)

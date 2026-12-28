@@ -502,7 +502,7 @@ func runChannelCancelTaskAction(ctx context.Context, opts channelTaskActionHandl
 		}
 	}
 	swarmSvc := swarmFromTaskService(opts.TaskSvc)
-	if task.SwarmRole == models.SwarmRoleParent && swarmSvc != nil {
+	if task.LegacySwarmParent() && swarmSvc != nil {
 		var pendingSweep func() error
 		if opts.ThreadInputRepo != nil {
 			pendingSweep = func() error { return opts.ThreadInputRepo.CancelPendingForTask(ctx, task.ID) }

@@ -2489,7 +2489,7 @@ func (h *Handler) cancelTaskWork(ctx context.Context, task *models.Task, cutoff 
 		result.Message = fmt.Sprintf("Task is not currently cancellable (status=%s, category=%s).", task.Status, task.Category)
 		return result, nil
 	}
-	if task.SwarmRole == models.SwarmRoleParent && h.swarmSvc != nil {
+	if task.LegacySwarmParent() && h.swarmSvc != nil {
 		var pendingSweep func() error
 		if !composerStop && h.threadInputRepo != nil {
 			pendingSweep = func() error { return h.threadInputRepo.CancelPendingForTask(ctx, task.ID) }
