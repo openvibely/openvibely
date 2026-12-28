@@ -280,3 +280,41 @@ func TestRetainedUserSteeringProviderMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalSummaryCompactionLeavesLiveMailForWorkingTurn(t *testing.T) {
+	ctx := testOrgContext(t)
+	store := teststores.New(t)
+	svc := &LLMService{taskRepo: store.Tasks}
+	const transcript = `{"responses_input":[{"type":"agent_message","author":"worker","recipient":"lead","content":[{"type":"input_text","text":"HISTORICAL_REPORT"}]}]}`
+	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderOpenAICompatible, models.ProviderOllama, models.ProviderGemini} {
+		t.Run(string(provider), func(t *testing.T) {
+			task := models.Task{ProjectID: "default", Title: string(provider), Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2}
+			require.NoError(t, store.Tasks.Create(ctx, &task))
+			post := func(text string) {
+				_, err := PostTaskMessage(ctx, store.Tasks, task.ProjectID, task.ID, "", text)
+				require.NoError(t, err)
+			}
+			post("BEFORE_SUMMARY")
+			turn, err := svc.WithTaskMailbox(ctx, task.ID)
+			require.NoError(t, err)
+			req := llmcontracts.AgentRequest{Ctx: turn, Agent: models.LLMConfig{Provider: provider, ContextWindow: 200000}, ChatHistory: []models.Execution{{Status: models.ExecCompleted, ReplayMessages: []models.ExecutionReplayMessage{{TranscriptJSON: transcript}}}}}
+			compacted, err := svc.compactRequestHistoryWithLocalSummary(providerAdapterFunc(func(summary llmcontracts.AgentRequest) (llmcontracts.AgentResult, error) {
+				post("DURING_SUMMARY")
+				raw, err := json.Marshal(summary.SummaryInput)
+				require.NoError(t, err)
+				require.Contains(t, string(raw), "HISTORICAL_REPORT")
+				require.Empty(t, llmcontracts.MailboxFromContext(summary.Ctx))
+				return llmcontracts.AgentResult{Output: "summary"}, nil
+			}), req)
+			require.NoError(t, err)
+			box := llmcontracts.MailboxFromContext(compacted.Ctx)
+			require.Len(t, box.Initial, 1)
+			require.Contains(t, box.Initial[0].Text, "BEFORE_SUMMARY")
+			require.True(t, box.Pending(compacted.Ctx))
+			batch, err := box.Next(compacted.Ctx)
+			require.NoError(t, err)
+			require.Len(t, batch, 1)
+			require.Contains(t, batch[0].Text, "DURING_SUMMARY")
+		})
+	}
+}

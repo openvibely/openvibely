@@ -1811,6 +1811,8 @@ func (s *LLMService) localSummaryCompaction(adapter ProviderAdapter, req llmcont
 	summaryReq.Ctx = llmcontracts.WithInitialSteeringCommit(summaryReq.Ctx, nil)
 	summaryReq.Ctx = llmcontracts.WithResponsesRecovery(summaryReq.Ctx, nil)
 	summaryReq.Ctx = llmcontracts.WithoutHistoryContinuation(summaryReq.Ctx)
+	// Only the working turn may receive or acknowledge live mail.
+	summaryReq.Ctx = llmcontracts.WithMailboxInput(summaryReq.Ctx, llmcontracts.MailboxInput{})
 	summaryReq.Ctx = llmcontracts.WithSteeringPendingCheck(summaryReq.Ctx, nil)
 	summaryReq.Ctx = llmcontracts.WithLocalSteeringCallback(summaryReq.Ctx, func(context.Context) (llmcontracts.LocalSteeringInput, error) {
 		return llmcontracts.LocalSteeringInput{}, nil
