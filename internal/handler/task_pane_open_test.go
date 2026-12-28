@@ -579,6 +579,30 @@ func TestProjectTabTaskPaneInChrome(t *testing.T) {
  const first=editor(a);first.value='left draft';first.dispatchEvent(new Event('input',{bubbles:true}));
  let pages=0;
  document.addEventListener('htmx:beforeRequest',e=>{if(e.detail.target?.id==='main-content')pages++});
+ // A cold project switch must roll back if both transports fail.
+ const live=window.openVibelyLive, snapshot=live.paneSnapshot, fetchTask=window.fetch, toast=window.showToast;
+ let failures=0, alerts=0, release;
+ live.paneSnapshot=()=>Promise.reject(Error('offline'));
+ window.showToast=(text,type)=>{if(type==='failed')alerts++};
+ window.fetch=(url,...args)=>{
+   if(new URL(url.url||url,location.href).pathname!=='/tasks/'+b)return fetchTask(url,...args);
+   failures++;
+   const failed=new Response('temporarily unavailable',{status:503});
+   return failures===1?Promise.resolve(failed):new Promise(resolve=>{release=()=>resolve(failed)});
+ };
+ arrow('ArrowRight');
+ await wait(()=>failures===1&&location.pathname==='/tasks/'+a&&editor(a)===first);
+ assert(document.getElementById('project-selector').value===left&&first.value==='left draft'&&alerts===1&&!pages,'failed project rollback');
+ await wait(()=>document.querySelector('[data-task-list-row="'+a+'"]'));
+ // A late failure must not navigate back again after a manual switch.
+ arrow('ArrowRight');
+ await wait(()=>release);
+ arrow('ArrowLeft');
+ assert(editor(a)===first,'manual return lost editor');
+ release();
+ await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ assert(alerts===1&&editor(a)===first&&location.pathname==='/tasks/'+a,'stale failure interrupted navigation');
+ live.paneSnapshot=snapshot;window.fetch=fetchTask;window.showToast=toast;
  arrow('ArrowRight');
  assert(editor(b)?.disabled && slot(b).querySelector('.task-pane-loading')&&!document.querySelector('[data-page-loading]'),'cold project tab hid composer '+location.href+' pages='+pages);
  const second=editor(b);

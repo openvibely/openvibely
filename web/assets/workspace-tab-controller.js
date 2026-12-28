@@ -595,7 +595,7 @@
             url.searchParams.set('project_id', window.openVibelyProjectInScope(project, select.value) ? select.value : project);
             return confirmNavigation(() => selectSidebar(id, project, url.href, true));
         }
-        function selectSidebar(id, project, href, push, historyView = null, onMissing = null) {
+        function selectSidebar(id, project, href, push, historyView = null, onLoadFailure = null) {
             const params = new URL(href, location.href).searchParams;
             const linkView = params.get('tab') || historyView;
             const owner = model.owner(id);
@@ -604,7 +604,7 @@
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
             if (selected().kind !== 'project' || selected().project_id !== options.project()) model.openProject(options.project());
             const ref = {task_id:id, project_id:project};
-            const shown = show(push, {linkView, origin:params, sidebar:{id:'sidebar:'+id, tasks:[ref], href, onMissing}});
+            const shown = show(push, {linkView, origin:params, sidebar:{id:'sidebar:'+id, tasks:[ref], href, onLoadFailure}});
             const input = hostElement?.querySelector('[data-task-pane-slot]:not([hidden]) [name=message]');
             input?.focus({preventScroll:true});
             return shown;
@@ -749,10 +749,15 @@
             // A saved task can predate the pane host. Only a single project
             // identifies its owner without an existing pane or a server lookup.
             if (ref || window.openVibelyIsAggregateProject(scope) || !/^(?:r-[0-9a-f]{16}-)?[0-9a-f]{32}$/.test(id)) return false;
-            return selectSidebar(id, scope, url.href, push, null, () => {
-                // The saved URL may point to a task deleted since the last visit.
-                if (sidebarID === id && select.value === scope && !window.openVibelyNavigationSelectionURL?.()) {
+            const switchingProject = push && new URLSearchParams(location.search).get('project_id') !== scope;
+            return selectSidebar(id, scope, url.href, push, null, status => {
+                if (sidebarID !== id || select.value !== scope || window.openVibelyNavigationSelectionURL?.()) return;
+                if (status === 404 || status === 410) {
                     returnToPage('/chat?project_id=' + encodeURIComponent(scope));
+                } else if (switchingProject && history.state?.sidebarTask?.task_id === id) {
+                    // Undo only this switch's optimistic push. Back restores the retained editor and project scope.
+                    history.back();
+                    window.showToast?.('Could not switch projects. Try again.', 'failed');
                 }
             });
         }
