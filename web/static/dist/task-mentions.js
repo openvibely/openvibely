@@ -403,13 +403,7 @@
         observer.observe(root.mentionAnchor);
         window.addEventListener('focus', () => {
             if (!dialog.open) return;
-            // Rebuild the scroll area after an interrupted WebKit scroll, even
-            // when its painted offset disagrees with the DOM scroll position.
-            const top = Math.max(0, results.scrollTop);
-            results.style.overflow = 'clip';
-            void results.offsetHeight;
-            results.style.removeProperty('overflow');
-            results.scrollTo(0, top);
+            results.scrollTo(0, Math.max(0, results.scrollTop));
         }, {signal:events.signal});
         let searchTimer;
         function finish(insertion) {
