@@ -306,7 +306,7 @@ func projectGitHubSelector(channels []service.GitHubChannel, create bool, github
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					if !c.Enabled {
+					if !c.Enabled && !c.Private {
 						var templ_7745c5c3_Var9 string
 						templ_7745c5c3_Var9, templ_7745c5c3_Err = templ.JoinStringErrs(" (disconnected)")
 						if templ_7745c5c3_Err != nil {

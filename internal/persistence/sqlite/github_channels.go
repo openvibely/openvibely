@@ -105,6 +105,20 @@ func (s *ChannelStore) SelectedGitHub(ctx context.Context, project string) (stri
 	return id, err
 }
 
+// PrivateGitHubOwner exposes only the OV username to a project manager.
+func (s *ChannelStore) PrivateGitHubOwner(ctx context.Context, project, id string) (string, error) {
+	p, ok := models.PrincipalFromContext(ctx)
+	if !ok || requireProjectMutation(ctx, s.db, project, false) != nil {
+		return "", persistence.ErrProjectDenied
+	}
+	var name string
+	err := s.db.QueryRowContext(ctx, `SELECT u.username FROM channel_assignments a
+ JOIN channel_connections c ON c.id=a.connection_id JOIN users u ON u.id=c.owner_id
+ WHERE a.project_id=? AND a.active AND a.is_default AND c.id=? AND c.org_id=`+memberOrgSQL(ctx)+`
+ AND c.provider='github' AND c.credential_ref='native:named' AND c.owner_kind='user' AND c.owner_id<>?`, project, id, p.UserID).Scan(&name)
+	return name, err
+}
+
 func (s *ChannelStore) GitHubTaskProject(ctx context.Context, task string) (string, error) {
 	var project string
 	err := s.db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, task).Scan(&project)

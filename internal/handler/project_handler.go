@@ -563,7 +563,7 @@ func (h *Handler) EditProjectDialog(c echo.Context) error {
 	}
 	var channels []service.GitHubChannel
 	for _, c := range settings.GitHub {
-		channels = append(channels, service.GitHubChannel{ID: c.ID, Name: c.Name, Enabled: c.Enabled, Selected: c.Selected})
+		channels = append(channels, service.GitHubChannel{ID: c.ID, Name: c.Name, Enabled: c.Enabled, Selected: c.Selected, Private: c.Private})
 	}
 	return render(c, http.StatusOK, pages.EditProjectDialog(p, agents, h.isLocalRepoPathEnabled() && !remoteProject, settings.GlobalMaxWorkers, repoPathHealth, settings.CanManage, settings.ComputerEnabled, channels...))
 }

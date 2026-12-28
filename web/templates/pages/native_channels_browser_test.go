@@ -85,6 +85,9 @@ func TestGitHubProjectSelectionBrowser(t *testing.T) {
 	var html bytes.Buffer
 	require.NoError(t, NewProjectDialog(nil, true, 2, channels...).Render(t.Context(), &html))
 	require.NoError(t, EditProjectDialog(&models.Project{ID: "p", RepoURL: "https://github.com/acme/repo"}, nil, true, 2, models.ProjectRepoPathHealth{}, false, false, channels...).Render(t.Context(), &html))
+	html.WriteString(`<form id="private-selection">`)
+	require.NoError(t, projectGitHubSelector([]service.GitHubChannel{{ID: "opaque", Name: "@sarah's GitHub connection", Private: true, Selected: true}, channels[0]}, false, true).Render(t.Context(), &html))
+	html.WriteString(`</form>`)
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Write(html.Bytes())
@@ -93,7 +96,13 @@ func TestGitHubProjectSelectionBrowser(t *testing.T) {
 	runComposerFocusCDP(t, chatNavigationChromePath(t), s.URL, "github-project", func(b *composerFocusCDP) {
 		b.waitFor("render", `document.readyState`, "complete")
 		require.Equal(t, "ok", b.evaluate(`(()=>{
- const [create,edit]=document.querySelectorAll('select[name=github_connection_id]');
+ const [create,edit,shared]=document.querySelectorAll('select[name=github_connection_id]');
+ const selected=shared.selectedOptions[0];
+ if(!selected.disabled||selected.textContent.trim()!=="@sarah's GitHub connection")return 'private label';
+ const before=new FormData(shared.form);
+ if(before.get('github_original_id')!=='opaque'||before.has('github_connection_id'))return 'private value submitted';
+ shared.value='1';const after=new FormData(shared.form);
+ if(after.get('github_original_id')!=='opaque'||after.get('github_connection_id')!=='1')return 'replacement lost';
  if(create.disabled||create.required||create.value||create.closest('label').hidden||edit.disabled||edit.value!=='3')return 'wrong edit or local selection';
  const source=document.getElementById('new-project-repo-source');source.value='github';source.dispatchEvent(new Event('change'));
  if(create.disabled||create.value!=='2')return 'missing default';

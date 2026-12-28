@@ -139,6 +139,53 @@ func TestGitHubNamedChannels(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "three", token)
 	require.NoError(t, env.Projects.Update(selectCtx, p))
+	t.Run("private selection replacement", func(t *testing.T) {
+		uid := discordTestMember(t, env, "sarah")
+		other := models.WithPrincipal(ctx, models.Principal{UserID: uid, OrgID: models.DefaultOrgID})
+		require.NoError(t, g.SaveGitHubChannel(other, GitHubChannel{Name: "Sarah work", Mode: "pat"}, "sarah-token", false))
+		choices := g.GitHubChannels(other, p.ID)
+		require.Len(t, choices, 1)
+		own := choices[0].ID
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "maintainer"))
+		choices = g.GitHubChannels(other, p.ID)
+		require.Len(t, choices, 2)
+		var original string
+		for _, opt := range choices {
+			if opt.Selected {
+				require.Contains(t, opt.Name, "@local")
+				require.NotContains(t, opt.Name, "three")
+				require.False(t, opt.Enabled)
+				original = opt.ID
+			}
+		}
+		require.NotEmpty(t, original)
+		require.NotEqual(t, all["three"].ID, original)
+		_, err := g.projectCredential(other, p.ID)
+		require.Error(t, err)
+		_, err = g.SelectGitHubChannel(other, p.ID, p.RepoURL, original, original)
+		require.Error(t, err)
+		replace, err := g.SelectGitHubChannel(other, p.ID, p.RepoURL, own, original)
+		require.NoError(t, err)
+		require.Equal(t, "sarah-token", token)
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "editor"))
+		_, err = g.SelectGitHubChannel(other, p.ID, p.RepoURL, own, original)
+		require.Error(t, err)
+		require.Error(t, env.Projects.UpdateSettings(replace, p))
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "maintainer"))
+		require.NoError(t, env.Projects.UpdateSettings(replace, p))
+		_, err = g.SelectGitHubChannel(other, p.ID, p.RepoURL, own, original)
+		require.ErrorContains(t, err, "Reopen Project Settings")
+		var placeholder string
+		for _, opt := range g.GitHubChannels(ctx, p.ID) {
+			if opt.Selected {
+				require.Equal(t, "@sarah's GitHub connection", opt.Name)
+				placeholder = opt.ID
+			}
+		}
+		restore, err := g.SelectGitHubChannel(ctx, p.ID, p.RepoURL, all["three"].ID, placeholder)
+		require.NoError(t, err)
+		require.NoError(t, env.Projects.UpdateSettings(restore, p))
+	})
 	g.projectRepoRoot = t.TempDir()
 	g.runGit = func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
 		require.Equal(t, "clone", args[0])

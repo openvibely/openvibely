@@ -53,8 +53,8 @@ var actDeleteProject = defineAction("project.delete", func(h *Handler, ctx conte
 // Project settings only needs the picker fields. Credentials and account
 // configuration stay on the host. IDs round-trip through projectEditArgs.Values.
 type projectGitHubOption struct {
-	ID, Name          string
-	Enabled, Selected bool
+	ID, Name                   string
+	Enabled, Selected, Private bool
 }
 
 type projectInfrastructure struct {
@@ -71,7 +71,7 @@ var actProjectInfrastructure = defineAction("project.infrastructure", func(h *Ha
 	var settings projectInfrastructure
 	for _, c := range h.personalGitHub.GitHubChannels(h.projectRuntimePrincipalContext(ctx), a.ProjectID) {
 		if c.Enabled || c.Selected {
-			settings.GitHub = append(settings.GitHub, projectGitHubOption{ID: c.ID, Name: c.Name, Enabled: c.Enabled, Selected: c.Selected})
+			settings.GitHub = append(settings.GitHub, projectGitHubOption{ID: c.ID, Name: c.Name, Enabled: c.Enabled, Selected: c.Selected, Private: c.Private})
 		}
 	}
 	if err := h.requireServerAdmin(ctx); err != nil {

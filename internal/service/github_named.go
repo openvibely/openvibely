@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/mail"
 	"net/url"
 	"strconv"
@@ -17,7 +19,7 @@ import (
 type GitHubChannel struct {
 	ID, Name, Mode, API, AppID, AppSlug, Installation, AuthorName, AuthorEmail string
 	Revision                                                                   int64
-	Default, Selected, Enabled, Migrated                                       bool
+	Default, Selected, Enabled, Migrated, Private                              bool
 }
 
 type namedGitHub struct {
@@ -69,6 +71,11 @@ func (n *namedGitHub) fields() GitHubChannel {
 	}
 }
 
+// The placeholder is a project-scoped comparison value, never a credential ID.
+func privateGitHubSelection(project, id string) string {
+	return fmt.Sprintf("private:%x", sha256.Sum256([]byte(project+"\x00"+id)))
+}
+
 func (s *GitHubService) GitHubChannels(ctx context.Context, project string) []GitHubChannel {
 	db := s.namedStore()
 	if db == nil {
@@ -81,6 +88,11 @@ func (s *GitHubService) GitHubChannels(ctx context.Context, project string) []Gi
 	}
 	selected, _ := db.SelectedGitHub(ctx, project)
 	var out []GitHubChannel
+	if selected != "" {
+		if owner, err := db.PrivateGitHubOwner(ctx, project, selected); err == nil {
+			out = append(out, GitHubChannel{ID: privateGitHubSelection(project, selected), Name: "@" + owner + "'s GitHub connection", Selected: true, Private: true})
+		}
+	}
 	for _, c := range all {
 		if c.Provider != "github" || c.CredentialRef != "native:named" || db.CheckNativeOwner(ctx, "", c) != nil {
 			continue
@@ -286,6 +298,14 @@ func (s *GitHubService) SelectLocalGitHubChannel(ctx context.Context, project, p
 	if originalID == "" {
 		return s.SelectGitHubChannel(ctx, project, "", "", "")
 	}
+	previous, err := s.checkGitHubSelection(ctx, project, originalID)
+	if err != nil {
+		return ctx, err
+	}
+	if previous != originalID {
+		// A manager may detach a private selection without opening the credential.
+		return persistence.WithGitHubChoice(ctx, persistence.GitHubChoice{Project: project, Previous: previous}), nil
+	}
 	n, err := s.namedCredential(ctx, originalID)
 	if err != nil {
 		return ctx, err
@@ -293,21 +313,28 @@ func (s *GitHubService) SelectLocalGitHubChannel(ctx context.Context, project, p
 	if err := s.namedStore().CheckNativeOwner(s.personalContext(ctx), project, n.Connection); err != nil {
 		return ctx, err
 	}
-	if err := s.checkGitHubSelection(ctx, project, originalID); err != nil {
-		return ctx, err
-	}
 	return persistence.WithGitHubChoice(ctx, persistence.GitHubChoice{Project: project, Previous: originalID}), nil
 }
 
-func (s *GitHubService) checkGitHubSelection(ctx context.Context, project, originalID string) error {
-	current, err := s.namedStore().SelectedGitHub(s.personalContext(ctx), project)
+func (s *GitHubService) checkGitHubSelection(ctx context.Context, project, originalID string) (string, error) {
+	db := s.namedStore()
+	if db == nil {
+		return "", channel.ErrUnavailable
+	}
+	ctx = s.personalContext(ctx)
+	current, err := db.SelectedGitHub(ctx, project)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if current != originalID {
-		return errors.New("The GitHub connection has changed. Reopen Project Settings and try again.")
+	if current == originalID {
+		return current, nil
 	}
-	return nil
+	if current != "" && originalID == privateGitHubSelection(project, current) {
+		if _, err := db.PrivateGitHubOwner(ctx, project, current); err == nil {
+			return current, nil
+		}
+	}
+	return "", errors.New("The GitHub connection has changed. Reopen Project Settings and try again.")
 }
 
 // SelectGitHubChannel validates a new selection before the project transaction.
@@ -317,7 +344,7 @@ func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoUR
 		if project == "" || s.namedStore() == nil {
 			return ctx, nil
 		}
-		if err := s.checkGitHubSelection(ctx, project, ""); err != nil {
+		if _, err := s.checkGitHubSelection(ctx, project, ""); err != nil {
 			return ctx, err
 		}
 		// Carry the expected absence of a selection into the project transaction.
@@ -330,10 +357,11 @@ func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoUR
 	if err = s.namedStore().CheckNativeOwner(s.personalContext(ctx), project, n.Connection); err != nil {
 		return ctx, err
 	}
-	if err := s.checkGitHubSelection(ctx, project, originalID); err != nil {
+	previous, err := s.checkGitHubSelection(ctx, project, originalID)
+	if err != nil {
 		return ctx, err
 	}
-	ctx = persistence.WithGitHubChoice(ctx, persistence.GitHubChoice{ID: id, Revision: n.Connection.Revision, Project: project, Previous: originalID})
+	ctx = persistence.WithGitHubChoice(ctx, persistence.GitHubChoice{ID: id, Revision: n.Connection.Revision, Project: project, Previous: previous})
 	ctx = context.WithValue(ctx, namedGitHubKey{}, n)
 	if repoURL != "" {
 		repo, err := ParseGitHubRepoURL(repoURL)

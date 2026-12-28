@@ -118,7 +118,7 @@ templ projectGitHubSelector(channels []service.GitHubChannel, create bool, githu
      if c.Enabled || c.Selected {
       <option value={ c.ID } selected?={ create && github && c.ID==preferred || !create && c.Selected } disabled?={ !c.Enabled }>
        { c.Name }
-       if !c.Enabled {
+       if !c.Enabled && !c.Private {
         { " (disconnected)" }
        }
       </option>

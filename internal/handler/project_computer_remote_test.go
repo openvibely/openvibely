@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -406,4 +407,57 @@ func TestRemoteProjectGitHubSelection(t *testing.T) {
 	saved, err = db.SelectedGitHub(ctx, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, newer.ID, saved)
+
+	// A different user's private token is represented by the OV owner alone.
+	org := service.NewOrganizationService(stores.Organizations, "secret")
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	bob, err := org.Accept(ctx, invite, "bob", "bob-long-password", "")
+	require.NoError(t, err)
+	require.NoError(t, stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, bob.UserID, "maintainer"))
+	bobCtx := models.WithPrincipal(ctx, bob.Principal)
+	private := newer
+	private.ID = persistence.NewID()
+	private.Account, private.OwnerID, private.DisplayName = private.ID, bob.UserID, "Private token name"
+	require.NoError(t, db.SaveGitHubCredential(bobCtx, persistence.GitHubCredential{Connection: private, Secret: "bob-private-secret"}))
+	var previous string
+	for _, option := range github.GitHubChannels(bobCtx, project.ID) {
+		if option.Selected {
+			previous = option.ID
+		}
+	}
+	changed, err = github.SelectGitHubChannel(bobCtx, project.ID, "", private.ID, previous)
+	require.NoError(t, err)
+	require.NoError(t, host.projectRepo.UpdateSettings(changed, current))
+	rec = httptest.NewRecorder()
+	app.ServeHTTP(rec, serversRequest("GET", path+"/edit", nil).WithContext(ctx))
+	require.Equal(t, 200, rec.Code)
+	body = rec.Body.String()
+	require.Contains(t, body, "@bob")
+	for _, hidden := range []string{private.ID, private.DisplayName, "bob-private-secret", "(disconnected)"} {
+		require.NotContains(t, body, hidden)
+	}
+	match := regexp.MustCompile(`name="github_original_id" value="([^"]+)"`).FindStringSubmatch(body)
+	require.Len(t, match, 2)
+	require.Contains(t, body, `value="`+match[1]+`" selected disabled`)
+	form.Set("github_original_id", match[1])
+	form.Set("repo_path", current.RepoPath)
+	form.Set("name", "Unrelated edit")
+	rec = httptest.NewRecorder()
+	app.ServeHTTP(rec, serversRequest("PUT", path, form).WithContext(ctx))
+	require.Equal(t, 200, rec.Code, rec.Header().Get("HX-Trigger"))
+	saved, err = db.SelectedGitHub(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, private.ID, saved)
+	// Explicitly selecting None clears the private assignment, but cannot replay the stale edit.
+	form.Set("github_connection_id", "")
+	rec = httptest.NewRecorder()
+	app.ServeHTTP(rec, serversRequest("PUT", path, form).WithContext(ctx))
+	require.Equal(t, 200, rec.Code, rec.Header().Get("HX-Trigger"))
+	saved, err = db.SelectedGitHub(ctx, project.ID)
+	require.NoError(t, err)
+	require.Empty(t, saved)
+	rec = httptest.NewRecorder()
+	app.ServeHTTP(rec, serversRequest("PUT", path, form).WithContext(ctx))
+	require.Contains(t, rec.Header().Get("HX-Trigger"), "Reopen Project Settings")
 }

@@ -21,6 +21,7 @@ import (
 type nativeStore interface {
 	GitHubCredential(context.Context, string) (persistence.GitHubCredential, error)
 	SaveGitHubCredential(context.Context, persistence.GitHubCredential) error
+	PrivateGitHubOwner(context.Context, string, string) (string, error)
 	SelectedGitHub(context.Context, string) (string, error)
 	GitHubTaskProject(context.Context, string) (string, error)
 	persistence.ChannelStore
