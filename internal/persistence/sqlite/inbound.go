@@ -11,6 +11,11 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
+// Slack roots share channel order and also precede replies in their own
+// thread. Replies in unrelated threads do not block each other.
+const sameInboundConversation = `x.connection_id=i.connection_id AND x.project_id=i.project_id
+ AND x.conversation=i.conversation AND (x.thread=i.thread OR (i.slack_root AND x.slack_root))`
+
 // A manual retry can put an earlier row back in front of a live handoff.
 // Check both sequence order and active claims, including at the write boundary
 // because changing a sibling row doesn't change the candidate's version.
@@ -18,8 +23,7 @@ const inboundEligible = `i.connection_id=?1
  AND ((i.status='pending' AND i.due<=?2) OR (i.status='processing' AND (i.due<=?2 OR i.lease<>?3)))
  AND NOT EXISTS (
    SELECT 1 FROM channel_inbound_events x
-   WHERE x.connection_id=i.connection_id AND x.project_id=i.project_id
-     AND x.conversation=i.conversation AND x.thread=i.thread
+   WHERE ` + sameInboundConversation + `
      AND x.status IN ('pending','processing')
      AND (x.seq<i.seq OR (x.seq>i.seq AND x.status='processing' AND x.lease=?3 AND x.due>?2))
  )`
@@ -54,10 +58,10 @@ func (s *ChannelStore) claimInboundCandidate(ctx context.Context, id, lease stri
 		}
 		// Fence any expired handoff overtaken by a manual retry. Its old
 		// claim must no longer authorize Accept after this transaction.
-		_, err = q.ExecContext(ctx, `UPDATE channel_inbound_events
+		_, err = q.ExecContext(ctx, `UPDATE channel_inbound_events AS x
  SET status='pending',claim='',lease='',due=?1,updated=?1,version=version+1
  WHERE connection_id=?2 AND project_id=?3 AND status='processing' AND (due<=?1 OR lease<>?4)
- AND (conversation,thread)=(SELECT conversation,thread FROM channel_inbound_events WHERE id=?5)`, now, id, project, lease, key)
+ AND EXISTS (SELECT 1 FROM channel_inbound_events i WHERE i.id=?5 AND `+sameInboundConversation+`)`, now, id, project, lease, key)
 		return err
 	})
 	if errors.Is(err, sql.ErrNoRows) {

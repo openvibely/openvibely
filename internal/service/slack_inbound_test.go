@@ -205,3 +205,63 @@ func TestSlackInboundFrozenProjects(t *testing.T) {
 	require.False(t, rows[0].Retryable)
 	require.Empty(t, calls)
 }
+
+func TestSlackInboundRootOrdering(t *testing.T) {
+	for _, kind := range []string{"mention", "channel", "im"} {
+		t.Run(kind, func(t *testing.T) {
+			p, _, env, ctx, project, calls := newSlackQueueFixture(t)
+			s := stagedSlack(t, p, "one", "a", true)
+			verifySlackFixture(t, s, "T1")
+			s.installation.lease = "lease-one"
+			r := p.channelMessageRouter
+			now := time.Now().Add(time.Minute)
+			r.inboundNow = func() time.Time { return now }
+			process := func() bool { return r.processInbound(ctx, "one", "lease-one", s.resumeSlack) }
+			send := func(ts, parent string) {
+				t.Helper()
+				acknowledged := false
+				ack := func() { acknowledged = true }
+				text := "<@U9> message " + ts
+				if kind == "mention" {
+					s.handleAppMention(ctx, "T1", slackevents.AppMentionEvent{User: "U1", Channel: "C1", TimeStamp: ts, ThreadTimeStamp: parent, Text: text}, ack)
+				} else {
+					ch := "C1"
+					if kind == "im" {
+						ch, text = "D1", "message "+ts
+					}
+					s.handleMessageEvent(ctx, "T1", slackevents.MessageEvent{User: "U1", Channel: ch, ChannelType: kind, TimeStamp: ts, ThreadTimeStamp: parent, Text: text}, ack)
+				}
+				require.True(t, acknowledged)
+			}
+			s.llmConfigRepo = slackMissingModel{env.LLMConfigs}
+			send("10.01", "")
+			require.True(t, process())
+			rows, err := r.InboundMessages(ctx, project)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Equal(t, "model selection failed", rows[0].Reason)
+			require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+			s.llmConfigRepo = env.LLMConfigs
+			send("11.01", "")
+			send("12.01", "10.01")
+			require.False(t, process(), "neither a later root nor an explicit reply may overtake the root")
+			now = time.Unix(rows[0].Due, 0)
+			require.True(t, process())
+			select {
+			case req := <-calls:
+				require.Equal(t, "message 10.01", req.Message)
+				require.Equal(t, "10.01", req.ReplyContext.SlackThreadTS)
+			case <-time.After(2 * time.Second):
+				t.Fatal("missing root delivery")
+			}
+			require.True(t, process())
+			require.True(t, process())
+			require.False(t, process())
+			pending, err := env.ThreadInputs.ListPendingForChat(ctx, project)
+			require.NoError(t, err)
+			require.Len(t, pending, 2)
+			require.Equal(t, "11.01", pending[0].SlackThreadTS)
+			require.Equal(t, "10.01", pending[1].SlackThreadTS)
+		})
+	}
+}
