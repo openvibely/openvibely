@@ -390,7 +390,33 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  assert(!picker().hidden && picker().options.length===2 && picker().value==='default','member picker');
  const identity=q('#org-members [data-user="`+user.UserID+`"] .org-identity');
  assert(identity.textContent.includes('Bob Jones') && identity.textContent.includes('bob') && identity.querySelector('.account-avatar').textContent==='BJ','member identity');
+ // Reject the layout on both switch paths. A later retry must save it before leaving.
+ const page=win(), fetchPage=page.fetch.bind(page), layout=page.openVibelyTaskTabs.snapshot();
+ let attempts=0,blocked=0,switches=0;
+ const toast=page.showToast;
+ page.showToast=(message,...args)=>{
+   if(message.includes('Could not save your open tabs'))blocked++;
+   toast?.(message,...args);
+ };
+ page.fetch=(url,opts)=>{
+   if(url==='/organization/switch')switches++;
+   if(url==='/ui/preferences' && opts?.body){
+     const body=JSON.parse(opts.body);
+     if(body.workspace_tabs && ++attempts<=2){
+       body.workspace_tabs.selected='missing-tab';
+       return fetchPage(url,{...opts,body:JSON.stringify(body)});
+     }
+   }
+   return fetchPage(url,opts);
+ };
+ page.openVibelySaveProjectPreferences({workspace_tabs:layout});
+ open();q('#account-org-list button:not([aria-current=true])').click();
+ await wait(()=>blocked===1,'rail switch after rejected save');
+ chooseOther();await wait(()=>blocked===2 && !picker().disabled,'settings switch after rejected save');
+ assert(!switches && attempts===2 && picker().value==='default','switch after rejected layout');
+ checkInvite(page.openVibelyTaskTabs.snapshot().tabs);
  chooseOther();await ready('Team Two');
+ assert(attempts===3 && switches===1,'retry before switching');
  assert(win().location.pathname==='/organization' && picker().value===win().currentAccount.org_id && q('#sidebar-org-badge').textContent==='TT','settings destination');
  const orgName=q('#org-name');orgName.value='Edited';orgName.dispatchEvent(new (win().Event)('input',{bubbles:true}));
  chooseOther();const prompt=q('#app_confirm_modal');assert(prompt.open,'discard organization edits');prompt.close();

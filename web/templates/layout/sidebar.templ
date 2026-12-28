@@ -103,12 +103,15 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     const recoveredPreferences = {...pendingPreferences};
                     window.openVibelyRecoveredProjectPreferences = recoveredPreferences;
                     let savingPreferences = null;
+                    // Keep rejected tabs for an explicit switch retry, never automatic replay.
+                    let rejectedTabs = null;
                     let preferenceRetry = null;
                     let preferenceRetryDelay = 1000;
                     function saveProjectPreferences(values) {
                         if (!preferenceAccountActive()) return;
                         Object.keys(values).forEach(function(key) {
                             if (!projectPreferenceFields.includes(key)) return;
+                            if (key === 'workspace_tabs') rejectedTabs = null;
                             pendingPreferences[key] = values[key];
                             const version = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
                             preferenceVersions[key] = version;
@@ -168,7 +171,10 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                 if (window.showToast) window.showToast('Could not save project preferences. Refresh and try again.', 'failed');
                             }
                             acknowledged.forEach(function(key) {
-                                if (preferenceVersions[key] === versions[key]) delete pendingPreferences[key];
+                                if (preferenceVersions[key] === versions[key]) {
+                                    if (key === 'workspace_tabs' && !response.ok) rejectedTabs = snapshot[key];
+                                    delete pendingPreferences[key];
+                                }
                                 try {
                                     const entry = JSON.parse(localStorage.getItem(preferenceOutboxPrefix + key));
                                     // Another window may have queued a newer last-save-wins update.
@@ -189,9 +195,10 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     // The session changes organization on the server. Finish the in-flight
                     // write and any layout queued behind it while it still belongs here.
                     window.flushWorkspaceBeforeSwitch = async function() {
+                        if (rejectedTabs) saveProjectPreferences({workspace_tabs: rejectedTabs});
                         if (savingPreferences) await savingPreferences;
                         if (Object.keys(pendingPreferences).length) await flushProjectPreferences();
-                        if (preferenceAccountActive() && pendingPreferences.workspace_tabs) {
+                        if (preferenceAccountActive() && (pendingPreferences.workspace_tabs || rejectedTabs)) {
                             throw Error('Could not save your open tabs. Please try again.');
                         }
                     };
