@@ -2081,6 +2081,10 @@ window.tabVisible=id=>{
 			b.click(`[data-workspace-tab="task:right"]`)
 			b.waitFor("right task active", `String(!!document.querySelector('[data-task-pane-slot=right]:not([hidden]) [data-task-pane]'))`, "true")
 			checkSelection("task:right")
+			const rightEditor = `document.querySelector('[data-task-pane-slot=right] [name=message]')`
+			b.waitFor("first open of saved tab focuses composer", `String(document.activeElement === `+rightEditor+`)`, "true")
+			b.typeText("hello")
+			b.waitFor("typing without clicking the composer", rightEditor+`.value`, "hello")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("left task active", `String(!!document.querySelector('[data-task-pane-slot=left]:not([hidden]) [data-task-pane]'))`, "true")
 			checkSelection("task:left")
