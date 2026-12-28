@@ -12,8 +12,12 @@
         if (paneTemplate || !template) return;
         const root = template.content.firstElementChild;
         [root, ...root.querySelectorAll('*')].forEach((el, index) => {
-            for (const {name,value} of el.attributes) {
-                if (value.includes('OV_')) bindings.push({index,name,value});
+            // Cold opens display this tree before the server verifies its owner.
+            // Strip placeholder IDs and action URLs once, before cloning it.
+            for (const {name,value} of Array.from(el.attributes)) {
+                if (!value.includes('OV_')) continue;
+                bindings.push({index,name,value});
+                el.removeAttribute(name);
             }
         });
         // The stream binder renders the seed, so the inline resume script is unnecessary.
@@ -73,12 +77,62 @@
         if (m.cards) pair.insertAdjacentHTML('beforeend', m.cards);
         messages.append(pair);
     }
-    function instantiate(pane, p) {
+    function clonePane() {
         const root = paneTemplate.cloneNode(true);
-        const nodes = [root, ...root.querySelectorAll('*')];
+        return {root, nodes:[root, ...root.querySelectorAll('*')]};
+    }
+    function blockSubmit(event) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }
+    function showLoading(pane, title) {
+        const spinner = document.createElement('div');
+        spinner.className = 'task-pane-loading';
+        // The opening shell is inert, so announce loading from its slot.
+        const status = paneTemplate ? pane.element : spinner;
+        status.setAttribute('role', 'status');
+        status.setAttribute('aria-label', 'Loading conversation');
+        if (!paneTemplate) {
+            pane.element.replaceChildren(spinner);
+            return;
+        }
+        const shell = clonePane();
+        const {root} = shell;
+        // Document handlers must not treat the opening pane as a live thread.
+        root.removeAttribute('data-task-pane');
+        root.inert = true;
+        root.setAttribute('hx-disable', '');
+        root.addEventListener('submit', blockSubmit, true);
+        root.querySelector('[data-breadcrumb-title]').textContent = title || 'Task';
+        const view = root.querySelector('[data-task-thread-view]');
+        view.removeAttribute('data-task-thread-view');
+        const messages = view.querySelector('[data-chat-transcript]');
+        const editor = view.querySelector('[name=message]');
+        editor.setAttribute('disabled', '');
+        view.querySelector('.chat-model-select .chat-custom-select-label').textContent = 'Loading models…';
+        // The checklist subscribes to its task in connectedCallback.
+        const checklist = view.querySelector('ov-task-checklist');
+        checklist?.remove();
+        messages.replaceWith(spinner);
+        pane.element.replaceChildren(root);
+        shell.finish = () => {
+            spinner.replaceWith(messages);
+            editor.removeAttribute('disabled');
+            if (checklist) view.querySelector('form.chat-input-container').before(checklist);
+            view.setAttribute('data-task-thread-view', '');
+            root.setAttribute('data-task-pane', '');
+            root.inert = false;
+            root.removeAttribute('hx-disable');
+            root.removeEventListener('submit', blockSubmit, true);
+        };
+        return shell;
+    }
+    function instantiate(pane, p, shell = clonePane()) {
+        const {root, nodes} = shell;
         const values = {OV_TASK:p.task, OV_PROJECT:p.project, OV_WORKSPACE:pane.workspace || p.project,
             OV_SUFFIX:p.suffix, OV_TITLE:p.title};
         for (const {index,name,value} of bindings) nodes[index].setAttribute(name, value.replace(token, key => values[key]));
+        shell.finish?.();
         root.dataset.paneClone = 'true';
         root.querySelector('[data-breadcrumb-title]').textContent = p.title;
         const view = root.querySelector('[data-task-thread-view]');
@@ -133,7 +187,7 @@
         return root;
     }
     function connect(element, root) {
-        element.replaceChildren(root);
+        if (root.parentNode !== element) element.replaceChildren(root);
         const runtime = root.querySelector('[id^=task-thread-runtime-]');
         const server = root.querySelector('[data-task-server-switch]');
         window.ovBindTaskBreadcrumb(root);
@@ -444,19 +498,19 @@
                     } else if (memory) {
                         pane.refreshPending = true;
                         reconcilePanels = mount(pane, instantiate(pane, memory))?.preparePanelRefresh();
-                    } else {
-                        const loading = document.createElement('div');
-                        loading.className = 'task-pane-loading';
-                        loading.setAttribute('role', 'status');
-                        loading.setAttribute('aria-label', 'Loading conversation');
-                        pane.element.replaceChildren(loading);
                     }
+                    let shell;
+                    const showPending = () => {
+                        if (!pane.loaded && !shell) shell = showLoading(pane, initialTask?.title || pane.ref.title ||
+                            document.querySelector('[data-task-list-row="' + CSS.escape(pane.ref.task_id) + '"] .task-list-title')?.textContent);
+                    };
                     const preview = pane.element.querySelector('[data-task-thread-view]');
                     const previewModel = cached || memory
                         ? preview?.querySelector('.chat-model-select')?.dataset.currentValue
                         : preview?.dataset.taskAgent || 'auto';
                     let html, snapshot;
                     if (document.readyState === 'loading' && !window.ovInitChatComposer) {
+                        showPending();
                         await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, {once:true}));
                         if (disposed || request.signal.aborted) return;
                     }
@@ -465,8 +519,11 @@
                     const bootstrap = paneTemplate && window.ovInitChatComposer && (!pane.loaded || pane.element.querySelector('[data-pane-clone]'));
                     if (bootstrap) {
                         try {
-                            const reply = await window.openVibelyLive?.paneSnapshot?.(pane.ref, 'open', {}, request.signal);
-                            if (reply && !request.signal.aborted) snapshot = reply;
+                            const reply = window.openVibelyLive?.paneSnapshot?.(pane.ref, 'open', {}, request.signal);
+                            if (reply) {
+                                showPending();
+                                snapshot = await reply;
+                            }
                         }
                         catch (_) { /* Retry through the task route, including move handoffs. */ }
                         if (disposed || request.signal.aborted || !pane.element.isConnected) return;
@@ -478,7 +535,9 @@
                             const headers = {'HX-Request':'true', 'X-Task-Pane':'1', 'X-OV-Pane-Blocks':previous?.key || 'init'};
                             if (bootstrap) headers['X-OV-Pane-Version'] = '2';
                             if (scripts) headers['X-OV-Chat-Scripts'] = scripts;
-                            response = await fetch(url, {signal: request.signal, headers, credentials:'same-origin'});
+                            const pending = fetch(url, {signal: request.signal, headers, credentials:'same-origin'});
+                            showPending();
+                            response = await pending;
                         } catch (error) {
                             // A transport failure need not displace an already usable draft.
                             if (pane.loaded) return;
@@ -542,7 +601,7 @@
                             }
                         }
                         if (!pane.loaded) {
-                            const root = instantiate(pane, p);
+                            const root = instantiate(pane, p, shell);
                             if (cache) savePane(cache, key, pane.ref, root, root.outerHTML);
                             mount(pane, root);
                         } else {
@@ -618,6 +677,8 @@
                     pane.element.replaceChildren(message, retry);
                 } finally {
                     if (pane.request === request) {
+                        pane.element.removeAttribute('role');
+                        pane.element.removeAttribute('aria-label');
                         pane.element.removeAttribute('aria-busy');
                         if (pane.loaded && !request.signal.aborted) pane.request = null;
                     }

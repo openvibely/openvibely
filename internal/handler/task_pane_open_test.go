@@ -186,7 +186,19 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
   if(ref.task_id===c&&mode==='open')return response.then(data=>new Promise(resolve=>release=()=>resolve(data)));
   return response;
  };
- click(a);assert(document.querySelector('.task-pane-loading'),'spinner');await wait(()=>input(a)?.closest('form')._chatInputInitialized);
+ const opening=(id,title)=>{
+  const slot=document.querySelector('[data-task-pane-slot="'+id+'"]:not([hidden])');
+  const spinner=slot.querySelector('.task-pane-loading'), editor=slot.querySelector('[name=message]'), crumb=slot.querySelector('[data-breadcrumb-title]');
+  assert(calls.some(([task,mode])=>task===id&&mode==='open'),'request not started');
+  assert(crumb?.textContent===title&&crumb.getBoundingClientRect().height,'immediate title '+title);
+  assert(editor?.disabled&&editor.closest('[inert]')&&editor.form.getBoundingClientRect().height&&!editor.form._chatInputInitialized,'visible inert composer');
+  assert(spinner?.getBoundingClientRect().height&&spinner.getBoundingClientRect().bottom<=editor.form.getBoundingClientRect().top+1,'spinner above composer');
+  assert(!editor.form.hasAttribute('hx-post')&&!editor.form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})),'premature send');
+  return editor;
+ };
+ click(a);const firstEditor=opening(a,'First OV_TASK <b>');await wait(()=>input(a)?.closest('form')._chatInputInitialized);
+ assert(firstEditor===input(a)&&!firstEditor.disabled&&!firstEditor.closest('[inert]')&&!root(a).querySelector('.task-pane-loading'),'first composer replaced');
+ assert(root(a).querySelector('ov-task-checklist').dataset.task===a,'checklist owner');
  const first=input(a).form, picker=first.querySelector('.chat-model-select');
  await wait(()=>resumeModels);
  assert(first.dataset.modelCatalogPending==='true'&&first.querySelector('[id$="-primary-action"] button[type=submit]').disabled,'cold catalog send lock');
@@ -220,7 +232,7 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  assert(input(b).value!==editor.value && input(b).id!==editor.id,'composer isolation');
  const schedule=root(b).querySelector('[id^=task-schedule-panel]');root(b).querySelector('[data-tab=details]').click();await wait(()=>root(b).querySelector('[id^=task-detail-metrics]'));
  root(b).querySelector('[data-tab=schedules]').click();assert(schedule.isConnected,'remounted schedule');
- click(c);await wait(()=>release);click(a);release();await wait(()=>input(a));assert(input(a)===editor&&editor.value==='private draft','lost editor');
+ click(c);const delayed=opening(c,'Delayed');await wait(()=>release);assert(opening(c,'Delayed')===delayed,'changed while waiting');click(a);release();await wait(()=>input(a));assert(input(a)===editor&&editor.value==='private draft','lost editor');
  const cache=openVibelyThreadCache,ref={project_id:'default',task_id:b};
  openVibelyTaskTabs.clearInactive();assert(!schedule.isConnected,'evict rendered');
  assert([...cache.pages.values()].some(page=>page.threadKey===cache.threadKey('default',b)),'missing html');
@@ -238,7 +250,7 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  let fallbackCatalog=false;
  window.fetch=(url,...args)=>{if(String(url).includes('/conversation/model-options?')&&String(url).includes('format=json'))fallbackCatalog=true;return fetchBefore(url,...args)};
  window.watchTaskCatalog=(req,pane)=>pane?.dataset.taskId===d?new Promise(()=>{}):watch(req,pane);
- click(d);await wait(()=>input(d)?.closest('form')._chatInputInitialized);assert(dropped&&!root(c)&&root(d).querySelector('[data-deferred-panel]'),'fallback');
+ click(d);const fallbackEditor=opening(d,'Fallback');await wait(()=>input(d)?.closest('form')._chatInputInitialized);assert(input(d)===fallbackEditor&&dropped&&!root(c)&&root(d).querySelector('[data-deferred-panel]'),'fallback');
  await wait(()=>reconnected&&fallbackCatalog&&!input(d).form.dataset.modelCatalogPending);
  window.fetch=fetchBefore;window.watchTaskCatalog=watch;
  assert(input(d).form.elements.reasoning_effort.value==='high'&&input(d).form.elements.service_tier.value==='priority','HTTP overrides');
