@@ -732,6 +732,12 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
  const pinnedEditor=await opened(pinned,'dedicated lead');
  window.taskWorkspaceFor(slot(pinned).querySelector('[data-task-pane]')).openPanel('chaining');
  await wait(()=>link(pinned)?.offsetWidth);
+ // Return to the retained tab before the live list catches up with the project switch.
+ const dedicated=openVibelyTaskTabs.snapshot().selected,other='` + other.ID + `';
+ document.querySelector('[data-project-tab="'+other+'"]').click();
+ await wait(()=>editor(a)&&row(a)&&openVibelyTasks.scope===other);
+ openVibelyTaskTabs.activate(dedicated);
+ assert(link(pinned)?.offsetWidth&&!openVibelyTasks.tasks.has(child),'expected visible Workflow before worker data');
  link(pinned).click();await opened(child,'dedicated Workflow worker');
  await wait(()=>link(child)?.offsetWidth);
  link(child).click();assert(await opened(pinned,'return to dedicated lead')===pinnedEditor,'lost dedicated editor');

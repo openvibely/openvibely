@@ -594,7 +594,7 @@
             if (url.searchParams.has('tab') && !viewNames.has(url.searchParams.get('tab'))) return false;
             return match[1];
         }
-        function openTaskLink(href) {
+        function openTaskLink(href, link = null) {
             const url = new URL(href, location.href);
             const id = taskLinkID(url);
             if (!id) return false;
@@ -602,7 +602,10 @@
             // Swarm workers are grouped under their lead and have no sidebar row.
             const live = window.openVibelyTasks;
             const project = ref?.project_id || document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]')?.dataset.taskOwnerProject ||
-                (live?.scope === select.value && live.tasks.get(id)?.project_id);
+                (live?.scope === select.value && live.tasks.get(id)?.project_id) ||
+                // A retained Workflow can be clickable before the live list switches projects.
+                // Swarm relationships stay within the owning project of this pane.
+                link?.closest('[data-swarm-workflow]')?.closest('[data-task-workspace-root]')?.dataset.projectId;
             if (!project) return false;
             const scope = url.searchParams.get('project_id');
             // Mentions name the task's own project even when the sidebar shows a shared project or All Projects.
@@ -634,7 +637,7 @@
                 if (!confirmNavigation(() => openSidebar(row))) return;
             } else {
                 const link = event.target.closest('a[hx-get^="/tasks/"][hx-target="#main-content"]:not([target]):not([download])');
-                if (!link || link.getAttribute('hx-get') !== link.getAttribute('href') || !openTaskLink(link.href)) return;
+                if (!link || link.getAttribute('hx-get') !== link.getAttribute('href') || !openTaskLink(link.href, link)) return;
                 // The intercepted click never reaches the menu's normal dismissal handler.
                 const menu = window.kanbanDropdownForTarget?.(link);
                 if (menu) window.closeKanbanMenu(menu, false);
