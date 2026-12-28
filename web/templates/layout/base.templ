@@ -7772,6 +7772,8 @@ templ MentionBadgeStyles() {
     <style>
         [data-task-mention], [data-user-mention], .ov-preview-mention { display:inline-block; max-width:100%; vertical-align:middle; overflow-wrap:anywhere; color:oklch(var(--p)); background:oklch(var(--p)/.12); border-radius:5px; padding:2px 4px; font-weight:500; line-height:1.35; }
         [data-task-mention], .ov-preview-mention { cursor:pointer; }
+        [data-task-mention] { max-width:min(32ch, 100%); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .ov-mention-editor [data-task-mention] { max-width:min(32ch, 100% - 4px); }
         /* Keep the badge within the text metrics WebKit uses for caret height. */
         .ov-mention-editor :is([data-user-mention],[data-task-mention]) { vertical-align:baseline; line-height:1.1; padding:0 2px; margin-inline:2px; border-radius:3px; box-shadow:0 0 0 2px oklch(var(--p)/.12); }
     </style>

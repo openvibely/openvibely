@@ -49,6 +49,7 @@
             if (ref.userID) chip.dataset.userMention = ref.userID;
             else {
                 chip.type = 'button';
+                chip.title = ref.title;
                 chip.dataset.taskMention = ref.id;
                 if (ref.project) chip.dataset.originProject = ref.project;
             }

@@ -284,6 +284,17 @@ window.SpeechRecognition = class {
  document.execCommand('insertText',false,'fresh');
  check(thread.value==='fresh','unexpected newline after clearing');
  const row=$('#messages');
+ const longTitle='Speed up uncached task opens with a reusable interface, WebSocket snapshots and on-demand Details';
+ const mention='['+longTitle+'](ov://task/t1)';
+ window.ovTaskMentions.render(row,'send '+mention+' for verification');
+ const longBadge=row.querySelector('[data-task-mention]');
+ check(longBadge.title===longTitle && window.ovTaskMentions.serialize(row)==='send '+mention+' for verification','lost full task title');
+ for(const width of [600,120]){
+   row.style.width=width+'px';
+   const style=getComputedStyle(longBadge);
+   check(longBadge.offsetWidth<=width && longBadge.scrollWidth>longBadge.clientWidth && style.textOverflow==='ellipsis' && style.whiteSpace==='nowrap' && style.overflow==='hidden','task mention should truncate at '+width);
+ }
+ row.style.width='';
  const title='🙂'.repeat(255);
  window.ovTaskMentions.render(row,'['+title+'ab](ov://task/t1)');
  check(window.ovTaskMentions.serialize(row)==='['+title+'…](ov://task/t1)','truncated Unicode title '+window.ovTaskMentions.serialize(row).slice(-24));
@@ -450,6 +461,6 @@ func TestTaskMentionTranscript(t *testing.T) {
 	var buf bytes.Buffer
 	require.NoError(t, taskMentionText("Ask @alice @lalalla npm install @types/node [alice](ov://user/person1) about [@bob](ov://task/t1) and `@code`").Render(t.Context(), &buf))
 	require.Contains(t, buf.String(), `Ask @alice @lalalla npm install @types/node <span data-user-mention="person1">alice</span> about `)
-	require.Contains(t, buf.String(), `data-task-mention="t1">@bob</button>`)
+	require.Contains(t, buf.String(), `title="@bob" data-task-mention="t1">@bob</button>`)
 	require.Equal(t, 1, bytes.Count(buf.Bytes(), []byte("data-user-mention")))
 }
