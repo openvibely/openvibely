@@ -1697,9 +1697,17 @@ func (r *AutomationRepo) RecordProjectionEvent(ctx context.Context, in persisten
 	// A replacement PR can take over review while GitHub is answering. Check
 	// under the write lock before recording any activity or transition.
 	if in.ActivityType == "pull_request_state" {
-		current, err := currentAutomationPullRequest(ctx, conn, in)
-		if err != nil || !current {
+		reviewKey, err := currentAutomationPullRequestReview(ctx, conn, in)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, nil
+		}
+		if err != nil {
 			return nil, nil, err
+		}
+		// Auto-PR records a review key per execution. A reopened PR can close
+		// again, but repeated checks of one review must count only once.
+		if in.Transition == models.AutomationTransitionFailed && reviewKey != "" {
+			in.EventKey = reviewKey + ":closed"
 		}
 	}
 	// Discovery admits new work after a provider read; it is not an outcome
@@ -3020,7 +3028,7 @@ const automationPullRequestFromSQL = `FROM task_pull_requests pr
 			ORDER BY (a.activity_type = 'open_pull_request') DESC, review.rowid DESC, a.started_at DESC, a.rowid DESC LIMIT 1
 		)`
 
-func currentAutomationPullRequest(ctx context.Context, exec sqlExecutor, in persistence.AutomationProjectionEvent) (bool, error) {
+func currentAutomationPullRequestReview(ctx context.Context, exec sqlExecutor, in persistence.AutomationProjectionEvent) (string, error) {
 	var taskID, pullID string
 	for _, resource := range in.Resources {
 		switch resource.ResourceType {
@@ -3030,11 +3038,14 @@ func currentAutomationPullRequest(ctx context.Context, exec sqlExecutor, in pers
 			pullID = resource.ResourceID
 		}
 	}
-	var current bool
-	err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 `+automationPullRequestFromSQL+`
-		WHERE t.project_id = ? AND pr.task_id = ? AND workflow.resource_id = ? COLLATE NOCASE)`,
-		in.Binding.AutomationID, in.Context.ProjectID, taskID, pullID).Scan(&current)
-	return current, err
+	var reviewKey string
+	err := exec.QueryRowContext(ctx, `SELECT COALESCE(review.event_key, '') `+automationPullRequestFromSQL+`
+		LEFT JOIN automation_transitions review ON review.work_item_id = ?
+			AND review.activity_id = workflow.activity_id AND review.state = 'waiting'
+		WHERE t.project_id = ? AND pr.task_id = ? AND workflow.resource_id = ? COLLATE NOCASE
+		ORDER BY review.rowid DESC LIMIT 1`,
+		in.Binding.AutomationID, in.Binding.WorkItemID, in.Context.ProjectID, taskID, pullID).Scan(&reviewKey)
+	return reviewKey, err
 }
 
 func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, projectID, automationID string, limit int) ([]models.AutomationPullRequest, error) {

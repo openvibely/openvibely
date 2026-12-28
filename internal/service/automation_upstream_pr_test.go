@@ -138,6 +138,39 @@ func TestAutomationReplacementPRTakesOverReview(t *testing.T) {
 	require.Equal(t, "open", latest.PRState)
 }
 
+func TestAutomationExternalRefreshCountsEachClosureAfterRepublication(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	f, task := newUpstreamReviewTask(t, ctx)
+	fork, err := ParseGitHubRepoURL(f.project.RepoURL)
+	require.NoError(t, err)
+	const url = "https://github.com/upstream/original/pull/77"
+	provider := &upstreamTrackingProvider{}
+	provider.pull = GitHubPullRequest{Number: 77, URL: url, State: "closed"}
+	external := NewAutomationExternalStateService(f.repo, f.stores.TaskPullRequests, f.stores.Projects, provider)
+	automationID := f.definition.Automation.ID
+	for i, run := range []string{"first", "after-reopen"} {
+		record := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 77, PRURL: url, PRState: "open"}
+		require.NoError(t, f.stores.TaskPullRequests.Upsert(ctx, record))
+		opts := githubIssueRuntimeOptions{ProjectID: f.project.ID, AutomationRepo: f.repo, ExecutionID: run}
+		result := &OpenTaskPullRequestResult{Created: i == 0, ReusedExistingRecord: i != 0, Record: record,
+			PullRequest: &GitHubPullRequest{Number: 77, URL: url, State: "open"}}
+		require.NoError(t, recordGitHubPullRequestOpened(ctx, opts, &fork, task, GitHubIssueActionRequest{IssueNumber: 42}, result))
+		require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: "waiting"}))
+
+		// Repeated checks of the same closure should record exactly one failure.
+		for range 2 {
+			now := time.Now().UTC()
+			require.NoError(t, f.stores.Fixtures.SetTaskPullRequestUpdatedAt(ctx, task.ID, now.Add(-time.Hour)))
+			_, err := external.Refresh(ctx, f.project.ID, automationID, now)
+			require.NoError(t, err)
+			require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: "failed"}), run)
+			count, err := f.stores.Fixtures.CountMatchingTransitions(ctx, storefixture.TransitionMatch{AutomationID: automationID, State: "failed"})
+			require.NoError(t, err)
+			require.Equal(t, i+1, count, run)
+		}
+	}
+}
+
 func TestAutomationReviewReturnsToReusedPullRequest(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	f, task := newUpstreamReviewTask(t, ctx)
