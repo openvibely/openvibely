@@ -49,6 +49,9 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 						<span class="badge badge-sm badge-warning">Configured</span>
 					}
 				</div>
+				if a.Warning != "" {
+					<p role="status" class="mt-2 text-sm text-warning">{ a.Warning }</p>
+				}
 			</div>
 		</div>
 	</div>

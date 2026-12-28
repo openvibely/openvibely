@@ -80,10 +80,15 @@ func (m *mailboxRuntime) Run(ctx context.Context, g channel.Generation) error {
 		if !assigned {
 			return channel.ErrTerminal
 		}
-		if err := m.base.pollOnce(ctx, m.cfg); err != nil {
+		var status emailPollStatus
+		if err := m.base.pollInbox(ctx, m.cfg, &status); err != nil {
 			return err
 		}
-		if !g.Pulse() {
+		var warning string
+		if status.verificationDelayed {
+			warning = "Sender verification delayed. Retrying automatically."
+		}
+		if !g.PulseWithWarning(warning) {
 			return channel.ErrConflict
 		}
 		select {

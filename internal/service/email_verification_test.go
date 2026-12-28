@@ -65,12 +65,14 @@ func TestEmailSignedRunAs(t *testing.T) {
 		require.NoError(t, dkim.Sign(&buf, strings.NewReader(raw), &dkim.SignOptions{Domain: domain, Selector: "test", Signer: priv}))
 		return buf.String()
 	}
+	var status emailPollStatus
 	poll := func(i uint32, raw string) *fakeEmailIMAPClient {
 		msg := testIMAPMessage(i, "Test", sender)
 		msg.Body = testIMAPBodySections(raw)
 		im := newFakeEmailIMAPClient(msg)
 		h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return im, nil }
-		require.NoError(t, h.svc.pollOnce(pctx, EmailRuntimeConfig{Address: c.Account}))
+		status = emailPollStatus{}
+		require.NoError(t, h.svc.pollInbox(pctx, EmailRuntimeConfig{Address: c.Account}, &status))
 		return im
 	}
 	check := func(pid string, n int) channel.Origin {
@@ -90,6 +92,7 @@ func TestEmailSignedRunAs(t *testing.T) {
 	require.False(t, poll(3, "Authentication-Results: mx.example.org; dkim=pass\r\nFrom: alice@example.com\r\nMessage-ID: <message-3@example.com>\r\n\r\nHello\r\n").seen[3])
 	recipient = "unrelated@example.org"
 	require.False(t, poll(7, mail(7, "example.com")).seen[7])
+	require.False(t, status.verificationDelayed)
 	recipient = c.Account
 	runs := map[string]string{}
 	h.svc.SetChannelChatRunner(func(ctx context.Context, req ChannelChatRunRequest) {
@@ -99,10 +102,12 @@ func TestEmailSignedRunAs(t *testing.T) {
 	good := mail(4, "example.com")
 	timeout = true
 	require.False(t, poll(4, good).seen[4])
+	require.True(t, status.verificationDelayed)
 	timeout = false
 	check(a, 0)
 	check(b, 0)
 	require.True(t, poll(4, good).seen[4])
+	require.False(t, status.verificationDelayed)
 	poll(4, good)
 	require.Equal(t, map[string]string{a: alice, b: bob}, runs)
 	o := check(a, 1)

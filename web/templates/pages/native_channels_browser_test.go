@@ -14,6 +14,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMailboxVerificationWarning(t *testing.T) {
+	const warning = "Sender verification delayed. Retrying automatically."
+	a := service.NativeAccount{Connection: channel.Connection{Provider: "email", Enabled: true}, Running: true, Warning: warning}
+	var buf bytes.Buffer
+	render := func() string {
+		buf.Reset()
+		require.NoError(t, nativeCard(defaultChannelsSettingsView("p"), a).Render(t.Context(), &buf))
+		return buf.String()
+	}
+	require.Regexp(t, `Connected</span></div>\s*<p role="status"[^>]*>Sender verification delayed. Retrying automatically.</p>`, render())
+	a.Warning = ""
+	require.NotContains(t, render(), warning)
+}
+
 func TestNativeChannelsBrowser(t *testing.T) {
 	v := defaultChannelsSettingsView("p")
 	v.NativeAvailable = true

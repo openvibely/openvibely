@@ -85,7 +85,12 @@ func TestChannelHundredRuntimes(t *testing.T) {
 	require.Equal(t, int32(8), failures.Load())
 	t.Logf("startup=%s allocated=%dB peak opens=%d queued at completion=%d retries=%d", startup, after.TotalAlloc-before.TotalAlloc, peak.Load(), len(generations), m.Status("0", 0).Retries)
 	require.Equal(t, "stalled", m.Status("1", time.Nanosecond).State)
+	require.True(t, stale.PulseWithWarning("delayed"))
+	require.Equal(t, "ready", m.Status("1", 0).State)
+	require.Equal(t, "delayed", m.Status("1", 0).Warning)
+	require.Empty(t, m.Status("2", 0).Warning)
 	require.True(t, stale.Pulse())
+	require.Empty(t, m.Status("1", 0).Warning)
 	all[1].Revision++
 	all[1].CredentialRef = "rotated"
 	require.NoError(t, m.Reload(all))

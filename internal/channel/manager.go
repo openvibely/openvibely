@@ -10,6 +10,7 @@ import (
 )
 
 type Health struct {
+	Warning                string
 	State                  string
 	Generation             uint64
 	LastSuccess, NextRetry time.Time
@@ -45,7 +46,10 @@ type Generation struct {
 	attempt uint64
 }
 
-func (g Generation) Pulse() bool {
+func (g Generation) Pulse() bool { return g.PulseWithWarning("") }
+
+// PulseWithWarning records a successful poll with an optional user-facing notice.
+func (g Generation) PulseWithWarning(warning string) bool {
 	m, s := g.manager, g.slot
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -53,6 +57,7 @@ func (g Generation) Pulse() bool {
 		return false
 	}
 	s.health.State = "ready"
+	s.health.Warning = warning
 	s.health.LastSuccess = time.Now()
 	// Opening alone does not prove the listener can process events.
 	s.health.Retries = 0

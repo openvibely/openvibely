@@ -26,6 +26,7 @@ import (
 	imapclient "github.com/emersion/go-imap/client"
 	_ "github.com/emersion/go-message/charset" // registers decoders for common non-UTF-8 charsets
 	messagemail "github.com/emersion/go-message/mail"
+	"github.com/emersion/go-msgauth/dkim"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
@@ -347,7 +348,13 @@ func (cfg EmailRuntimeConfig) Configured() bool {
 	return strings.TrimSpace(cfg.Address) != "" && strings.TrimSpace(cfg.Password) != "" && strings.TrimSpace(cfg.IMAPHost) != "" && strings.TrimSpace(cfg.SMTPHost) != ""
 }
 
+type emailPollStatus struct{ verificationDelayed bool }
+
 func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) error {
+	return s.pollInbox(ctx, cfg, &emailPollStatus{})
+}
+
+func (s *EmailService) pollInbox(ctx context.Context, cfg EmailRuntimeConfig, status *emailPollStatus) error {
 	if _, ok := ctx.Value(mailboxKey{}).(mailboxPoll); s.channelMessageRouter != nil && !ok {
 		return channel.ErrUnavailable
 	}
@@ -420,7 +427,7 @@ func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) err
 		for _, candidate := range unresolved {
 			uids = append(uids, candidate.UID)
 		}
-		messages, err := s.fetchEmailMessages(ctx, client, uids, cfg.SkipAttachments)
+		messages, err := s.fetchEmailMessages(ctx, client, uids, cfg.SkipAttachments, status)
 		if err != nil {
 			applog.Infof("[email] fetch messages failed: %v", err)
 			pollErr = err
@@ -899,10 +906,14 @@ func fetchEmailMessageMetadata(client emailIMAPClient, uids []uint32) ([]emailMe
 	return metadata, nil
 }
 
-func (s *EmailService) fetchEmailMessages(ctx context.Context, client emailIMAPClient, uids []uint32, skipAttachments bool) ([]fetchedEmailMessage, error) {
+func (s *EmailService) fetchEmailMessages(ctx context.Context, client emailIMAPClient, uids []uint32, skipAttachments bool, status *emailPollStatus) ([]fetchedEmailMessage, error) {
 	if s.requiresVerifiedEmailIdentity() {
 		return fetchEmailMessagesWithParser(client, uids, skipAttachments, func(msg *imap.Message, section *imap.BodySectionName, skip bool) (EmailInboundMessage, error) {
-			return s.parseSignedEmail(ctx, msg, section, skip)
+			in, err := s.parseSignedEmail(ctx, msg, section, skip)
+			if dkim.IsTempFail(err) {
+				status.verificationDelayed = true
+			}
+			return in, err
 		})
 	}
 	parseFn := s.parseIMAPMessageFn

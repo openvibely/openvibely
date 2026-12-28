@@ -56,6 +56,7 @@ type NativeAccount struct {
 	Assignment channel.Assignment
 	Running    bool
 	Status     string
+	Warning    string
 }
 
 func (r *ChannelMessageRouter) OpenNative(mail *EmailService, github *GitHubService, key string) {
@@ -139,6 +140,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 			}
 			running = running && status == ""
 		}
+		var warning string
 		var mailbox *MailboxSettings
 		if c.Provider == "email" && r.native.vault != nil {
 			if data, err := r.native.db.Mailbox(ctx, c); err == nil {
@@ -151,6 +153,8 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 			health := r.manager.Status(c.ID, 0)
 			running = health.State == "ready"
 			switch health.State {
+			case "ready":
+				warning = health.Warning
 			case "authentication_failed":
 				status = "Authentication failed"
 			case "backoff":
@@ -166,7 +170,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		}
 		c.Config = ""
 		c.CredentialRef = ""
-		out = append(out, NativeAccount{Connection: c, Assignment: a, Running: running, Status: status, Mailbox: mailbox})
+		out = append(out, NativeAccount{Connection: c, Assignment: a, Running: running, Status: status, Warning: warning, Mailbox: mailbox})
 	}
 	return out
 }
