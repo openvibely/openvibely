@@ -596,7 +596,10 @@
             const id = taskLinkID(url);
             if (!id) return false;
             const ref = host?.reference(id) || model.owner(id)?.tasks.find(task => task.task_id === id);
-            const project = ref?.project_id || document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]')?.dataset.taskOwnerProject;
+            // Swarm workers are grouped under their lead and have no sidebar row.
+            const live = window.openVibelyTasks;
+            const project = ref?.project_id || document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]')?.dataset.taskOwnerProject ||
+                (live?.scope === select.value && live.tasks.get(id)?.project_id);
             if (!project) return false;
             const scope = url.searchParams.get('project_id');
             // Mentions name the task's own project even when the sidebar shows a shared project or All Projects.

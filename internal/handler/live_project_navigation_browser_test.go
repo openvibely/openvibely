@@ -405,7 +405,11 @@ func TestLiveWebSocketBrowserSwarmWorkflow(t *testing.T) {
   const heading=root().querySelector('h3').getBoundingClientRect(), title=links[1].querySelector('[data-summary-title]').getBoundingClientRect();
   if(Math.abs(heading.left-title.left)>1 || root().scrollWidth>root().clientWidth+12)throw Error('inspector alignment');
   links[1].click();
+  const loading=document.querySelector('[data-task-pane-slot]:not([hidden]) .task-pane-loading');
+  const composer=loading?.closest('[data-task-pane-slot]').querySelector('[name=message]');
+  if(!composer?.disabled || !composer.form.offsetHeight)throw Error('missing Workflow loading composer');
   await wait(()=>root()?.innerText.includes('Swarm parent · In progress') && root().offsetWidth);
+  if(!composer.form.offsetHeight)throw Error('replaced Workflow composer');
   await change('completed');
   await wait(()=>root().innerText.includes('Swarm parent · Waiting'));
   root().querySelector('a').click();
@@ -462,6 +466,25 @@ func TestLiveWebSocketBrowserDynamicSwarmBoard(t *testing.T) {
  if(!details().open || document.querySelectorAll('#kanban-board .card').length!==2)throw Error('lost grouping');
  const links=details().querySelectorAll('a');
  if(!links[0].href.includes('/tasks/` + child.ID + `?') || !links[1].href.includes('/tasks/` + parent.ID + `?tab=changes') || links[1].textContent!=='Shared diff')throw Error('incorrect shared diff or conversation link');
+ const worker='` + child.ID + `', lead='` + parent.ID + `';
+ const slot=id=>document.querySelector('[data-task-pane-slot="'+id+'"]:not([hidden])');
+ const until=async fn=>{for(let i=0;i<240;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const open=async(link,id)=>{
+  link.click();
+  const editor=slot(id)?.querySelector('[name=message]');
+  if(!editor?.disabled || !editor.form.offsetHeight || !slot(id).querySelector('.task-pane-loading'))throw Error('missing loading composer '+id);
+  await until(()=>slot(id)?.querySelector('[data-task-pane]') && !slot(id).querySelector('.task-pane-loading'));
+  if(slot(id).querySelector('[name=message]')!==editor)throw Error('replaced composer');
+  return editor;
+ };
+ const workflow=id=>slot(id)?.querySelector('[data-swarm-workflow] a.inspector-summary');
+ const editor=await open(links[0],worker);
+ window.taskWorkspaceFor(slot(worker).querySelector('[data-task-pane]')).openPanel('chaining');
+ await until(()=>workflow(worker)?.offsetWidth);
+ await open(workflow(worker),lead);
+ await until(()=>workflow(lead)?.offsetWidth);
+ workflow(lead).click();
+ if(slot(worker)?.querySelector('[name=message]')!==editor || !editor.form.offsetHeight)throw Error('lost retained worker composer');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
 })();</script>`
