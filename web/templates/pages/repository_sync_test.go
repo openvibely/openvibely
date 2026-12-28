@@ -69,6 +69,7 @@ func TestBrowserFunctional_RepositorySync(t *testing.T) {
 		b.waitFor("cancel mirror", `String(!document.querySelector('[data-sync-run]').disabled)`, "true")
 		b.evaluate(`document.querySelector('[data-detail-property=trigger]').click();document.querySelector('#project-sync-picker [data-value=before_task]').click();document.querySelector('#edit-project-save-button').click();'ok'`)
 		b.waitFor("confirm automatic reset", `String(document.getElementById('app_confirm_modal').open)`, "true")
+		loads := b.loads
 		b.evaluate(`document.getElementById('app_confirm_modal').close('confirm');'ok'`)
 		select {
 		case form := <-saved:
@@ -79,5 +80,8 @@ func TestBrowserFunctional_RepositorySync(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("missing settings update")
 		}
+		// Saving reloads the page. Keep the browser alive until its response is
+		// fully loaded so teardown cannot interrupt the fixture server rendering it.
+		b.waitForPageLoad(loads)
 	})
 }

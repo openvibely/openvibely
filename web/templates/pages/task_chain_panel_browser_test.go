@@ -62,6 +62,9 @@ func TestBrowserFunctional_TaskChainPanel(t *testing.T) {
 				// native click helper does before measuring its target coordinates.
 				b.waitFor("page initialization complete", `document.readyState`, "complete")
 				b.evaluateAwait(`document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('settled')))))`)
+				if path != "/new?tab=chaining" {
+					b.waitFor("unused swarm section has no layout", `String((()=>{const section=document.querySelector('[data-worker-placeholder]');return !!section && section.hidden && section.getClientRects().length===0;})())`, "true")
+				}
 				b.evaluate(`window.chainHeadingTop=document.querySelector('#task-chain-panel h3').getBoundingClientRect().top; 'saved'`)
 				b.evaluate(`window.panelContentTop=document.querySelector("[data-chain-empty]").getBoundingClientRect().top; "saved"`)
 				waitAligned := func(label, selector, baseline string) {
