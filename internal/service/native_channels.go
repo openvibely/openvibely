@@ -130,6 +130,9 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 				if running {
 					health := r.manager.Status(c.ID, 2*time.Minute)
 					running = health.State == "ready"
+					if running && c.Provider == "slack" {
+						fields.ScopeWarning = health.Warning
+					}
 					if !running {
 						status = health.State
 					}
@@ -221,6 +224,7 @@ var ErrMailboxSettingsUnreadable = errors.New("Cannot decrypt mailbox settings. 
 
 type NativeChange struct {
 	consent                               *SlackConsent
+	slackCallback                         bool
 	redirect                              string
 	BotValues                             map[string]string
 	ID, Provider, Installation, Operation string

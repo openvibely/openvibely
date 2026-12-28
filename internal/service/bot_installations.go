@@ -188,6 +188,11 @@ func (b *botRuntime) Run(ctx context.Context, g channel.Generation) error {
 	if err := start(); err != nil {
 		return err
 	}
+	var warning string
+	if b.c.Provider == "slack" {
+		values, _ := b.settings.GetMany(ctx, []string{slackSettingScopes, SlackSettingBotTokenSource})
+		warning = slackScopeWarning(values[slackSettingScopes], values[SlackSettingBotTokenSource])
+	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	var lastPoll time.Time
@@ -206,7 +211,7 @@ func (b *botRuntime) Run(ctx context.Context, g channel.Generation) error {
 				}
 				lastPoll = latest
 			}
-		} else if !g.Pulse() {
+		} else if !g.PulseWithWarning(warning) {
 			return channel.ErrConflict
 		}
 		select {
@@ -232,13 +237,14 @@ func (b *botRuntime) Send(ctx context.Context, a channel.Action) channel.Result 
 }
 
 type BotFields struct {
+	ScopeWarning                                 string
 	Name, ClientID, Mode, Team                   string
 	Responses, Rich, HasToken, HasSecret, HasApp bool
 }
 
 func botFlag(value string) bool { return !strings.EqualFold(strings.TrimSpace(value), "false") }
 func botFields(c channel.Connection, v map[string]string) *BotFields {
-	return &BotFields{Name: c.DisplayName, ClientID: v[SlackSettingClientID], Mode: v[SlackSettingBotTokenSource], Team: v[SlackSettingTeamName], Responses: botFlag(v[c.Provider+"_send_responses"]), Rich: botFlag(v[TelegramSettingRichMessagesV2]), HasToken: v[c.Provider+"_bot_token"] != "" || v[SlackSettingBotTokenOverride] != "", HasSecret: v[SlackSettingClientSecret] != "", HasApp: v[SlackSettingAppToken] != ""}
+	return &BotFields{ScopeWarning: slackScopeWarning(v[slackSettingScopes], v[SlackSettingBotTokenSource]), Name: c.DisplayName, ClientID: v[SlackSettingClientID], Mode: v[SlackSettingBotTokenSource], Team: v[SlackSettingTeamName], Responses: botFlag(v[c.Provider+"_send_responses"]), Rich: botFlag(v[TelegramSettingRichMessagesV2]), HasToken: v[c.Provider+"_bot_token"] != "" || v[SlackSettingBotTokenOverride] != "", HasSecret: v[SlackSettingClientSecret] != "", HasApp: v[SlackSettingAppToken] != ""}
 }
 func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c channel.Connection, op NativeChange) error {
 	n := r.native
@@ -254,7 +260,7 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		c.Enabled = false
 	case "disconnect":
 		c.Enabled = false
-		for _, key := range []string{c.Provider + "_bot_token", SlackSettingClientSecret, SlackSettingAppToken, SlackSettingBotTokenOverride} {
+		for _, key := range []string{c.Provider + "_bot_token", SlackSettingClientSecret, SlackSettingAppToken, SlackSettingBotTokenOverride, slackSettingScopes} {
 			delete(v, key)
 		}
 	case "enable", "save", "test":
@@ -262,6 +268,9 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 			c.Enabled = true
 		}
 		if op.Operation != "enable" {
+			if c.Provider == "slack" && (op.slackCallback || op.BotValues[SlackSettingBotTokenOverride] != "" || op.BotValues[SlackSettingBotTokenSource] != "" && op.BotValues[SlackSettingBotTokenSource] != v[SlackSettingBotTokenSource]) {
+				delete(v, slackSettingScopes)
+			}
 			for k, value := range op.BotValues {
 				if value != "" && strings.HasPrefix(k, c.Provider+"_") {
 					v[k] = value
@@ -287,6 +296,7 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 					return err
 				}
 				op.consent = nil
+				op.slackCallback = true
 				op.BotValues = b.values
 				return r.ManageNative(ctx, project, op)
 			}
@@ -297,6 +307,9 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 			return channel.ErrAuthentication
 		}
 		defer bot.StopInstallation()
+		if op.slackCallback && len(missingSlackPermissionScopes(v[slackSettingScopes])) != 0 {
+			return ErrSlackReadScopes
+		}
 		if reconnect {
 			validate = bot.ValidateMember
 		}
@@ -443,6 +456,8 @@ func (r *ChannelMessageRouter) validateBots(ctx context.Context, project string,
 func HasBotAccounts(accounts []NativeAccount) bool {
 	return slices.ContainsFunc(accounts, func(a NativeAccount) bool { return a.Bot != nil })
 }
+
+var ErrSlackReadScopes = errors.New("Slack did not confirm the read scopes needed for Permissions. Check the Slack app’s bot scopes and reconnect.")
 
 // SlackConsent holds a private staged configuration until the one-time
 // callback has been authenticated by the existing Channels OAuth handler.

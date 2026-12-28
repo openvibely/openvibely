@@ -92,6 +92,9 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 						<span class="badge badge-sm badge-warning">Configured</span>
 					}
 				</div>
+				if a.Bot!=nil && a.Bot.ScopeWarning!="" {
+					<p role="status" class="mt-2 text-sm text-warning">{ a.Bot.ScopeWarning }</p>
+				}
 				if a.Warning != "" {
 					<p role="status" class="mt-2 text-sm text-warning">{ a.Warning }</p>
 				}
@@ -156,7 +159,13 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 				<div class="modal-action flex-wrap gap-2">
 					<button type="submit" style="order: 1" class="btn btn-sm btn-primary" name="operation" value="save">Save</button>
 					if provider=="slack" {
-						<button class="btn btn-sm" name="operation" value="oauth" data-connect hidden?={ a.Bot!=nil && a.Bot.Mode=="manual" }>Connect Slack</button>
+						<button class="btn btn-sm" name="operation" value="oauth" data-connect hidden?={ a.Bot!=nil && a.Bot.Mode=="manual" }>
+							if a.Bot!=nil && a.Bot.ScopeWarning!="" && a.Bot.Mode!="manual" {
+								Reconnect Slack
+							} else {
+								Connect Slack
+							}
+						</button>
 					}
 					if c.ID!="" {
 						<button class="btn btn-sm btn-ghost text-error" name="operation" formnovalidate?={ provider!="github" } value="disconnect">Disconnect</button>
@@ -183,6 +192,9 @@ templ botControls(id, provider string, bot *service.BotFields) {
 		<div class="alert alert-info mb-4 text-sm">
 			<div>
 				<p class="font-semibold">Use OAuth + Socket Mode</p>
+				if bot.ScopeWarning!="" {
+					<p class="mt-1 font-semibold">{ bot.ScopeWarning }</p>
+				}
 				<p class="mt-1 opacity-80">Configure `Client ID`, `Client Secret`, and `App-Level Token (xapp-...)`, then click Connect below.</p>
 				<p class="mt-1 opacity-80">If Slack blocks local OAuth with “use a complete URL beginning with https”, either use an HTTPS tunnel callback URL or select `Manual Override Token` mode with an `xoxb-...` token.</p>
 			</div>

@@ -416,7 +416,7 @@ func (s *SlackService) ConnectURL(ctx context.Context, redirectURI string) (stri
 
 	v := url.Values{}
 	v.Set("client_id", clientID)
-	v.Set("scope", "app_mentions:read,channels:history,groups:history,im:history,mpim:history,chat:write,im:write,files:read")
+	v.Set("scope", "app_mentions:read,channels:history,groups:history,im:history,mpim:history,chat:write,im:write,files:read,"+slackPermissionScopes)
 	v.Set("redirect_uri", redirectURI)
 	v.Set("state", state)
 	return "https://slack.com/oauth/v2/authorize?" + v.Encode(), nil
@@ -487,6 +487,7 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 		Error       string `json:"error"`
 		AppID       string `json:"app_id"`
 		AccessToken string `json:"access_token"`
+		Scope       string `json:"scope"`
 		BotUserID   string `json:"bot_user_id"`
 		Team        struct {
 			ID   string `json:"id"`
@@ -532,6 +533,7 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 	}
 	if s.installation != nil {
 		oauthSettings[slackSettingAppID] = payload.AppID
+		oauthSettings[slackSettingScopes] = strings.TrimSpace(payload.Scope)
 	}
 	if strings.TrimSpace(expected[SlackSettingSendResponses]) == "" {
 		oauthSettings[SlackSettingSendResponses] = "true"

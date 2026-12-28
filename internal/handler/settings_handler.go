@@ -1031,7 +1031,13 @@ func (h *Handler) handleSlackCallback(c echo.Context) error {
 	state := c.QueryParam("state")
 	if h.channelMessageRouter.ManagedBots() {
 		flow, ok := c.Get("channelFlow").(channelOAuthFlow)
-		if !ok || flow.slack.Finish(c.Request().Context(), code, state) != nil {
+		if !ok {
+			return echo.NewHTTPError(400, "Slack connection could not be verified")
+		}
+		if err := flow.slack.Finish(c.Request().Context(), code, state); err != nil {
+			if errors.Is(err, service.ErrSlackReadScopes) {
+				return echo.NewHTTPError(400, err.Error())
+			}
 			return echo.NewHTTPError(400, "Slack connection could not be verified")
 		}
 		return c.Redirect(http.StatusSeeOther, "/channels?project_id="+url.QueryEscape(flow.project))

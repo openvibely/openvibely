@@ -26,6 +26,36 @@ type slackInstallation struct {
 }
 
 const slackSettingAppID = "slack_app_id"
+const slackSettingScopes = "slack_granted_scopes"
+const slackPermissionScopes = "users:read,channels:read,groups:read,im:read,mpim:read"
+
+// A missing header means the grant is unknown. Never infer missing scopes
+// from the age of a token or from the scopes requested during OAuth.
+func missingSlackPermissionScopes(granted string) []string {
+	scopes := strings.FieldsFunc(granted, func(r rune) bool { return r == ',' || r == ' ' })
+	var missing []string
+	for _, scope := range strings.Split(slackPermissionScopes, ",") {
+		if !slices.Contains(scopes, scope) {
+			missing = append(missing, scope)
+		}
+	}
+	return missing
+}
+
+func slackScopeWarning(granted, mode string) string {
+	if strings.TrimSpace(granted) == "" {
+		return ""
+	}
+	missing := missingSlackPermissionScopes(granted)
+	if len(missing) == 0 {
+		return ""
+	}
+	action := "Reconnect Slack to verify users and conversations in Permissions."
+	if mode == SlackBotTokenSourceManual {
+		action = "Update the manual bot token to verify users and conversations in Permissions."
+	}
+	return action + " Missing scopes: " + strings.Join(missing, ", ") + "."
+}
 
 var slackAppPattern = regexp.MustCompile(`^xapp-[0-9]+-(A[A-Z0-9]+)-.+$`)
 
@@ -107,6 +137,7 @@ func (s *SlackService) VerifyInstallation(ctx context.Context) (string, string, 
 		values[SlackSettingTeamID] != "" && team != values[SlackSettingTeamID] || values[SlackSettingBotUserID] != "" && bot != values[SlackSettingBotUserID] {
 		return "", "", channel.ErrAuthentication
 	}
+	granted := strings.TrimSpace(identity.Header.Get("X-OAuth-Scopes"))
 	app := ""
 	if appToken != "" {
 		// Slack app-level tokens include their app ID. Verify the token with
@@ -121,7 +152,7 @@ func (s *SlackService) VerifyInstallation(ctx context.Context) (string, string, 
 		// For manual credentials, bots.info can also bind the token to its
 		// app when the existing grant includes users:read. Otherwise the
 		// socket callback must still identify this exact bot and workspace.
-		if slices.Contains(strings.Split(identity.Header.Get("X-OAuth-Scopes"), ","), "users:read") {
+		if slices.Contains(strings.Split(strings.ReplaceAll(granted, " ", ""), ","), "users:read") {
 			info, err := client.GetBotInfoContext(ctx, slack.GetBotInfoParameters{Bot: identity.BotID, TeamID: team})
 			if err != nil {
 				return "", "", slackVerifyError(err)
@@ -137,6 +168,9 @@ func (s *SlackService) VerifyInstallation(ctx context.Context) (string, string, 
 		}
 	}
 	update := map[string]string{SlackSettingTeamID: team, SlackSettingBotUserID: bot, SlackSettingTeamName: identity.Team}
+	if granted != "" {
+		update[slackSettingScopes] = granted
+	}
 	ok, err := s.settingsRepo.CompareAndSetMany(ctx, values, update, nil)
 	if err != nil {
 		return "", "", err

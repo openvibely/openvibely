@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/slack-go/slack"
 	"github.com/slack-go/slack/slackevents"
 	"github.com/slack-go/slack/socketmode"
@@ -23,8 +26,9 @@ import (
 // Only the in-process fake receives requests. Both workspaces deliberately
 // return the same team name, bot/user IDs, channel, file URL and thread.
 type slackInstallationFixture struct {
-	posts  chan string
-	socket string
+	posts       chan string
+	socket      string
+	checkScopes bool
 }
 
 func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -34,19 +38,35 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 	}
 	team := map[string]string{"a": "T1", "b": "T2", "rotated": "T1"}[token]
 	body := `{"ok":false,"error":"invalid_auth"}`
+	header := http.Header{"Content-Type": {"application/json"}}
 	switch req.URL.Path {
 	case "/api/oauth.v2.access":
 		body = `{"ok":true,"app_id":"A1","access_token":"rotated","bot_user_id":"U9","team":{"id":"T1","name":"Same"}}`
+		if f.checkScopes && req.FormValue("code") == "partial" {
+			body = `{"ok":true,"app_id":"A1","access_token":"a","bot_user_id":"U9","team":{"id":"T1","name":"Same"}}`
+		}
+	case "/api/bots.info":
+		body = `{"ok":true,"bot":{"id":"B9","user_id":"U9","app_id":"A1"}}`
 	case "/api/apps.connections.open":
 		if token == "xapp-1-A1-fixture" {
 			body = fmt.Sprintf(`{"ok":true,"url":%q}`, f.socket)
 		}
 	case "/api/auth.test":
+		if f.checkScopes {
+			scopes := "chat:write,channels:history,channels:read"
+			if token == "rotated" {
+				scopes += ", users:read,groups:read,im:read,mpim:read"
+			}
+			header.Set("X-OAuth-Scopes", scopes)
+		}
 		if team != "" {
 			body = fmt.Sprintf(`{"ok":true,"team":"Same","team_id":%q,"user_id":"U9","bot_id":"B9"}`, team)
 		}
 	case "/api/users.info":
 		body = `{"ok":true,"user":{"name":"Sam","id":"U1","team_id":"T1"}}`
+		if f.checkScopes && token != "rotated" {
+			body = `{"ok":false,"error":"missing_scope"}`
+		}
 	case "/api/conversations.info":
 		body = `{"ok":true,"channel":{"id":"C1","context_team_id":"T1","is_member":true}}`
 		if req.FormValue("channel") == "C2" {
@@ -65,7 +85,7 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 	default:
 		return nil, fmt.Errorf("unrecognized fake Slack API method")
 	}
-	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 }
 func newSlackInstallationFixture(t *testing.T, p *SlackService) *slackInstallationFixture {
 	t.Helper()
@@ -176,7 +196,7 @@ func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 func TestSlackInstallationOAuthStaging(t *testing.T) {
 	ctx := t.Context()
 	p := &SlackService{}
-	newSlackInstallationFixture(t, p)
+	newSlackInstallationFixture(t, p).checkScopes = true
 	draft := stagedSlack(t, p, "one", "old", true)
 	require.NoError(t, draft.settingsRepo.SetMany(ctx, map[string]string{SlackSettingClientID: "id", SlackSettingClientSecret: "secret", SlackSettingTeamID: "T2", SlackSettingSendResponses: "false"}))
 	url, err := draft.ConnectURL(ctx, "https://local.invalid/callback")
@@ -301,4 +321,63 @@ func TestSlackInstallationSocketAndEventIsolation(t *testing.T) {
 	cancel()
 	require.Eventually(t, func() bool { return !b.IsRunning() }, time.Second, time.Millisecond)
 	require.True(t, a.IsRunning())
+}
+
+func TestSlackInstallationPermissionConsent(t *testing.T) {
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	env := teststores.New(t)
+	db := env.ChannelConnections
+	r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	manager := channel.NewManager(2, db)
+	defer manager.Shutdown(ctx)
+	r.ConfigureConnections(db, manager, db.Authorize)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
+	r.OpenNative(&EmailService{}, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	p := &SlackService{}
+	fake := newSlackInstallationFixture(t, p)
+	fake.checkScopes = true
+	r.OpenBots(p, nil, nil)
+	const project = "default"
+	op := NativeChange{Provider: "slack", Operation: "save", Installation: "Studio", Assignment: channel.Assignment{Active: true, Default: true}, BotValues: map[string]string{SlackSettingBotToken: "a", SlackSettingBotTokenSource: SlackBotTokenSourceOAuth, SlackSettingClientID: "id", SlackSettingClientSecret: "secret", SlackSettingSendResponses: "false"}}
+	require.NoError(t, r.ManageNative(ctx, project, op))
+	account := func() NativeAccount {
+		accounts := r.NativeAccounts(ctx, project)
+		require.Len(t, accounts, 1)
+		return accounts[0]
+	}
+	a := account()
+	require.Contains(t, a.Bot.ScopeWarning, "Reconnect Slack")
+	require.Contains(t, a.Bot.ScopeWarning, "users:read")
+	require.NotContains(t, a.Bot.ScopeWarning, "channels:read")
+	require.Eventually(t, func() bool { return manager.Status(a.Connection.ID, 0).Warning == a.Bot.ScopeWarning }, 3*time.Second, 10*time.Millisecond)
+	save := func(field, id string) error {
+		snap := nativePolicy(t, ctx, db, project, "slack")
+		_, err := r.Permissions(ctx, project, []channel.Changes{{Provider: "slack", Version: snap.Version, Edits: []channel.Edit{nativeList(a.Connection.ID, field, id)}}}, true)
+		return err
+	}
+	require.NoError(t, save("inbound.channel", "C1"))
+	require.ErrorIs(t, save("inbound.sender", "U1"), channel.ErrInvalidPolicy)
+	op.ID, op.Revision, op.Assignment = a.Connection.ID, a.Connection.Revision, a.Assignment
+	op.BotValues = map[string]string{SlackSettingBotTokenSource: SlackBotTokenSourceOAuth}
+	reconnect := func(code string) error {
+		flow, err := r.BeginSlackConsent(ctx, project, "https://local.invalid/callback", op)
+		require.NoError(t, err)
+		dest, err := url.Parse(flow.URL)
+		require.NoError(t, err)
+		require.ElementsMatch(t, strings.Split("app_mentions:read,channels:history,groups:history,im:history,mpim:history,chat:write,im:write,files:read,users:read,channels:read,groups:read,im:read,mpim:read", ","), strings.Split(dest.Query().Get("scope"), ","))
+		return flow.Finish(ctx, code, dest.Query().Get("state"))
+	}
+	require.ErrorIs(t, reconnect("partial"), ErrSlackReadScopes)
+	require.Equal(t, a.Connection.Revision, account().Connection.Revision)
+	require.NoError(t, reconnect("complete"))
+	restored := account()
+	require.Equal(t, a.Connection.ID, restored.Connection.ID)
+	require.True(t, restored.Assignment.Active && restored.Assignment.Default)
+	require.False(t, restored.Bot.Responses)
+	require.Empty(t, restored.Bot.ScopeWarning)
+	require.NoError(t, save("inbound.sender", "U1"))
+	require.Equal(t, []channel.Member{{ID: "C1"}}, nativePolicy(t, ctx, db, project, "slack").Accounts[0].Values["inbound.channel"].Members)
+	require.Empty(t, fake.posts)
+	require.Empty(t, slackScopeWarning("", SlackBotTokenSourceOAuth))
+	require.Contains(t, slackScopeWarning("chat:write", SlackBotTokenSourceManual), "manual bot token")
 }
