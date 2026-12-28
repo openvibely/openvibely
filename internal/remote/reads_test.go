@@ -99,7 +99,7 @@ var writeMethods = map[string][]string{
 		"UpdateStatus",
 	},
 	"TaskPullRequests": {
-		"MarkAutomationRefreshed", "SavePendingHead", "SetNeedsRepublish", "Upsert",
+		"MarkAutomationRefreshed", "RefreshStateIfCurrent", "SavePendingHead", "SetNeedsRepublish", "Upsert",
 	},
 	"Tasks": {
 		"SaveTaskChecklist",

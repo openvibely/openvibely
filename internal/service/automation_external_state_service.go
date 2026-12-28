@@ -109,12 +109,12 @@ func (s *AutomationExternalStateService) refreshAfterValidation(ctx context.Cont
 				state = "merged"
 			}
 			if !differentPR {
-				pull.PRState = state
-				if strings.TrimSpace(live.URL) != "" {
-					pull.PRURL = strings.TrimSpace(live.URL)
-				}
-				if err := s.pulls.Upsert(ctx, &pull.TaskPullRequest); err != nil {
+				updated, err := s.pulls.RefreshStateIfCurrent(ctx, pull.TaskID, number, pull.PRURL, state, strings.TrimSpace(live.URL))
+				if err != nil {
 					return models.AutomationExternalState{}, err
+				}
+				if !updated {
+					continue // Another publication changed the link during the GitHub request.
 				}
 			}
 		}

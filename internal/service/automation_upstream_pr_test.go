@@ -136,3 +136,46 @@ func TestAutomationReplacementPRTakesOverReview(t *testing.T) {
 	require.Equal(t, manual.PRURL, latest.PRURL)
 	require.Equal(t, "open", latest.PRState)
 }
+
+func TestAutomationExternalRefreshPreservesConcurrentPublication(t *testing.T) {
+	const original = "https://github.com/upstream/original/pull/77"
+	for _, tc := range []struct {
+		name           string
+		number         int
+		url, wantState string
+	}{
+		{"manual PR", 87, "https://github.com/example/runtime/pull/87", "open"},
+		{"same number in fork", 77, "https://github.com/example/runtime/pull/77", "open"},
+		{"new push to same PR", 77, original, "merged"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+			f, task := newUpstreamReviewTask(t, ctx)
+			fork, err := ParseGitHubRepoURL(f.project.RepoURL)
+			require.NoError(t, err)
+			pulls := f.stores.TaskPullRequests
+			record := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 77, PRURL: original, PRState: "open", PublishedHeadSHA: "old"}
+			require.NoError(t, pulls.Upsert(ctx, record))
+			opts := githubIssueRuntimeOptions{ProjectID: f.project.ID, AutomationRepo: f.repo}
+			result := &OpenTaskPullRequestResult{Created: true, Record: record, PullRequest: &GitHubPullRequest{Number: 77, URL: original, State: "open"}}
+			require.NoError(t, recordGitHubPullRequestOpened(ctx, opts, &fork, task, GitHubIssueActionRequest{IssueNumber: 42}, result))
+			now := time.Now().UTC()
+			require.NoError(t, f.stores.Fixtures.SetTaskPullRequestUpdatedAt(ctx, task.ID, now.Add(-time.Hour)))
+			provider := &fakeGitHubIssueRuntimeProvider{getPullRequestFn: func(ctx context.Context, repo *GitHubRepoRef, number int) (*GitHubPullRequest, error) {
+				require.Equal(t, "upstream/original", repo.FullName)
+				require.Equal(t, 77, number)
+				// Publish while the status request is in flight, before GitHub responds.
+				require.NoError(t, pulls.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: tc.number, PRURL: tc.url, PRState: "open", PublishedHeadSHA: "new"}))
+				return &GitHubPullRequest{Number: 77, URL: original, State: "closed", Merged: true}, nil
+			}}
+			_, err = NewAutomationExternalStateService(f.repo, pulls, f.stores.Projects, provider).Refresh(ctx, f.project.ID, f.definition.Automation.ID, now)
+			require.NoError(t, err)
+			latest, err := pulls.GetByTaskID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, tc.url, latest.PRURL)
+			require.Equal(t, tc.number, latest.PRNumber)
+			require.Equal(t, tc.wantState, latest.PRState)
+			require.Equal(t, "new", latest.PublishedHeadSHA)
+		})
+	}
+}

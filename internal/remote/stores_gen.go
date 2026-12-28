@@ -674,6 +674,7 @@ var paramNames = map[string]map[string][]string{
 		"GetPendingHead":          {"taskID", "repoURL", "branch"},
 		"ListOpenByProjectID":     {"projectID"},
 		"MarkAutomationRefreshed": {"taskID"},
+		"RefreshStateIfCurrent":   {"taskID", "number", "expectedURL", "state", "liveURL"},
 		"SavePendingHead":         {"taskID", "repoURL", "branch", "sha"},
 		"SetNeedsRepublish":       {"taskID", "needsRepublish"},
 		"Upsert":                  {"pr"},
@@ -5025,6 +5026,13 @@ func (s *TaskPullRequestStore) MarkAutomationRefreshed(ctx context.Context, a1 s
 		return
 	}
 	return s.local.MarkAutomationRefreshed(ctx, a1)
+}
+
+func (s *TaskPullRequestStore) RefreshStateIfCurrent(ctx context.Context, a1 string, a2 int, a3 string, a4 string, a5 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "RefreshStateIfCurrent", []any{a1, a2, a3, a4, a5}, func() []any { r0, r1 = s.local.RefreshStateIfCurrent(ctx, a1, a2, a3, a4, a5); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.RefreshStateIfCurrent(ctx, a1, a2, a3, a4, a5)
 }
 
 func (s *TaskPullRequestStore) SavePendingHead(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 error) {

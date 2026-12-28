@@ -98,13 +98,35 @@ func (r *TaskPullRequestRepo) Upsert(ctx context.Context, pr *models.TaskPullReq
 	if err != nil {
 		return err
 	}
+	r.notifyBoard(ctx, pr.TaskID)
+	return nil
+}
+
+// RefreshStateIfCurrent checks the original link in the same write as the status
+// update. PR numbers alone can match across the fork and its upstream.
+func (r *TaskPullRequestRepo) RefreshStateIfCurrent(ctx context.Context, taskID string, number int, expectedURL, state, liveURL string) (bool, error) {
+	result, err := execBoundSQLite(ctx, r.db, `UPDATE task_pull_requests
+		SET pr_state = ?, pr_url = COALESCE(NULLIF(?, ''), pr_url), updated_at = datetime('now')
+		WHERE task_id = ? AND pr_number = ? AND pr_url = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", true),
+		state, liveURL, taskID, number, expectedURL)
+	if err != nil {
+		return false, fmt.Errorf("refreshing task pull request: %w", err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil || updated == 0 {
+		return false, err
+	}
+	r.notifyBoard(ctx, taskID)
+	return true, nil
+}
+
+func (r *TaskPullRequestRepo) notifyBoard(ctx context.Context, taskID string) {
 	if r.broadcaster != nil {
-		event := events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: pr.TaskID}
-		if err := r.db.QueryRowContext(ctx, `SELECT project_id, title, status, category FROM tasks WHERE id = ?`, pr.TaskID).Scan(&event.ProjectID, &event.TaskName, &event.Status, &event.Category); err == nil {
+		event := events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: taskID}
+		if err := r.db.QueryRowContext(ctx, `SELECT project_id, title, status, category FROM tasks WHERE id = ?`, taskID).Scan(&event.ProjectID, &event.TaskName, &event.Status, &event.Category); err == nil {
 			r.broadcaster.Publish(event)
 		}
 	}
-	return nil
 }
 
 // Advance the refresh cursor without overwriting a different PR in View PR.
