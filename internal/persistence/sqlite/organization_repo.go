@@ -237,6 +237,17 @@ func (r *OrganizationRepo) SaveOrganizationSettings(ctx context.Context, actor, 
 		return nil
 	})
 }
+
+// Use the same membership order for a fresh login and a session whose
+// selected organization is being removed.
+func preferredMembership(ctx context.Context, tx sqlExecutor, userID, exclude string) (string, error) {
+	var org string
+	err := tx.QueryRowContext(ctx, `SELECT m.org_id FROM org_memberships m
+ LEFT JOIN user_preferences p ON p.user_id=m.user_id AND p.key='account.last_org'
+ WHERE m.user_id=? AND m.org_id<>? ORDER BY (m.org_id=p.value) DESC,(m.org_id='default') DESC,m.org_id LIMIT 1`, userID, exclude).Scan(&org)
+	return org, err
+}
+
 func (r *OrganizationRepo) ChangeMember(ctx context.Context, actor, id, role string, remove bool) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		actorRole, err := orgActor(ctx, tx, actor)
@@ -277,14 +288,19 @@ func changeOrgMember(ctx context.Context, tx sqlExecutor, actor, actorRole, id, 
 		}
 	}
 	if remove {
-		var other bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM org_memberships WHERE user_id=? AND org_id<>?)`, id, activeOrg(ctx)).Scan(&other); err != nil {
-			return err
-		}
-		if !other {
+		fallback, lookupErr := preferredMembership(ctx, tx, id, activeOrg(ctx))
+		if errors.Is(lookupErr, sql.ErrNoRows) {
 			if err := protectLastServerAdmin(ctx, tx, id); err != nil {
 				return err
 			}
+			_, err = tx.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id=?`, id)
+		} else if lookupErr != nil {
+			return lookupErr
+		} else {
+			_, err = tx.ExecContext(ctx, `UPDATE user_sessions SET org_id=? WHERE user_id=? AND org_id=?`, fallback, id, activeOrg(ctx))
+		}
+		if err != nil {
+			return err
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM org_memberships WHERE org_id=? AND user_id=?`, activeOrg(ctx), id)
 	} else {
@@ -310,7 +326,6 @@ func changeOrgMember(ctx context.Context, tx sqlExecutor, actor, actorRole, id, 
 		if _, err = tx.ExecContext(ctx, `DELETE FROM project_members WHERE user_id=? AND project_id IN (SELECT project_id FROM project_organizations WHERE org_id=?)`, id, activeOrg(ctx)); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM user_sessions WHERE user_id=? AND org_id=?`, id, activeOrg(ctx))
 	}
 	return err
 }
@@ -459,9 +474,8 @@ func (r *OrganizationRepo) CreateSession(ctx context.Context, hash, id string, e
 		_, scoped := models.PrincipalFromContext(ctx)
 		_, maintenance := persistence.MaintenanceOrg(ctx)
 		if verifiedHash != nil && !scoped && !maintenance {
-			err := tx.QueryRowContext(ctx, `SELECT m.org_id FROM org_memberships m
- LEFT JOIN user_preferences p ON p.user_id=m.user_id AND p.key='account.last_org'
- WHERE m.user_id=? ORDER BY (m.org_id=p.value) DESC,(m.org_id='default') DESC,m.org_id LIMIT 1`, id).Scan(&org)
+			var err error
+			org, err = preferredMembership(ctx, tx, id, "")
 			if errors.Is(err, sql.ErrNoRows) {
 				return persistence.ErrOrgDenied
 			}

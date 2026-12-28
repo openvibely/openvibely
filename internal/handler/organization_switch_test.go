@@ -75,6 +75,29 @@ func TestOrganizationCreationInstallsStandaloneSkills(t *testing.T) {
 	require.ElementsMatch(t, bundled, installed)
 }
 
+func TestOrganizationRemovalKeepsOtherTabSignedIn(t *testing.T) {
+	tc, e := organizationTestApp(t, true)
+	s := tc.handler.organizationSvc
+	owner := orgCookie(t, orgRequest(e, "POST", "/login", url.Values{"username": {"alice"}, "password": {"alice-password-long"}}, nil))
+	invite, err := s.Invite(t.Context(), models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	bob := orgCookie(t, orgRequest(e, "POST", "/invite", url.Values{"token": {invite}, "username": {"bob"}, "password": {"bobs-long-password"}}, nil))
+	require.Equal(t, http.StatusOK, orgRequest(e, "POST", "/organization/create", url.Values{"name": {"Studio"}}, bob).Code)
+	studio, err := s.Session(t.Context(), bob.Value)
+	require.NoError(t, err)
+	require.NotNil(t, studio)
+	require.Equal(t, http.StatusOK, orgRequest(e, "POST", "/organization/switch", url.Values{"org_id": {models.DefaultOrgID}}, bob).Code)
+	require.Equal(t, http.StatusSeeOther, orgRequest(e, "POST", "/organization/members/"+studio.UserID, url.Values{"action": {"remove"}}, owner).Code)
+
+	// Reuse the same browser cookie for both tabs and a fresh visit.
+	require.Equal(t, http.StatusForbidden, orgRequest(e, "GET", "/auth/me?ov_org=default", nil, bob).Code)
+	for _, path := range []string{"/auth/me?ov_org=" + studio.OrgID, "/auth/me"} {
+		me := orgRequest(e, "GET", path, nil, bob)
+		require.Equal(t, http.StatusOK, me.Code)
+		require.Contains(t, me.Body.String(), `"org_id":"`+studio.OrgID+`"`)
+	}
+}
+
 func TestOrganizationSwitchAndInvite(t *testing.T) {
 	tc, e := organizationTestApp(t, true)
 	s := tc.handler.organizationSvc

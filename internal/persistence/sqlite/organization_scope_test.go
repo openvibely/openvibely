@@ -122,6 +122,17 @@ func TestOrganizationMembershipScope(t *testing.T) {
 	require.NoError(t, r.ChangeMember(bob, "bob", alice, "", true))
 	_, err = r.Members(other)
 	require.ErrorIs(t, err, persistence.ErrOrgDenied)
+	// Both tabs share one token. Only the removed membership stops working.
+	for _, scope := range []context.Context{ctx, persistence.WithTabOrganization(ctx, models.DefaultOrgID)} {
+		current, err = s.Session(scope, secondary)
+		require.NoError(t, err)
+		require.NotNil(t, current)
+		require.Equal(t, models.DefaultOrgID, current.OrgID)
+		require.Equal(t, "owner", current.Role)
+	}
+	current, err = s.Session(persistence.WithTabOrganization(ctx, "second"), secondary)
+	require.NoError(t, err)
+	require.Nil(t, current)
 	var project string
 	require.NoError(t, db.QueryRow(`SELECT group_concat(project_id) FROM project_members WHERE user_id=?`, alice).Scan(&project))
 	require.Equal(t, "default", project)
@@ -148,7 +159,8 @@ func TestOrganizationMembershipScope(t *testing.T) {
 	require.NoError(t, err)
 	current, err = s.Session(ctx, secondary)
 	require.NoError(t, err)
-	require.Nil(t, current, "rejoining cannot restore a revoked session")
+	require.NotNil(t, current)
+	require.Equal(t, models.DefaultOrgID, current.OrgID, "rejoining must not move the existing session")
 	current, err = s.Session(ctx, primary)
 	require.NoError(t, err)
 	require.True(t, current.IsServerAdmin)
