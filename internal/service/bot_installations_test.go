@@ -29,8 +29,9 @@ func (b *simulatedBot) VerifyInstallation(ctx context.Context) (string, string, 
 func (b *simulatedBot) StartInstallation() error { return nil }
 func (b *simulatedBot) StopInstallation()        {}
 func (b *simulatedBot) IsRunning() bool          { return true }
-func (b *simulatedBot) ValidateMember(_ context.Context, field, id string) error {
-	if id == "invalid" {
+func (b *simulatedBot) ValidateMember(ctx context.Context, field, id string) error {
+	token, _ := b.settings.Get(ctx, b.provider+"_bot_token")
+	if id == "invalid" || token == "222" && (id == "C404" || id == "404" || id == "-404") {
 		return channel.ErrUnavailable
 	}
 	return nil
@@ -193,18 +194,115 @@ func TestBotInstallations(t *testing.T) {
 			op.Revision++
 			op.Assignment, err = db.Assignment(ctx, project, op.ID)
 			require.NoError(t, err)
+			field := "inbound." + kind
+			blocked := map[string]string{"slack": "C404", "discord": "404", "telegram": "-404"}[provider]
+			first, next := destination+"1", destination+"2"
+			require.NoError(t, save(nativeMode(field, "list"), nativeList("", field, first)))
+			op.Operation = "disable"
+			require.NoError(t, r.ManageNative(ctx, project, op))
+			op.Revision++
+			op.Assignment, err = db.Assignment(ctx, project, op.ID)
+			require.NoError(t, err)
+			require.Empty(t, r.UpgradeBots(t.Context(), env.Settings, ""))
+			paused := nativePolicy(t, ctx, db, project, provider)
+			require.Len(t, paused.Accounts, 2)
+			require.ErrorIs(t, save(nativeList("", field, blocked)), channel.ErrInvalidPolicy, "paused bot still validates")
+			require.NoError(t, save(nativeList("", field, destination)))
+			paused = nativePolicy(t, ctx, db, project, provider)
 			op.Operation = "disconnect"
 			require.NoError(t, r.ManageNative(ctx, project, op))
+			// Exercise the pre-marker storage format and an idempotent startup repair.
+			require.Len(t, nativePolicy(t, ctx, db, project, provider).Accounts, 1)
+			inventory, err := db.Desired(ctx)
+			require.NoError(t, err)
+			var detached channel.Connection
+			for _, c := range inventory {
+				if c.ID == op.ID {
+					detached = c
+				}
+			}
+			sealed, err := r.native.db.Mailbox(ctx, detached)
+			require.NoError(t, err)
+			detached.Config = `{}`
+			assignment, err := db.Assignment(ctx, project, op.ID)
+			require.NoError(t, err)
+			require.NoError(t, r.native.db.SaveNative(ctx, project, detached, assignment, sealed, false))
+			detached.Revision++
+			op.Revision++
+			for range 2 {
+				require.Empty(t, r.UpgradeBots(t.Context(), env.Settings, ""))
+			}
+			disconnected := nativePolicy(t, ctx, db, project, provider)
+			require.Len(t, disconnected.Accounts, 1)
+			require.Equal(t, old, disconnected.Accounts[0].ID)
+			require.NotEqual(t, paused.Version, disconnected.Version)
+			edits := []channel.Edit{nativeList("", field, next), nativeList("", field, blocked)}
+			preview, err := r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: disconnected.Version, Edits: edits}}, false)
+			require.NoError(t, err)
+			require.Len(t, preview[0].Defaults[field].Members, 4)
+			require.Len(t, nativePolicy(t, ctx, db, project, provider).Defaults[field].Members, 2)
+			require.NoError(t, save(edits...))
 			_, err = db.Resolve(ctx, project, provider, "")
 			require.Error(t, err, "disabled default must block implicit sends")
 			ready(old)
 			op.Revision++
 			op.Assignment, err = db.Assignment(ctx, project, op.ID)
 			require.NoError(t, err)
+			// A policy edit during the provider lookup must abort the stale reconnect.
+			changed := false
+			err = r.native.db.ReconnectBot(ctx, project, detached, op.Assignment, sealed, func(context.Context, string, string) error {
+				if !changed {
+					changed = true
+					require.NoError(t, save(nativeList("", field, destination+"3")))
+				}
+				return nil
+			})
+			require.ErrorIs(t, err, channel.ErrConflict)
+			require.Len(t, nativePolicy(t, ctx, db, project, provider).Accounts, 1)
+			require.NoError(t, db.Assign(ctx, other.ID, old, true, false, 0))
+			require.NoError(t, db.Assign(ctx, other.ID, op.ID, true, false, 0))
+			otherSnap := nativePolicy(t, ctx, db, other.ID, provider)
+			require.Len(t, otherSnap.Accounts, 1)
+			_, err = r.Permissions(ctx, other.ID, []channel.Changes{{Provider: provider, Version: otherSnap.Version, Edits: []channel.Edit{nativeList("", field, destination+"4")}}}, true)
+			require.NoError(t, err)
 			op.Operation = "save"
 			op.BotValues[token] = "222"
 			require.NoError(t, r.ManageNative(ctx, project, op))
 			ready(op.ID)
+			otherSnap = nativePolicy(t, ctx, db, other.ID, provider)
+			require.Len(t, otherSnap.Accounts, 2)
+			for _, a := range otherSnap.Accounts {
+				require.Equal(t, []channel.Member{{ID: destination + "4"}}, a.Values[field].Members)
+				require.Empty(t, a.Values[field].UnverifiedIDs)
+			}
+			restored := nativePolicy(t, ctx, db, project, provider)
+			require.Len(t, restored.Accounts, 2)
+			for _, a := range restored.Accounts {
+				v := a.Values[field]
+				require.True(t, v.InheritsList)
+				require.Len(t, v.Members, 5)
+				if a.ID == op.ID {
+					require.Equal(t, []string{blocked}, v.UnverifiedIDs)
+					require.False(t, a.Values["inbound.sender"].InheritsList)
+					require.Equal(t, sender, a.Values["inbound.sender"].Members[0].ID)
+				} else {
+					require.Empty(t, v.UnverifiedIDs)
+				}
+			}
+			mode := nativeMode("inbound.sender", "list")
+			mode.IDs = []string{op.ID}
+			require.NoError(t, save(mode))
+			check := func(id, target string) error {
+				origin, err := db.Resolve(ctx, project, provider, id)
+				require.NoError(t, err)
+				origin.Sender, origin.Conversation, origin.TargetKind, origin.AdmissionTarget = sender, target, kind, target
+				_, err = r.authorizeBotAction(ctx, origin)
+				return err
+			}
+			require.NoError(t, check(op.ID, next))
+			require.NoError(t, check(op.ID, first))
+			require.Error(t, check(op.ID, blocked))
+			require.NoError(t, check(old, blocked))
 			op.ID = old
 			op.Revision = 1
 			op.Assignment, err = db.Assignment(ctx, project, old)

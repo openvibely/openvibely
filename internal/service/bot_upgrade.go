@@ -21,13 +21,29 @@ func (r *ChannelMessageRouter) UpgradeBots(ctx context.Context, settings persist
 	if !r.ManagedBots() {
 		return []string{"Bot installation storage unavailable"}
 	}
-	all, err := r.connections.Desired(persistence.WithServerMaintenance(ctx))
+	maintenance := persistence.WithServerMaintenance(ctx)
+	all, err := r.connections.Desired(maintenance)
 	if err != nil {
 		return []string{"Bot inventory unavailable"}
 	}
 	existing := map[string]channel.Connection{}
 	for _, c := range all {
 		existing[c.ID] = c
+		// Older disconnects left encrypted nonsecret settings just like a pause.
+		if !c.Enabled && c.CredentialRef == "channel_bots" && r.native.vault != nil {
+			var meta struct {
+				Disconnected bool `json:"disconnected"`
+			}
+			if json.Unmarshal([]byte(c.Config), &meta) == nil && !meta.Disconnected {
+				b, err := r.native.botConfig(maintenance, c)
+				if err == nil && !botFields(c, b.values).HasToken {
+					err = r.native.db.MarkBotDisconnected(maintenance, c)
+				}
+				if err != nil {
+					warnings = append(warnings, c.Provider+" credential state unavailable")
+				}
+			}
+		}
 	}
 	ctx = persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID)
 	for _, provider := range []string{"slack", "discord", "telegram"} {

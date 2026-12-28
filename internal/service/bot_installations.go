@@ -247,6 +247,8 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		return err
 	}
 	v := b.values
+	reconnect := c.Revision != 0 && !botFields(c, v).HasToken
+	var validate func(context.Context, string, string) error
 	switch op.Operation {
 	case "disable":
 		c.Enabled = false
@@ -294,7 +296,10 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		if err != nil {
 			return channel.ErrAuthentication
 		}
-		bot.StopInstallation()
+		defer bot.StopInstallation()
+		if reconnect {
+			validate = bot.ValidateMember
+		}
 		if op.Operation == "test" {
 			return nil
 		}
@@ -310,7 +315,28 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		return err
 	}
 	sealed := n.vault.Seal(nil, nil, raw, botLabel(c))
-	if err := n.db.SaveNative(ctx, project, c, op.Assignment, sealed, false); err != nil {
+	// The sealed settings survive disconnect. Expose only credential presence
+	// to policy selection, preserving review metadata and connection identity.
+	var metadata map[string]json.RawMessage
+	if json.Unmarshal([]byte(c.Config), &metadata) != nil || metadata == nil {
+		return channel.ErrUnavailable
+	}
+	if botFields(c, v).HasToken {
+		delete(metadata, "disconnected")
+	} else {
+		metadata["disconnected"] = json.RawMessage("true")
+	}
+	config, err := json.Marshal(metadata)
+	if err != nil {
+		return err
+	}
+	c.Config = string(config)
+	if validate != nil {
+		err = n.db.ReconnectBot(ctx, project, c, op.Assignment, sealed, validate)
+	} else {
+		err = n.db.SaveNative(ctx, project, c, op.Assignment, sealed, false)
+	}
+	if err != nil {
 		return err
 	}
 	if n.mail != nil && n.mail.startAllowed() {

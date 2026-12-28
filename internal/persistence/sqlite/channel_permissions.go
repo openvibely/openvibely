@@ -102,11 +102,12 @@ func canChannelAct(ctx context.Context, q sqlExecutor, project, user string, man
 }
 
 func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, map[string]bool, error) {
-	// Disconnect keeps the assignment for reconnect but clears the X grant.
+	// Disconnect keeps the assignment for reconnect but clears credentials.
 	// A paused account still has its grant and participates in inherited lists.
 	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0
+		AND (c.credential_ref<>'channel_bots' OR coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0)
 		AND (a.provider<>'x' OR NOT EXISTS (SELECT 1 FROM x_grants g WHERE g.connection=c.id AND length(g.sealed)=0))
 		ORDER BY c.id`, project, provider)
 	if err != nil {
@@ -200,6 +201,44 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 		}
 	}
 	snap.Defaults[key] = defaults
+	return nil
+}
+
+// A reconnected bot can inherit a list it can only partially verify. Show
+// the same missing proofs that runtime authorization treats as inactive.
+func markUnverifiedBotLists(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot) error {
+	rows, err := q.QueryContext(ctx, `SELECT v.connection_id,v.field,v.native_id FROM channel_verified_members v
+        JOIN channel_connections c ON c.id=v.connection_id AND c.revision=v.revision
+        JOIN channel_assignments a USING(project_id,connection_id,grant_revision)
+        WHERE v.project_id=? AND a.provider=? AND a.active=1 AND v.run_as=''`, project, snap.Provider)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	verified := map[[3]string]bool{}
+	for rows.Next() {
+		var k [3]string
+		if err := rows.Scan(&k[0], &k[1], &k[2]); err != nil {
+			return err
+		}
+		verified[k] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, a := range snap.Accounts {
+		for key, v := range a.Values {
+			if key == "inbound.sender" && snap.RequireRunAs {
+				continue
+			}
+			for _, m := range v.Members {
+				if !verified[[3]string{a.ID, key, m.ID}] {
+					v.UnverifiedIDs = append(v.UnverifiedIDs, m.ID)
+				}
+			}
+			a.Values[key] = v
+		}
+	}
 	return nil
 }
 
@@ -421,6 +460,11 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			}
 			if managedBot && len(change.Edits) > 0 {
 				if err := readBindings(); err != nil {
+					return err
+				}
+			}
+			if managedBot {
+				if err := markUnverifiedBotLists(ctx, q, project, snap); err != nil {
 					return err
 				}
 			}

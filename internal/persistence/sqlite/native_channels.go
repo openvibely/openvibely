@@ -27,6 +27,10 @@ func (s *ChannelStore) SaveNative(ctx context.Context, project string, c channel
 // A changed IMAP endpoint must fence the old lease and cursor in the
 // same transaction as the new encrypted settings, even on a port-only edit.
 func (s *ChannelStore) SaveMailbox(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool, resetScope string) error {
+	return s.saveMailbox(ctx, project, c, a, sealed, disconnect, resetScope, nil)
+}
+
+func (s *ChannelStore) saveMailbox(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool, resetScope string, afterAssign func(sqlExecutor) error) error {
 	previousScope := c.Scope
 	if resetScope != "" {
 		if c.Provider != "email" || c.Revision == 0 || c.CredentialRef != "channel_mailboxes" {
@@ -82,6 +86,9 @@ func (s *ChannelStore) SaveMailbox(ctx context.Context, project string, c channe
 			}
 		} else if err := assignChannel(ctx, q, files, project, c.ID, a.Active, a.Default, a.Revision); err != nil {
 			return err
+		}
+		if afterAssign != nil {
+			return afterAssign(q)
 		}
 		if disconnect {
 			_, err := q.ExecContext(ctx, `UPDATE channel_assignments SET active=0,is_default=0,revision=revision+1,grant_revision=revision+1 WHERE connection_id=? AND active=1`, c.ID)

@@ -656,6 +656,9 @@
         members.forEach((m, i) => {
           const row = el('div', null, 'cp-line');
           row.append(el('span', m.id));
+          if (p.direct_members && !multi && !rebind.has(m.id) && v.unverified_ids?.includes(m.id)) {
+            row.append(el('span', a.id ? 'Unverified · inactive' : 'Unverified on some accounts', 'text-warning'));
+          }
           if (emailActors && op !== 'remove') {
             const actor = actorPicker('Run as for ' + m.id, m.run_as);
             actor.onchange = () => {

@@ -26,6 +26,8 @@ type nativeStore interface {
 	GitHubTaskProject(context.Context, string) (string, error)
 	persistence.ChannelStore
 	CheckNativeOwner(context.Context, string, channel.Connection) error
+	MarkBotDisconnected(context.Context, channel.Connection) error
+	ReconnectBot(context.Context, string, channel.Connection, channel.Assignment, []byte, func(context.Context, string, string) error) error
 	SaveNative(context.Context, string, channel.Connection, channel.Assignment, []byte, bool) error
 	SaveMailbox(context.Context, string, channel.Connection, channel.Assignment, []byte, bool, string) error
 	MailboxAssigned(context.Context, channel.Connection) (bool, error)
