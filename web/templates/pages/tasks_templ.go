@@ -223,7 +223,7 @@ func TasksContent(project *models.Project, tasks []models.Task, agents []models.
 					}()
 				}
 				ctx = templ.InitializeContext(ctx)
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "The selected tasks will be permanently deleted.")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "The selected tasks will be permanently deleted. Deleting a swarm lead also deletes its shared workers and their history.")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

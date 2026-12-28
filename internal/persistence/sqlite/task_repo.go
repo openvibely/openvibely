@@ -2839,6 +2839,24 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	}
 	defer cleanup()
 
+	var notifications []events.TaskEvent
+	manifest, deleted, err = r.deleteTaskTx(ctx, tx, id, projectID, category, beforeDelete, &notifications, observed...)
+	if err != nil || !deleted {
+		return manifest, false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return manifest, false, fmt.Errorf("committing task deletion: %w", err)
+	}
+	requestDeletionCleanup(r.db)
+	if r.broadcaster != nil {
+		for _, event := range notifications {
+			r.broadcaster.Publish(event)
+		}
+	}
+	return manifest, true, nil
+}
+
+func (r *TaskRepo) deleteTaskTx(ctx context.Context, tx sqlExecutor, id, projectID, category string, beforeDelete func(persistence.TaskDeletionManifest) error, notifications *[]events.TaskEvent, observed ...*models.Task) (manifest persistence.TaskDeletionManifest, deleted bool, err error) {
 	if err = requireTaskEdit(ctx, tx, id, false); err != nil {
 		return manifest, false, err
 	}
@@ -2890,9 +2908,6 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		if explicit {
 			return manifest, false, persistence.ErrTaskMoveChanged
 		}
-		if err = tx.Commit(); err != nil {
-			return manifest, false, fmt.Errorf("committing empty task deletion: %w", err)
-		}
 		return manifest, false, nil
 	}
 
@@ -2908,7 +2923,8 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		return manifest, false, fmt.Errorf("stop active workers before deleting their shared worktree")
 	}
 	var deletedProjectID, deletedTitle string
-	if err = tx.QueryRowContext(ctx, `SELECT project_id, title FROM tasks WHERE id = ?`, id).Scan(&deletedProjectID, &deletedTitle); err != nil {
+	var dynamicLead bool
+	if err = tx.QueryRowContext(ctx, `SELECT project_id, title, swarm_role='swarm_parent' AND swarm_status='dynamic' FROM tasks WHERE id = ?`, id).Scan(&deletedProjectID, &deletedTitle, &dynamicLead); err != nil {
 		return manifest, false, fmt.Errorf("reading deleted task event metadata: %w", err)
 	}
 
@@ -2939,6 +2955,40 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		ORDER BY swarm_sequence, created_at, id`, &manifest.SwarmChildTaskIDs, id, id); err != nil {
 		return manifest, false, fmt.Errorf("listing swarm children for task deletion: %w", err)
 	}
+	if _, slack := models.SlackIngressIdentityFromContext(ctx); slack {
+		for _, childID := range manifest.SwarmChildTaskIDs {
+			if err = authorizeSlackTaskMutation(ctx, tx, childID); err != nil {
+				return manifest, false, err
+			}
+		}
+		if err = auditSlackTaskDeletion(ctx, tx, id); err != nil {
+			return manifest, false, err
+		}
+	}
+	// Delete shared workers first so the last owner of a shared attachment
+	// collects it. Legacy swarm children and ordinary chains keep their history.
+	manifest.TaskIDs = []string{id}
+	if dynamicLead {
+		var workers []string
+		if err = readPaths(`SELECT id FROM tasks WHERE parent_task_id=? AND project_id=? AND swarm_role='worker' AND swarm_status='dynamic'`, &workers, id, deletedProjectID); err != nil {
+			return manifest, false, err
+		}
+		for _, workerID := range workers {
+			worker, removed, workerErr := r.deleteTaskTx(ctx, tx, workerID, "", "", nil, notifications)
+			if workerErr != nil {
+				return manifest, false, workerErr
+			}
+			if !removed {
+				return manifest, false, persistence.ErrTaskMoveChanged
+			}
+			manifest.TaskIDs = append(manifest.TaskIDs, workerID)
+			manifest.TaskAttachmentPaths = append(manifest.TaskAttachmentPaths, worker.TaskAttachmentPaths...)
+			manifest.ExecutionAttachmentPaths = append(manifest.ExecutionAttachmentPaths, worker.ExecutionAttachmentPaths...)
+			manifest.GeneratedPreviewSources = append(manifest.GeneratedPreviewSources, worker.GeneratedPreviewSources...)
+			manifest.PendingUploadSessionIDs = append(manifest.PendingUploadSessionIDs, worker.PendingUploadSessionIDs...)
+		}
+	}
+	retired := len(manifest.PendingUploadSessionIDs)
 	if err = readPaths(`
 		SELECT ta.file_path
 		FROM task_attachments ta
@@ -2998,7 +3048,7 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		  )`, &manifest.PendingUploadSessionIDs, id, id, id, id); err != nil {
 		return manifest, false, fmt.Errorf("listing pending upload sessions for deletion: %w", err)
 	}
-	for _, sessionID := range manifest.PendingUploadSessionIDs {
+	for _, sessionID := range manifest.PendingUploadSessionIDs[retired:] {
 		if !isTaskDeletionUploadSessionID(sessionID) {
 			return manifest, false, fmt.Errorf("invalid pending attachment session for task deletion: %q", sessionID)
 		}
@@ -3007,22 +3057,12 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	// Establish the durable cleanup boundary while the deletion transaction owns
 	// the database connection. The migration triggers reject any later thread
 	// input that attempts to acquire one of these sessions after commit.
-	for _, sessionID := range manifest.PendingUploadSessionIDs {
+	for _, sessionID := range manifest.PendingUploadSessionIDs[retired:] {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO retired_attachment_sessions(session_id) VALUES (?)`, sessionID); err != nil {
 			return manifest, false, fmt.Errorf("retiring pending attachment session for task deletion: %w", err)
 		}
 	}
 
-	if _, slack := models.SlackIngressIdentityFromContext(ctx); slack {
-		for _, childID := range manifest.SwarmChildTaskIDs {
-			if err = authorizeSlackTaskMutation(ctx, tx, childID); err != nil {
-				return manifest, false, err
-			}
-		}
-		if err = auditSlackTaskDeletion(ctx, tx, id); err != nil {
-			return manifest, false, err
-		}
-	}
 	if beforeDelete != nil {
 		if err = beforeDelete(manifest); err != nil {
 			return manifest, false, err
@@ -3042,13 +3082,6 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		return manifest, false, fmt.Errorf("cancelling shared worker before deletion: %w", err)
 	}
 	if len(manifest.SwarmChildTaskIDs) > 0 {
-		// Detached workers would otherwise run as standalone tasks on their next occurrence.
-		if _, err = tx.ExecContext(ctx, `UPDATE schedules SET enabled = 0, updated_at = datetime('now')
-			WHERE enabled = 1 AND task_id IN (
-				SELECT id FROM tasks WHERE parent_task_id = ? AND swarm_role = 'worker' AND swarm_status = 'dynamic'
-			)`, id); err != nil {
-			return manifest, false, fmt.Errorf("disabling shared worker schedules for task deletion: %w", err)
-		}
 		if _, err = tx.ExecContext(ctx, `
 			UPDATE tasks
 			SET category = 'completed',
@@ -3081,17 +3114,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	if explicit && rows != 1 {
 		return manifest, false, persistence.ErrTaskMoveChanged
 	}
-	if err = tx.Commit(); err != nil {
-		return manifest, false, fmt.Errorf("committing task deletion: %w", err)
-	}
-	if rows > 0 {
-		requestDeletionCleanup(r.db)
-		if r.broadcaster != nil {
-			r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskDeleted, TaskID: id, ProjectID: deletedProjectID, TaskName: deletedTitle})
-			for _, child := range children {
-				r.broadcaster.Publish(child)
-			}
-		}
+	if rows > 0 && r.broadcaster != nil {
+		*notifications = append(*notifications, events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskDeleted, TaskID: id, ProjectID: deletedProjectID, TaskName: deletedTitle})
+		*notifications = append(*notifications, children...)
 	}
 	return manifest, rows > 0, nil
 }

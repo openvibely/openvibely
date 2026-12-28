@@ -61,7 +61,7 @@ func TestTaskRepo_ActiveMergeConflictOwnerIsProjectScoped(t *testing.T) {
 	}
 }
 
-func TestTaskRepo_DeleteLeadDisablesOnlySharedWorkerSchedules(t *testing.T) {
+func TestTaskRepo_DeleteLeadRemovesOnlySharedWorkers(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	tasks := NewTaskRepo(db, nil)
@@ -87,18 +87,77 @@ func TestTaskRepo_DeleteLeadDisablesOnlySharedWorkerSchedules(t *testing.T) {
 	if err != nil || len(due) != 2 {
 		t.Fatalf("due before deletion: %v err=%v", due, err)
 	}
-	if _, deleted, err := tasks.DeleteWithCleanupManifest(ctx, lead.ID, nil); err != nil || !deleted {
+	exec := &models.Execution{TaskID: worker.ID, Status: models.ExecCompleted, PromptSent: "test"}
+	if err := NewExecutionRepo(db).Create(ctx, exec); err != nil {
+		t.Fatal(err)
+	}
+	queued := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: worker.ProjectID, TaskID: worker.ID, InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: "follow-up", AttachmentSessionID: strings.Repeat("a", 32)}
+	if err := NewThreadInputRepo(db).CreateQueued(ctx, queued); err != nil {
+		t.Fatal(err)
+	}
+	manifest, deleted, err := tasks.DeleteWithCleanupManifest(ctx, lead.ID, nil)
+	if err != nil || !deleted {
 		t.Fatalf("deleted=%v err=%v", deleted, err)
 	}
-	for _, schedule := range due {
-		stored, err := schedules.ListByTask(ctx, schedule.TaskID)
-		if err != nil || len(stored) != 1 || stored[0].Enabled != (schedule.TaskID == chain.ID) {
-			t.Errorf("schedules for %s after deletion: %+v err=%v", schedule.TaskID, stored, err)
+	if !slices.Contains(manifest.TaskIDs, worker.ID) || !slices.Contains(manifest.PendingUploadSessionIDs, queued.AttachmentSessionID) {
+		t.Errorf("missing worker cleanup: %+v", manifest)
+	}
+	for _, query := range []string{"SELECT count(*) FROM tasks WHERE id=?", "SELECT count(*) FROM thread_inputs WHERE task_id=?", "SELECT count(*) FROM executions WHERE task_id=?", "SELECT count(*) FROM schedules WHERE task_id=?"} {
+		var n int
+		if err := db.QueryRow(query, worker.ID).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s: count=%d err=%v", query, n, err)
 		}
+	}
+	for _, schedule := range due {
 		if schedule.TaskID == worker.ID {
 			if claimed, err := schedules.ClaimCalendarOccurrence(ctx, schedule, now, nil); err != nil || claimed {
 				t.Fatalf("stale worker occurrence claimed=%v err=%v", claimed, err)
 			}
+		} else if stored, err := schedules.ListByTask(ctx, chain.ID); err != nil || len(stored) != 1 || !stored[0].Enabled {
+			t.Errorf("chained task schedule: %+v err=%v", stored, err)
+		}
+	}
+}
+
+func TestTaskRepo_DeleteLeadIsAtomic(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	tasks := NewTaskRepo(testutil.NewTestDB(t), nil)
+	lead := &models.Task{ProjectID: "default", Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning}
+	active := &models.Task{ProjectID: lead.ProjectID, Title: "Active", Category: models.CategoryActive, Status: models.StatusRunning, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	finished := &models.Task{ProjectID: lead.ProjectID, Title: "Finished", Category: models.CategoryCompleted, Status: models.StatusCompleted, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	all := []*models.Task{lead, active, finished}
+	for _, task := range all {
+		if err := tasks.Create(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, deleted, err := tasks.DeleteWithCleanupManifest(ctx, lead.ID, nil); deleted || err == nil || !strings.Contains(err.Error(), "stop active workers") {
+		t.Fatalf("expected active worker guard, deleted=%v err=%v", deleted, err)
+	}
+	if err := tasks.UpdateStatus(ctx, active.ID, models.StatusCancelled); err != nil {
+		t.Fatal(err)
+	}
+	rejected := errors.New("cleanup rejected")
+	_, deleted, err := tasks.DeleteWithCleanupManifest(ctx, lead.ID, func(m persistence.TaskDeletionManifest) error {
+		if len(m.TaskIDs) != len(all) {
+			t.Fatalf("incomplete deletion set: %v", m.TaskIDs)
+		}
+		return rejected
+	})
+	if deleted || !errors.Is(err, rejected) {
+		t.Fatalf("expected rollback, deleted=%v err=%v", deleted, err)
+	}
+	for _, task := range all {
+		if got, err := tasks.GetByID(ctx, task.ID); err != nil || got == nil {
+			t.Fatalf("missing %s after rollback: %v", task.Title, err)
+		}
+	}
+	if _, deleted, err := tasks.DeleteWithCleanupManifestIfObserved(ctx, lead, nil); err != nil || !deleted {
+		t.Fatalf("observed delete=%v err=%v", deleted, err)
+	}
+	for _, task := range all {
+		if got, err := tasks.GetByID(ctx, task.ID); err != nil || got != nil {
+			t.Fatalf("expected %s deleted, got=%v err=%v", task.Title, got, err)
 		}
 	}
 }

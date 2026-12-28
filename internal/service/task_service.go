@@ -1049,7 +1049,11 @@ func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, cate
 		return deleted, err
 	}
 
-	s.videoThumbnails.CancelTasks(id)
+	deletedIDs := manifest.TaskIDs
+	if len(deletedIDs) == 0 {
+		deletedIDs = []string{id}
+	}
+	s.videoThumbnails.CancelTasks(deletedIDs...)
 	var computerCleanupErrors []error
 	if computerProjectID != "" {
 		for _, taskID := range append([]string{id}, manifest.SwarmChildTaskIDs...) {
@@ -1062,7 +1066,7 @@ func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, cate
 	// through deletion. A concurrent upload metadata write therefore either lands
 	// in the manifest first or fails after the task rows disappear and rolls back
 	// its newly published file. Filesystem and git work remain outside SQLite.
-	if err := s.cleanupChecklistFiles([]string{id}); err != nil {
+	if err := s.cleanupChecklistFiles(deletedIDs); err != nil {
 		computerCleanupErrors = append(computerCleanupErrors, err)
 	}
 	if err := s.cleanupDeletionFiles(manifest); err != nil {
