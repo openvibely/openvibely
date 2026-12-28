@@ -1040,3 +1040,56 @@ func TestWorkerCapacitySubscriptionRequiresServerAdmin(t *testing.T) {
 	require.NoError(t, org.Store.SetServerAdmin(t.Context(), models.BootstrapUserID, user.UserID, false))
 	require.False(t, tc.handler.liveSubscriptionAllowed(ctx, cmd))
 }
+
+type pendingRemoteProjectStore struct {
+	persistence.ProjectStore
+	remoteID string
+	started  chan struct{}
+	result   chan *models.Project
+}
+
+func (s *pendingRemoteProjectStore) GetByID(ctx context.Context, id string) (*models.Project, error) {
+	if id != s.remoteID {
+		return s.ProjectStore.GetByID(ctx, id)
+	}
+	close(s.started)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case project := <-s.result:
+		return project, nil
+	}
+}
+
+func TestLiveWebSocketRemoteProjectDoesNotBlockLocalOpen(t *testing.T) {
+	for _, outcome := range []string{"accepted", "denied", "cancelled"} {
+		t.Run(outcome, func(t *testing.T) {
+			tc, server := liveTestServer(t)
+			task := tc.CreateTask("default").Build()
+			store := &pendingRemoteProjectStore{tc.handler.projectRepo, "r-0123456789abcdef-project", make(chan struct{}), make(chan *models.Project, 1)}
+			tc.handler.projectRepo = store
+			client := dialLive(t, server.URL)
+			client.send(t, liveCommand{Op: "live", ID: "background", ProjectID: store.remoteID})
+			select {
+			case <-store.started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("remote lookup never started")
+			}
+			// The local snapshot must finish before the remote lookup is released.
+			client.send(t, liveCommand{Op: "task_snapshot", ID: "worker", Mode: "open", TaskPane: true, ProjectID: task.ProjectID, TaskID: task.ID})
+			client.next(t, "worker", "done")
+			switch outcome {
+			case "accepted":
+				store.result <- &models.Project{ID: store.remoteID}
+				client.next(t, "background", "subscribed")
+			case "denied":
+				store.result <- nil
+				require.Equal(t, "subscription denied", client.next(t, "background", "error").Data)
+			case "cancelled":
+				client.send(t, liveCommand{Op: "unsubscribe", ID: "background"})
+				client.send(t, liveCommand{Op: "live", ID: "background", ProjectID: task.ProjectID})
+				client.next(t, "background", "subscribed")
+			}
+		})
+	}
+}
