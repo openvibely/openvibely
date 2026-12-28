@@ -571,7 +571,9 @@
         function taskLinkID(url) {
             if (url.origin !== location.origin || url.hash) return false;
             const match = /^\/tasks\/([\w-]+)$/.exec(url.pathname);
-            const allowed = ['project_id', 'from', 'tab'];
+            const orgs = url.searchParams.getAll('ov_org');
+            if (orgs.length && (orgs.length !== 1 || orgs[0] !== document.documentElement.dataset.preferenceOrgId)) return false;
+            const allowed = ['project_id', 'from', 'tab', 'ov_org'];
             if (url.searchParams.get('from') === 'automation') allowed.push('automation_id', 'automation_name');
             if (!match || [...url.searchParams.keys()].some(key => !allowed.includes(key))) return false;
             // Kanban child-task Logs links use the legacy name for Chat.
@@ -593,7 +595,7 @@
             url.searchParams.set('project_id', window.openVibelyProjectInScope(project, select.value) ? select.value : project);
             return confirmNavigation(() => selectSidebar(id, project, url.href, true));
         }
-        function selectSidebar(id, project, href, push, historyView = null) {
+        function selectSidebar(id, project, href, push, historyView = null, onMissing = null) {
             const params = new URL(href, location.href).searchParams;
             const linkView = params.get('tab') || historyView;
             const owner = model.owner(id);
@@ -602,7 +604,7 @@
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
             if (selected().kind !== 'project' || selected().project_id !== options.project()) model.openProject(options.project());
             const ref = {task_id:id, project_id:project};
-            const shown = show(push, {linkView, origin:params, sidebar:{id:'sidebar:'+id, tasks:[ref], href}});
+            const shown = show(push, {linkView, origin:params, sidebar:{id:'sidebar:'+id, tasks:[ref], href, onMissing}});
             const input = hostElement?.querySelector('[data-task-pane-slot]:not([hidden]) [name=message]');
             input?.focus({preventScroll:true});
             return shown;
@@ -738,10 +740,21 @@
         function restoreSidebarPage(path, push) {
             const url = new URL(path, location.href);
             const id = taskLinkID(url);
-            const ref = id && host?.reference(id);
-            if (!ref || url.searchParams.get('project_id') !== select.value ||
-                !window.openVibelyProjectInScope(ref.project_id, select.value)) return false;
-            return selectSidebar(id, ref.project_id, url.href, push);
+            const scope = url.searchParams.get('project_id');
+            if (!id || !scope || scope !== select.value) return false;
+            const ref = host?.reference(id);
+            if (ref && window.openVibelyProjectInScope(ref.project_id, scope)) {
+                return selectSidebar(id, ref.project_id, url.href, push);
+            }
+            // A saved task can predate the pane host. Only a single project
+            // identifies its owner without an existing pane or a server lookup.
+            if (ref || window.openVibelyIsAggregateProject(scope) || !/^(?:r-[0-9a-f]{16}-)?[0-9a-f]{32}$/.test(id)) return false;
+            return selectSidebar(id, scope, url.href, push, null, () => {
+                // The saved URL may point to a task deleted since the last visit.
+                if (sidebarID === id && select.value === scope && !window.openVibelyNavigationSelectionURL?.()) {
+                    returnToPage('/chat?project_id=' + encodeURIComponent(scope));
+                }
+            });
         }
         function returnToPage(path) {
             if (restoreSidebarPage(path, false)) return;

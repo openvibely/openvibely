@@ -463,7 +463,7 @@
                     runKeys:executionIDs.map(id => cache.runKey(ref.project_id, id))});
                 cache.sweep();
             }
-            async function load(pane, retryIncomplete = true) {
+            async function load(pane, retryIncomplete = true, onMissing = null) {
                 pane.request?.abort();
                 const request = new AbortController();
                 pane.request = request;
@@ -546,6 +546,7 @@
                         if (disposed || request.signal.aborted || !pane.element.isConnected) return;
                         if (!response.ok) {
                             if (pane.loaded && response.status >= 500) return;
+                            if (onMissing && (response.status === 404 || response.status === 410)) onMissing();
                             throw new Error('Conversation unavailable');
                         }
                         // A saved tab may have moved before its first mount. This fetch
@@ -639,7 +640,7 @@
                     if (root && (root.dataset.taskId !== pane.ref.task_id || root.dataset.projectId !== pane.ref.project_id)) throw new Error('Conversation owner does not match');
                     // A 200 response may be empty or only partially rendered.
                     if (!root || !hasConversation(root)) {
-                        if (retryIncomplete) return load(pane, false);
+                        if (retryIncomplete) return load(pane, false, onMissing);
                         if (pane.loaded) return; // Keep the working editor and retry on the next visit.
                         throw new Error('Incomplete conversation');
                     }
@@ -805,7 +806,7 @@
                         }
                         const resumeRefresh = pane.refreshPending && !pane.live;
                         if (pane.request?.signal.aborted || (!pane.request && (!pane.loaded || resumeRefresh))) {
-                            load(pane);
+                            load(pane, true, tab.onMissing);
                         }
                         setPaneHidden(pane, false);
                         startNotifications(pane);
