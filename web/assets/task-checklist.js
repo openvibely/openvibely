@@ -463,7 +463,22 @@
         let heading = '';
         const wholeTable = !selected && node.matches('table');
         if (!selected) {
-            range.selectNodeContents(node);
+            // WebKit can paint element-boundary highlights beyond a table or row.
+            // Anchor both ends in cell text, skipping whitespace between rows.
+            if (node.matches('table,tr')) {
+                const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
+                    acceptNode: n => n.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+                });
+                const first = text.firstChild();
+                text.currentNode = node;
+                const last = text.lastChild();
+                if (first && last) {
+                    range.setStart(first, 0);
+                    range.setEnd(last, last.length);
+                }
+            } else {
+                range.selectNodeContents(node);
+            }
             const list = node.matches('ol,ul') ? node : node.matches('p,h1,h2,h3,h4,h5,h6') && node.nextElementSibling;
             if (wholeTable) {
                 nodes = [...node.querySelectorAll(':scope > tbody > tr')];
@@ -552,7 +567,7 @@
             'data-destination-attachments-pending','data-model-catalog-pending'
         ]});
         syncMini(m,false);
-        if (CSS.highlights) CSS.highlights.set('ov-passage',new Highlight(m.range));
+        if (CSS.highlights && !m.range.collapsed) CSS.highlights.set('ov-passage',new Highlight(m.range));
         getSelection().removeAllRanges();
         document.body.append(box);
         const rect = spark.getBoundingClientRect();
