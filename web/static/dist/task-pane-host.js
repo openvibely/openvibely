@@ -683,7 +683,11 @@
                     if (root && (root.dataset.taskId !== pane.ref.task_id || root.dataset.projectId !== pane.ref.project_id)) throw new Error('Conversation owner does not match');
                     // A 200 response may be empty or only partially rendered.
                     if (!root || !hasConversation(root)) {
-                        if (retryIncomplete) return load(pane, false, onLoadFailure);
+                        if (retryIncomplete) {
+                            const retry = load(pane, false, onLoadFailure);
+                            layoutLoadingPanel(pane);
+                            return retry;
+                        }
                         if (pane.loaded) return; // Keep the working editor and retry on the next visit.
                         throw new Error('Incomplete conversation');
                     }
