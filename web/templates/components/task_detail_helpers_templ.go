@@ -781,7 +781,7 @@ func taskThreadView(task *models.Task, executions []models.Execution, agents []m
 				TargetID:               TaskPaneDOMID(ctx, task.ID, "task-thread-messages"),
 				Agents:                 agents,
 				ShowModelSelector:      true,
-				RememberTaskModel:      threadProjectID(ctx) == "" && task.SwarmRole == "",
+				RememberTaskModel:      threadProjectID(ctx) == "" && task.UsesStandardTaskModel(),
 				ShowChangesSummary:     threadProjectID(ctx) == "",
 				AllowTaskServerMove:    threadProjectID(ctx) == "" && task.SwarmRole == "" && task.ParentTaskID == nil,
 				TaskID:                 task.ID,

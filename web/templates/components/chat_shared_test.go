@@ -6469,3 +6469,29 @@ func TestWindowedExecutionKeepsPlanAndAbsoluteResumeCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskThreadViewRememberTaskModel(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		role   models.SwarmRole
+		status string
+		want   bool
+	}{
+		{"ordinary", models.SwarmRoleNone, "", true},
+		{"dynamic lead", models.SwarmRoleParent, models.DynamicSwarm, true},
+		{"dynamic worker", models.SwarmRoleWorker, models.DynamicSwarm, true},
+		{"legacy lead", models.SwarmRoleParent, "", false},
+		{"legacy worker", models.SwarmRoleWorker, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := &models.Task{ID: "task-model", SwarmRole: tc.role, SwarmStatus: tc.status}
+			var buf bytes.Buffer
+			if err := TaskThreadView(task, nil, nil, nil, nil, nil, false, 30).Render(context.Background(), &buf); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(buf.String(), `data-remember-task-model="true"`); got != tc.want {
+				t.Errorf("remember task model = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
