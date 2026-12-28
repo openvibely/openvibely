@@ -88,9 +88,8 @@ func TestTaskService_UpdateCategoryStartsPlannerForBacklogSwarmParent(t *testing
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-	startImmediately := false
 
-	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Deferred category swarm", Prompt: "Plan this later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Deferred category swarm", Prompt: "Plan this later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	require.NoError(t, err)
 	require.Equal(t, models.CategoryBacklog, parent.Category)
 	planner, err := taskRepo.FindSwarmChildByRole(ctx, parent.ID, models.SwarmRolePlanner)
@@ -4266,8 +4265,7 @@ func TestTaskService_MoveTasksToActiveLaneRoutesSingleSwarmPlannerAndReturnsLane
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-	startImmediately := false
-	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Lane move swarm", Prompt: "plan later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Lane move swarm", Prompt: "plan later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	require.NoError(t, err)
 
 	err = taskSvc.MoveTasksToActiveLane(ctx, "default", []persistence.ActiveLaneTaskMove{{ID: parent.ID, ExpectedCategory: parent.Category, ExpectedStatus: parent.Status}}, models.StatusRunning)
@@ -4283,8 +4281,7 @@ func TestTaskService_MoveTasksToActiveLaneFencesConcurrentSwarmParentTransition(
 	swarmSvc := NewSwarmService(taskSvc, taskRepo, nil, workerSvc)
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-	startImmediately := false
-	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Concurrent lane move swarm", Prompt: "plan later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Concurrent lane move swarm", Prompt: "plan later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	require.NoError(t, err)
 	taskSvc.beforeActiveLaneLifecycleRoute = func() {
 		require.NoError(t, taskRepo.UpdateStatus(ctx, parent.ID, models.StatusCompleted))
@@ -4313,8 +4310,7 @@ func TestTaskService_ActivateAllBacklogStartsSwarmPlanner(t *testing.T) {
 
 	project := &models.Project{Name: "Swarm Bulk Activation"}
 	require.NoError(t, projectRepo.Create(ctx, project))
-	startImmediately := false
-	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: project.ID, Title: "Deferred swarm", Prompt: "plan later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: project.ID, Title: "Deferred swarm", Prompt: "plan later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	require.NoError(t, err)
 
 	count, err := taskSvc.ActivateAllBacklog(ctx, project.ID)
@@ -4332,8 +4328,7 @@ func TestTaskService_ExecuteBacklogTasksStartsSwarmPlanner(t *testing.T) {
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	startImmediately := false
-	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Deferred priority swarm", Prompt: "plan later", Category: models.CategoryBacklog, Priority: 3, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Deferred priority swarm", Prompt: "plan later", Category: models.CategoryBacklog, Priority: 3, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	require.NoError(t, err)
 
 	_, submitted, err := taskSvc.ExecuteBacklogTasks(ctx, "default", 3)
@@ -4351,8 +4346,7 @@ func TestTaskService_ExecuteTasksByTagsStartsSwarmPlanner(t *testing.T) {
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	startImmediately := false
-	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Deferred tagged swarm", Prompt: "plan later", Category: models.CategoryBacklog, Tag: models.TagBug, Priority: 4, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Deferred tagged swarm", Prompt: "plan later", Category: models.CategoryBacklog, Tag: models.TagBug, Priority: 4, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	require.NoError(t, err)
 
 	_, submitted, err := taskSvc.ExecuteTasksByTags(ctx, []models.TaskTag{models.TagBug}, "default", 1, false)
@@ -4380,8 +4374,7 @@ func TestTaskService_ExecuteTasksByTagsRerunsCompletedSwarm(t *testing.T) {
 			taskSvc := NewTaskService(env.Tasks, nil, ws)
 			swarm := NewSwarmService(taskSvc, env.Tasks, env.Executions, ws)
 			taskSvc.SetSwarmService(swarm)
-			start := false
-			parent, err := swarm.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Release checks", Prompt: "Check current inputs", Category: models.CategoryBacklog, Tag: "release", MaxWorkers: 1, ReviewerEnabled: stages, MergerEnabled: stages, StartImmediately: &start})
+			parent, err := swarm.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Release checks", Prompt: "Check current inputs", Category: models.CategoryBacklog, Tag: "release", MaxWorkers: 1, ReviewerEnabled: stages, MergerEnabled: stages})
 			require.NoError(t, err)
 			load := func(id string) *models.Task {
 				task, err := env.Tasks.GetByID(ctx, id)
@@ -4545,8 +4538,7 @@ func TestTaskService_UpdateStatusPendingStartsSwarmPlanner(t *testing.T) {
 	taskSvc.SetSwarmService(swarmSvc)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	startImmediately := false
-	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Active failed swarm", Prompt: "plan later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Active failed swarm", Prompt: "plan later", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	require.NoError(t, err)
 	require.NoError(t, taskRepo.UpdateCategory(ctx, parent.ID, models.CategoryActive))
 	require.NoError(t, taskRepo.UpdateStatus(ctx, parent.ID, models.StatusFailed))

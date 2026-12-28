@@ -407,19 +407,16 @@ func TestXReplyRejectsOversizedURLEntitiesBeforeProviderPost(t *testing.T) {
 	}
 }
 
-func TestXRuntimeCreateSwarmTaskPreservesReplyContext(t *testing.T) {
+func TestXRuntimeCreateTaskPreservesReplyContext(t *testing.T) {
 	ctx, svc, _, _, project, _ := setupXServiceTest(t)
-	taskSvc := NewTaskService(svc.taskRepo, nil, nil)
-	swarmSvc := NewSwarmService(taskSvc, svc.taskRepo, nil, nil)
-	taskSvc.SetSwarmService(swarmSvc)
-	svc.taskSvc = taskSvc
+	svc.taskSvc = NewTaskService(svc.taskRepo, nil, nil)
 
 	runtime := svc.RuntimeTools("parent-task", project.ID, "bot", "author", "conversation", "source-tweet", "alice")
-	output, handled, isError, err := runtime.Executor(ctx, "create_task", json.RawMessage(`{"title":"X swarm","prompt":"preserve the destination","category":"backlog"}`))
+	output, handled, isError, err := runtime.Executor(ctx, "create_task", json.RawMessage(`{"title":"X task","prompt":"preserve the destination","category":"backlog"}`))
 	require.True(t, handled)
 	require.False(t, isError)
 	require.NoError(t, err)
-	require.Contains(t, output, "X swarm")
+	require.Contains(t, output, "X task")
 
 	tasks, err := svc.taskRepo.ListByProject(ctx, project.ID, "")
 	require.NoError(t, err)

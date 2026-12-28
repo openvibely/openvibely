@@ -31,7 +31,6 @@ type CreateSwarmTaskRequest struct {
 	WorkerIsolation         string
 	ReviewerEnabled         bool
 	MergerEnabled           bool
-	StartImmediately        *bool
 	GitAutoAction           string `json:"git_auto_action,omitempty"`
 	GitAutoTrigger          string `json:"git_auto_trigger,omitempty"`
 	AutoMerge               bool

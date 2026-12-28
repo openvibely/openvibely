@@ -1072,15 +1072,14 @@ func TestSwarmServiceCreateSwarmTaskStartsPlannerForActiveCategory(t *testing.T)
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
-	startImmediately := false
 
-	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Active swarm", Prompt: "Build export", Category: models.CategoryActive, MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Active swarm", Prompt: "Build export", Category: models.CategoryActive, MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatalf("CreateSwarmTask: %v", err)
 	}
 	planner, err := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner)
 	if err != nil || planner == nil {
-		t.Fatalf("active swarm should create planner regardless of start_immediately flag: planner=%#v err=%v", planner, err)
+		t.Fatalf("active swarm should create planner: planner=%#v err=%v", planner, err)
 	}
 	if planner.Status != models.StatusPending || planner.Category != models.CategoryActive {
 		t.Fatalf("planner not runnable after active swarm creation: category=%s status=%s", planner.Category, planner.Status)
@@ -1092,9 +1091,8 @@ func TestSwarmServiceCreateSwarmTaskDefersPlannerForBacklogCategory(t *testing.T
 	repo := env.Tasks
 	taskSvc := NewTaskService(repo, nil, nil)
 	svc := NewSwarmService(taskSvc, repo, nil, nil)
-	startImmediately := true
 
-	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Backlog swarm", Prompt: "Build export", Category: models.CategoryBacklog, MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := svc.CreateSwarmTask(testOrgContext(t), CreateSwarmTaskRequest{ProjectID: "default", Title: "Backlog swarm", Prompt: "Build export", Category: models.CategoryBacklog, MaxWorkers: 3, WorkerIsolation: "worktree", ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatalf("CreateSwarmTask: %v", err)
 	}
@@ -1104,7 +1102,7 @@ func TestSwarmServiceCreateSwarmTaskDefersPlannerForBacklogCategory(t *testing.T
 	if planner, err := repo.FindSwarmChildByRole(testOrgContext(t), parent.ID, models.SwarmRolePlanner); err != nil {
 		t.Fatalf("FindSwarmChildByRole: %v", err)
 	} else if planner != nil {
-		t.Fatalf("backlog swarm must not start planner even when start_immediately is true, got %#v", planner)
+		t.Fatalf("backlog swarm must not start planner, got %#v", planner)
 	}
 
 	if err := svc.StartPlanner(testOrgContext(t), parent.ID); err != nil {

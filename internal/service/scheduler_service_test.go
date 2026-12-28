@@ -1638,8 +1638,7 @@ func TestSchedulerService_CheckActiveTasksStartsSwarmPlanner(t *testing.T) {
 	svc.SetSwarmPlannerStarter(swarmSvc)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
-	startImmediately := false
-	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Recovered active swarm", Prompt: "plan after restart", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true, StartImmediately: &startImmediately})
+	parent, err := swarmSvc.CreateSwarmTask(ctx, CreateSwarmTaskRequest{ProjectID: "default", Title: "Recovered active swarm", Prompt: "plan after restart", Category: models.CategoryBacklog, MaxWorkers: 2, ReviewerEnabled: true, MergerEnabled: true})
 	if err != nil {
 		t.Fatalf("CreateSwarmTask: %v", err)
 	}

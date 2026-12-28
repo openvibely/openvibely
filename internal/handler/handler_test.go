@@ -7153,18 +7153,16 @@ func TestHandler_RunTask_StartsPlannerForDeferredSwarmParent(t *testing.T) {
 	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo)
 	project := createProject(t, h, "Deferred Swarm Run Project")
-	startImmediately := false
 	parent, err := h.swarmSvc.CreateSwarmTask(ctx, service.CreateSwarmTaskRequest{
-		ProjectID:        project.ID,
-		Title:            "Deferred swarm",
-		Prompt:           "Split this deferred swarm into workers",
-		Category:         models.CategoryBacklog,
-		Priority:         2,
-		AgentID:          &agent.ID,
-		MaxWorkers:       2,
-		ReviewerEnabled:  true,
-		MergerEnabled:    true,
-		StartImmediately: &startImmediately,
+		ProjectID:       project.ID,
+		Title:           "Deferred swarm",
+		Prompt:          "Split this deferred swarm into workers",
+		Category:        models.CategoryBacklog,
+		Priority:        2,
+		AgentID:         &agent.ID,
+		MaxWorkers:      2,
+		ReviewerEnabled: true,
+		MergerEnabled:   true,
 	})
 	require.NoError(t, err)
 
