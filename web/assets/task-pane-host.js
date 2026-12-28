@@ -79,6 +79,8 @@
     }
     function clonePane() {
         const root = paneTemplate.cloneNode(true);
+        // The inert shell can paint before the model picker script loads.
+        root.querySelector('.chat-model-select').setAttribute('data-picker-skeleton', '');
         return {root, nodes:[root, ...root.querySelectorAll('*')]};
     }
     function blockSubmit(event) {
@@ -109,7 +111,6 @@
         const messages = view.querySelector('[data-chat-transcript]');
         const editor = view.querySelector('[name=message]');
         editor.setAttribute('disabled', '');
-        view.querySelector('.chat-model-select .chat-custom-select-label').textContent = 'Loading models…';
         // The checklist subscribes to its task in connectedCallback.
         const checklist = view.querySelector('ov-task-checklist');
         checklist?.remove();
@@ -150,7 +151,6 @@
         const form = view.querySelector('form.chat-input-container');
         const picker = form.querySelector('.chat-model-select');
         picker.dataset.currentValue = form.querySelector('[name=agent_id]').value = p.model || p.selection?.agent_id || 'auto';
-        picker.querySelector('.chat-custom-select-label').textContent = 'Loading models…';
         picker.dataset.paneCatalog = 'true';
         if (p.selection) Object.assign(picker.dataset, {savedAgent:p.selection.agent_id,
             savedEffort:p.selection.reasoning_effort, savedTier:p.selection.service_tier});
@@ -169,7 +169,7 @@
             if (p.server) {
                 form.querySelector('[data-task-server-picker]').hidden = false;
                 const machines = document.querySelectorAll('[data-project-catalog-servers] option');
-                server.dataset.currentServerName = Array.from(machines).find(el => el.value === p.server)?.textContent || 'Remote server';
+                server.dataset.currentServerName = Array.from(machines).find(el => el.value === p.server)?.textContent || '';
             }
         }
         if (p.stop) {
