@@ -102,7 +102,6 @@ type channelTaskActionHandlerOptions struct {
 	UploadsDir          string
 	ProjectID           string
 	TaskSvc             *TaskService
-	SwarmSvc            *SwarmService
 	TaskRepo            persistence.TaskStore
 	ExecRepo            persistence.ExecutionStore
 	ThreadInputRepo     persistence.ThreadInputStore
@@ -502,10 +501,7 @@ func runChannelCancelTaskAction(ctx context.Context, opts channelTaskActionHandl
 			return "", err
 		}
 	}
-	swarmSvc := opts.SwarmSvc
-	if swarmSvc == nil {
-		swarmSvc = swarmFromTaskService(opts.TaskSvc)
-	}
+	swarmSvc := swarmFromTaskService(opts.TaskSvc)
 	if task.SwarmRole == models.SwarmRoleParent && swarmSvc != nil {
 		var pendingSweep func() error
 		if opts.ThreadInputRepo != nil {

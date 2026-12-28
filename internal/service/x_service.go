@@ -292,7 +292,7 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 		ProjectID: projectID,
 		TaskSvc:   s.taskSvc, TaskRepo: s.taskRepo, ExecRepo: s.execRepo,
 		ThreadInputRepo: s.threadInputRepo, ExecutionStreamHub: s.executionStreamHub,
-		LLMConfigRepo: s.llmConfigRepo, SwarmSvc: swarmFromTaskService(s.taskSvc),
+		LLMConfigRepo: s.llmConfigRepo,
 		PersistTaskCreation: func(ctx context.Context, tx persistence.Tx, task *models.Task) error {
 			if s.taskRepo == nil {
 				return fmt.Errorf("X task repository is not configured")

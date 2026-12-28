@@ -527,7 +527,6 @@ func (s *LLMService) taskControlRuntimeTools(task models.Task) *llmcontracts.Run
 		AttachmentRepo:     s.attachmentRepo,
 		UploadsDir:         taskUploadsDir,
 		TaskSvc:            s.taskSvc,
-		SwarmSvc:           nil,
 		TaskRepo:           s.taskRepo,
 		ExecRepo:           s.execRepo,
 		ThreadInputRepo:    s.threadInputRepo,
