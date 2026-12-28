@@ -58,6 +58,41 @@ func TestDynamicSwarmCleanupWaitsForWorkerFollowup(t *testing.T) {
 	require.NotEqual(t, project.RepoPath, restored)
 }
 
+func TestDynamicSwarmCleanupRestoresChainedLeadFromCurrentTarget(t *testing.T) {
+	ctx := testOrgContext(t)
+	env := teststores.New(t)
+	repo := createTestGitRepo(t)
+	project := models.Project{Name: "shared", RepoPath: repo}
+	require.NoError(t, env.Projects.Create(ctx, &project))
+	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+	runGitTest(t, repo, "checkout", "-b", "develop")
+	parent := models.Task{ProjectID: project.ID, Title: "Plan", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, env.Tasks.Create(ctx, &parent))
+	lead := models.Task{ProjectID: project.ID, Title: "Implement", Category: models.CategoryActive, Status: models.StatusRunning,
+		ParentTaskID: &parent.ID, BaseCommitSHA: gitRevParseTest(t, repo, "HEAD"), BaseBranch: "main", MergeTargetBranch: "develop"}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	dir, branch, err := ws.SetupWorktree(ctx, &lead, repo)
+	require.NoError(t, err)
+	worker := models.Task{ProjectID: project.ID, Title: "Worker", Category: models.CategoryActive, Status: models.StatusRunning,
+		ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, env.Tasks.Create(ctx, &worker))
+	runGitTest(t, dir, "commit", "--allow-empty", "-m", "implementation")
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, lead.ID, models.StatusCompleted))
+	runGitTest(t, repo, "merge", "--ff-only", branch)
+	require.NoError(t, ws.CleanupMergedWorktrees(ctx))
+	require.NoDirExists(t, dir)
+	runGitTest(t, repo, "commit", "--allow-empty", "-m", "later target changes")
+	tip := gitRevParseTest(t, repo, "develop")
+
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusRunning))
+	restored, err := ws.SharedDirectory(ctx, &worker)
+	require.NoError(t, err)
+	require.Equal(t, tip, gitRevParseTest(t, restored, "HEAD"))
+	require.NotEqual(t, "develop", GetCurrentBranch(restored))
+	require.Equal(t, tip, gitRevParseTest(t, repo, "develop"))
+}
+
 type stopOnWorkerCheck struct {
 	persistence.TaskStore
 	stop func()

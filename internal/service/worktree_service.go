@@ -3994,7 +3994,8 @@ func (ws *WorktreeService) SharedDirectory(ctx context.Context, worker *models.T
 			return "", err
 		}
 		if project != nil {
-			dir, _, _, err := ws.SetupFollowupWorktree(ctx, lead, project.RepoPath)
+			// Resume from the target tip, even if the lead retains its original chain commit.
+			dir, _, err := ws.setupWorktree(ctx, lead, project.RepoPath, true)
 			return dir, err
 		}
 	}
