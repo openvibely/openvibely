@@ -274,6 +274,7 @@
     }
 
     function key(url) {
+        if (window.openVibelyWorkspaceURL) url = window.openVibelyWorkspaceURL(url);
         const parsed = new URL(url, location.href);
         if (parsed.origin !== location.origin) return null;
         if (parsed.pathname !== '/chat' && !/^\/tasks\/[^/]+$/.test(parsed.pathname)) return null;

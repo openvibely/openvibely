@@ -125,20 +125,20 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "account-menu-project", func(b *composerFocusCDP) {
 		b.waitFor("project selector ready", `String(document.readyState==='complete' && !!window.htmx)`, "true")
 		b.evaluate(`const picker=document.getElementById('project-selector');picker.value='second';picker.dispatchEvent(new Event('change',{bubbles:true}));'switched'`)
-		b.waitFor("second project", `String(location.search==="?project_id=second" && !!document.getElementById("message-input") && !document.querySelector(".htmx-settling,.htmx-swapping"))`, "true")
+		b.waitFor("second project", `String(location.search==="?project_id=second&ov_org=default" && !!document.getElementById("message-input") && !document.querySelector(".htmx-settling,.htmx-swapping"))`, "true")
 		for _, path := range []string{"/settings/account", "/organization"} {
 			b.evaluate(`document.querySelector('#sidebar-user-menu a[href^="` + path + `?"]').click();'opened'`)
-			b.waitFor("avatar link to "+path, `location.pathname+location.search`, path+"?project_id=second")
+			b.waitFor("avatar link to "+path, `location.pathname+location.search`, path+"?project_id=second&ov_org=default")
 			b.waitFor("settings settled", `String(document.documentElement.classList.contains('appearance-settings') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
 			b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
-			b.waitFor("Back restores second project", `location.pathname+location.search`, "/chat?project_id=second")
+			b.waitFor("Back restores second project", `location.pathname+location.search`, "/chat?project_id=second&ov_org=default")
 		}
 	})
 	for _, section := range []string{"layout", "chat"} {
 		t.Run("retry-"+section, func(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "settings-retry-"+section, func(b *composerFocusCDP) {
 				b.waitFor("workspace ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
-				want := "/themes?project_id=first#" + section
+				want := "/themes?project_id=first&ov_org=default#" + section
 				failAppearance.Store(true)
 				block := func(urls ...string) {
 					b.call("Network.setBlockedURLs", map[string]any{"urls": append([]string{}, urls...)}, nil)
@@ -214,14 +214,14 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "settings-entry", func(b *composerFocusCDP) {
 		b.waitFor("entry ready", `String(document.readyState === 'complete' && !!document.querySelector('[data-settings-entry]') && !!window.syncAppearanceSettings && !!window.htmx)`, "true")
 		b.evaluate(`history.replaceState(history.state,'','/tasks?project_id=first');localStorage.removeItem('openvibely.lastSettingsSection');window.syncAppearanceSettings();document.querySelector('[data-settings-entry]').click();'open default'`)
-		b.waitFor("first settings item", `location.pathname+location.search+"|"+!!document.getElementById('agents-container')`, "/agents?project_id=first|true")
+		b.waitFor("first settings item", `location.pathname+location.search+"|"+!!document.getElementById('agents-container')`, "/agents?project_id=first&ov_org=default|true")
 		b.waitFor("agents settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping'))`, "true")
 		b.evaluate(`document.querySelector('[data-settings-link="layout"]').click();'layout'`)
 		b.waitFor("layout remembered", `localStorage.getItem('openvibely.lastSettingsSection')`, "/themes#layout")
 		b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
 		b.waitFor("workspace restored", `String(!document.documentElement.classList.contains('appearance-settings'))`, "true")
 		b.evaluate(`history.replaceState(history.state,'','/tasks?project_id=second');document.querySelector('[data-settings-entry]').click();'reopen in second project'`)
-		b.waitFor("remembered section in current project", `String(location.pathname==='/themes' && location.search==='?project_id=second' && location.hash==='#layout' && !!document.querySelector('[data-settings-section="layout"]') && !document.querySelector('[data-settings-section="layout"]').hidden)`, "true")
+		b.waitFor("remembered section in current project", `String(location.pathname==='/themes' && location.search==='?project_id=second&ov_org=default' && location.hash==='#layout' && !!document.querySelector('[data-settings-section="layout"]') && !document.querySelector('[data-settings-section="layout"]').hidden)`, "true")
 		b.waitFor("layout settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping'))`, "true")
 		b.evaluate(`document.querySelector('[data-settings-back]').click();'back again'`)
 		b.waitFor("workspace again", `String(!document.documentElement.classList.contains('appearance-settings'))`, "true")
@@ -264,14 +264,14 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		}
 		b.waitFor("settings loaded", `String(!!document.querySelector('#servers-container') && document.documentElement.classList.contains('appearance-settings'))`, "true")
 		b.evaluate(`document.querySelector('[data-settings-back]').click();'back to task'`)
-		b.waitFor("Back restores the original task after retries", `String(!document.querySelector('.htmx-settling,.htmx-swapping') && !!document.querySelector('#task-thread-view[data-task-id="first-thread"]'))+'|'+location.pathname+location.search`, "true|"+taskURL)
+		b.waitFor("Back restores the original task after retries", `String(!document.querySelector('.htmx-settling,.htmx-swapping') && !!document.querySelector('#task-thread-view[data-task-id="first-thread"]'))+'|'+location.pathname+location.search`, "true|"+taskURL+"&ov_org=default")
 		b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings before deletion'`)
 		b.waitFor("settings retained task", `String(!!document.querySelector('#settings-retained-workspace #task-thread-view') && document.documentElement.classList.contains('appearance-settings'))`, "true")
 		threadDeleted.Store(true)
 		b.evaluate(`window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_deleted',task_id:'first-thread',project_id:'first'}}));'deleted elsewhere'`)
 		b.waitFor("deletion did not interrupt settings", `String(!!document.querySelector('#settings-retained-workspace') && !window.openVibelyNavigationSelectionURL())`, "true")
 		b.evaluate(`document.querySelector('[data-settings-back]').click();'check deleted task'`)
-		b.waitFor("Back opens the project board after deletion", `String(!document.querySelector('#task-thread-view') && !!document.querySelector('#kanban-board'))+'|'+location.pathname+location.search`, "true|/tasks?project_id=first")
+		b.waitFor("Back opens the project board after deletion", `String(!document.querySelector('#task-thread-view') && !!document.querySelector('#kanban-board'))+'|'+location.pathname+location.search`, "true|/tasks?project_id=first&ov_org=default")
 		threadDeleted.Store(false)
 	})
 	runComposerFocusCDP(t, chrome, server.URL+taskURL, "deletion-during-settings-navigation", func(b *composerFocusCDP) {
@@ -404,31 +404,31 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		// Project tabs share the shell, but each Settings return belongs to
 		// the workspace in that project, including its filters and hash.
 		b.evaluate(`htmx.ajax('GET','/tasks?project_id=first&category=backlog',{target:'#main-content',swap:'innerHTML'}).then(()=>history.replaceState(history.state,'','/tasks?project_id=first&category=backlog#board'));'first tab'`)
-		waitFor("first project workspace", `String(location.search==='?project_id=first&category=backlog' && !!document.getElementById('settings-workspace'))`, "true")
+		waitFor("first project workspace", `String(location.search==='?project_id=first&category=backlog&ov_org=default' && !!document.getElementById('settings-workspace'))`, "true")
 		b.evaluate(`window.workspaceNavigation.navigate('/themes?project_id=first',true);'first settings'`)
-		waitFor("first project settings", `String(location.search==='?project_id=first' && !!document.getElementById('settings-retained-workspace'))`, "true")
+		waitFor("first project settings", `String(location.search==='?project_id=first&ov_org=default' && !!document.getElementById('settings-retained-workspace'))`, "true")
 		b.evaluate(`htmx.ajax('GET','/tasks?project_id=second',{target:'#main-content',swap:'innerHTML'}).then(()=>history.replaceState(history.state,'','/tasks?project_id=second'));'second tab'`)
-		waitFor("second project workspace", `String(location.search==='?project_id=second' && !document.getElementById('themes-container') && !document.getElementById('settings-retained-workspace'))`, "true")
+		waitFor("second project workspace", `String(location.search==='?project_id=second&ov_org=default' && !document.getElementById('themes-container') && !document.getElementById('settings-retained-workspace'))`, "true")
 		b.evaluate(`window.workspaceNavigation.navigate('/themes?project_id=first',true);'return to first settings'`)
 		// The Back link can still have the first project's URL from its previous visit.
-		waitFor("first settings mounted again", `String(location.search==='?project_id=first' && !!document.getElementById('themes-container'))`, "true")
-		waitFor("first settings return destination", `document.querySelector('#appearance-settings-nav [data-settings-back]').getAttribute('href')`, "/tasks?project_id=first&category=backlog#board")
+		waitFor("first settings mounted again", `String(location.search==='?project_id=first&ov_org=default' && !!document.getElementById('themes-container'))`, "true")
+		waitFor("first settings return destination", `document.querySelector('#appearance-settings-nav [data-settings-back]').getAttribute('href')`, "/tasks?project_id=first&category=backlog&ov_org=default#board")
 		waitFor("second workspace is not retained by first settings", `String(!document.getElementById('settings-retained-workspace'))`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'return to first workspace'`)
-		waitFor("first workspace and sidebar restored", `String(location.search==='?project_id=first&category=backlog' && location.hash==='#board' && !document.documentElement.classList.contains('appearance-settings') && document.getElementById('task-list-groups').getAttribute('hx-get')==='/tasks/sidebar?project_id=first')`, "true")
+		waitFor("first workspace and sidebar restored", `String(location.search==='?project_id=first&category=backlog&ov_org=default' && location.hash==='#board' && !document.documentElement.classList.contains('appearance-settings') && document.getElementById('task-list-groups').getAttribute('hx-get')==='/tasks/sidebar?project_id=first')`, "true")
 
 		// Browser Back updates location before Settings loads. Ownership must
 		// still describe the second project's mounted workspace at that point.
 		b.evaluate(`window.workspaceNavigation.navigate('/themes?project_id=first',true);'settings before history navigation'`)
-		waitFor("settings before switching projects", `String(location.search==='?project_id=first' && !!document.getElementById('themes-container'))`, "true")
+		waitFor("settings before switching projects", `String(location.search==='?project_id=first&ov_org=default' && !!document.getElementById('themes-container'))`, "true")
 		b.evaluate(`var source=document.createElement('a');source.setAttribute('hx-push-url','true');document.body.appendChild(source);htmx.ajax('GET','/tasks?project_id=second',{source:source,target:'#main-content',swap:'innerHTML'}).finally(()=>source.remove());'switch project with history'`)
-		waitFor("second project before browser back", `String(location.search==='?project_id=second' && !!document.getElementById('settings-workspace') && !document.getElementById('themes-container'))`, "true")
+		waitFor("second project before browser back", `String(location.search==='?project_id=second&ov_org=default' && !!document.getElementById('settings-workspace') && !document.getElementById('themes-container'))`, "true")
 		b.evaluate(`window.secondProjectWorkspace=document.getElementById('settings-workspace');history.back();'browser back to first settings'`)
-		waitFor("first settings restored by history", `String(location.search==='?project_id=first' && !!document.getElementById('themes-container'))`, "true")
+		waitFor("first settings restored by history", `String(location.search==='?project_id=first&ov_org=default' && !!document.getElementById('themes-container'))`, "true")
 		waitFor("history does not retain second project workspace", `String(!document.getElementById('settings-retained-workspace') && !window.secondProjectWorkspace.isConnected)`, "true")
-		waitFor("history preserves first project return destination", `document.querySelector('#appearance-settings-nav [data-settings-back]').getAttribute('href')`, "/tasks?project_id=first&category=backlog#board")
+		waitFor("history preserves first project return destination", `document.querySelector('#appearance-settings-nav [data-settings-back]').getAttribute('href')`, "/tasks?project_id=first&category=backlog&ov_org=default#board")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'return after browser back'`)
-		waitFor("history return restores first workspace and sidebar", `String(location.search==='?project_id=first&category=backlog' && location.hash==='#board' && !!document.getElementById('settings-workspace') && document.getElementById('settings-workspace')!==window.secondProjectWorkspace && !document.documentElement.classList.contains('appearance-settings') && document.getElementById('task-list-groups').getAttribute('hx-get')==='/tasks/sidebar?project_id=first')`, "true")
+		waitFor("history return restores first workspace and sidebar", `String(location.search==='?project_id=first&category=backlog&ov_org=default' && location.hash==='#board' && !!document.getElementById('settings-workspace') && document.getElementById('settings-workspace')!==window.secondProjectWorkspace && !document.documentElement.classList.contains('appearance-settings') && document.getElementById('task-list-groups').getAttribute('hx-get')==='/tasks/sidebar?project_id=first')`, "true")
 
 		// Revisit both threads so project switching uses the synchronous cached
 		// preview before the network response commits its URL.
@@ -436,7 +436,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		for _, thread := range []string{"first", "second", "first"} {
 			url := "/tasks/" + thread + "-thread?project_id=" + thread
 			b.evaluate(`window.openVibelyNavigate('` + url + `');'open thread'`)
-			waitFor("thread ready", `String(location.pathname+location.search==='`+url+`' && !!document.getElementById('task-thread-view'))`, "true")
+			waitFor("thread ready", `String(location.pathname+location.search==='`+url+`&ov_org=default' && !!document.getElementById('task-thread-view'))`, "true")
 		}
 		b.evaluate(`window.workspaceNavigation.navigate('/themes?project_id=first',true);'settings from thread'`)
 		waitFor("thread retained by settings", `String(location.pathname==='/themes' && !!document.getElementById('settings-retained-workspace'))`, "true")
@@ -445,9 +445,9 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		waitFor("cached project preview used", `String(window.cachedProjectPreview)`, "true")
 		b.evaluate(`window.openVibelyNavigate('/themes?project_id=first');'first settings tab'`)
 		waitFor("settings tab restored", `String(location.pathname==='/themes' && !!document.getElementById('themes-container'))`, "true")
-		waitFor("original thread return destination", `document.querySelector('#appearance-settings-nav [data-settings-back]').getAttribute('href')`, "/tasks/first-thread?project_id=first")
+		waitFor("original thread return destination", `document.querySelector('#appearance-settings-nav [data-settings-back]').getAttribute('href')`, "/tasks/first-thread?project_id=first&ov_org=default")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'back to original thread'`)
-		waitFor("original thread restored", `String(location.pathname==='/tasks/first-thread' && location.search==='?project_id=first' && !!document.getElementById('task-thread-view') && !document.documentElement.classList.contains('appearance-settings'))`, "true")
+		waitFor("original thread restored", `String(location.pathname==='/tasks/first-thread' && location.search==='?project_id=first&ov_org=default' && !!document.getElementById('task-thread-view') && !document.documentElement.classList.contains('appearance-settings'))`, "true")
 
 		b.evaluate(`window.openVibelyNavigate('/tasks?project_id=first');'board'`)
 		waitFor("board loaded", `String(!!document.getElementById('settings-workspace'))`, "true")
@@ -458,7 +458,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		waitFor("failed refresh replaces retained board", `String(!document.getElementById('settings-workspace') && !!document.querySelector('[data-page-load-error] button') && location.pathname==='/tasks')`, "true")
 		failWorkspace.Store(false)
 		b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry'`)
-		waitFor("board retry", `String(!!document.getElementById('settings-workspace') && location.search==='?project_id=first')`, "true")
+		waitFor("board retry", `String(!!document.getElementById('settings-workspace') && location.search==='?project_id=first&ov_org=default')`, "true")
 
 		// Search on a direct Settings link does not need a workspace request.
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
