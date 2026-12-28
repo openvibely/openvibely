@@ -492,3 +492,41 @@ func TestWorkerFinalAnswersReachIdleLead(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, llmcontracts.MailboxFromContext(empty).Initial)
 }
+
+func TestDynamicSwarmManualMergeWaitsForWorkerFollowup(t *testing.T) {
+	ctx := testOrgContext(t)
+	env := teststores.New(t)
+	project := models.Project{Name: "shared", RepoPath: createTestGitRepo(t)}
+	require.NoError(t, env.Projects.Create(ctx, &project))
+	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+	lead := models.Task{ProjectID: project.ID, Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	dir, _, err := ws.SetupWorktree(ctx, &lead, project.RepoPath)
+	require.NoError(t, err)
+	worker := models.Task{ProjectID: project.ID, Title: "Worker", Category: models.CategoryActive, Status: models.StatusRunning, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, env.Tasks.Create(ctx, &worker))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, lead.ID, models.StatusCompleted))
+	current, err := env.Tasks.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	file := filepath.Join(dir, "followup.txt")
+	require.NoError(t, os.WriteFile(file, []byte("unfinished"), 0644))
+	before := gitRevParseTest(t, dir, "HEAD")
+	for _, status := range []models.TaskStatus{models.StatusPending, models.StatusQueued, models.StatusRunning} {
+		require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, status))
+		for _, mode := range []string{"merge", "squash", "ff"} {
+			_, err := ws.MergeBranch(ctx, current, project.RepoPath, mode)
+			require.ErrorIs(t, err, ErrMergeEligibilityChanged, "%s during %s", mode, status)
+			require.ErrorContains(t, err, "Wait for swarm workers to finish before merging")
+		}
+	}
+	require.Equal(t, before, gitRevParseTest(t, dir, "HEAD"))
+	require.Equal(t, before, gitRevParseTest(t, project.RepoPath, "HEAD"))
+	require.Equal(t, "?? followup.txt", runGitTest(t, dir, "status", "--porcelain"))
+	require.NoError(t, os.WriteFile(file, []byte("done"), 0644))
+	require.NoError(t, env.Tasks.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	result, err := ws.MergeBranch(ctx, current, project.RepoPath, "merge")
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Equal(t, "done", runGitTest(t, project.RepoPath, "show", "HEAD:followup.txt"))
+}

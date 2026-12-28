@@ -1359,6 +1359,15 @@ func (ws *WorktreeService) MergeBranch(ctx context.Context, task *models.Task, r
 // use this to close the render/check-to-mutation race with live eligibility and
 // ancestry state; internal callers without additional policy use MergeBranch.
 func (ws *WorktreeService) MergeBranchValidated(ctx context.Context, task *models.Task, repoDir string, mergeType string, validate func() error) (*MergeResult, error) {
+	if task.SwarmStatus == models.DynamicSwarm && task.SwarmRole == models.SwarmRoleParent {
+		unlock := persistence.LockTaskLifecycle(task.ID)
+		defer unlock()
+	}
+	return ws.mergeBranchValidated(ctx, task, repoDir, mergeType, validate)
+}
+
+// Automatic merges already hold the lead lifecycle lock during finalization.
+func (ws *WorktreeService) mergeBranchValidated(ctx context.Context, task *models.Task, repoDir string, mergeType string, validate func() error) (*MergeResult, error) {
 	leaseKey, acquired := beginRepositoryMutation(repoDir)
 	if !acquired {
 		return &MergeResult{ErrorMessage: ErrMergeInProgress.Error()}, ErrMergeInProgress
@@ -1368,6 +1377,9 @@ func (ws *WorktreeService) MergeBranchValidated(ctx context.Context, task *model
 		if err := validate(); err != nil {
 			return &MergeResult{ErrorMessage: err.Error()}, err
 		}
+	}
+	if err := ws.CheckSharedMerge(ctx, task); err != nil {
+		return &MergeResult{ErrorMessage: err.Error()}, fmt.Errorf("%w: %w", ErrMergeEligibilityChanged, err)
 	}
 	if len(ActiveConflictFiles(repoDir)) > 0 {
 		err := fmt.Errorf("a repository merge conflict is already active")
@@ -3176,7 +3188,7 @@ func (ws *WorktreeService) autoMergeTask(ctx context.Context, taskID string, tri
 		return errors.New("Resolve the active merge conflict before retrying.")
 	}
 	applog.Infof("[worktree] auto-merging task %s after %s: %s -> %s", task.ID, triggerName, task.WorktreeBranch, task.MergeTargetBranch)
-	result, mergeErr := ws.MergeBranchValidated(ctx, task, repoDir, "merge", validate)
+	result, mergeErr := ws.mergeBranchValidated(ctx, task, repoDir, "merge", validate)
 	if errors.Is(mergeErr, errAutomaticBranchAlreadyMerged) {
 		// An unchanged or externally merged branch needs no app merge.
 		// Leave its status alone; periodic cleanup can reclaim the worktree.
@@ -3991,6 +4003,18 @@ func (ws *WorktreeService) SharedDirectory(ctx context.Context, worker *models.T
 	}
 	return lead.WorktreePath, nil
 }
+
+var errSwarmWorkersActive = errors.New("swarm workers still active")
+
+// CheckSharedMerge is used both for merge controls and under the repository lease.
+func (ws *WorktreeService) CheckSharedMerge(ctx context.Context, t *models.Task) error {
+	err := ws.checkSharedWriters(ctx, t)
+	if errors.Is(err, errSwarmWorkersActive) {
+		return errors.New("Wait for swarm workers to finish before merging.")
+	}
+	return err
+}
+
 func (ws *WorktreeService) checkSharedWriters(ctx context.Context, t *models.Task) error {
 	if t == nil || t.SwarmStatus != models.DynamicSwarm {
 		return nil
@@ -4000,7 +4024,7 @@ func (ws *WorktreeService) checkSharedWriters(ctx context.Context, t *models.Tas
 	}
 	idle, err := sharedWorkersIdle(ctx, ws.taskRepo, t)
 	if err == nil && !idle {
-		return fmt.Errorf("swarm workers still active")
+		return errSwarmWorkersActive
 	}
 	return err
 }

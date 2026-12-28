@@ -20,6 +20,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
 
 func worktreeFormRequest(method, path string, form url.Values) *http.Request {
@@ -2278,4 +2279,34 @@ func TestHandler_MergeTaskBranch_RefreshesOwningSurfaceOnce(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestHandler_MergeTaskBranch_ActiveWorkerBlocksManualMerge(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	h.SetWorktreeService(service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo))
+	ctx := targetOwnerContext(t)
+	project := &models.Project{Name: "Worker follow-up", RepoPath: createHandlerTestGitRepo(t)}
+	require.NoError(t, h.projectSvc.Create(ctx, project))
+	lead := &models.Task{ProjectID: project.ID, Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning, MergeTargetBranch: service.GetCurrentBranch(project.RepoPath)}
+	require.NoError(t, h.taskRepo.Create(ctx, lead))
+	dir, _, err := h.worktreeSvc.SetupWorktree(ctx, lead, project.RepoPath)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "feature.txt"), []byte("feature"), 0644))
+	require.NoError(t, service.CommitWorktreeChanges(dir, "feature"))
+	worker := &models.Task{ProjectID: project.ID, Title: "Worker", ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm, Category: models.CategoryActive, Status: models.StatusRunning}
+	require.NoError(t, h.taskRepo.Create(ctx, worker))
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, lead.ID, models.StatusCompleted))
+	lead, err = h.taskRepo.GetByID(ctx, lead.ID)
+	require.NoError(t, err)
+	require.True(t, h.resolveTaskMergeEligibility(ctx, lead, project, false).MergeAvailable)
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusRunning))
+	for _, mode := range []string{"merge", "squash", "ff"} {
+		form := url.Values{"merge_type": {mode}, "merge_source": {"changes_tab"}}
+		resp := worktreeExecute(e, worktreeFormRequest(http.MethodPost, "/tasks/"+lead.ID+"/worktree/merge", form))
+		require.Equal(t, http.StatusConflict, resp.Code, resp.Body.String())
+		require.Contains(t, resp.Body.String(), "Wait for swarm workers to finish before merging")
+	}
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusCompleted))
+	require.True(t, h.resolveTaskMergeEligibility(ctx, lead, project, false).MergeAvailable)
 }

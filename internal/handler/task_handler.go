@@ -1662,6 +1662,16 @@ func (h *Handler) resolveTaskMergeEligibility(ctx context.Context, task *models.
 		return result
 	}
 
+	if task.SwarmStatus == models.DynamicSwarm {
+		if h.worktreeSvc == nil {
+			result.Reason = "swarm worker status could not be verified"
+			return result
+		}
+		if err := h.worktreeSvc.CheckSharedMerge(ctx, task); err != nil {
+			result.Reason = err.Error()
+			return result
+		}
+	}
 	result.MergeAvailable = true
 	return result
 }
