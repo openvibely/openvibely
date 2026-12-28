@@ -102,6 +102,7 @@
     // HTMX 2.0.11 skips its history step on sendError/timeout. Keep its
     // session cache and current path in sync before swapping in the error.
     function commitTransportFailure(url) {
+        if (window.openVibelyWorkspaceURL) url = new URL(window.openVibelyWorkspaceURL(url));
         const path = url.pathname + url.search + url.hash;
         const previous = location.pathname + location.search;
         if (path === previous + location.hash || !htmx.config.historyEnabled) return;

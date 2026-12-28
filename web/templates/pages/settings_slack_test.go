@@ -156,7 +156,7 @@ func TestSettingsContent_RendersProjectScopedInboundAuthorizationCopy(t *testing
 		"Authorized Telegram users are scoped to this project.",
 		"Authorized Slack users are scoped to this project.",
 		"Authorized Discord users are scoped to this project.",
-		"Authorized Email Senders",
+		`href="/channels/permissions?project_id=project-1">Permissions</a>`,
 	} {
 		if !strings.Contains(out, expected) {
 			t.Fatalf("expected rendered settings to contain %q", expected)
@@ -169,6 +169,8 @@ func TestSettingsContent_RendersProjectScopedInboundAuthorizationCopy(t *testing
 		"can use Slack across projects",
 		"can use Discord across projects",
 		"can use Email across projects",
+		"Authorized Email Senders",
+		"email_senders_modal",
 	} {
 		if strings.Contains(out, stale) {
 			t.Fatalf("did not expect global inbound authorization copy %q", stale)
