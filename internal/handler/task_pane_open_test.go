@@ -501,6 +501,9 @@ func TestTaskPaneLiveModelControlsInChrome(t *testing.T) {
   }
   async function change(name,model,effort,tier){
    await update(name,model,effort,tier);
+   await checkSend(name,model,effort,tier);
+  }
+  async function checkSend(name,model,effort,tier){
    let sent;
    form.addEventListener('htmx:configRequest',e=>{if(e.target===form){e.preventDefault();sent=e.detail.parameters}},{once:true});
    form.requestSubmit();await wait(()=>sent);
@@ -508,9 +511,33 @@ func TestTaskPaneLiveModelControlsInChrome(t *testing.T) {
    if(input.value!=='Draft')throw Error('lost draft');
   }
   await change('controls',first,'high','priority');
-  await change('switch',other,'medium','priority');
+  // Hold only the confirmation. Another window saves after our write reaches the server.
+  async function overlap(name,model,effort){
+   const save=window.saveTaskModel,http=window.openVibelyHTTP;
+   let release;
+   const delay=()=>new Promise(resolve=>release=resolve);
+   window.saveTaskModel=async(...args)=>{const reply=await save(...args);await delay();return reply};
+   window.openVibelyHTTP=async(url,opts)=>{
+    const reply=await http(url,opts);
+    if(opts?.method==='POST'&&String(url).includes('model-settings'))await delay();
+    return reply;
+   };
+   try{
+    picker.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
+    await wait(()=>release&&board().service_tier==='default');
+    await update(name,model,effort,'priority');
+    if(form.elements.service_tier.value!=='default')throw Error('lost pending speed edit');
+   }finally{
+    window.saveTaskModel=save;window.openVibelyHTTP=http;release?.();
+   }
+   await picker._ovModelState.pending;
+   await checkSend(name,model,effort,'priority');
+  }
+  await overlap('undo-speed',first,'high');
+  await overlap('switch',other,'medium');
   window.taskWorkspaceFor(pane()).openPanel('details');
   await wait(()=>pane().querySelector('[data-workspace-role=task-detail-metrics]'));
+  await overlap('settings',other,'high');
   await change('reset',other,'','');
   await change('mounted',first,'high','priority');
   if(!picker.hasAttribute('data-remember-task-model')){

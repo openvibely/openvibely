@@ -749,6 +749,28 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     if (kind === 'model') scope.label = null;
   }
 
+  // Watch only while a write is in flight. A later edit can undo the write,
+  // leaving the final settings identical to the ones at the start.
+  function watchTaskSettings(taskID, pending, owner) {
+    if (!taskID) return;
+    let previous = window.openVibelyTasks?.tasks.get(taskID);
+    owner.liveSettings = null;
+    function changed({detail}) {
+      const task = detail.tasks[taskID];
+      if (!task) return;
+      if (['model_id', 'model_auto', 'reasoning_effort', 'service_tier'].some(key => task[key] !== previous?.[key]))
+        owner.liveSettings = task;
+      previous = task;
+    }
+    window.addEventListener('live-task-state', changed);
+    const stop = () => window.removeEventListener('live-task-state', changed);
+    pending.then(stop, () => {
+      stop();
+      // A later Send may recover a failed job with a new write.
+      delete owner.liveSettings;
+    });
+  }
+
   async function writeTaskChange(scope, job) {
     const latest = change => change && scope.edits.get(change.slot) === change && change;
     const model = latest(job.model), effort = latest(job.effort), tier = latest(job.tier);
@@ -764,6 +786,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       service_tier: job.body?.get('service_tier') ?? tier?.service_tier ?? '',
       remember_model: !!model, remember_effort: !!effort, remember_tier: !!tier,
     };
+    if (params) watchTaskSettings(params.get('task_id'), job.promise, job);
     await window.saveTaskModel({server_id: scope.server === 'local' ? '' : scope.server,
       project_id: params && params.get('project_id'), task_id: params && params.get('task_id'), model_save: save}, () => {
       // The reply confirms just this command. Keep any newer edits on top and
@@ -856,7 +879,11 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       reasoning_effort: field(btn).value,
       service_tier: tierField(btn)?.value || "",
     });
-    const request = () => writeSettings(endpoint, {body}, "Could not save model settings. Try again.");
+    const request = () => {
+      const write = writeSettings(endpoint, {body}, "Could not save model settings. Try again.");
+      watchTaskSettings(btn.form.dataset.conversationTaskId, write, s);
+      return write;
+    };
     const job = change && scheduleTaskChange(change, endpoint, body);
     // A control edit can follow a failed model switch or overlap its save.
     // Carry the task choice forward without replaying a personal preference.
@@ -907,6 +934,13 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
         s.failedJob = null;
         if (s.selectionPending === body.get("agent_id"))
           s.selectionPending = null;
+        // Only the last pending write gets here. Reconcile without saving again.
+        const latest = (job || s).liveSettings;
+        delete s.liveSettings;
+        if (latest && btn.isConnected) {
+          const model = latest.model_id || (job || latest.model_auto ? 'auto' : btn.dataset.currentValue);
+          window.ovModelPicker.applyTaskModel(btn, model, latest.model, latest.reasoning_effort, latest.service_tier);
+        }
         if (active === btn) {
           status.textContent = "";
           renderEffort();
