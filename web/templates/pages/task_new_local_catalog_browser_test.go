@@ -87,6 +87,9 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+project.ID, "local-catalog", func(b *composerFocusCDP) {
 		b.waitFor("ready", `document.readyState`, "complete")
+		if gap := b.evaluate(`String(Math.round(document.getElementById('task-detail-content').getBoundingClientRect().bottom - document.getElementById('task-workspaces').getBoundingClientRect().bottom))`); gap != "0" {
+			t.Fatalf("New Task workspace leaves %s px unused below the composer layout", gap)
+		}
 		b.waitFor("initial catalog", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
 		b.waitFor("local destination", `document.getElementById('new-task-project').value`, project.ID)
 		b.waitFor("initial model request finished", `String(document.getElementById('task-thread-form-agent-select').disabled)`, "false")
