@@ -1813,8 +1813,7 @@
                     var options = picker.parentElement.querySelector('.chat-custom-select-options');
                     options.innerHTML = '<li data-value="default">Default</li>';
                     form.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(function(field) { field.value = ''; });
-                    picker.disabled = true;
-                    picker.querySelector('.chat-custom-select-label').textContent = 'Loading models…';
+                    window.ovModelPicker.pendingTaskModel(picker);
                     try {
                         var response = await fetch('/tasks/new?model_options=1&project_id=' + encodeURIComponent(chosenProject()));
                         if (!response.ok) throw new Error('Models unavailable');
@@ -1825,10 +1824,11 @@
                         await window.ovModelPicker.restore(picker);
                         if (token !== modelRequest || !form.isConnected) return;
                         if (picker._ovModelState.error) throw new Error(picker._ovModelState.error);
-                        picker.disabled = false;
+                        window.ovModelPicker.endTaskLoading(picker);
                         setDestinationPending(false);
                     } catch (_) {
                         if (token === modelRequest && form.isConnected) {
+                            window.ovModelPicker.endTaskLoading(picker, true);
                             picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';
                             retryModels.hidden = false;
                         }

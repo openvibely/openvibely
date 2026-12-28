@@ -188,12 +188,14 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
   if(ref.task_id===c&&mode==='open')return response.then(data=>new Promise(resolve=>release=()=>resolve(data)));
   return response;
  };
+ const shimmering=picker=>picker.hasAttribute('data-picker-skeleton')&&getComputedStyle(picker.querySelector('.chat-custom-select-label')).backgroundImage.includes('gradient')&&getComputedStyle(picker.querySelector('svg')).visibility==='hidden';
  const opening=(id,title)=>{
   const slot=document.querySelector('[data-task-pane-slot="'+id+'"]:not([hidden])');
   const spinner=slot.querySelector('.task-pane-loading'), editor=slot.querySelector('[name=message]'), crumb=slot.querySelector('[data-breadcrumb-title]');
   assert(calls.some(([task,mode])=>task===id&&mode==='open'),'request not started');
   assert(crumb?.textContent===title&&crumb.getBoundingClientRect().height,'immediate title '+title);
   assert(editor?.disabled&&editor.closest('[inert]')&&editor.form.getBoundingClientRect().height&&!editor.form._chatInputInitialized,'visible inert composer');
+  assert(shimmering(editor.form.querySelector('.chat-model-select')),'missing opening model shimmer');
   assert(spinner?.getBoundingClientRect().height&&spinner.getBoundingClientRect().bottom<=editor.form.getBoundingClientRect().top+1,'spinner above composer');
   const box=spinner.getBoundingClientRect(), form=editor.form.getBoundingClientRect();
   const top=crumb.closest('[data-page-header]').getBoundingClientRect().bottom;
@@ -209,9 +211,11 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  assert(root(a).querySelector('ov-task-checklist').dataset.task===a,'checklist owner');
  const first=input(a).form, picker=first.querySelector('.chat-model-select');
  await wait(()=>resumeModels);
+ assert(picker.disabled&&shimmering(picker),'missing catalog shimmer');
  assert(first.dataset.modelCatalogPending==='true'&&first.querySelector('[id$="-primary-action"] button[type=submit]').disabled,'cold catalog send lock');
  resumeModels();window.watchTaskCatalog=watch;
  await wait(()=>picker._ovModels&&!first.dataset.modelCatalogPending);
+ assert(!picker.disabled&&!picker.hasAttribute('data-picker-skeleton')&&getComputedStyle(picker.querySelector('svg')).visibility==='visible','model still loading');
  assert(first.elements.agent_id.value==='` + agent.ID + `'&&!picker.parentElement.querySelector('.chat-custom-select-options li[data-value="` + agent.ID + `"]'),'structured inherited selection');
  const git=()=>root(a).querySelector('[data-composer-changes-action] [data-changes-split]');
  await wait(()=>git());
@@ -362,8 +366,9 @@ func TestTaskPaneCatalogRetryInChrome(t *testing.T) {
   const input=form.querySelector('[name=message]');
   input.value='Unsent draft';input.dispatchEvent(new Event('input',{bubbles:true}));
   if(!frames[0]?.error || !send.disabled || form.dataset.modelCatalogPending!=='true')throw Error('missing catalog error or send lock');
-  if(!picker._ovRetryModels || picker.disabled)throw Error('catalog retry unavailable');
+  if(!picker._ovRetryModels || picker.disabled || picker.hasAttribute('data-picker-skeleton'))throw Error('catalog retry unavailable');
   picker.click();
+  if(!picker.disabled || !picker.hasAttribute('data-picker-skeleton'))throw Error('missing retry shimmer');
   await wait(()=>frames.some(f=>f.models?.some(m=>m.id===model)) && !form.dataset.modelCatalogPending && !send.disabled);
   if(picker._ovModelState.catalogError || form.elements.agent_id.value!==model || input.value!=='Unsent draft')throw Error('incorrect recovered composer');
   if(picker.hasAttribute('data-remember-task-model')!==remember)throw Error('preference scope changed');

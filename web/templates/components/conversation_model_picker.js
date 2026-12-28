@@ -1629,9 +1629,9 @@
     const s = state(btn);
     updateCatalogSendLock(btn, true);
     if (active === btn) close(false);
-    window.ovMenuController.updatePickerLoading(btn, {loading: true});
-    if (!btn.form.dataset.conversationTaskId)
-      btn.querySelector(".chat-custom-select-label").textContent = "Loading models…";
+    if ((btn.dataset.paneCatalog && s.initialLoad) || !btn.form.dataset.conversationTaskId || s.catalogError)
+      pendingTaskModel(btn);
+    else window.ovMenuController.updatePickerLoading(btn, {loading: true});
     s.catalogLoading = true;
     s.catalogError = "";
     btn._ovRetryModels = null;
@@ -1645,7 +1645,7 @@
       if (!sameDestination) delete s.sendDisabledBeforeRefresh;
       updateCatalogSendLock(btn, sameDestination && !!s.catalogError);
       if (!sameDestination) return;
-      window.ovMenuController.updatePickerLoading(btn, {loading: false});
+      endTaskLoading(btn);
       if (!btn._ovRetryModels) sync(btn);
     });
     s.catalogReady = ready;
