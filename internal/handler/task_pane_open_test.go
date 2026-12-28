@@ -1,16 +1,18 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -258,4 +260,73 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  }catch(e){result=String(e.stack||e)+' '+location.href}await fetch('/browser-result',{method:'POST',body:result});
 });</script>`
 	runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
+}
+
+type transientPaneCatalogStore struct {
+	persistence.LLMConfigStore
+	failNext atomic.Bool
+}
+
+func (s *transientPaneCatalogStore) ListPickerOptions(ctx context.Context) ([]models.LLMConfig, error) {
+	if s.failNext.Swap(false) {
+		return nil, fmt.Errorf("transient catalog failure")
+	}
+	return s.LLMConfigStore.ListPickerOptions(ctx)
+}
+
+func TestTaskPaneCatalogRetryInChrome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	for _, role := range []models.SwarmRole{models.SwarmRoleParent, models.SwarmRoleNone} {
+		t.Run(fmt.Sprintf("swarm=%t", role != models.SwarmRoleNone), func(t *testing.T) {
+			bus := events.NewBroadcaster()
+			stores := teststores.New(t, teststores.WithBroadcaster(bus))
+			env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+			h := env.Handler
+			h.SetDesktopMode(true)
+			agent := createAgent(t, env.LLMConfigRepo)
+			task := createTask(t, h, "default", "Retry catalog", func(task *models.Task) {
+				task.Category, task.SwarmRole = models.CategoryBacklog, role
+			})
+			catalog := &transientPaneCatalogStore{LLMConfigStore: h.llmConfigRepo}
+			h.llmConfigRepo = catalog
+			// Arm only after startup so the pane receives a real task_catalog error frame.
+			app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/fail-next-catalog" {
+					catalog.failNext.Store(true)
+					return
+				}
+				env.Echo.ServeHTTP(w, r)
+			})
+			runner := `<script>addEventListener('load',async()=>{
+ const id='` + task.ID + `', model='` + agent.ID + `', remember=` + fmt.Sprint(role == models.SwarmRoleNone) + `;
+ const wait=async fn=>{for(let i=0;i<400;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)};
+ let result='pass';try{
+  await wait(()=>window.taskCatalogEnabled && window.openVibelyTasks?.tasks.has(id));
+  const pane=()=>document.querySelector('[data-task-pane-slot="'+id+'"] [data-task-pane]');
+  const frames=[];
+  document.addEventListener('openvibely:task-catalog',({detail})=>{if(detail.pane===pane())frames.push(detail)});
+  await fetch('/fail-next-catalog',{method:'POST'});
+  document.querySelector('[data-task-list-row="'+id+'"]').click();
+  await wait(()=>pane()?.querySelector('.chat-model-select')?._ovModelState?.catalogError);
+  const picker=pane().querySelector('.chat-model-select'), form=picker.form;
+  const send=form.querySelector('[id$="-primary-action"] button[type=submit]');
+  const input=form.querySelector('[name=message]');
+  input.value='Unsent draft';input.dispatchEvent(new Event('input',{bubbles:true}));
+  if(!frames[0]?.error || !send.disabled || form.dataset.modelCatalogPending!=='true')throw Error('missing catalog error or send lock');
+  if(!picker._ovRetryModels || picker.disabled)throw Error('catalog retry unavailable');
+  picker.click();
+  await wait(()=>frames.some(f=>f.models?.some(m=>m.id===model)) && !form.dataset.modelCatalogPending && !send.disabled);
+  if(picker._ovModelState.catalogError || form.elements.agent_id.value!==model || input.value!=='Unsent draft')throw Error('incorrect recovered composer');
+  if(picker.hasAttribute('data-remember-task-model')!==remember)throw Error('preference scope changed');
+ }catch(e){result=String(e.stack||e)}await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+			runLiveBoardBrowser(t, chrome, app, "default", runner)
+		})
+	}
 }

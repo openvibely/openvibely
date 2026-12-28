@@ -1937,7 +1937,8 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       }
       if (background) return;
       s.catalogError = error.message;
-      if (task) return offerModelRetry(btn, () => refreshModels(btn, true));
+      // Swarm panes also need a retry, even though they don't update personal preferences.
+      if (task || btn.dataset.paneCatalog === 'true') return offerModelRetry(btn, () => refreshModels(btn, true));
       btn.querySelector(".chat-custom-select-label").textContent = "Models unavailable";
       if (active === btn) status.textContent = error.message;
     }
