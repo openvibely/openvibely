@@ -1535,7 +1535,7 @@ templ taskDetailContent(lazy bool, task *models.Task, goal *models.TaskGoal, met
  if (!document.currentScript.dataset.paneShared) window.ovBindTaskBreadcrumb(document.currentScript);
 			</script>
 		</div>
-		<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-workspaces") }>
+		<div class="task-workspaces" id={ components.TaskPaneDOMID(ctx, task.ID, "task-workspaces") }>
 			@TaskDetailPanel(task.ID) {
                 if lazy {
                     for _, name := range []string{"computer", "details", "schedules", "chaining", "attachments", "lifecycle"} {

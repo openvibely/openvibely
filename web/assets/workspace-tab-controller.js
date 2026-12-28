@@ -16,8 +16,18 @@
         const projectPages = new Map();
         let suppressClick = false;
         let historyRequest = null;
-        document.addEventListener('htmx:historyCacheMiss', event => { historyRequest = event.detail.xhr; });
         let parkedTabs = null;
+        let boardRollback = null;
+        function canRestoreBoard(board) {
+            return board?.href === location.href && hostElement?.parentElement?.id === 'main-content';
+        }
+        // HTMX can handle Back before our popstate listener. Don't replace the parked board.
+        function onHistoryLoad(event) {
+            if (canRestoreBoard(boardRollback)) event.preventDefault();
+            else if (event.type === 'htmx:historyCacheMiss') historyRequest = event.detail.xhr;
+        }
+        document.addEventListener('htmx:historyCacheMiss', onHistoryLoad);
+        document.addEventListener('htmx:historyCacheHit', onHistoryLoad);
         let sidebarID = null;
         let pendingSidebarProject = null;
         function retainPanes(state = model.snapshot()) {
@@ -571,7 +581,9 @@
         function taskLinkID(url) {
             if (url.origin !== location.origin || url.hash) return false;
             const match = /^\/tasks\/([\w-]+)$/.exec(url.pathname);
-            const allowed = ['project_id', 'from', 'tab'];
+            const orgs = url.searchParams.getAll('ov_org');
+            if (orgs.length && (orgs.length !== 1 || orgs[0] !== document.documentElement.dataset.preferenceOrgId)) return false;
+            const allowed = ['project_id', 'from', 'tab', 'ov_org'];
             if (url.searchParams.get('from') === 'automation') allowed.push('automation_id', 'automation_name');
             if (!match || [...url.searchParams.keys()].some(key => !allowed.includes(key))) return false;
             // Kanban child-task Logs links use the legacy name for Chat.
@@ -593,7 +605,7 @@
             url.searchParams.set('project_id', window.openVibelyProjectInScope(project, select.value) ? select.value : project);
             return confirmNavigation(() => selectSidebar(id, project, url.href, true));
         }
-        function selectSidebar(id, project, href, push, historyView = null) {
+        function selectSidebar(id, project, href, push, historyView = null, {onLoadFailure, onLoadEnd} = {}) {
             const params = new URL(href, location.href).searchParams;
             const linkView = params.get('tab') || historyView;
             const owner = model.owner(id);
@@ -602,7 +614,7 @@
             if (hostElement?.isConnected) window.workspaceNavigation?.reveal?.(hostElement);
             if (selected().kind !== 'project' || selected().project_id !== options.project()) model.openProject(options.project());
             const ref = {task_id:id, project_id:project};
-            const shown = show(push, {linkView, origin:params, sidebar:{id:'sidebar:'+id, tasks:[ref], href}});
+            const shown = show(push, {linkView, origin:params, sidebar:{id:'sidebar:'+id, tasks:[ref], href, onLoadFailure, onLoadEnd}});
             const input = hostElement?.querySelector('[data-task-pane-slot]:not([hidden]) [name=message]');
             input?.focus({preventScroll:true});
             return shown;
@@ -738,10 +750,38 @@
         function restoreSidebarPage(path, push) {
             const url = new URL(path, location.href);
             const id = taskLinkID(url);
-            const ref = id && host?.reference(id);
-            if (!ref || url.searchParams.get('project_id') !== select.value ||
-                !window.openVibelyProjectInScope(ref.project_id, select.value)) return false;
-            return selectSidebar(id, ref.project_id, url.href, push);
+            const scope = url.searchParams.get('project_id');
+            if (!id || !scope || scope !== select.value) return false;
+            const ref = host?.reference(id);
+            if (ref && window.openVibelyProjectInScope(ref.project_id, scope)) {
+                return selectSidebar(id, ref.project_id, url.href, push);
+            }
+            // A saved task can predate the pane host. Only a single project
+            // identifies its owner without an existing pane or a server lookup.
+            if (ref || window.openVibelyIsAggregateProject(scope) || !/^(?:r-[0-9a-f]{16}-)?[0-9a-f]{32}$/.test(id)) return false;
+            const switchingProject = push && new URLSearchParams(location.search).get('project_id') !== scope;
+            // Keep the outgoing board only until the cold task request settles.
+            const main = document.getElementById('main-content');
+            const board = switchingProject && !model.owner(id) && main.querySelector('#kanban-board')
+                ? {href:location.href, page:window.parkThreadContent(main)} : null;
+            const shown = selectSidebar(id, scope, url.href, push, null, {
+                onLoadFailure(status) {
+                    if (sidebarID !== id || select.value !== scope || window.openVibelyNavigationSelectionURL?.()) return;
+                    if (status === 404 || status === 410) {
+                        returnToPage('/chat?project_id=' + encodeURIComponent(scope));
+                    } else if (switchingProject && history.state?.sidebarTask?.task_id === id) {
+                        // Back restores the retained editor or the board in the previous project.
+                        boardRollback = board;
+                        history.back();
+                        window.showToast?.('Could not switch projects. Try again.', 'failed');
+                    }
+                },
+                onLoadEnd() {
+                    if (board && boardRollback !== board) board.page.dispose();
+                }
+            });
+            if (!shown) board?.page.restore();
+            return shown;
         }
         function returnToPage(path) {
             if (restoreSidebarPage(path, false)) return;
@@ -751,6 +791,20 @@
             const url = new URL(location.href);
             const params = url.searchParams;
             const project = params.get('project_id');
+            if (boardRollback) {
+                const board = boardRollback;
+                boardRollback = null;
+                if (canRestoreBoard(board)) {
+                    event.stopImmediatePropagation();
+                    const main = hostElement.parentElement;
+                    window.parkWorkspaceTabs(main, window.parkThreadContent);
+                    board.page.restore();
+                    window.openVibelyRestoreWorkspaceProject();
+                    window.htmx.trigger(main, 'htmx:historyRestore', {path:location.pathname + location.search});
+                    return;
+                }
+                board.page.dispose();
+            }
             let ref = event.state?.sidebarTask;
             // HTMX can replace the outgoing sidebar state with {htmx:true} on project switches.
             if (!ref && event.state?.htmx && project) {

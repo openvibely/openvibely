@@ -12,6 +12,24 @@ const styles = layout.split('\n').filter(line =>
 ).join('\n');
 
 for (const engine of [chromium, webkit]) {
+    test(`${engine.name()} keeps the caret in place after Backspace on a mention`, async t => {
+        const browser = await engine.launch();
+        t.after(() => browser.close());
+        const page = await browser.newPage();
+        await page.setContent(`<ov-editor style="white-space:break-spaces" data-mention-project="p"></ov-editor>`);
+        await page.addScriptTag({path: join(__dirname, '../assets/task-mentions.js')});
+        const draft = page.locator('ov-editor');
+        for (const tag of ['[Tab expansion](ov://task/t2)', '[alice](ov://user/person1)']) {
+            await draft.evaluate((input, tag) => {
+                input.value = 'Review ' + tag + ' ';
+                window.ovTaskMentions.focus(input, input.value.length);
+            }, tag);
+            await page.keyboard.press('Backspace');
+            await page.keyboard.type('this');
+            assert.equal(await draft.evaluate(input => input.value), 'Review this');
+        }
+    });
+
     test(`${engine.name()} types at the clicked end of a thread mention line`, async t => {
         const browser = await engine.launch();
         t.after(() => browser.close());

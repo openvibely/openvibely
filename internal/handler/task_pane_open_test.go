@@ -193,11 +193,16 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
   assert(crumb?.textContent===title&&crumb.getBoundingClientRect().height,'immediate title '+title);
   assert(editor?.disabled&&editor.closest('[inert]')&&editor.form.getBoundingClientRect().height&&!editor.form._chatInputInitialized,'visible inert composer');
   assert(spinner?.getBoundingClientRect().height&&spinner.getBoundingClientRect().bottom<=editor.form.getBoundingClientRect().top+1,'spinner above composer');
+  const box=spinner.getBoundingClientRect(), form=editor.form.getBoundingClientRect();
+  const top=crumb.closest('[data-page-header]').getBoundingClientRect().bottom;
+  assert(Math.abs(form.bottom-slot.getBoundingClientRect().bottom)<40,'loading composer not at bottom');
+  assert(Math.abs((box.top+box.bottom-top-form.top)/2)<16,'spinner not centered in conversation');
   assert(!editor.form.hasAttribute('hx-post')&&!editor.form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})),'premature send');
   return editor;
  };
- click(a);const firstEditor=opening(a,'First OV_TASK <b>');await wait(()=>input(a)?.closest('form')._chatInputInitialized);
+ click(a);const firstEditor=opening(a,'First OV_TASK <b>'),loadingBottom=firstEditor.form.getBoundingClientRect().bottom;await wait(()=>input(a)?.closest('form')._chatInputInitialized);
  assert(firstEditor===input(a)&&!firstEditor.disabled&&!firstEditor.closest('[inert]')&&!root(a).querySelector('.task-pane-loading'),'first composer replaced');
+ assert(Math.abs(firstEditor.form.getBoundingClientRect().bottom-loadingBottom)<2,'composer moved after loading');
  assert(root(a).querySelector('ov-task-checklist').dataset.task===a,'checklist owner');
  const first=input(a).form, picker=first.querySelector('.chat-model-select');
  await wait(()=>resumeModels);
@@ -546,4 +551,95 @@ func TestTaskPaneLiveModelControlsInChrome(t *testing.T) {
 			runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
 		})
 	}
+}
+
+func TestProjectTabTaskPaneInChrome(t *testing.T) {
+	chrome := handlerTestChromePath(t)
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+	h := env.Handler
+	h.SetDesktopMode(true)
+	createAgent(t, env.LLMConfigRepo)
+	left, right := createProject(t, h, "Left"), createProject(t, h, "Right")
+	a := createTask(t, h, left.ID, "First")
+	b := createTask(t, h, right.ID, "Second")
+	ctx := preferenceOwnerContext(t)
+	require.NoError(t, h.settingsRepo.Set(ctx, uiPreferencePinnedProjectIDsKey, `["`+left.ID+`","`+right.ID+`"]`))
+	require.NoError(t, h.settingsRepo.Set(ctx, "ui.project_locations", `{"`+right.ID+`":"/tasks/`+b.ID+`?project_id=`+right.ID+`&ov_org=default"}`))
+	runner := `<script>addEventListener('load',async()=>{
+ const a='` + a.ID + `',b='` + b.ID + `',left='` + left.ID + `',right='` + right.ID + `';
+ const wait=async fn=>{for(let i=0;i<400;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)},assert=(ok,label)=>{if(!ok)throw Error(label)};
+ const slot=id=>document.querySelector('[data-task-pane-slot="'+id+'"]:not([hidden])'), editor=id=>slot(id)?.querySelector('[name=message]');
+ const arrow=key=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key,metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+ let result='pass';try{
+ await wait(()=>window.openVibelyLive?.taskPanes && document.querySelector('[data-task-list-row="'+a+'"]')&&document.querySelector('[data-project-tab="'+right+'"]'));
+ let pages=0;
+ document.addEventListener('htmx:beforeRequest',e=>{if(e.detail.target?.id==='main-content')pages++});
+ // A cold project switch must roll back if both transports fail.
+ const live=window.openVibelyLive, snapshot=live.paneSnapshot, fetchTask=window.fetch, toast=window.showToast;
+ let failures=0, alerts=0, release;
+ live.paneSnapshot=()=>Promise.reject(Error('offline'));
+ window.showToast=(text,type)=>{if(type==='failed')alerts++};
+ window.fetch=(url,...args)=>{
+   if(new URL(url.url||url,location.href).pathname!=='/tasks/'+b)return fetchTask(url,...args);
+   failures++;
+   const failed=new Response('temporarily unavailable',{status:503});
+   return failures===1?Promise.resolve(failed):new Promise(resolve=>{release=()=>resolve(failed)});
+ };
+ // Returning to a board must keep its live DOM and search without a history GET.
+ const board=document.getElementById('kanban-board'),search=document.querySelector('[data-kanban-search-input]');
+ search.value='First';search.dispatchEvent(new Event('input',{bubbles:true}));
+ arrow('ArrowRight');
+ assert(editor(b)?.disabled&&!document.getElementById('kanban-board'),'board switch did not show pending pane');
+ await wait(()=>failures===1&&location.pathname==='/tasks'&&document.getElementById('kanban-board'));
+ assert(document.getElementById('kanban-board')===board&&search.isConnected&&search.value==='First','board or search replaced');
+ assert(!pages&&alerts===1&&document.getElementById('project-selector').value===left,'board project rollback');
+ await wait(()=>document.querySelector('[data-task-list-row="'+a+'"]'));
+ failures=alerts=0;
+ document.querySelector('[data-task-list-row="'+a+'"]').click();
+ await wait(()=>editor(a)?.form._chatInputInitialized);
+ const first=editor(a);first.value='left draft';first.dispatchEvent(new Event('input',{bubbles:true}));
+ arrow('ArrowRight');
+ await wait(()=>failures===1&&location.pathname==='/tasks/'+a&&editor(a)===first);
+ assert(document.getElementById('project-selector').value===left&&first.value==='left draft'&&alerts===1&&!pages,'failed project rollback');
+ await wait(()=>document.querySelector('[data-task-list-row="'+a+'"]'));
+ // A late failure must not navigate back again after a manual switch.
+ arrow('ArrowRight');
+ await wait(()=>release);
+ arrow('ArrowLeft');
+ assert(editor(a)===first,'manual return lost editor');
+ release();
+ await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ assert(alerts===1&&editor(a)===first&&location.pathname==='/tasks/'+a,'stale failure interrupted navigation');
+ live.paneSnapshot=snapshot;window.fetch=fetchTask;window.showToast=toast;
+ arrow('ArrowRight');
+ assert(editor(b)?.disabled && slot(b).querySelector('.task-pane-loading')&&!document.querySelector('[data-page-loading]'),'cold project tab hid composer '+location.href+' pages='+pages);
+ const second=editor(b);
+ await wait(()=>second.form._chatInputInitialized&&document.querySelector('[data-task-list-row="'+b+'"]'));
+ assert(second.form.dataset.conversationTaskId===b&&second.form.getAttribute('hx-post')==='/tasks/'+b+'/thread?project_id='+right,'wrong owner');
+ arrow('ArrowLeft');
+ assert(editor(a)===first&&first.value==='left draft','shortcut lost retained draft');
+ await wait(()=>document.querySelector('[data-task-list-row="'+a+'"]'));
+ document.querySelector('[data-project-tab="'+right+'"]').click();
+ assert(editor(b)===second&&!pages&&location.pathname==='/tasks/'+b,'click did not reuse pane');
+ assert(!openVibelyTaskTabs.restoreSidebarPage('/tasks/'+b+'?project_id='+right+'&ov_org=other',true),'foreign organization');
+ assert(!openVibelyTaskTabs.restoreSidebarPage('/tasks/new?project_id='+right,true),'new task');
+ assert(!openVibelyTaskTabs.restoreSidebarPage('/tasks/'+b+'?project_id='+left,true),'wrong scope');
+ const missing='/tasks/'+'0'.repeat(32)+'?project_id='+right;
+ let fallback;
+ document.addEventListener('htmx:beforeRequest',e=>{if(e.detail.target?.id==='main-content'){fallback=e.detail.requestConfig.path;e.preventDefault()}});
+ await openVibelyNavigateProject(missing);
+ await wait(()=>fallback);
+ assert(fallback==='/chat?project_id='+right,'missing task fallback '+fallback);
+ }catch(e){result=String(e.stack||e)+' '+location.href}await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	var historyLoads atomic.Int32
+	runLiveBoardBrowser(t, chrome, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tasks" && r.Header.Get("HX-History-Restore-Request") == "true" {
+			historyLoads.Add(1)
+		}
+		env.Echo.ServeHTTP(w, r)
+	}), left.ID, runner)
+	require.Zero(t, historyLoads.Load(), "failed switch refetched the board")
 }

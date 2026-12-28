@@ -463,7 +463,7 @@
                     runKeys:executionIDs.map(id => cache.runKey(ref.project_id, id))});
                 cache.sweep();
             }
-            async function load(pane, retryIncomplete = true) {
+            async function load(pane, retryIncomplete = true, onLoadFailure = null) {
                 pane.request?.abort();
                 const request = new AbortController();
                 pane.request = request;
@@ -546,7 +546,7 @@
                         if (disposed || request.signal.aborted || !pane.element.isConnected) return;
                         if (!response.ok) {
                             if (pane.loaded && response.status >= 500) return;
-                            throw new Error('Conversation unavailable');
+                            throw Object.assign(new Error('Conversation unavailable'), {status: response.status});
                         }
                         // A saved tab may have moved before its first mount. This fetch
                         // has no composer or HTMX afterRequest listener to follow it.
@@ -639,7 +639,7 @@
                     if (root && (root.dataset.taskId !== pane.ref.task_id || root.dataset.projectId !== pane.ref.project_id)) throw new Error('Conversation owner does not match');
                     // A 200 response may be empty or only partially rendered.
                     if (!root || !hasConversation(root)) {
-                        if (retryIncomplete) return load(pane, false);
+                        if (retryIncomplete) return load(pane, false, onLoadFailure);
                         if (pane.loaded) return; // Keep the working editor and retry on the next visit.
                         throw new Error('Incomplete conversation');
                     }
@@ -666,6 +666,7 @@
                         clearPane(pane);
                         pane.loaded = false;
                     }
+                    onLoadFailure?.(error?.status);
                     const message = document.createElement('p');
                     message.className = 'text-sm p-6';
                     message.setAttribute('role', 'alert');
@@ -805,7 +806,8 @@
                         }
                         const resumeRefresh = pane.refreshPending && !pane.live;
                         if (pane.request?.signal.aborted || (!pane.request && (!pane.loaded || resumeRefresh))) {
-                            load(pane);
+                            const pending = load(pane, true, tab.onLoadFailure);
+                            if (tab.onLoadEnd) pending.finally(tab.onLoadEnd);
                         }
                         setPaneHidden(pane, false);
                         startNotifications(pane);
