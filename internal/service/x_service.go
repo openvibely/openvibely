@@ -337,9 +337,6 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 		FilterHistory: filterXChatHistory,
 	})
 	mergeSelectedChannelRuntimeActionHandlers(handlers, threadHandlers, "send_to_task")
-	if s.managed != nil {
-		delete(handlers, "create_swarm_task")
-	}
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelContextModeActionHandlers(channelContextModeActionHandlerOptions{ChannelDisplayName: "X", ProjectID: projectID, ProjectRepo: s.projectRepo}))
 
 	defs := make([]llmcontracts.RuntimeToolDefinition, 0, len(handlers))
