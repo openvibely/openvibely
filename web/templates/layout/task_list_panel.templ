@@ -198,6 +198,10 @@ templ TaskListPanel(currentProjectID string) {
         .settings-nav-group { width: 100%; }
         .settings-nav-group > summary { list-style: none; cursor: pointer; }
         .settings-nav-group > summary::-webkit-details-marker { display: none; }
+        /* The first keystrokes should land in a fully visible field. */
+        .task-list-search-slot[data-keyboard-open],
+        .task-list-search-slot[data-keyboard-open] .task-list-search,
+        .task-list-search-slot[data-keyboard-open] .kanban-search-input { transition: none; }
         .settings-nav-disclosure { margin-left: auto; width: 14px; height: 14px; transition: transform .15s ease; }
         .settings-nav-group:not([open]) .settings-nav-disclosure { transform: rotate(-90deg); }
         .settings-nav-children { display: flex; flex-direction: column; margin-left: 17px; padding-left: 8px; border-left: 1px solid var(--ov-border-subtle, rgba(166, 173, 187, .2)); }
@@ -774,8 +778,9 @@ templ TaskListPanel(currentProjectID string) {
                 else if (searchMode === 'files') { if (window.setChangesExplorerSearch) window.setChangesExplorerSearch(searchInput.value); }
                 else filter();
             }
-            function openSearch(open, force, focus) {
+            function openSearch(open, force, focus, keyboard) {
                 if (!open && !force && searchInput.value.trim()) return false;
+                searchBox.parentElement.toggleAttribute('data-keyboard-open', open && keyboard === true);
                 searchBox.dataset.open = String(open);
                 var btn = document.getElementById('task-list-search-toggle');
                 btn.setAttribute('aria-expanded', String(open));
@@ -897,7 +902,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 
 			document.addEventListener('click', function(e) {
 				if (e.target.closest('#task-list-toggle')) { e.preventDefault(); setCollapsed(!root.classList.contains('task-list-collapsed')); }
-				else if (e.target.closest('#task-list-search-toggle')) { e.preventDefault(); var opening = searchBox.dataset.open !== 'true'; if (!openSearch(opening, !opening)) searchInput.focus(); else if (!opening) e.target.closest('button').focus(); }
+				else if (e.target.closest('#task-list-search-toggle')) { e.preventDefault(); var opening = searchBox.dataset.open !== 'true'; if (!openSearch(opening, !opening, true, e.detail === 0)) searchInput.focus(); else if (!opening) e.target.closest('button').focus(); }
 			});
 			document.addEventListener('keydown', function(e) {
 				if (!root.hasAttribute('data-shell-frame') || e.defaultPrevented || e.isComposing || e.repeat || e.altKey || e.shiftKey || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'b') return;
