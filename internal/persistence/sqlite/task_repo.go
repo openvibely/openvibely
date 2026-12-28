@@ -3028,6 +3028,12 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 			return manifest, false, err
 		}
 	}
+	// Deleting the worker cascades to its executions and clears the mailbox
+	// references. Keep the same pending rows so in-flight acknowledgements work.
+	if _, err = tx.ExecContext(ctx, `UPDATE task_mailbox AS mail SET body = `+taskMailBodySQL+`
+		WHERE sender = ? AND result_execution_id IS NOT NULL`, id); err != nil {
+		return manifest, false, fmt.Errorf("preserving pending worker reports: %w", err)
+	}
 	// The worker's edits survive deletion in the lead's checkout. Fire the
 	// normal cancellation triggers while the parent link still exists.
 	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET status='cancelled'

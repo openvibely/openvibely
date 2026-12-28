@@ -425,6 +425,19 @@ func TestWorkerFinalAnswersReachIdleLead(t *testing.T) {
 	retry, err := svc.WithTaskMailbox(ctx, lead.ID)
 	require.NoError(t, err)
 	require.Equal(t, batch, llmcontracts.MailboxFromContext(retry).Initial)
+
+	// Deleting the worker during delivery must preserve the remaining reports
+	// with their original IDs, without reviving an acknowledged report.
+	mail, err := box.TaskMail(ctx, lead.ID, 0, true)
+	require.NoError(t, err)
+	require.Len(t, mail, 3)
+	require.NoError(t, box.AcknowledgeTaskMail(ctx, lead.ID, mail[0].ID))
+	_, deleted, err := env.Tasks.DeleteWithCleanupManifest(ctx, worker.ID, nil)
+	require.NoError(t, err)
+	require.True(t, deleted)
+	remaining, err := box.TaskMail(ctx, lead.ID, 0, true)
+	require.NoError(t, err)
+	require.Equal(t, mail[1:], remaining)
 	require.NoError(t, AcknowledgeTaskMail(retry))
 	empty, err := svc.WithTaskMailbox(ctx, lead.ID)
 	require.NoError(t, err)
