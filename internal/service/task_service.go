@@ -564,15 +564,19 @@ func (s *TaskService) updateTask(ctx context.Context, t *models.Task, save func(
 	return nil
 }
 
+func (s *TaskService) pauseGoalOnStop(ctx context.Context, id string) {
+	if s.goalSvc != nil {
+		if err := s.goalSvc.PauseActiveGoalStoppedByUser(ctx, id); err != nil && !errors.Is(err, ErrTaskGoalNotFound) {
+			applog.Infof("[task-svc] pauseGoalOnStop error pausing active goal after user stop id=%s: %v", id, err)
+		}
+	}
+}
+
 func (s *TaskService) cancelActiveTaskWork(ctx context.Context, id string) error {
 	if s.workerSvc != nil {
 		s.workerSvc.MarkCancellationRequested(id)
 	}
-	if s.goalSvc != nil {
-		if err := s.goalSvc.PauseActiveGoalStoppedByUser(ctx, id); err != nil && !errors.Is(err, ErrTaskGoalNotFound) {
-			applog.Infof("[task-svc] cancelActiveTaskWork error pausing active goal after user stop id=%s: %v", id, err)
-		}
-	}
+	s.pauseGoalOnStop(ctx, id)
 	if s.workerSvc != nil {
 		s.workerSvc.CancelRunningTask(id)
 		if err := s.workerSvc.CancelQueuedTask(context.WithoutCancel(ctx), id, "Automation task was cancelled by the user"); err != nil {

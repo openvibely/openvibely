@@ -1570,6 +1570,9 @@ func (s *SwarmService) cancelSwarmObservedLocked(ctx context.Context, observed, 
 			applog.Infof("[swarm-svc] error cancelling pending thread inputs parent=%s: %v", observed.ID, err)
 		}
 	}
+	if current.SwarmStatus == models.DynamicSwarm && s.taskSvc != nil {
+		s.taskSvc.pauseGoalOnStop(context.WithoutCancel(ctx), current.ID)
+	}
 	return s.cancelSwarmLocked(ctx, observed.ID)
 }
 

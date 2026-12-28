@@ -415,6 +415,12 @@ func TestHandler_CancelRunningExecutionRepositoryErrorIsBestEffortForTaskAndChat
 }
 
 func TestHandler_CancelTask_PausesActiveGoalStoppedByUser(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { checkStoppedGoal(t, false) })
+	t.Run("dynamic lead", func(t *testing.T) { checkStoppedGoal(t, true) })
+}
+
+func checkStoppedGoal(t *testing.T, dynamic bool) {
+	t.Helper()
 	tc := NewStoreTestContext(t)
 	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
@@ -424,6 +430,10 @@ func TestHandler_CancelTask_PausesActiveGoalStoppedByUser(t *testing.T) {
 		Prompt:    "keep going",
 		Status:    models.StatusRunning,
 		Category:  models.CategoryActive,
+	}
+	if dynamic {
+		task.SwarmRole = models.SwarmRoleParent
+		task.SwarmStatus = models.DynamicSwarm
 	}
 	if err := tc.taskRepo.Create(ctx, task); err != nil {
 		t.Fatalf("create task: %v", err)
