@@ -644,7 +644,7 @@ func nativeDialog(project, provider string, a service.NativeAccount) templ.Compo
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, ">Project default</label> <output role=\"status\" class=\"text-sm\"></output><div class=\"modal-action flex-wrap gap-2\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, ">Project default</label> <output role=\"status\" class=\"text-sm\"></output><div class=\"modal-action flex-wrap gap-2\"><button type=\"submit\" style=\"order: 1\" class=\"btn btn-sm btn-primary\" name=\"operation\" value=\"save\">Save</button> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -689,7 +689,7 @@ func nativeDialog(project, provider string, a service.NativeAccount) templ.Compo
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 77, "<button type=\"button\" class=\"btn btn-sm\" onclick=\"this.closest('dialog').close()\">Cancel</button> <button class=\"btn btn-sm btn-primary\" name=\"operation\" value=\"save\">Save</button></div></form></div></dialog>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 77, "<button type=\"button\" class=\"btn btn-sm\" onclick=\"this.closest('dialog').close()\">Cancel</button></div></form></div></dialog>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

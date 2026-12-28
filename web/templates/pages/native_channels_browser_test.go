@@ -61,6 +61,28 @@ func TestNativeChannelsBrowser(t *testing.T) {
 			new Function('event', form.getAttribute('hx-on::response-error')).call(form, {detail:{xhr}});
 			return form.querySelector('output').textContent;
 		})()`))
+		// Exercise the browser's implicit submit without sending a request.
+		b.evaluate(`(()=>{
+			const dialog = document.getElementById('account-one'), form = dialog.querySelector('form');
+			window.mailActions = [];
+			window.confirm = () => { mailActions.push('confirm'); return false };
+			form.addEventListener('submit', e => { e.preventDefault(); mailActions.push(e.submitter.value) }, true);
+			dialog.showModal();
+			form.elements.poll_seconds.value = 33;
+			form.elements.poll_seconds.focus();
+			return 'ready';
+		})()`)
+		for _, event := range []string{"keyDown", "keyUp"} {
+			b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}, nil)
+		}
+		require.Equal(t, "save", b.evaluate(`mailActions.join(',')`))
+		require.Equal(t, "save,disconnect,confirm", b.evaluate(`(()=>{
+			const dialog = document.getElementById('account-one');
+			dialog.querySelector('button[value=disconnect]').click();
+			dialog.close();
+			delete window.confirm;
+			return mailActions.join(',');
+		})()`))
 		for _, width := range []int{375, 768, 1280} {
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": width < 500}, nil)
 			require.Equal(t, "ok", b.evaluate(`(()=>{

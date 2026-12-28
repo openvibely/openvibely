@@ -108,6 +108,7 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 				<label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" name="default" checked?={ a.Assignment.Default }/>Project default</label>
 				<output role="status" class="text-sm"></output>
 				<div class="modal-action flex-wrap gap-2">
+					<button type="submit" style="order: 1" class="btn btn-sm btn-primary" name="operation" value="save">Save</button>
 					if c.ID!="" {
 						<button class="btn btn-sm btn-ghost text-error" name="operation" formnovalidate?={ provider=="email" } value="disconnect">Disconnect</button>
 						if c.Enabled {
@@ -118,7 +119,6 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 						<button class="btn btn-sm" name="operation" value="test">Test</button>
 					}
 					<button type="button" class="btn btn-sm" onclick="this.closest('dialog').close()">Cancel</button>
-					<button class="btn btn-sm btn-primary" name="operation" value="save">Save</button>
 				</div>
 			</form>
 		</div>
