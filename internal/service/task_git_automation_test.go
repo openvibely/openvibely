@@ -762,6 +762,52 @@ func (p *upstreamAutoPRProvider) FindPullRequestForTarget(_ context.Context, tar
 	return nil, nil
 }
 
+func TestAutoPRGitHubSDLCReplacementValidatesLinkedUpstream(t *testing.T) {
+	ctx := testOrgContext(t)
+	db := teststores.New(t).Stores
+	project := &models.Project{Name: "Fork", RepoPath: t.TempDir(), RepoURL: "https://github.com/contributor/fork"}
+	require.NoError(t, db.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Fix issue", Category: models.CategoryActive, Status: models.StatusRunning, WorktreeBranch: "task/fix"}
+	require.NoError(t, db.Tasks.Create(ctx, task))
+	fork, err := ParseGitHubRepoURL(project.RepoURL)
+	require.NoError(t, err)
+	parent, err := ParseGitHubRepoURL("https://github.com/team/original")
+	require.NoError(t, err)
+	closed := GitHubPullRequest{Number: 77, URL: parent.HTMLURL + "/pull/77", State: "closed", HeadRef: task.WorktreeBranch, HeadRepoFullName: fork.FullName, HeadSHA: strings.Repeat("a", 40), BaseRef: "release"}
+	require.NoError(t, db.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: closed.Number, PRURL: closed.URL, HeadRepoURL: fork.HTMLURL, PublishedHeadSHA: closed.HeadSHA, BaseBranch: closed.BaseRef}))
+	pushes := 0
+	github := &upstreamAutoPRProvider{fakeGitHubIssueRuntimeProvider: &fakeGitHubIssueRuntimeProvider{
+		resolveRepoFn:    func(context.Context, string, string) (*GitHubRepoRef, error) { return &fork, nil },
+		getPullRequestFn: func(context.Context, *GitHubRepoRef, int) (*GitHubPullRequest, error) { return &closed, nil },
+		publishBranchFn: func(_ context.Context, repo *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+			pushes++
+			require.Equal(t, fork.FullName, repo.FullName)
+			require.Equal(t, closed.HeadSHA, req.ExpectedHeadSHA)
+			return &GitHubPublishBranchResult{HeadSHA: strings.Repeat("b", 40)}, nil
+		},
+		createPRFn: func(_ context.Context, repo *GitHubRepoRef, req GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+			require.Equal(t, parent.FullName, repo.FullName)
+			require.Equal(t, closed.BaseRef, req.Base)
+			return &GitHubPullRequest{Number: 78, URL: parent.HTMLURL + "/pull/78", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: fork.FullName, HeadSHA: strings.Repeat("b", 40), BaseRef: req.Base}, nil
+		},
+	}}
+	svc := NewTaskPullRequestService(github, db.TaskPullRequests)
+	replace := func() error {
+		// SDLC follow-ups identify the destination by linked PR, without a target URL.
+		_, err := svc.OpenForAutomationTask(ctx, project, task, OpenTaskPullRequestOptions{automatic: true, followupPR: closed.Number, Base: closed.BaseRef, Body: "Replacement draft"})
+		return err
+	}
+	require.ErrorContains(t, replace(), "upstream parent")
+	github.parent = &parent
+	github.baseErr = errors.New("unknown branch")
+	require.ErrorContains(t, replace(), "target branch")
+	require.Equal(t, "team/original:release", github.checkedBase)
+	require.Zero(t, pushes)
+	github.baseErr = nil
+	require.NoError(t, replace())
+	require.Equal(t, 1, pushes)
+}
+
 func TestAutoPRTargetsVerifiedUpstream(t *testing.T) {
 	t.Run("project default", func(t *testing.T) { testUpstreamPRPublication(t, false) })
 	t.Run("webhook override", func(t *testing.T) { testUpstreamPRPublication(t, true) })

@@ -571,9 +571,10 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		}
 	}
 
-	// A closed PR keeps its source branch guard, but its destination must
-	// pass the same checks as a first publication.
-	validateTarget := opts.TargetRepoURL != "" && (existingPR == nil || replacing)
+	// SDLC follow-ups take their target from the linked PR, so they can
+	// replace an upstream PR without an explicit TargetRepoURL.
+	linkedUpstream := opts.automatic && replacing && !strings.EqualFold(repoRef.FullName, projectSource.FullName)
+	validateTarget := linkedUpstream || (opts.TargetRepoURL != "" && (existingPR == nil || replacing))
 	if validateTarget {
 		// An explicit automatic target pins a parent. A changed local origin
 		// must not turn that into a direct push to the upstream repository.
