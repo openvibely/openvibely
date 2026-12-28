@@ -818,7 +818,12 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: map[string]string{"reconnect": "/servers?reconnect=" + url.QueryEscape(server)}})
 				continue
 			}
-			if cmd.Offset < 0 || (!cmd.oneShotRead() && !h.admitLiveSubscription(ctx, &cmd)) {
+			// Inactive tabs subscribe to project notifications at startup. Check
+			// remote feeds in their own worker so an offline peer cannot stall
+			// local opens. Remote events use the session owner, not visible.
+			_, remoteProject := remoteid.ServerOf(cmd.ProjectID)
+			backgroundFeed := remoteProject && cmd.Op == "live" && cmd.TaskID == "" && !cmd.TaskState && !cmd.LocalOnly
+			if cmd.Offset < 0 || (!cmd.oneShotRead() && !backgroundFeed && !h.admitLiveSubscription(ctx, &cmd)) {
 				updateWatchProjects()
 				reason := "subscription denied"
 				if cmd.Offset >= 0 && h.missingLiveTask(ctx, cmd) {
@@ -833,7 +838,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription denied"})
 					continue
 				}
-			} else if !cmd.nonProjectScoped() && !cmd.oneShotRead() {
+			} else if !cmd.nonProjectScoped() && !cmd.oneShotRead() && !backgroundFeed {
 				visible[cmd.ProjectID] = true
 			}
 			if cmd.Op == "live" && !cmd.LocalOnly && cmd.PromptTaskIDs != nil {
@@ -892,6 +897,10 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					f.ID = cmd.ID
 					f.subscription = subscription
 					return send(f)
+				}
+				if backgroundFeed && !h.admitLiveSubscription(subctx, &cmd) {
+					emit(liveFrame{Event: "error", Data: "subscription denied"})
+					return
 				}
 				if cmd.oneShotRead() {
 					requestctx, cancelRequest := context.WithTimeout(subctx, 30*time.Second)
