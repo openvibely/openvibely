@@ -189,6 +189,52 @@ func testSharedFinalization(t *testing.T, action, trigger string) {
 	require.Contains(t, saved.DiffOutput, "late.txt")
 }
 
+func TestWaitForDeletedWorker(t *testing.T) {
+	ctx := testOrgContext(t)
+	bus := events.NewBroadcaster()
+	env := teststores.New(t, teststores.WithBroadcaster(bus))
+	s := &LLMService{taskRepo: env.Tasks}
+	lead := models.Task{ProjectID: "default", Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning}
+	require.NoError(t, env.Tasks.Create(ctx, &lead))
+	worker := models.Task{ProjectID: lead.ProjectID, Title: "Worker", Category: models.CategoryActive, Status: models.StatusRunning, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, env.Tasks.Create(ctx, &worker))
+	input := json.RawMessage(fmt.Sprintf(`{"task_id":%q,"timeout_ms":3000}`, worker.ID))
+	result := make(chan string, 1)
+	go func() {
+		out, err := s.waitForTask(ctx, lead, input, &sync.Map{}, "")
+		if err != nil {
+			out = err.Error()
+		}
+		result <- out
+	}()
+	require.Eventually(t, func() bool { return bus.SubscriberCount() > 0 }, time.Second, time.Millisecond)
+	_, deleted, err := env.Tasks.DeleteWithCleanupManifest(ctx, worker.ID, nil)
+	require.NoError(t, err)
+	require.True(t, deleted)
+	// Deletion can land between the live status lookup and the mailbox check.
+	// In that case the existing wait returns the cancellation event directly.
+	want := fmt.Sprintf(`{"event":"status","task_id":%q,"status":"cancelled"}`, worker.ID)
+	out := <-result
+	var notice persistence.TaskMail
+	require.NoError(t, json.Unmarshal([]byte(out), &notice))
+	if notice.Kind == "cancelled" {
+		require.Equal(t, worker.ID, notice.Sender)
+	} else {
+		require.JSONEq(t, want, out)
+	}
+	out, err = s.waitForTask(ctx, lead, input, &sync.Map{}, "")
+	require.NoError(t, err)
+	require.JSONEq(t, want, out)
+	call, err := s.WithTaskMailbox(ctx, lead.ID)
+	require.NoError(t, err)
+	batch := llmcontracts.MailboxFromContext(call).Initial
+	require.Len(t, batch, 1)
+	require.Contains(t, batch[0].Text, `"event":"cancelled"`)
+	require.NoError(t, AcknowledgeTaskMail(call))
+	_, err = s.waitForTask(ctx, lead, input, &sync.Map{}, "")
+	require.ErrorContains(t, err, "unknown task in current project")
+}
+
 func TestTaskMailboxWakeAndConsume(t *testing.T) {
 	ctx := t.Context()
 	bus := events.NewBroadcaster()
@@ -438,6 +484,9 @@ func TestWorkerFinalAnswersReachIdleLead(t *testing.T) {
 	remaining, err := box.TaskMail(ctx, lead.ID, 0, true)
 	require.NoError(t, err)
 	require.Equal(t, mail[1:], remaining)
+	out, err := svc.waitForTask(ctx, lead, json.RawMessage(fmt.Sprintf(`{"task_id":%q}`, worker.ID)), &sync.Map{}, "")
+	require.NoError(t, err)
+	require.JSONEq(t, fmt.Sprintf(`{"event":"status","task_id":%q,"status":"completed"}`, worker.ID), out)
 	require.NoError(t, AcknowledgeTaskMail(retry))
 	empty, err := svc.WithTaskMailbox(ctx, lead.ID)
 	require.NoError(t, err)

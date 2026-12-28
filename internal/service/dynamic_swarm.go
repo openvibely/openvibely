@@ -83,6 +83,8 @@ func (s *LLMService) spawnWorker(ctx context.Context, caller models.Task, execID
 
 func taskToolJSON(v any) (string, error) { b, err := json.Marshal(v); return string(b), err }
 
+var errSwarmTargetMissing = errors.New("unknown task in current project")
+
 func (s *LLMService) swarmTarget(ctx context.Context, caller models.Task, id string) (*models.Task, error) {
 	if s.taskRepo == nil || id == "" || id == caller.ID {
 		return nil, errors.New("provide another task ID")
@@ -92,7 +94,7 @@ func (s *LLMService) swarmTarget(ctx context.Context, caller models.Task, id str
 		return nil, err
 	}
 	if target == nil || target.ProjectID != caller.ProjectID || target.ID != id {
-		return nil, errors.New("unknown task in current project")
+		return nil, errSwarmTargetMissing
 	}
 	if caller.SharedWorker() && target.ID != *caller.ParentTaskID && !(target.SharedWorker() && *target.ParentTaskID == *caller.ParentTaskID) {
 		return nil, errors.New("worker can only access its lead and siblings")
@@ -277,6 +279,32 @@ func whileWaiting(ctx context.Context, until time.Time, w taskWakeups, check fun
 	}
 }
 
+func (s *LLMService) watchedTaskStatus(ctx context.Context, caller models.Task, id string) (models.TaskStatus, error) {
+	target, err := s.swarmTarget(ctx, caller, id)
+	if err == nil {
+		return target.Status, nil
+	}
+	if caller.ID == "" || !errors.Is(err, errSwarmTargetMissing) {
+		return "", err
+	}
+	// Deletion preserves the worker's terminal notice. Leave it for normal delivery.
+	box := persistence.MailboxFor(s.taskRepo)
+	if box == nil {
+		return "", err
+	}
+	items, readErr := box.TaskMail(ctx, caller.ID, 0, false)
+	if readErr != nil {
+		return "", readErr
+	}
+	for _, item := range slices.Backward(items) {
+		status := models.TaskStatus(item.Kind)
+		if item.Sender == id && models.IsTerminalStatus(status) {
+			return status, nil
+		}
+	}
+	return "", err
+}
+
 // WaitForProjectTask waits from chat where there is no caller task or worker slot.
 func WaitForProjectTask(ctx context.Context, repo persistence.TaskStore, project string, input json.RawMessage) (string, error) {
 	return (&LLMService{taskRepo: repo}).waitForTask(ctx, models.Task{ProjectID: project}, input, nil, "")
@@ -312,15 +340,12 @@ func (s *LLMService) waitForTask(ctx context.Context, t models.Task, input json.
 			return true, nil
 		}
 		for _, id := range a.IDs {
-			target, err := s.swarmTarget(ctx, t, id)
+			status, err := s.watchedTaskStatus(ctx, t, id)
 			if err != nil {
 				return false, err
 			}
-			switch target.Status {
-			case models.StatusFailed, models.StatusCompleted, models.StatusCancelled:
-				if result == nil {
-					result = map[string]any{"event": "status", "task_id": id, "status": target.Status}
-				}
+			if result == nil && models.IsTerminalStatus(status) {
+				result = map[string]any{"event": "status", "task_id": id, "status": status}
 			}
 		}
 		if result != nil {
