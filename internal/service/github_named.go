@@ -248,6 +248,65 @@ func (s *GitHubService) projectCredential(ctx context.Context, project string) (
 	return context.WithValue(ctx, namedGitHubKey{}, n), nil
 }
 
+// localGitHubRemote resolves a checkout without treating a filesystem remote
+// as the owner/repo shorthand accepted by the GitHub tools.
+func (s *GitHubService) localGitHubRemote(ctx context.Context, path, remote string) (*GitHubRepoRef, error) {
+	if s == nil || path == "" {
+		return nil, errors.New("Select a local Git checkout before choosing a GitHub connection.")
+	}
+	if remote == "" {
+		remotes, err := repositoryRemotes(ctx, path, s.runGit)
+		if err != nil {
+			return nil, errors.New("Choose a local checkout with a GitHub remote or leave GitHub Connection empty.")
+		}
+		remote = remotes[0]
+	}
+	out, err := s.runGit(ctx, path, nil, "remote", "get-url", remote)
+	raw := strings.TrimSpace(string(out))
+	if err != nil || !(strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "git@") || strings.HasPrefix(raw, "ssh://")) {
+		return nil, errors.New("The selected GitHub connection requires an HTTPS or SSH GitHub remote.")
+	}
+	repo, err := ParseGitHubRepoURL(raw)
+	return &repo, err
+}
+
+// SelectLocalGitHubChannel validates against the checkout without converting it
+// to a managed clone. An explicit empty selection releases the previous grant.
+func (s *GitHubService) SelectLocalGitHubChannel(ctx context.Context, project, path, id, originalID string) (context.Context, error) {
+	if id != "" {
+		repo, err := s.localGitHubRemote(ctx, path, "")
+		if err != nil {
+			return ctx, err
+		}
+		return s.SelectGitHubChannel(ctx, project, repo.HTMLURL, id, originalID)
+	}
+	if project == "" || originalID == "" {
+		return ctx, nil
+	}
+	n, err := s.namedCredential(ctx, originalID)
+	if err != nil {
+		return ctx, err
+	}
+	if err := s.namedStore().CheckNativeOwner(s.personalContext(ctx), project, n.Connection); err != nil {
+		return ctx, err
+	}
+	if err := s.checkGitHubSelection(ctx, project, originalID); err != nil {
+		return ctx, err
+	}
+	return persistence.WithGitHubChoice(ctx, persistence.GitHubChoice{Project: project, Previous: originalID}), nil
+}
+
+func (s *GitHubService) checkGitHubSelection(ctx context.Context, project, originalID string) error {
+	current, err := s.namedStore().SelectedGitHub(s.personalContext(ctx), project)
+	if err != nil {
+		return err
+	}
+	if current != originalID {
+		return errors.New("The GitHub connection has changed. Reopen Project Settings and try again.")
+	}
+	return nil
+}
+
 // SelectGitHubChannel validates a new selection before the project transaction.
 // The write checks the credential revision again, including after a reclone.
 func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoURL, id, originalID string) (context.Context, error) {
@@ -261,12 +320,8 @@ func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoUR
 	if err = s.namedStore().CheckNativeOwner(s.personalContext(ctx), project, n.Connection); err != nil {
 		return ctx, err
 	}
-	current, err := s.namedStore().SelectedGitHub(s.personalContext(ctx), project)
-	if err != nil {
+	if err := s.checkGitHubSelection(ctx, project, originalID); err != nil {
 		return ctx, err
-	}
-	if current != originalID {
-		return ctx, errors.New("The GitHub connection has changed. Reopen Project Settings and try again.")
 	}
 	ctx = persistence.WithGitHubChoice(ctx, persistence.GitHubChoice{ID: id, Revision: n.Connection.Revision, Project: project, Previous: originalID})
 	ctx = context.WithValue(ctx, namedGitHubKey{}, n)

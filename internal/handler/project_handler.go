@@ -126,6 +126,9 @@ func parseProjectFormValues(value func(string) string, opts projectFormSettingsO
 	if settings.RepoSource == "local" && !opts.LocalRepoPathEnabled && !settings.PreserveLegacyLocalProject {
 		return settings, errors.New("Local repository paths are disabled in this environment")
 	}
+	if settings.RepoSource == "local" {
+		settings.RepoURL = ""
+	}
 	if settings.RepoSource == "github" {
 		if settings.RepoURL == "" {
 			return settings, errors.New("GitHub URL is required")
@@ -343,9 +346,15 @@ func (h *Handler) CreateProject(c echo.Context) error {
 	}
 	applog.Infof("[handler] CreateProject name=%q description=%q repo_source=%q repo_path=%q repo_url=%q default_agent=%v max_workers=%v local_repo_path_enabled=%v", p.Name, p.Description, settings.RepoSource, p.RepoPath, p.RepoURL, p.DefaultAgentConfigID, p.MaxWorkers, localRepoPathEnabled)
 
-	if settings.RepoSource == "github" && h.personalGitHub != nil {
+	if id := c.FormValue("github_connection_id"); settings.RepoSource == "local" && id != "" {
 		actor := h.projectRuntimePrincipalContext(c.Request().Context())
-		id := c.FormValue("github_connection_id")
+		ctx, err := h.personalGitHub.SelectLocalGitHubChannel(actor, "", p.RepoPath, id, "")
+		if err != nil {
+			return h.projectErrorResponse(c, http.StatusBadRequest, err.Error())
+		}
+		c.SetRequest(c.Request().WithContext(ctx))
+	} else if settings.RepoSource == "github" && h.personalGitHub != nil {
+		actor := h.projectRuntimePrincipalContext(c.Request().Context())
 		if id == "" {
 			choices := h.personalGitHub.GitHubChannels(actor, "")
 			id = service.NewProjectGitHubID(choices)
@@ -438,8 +447,11 @@ func (h *Handler) UpdateProject(c echo.Context) error {
 	applog.Infof("[handler] UpdateProject id=%s", projectID)
 
 	form := projectEditArgs{ProjectID: projectID, AgentID: c.FormValue("default_agent_config_id"), Values: map[string]string{}}
-	for _, key := range []string{"name", "description", "repo_source", "repo_url", "repo_path", "github_connection_id", "github_original_id"} {
+	for _, key := range []string{"name", "description", "repo_source", "repo_url", "repo_path", "github_original_id"} {
 		form.Values[key] = c.FormValue(key)
+	}
+	if _, ok := c.Request().Form["github_connection_id"]; ok {
+		form.Values["github_connection_id"] = c.FormValue("github_connection_id")
 	}
 	if _, ok := c.Request().Form["max_workers"]; ok {
 		form.Values["max_workers"] = c.FormValue("max_workers")

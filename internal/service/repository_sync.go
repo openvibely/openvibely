@@ -164,11 +164,23 @@ func (ws *WorktreeService) syncRepositoryLocked(ctx context.Context, p *models.P
 	dir := p.RepoPath
 	ref := "refs/heads/" + s.Branch
 	tracking := "refs/remotes/" + s.Remote + "/" + s.Branch
+	fetchRemote := s.Remote
 	// Explicit refmap prevents local fetch configuration from updating additional refs.
 	if ws.syncCredentials != nil {
 		selected, err := ws.syncCredentials.projectCredential(ctx, p.ID)
 		if err != nil {
 			return 0, err
+		}
+		if n := selectedGitHub(selected); n != nil && p.RepoURL == "" {
+			// A token authenticates HTTPS, even if the local checkout uses SSH.
+			remote, err := ws.syncCredentials.localGitHubRemote(ctx, dir, s.Remote)
+			if err != nil {
+				return 0, err
+			}
+			if err := n.configure(remote); err != nil {
+				return 0, err
+			}
+			fetchRemote = remote.CloneURL
 		}
 		if selectedGitHub(selected) != nil || !gitidentity.Configured(ctx) {
 			ctx = ws.syncCredentials.GitContext(selected)
@@ -180,7 +192,7 @@ func (ws *WorktreeService) syncRepositoryLocked(ctx context.Context, p *models.P
 	if creds := ws.syncCredentials; creds != nil && !gitidentity.Configured(fetchCtx) {
 		env = append(env, creds.gitAuthEnvForRemote(fetchCtx, dir, s.Remote)...)
 	}
-	if _, err := defaultRunGit(fetchCtx, dir, env, "fetch", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "--", s.Remote, "+"+ref+":"+tracking); err != nil {
+	if _, err := defaultRunGit(fetchCtx, dir, env, "fetch", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "--", fetchRemote, "+"+ref+":"+tracking); err != nil {
 		if fetchCtx.Err() != nil {
 			return 0, fetchCtx.Err()
 		}

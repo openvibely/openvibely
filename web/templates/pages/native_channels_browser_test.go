@@ -80,10 +80,14 @@ func TestGitHubProjectSelectionBrowser(t *testing.T) {
 		b.waitFor("render", `document.readyState`, "complete")
 		require.Equal(t, "ok", b.evaluate(`(()=>{
  const [create,edit]=document.querySelectorAll('select[name=github_connection_id]');
- if(!create.disabled||edit.disabled||edit.value!=='3')return 'wrong edit or local selection';
+ if(create.disabled||create.required||create.value||create.closest('label').hidden||edit.disabled||edit.value!=='3')return 'wrong edit or local selection';
  const source=document.getElementById('new-project-repo-source');source.value='github';source.dispatchEvent(new Event('change'));
  if(create.disabled||create.value!=='2')return 'missing default';
  create.value='1';if(new FormData(create.form).get('github_connection_id')!=='1'||edit.value!=='3')return 'override lost';
- source.value='local';source.dispatchEvent(new Event('change'));if(new FormData(create.form).has('github_connection_id'))return 'local affected';return 'ok';})()`))
+ source.value='local';source.dispatchEvent(new Event('change'));if(create.required||create.value)return 'local inherited default';
+ create.value='3';if(new FormData(create.form).get('github_connection_id')!=='3')return 'missing local token';
+ const editSource=document.getElementById('edit-project-repo-source');editSource.value='local';editSource.dispatchEvent(new Event('change'));
+ if(edit.disabled||edit.required||edit.value!=='3'||edit.closest('label').hidden)return 'hidden local selection';
+ edit.value='';if(new FormData(edit.form).get('github_connection_id')!=='')return 'cannot clear';return 'ok';})()`))
 	})
 }

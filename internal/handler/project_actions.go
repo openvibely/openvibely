@@ -162,14 +162,25 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 		}
 	}
 
-	if id := a.Values["github_connection_id"]; id != "" && settings.RepoSource == "github" && (recloneGitHubRepo || id != a.Values["github_original_id"]) {
-		ctx, err = h.personalGitHub.SelectGitHubChannel(h.projectRuntimePrincipalContext(ctx), projectID, settings.RepoURL, id, a.Values["github_original_id"])
+	changingRepo := recloneGitHubRepo || (settings.RepoSource != "github" && !settings.PreserveLegacyLocalProject && (settings.RepoPath != currentRepoPath || p.RepoURL != ""))
+	id, submitted := a.Values["github_connection_id"]
+	original := a.Values["github_original_id"]
+	if submitted && (id != original || changingRepo && id != "") {
+		actor := h.projectRuntimePrincipalContext(ctx)
+		if settings.RepoSource == "local" {
+			path := settings.RepoPath
+			if settings.PreserveLegacyLocalProject {
+				path = currentRepoPath
+			}
+			ctx, err = h.personalGitHub.SelectLocalGitHubChannel(actor, projectID, path, id, original)
+		} else if id != "" {
+			ctx, err = h.personalGitHub.SelectGitHubChannel(actor, projectID, settings.RepoURL, id, original)
+		}
 		if err != nil {
 			return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error()}, nil
 		}
 	}
 	// A destructive policy must never carry over to a different checkout.
-	changingRepo := recloneGitHubRepo || (settings.RepoSource != "github" && !settings.PreserveLegacyLocalProject && (settings.RepoPath != currentRepoPath || p.RepoURL != ""))
 	if changingRepo {
 		p.RepositorySync = models.RepositorySync{}
 	}

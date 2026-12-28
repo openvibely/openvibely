@@ -94,6 +94,7 @@ func (s *ChannelStore) SelectedGitHub(ctx context.Context, project string) (stri
 	err := s.db.QueryRowContext(ctx, `SELECT c.id,coalesce(c.org_id=`+memberOrgSQL(ctx)+`,0) AND a.active AND a.is_default AND `+accessibleProjectPredicate(ctx, "a.project_id", false)+`
  FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
  WHERE a.project_id=? AND c.credential_ref='native:named'
+ AND (a.active OR EXISTS (SELECT 1 FROM projects p WHERE p.id=a.project_id AND p.repo_url<>''))
  ORDER BY a.active DESC,a.is_default DESC LIMIT 1`, project).Scan(&id, &allowed)
 	if err == sql.ErrNoRows {
 		return "", nil
@@ -117,7 +118,7 @@ func (s *ChannelStore) GitHubTaskProject(ctx context.Context, task string) (stri
 // preference never touches these grants.
 func saveProjectGitHub(ctx context.Context, q sqlExecutor, project string) error {
 	choice := persistence.ProjectGitHubChoice(ctx)
-	if choice.ID == "" {
+	if choice.ID == "" && choice.Previous == "" {
 		return nil
 	}
 	if choice.Project != "" {
@@ -126,6 +127,12 @@ func saveProjectGitHub(ctx context.Context, q sqlExecutor, project string) error
 		if err != nil || choice.Project != project || current != choice.Previous {
 			return channel.ErrConflict
 		}
+	}
+	if choice.ID == "" {
+		// Retain the assignment history so old approvals cannot become valid again.
+		return channelChange(q.ExecContext(ctx, `UPDATE channel_assignments SET active=0,is_default=0,revision=revision+1,grant_revision=revision+1
+			WHERE project_id=? AND connection_id=? AND active AND is_default AND provider='github'
+			AND EXISTS (SELECT 1 FROM projects WHERE id=? AND repo_url='')`, project, choice.Previous, project))
 	}
 	var kind, owner string
 	if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND revision=? AND enabled AND credential_ref='native:named'`, choice.ID, choice.Revision).Scan(&kind, &owner); err != nil {

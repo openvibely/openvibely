@@ -94,7 +94,7 @@ templ projectRepoPathHealth(health models.ProjectRepoPathHealth, remote bool) {
 	}
 }
 
-templ projectGitHubSelector(channels []service.GitHubChannel, create bool, visible bool) {
+templ projectGitHubSelector(channels []service.GitHubChannel, create bool, github bool) {
  {{ preferred := service.NewProjectGitHubID(channels) }}
  if !create {
   for _,c:=range channels {
@@ -104,17 +104,19 @@ templ projectGitHubSelector(channels []service.GitHubChannel, create bool, visib
   }
  }
  if len(channels)>0 {
-  <label class="form-control mb-4" data-github-selector hidden?={ !visible }>
+  <label class="form-control mb-4" data-github-selector>
    <span class="label"><span class="label-text">GitHub Connection</span></span>
-   <select class="select select-bordered w-full" name="github_connection_id" disabled?={ !visible } required?={ create }>
-    if create {
+   <select class="select select-bordered w-full" name="github_connection_id" data-preferred={ preferred } required?={ create && github }>
+    if !github {
+     <option value="">None (optional)</option>
+    } else if create {
      <option value="">Select a GitHub connection</option>
     } else {
      <option value="">Keep current configuration</option>
     }
     for _, c := range channels {
      if c.Enabled || c.Selected {
-      <option value={ c.ID } selected?={ create && c.ID==preferred || !create && c.Selected } disabled?={ !c.Enabled }>
+      <option value={ c.ID } selected?={ create && github && c.ID==preferred || !create && c.Selected } disabled?={ !c.Enabled }>
        { c.Name }
        if !c.Enabled {
         { " (disconnected)" }
@@ -430,10 +432,10 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
 				var source = repoSourceSelect.value === 'github' ? 'github' : 'local';
 				localFields.hidden = source !== 'local';
 				githubFields.hidden = source !== 'github';
-                const picker = githubFields.closest('form')?.querySelector('[data-github-selector]');
+                const picker = githubFields.closest('form')?.querySelector('[data-github-selector] select');
                 if (picker) {
-                    picker.hidden = githubFields.hidden;
-                    picker.querySelector('select').disabled = githubFields.hidden;
+                    picker.options[0].textContent = source === 'local' ? 'None (optional)' : 'Keep current configuration';
+                    if (source === 'github' && !picker.value) picker.value = picker.form.elements.github_original_id?.value || '';
                 }
 				if (localRepoPathEnabled) {
 					if (input) input.required = (source === 'local');
@@ -699,10 +701,15 @@ templ NewProjectDialog(agents []models.LLMConfig, localRepoPathEnabled bool, glo
 				var source = repoSourceSelect.value === 'github' ? 'github' : 'local';
 				localFields.hidden = source !== 'local';
 				githubFields.hidden = source !== 'github';
-                const picker = githubFields.closest('form')?.querySelector('[data-github-selector]');
+                const picker = form?.querySelector('[data-github-selector] select');
                 if (picker) {
-                    picker.hidden = githubFields.hidden;
-                    picker.querySelector('select').disabled = githubFields.hidden;
+                    picker.required = source === 'github';
+                    picker.options[0].textContent = picker.required ? 'Select a GitHub connection' : 'None (optional)';
+                    if (picker.dataset.source && picker.dataset.source !== source) {
+                        picker.dataset[picker.dataset.source] = picker.value;
+                        picker.value = picker.dataset[source] ?? (picker.required ? picker.dataset.preferred : '');
+                    }
+                    picker.dataset.source = source;
                 }
 				if (createDirWrapper) {
 					createDirWrapper.hidden = source !== 'local';
@@ -819,6 +826,12 @@ templ NewProjectDialog(agents []models.LLMConfig, localRepoPathEnabled bool, glo
 				modal.addEventListener('close', function() {
 					var form = document.getElementById('new-project-form');
 					if (form) form.reset();
+                    const picker = form?.querySelector('[data-github-selector] select');
+                    if (picker) {
+                        delete picker.dataset.source;
+                        delete picker.dataset.github;
+                        delete picker.dataset.local;
+                    }
 					if (errorDiv) errorDiv.classList.add('hidden');
 					if (pathPreview) pathPreview.classList.add('hidden');
 					if (pickerFeedback) pickerFeedback.classList.add('hidden');
