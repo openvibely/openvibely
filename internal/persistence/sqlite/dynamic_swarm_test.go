@@ -43,3 +43,38 @@ func TestSwarmLimitUsesProjectOrganization(t *testing.T) {
 	require.NoError(t, createWorker("Second"))
 	checkLimit(2)
 }
+
+func TestBulkBacklogSkipsGroupedWorkerButAllowsDirectFollowup(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	repo := NewTaskRepo(db, nil)
+	lead := &models.Task{ProjectID: "default", Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning}
+	require.NoError(t, repo.Create(ctx, lead))
+	worker := &models.Task{ProjectID: lead.ProjectID, Title: "Worker", Category: models.CategoryBacklog, Status: models.StatusCancelled, Priority: 2,
+		ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	require.NoError(t, repo.Create(ctx, worker))
+	chain := &models.Task{ProjectID: lead.ProjectID, Title: "Ordinary follow-up", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2, ParentTaskID: &lead.ID}
+	require.NoError(t, repo.Create(ctx, chain))
+
+	for _, priority := range []int{0, 2} {
+		eligible, err := repo.ListBacklogByPriority(ctx, lead.ProjectID, priority)
+		require.NoError(t, err)
+		require.Len(t, eligible, 1)
+		require.Equal(t, chain.ID, eligible[0].ID)
+	}
+	counts, err := repo.CountBacklogByPriority(ctx, lead.ProjectID)
+	require.NoError(t, err)
+	require.Equal(t, map[int]int{2: 1}, counts)
+	activated, err := repo.ActivateAllBacklog(ctx, lead.ProjectID)
+	require.NoError(t, err)
+	require.Equal(t, 1, activated)
+	stored, err := repo.GetByID(ctx, worker.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.CategoryBacklog, stored.Category)
+	require.Equal(t, models.StatusCancelled, stored.Status)
+
+	turn := &models.Execution{TaskID: worker.ID, IsFollowup: true, PromptSent: "Review the changes"}
+	started, err := NewExecutionRepo(db).CreateDirectTaskFollowupOrQueue(ctx, turn, &models.ThreadInput{Content: turn.PromptSent})
+	require.NoError(t, err)
+	require.True(t, started)
+}

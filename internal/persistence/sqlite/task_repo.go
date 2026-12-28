@@ -3808,6 +3808,10 @@ func (r *TaskRepo) ListRunningChatTaskIDs(ctx context.Context, projectID string)
 	return ids, rows.Err()
 }
 
+// Match the board's swarm grouping. Ordinary chained tasks also have a parent
+// but remain independently executable.
+const bulkBacklogTask = `(parent_task_id IS NULL OR swarm_role NOT IN ('planner','worker','reviewer','merger','integrator'))`
+
 // ActivateAllBacklog moves all eligible backlog tasks to Active in their existing
 // manual board order, appending the group after the current Active tail.
 func (r *TaskRepo) ActivateAllBacklog(ctx context.Context, projectID string) (int, error) {
@@ -3815,7 +3819,7 @@ func (r *TaskRepo) ActivateAllBacklog(ctx context.Context, projectID string) (in
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 		rows, err := exec.QueryContext(ctx, `SELECT id, project_id, title, status, display_order FROM tasks
 			WHERE category = 'backlog' AND `+editableProjectPredicate(ctx, "project_id", projectID)+`
-			  AND (status != 'blocked' OR swarm_role = 'swarm_parent')
+			  AND `+bulkBacklogTask+` AND (status != 'blocked' OR swarm_role = 'swarm_parent')
 			ORDER BY display_order ASC, created_at ASC, id ASC`, projectID)
 		if err != nil {
 			return fmt.Errorf("listing backlog tasks for activation: %w", err)
@@ -3929,12 +3933,13 @@ func (r *TaskRepo) ReorderTask(ctx context.Context, taskID string, newPosition i
 	return r.reorderTaskInScope(ctx, taskID, newPosition, len(projectScope) > 0 && models.IsAggregateProject(projectScope[0]), "", false)
 }
 
+const executableBacklogTask = bulkBacklogTask + ` AND (status IN ('pending', 'failed', 'cancelled', 'completed') OR (status = 'blocked' AND swarm_role = 'swarm_parent'))`
+
 // ListBacklogByPriority returns backlog tasks for a project, filtered by priority.
 // If priority is 0, returns all backlog tasks. Otherwise returns tasks with that exact priority.
-// Only returns tasks with status pending, failed, or cancelled (eligible for execution).
 func (r *TaskRepo) ListBacklogByPriority(ctx context.Context, projectID string, priority int) ([]models.Task, error) {
 	query := `SELECT ` + taskSelectColumns + `
-		 FROM tasks WHERE category = 'backlog' AND ` + analyticsProjectPredicate(ctx, "project_id", projectID) + ` AND (status IN ('pending', 'failed', 'cancelled', 'completed') OR (status = 'blocked' AND swarm_role = 'swarm_parent'))`
+		 FROM tasks WHERE category = 'backlog' AND ` + analyticsProjectPredicate(ctx, "project_id", projectID) + ` AND ` + executableBacklogTask
 	args := []any{projectID}
 
 	if priority > 0 {
@@ -3963,11 +3968,10 @@ func (r *TaskRepo) ListBacklogByPriority(ctx context.Context, projectID string, 
 }
 
 // CountBacklogByPriority returns a map of priority -> count for backlog tasks in a project.
-// Counts tasks with status pending, failed, cancelled, or completed (all eligible for execution).
 func (r *TaskRepo) CountBacklogByPriority(ctx context.Context, projectID string) (map[int]int, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT priority, COUNT(*) FROM tasks
-		 WHERE category = 'backlog' AND `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND (status IN ('pending', 'failed', 'cancelled', 'completed') OR (status = 'blocked' AND swarm_role = 'swarm_parent'))
+		 WHERE category = 'backlog' AND `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND `+executableBacklogTask+`
 		 GROUP BY priority ORDER BY priority DESC`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("counting backlog tasks by priority: %w", err)
