@@ -323,8 +323,13 @@
             const [start, end] = editor.getSelection();
             if (start !== end) return;
             const back = event.key === 'Backspace';
-            const ref = editorRefs(editor, editor.value).find(r => back ? r.end === start : r.start === start);
-            if (ref) { event.preventDefault(); replace(editor, ref.start, ref.end, ''); }
+            const text = editor.value;
+            // Deleting the picker's trailing space natively can move WebKit's
+            // caret to the start of the editor. Remove it with the badge.
+            const trailingSpace = back && text[start - 1] === ' ' && (start === text.length || text[start] === '\n');
+            const edge = trailingSpace ? start - 1 : start;
+            const ref = editorRefs(editor, text).find(r => back ? r.end === edge : r.start === edge);
+            if (ref) { event.preventDefault(); replace(editor, ref.start, back ? start : ref.end, ''); }
         });
         editor.addEventListener('drop', e => e.preventDefault());
     }
