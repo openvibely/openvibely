@@ -348,8 +348,17 @@ func TestTaskPaneLiveModelBeforeDetailsInChrome(t *testing.T) {
 				task.Category, task.SwarmRole, task.AgentID = models.CategoryBacklog, role, &first.ID
 			})
 			second := createTask(t, env.Handler, "default", "Other task", func(task *models.Task) { task.Category = models.CategoryBacklog })
+			previewTask := func(title string, agent *string) string {
+				return createTask(t, env.Handler, "default", title, func(task *models.Task) {
+					task.Category, task.SwarmRole, task.AgentID = models.CategoryBacklog, role, agent
+				}).ID
+			}
+			htmlTask := previewTask("HTML preview", &other.ID)
+			memoryTask := previewTask("Memory preview", &other.ID)
+			inheritedTask := previewTask("Inherited selection", nil)
 			runner := `<script>addEventListener('load',async()=>{
- const id='` + task.ID + `',initial='` + first.ID + `',next='` + other.ID + `',swarm=` + fmt.Sprint(role != models.SwarmRoleNone) + `;
+ let id='` + task.ID + `';
+ const initial='` + first.ID + `',next='` + other.ID + `',swarm=` + fmt.Sprint(role != models.SwarmRoleNone) + `;
  const wait=async fn=>{for(let i=0;i<250;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)};
  const edit=async(field,value)=>{
   const res=await fetch('/tasks/'+id+'/details/property?project_id=default',{method:'PATCH',body:new URLSearchParams({field,value})});
@@ -361,7 +370,7 @@ func TestTaskPaneLiveModelBeforeDetailsInChrome(t *testing.T) {
   const second='` + second.ID + `';
   const live=window.openVibelyLive,open=live.paneSnapshot.bind(live);
   let release;
-  live.paneSnapshot=async(...args)=>{
+  const holdSnapshot=live.paneSnapshot=async(...args)=>{
    const reply=await open(...args);
    if(args[0].task_id===id&&args[1]==='open')await new Promise(resolve=>release=resolve);
    return reply;
@@ -426,6 +435,22 @@ func TestTaskPaneLiveModelBeforeDetailsInChrome(t *testing.T) {
    if(field.value!==initial||picker.dataset.currentValue!==initial)throw Error('unrelated update reset local selection');
    await edit('agent_id','');
    await wait(()=>field.value==='auto'&&picker.dataset.currentValue==='auto');
+  }
+  // An explicit Auto change must reach Send before a delayed refresh returns.
+  const settled=()=>ready()&&pane().closest('[data-task-pane-slot]').getAttribute('aria-busy')!=='true';
+  id='` + inheritedTask + `';click(id);await wait(settled);await checkSend(initial);
+  for(const [source,task] of [['html','` + htmlTask + `'],['memory','` + memoryTask + `']]){
+   id=task;click(id);await wait(settled);await checkSend(next);
+   click(second);await wait(()=>document.querySelector('[data-task-pane-slot="'+second+'"]:not([hidden]) [data-task-pane]'));
+   openVibelyTaskTabs.clearInactive();if(pane())throw Error('expected eviction');
+   await edit('agent_id','');await wait(()=>!openVibelyTasks.tasks.get(id).model_id);
+   const cache=openVibelyThreadCache;
+   if(source==='memory')cache.pages.clear();
+   else if(![...cache.pages.values()].some(page=>page.threadKey===cache.threadKey('default',id)))throw Error('missing HTML record');
+   release=null;live.paneSnapshot=holdSnapshot;click(id);
+   if(!pane())throw Error('missing '+source+' preview');
+   await wait(()=>release&&ready());await checkSend('auto');
+   release();await wait(settled);await checkSend('auto');live.paneSnapshot=open;
   }
  }catch(e){result=String(e.stack||e)}await fetch('/browser-result',{method:'POST',body:result});
 });</script>`

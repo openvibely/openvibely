@@ -536,7 +536,7 @@
                                 const agent = latest.model_id || 'auto';
                                 p = {...p, model:agent === p.selection.agent_id ? p.model : latest.model_id || '',
                                     selection:{agent_id:agent, reasoning_effort:latest.reasoning_effort || '', service_tier:latest.service_tier || ''}};
-                            } else if (!p.selection && changedModel) {
+                            } else if (!p.selection && (changedModel || (latest.model_auto && !initialTask.model_auto))) {
                                 // An unchanged empty swarm assignment can still inherit a project default.
                                 p = {...p, model:latest.model_id || ''};
                             }
