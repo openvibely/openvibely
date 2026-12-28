@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
@@ -642,4 +643,83 @@ func TestProjectTabTaskPaneInChrome(t *testing.T) {
 		env.Echo.ServeHTTP(w, r)
 	}), left.ID, runner)
 	require.Zero(t, historyLoads.Load(), "failed switch refetched the board")
+}
+
+func TestSharedProjectTaskPaneInChrome(t *testing.T) {
+	t.Run("local", func(t *testing.T) { testSharedProjectTaskPane(t, false) })
+	t.Run("remote", func(t *testing.T) { testSharedProjectTaskPane(t, true) })
+}
+
+func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
+	chrome := handlerTestChromePath(t)
+	bus := events.NewBroadcaster()
+	hub := &remote.Hub{}
+	t.Cleanup(hub.Shutdown)
+	stores := remote.Wrap(teststores.New(t, teststores.WithBroadcaster(bus)).Stores, &remote.Router{Hub: hub})
+	env := wireTestHandler(t, stores, testHandlerOptions{broadcaster: bus})
+	h := env.Handler
+	h.SetDesktopMode(true)
+	h.SetRemote(hub, nil)
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	other := createProject(t, h, "Other")
+	local := createProject(t, h, "Shared")
+	cloud := createProject(t, owner, "Shared")
+	const repo = "https://github.com/acme/shared.git"
+	setRepoURL(t, h, local.ID, repo)
+	setRepoURL(t, owner, cloud.ID, repo)
+	sid, _ := signInTwoUsers(t, h, env.Echo, srv.URL)
+
+	ctx := preferenceOwnerContext(t)
+	require.Eventually(t, func() bool { return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 50*time.Millisecond)
+	scope := h.sharedProjects(ctx, h.remoteServerGroups(ctx))[0].ID
+	a := createTask(t, h, other.ID, "First")
+	taskHost, projectID := h, local.ID
+	if onRemote {
+		taskHost, projectID = owner, cloud.ID
+	}
+	lead := createTask(t, taskHost, projectID, "Lead", func(task *models.Task) {
+		task.Status, task.SwarmRole, task.SwarmStatus = models.StatusRunning, models.SwarmRoleParent, models.DynamicSwarm
+	})
+	worker := createTask(t, taskHost, projectID, "Worker", func(task *models.Task) {
+		task.ParentTaskID, task.SwarmRole, task.SwarmStatus = &lead.ID, models.SwarmRoleWorker, models.DynamicSwarm
+	})
+	if onRemote {
+		remote.Tag(sid, lead)
+		remote.Tag(sid, worker)
+	}
+	require.NoError(t, h.settingsRepo.Set(ctx, uiPreferencePinnedProjectIDsKey, `["`+other.ID+`","`+scope+`"]`))
+	require.NoError(t, h.settingsRepo.Set(ctx, "ui.project_locations", `{"`+scope+`":"/tasks/`+lead.ID+`?project_id=`+scope+`&ov_org=default"}`))
+	runner := `<script>addEventListener('load',async()=>{
+ const a='` + a.ID + `',lead='` + lead.ID + `',worker='` + worker.ID + `',owner='` + lead.ProjectID + `',scope='` + scope + `';
+ const wait=async fn=>{for(let i=0;i<400;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)},assert=(ok,label)=>{if(!ok)throw Error(label)};
+ const row=id=>document.querySelector('[data-task-list-row="'+id+'"]'),slot=id=>document.querySelector('[data-task-pane-slot="'+id+'"]:not([hidden])');
+ const editor=id=>slot(id)?.querySelector('[name=message]'),link=id=>slot(id)?.querySelector('[data-swarm-workflow] a.inspector-summary');
+ const arrow=key=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key,metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+ const tab=()=>document.querySelector('[data-project-tab="'+scope+'"]');
+ let pages=0,result='pass';try{
+ await wait(()=>window.openVibelyLive?.taskPanes && row(a) && tab());
+ document.addEventListener('htmx:beforeRequest',e=>{if(e.detail.target?.id==='main-content')pages++});
+ const opened=async(id,label)=>{
+  const input=editor(id);
+  assert(input?.form.offsetHeight&&!pages&&!document.querySelector('[data-page-loading]'),label+' hid composer');
+  await wait(()=>input.form._chatInputInitialized);
+  assert(editor(id)===input && input.form.getAttribute('hx-post')==='/tasks/'+id+'/thread?project_id='+owner,label+' wrong owner');
+  assert(new URL(location.href).searchParams.get('project_id')===scope,label+' lost workspace');
+  assert(new URL(location.href).searchParams.get('task_project')===owner,label+' lost saved owner');
+  return input;
+ };
+ row(a).click();await wait(()=>editor(a)?.form._chatInputInitialized);
+ arrow('ArrowRight');const first=await opened(lead,'cold project');
+ await wait(()=>openVibelyTasks.scope===scope&&openVibelyTasks.tasks.has(worker));
+ window.taskWorkspaceFor(slot(lead).querySelector('[data-task-pane]')).openPanel('chaining');
+ await wait(()=>link(lead)?.offsetWidth);
+ link(lead).click();await opened(worker,'Workflow worker');
+ await wait(()=>link(worker)?.offsetWidth);
+ link(worker).click();assert(await opened(lead,'Workflow lead')===first,'lost lead editor');
+ arrow('ArrowLeft');await wait(()=>editor(a)&&row(a));
+ openVibelyTaskTabs.clearInactive();assert(!openVibelyTaskTabs.ownsPane(lead),'lead still retained');
+ tab().click();await opened(lead,'evicted project');
+ }catch(e){result=String(e)+' '+String(e.stack||'')}await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveBoardBrowser(t, chrome, env.Echo, other.ID, runner)
 }
