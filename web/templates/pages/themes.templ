@@ -123,7 +123,7 @@ templ ThemesContent(catalog []themes.Theme) {
 					<legend class="text-sm font-medium mb-2">Prompt rail</legend>
 					<p class="text-xs opacity-60 mb-2">Choose how the marks beside chat and task conversations fade from left to right.</p>
 					<div class="grid gap-3 md:grid-cols-3">
-						for _, opt := range [][2]string{{"default", "Default"}, {"accent-start", "Accent to text"}, {"accent-end", "Fade to accent"}} {
+						for _, opt := range [][2]string{{"default", "Text color"}, {"accent-start", "Accent to text"}, {"accent-end", "Fade to accent"}} {
 							<button type="button" class="display-option card bg-base-100 border border-base-300 p-3 text-left hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" data-display-pref="promptRail" data-display-option={ opt[0] } aria-pressed="false" onclick="window.selectOpenVibelyDisplay('promptRail', this.getAttribute('data-display-option'))">
 								<span class="flex flex-wrap justify-between items-center gap-2 mb-3"><span class="text-sm font-medium">{ opt[1] }</span><span class="badge badge-primary badge-sm hidden" data-display-active>Active</span></span>
 								<div class="display-preview dp-prompt-rail" data-prompt-rail-style={ opt[0] } aria-hidden="true">
