@@ -14,6 +14,7 @@ import (
 // Socket and long-poll adapters authenticate the receiving bot before routing.
 // No active-project selection or sender-supplied ID chooses a connection.
 type botMessage struct {
+	retryProject                                                             string // Only a previously admitted Telegram project may resume.
 	connection, lease                                                        string
 	provider, scope, account, sender, conversation, parent, kind, target, id string
 }
@@ -120,6 +121,11 @@ func prepareBotHandoff(opts *channelChatIngressOptions, e channel.Event) {
 	first.OnExecutionCreateFailure, first.OnTaskCreateFailure, first.OnAttachmentLinkFailure = nil, nil, nil
 	opts.OnQueued, opts.OnQueueFailure, opts.OnModelSelectionFailed, opts.OnActiveLookupFailed = nil, nil, nil, nil
 	opts.OnAttachmentDownloadFailed, opts.OnQueuedAttachmentDownloadFailed, opts.OnAttachmentStoreFailed, opts.RecordAttachmentFailure = nil, nil, nil, nil
+	if e.Origin.Provider == "telegram" && e.Lease != "" {
+		opts.OnModelSelectionFailed = func(ctx context.Context, _ error) { recordTelegramFailure(ctx, "model selection failed") }
+		opts.OnAttachmentDownloadFailed = func(ctx context.Context, _ string) { recordTelegramFailure(ctx, "attachment download failed") }
+		opts.OnAttachmentStoreFailed = func(ctx context.Context, _ string) { recordTelegramFailure(ctx, "attachment storage failed") }
+	}
 	opts.CreateQueuedInput = func(ctx context.Context, in *models.ThreadInput) (bool, error) {
 		if opts.ThreadInputRepo == nil {
 			return false, channel.ErrUnavailable
@@ -201,6 +207,9 @@ func (r *ChannelMessageRouter) receiveInstallation(ctx context.Context, m botMes
 	admitted := make(map[string]admission, len(origins))
 	var eligible []channel.Origin
 	for _, o := range origins {
+		if m.retryProject != "" && o.Project != m.retryProject {
+			continue
+		}
 		if o.Provider != m.provider || o.Account != m.account || o.Scope != m.scope && !(m.provider == "discord" && o.Scope == "discord") {
 			return false
 		}

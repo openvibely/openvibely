@@ -398,6 +398,11 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 		if err := rememberChannel(ctx, q, e.WorkKind, id, o); err != nil {
 			return err
 		}
+		if o.Provider == "telegram" && e.Kind == "message" {
+			if _, err := q.ExecContext(ctx, `DELETE FROM telegram_retries WHERE connection_id=? AND event_id=? AND project_id=?`, o.ConnectionID, e.ID, o.Project); err != nil {
+				return err
+			}
+		}
 		accepted = true
 		return channelChange(q.ExecContext(ctx, `UPDATE channel_receipts SET work_id=? WHERE connection_id=? AND kind=? AND event_id=? AND project_id=?`, id, o.ConnectionID, e.Kind, e.ID, o.Project))
 	})

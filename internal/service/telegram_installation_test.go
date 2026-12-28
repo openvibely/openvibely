@@ -411,3 +411,196 @@ func TestTelegramInstallationRateLimitAndPartialWrite(t *testing.T) {
 	require.NotErrorIs(t, err, channel.ErrUnavailable)
 	require.Equal(t, []string{"sendRichMessage", "sendMessage", "sendRichMessage", "sendMessage", "sendMessage"}, methods)
 }
+
+type telegramMissingModel struct{ persistence.LLMConfigStore }
+
+func (m telegramMissingModel) ListChatSelectionOptions(ctx context.Context) ([]models.LLMConfig, error) {
+	if ctx.Value(botProjectKey{}) == "default" {
+		return nil, nil
+	}
+	return m.LLMConfigStore.ListChatSelectionOptions(ctx)
+}
+
+func TestTelegramPollMissingModelRecovery(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
+	r.ConfigureConnections(db, channel.NewManager(2, db), db.Authorize)
+	defer r.manager.Shutdown(ctx)
+	r.OpenNative(nil, nil, "")
+	other := &models.Project{Name: "Working"}
+	require.NoError(t, env.Projects.Create(ctx, other))
+	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "Working", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	worker := channelTestWorker(env)
+	proto := NewTelegramPrototype(NewTaskService(env.Tasks, env.Attachments, worker), env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, env.ChatAttachments, nil, worker)
+	proto.SetChannelMessageRouter(r)
+	proto.SetThreadInputRepo(env.ThreadInputs)
+	calls := make(chan ChannelChatRunRequest, 8)
+	proto.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { calls <- req })
+	proto.installationClient = telegramTestPrototype(func(r *http.Request, id, method string) (*http.Response, error) {
+		if method == "getUpdates" && r.Form.Get("offset") == "0" {
+			return telegramTestResponse(`{"ok":true,"result":[
+ {"update_id":9,"message":{"from":{"id":71},"chat":{"type":"supergroup","id":-900},"message_thread_id":12,"text":"original"}},
+ {"update_id":10,"message":{"from":{"id":71},"chat":{"type":"private","id":71},"text":"/start","entities":[{"type":"bot_command","offset":0,"length":6}]}},
+ {"update_id":11,"message":{"from":{"id":71},"chat":{"type":"private","id":71},"text":"pending revocation"}}
+ ]}`), nil
+		}
+		return telegramTestResponse(`{"ok":false,"error_code":409}`), nil
+	}).installationClient
+	settings := &botSettings{values: telegramSettingsForBot("41").values}
+	c := channel.Connection{ID: "bot-41", Provider: "telegram", Scope: "telegram", Account: "41", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots", Revision: 1}
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, "default", c.ID, true, false, 0))
+	require.NoError(t, db.Assign(ctx, other.ID, c.ID, true, false, 0))
+	nativePolicy(t, ctx, db, other.ID, "telegram", nativeMode("inbound.sender", "all"), nativeMode("inbound.chat", "all"), nativeMode("inbound.user", "off"))
+	lease := settings.values["lease"]
+	require.NoError(t, db.Acquire(ctx, c, lease))
+	nativePolicy(t, ctx, db, "default", "telegram", nativeMode("inbound.sender", "all"), nativeMode("inbound.chat", "all"), nativeMode("inbound.user", "all"))
+	settings.checkpoint = func(ctx context.Context, v string) error { return db.(botStore).BotCheckpoint(ctx, c, lease, v) }
+	proto.llmConfigRepo = telegramMissingModel{env.LLMConfigs}
+	svc, err := proto.NewInstallation(ctx, settings)
+	require.NoError(t, err)
+	require.ErrorIs(t, svc.pollInstallation(t.Context()), channel.ErrUnavailable)
+	offset, _, err := db.Checkpoint(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, "12", offset)
+	expectRun := func(project string) {
+		t.Helper()
+		select {
+		case call := <-calls:
+			require.Equal(t, project, call.ProjectID)
+			require.Equal(t, "original", call.Message)
+			o, err := db.Origin(ctx, "execution", call.ExecID)
+			require.NoError(t, err)
+			require.Equal(t, "-900:12", o.AdmissionTarget)
+			require.Equal(t, "71", o.Sender)
+			require.Equal(t, c.ID, o.ConnectionID)
+			require.NoError(t, env.Executions.Complete(ctx, call.ExecID, models.ExecCompleted, "done", "", 1, 1))
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected project delivery", project)
+		}
+	}
+	expectRun(other.ID)
+	store := db.(telegramRetryStore)
+	pending, err := store.TelegramRetries(ctx, c.ID, lease)
+	require.NoError(t, err)
+	require.Len(t, pending, 2)
+	require.Equal(t, "9", pending[0].EventID)
+	require.Equal(t, "11", pending[1].EventID)
+	for _, item := range pending {
+		require.Equal(t, "default", item.Project)
+		require.Equal(t, "model selection failed", item.Reason)
+	}
+
+	// Replace the listener after restoring model availability. A revoked DM
+	// must be retired while the original group message resumes exactly once.
+	nativePolicy(t, ctx, db, "default", "telegram", nativeMode("inbound.user", "off"))
+	require.NoError(t, db.Release(ctx, c.ID, lease))
+	lease = "replacement"
+	require.NoError(t, db.Acquire(ctx, c, lease))
+	settings = &botSettings{values: map[string]string{"connection_id": c.ID, "lease": lease, TelegramSettingBotToken: "41:fixture", telegramOffsetKey: offset}}
+	proto.llmConfigRepo = env.LLMConfigs
+	proto.installationClient = telegramTestPrototype(func(r *http.Request, id, method string) (*http.Response, error) {
+		if method == "getUpdates" && r.Form.Get("offset") == offset {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		return nil, errors.New("unexpected provider request")
+	}).installationClient
+	replacement, err := proto.NewInstallation(ctx, settings)
+	require.NoError(t, err)
+	require.NoError(t, svc.retryTelegramBatch(t.Context(), store, "lease-41"))
+	require.Empty(t, calls)
+	require.NoError(t, replacement.StartInstallationContext(t.Context()))
+	defer replacement.StopInstallation()
+	expectRun("default")
+	require.Eventually(t, func() bool {
+		pending, err := store.TelegramRetries(ctx, c.ID, lease)
+		return err == nil && len(pending) == 0
+	}, 2*time.Second, 10*time.Millisecond)
+	replacement.StopInstallation()
+	nativePolicy(t, ctx, db, "default", "telegram", nativeMode("inbound.user", "all"))
+	require.NoError(t, replacement.retryTelegramBatch(t.Context(), store, lease))
+	pending, err = store.TelegramRetries(ctx, c.ID, lease)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	for _, pid := range []string{"default", other.ID} {
+		inputs, err := env.ThreadInputs.ListPendingForChat(ctx, pid)
+		require.NoError(t, err)
+		require.Empty(t, inputs)
+	}
+	require.Empty(t, calls)
+}
+
+func TestTelegramAttachmentRetryAfterCheckpointFailure(t *testing.T) {
+	oldDir := telegramUploadsDir
+	telegramUploadsDir = t.TempDir()
+	t.Cleanup(func() { telegramUploadsDir = oldDir })
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
+	r.ConfigureConnections(db, channel.NewManager(2, db), db.Authorize)
+	defer r.manager.Shutdown(ctx)
+	r.OpenNative(nil, nil, "")
+	worker := channelTestWorker(env)
+	proto := NewTelegramPrototype(NewTaskService(env.Tasks, env.Attachments, worker), env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, env.ChatAttachments, nil, worker)
+	proto.SetChannelMessageRouter(r)
+	proto.SetThreadInputRepo(env.ThreadInputs)
+	calls := make(chan ChannelChatRunRequest, 2)
+	proto.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { calls <- req })
+	available := false
+	proto.installationClient = telegramTestPrototype(func(r *http.Request, id, method string) (*http.Response, error) {
+		if method == "getUpdates" && r.Form.Get("offset") == "0" {
+			return telegramTestResponse(`{"ok":true,"result":[{"update_id":1,"message":{"from":{"id":71},"chat":{"type":"private","id":71},"caption":"review","document":{"file_id":"stored-id","file_name":"note.txt","mime_type":"text/plain","file_size":7}}}]}`), nil
+		}
+		if available && method == "getFile" && r.Form.Get("file_id") == "stored-id" {
+			return telegramTestResponse(`{"ok":true,"result":{"file_path":"docs/note.txt"}}`), nil
+		}
+		if available && r.URL.Path == "/file/bot41:fixture/docs/note.txt" {
+			return telegramTestResponse("fixture"), nil
+		}
+		return telegramTestResponse(`{"ok":false,"error_code":409}`), nil
+	}).installationClient
+	settings := &botSettings{values: telegramSettingsForBot("41").values}
+	c := channel.Connection{ID: "bot-41", Provider: "telegram", Scope: "telegram", Account: "41", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots", Revision: 1}
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, "default", c.ID, true, false, 0))
+	lease := settings.values["lease"]
+	require.NoError(t, db.Acquire(ctx, c, lease))
+	nativePolicy(t, ctx, db, "default", "telegram", nativeMode("inbound.sender", "all"), nativeMode("inbound.user", "all"))
+	svc, err := proto.NewInstallation(ctx, settings)
+	require.NoError(t, err)
+	store := db.(telegramRetryStore)
+	settings.checkpoint = func(context.Context, string) error { return channel.ErrConflict }
+	require.ErrorIs(t, svc.pollInstallation(t.Context()), channel.ErrConflict)
+	pending, err := store.TelegramRetries(ctx, c.ID, lease)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	settings.checkpoint = func(ctx context.Context, v string) error { return db.(botStore).BotCheckpoint(ctx, c, lease, v) }
+	require.ErrorIs(t, svc.pollInstallation(t.Context()), channel.ErrUnavailable)
+	pending, err = store.TelegramRetries(ctx, c.ID, lease)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, "attachment download failed", pending[0].Reason)
+	require.NotContains(t, string(pending[0].Payload), "41:fixture")
+	require.Empty(t, calls)
+	available = true
+	require.NoError(t, svc.retryTelegramBatch(t.Context(), store, lease))
+	select {
+	case call := <-calls:
+		require.Contains(t, call.AttachmentContext, "note.txt")
+		content, err := os.ReadFile(filepath.Join(telegramUploadsDir, "chat", call.ExecID, "note.txt"))
+		require.NoError(t, err)
+		require.Equal(t, "fixture", string(content))
+		require.Contains(t, call.Message, "review")
+	case <-time.After(2 * time.Second):
+		t.Fatal("no recovered attachment")
+	}
+	pending, err = store.TelegramRetries(ctx, c.ID, lease)
+	require.NoError(t, err)
+	require.Empty(t, pending)
+}

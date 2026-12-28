@@ -852,7 +852,7 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 			telegramImageAttachments = imgAtts
 			return channelChatIngressDownloadResult{AttachmentContext: attCtx, ImageAttachments: imgAtts, ChatAttachments: chatAtts}, err
 		},
-		ContinueWithoutAttachmentsOnDownloadError: true,
+		ContinueWithoutAttachmentsOnDownloadError: s.installation == nil,
 		IncomingAttachmentsNeedVision:             func() bool { return isTelegramImageFile(mimeType) },
 		SavePendingAttachments:                    s.saveChatAttachmentsToPendingSession,
 		FindActiveExecution:                       s.execRepo.FindLatestActiveChatExecution,

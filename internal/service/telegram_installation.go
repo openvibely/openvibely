@@ -164,6 +164,15 @@ func (s *TelegramService) pollInstallation(ctx context.Context) error {
 			return channel.ErrTerminal
 		}
 	}
+	if store, ok := s.channelMessageRouter.connections.(telegramRetryStore); ok {
+		retryCtx, cancel := context.WithCancel(ctx)
+		stopped := make(chan struct{})
+		go func(resume bool) {
+			defer close(stopped)
+			s.runTelegramRetries(retryCtx, store, lease, resume)
+		}(offset > 0)
+		defer func() { cancel(); <-stopped }()
+	}
 	bot := s.telegramBotWithContext(ctx)
 	for ctx.Err() == nil {
 		res, err := bot.MakeRequest("getUpdates", tgbotapi.Params{"offset": strconv.Itoa(offset), "timeout": "30", "allowed_updates": `["message"]`})
@@ -185,7 +194,7 @@ func (s *TelegramService) pollInstallation(ctx context.Context) error {
 				return channel.ErrUnavailable
 			}
 			// A higher offset acknowledges every earlier update to Telegram. Advance
-			// only after all eligible projects durably accepted or rejected the event.
+			// only after each project accepted, rejected or durably queued the event.
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -202,6 +211,10 @@ func (s *TelegramService) pollInstallation(ctx context.Context) error {
 }
 
 func (s *TelegramService) receiveInstallationUpdate(ctx context.Context, id int, m *tgbotapi.Message, topic int) bool {
+	return s.routeTelegramUpdate(ctx, id, m, topic, "")
+}
+
+func (s *TelegramService) routeTelegramUpdate(ctx context.Context, id int, m *tgbotapi.Message, topic int, retryProject string) bool {
 	if m == nil || m.Chat == nil || m.From == nil || m.From.IsBot || m.From.ID <= 0 || m.SenderChat != nil || topic < 0 {
 		return true
 	}
@@ -227,18 +240,24 @@ func (s *TelegramService) receiveInstallationUpdate(ctx context.Context, id int,
 		return false
 	}
 	chat := strconv.FormatInt(m.Chat.ID, 10)
-	event := botMessage{provider: "telegram", scope: "telegram", account: strconv.FormatInt(s.bot.Self.ID, 10), connection: s.installation.id, lease: lease, sender: strconv.FormatInt(m.From.ID, 10), conversation: chat, parent: threadIDString(topic), kind: "chat", target: chat, id: strconv.Itoa(id)}
+	event := botMessage{
+		provider: "telegram", scope: "telegram", account: strconv.FormatInt(s.bot.Self.ID, 10),
+		connection: s.installation.id, lease: lease, sender: strconv.FormatInt(m.From.ID, 10),
+		conversation: chat, parent: threadIDString(topic), kind: "chat", target: chat,
+		id: strconv.Itoa(id), retryProject: retryProject,
+	}
 	if topic > 0 {
 		event.target += ":" + event.parent
 	}
 	managed, done := s.channelMessageRouter.receiveBot(ctx, event, nil, func(ctx context.Context) bool {
-		if m.IsCommand() {
-			switch m.Command() {
-			case "start", "projects", "project":
-				return s.installationCommand(ctx, m.Command())
-			}
+		reason := s.tryTelegramHandoff(ctx, m)
+		if reason == "" {
+			return true
 		}
-		return s.handleChatMessageUntilDurable(ctx, m)
+		if retryProject != "" || ctx.Err() != nil {
+			return false
+		}
+		return s.deferTelegramMessage(ctx, m, topic, reason)
 	})
 	return managed && done
 }
