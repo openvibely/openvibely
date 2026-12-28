@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/channel"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -976,6 +977,13 @@ func (r *TaskRepo) createWithExecutor(ctx context.Context, exec sqlExecutor, t *
 // Only a verified handoff may supply an existing task identity.
 func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models.Task, id string) error {
 	email, bound := persistence.FollowupOrigin(ctx)
+	botBound := bound && channel.IsBot(email.Provider) && email.Assignment != 0 && managedBotOrigin(ctx, exec, email)
+	if botBound {
+		if email.Project != t.ProjectID || requireBotDelegation(ctx, exec, email) != nil {
+			return persistence.ErrProjectDenied
+		}
+		t.CreatedVia = email.Provider
+	}
 	if bound && email.EmailVerified {
 		if email.Project != t.ProjectID {
 			return persistence.ErrProjectDenied
@@ -1086,7 +1094,7 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 		}
 		return fmt.Errorf("creating task: %w", err)
 	}
-	if bound && email.EmailVerified {
+	if botBound || bound && email.EmailVerified {
 		if err := rememberChannel(ctx, exec, "task", t.ID, email); err != nil {
 			return err
 		}

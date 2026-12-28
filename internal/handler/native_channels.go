@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,53 @@ func (h *Handler) manageNativeChannel(c echo.Context) error {
 	op := service.NativeChange{Provider: c.FormValue("provider"), ID: c.FormValue("connection"), Revision: rev, Operation: c.FormValue("operation"), Installation: strings.TrimSpace(c.FormValue("installation")), Assignment: channel.Assignment{Revision: grant, Active: c.FormValue("assigned") == "on", Default: c.FormValue("default") == "on"}}
 	if !op.Assignment.Active {
 		op.Assignment.Default = false
+	}
+	if channel.IsBot(op.Provider) {
+		v := map[string]string{op.Provider + "_send_responses": strconv.FormatBool(c.FormValue(op.Provider+"_send_responses") == "true")}
+		op.BotValues = v
+		switch op.Provider {
+		case "telegram":
+			v[service.TelegramSettingBotToken] = strings.TrimSpace(c.FormValue("token"))
+			v[service.TelegramSettingSendResponses] = strconv.FormatBool(c.FormValue("enabled") == "true")
+			v[service.TelegramSettingRichMessagesV2] = strconv.FormatBool(c.FormValue("telegram_rich_messages_v2") == "true")
+		case "discord":
+			v[service.DiscordSettingBotToken] = strings.TrimSpace(c.FormValue("discord_bot_token"))
+		case "slack":
+			for _, k := range []string{service.SlackSettingClientID, service.SlackSettingClientSecret, service.SlackSettingAppToken} {
+				v[k] = strings.TrimSpace(c.FormValue(k))
+			}
+			mode := c.FormValue("slack_bot_token_mode")
+			if mode != service.SlackBotTokenSourceOAuth && mode != service.SlackBotTokenSourceManual {
+				return echo.NewHTTPError(400, "Invalid Slack token source")
+			}
+			v[service.SlackSettingBotTokenSource] = mode
+			if mode == service.SlackBotTokenSourceManual {
+				v[service.SlackSettingBotTokenOverride] = strings.TrimSpace(c.FormValue("slack_bot_token"))
+			}
+			if op.Operation == "oauth" || mode == service.SlackBotTokenSourceOAuth && op.ID == "" && op.Operation == "save" {
+				consent, err := h.channelMessageRouter.BeginSlackConsent(ctx, project, h.buildAbsoluteURL(c, "/channels/slack/callback"), op)
+				if err != nil {
+					return echo.NewHTTPError(400, "Check Slack credentials")
+				}
+				destination, err := h.bindChannelOAuth(c, "slack", consent.URL)
+				if err != nil {
+					return projectAccessHTTPError(err)
+				}
+				u, err := url.Parse(destination)
+				if err != nil {
+					return err
+				}
+				state := u.Query().Get("state")
+				h.channelOAuthMu.Lock()
+				flow := h.channelOAuthFlows[state]
+				flow.slack = consent
+				flow.project = project
+				h.channelOAuthFlows[state] = flow
+				h.channelOAuthMu.Unlock()
+				c.Response().Header().Set("HX-Redirect", destination)
+				return c.NoContent(http.StatusOK)
+			}
+		}
 	}
 	if op.Provider == "email" {
 		op.Email.Password = c.FormValue("password")

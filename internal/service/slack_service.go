@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -81,6 +82,8 @@ type SlackConnectionStatus struct {
 // SlackService manages Slack OAuth, Socket Mode event processing, and
 // Slack-origin task completion notifications.
 type SlackService struct {
+	installation  *slackInstallation
+	installations sync.Map
 	localServiceGate
 	settingsRepo               persistence.SettingsStore
 	projectRepo                persistence.ProjectStore
@@ -296,10 +299,13 @@ func (s *SlackService) SetTaskGoalService(svc *TaskGoalService) {
 func (s *SlackService) IsRunning() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.running
+	return s.running && (s.installation == nil || s.ctx != nil && s.ctx.Err() == nil)
 }
 
 func (s *SlackService) Start() error {
+	if s.installation != nil {
+		return s.StartInstallation()
+	}
 	if !s.startAllowed() {
 		return nil
 	}
@@ -337,6 +343,10 @@ func (s *SlackService) Start() error {
 }
 
 func (s *SlackService) Stop() {
+	if s.installation != nil {
+		s.StopInstallation()
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.running {
@@ -406,7 +416,7 @@ func (s *SlackService) ConnectURL(ctx context.Context, redirectURI string) (stri
 
 	v := url.Values{}
 	v.Set("client_id", clientID)
-	v.Set("scope", "app_mentions:read,channels:history,groups:history,im:history,mpim:history,chat:write,im:write,files:read")
+	v.Set("scope", "app_mentions:read,channels:history,groups:history,im:history,mpim:history,chat:write,im:write,files:read,"+slackPermissionScopes)
 	v.Set("redirect_uri", redirectURI)
 	v.Set("state", state)
 	return "https://slack.com/oauth/v2/authorize?" + v.Encode(), nil
@@ -427,6 +437,9 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 		return fmt.Errorf("settings repository not configured")
 	}
 	keys := []string{SlackSettingOAuthState, SlackSettingClientID, SlackSettingClientSecret, SlackSettingBotToken, SlackSettingBotTokenOverride, SlackSettingBotTokenSource, SlackSettingBotUserID, SlackSettingTeamID, SlackSettingSendResponses}
+	if s.installation != nil {
+		keys = append(keys, SlackSettingAppToken, slackSettingAppID)
+	}
 	expected, err := s.settingsRepo.GetMany(ctx, keys)
 	if err != nil {
 		return fmt.Errorf("read slack oauth settings: %w", err)
@@ -472,7 +485,9 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 	var payload struct {
 		OK          bool   `json:"ok"`
 		Error       string `json:"error"`
+		AppID       string `json:"app_id"`
 		AccessToken string `json:"access_token"`
+		Scope       string `json:"scope"`
 		BotUserID   string `json:"bot_user_id"`
 		Team        struct {
 			ID   string `json:"id"`
@@ -498,6 +513,15 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 		return fmt.Errorf("oauth response missing Slack bot or team identity")
 	}
 
+	if s.installation != nil {
+		if expected[SlackSettingTeamID] != "" && teamID != expected[SlackSettingTeamID] || expected[SlackSettingBotUserID] != "" && botUserID != expected[SlackSettingBotUserID] {
+			return channel.ErrAuthentication
+		}
+		if payload.AppID == "" || expected[slackSettingAppID] != "" && payload.AppID != expected[slackSettingAppID] ||
+			expected[SlackSettingAppToken] != "" && slackAppTokenID(expected[SlackSettingAppToken]) != payload.AppID {
+			return channel.ErrAuthentication
+		}
+	}
 	oauthSettings := map[string]string{
 		SlackSettingBotToken:       strings.TrimSpace(payload.AccessToken),
 		SlackSettingBotTokenSource: SlackBotTokenSourceOAuth,
@@ -506,6 +530,10 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 		SlackSettingTeamName:       teamName,
 		SlackSettingConnectedAt:    time.Now().UTC().Format(time.RFC3339),
 		SlackSettingOAuthState:     "",
+	}
+	if s.installation != nil {
+		oauthSettings[slackSettingAppID] = payload.AppID
+		oauthSettings[slackSettingScopes] = strings.TrimSpace(payload.Scope)
 	}
 	if strings.TrimSpace(expected[SlackSettingSendResponses]) == "" {
 		oauthSettings[SlackSettingSendResponses] = "true"
@@ -518,6 +546,11 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 		return fmt.Errorf("slack configuration changed during OAuth, please reconnect")
 	}
 
+	// Managed OAuth stages credentials only. VerifyInstallation and the shared
+	// revision check must succeed before the active installation is replaced.
+	if s.installation != nil {
+		return nil
+	}
 	// The legacy socket reads the default organization's credentials at startup.
 	if actor, ok := models.PrincipalFromContext(ctx); ok && actor.OrgID != "" && actor.OrgID != models.DefaultOrgID {
 		return nil
@@ -689,13 +722,25 @@ func (s *SlackService) handleSocketEvent(ctx context.Context, client *socketmode
 		return
 	}
 
+	if s.installation != nil && !s.installation.accepts(eventsAPIEvent) {
+		ack()
+		return
+	}
 	teamID := strings.TrimSpace(eventsAPIEvent.TeamID)
 	switch e := eventsAPIEvent.InnerEvent.Data.(type) {
 	case *slackevents.AppMentionEvent:
+		if e == nil {
+			ack()
+			return
+		}
 		s.handleAppMention(requestCtx, teamID, *e, ack)
 	case slackevents.AppMentionEvent:
 		s.handleAppMention(requestCtx, teamID, e, ack)
 	case *slackevents.MessageEvent:
+		if e == nil {
+			ack()
+			return
+		}
 		s.handleMessageEvent(requestCtx, teamID, *e, ack)
 	case slackevents.MessageEvent:
 		s.handleMessageEvent(requestCtx, teamID, e, ack)
@@ -706,6 +751,10 @@ func (s *SlackService) handleSocketEvent(ctx context.Context, client *socketmode
 
 func (s *SlackService) handleAppMention(ctx context.Context, teamID string, event slackevents.AppMentionEvent, ackFns ...func()) {
 	ack := firstSlackAck(ackFns)
+	if s.installation != nil && (event.UserTeam != "" && event.UserTeam != teamID || event.SourceTeam != "" && event.SourceTeam != teamID) {
+		ack()
+		return
+	}
 	if strings.TrimSpace(event.User) == "" {
 		ack()
 		return
@@ -759,6 +808,10 @@ func (s *SlackService) handleAppMention(ctx context.Context, teamID string, even
 func (s *SlackService) handleMessageEvent(ctx context.Context, teamID string, event slackevents.MessageEvent, ackFns ...func()) {
 	ack := firstSlackAck(ackFns)
 	channelType := strings.TrimSpace(event.ChannelType)
+	if s.installation != nil && (event.UserTeam != "" && event.UserTeam != teamID || event.SourceTeam != "" && event.SourceTeam != teamID) {
+		ack()
+		return
+	}
 	if strings.TrimSpace(event.User) == "" {
 		ack()
 		return
@@ -778,6 +831,10 @@ func (s *SlackService) handleMessageEvent(ctx context.Context, teamID string, ev
 	}
 	botUserID := strings.TrimSpace(botUserIDValue)
 	if botUserID != "" && strings.TrimSpace(event.User) == botUserID {
+		ack()
+		return
+	}
+	if s.installation != nil && (channelType == "im") != strings.HasPrefix(event.Channel, "D") {
 		ack()
 		return
 	}
@@ -802,6 +859,9 @@ func (s *SlackService) handleMessageEvent(ctx context.Context, teamID string, ev
 		eventTS = strings.TrimSpace(event.Message.Timestamp)
 	}
 
+	if threadTS == "" {
+		threadTS = eventTS
+	}
 	eventKey := slackIncomingEventKey(teamID, event.Channel, eventTS, event.User)
 	if eventKey == "" {
 		ack()
@@ -862,7 +922,18 @@ func (s *SlackService) processIncoming(ctx context.Context, msg slackIncomingMes
 		kind, target = "user", msg.UserID
 	}
 	event := botMessage{provider: "slack", scope: msg.TeamID, account: msg.BotID, sender: msg.UserID, conversation: msg.ChannelID, parent: msg.ThreadTS, kind: kind, target: target, id: msg.EventKey}
+	if i := s.installation; i != nil {
+		if i.connection == "" || i.lease == "" || i.team != msg.TeamID || i.bot != msg.BotID ||
+			!slackUserTargetPattern.MatchString(msg.UserID) || !slackNativeTargetPattern.MatchString(msg.ChannelID) || !slackThreadPattern.MatchString(msg.ThreadTS) {
+			ack()
+			return
+		}
+		event.connection, event.lease = i.connection, i.lease
+	}
 	if managed, done := s.channelMessageRouter.receiveBot(ctx, event, func(ctx context.Context, project string) (context.Context, error) {
+		if s.installation != nil {
+			return ctx, authz.ErrDenied
+		}
 		ctx, err := s.senderPrincipalContext(ctx, msg)
 		if err != nil {
 			return ctx, err
@@ -888,6 +959,9 @@ func (s *SlackService) processIncoming(ctx context.Context, msg slackIncomingMes
 		return
 	}
 
+	if s.installation != nil {
+		return
+	}
 	var err error
 	ctx, err = s.senderPrincipalContext(ctx, msg)
 	if err != nil {
@@ -1340,10 +1414,22 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, identityErr := s.senderPrincipalContext(parent, msg)
-	if identityErr != nil {
-		applog.Infof("[slack] sender identity denied: %v", identityErr)
-		return
+	delivery, managed := parent.Value(botDeliveryKey{}).(channel.Event)
+	ctx := parent
+	if i := s.installation; i != nil {
+		o := delivery.Origin
+		if !managed || o.ConnectionID != i.connection || o.Scope != i.team || o.Account != i.bot ||
+			o.Sender != msg.UserID || o.Project == "" || o.Conversation != msg.ChannelID || o.Parent != msg.ThreadTS {
+			return
+		}
+		ctx = context.WithValue(parent, botProjectKey{}, o.Project)
+	} else {
+		var identityErr error
+		ctx, identityErr = s.senderPrincipalContext(parent, msg)
+		if identityErr != nil {
+			applog.Infof("[slack] sender identity denied: %v", identityErr)
+			return
+		}
 	}
 	durableHandoff := onDurableHandoff
 	notifyPreACKFailure := func(notify func()) {
@@ -1368,7 +1454,7 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 		_ = s.sendSlackMessage(msg.ChannelID, msg.ThreadTS, "No active project found. Please create a project first in the web UI.")
 		return
 	}
-	_, authorized := ctx.Value(botDeliveryKey{}).(channel.Event)
+	authorized := managed
 	var authErr error
 	if !authorized {
 		authorized, authErr = s.checkAuthorizationResult(ctx, projectID, msg.UserID)
@@ -1530,6 +1616,9 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 				})
 			},
 			RuntimeToolsForTask: func(taskID string) *llmcontracts.RuntimeTools {
+				if s.installation != nil {
+					return s.InstallationTools(delivery.Origin, taskID)
+				}
 				return s.buildSlackActionToolRuntimeForTask(projectID, taskID, slackActionContext{
 					TeamID:    msg.TeamID,
 					ChannelID: msg.ChannelID,
@@ -1587,6 +1676,7 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 }
 
 type slackActionContext struct {
+	origin    channel.Origin
 	TeamID    string
 	ChannelID string
 	ThreadTS  string
@@ -1595,10 +1685,15 @@ type slackActionContext struct {
 
 func (s *SlackService) buildSlackActionToolRuntimeForTask(projectID, callerTaskID string, actionCtx slackActionContext, collector *channelActionSummaryCollector) *llmcontracts.RuntimeTools {
 	handlers := s.slackActionHandlersForTask(projectID, callerTaskID, actionCtx, collector)
-	return buildFullChannelActionToolRuntime(chatcontrol.SurfaceSlack, handlers)
+	tools := buildFullChannelActionToolRuntime(chatcontrol.SurfaceSlack, handlers)
+	if actionCtx.origin.ConnectionID != "" {
+		tools.Definitions = slices.DeleteFunc(tools.Definitions, func(def llmcontracts.RuntimeToolDefinition) bool { return def.Name == "switch_project" })
+	}
+	return tools
 }
 
 func (s *SlackService) slackActionHandlersForTask(projectID, callerTaskID string, actionCtx slackActionContext, collector *channelActionSummaryCollector) map[string]chatcontrol.RuntimeActionHandler {
+	managed := actionCtx.origin.ConnectionID != ""
 	var llmSvcForAutomation llmServiceForAutomation
 	if s.llmSvc != nil {
 		llmSvcForAutomation = s.llmSvc
@@ -1621,7 +1716,7 @@ func (s *SlackService) slackActionHandlersForTask(projectID, callerTaskID string
 						applog.Infof("[slack] runtime create_task update slack origin failed for task=%s: %v", t.ID, err)
 					}
 				}
-				if s.slackTaskContextRepo != nil {
+				if !managed && s.slackTaskContextRepo != nil {
 					_ = s.slackTaskContextRepo.Upsert(ctx, &models.SlackTaskContext{TaskID: t.ID, SlackTeamID: actionCtx.TeamID, SlackChannelID: actionCtx.ChannelID, SlackThreadTS: actionCtx.ThreadTS, SlackUserID: actionCtx.UserID})
 				}
 			}
@@ -1644,10 +1739,10 @@ func (s *SlackService) slackActionHandlersForTask(projectID, callerTaskID string
 		QueuedTaskThreadPromoter: s.queuedTaskThreadPromoter,
 		OnTaskInputQueued:        s.taskSvc.notifyTaskInputQueued,
 		CompleteExecution:        channelCompletionFunc("slack", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
-		ChannelMessageRouter:     s.channelMessageRouter,
-		ReplyContext:             ChannelReplyContext{Source: models.TaskOriginSlack, SlackTeamID: actionCtx.TeamID, SlackChannelID: actionCtx.ChannelID, SlackThreadTS: actionCtx.ThreadTS, SlackUserID: actionCtx.UserID},
+		ChannelMessageRouter:     s.channelMessageRouter.ForWork(callerTaskID),
+		ReplyContext:             ChannelReplyContext{ConnectionID: actionCtx.origin.ConnectionID, Source: models.TaskOriginSlack, SlackTeamID: actionCtx.TeamID, SlackChannelID: actionCtx.ChannelID, SlackThreadTS: actionCtx.ThreadTS, SlackUserID: actionCtx.UserID},
 		NewQueuedInput: func(_ *models.Task, runExecutionID, agentID string) *models.ThreadInput {
-			return &models.ThreadInput{SlackTeamID: actionCtx.TeamID, SlackChannelID: actionCtx.ChannelID, SlackThreadTS: actionCtx.ThreadTS, SlackUserID: actionCtx.UserID}
+			return &models.ThreadInput{ConnectionID: actionCtx.origin.ConnectionID, SlackTeamID: actionCtx.TeamID, SlackChannelID: actionCtx.ChannelID, SlackThreadTS: actionCtx.ThreadTS, SlackUserID: actionCtx.UserID}
 		},
 		FilterHistory: filterSlackChatHistory,
 		ConfigureSendOptions: func(opts *channelTaskThreadSendOptions) {
@@ -1698,6 +1793,9 @@ func (s *SlackService) slackActionHandlersForTask(projectID, callerTaskID string
 			AgentLibraryMaintenanceSvc: s.agentLibraryMaintenanceSvc,
 		},
 		SwitchProject: func(ctx context.Context, project *models.Project) error {
+			if managed {
+				return authz.ErrDenied
+			}
 			var identityErr error
 			ctx, identityErr = s.authorizeSenderAction(ctx, project.ID, actionCtx)
 			if identityErr != nil {
@@ -1718,10 +1816,22 @@ func (s *SlackService) slackActionHandlersForTask(projectID, callerTaskID string
 		ProjectID:          projectID,
 		ProjectRepo:        s.projectRepo,
 	}))
+	if managed {
+		delete(handlers, "switch_project")
+	}
 	// Guard every domain, including read-only and cached actions, before dispatch.
 	for name, handler := range handlers {
 		handlers[name] = func(ctx context.Context, input json.RawMessage) (string, error) {
-			authorized, err := s.authorizeSenderAction(ctx, projectID, actionCtx)
+			var authorized context.Context
+			var err error
+			if managed {
+				if s.channelMessageRouter == nil || actionCtx.origin.Project != projectID {
+					return "", authz.ErrDenied
+				}
+				authorized, err = s.channelMessageRouter.authorizeBotAction(ctx, actionCtx.origin)
+			} else {
+				authorized, err = s.authorizeSenderAction(ctx, projectID, actionCtx)
+			}
 			if err != nil {
 				return "", err
 			}
@@ -2514,6 +2624,9 @@ func (s *SlackService) sendSlackMessage(channelID, threadTS, text string) error 
 }
 
 func (s *SlackService) openSlackDirectMessage(userID string) (string, error) {
+	if s.installation != nil {
+		return "", channel.ErrUnavailable
+	}
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
 		return "", fmt.Errorf("slack user id is required")
@@ -2542,6 +2655,9 @@ func (s *SlackService) openSlackDirectMessage(userID string) (string, error) {
 }
 
 func (s *SlackService) postSlackMessage(channelID, threadTS, text string) (string, error) {
+	if s.installation != nil {
+		return "", channel.ErrUnavailable
+	}
 	if strings.TrimSpace(channelID) == "" || strings.TrimSpace(text) == "" {
 		return "", nil
 	}
@@ -2657,7 +2773,7 @@ func (s *SlackService) resolveBotToken(ctx context.Context) string {
 	source := s.getBotTokenSource(ctx)
 	if source == SlackBotTokenSourceManual {
 		overrideToken := strings.TrimSpace(s.getSetting(ctx, SlackSettingBotTokenOverride))
-		if overrideToken != "" {
+		if overrideToken != "" || s.installation != nil {
 			return overrideToken
 		}
 	}

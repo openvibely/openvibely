@@ -26,6 +26,8 @@ type nativeStore interface {
 	GitHubTaskProject(context.Context, string) (string, error)
 	persistence.ChannelStore
 	CheckNativeOwner(context.Context, string, channel.Connection) error
+	MarkBotDisconnected(context.Context, channel.Connection) error
+	ReconnectBot(context.Context, string, channel.Connection, channel.Assignment, []byte, func(context.Context, string, string) error) error
 	SaveNative(context.Context, string, channel.Connection, channel.Assignment, []byte, bool) error
 	SaveMailbox(context.Context, string, channel.Connection, channel.Assignment, []byte, bool, string) error
 	MailboxAssigned(context.Context, channel.Connection) (bool, error)
@@ -36,6 +38,7 @@ type nativeStore interface {
 	GitHubCurrent(context.Context, channel.Action) error
 }
 type NativeAccounts struct {
+	bots   map[string]botFactory
 	db     nativeStore
 	mail   *EmailService
 	github *GitHubService
@@ -51,6 +54,7 @@ type MailboxSettings struct {
 }
 
 type NativeAccount struct {
+	Bot        *BotFields
 	Mailbox    *MailboxSettings
 	GitHub     *GitHubChannel
 	Connection channel.Connection
@@ -86,7 +90,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 	var out []NativeAccount
 	var app *githubAppIdentity
 	for _, c := range all {
-		if c.Legacy || c.Provider != "email" && c.Provider != "github" {
+		if c.Legacy || c.Provider != "email" && c.Provider != "github" && !channel.IsBot(c.Provider) {
 			continue
 		}
 		if !canManage && c.CredentialRef != "native:named" {
@@ -109,6 +113,36 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		}
 		running := c.Enabled && a.Active
 		var status string
+		if channel.IsBot(c.Provider) {
+			var review struct{ Review int }
+			_ = json.Unmarshal([]byte(c.Config), &review)
+			var warning string
+			if review.Review > 0 {
+				warning = "Unresolved legacy mappings. Review assignments and Permissions."
+			}
+			b, err := r.native.botConfig(ctx, c)
+			var fields *BotFields
+			if err != nil {
+				status = "Credentials unavailable"
+				running = false
+			} else {
+				fields = botFields(c, b.values)
+				if running {
+					health := r.manager.Status(c.ID, 2*time.Minute)
+					running = health.State == "ready"
+					if running && c.Provider == "slack" {
+						fields.ScopeWarning = health.Warning
+					}
+					if !running {
+						status = health.State
+					}
+				}
+			}
+			c.Config = ""
+			c.CredentialRef = ""
+			out = append(out, NativeAccount{Connection: c, Assignment: a, Bot: fields, Warning: warning, Running: running, Status: status})
+			continue
+		}
 		if c.CredentialRef == "native:named" {
 			n, e := r.native.github.namedCredential(ctx, c.ID)
 			if e != nil {
@@ -189,6 +223,10 @@ func SendingMailboxes(accounts []NativeAccount) []channel.Connection {
 var ErrMailboxSettingsUnreadable = errors.New("Cannot decrypt mailbox settings. Restore the original mail-grant.key and restart OpenVibely before disconnecting. You can still disable this mailbox.")
 
 type NativeChange struct {
+	consent                               *SlackConsent
+	slackCallback                         bool
+	redirect                              string
+	BotValues                             map[string]string
 	ID, Provider, Installation, Operation string
 	Revision                              int64
 	Assignment                            channel.Assignment
@@ -232,7 +270,7 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 	if c.CredentialRef == "native:named" {
 		return channel.ErrUnavailable
 	}
-	if c.Provider != "email" && c.Provider != "github" {
+	if c.Provider != "email" && c.Provider != "github" && !channel.IsBot(c.Provider) {
 		return channel.ErrUnavailable
 	}
 	if c.Provider == "github" && op.ID == "" && op.Installation == "" {
@@ -244,6 +282,9 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 	}
 	if c.Provider == "email" && n.mail == nil || c.Provider == "github" && n.github == nil {
 		return channel.ErrUnavailable
+	}
+	if channel.IsBot(c.Provider) {
+		return r.manageBot(ctx, project, c, op)
 	}
 	var sealed []byte
 	var resetScope string

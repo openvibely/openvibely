@@ -1,14 +1,22 @@
 package pages
 
 import (
+	"encoding/json"
 	"fmt"
- "encoding/json"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"net/url"
 )
 
 func nativeName(p string) string {
+	switch p {
+	case "telegram":
+		return "Telegram Bot"
+	case "discord":
+		return "Discord"
+	case "slack":
+		return "Slack"
+	}
 	if p == "github" {
 		return "GitHub"
 	}
@@ -18,8 +26,20 @@ func nativeName(p string) string {
 templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 	{{ c := a.Connection }}
 	{{ data, _ := json.Marshal(a.GitHub) }}
- {{ name := nativeName(c.Provider) + " " + c.DisplayName }}
-	<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all" data-channel-type={ c.Provider } data-card-sort-name={ name } data-search-card if a.GitHub!=nil { data-github={ string(data) } } data-search-text={ name } hidden?={ !channelCardMatchesFilters(view,c.Provider,true,a.Running,name) } data-modal={ "account-" + c.ID } onclick="if (!event.target.closest('button, a, summary, details')) openNativeCard(this)">
+	{{ name := nativeName(c.Provider) + " " + c.DisplayName }}
+	<div
+		class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
+		data-channel-type={ c.Provider }
+		data-card-sort-name={ name }
+		data-search-card
+		if a.GitHub!=nil {
+			data-github={ string(data) }
+		}
+		data-search-text={ name }
+		hidden?={ !channelCardMatchesFilters(view,c.Provider,true,a.Running,name) }
+		data-modal={ "account-" + c.ID }
+		onclick="if (!event.target.closest('button, a, summary, details')) openNativeCard(this)"
+	>
 		<div class="card-body relative">
 			<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 				@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + name}) {
@@ -28,9 +48,32 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 				}
 			</div>
 			<div class="pr-12">
-				<h3 class="font-bold flex items-center gap-2">{ nativeName(c.Provider) }</h3>
+				<h3 class="font-bold flex items-center gap-2">
+					if c.Provider=="slack" {
+						<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+							<path d="M6.6 15.6c0 1.32-1.08 2.4-2.4 2.4S1.8 16.92 1.8 15.6s1.08-2.4 2.4-2.4h2.4v2.4zM7.8 15.6c0-1.32 1.08-2.4 2.4-2.4s2.4 1.08 2.4 2.4v6c0 1.32-1.08 2.4-2.4 2.4s-2.4-1.08-2.4-2.4v-6zM10.2 6c-1.32 0-2.4-1.08-2.4-2.4S8.88 1.2 10.2 1.2s2.4 1.08 2.4 2.4V6h-2.4zM10.2 7.2c1.32 0 2.4 1.08 2.4 2.4s-1.08 2.4-2.4 2.4H4.2c-1.32 0-2.4-1.08-2.4-2.4S2.88 7.2 4.2 7.2h6zM19.8 9.6c0-1.32 1.08-2.4 2.4-2.4s2.4 1.08 2.4 2.4-1.08 2.4-2.4 2.4h-2.4V9.6zM18.6 9.6c0 1.32-1.08 2.4-2.4 2.4s-2.4-1.08-2.4-2.4v-6c0-1.32 1.08-2.4 2.4-2.4s2.4 1.08 2.4 2.4v6zM16.2 19.2c1.32 0 2.4 1.08 2.4 2.4S17.52 24 16.2 24s-2.4-1.08-2.4-2.4v-2.4h2.4zM16.2 18c-1.32 0-2.4-1.08-2.4-2.4s1.08-2.4 2.4-2.4h6c1.32 0 2.4 1.08 2.4 2.4s-1.08 2.4-2.4 2.4h-6z"></path>
+						</svg>
+					}
+					if c.Provider=="discord" {
+						<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-icon="discord-brand">
+							<path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.516 13.78 13.78 0 0 0-.624 1.275 18.27 18.27 0 0 0-5.616 0 12.64 12.64 0 0 0-.632-1.275A19.74 19.74 0 0 0 3.677 4.37C.589 8.966-.247 13.45.171 17.87a19.9 19.9 0 0 0 5.993 3.03 14.24 14.24 0 0 0 1.28-2.083 12.78 12.78 0 0 1-2.017-.962c.169-.124.334-.252.493-.385a14.05 14.05 0 0 0 12.594 0c.161.133.326.261.493.385a12.78 12.78 0 0 1-2.017.962 14.2 14.2 0 0 0 1.28 2.083 19.9 19.9 0 0 0 5.993-3.03c.483-5.188-.826-9.681-3.18-13.688l-.77.188ZM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.955 2.419-2.157 2.419Zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419Z"></path>
+						</svg>
+					}
+					if c.Provider=="telegram" {
+						<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" data-icon="telegram-brand">
+							<path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"></path>
+						</svg>
+					}
+					{ nativeName(c.Provider) }
+				</h3>
 				<p class="text-sm opacity-60">{ c.DisplayName }</p>
-				<div class="mt-3 flex items-center gap-2">
+				if a.Bot!=nil {
+					if a.Bot.Team!="" {
+						<p class="text-sm opacity-60">Workspace: { a.Bot.Team }</p>
+					}
+					<p class="text-xs opacity-60">{ c.Account }</p>
+				}
+				<div class="mt-3 flex flex-wrap items-center gap-2">
 					if a.Assignment.Active {
 						<span class="badge badge-sm badge-outline">{ view.CurrentProjectName }</span>
 					} else {
@@ -49,6 +92,9 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 						<span class="badge badge-sm badge-warning">Configured</span>
 					}
 				</div>
+				if a.Bot!=nil && a.Bot.ScopeWarning!="" {
+					<p role="status" class="mt-2 text-sm text-warning">{ a.Bot.ScopeWarning }</p>
+				}
 				if a.Warning != "" {
 					<p role="status" class="mt-2 text-sm text-warning">{ a.Warning }</p>
 				}
@@ -70,38 +116,41 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 			<form class="grid gap-3" hx-post={ "/channels/account?project_id=" + url.QueryEscape(project) } onsubmit="if(event.submitter?.value==='disconnect' && !confirm('Disconnect this account for all assigned projects?')){event.preventDefault();event.stopImmediatePropagation()}" hx-target="find output" hx-swap="innerHTML" hx-on::response-error="this.querySelector('output').textContent=event.detail.xhr.status===422?event.detail.xhr.responseText:event.detail.xhr.status===409?'Connection changed. Refresh and try again.':'Check the account, project access and credentials.'">
 				<input type="hidden" name="provider" value={ provider }/><input type="hidden" name="connection" value={ c.ID }/>
 				<input type="hidden" name="revision" value={ fmt.Sprint(c.Revision) }/><input type="hidden" name="assignment" value={ fmt.Sprint(a.Assignment.Revision) }/>
+				if provider=="slack"||provider=="discord"||provider=="telegram" {
+					@botControls(id, provider, a.Bot)
+				}
 				if provider=="email" {
 					if c.ID=="" {
 						<label class="form-control">Email address<input class="input input-bordered" name="address" type="email" required/></label>
 					}
 					{{ mail := a.Mailbox }}
 					if mail==nil && c.ID=="" {
-						{{ mail = &service.MailboxSettings{Provider:"custom",IMAPPort:993,SMTPPort:587,PollSeconds:15,SendResponses:true} }}
+						{{ mail = &service.MailboxSettings{Provider: "custom", IMAPPort: 993, SMTPPort: 587, PollSeconds: 15, SendResponses: true} }}
 					}
 					if mail!=nil {
 						<label class="form-control">
 							Provider
 							<select name="preset" class="select select-bordered" onchange="const fields=this.form.querySelector('fieldset');fields.hidden=fields.disabled=this.value!=='custom'">
-								for _,preset:=range service.EmailProviderPresets(){
-									<option value={preset.Key} selected?={preset.Key==mail.Provider}>{preset.Label}</option>
+								for _,preset:=range service.EmailProviderPresets() {
+									<option value={ preset.Key } selected?={ preset.Key==mail.Provider }>{ preset.Label }</option>
 								}
 							</select>
 						</label>
-						<fieldset hidden?={mail.Provider!="custom"} disabled?={mail.Provider!="custom"}>
+						<fieldset hidden?={ mail.Provider!="custom" } disabled?={ mail.Provider!="custom" }>
 							<div class="grid grid-cols-2 gap-2">
-								<input class="input input-bordered w-full" aria-label="IMAP host" name="imap" placeholder="IMAP host" value={mail.IMAPHost} required/><input class="input input-bordered w-full" aria-label="IMAP port" name="imap_port" type="number" min="1" max="65535" value={fmt.Sprint(mail.IMAPPort)} required/>
-								<input class="input input-bordered w-full" aria-label="SMTP host" name="smtp" placeholder="SMTP host" value={mail.SMTPHost} required/><input class="input input-bordered w-full" aria-label="SMTP port" name="smtp_port" type="number" min="1" max="65535" value={fmt.Sprint(mail.SMTPPort)} required/>
+								<input class="input input-bordered w-full" aria-label="IMAP host" name="imap" placeholder="IMAP host" value={ mail.IMAPHost } required/><input class="input input-bordered w-full" aria-label="IMAP port" name="imap_port" type="number" min="1" max="65535" value={ fmt.Sprint(mail.IMAPPort) } required/>
+								<input class="input input-bordered w-full" aria-label="SMTP host" name="smtp" placeholder="SMTP host" value={ mail.SMTPHost } required/><input class="input input-bordered w-full" aria-label="SMTP port" name="smtp_port" type="number" min="1" max="65535" value={ fmt.Sprint(mail.SMTPPort) } required/>
 							</div>
 						</fieldset>
 						<label class="form-control">App password<input type="password" autocomplete="new-password" class="input input-bordered" name="password" required?={ c.ID=="" }/></label>
 						if c.ID!="" {
 							<p class="text-xs opacity-70">Leave blank to keep the password. Re-enter it if either server host changes.</p>
 						}
-						<label class="form-control">Poll interval (seconds)<input class="input input-bordered" type="number" name="poll_seconds" min="5" step="1" value={fmt.Sprint(mail.PollSeconds)} required/></label>
+						<label class="form-control">Poll interval (seconds)<input class="input input-bordered" type="number" name="poll_seconds" min="5" step="1" value={ fmt.Sprint(mail.PollSeconds) } required/></label>
 						<input type="hidden" name="responses_present" value="1"/>
-						<label class="flex items-center gap-2"><input class="checkbox checkbox-sm" type="checkbox" name="send_responses" checked?={mail.SendResponses}/>Send task completion/failure replies by email</label>
-					}else{
-						<p class="text-sm">{service.ErrMailboxSettingsUnreadable.Error()}</p>
+						<label class="flex items-center gap-2"><input class="checkbox checkbox-sm" type="checkbox" name="send_responses" checked?={ mail.SendResponses }/>Send task completion/failure replies by email</label>
+					} else {
+						<p class="text-sm">{ service.ErrMailboxSettingsUnreadable.Error() }</p>
 					}
 				}
 				<label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" name="assigned" checked?={ c.ID=="" || a.Assignment.Active }/>Assign to current project</label>
@@ -109,10 +158,19 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 				<output role="status" class="text-sm"></output>
 				<div class="modal-action flex-wrap gap-2">
 					<button type="submit" style="order: 1" class="btn btn-sm btn-primary" name="operation" value="save">Save</button>
+					if provider=="slack" {
+						<button class="btn btn-sm" name="operation" value="oauth" data-connect hidden?={ a.Bot!=nil && a.Bot.Mode=="manual" }>
+							if a.Bot!=nil && a.Bot.ScopeWarning!="" && a.Bot.Mode!="manual" {
+								Reconnect Slack
+							} else {
+								Connect Slack
+							}
+						</button>
+					}
 					if c.ID!="" {
-						<button class="btn btn-sm btn-ghost text-error" name="operation" formnovalidate?={ provider=="email" } value="disconnect">Disconnect</button>
+						<button class="btn btn-sm btn-ghost text-error" name="operation" formnovalidate?={ provider!="github" } value="disconnect">Disconnect</button>
 						if c.Enabled {
-							<button class="btn btn-sm" name="operation" formnovalidate?={ provider=="email" } value="disable">Disable</button>
+							<button class="btn btn-sm" name="operation" formnovalidate?={ provider!="github" } value="disable">Disable</button>
 						} else {
 							<button class="btn btn-sm" name="operation" value="enable">Enable</button>
 						}
@@ -123,4 +181,234 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 			</form>
 		</div>
 	</dialog>
+}
+
+templ botControls(id, provider string, bot *service.BotFields) {
+	if bot==nil {
+		{{ bot = &service.BotFields{Responses: true, Rich: true, Mode: service.SlackBotTokenSourceOAuth} }}
+	}
+	<label class="form-control">Connection name<input name="installation" class="input input-bordered" value={ bot.Name } required maxlength="128"/></label>
+	if provider=="slack" {
+		<div class="alert alert-info mb-4 text-sm">
+			<div>
+				<p class="font-semibold">Use OAuth + Socket Mode</p>
+				if bot.ScopeWarning!="" {
+					<p class="mt-1 font-semibold">{ bot.ScopeWarning }</p>
+				}
+				<p class="mt-1 opacity-80">Configure `Client ID`, `Client Secret`, and `App-Level Token (xapp-...)`, then click Connect below.</p>
+				<p class="mt-1 opacity-80">If Slack blocks local OAuth with “use a complete URL beginning with https”, either use an HTTPS tunnel callback URL or select `Manual Override Token` mode with an `xoxb-...` token.</p>
+			</div>
+		</div>
+		<div class="form-control mb-3">
+			<label class="label"><span class="label-text">Client ID</span></label>
+			<input type="text" name="slack_client_id" class="input input-bordered" value={ bot.ClientID } placeholder={ slackSecretPlaceholder(bot.ClientID != "", "Client ID") }/>
+		</div>
+		<div class="form-control mb-3">
+			<label class="label"><span class="label-text">Client Secret</span></label>
+			@components.SecretInput(components.SecretInputConfig{
+				ID:   id + "-slack_client_secret",
+				Name: "slack_client_secret",
+
+				Class:        "input input-bordered w-full pr-10 font-mono text-xs",
+				Placeholder:  slackSecretPlaceholder(bot.HasSecret, "Client Secret"),
+				AutoComplete: "off",
+				AriaLabel:    "Toggle client secret visibility",
+			})
+		</div>
+		<div class="form-control mb-3">
+			<label class="label"><span class="label-text">App-Level Token (xapp-...)</span></label>
+			@components.SecretInput(components.SecretInputConfig{
+				ID:   id + "-slack_app_token",
+				Name: "slack_app_token",
+
+				Class:        "input input-bordered w-full pr-10 font-mono text-xs",
+				Placeholder:  slackSecretPlaceholder(bot.HasApp, "App-Level Token"),
+				AutoComplete: "off",
+				AriaLabel:    "Toggle app token visibility",
+			})
+		</div>
+		<div class="form-control mb-3">
+			<label class="label"><span class="label-text">Bot Token Source</span></label>
+			<select
+				id={ id + "-mode" }
+				name="slack_bot_token_mode"
+				class="select select-bordered w-full"
+				onchange="this.form.querySelector('[data-override]').hidden=this.value!=='manual';this.form.querySelector('[data-connect]').hidden=this.value==='manual'"
+			>
+				<option
+					value={ service.SlackBotTokenSourceOAuth }
+					if bot.Mode == service.SlackBotTokenSourceOAuth {
+						selected
+					}
+				>
+					OAuth Callback Token (Recommended)
+				</option>
+				<option
+					value={ service.SlackBotTokenSourceManual }
+					if bot.Mode == service.SlackBotTokenSourceManual {
+						selected
+					}
+				>
+					Manual Override Token
+				</option>
+			</select>
+			<label class="label">
+				<span class="label-text-alt opacity-70">
+					OAuth mode uses the token returned by Connect. Manual mode uses a fixed `xoxb-...` override token.
+				</span>
+			</label>
+		</div>
+		<div data-override hidden?={ bot.Mode!="manual" } class="form-control mb-3">
+			<label class="label"><span class="label-text">Bot Token Override (xoxb-...)</span></label>
+			@components.SecretInput(components.SecretInputConfig{
+				ID:   id + "-slack_bot_token",
+				Name: "slack_bot_token",
+
+				Class:        "input input-bordered w-full pr-10 font-mono text-xs",
+				Placeholder:  slackSecretPlaceholder(bot.HasToken, "Bot Token"),
+				AutoComplete: "off",
+				AriaLabel:    "Toggle bot token visibility",
+			})
+		</div>
+		<div class="divider"></div>
+		<h4 class="font-semibold text-sm mb-2 flex items-center gap-2">
+			<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path>
+			</svg>
+			Notification Settings
+		</h4>
+		<div class="form-control mb-4">
+			<label class="label cursor-pointer justify-start gap-3">
+				<input
+					type="checkbox"
+					class="checkbox checkbox-primary"
+					name="slack_send_responses"
+					value="true"
+					if bot.Responses {
+						checked
+					}
+				/>
+				<span class="label-text">Send task completion/failure notifications for Slack-created tasks</span>
+			</label>
+		</div>
+	} else if provider=="discord" {
+		<div class="alert alert-info mb-4 text-sm">
+			<div>
+				<p class="font-semibold">Use a Discord bot token</p>
+				<p class="mt-1 opacity-80">Create a Discord application bot, enable message content intent, invite it to your server, then add its token here.</p>
+				<p class="mt-1 opacity-80">DMs are supported. In guild channels, users must mention the bot.</p>
+			</div>
+		</div>
+		<div class="form-control mb-3">
+			<label class="label"><span class="label-text">Bot Token</span></label>
+			@components.SecretInput(components.SecretInputConfig{
+				ID:   id + "-discord_bot_token",
+				Name: "discord_bot_token",
+
+				Class:        "input input-bordered w-full pr-10 font-mono text-xs",
+				Placeholder:  "Leave blank to keep existing token, or paste a new token to rotate.",
+				AutoComplete: "off",
+				AriaLabel:    "Toggle bot token visibility",
+			})
+		</div>
+		<div class="divider"></div>
+		<label class="label cursor-pointer justify-start gap-3">
+			<input
+				type="checkbox"
+				class="checkbox checkbox-primary"
+				name="discord_send_responses"
+				value="true"
+				if bot.Responses {
+					checked
+				}
+			/>
+			<span class="label-text">Send task completion/failure notifications for Discord-created tasks</span>
+		</label>
+	} else {
+		<div class="form-control mb-4">
+			<label class="label">
+				<span class="label-text">Bot Token</span>
+			</label>
+			@components.SecretInput(components.SecretInputConfig{
+				ID:           id + "-channel_telegram_token",
+				Name:         "token",
+				Class:        "input input-bordered w-full pr-10",
+				Placeholder:  "123456789:ABCdefGHIjklMNOpqrsTUVwxyz",
+				AutoComplete: "off",
+				AriaLabel:    "Toggle token visibility",
+				Required:     !bot.HasToken,
+			})
+			<label class="label">
+				<span class="label-text-alt opacity-70">
+					Get your bot token from <a href="https://t.me/BotFather" target="_blank" class="link">BotFather</a>
+				</span>
+			</label>
+		</div>
+		<!-- Help Section -->
+		<div class="alert alert-info mb-4">
+			<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" class="stroke-current shrink-0 w-6 h-6">
+				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+			</svg>
+			<div>
+				<p class="font-semibold text-sm">How to Use the Bot</p>
+				<p class="text-xs opacity-80 mt-1">
+					Send natural language messages to your bot just like the Chat page. The bot can answer questions, create tasks, view execution output, and more.
+				</p>
+				<details class="text-xs opacity-70 mt-2">
+					<summary class="cursor-pointer hover:opacity-100">Optional slash command shortcuts</summary>
+					<ul class="list-disc list-inside space-y-1 ml-2 mt-2">
+						<li><code class="bg-base-300 px-1 rounded">/start</code> - Welcome message and project assignments</li>
+						<li><code class="bg-base-300 px-1 rounded">/projects</code> - Show eligible projects</li>
+					</ul>
+				</details>
+			</div>
+		</div>
+		<!-- Notification Settings -->
+		<div class="divider"></div>
+		<h4 class="font-semibold text-sm mb-2 flex items-center gap-2">
+			<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path>
+			</svg>
+			Notification Settings
+		</h4>
+		<div class="form-control">
+			<label class="label cursor-pointer justify-start gap-3">
+				<input
+					type="checkbox"
+					class="toggle toggle-primary"
+					if bot.Responses {
+						checked
+					}
+					name="enabled"
+					value="true"
+				/>
+				<div>
+					<span class="label-text font-semibold">Send task responses to Telegram</span>
+					<p class="text-xs opacity-50 mt-1">
+						When tasks created via Telegram complete or fail, send the result back to the user who created them
+					</p>
+				</div>
+			</label>
+		</div>
+		<div class="form-control mt-3">
+			<label class="label cursor-pointer justify-start gap-3">
+				<input
+					id={ id + "-rich" }
+					type="checkbox"
+					class="toggle toggle-primary"
+					if bot.Rich {
+						checked
+					}
+					name="telegram_rich_messages_v2"
+					value="true"
+				/>
+				<div>
+					<span class="label-text font-semibold">Telegram Rich Messages V2</span>
+					<p class="text-xs opacity-50 mt-1">
+						Use Telegram Bot API 10.1 rich formatting for assistant responses when supported.
+					</p>
+				</div>
+			</label>
+		</div>
+	}
 }

@@ -27,6 +27,10 @@ func (s *ChannelStore) SaveNative(ctx context.Context, project string, c channel
 // A changed IMAP endpoint must fence the old lease and cursor in the
 // same transaction as the new encrypted settings, even on a port-only edit.
 func (s *ChannelStore) SaveMailbox(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool, resetScope string) error {
+	return s.saveMailbox(ctx, project, c, a, sealed, disconnect, resetScope, nil)
+}
+
+func (s *ChannelStore) saveMailbox(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool, resetScope string, afterAssign func(sqlExecutor) error) error {
 	previousScope := c.Scope
 	if resetScope != "" {
 		if c.Provider != "email" || c.Revision == 0 || c.CredentialRef != "channel_mailboxes" {
@@ -34,7 +38,7 @@ func (s *ChannelStore) SaveMailbox(ctx context.Context, project string, c channe
 		}
 		previousScope = resetScope
 	}
-	if c.ID == "" || strings.HasPrefix(c.ID, "legacy:") || c.Provider != "email" && c.Provider != "github" || a.Default && !a.Active {
+	if c.ID == "" || strings.HasPrefix(c.ID, "legacy:") || c.Provider != "email" && c.Provider != "github" && !channel.IsBot(c.Provider) || a.Default && !a.Active {
 		return channel.ErrUnavailable
 	}
 	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
@@ -49,11 +53,16 @@ func (s *ChannelStore) SaveMailbox(ctx context.Context, project string, c channe
 			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET scope=?,config=?,display_name=?,enabled=?,revision=revision+1 WHERE id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND credential_ref=? AND org_id=`+memberOrgSQL(ctx)+` AND legacy=0`, c.Scope, c.Config, c.DisplayName, c.Enabled, c.ID, c.Revision, c.Provider, previousScope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef)); err != nil {
 				return err
 			}
+			if channel.IsBot(c.Provider) {
+				if _, err := q.ExecContext(ctx, `UPDATE channel_verified_members SET revision=revision+1 WHERE connection_id=? AND revision=?`, c.ID, c.Revision); err != nil {
+					return err
+				}
+			}
 			if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, c.ID); err != nil {
 				return err
 			}
 		}
-		if c.Provider == "email" {
+		if c.Provider == "email" || channel.IsBot(c.Provider) {
 			if resetScope != "" {
 				if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint='',pagination='' WHERE connection_id=?`, c.ID); err != nil {
 					return err
@@ -78,6 +87,9 @@ func (s *ChannelStore) SaveMailbox(ctx context.Context, project string, c channe
 		} else if err := assignChannel(ctx, q, files, project, c.ID, a.Active, a.Default, a.Revision); err != nil {
 			return err
 		}
+		if afterAssign != nil {
+			return afterAssign(q)
+		}
 		if disconnect {
 			_, err := q.ExecContext(ctx, `UPDATE channel_assignments SET active=0,is_default=0,revision=revision+1,grant_revision=revision+1 WHERE connection_id=? AND active=1`, c.ID)
 			return err
@@ -91,7 +103,7 @@ func (s *ChannelStore) MailboxAssigned(ctx context.Context, c channel.Connection
 	var assigned bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
         SELECT 1 FROM channel_connections c JOIN channel_assignments a ON a.connection_id=c.id
-        WHERE c.id=? AND c.revision=? AND c.provider='email' AND c.enabled=1 AND a.active=1
+        WHERE c.id=? AND c.revision=? AND c.provider IN ('email','slack','discord','telegram') AND c.enabled=1 AND a.active=1
     )`, c.ID, c.Revision).Scan(&assigned)
 	return assigned, err
 }

@@ -30,6 +30,8 @@ In your Slack app:
    - `message.mpim` if the bot should receive screenshot/file-share messages from multi-person DMs
 5. Ensure the bot token has these OAuth scopes:
    - `app_mentions:read`
+   - `users:read` to verify Slack user IDs in Permissions
+   - `channels:read`, `groups:read`, `im:read`, and `mpim:read` to verify public channels, private channels, DMs, and group DMs
    - `channels:history`
    - `groups:history`
    - `im:history`
@@ -51,6 +53,10 @@ In Slack modal, `Bot Token Source` has two options:
 2. `Manual Override Token`
    - Paste an `xoxb-...` token directly in `Bot Token Override`.
    - Useful when OAuth callback cannot be completed locally.
+
+## Updating an existing installation
+
+If Channels reports missing read scopes, add the listed scopes under **OAuth & Permissions → Bot Token Scopes** in the Slack app. Edit the existing connection in OpenVibely and choose **Reconnect Slack** to approve the expanded access. For a manual token, reinstall the app in the workspace and update the bot token in the existing connection. Keep the connection in place to preserve its assignments and permission lists.
 
 ## Local OAuth: HTTPS Redirect Requirement
 
@@ -93,10 +99,10 @@ Important: OpenVibely's `Test` button validates bot auth/token health. It does n
 
 ## Outbound Targets
 
-Chat can send outbound Slack messages through the `send_message` tool when you save Slack destinations in `Channels` -> `Outbound Message Targets`. There are two types of outbound targets:
+Save Slack destinations in **Channels → Outbound Message Targets** for use with `send_message`. Configure outbound access separately in **Channels → Permissions**. Saving a destination does not authorize sends.
 
 - **Channel** – paste the Slack channel ID (e.g. `C0123ABC`), optionally add a thread timestamp, and give it a friendly name such as `ops` so Chat can target `slack:#ops`.
-- **User DM** – paste a Slack user ID (e.g. `U0AQYLJR14Y`) to allow agents to send direct messages to that user. User DM targets **do not** require the user to be in Authorized Users; Authorized Users control who can give instructions to OpenVibely, while Outbound Targets control where agents may send messages. To reference a saved user DM target explicitly, use `slack:user:<user_id>`.
+- **User DM** – paste a Slack user ID (e.g. `U0AQYLJR14Y`) to identify the recipient. To reference a saved user DM target explicitly, use `slack:user:<user_id>`.
 
 These sends reuse the configured Slack bot token and permissions. The bot must have `im:write` to open DM channels when using User DM targets.
 

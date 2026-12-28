@@ -230,3 +230,9 @@ func SendDestinations() string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// TelegramRetry retains the input for one admitted project until handoff.
+type TelegramRetry struct {
+	EventID, Project, Reason string
+	Payload                  []byte
+}

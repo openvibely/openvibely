@@ -863,6 +863,9 @@ func TestSlackService_SocketEventBotUserIDLookupFailureDoesNotAcknowledgeChannel
 	require.NoError(t, err)
 	require.Empty(t, tasks)
 
+	// Only the suspended lookup needs the short failure deadline. Redelivery
+	// performs the full handoff, including several writes under -race.
+	svc.preACKTimeout = slackPreACKTimeout
 	svc.handleSocketEvent(ctx, nil, event)
 	require.Equal(t, 1, acks)
 	tasks, err = taskRepo.ListByProject(ctx, projectID, "")

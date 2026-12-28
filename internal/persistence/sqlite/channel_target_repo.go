@@ -232,12 +232,12 @@ func (r *ChannelTargetRepo) ReplaceProjectTargets(ctx context.Context, projectID
 		target.ProjectID = projectID
 		// A full-form save may include old or revoked mailbox bindings. Leave
 		// identical rows untouched without resolving or reassigning their mailbox.
-		if target.Platform == "email" {
+		if target.Platform == "email" || channel.IsBot(target.Platform) {
 			var unchanged bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_targets
-    WHERE project_id=? AND id=? AND platform='email' AND connection_id=? AND target_kind=?
+    WHERE project_id=? AND id=? AND platform=? AND connection_id=? AND target_kind=?
     AND name=? AND target_id=? AND thread_id=? AND is_home=? AND default_subject=?)`,
-				projectID, target.ID, target.ConnectionID, target.TargetKind, target.Name, target.TargetID, target.ThreadID, target.Home, target.DefaultSubject).Scan(&unchanged); err != nil {
+				projectID, target.ID, target.Platform, target.ConnectionID, target.TargetKind, target.Name, target.TargetID, target.ThreadID, target.Home, target.DefaultSubject).Scan(&unchanged); err != nil {
 				return err
 			}
 			if unchanged {

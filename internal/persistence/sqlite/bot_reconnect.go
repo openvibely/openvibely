@@ -1,0 +1,100 @@
+package sqlite
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+func (s *ChannelStore) MarkBotDisconnected(ctx context.Context, c channel.Connection) error {
+	if !persistence.ServerMaintenance(ctx) {
+		return persistence.ErrProjectDenied
+	}
+	return channelChange(s.db.ExecContext(ctx, `UPDATE channel_connections SET config=json_set(config,'$.disconnected',json('true')) WHERE id=? AND revision=? AND enabled=0 AND credential_ref='channel_bots'`, c.ID, c.Revision))
+}
+
+type inheritedBotList struct{ project, field string }
+
+// Read every assigned project's inherited lists, including dormant lists. Never
+// replace an account override or use its values to validate another project.
+func inheritedBotLists(ctx context.Context, q sqlExecutor, c channel.Connection, project string, active bool) (map[inheritedBotList][]channel.Member, error) {
+	rows, err := q.QueryContext(ctx, `SELECT p.project_id,p.rules FROM channel_permissions p
+        JOIN channel_connections c ON c.provider=p.provider AND c.id=? AND c.credential_ref='channel_bots'
+        LEFT JOIN channel_assignments a ON a.connection_id=c.id AND a.project_id=p.project_id
+        WHERE CASE WHEN p.project_id=? THEN ? ELSE a.active END`, c.ID, project, active)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	fields := channel.Fields(c.Provider)
+	lists := map[inheritedBotList][]channel.Member{}
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		var d channel.Document
+		if err := json.Unmarshal([]byte(raw), &d); err != nil {
+			return nil, err
+		}
+		for key, f := range fields {
+			if f.List && d[c.ID][key].Members == nil {
+				lists[inheritedBotList{id, key}] = d[""][key].Members
+			}
+		}
+	}
+	return lists, rows.Err()
+}
+
+// Verify outside the SQLite writer. Publish the new credential and only the
+// successful inherited bindings together, fenced against concurrent edits.
+func (s *ChannelStore) ReconnectBot(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, validate func(context.Context, string, string) error) error {
+	if !channel.IsBot(c.Provider) || c.CredentialRef != "channel_bots" || c.Revision == 0 || validate == nil {
+		return channel.ErrUnavailable
+	}
+	if err := s.CheckNativeOwner(ctx, project, c); err != nil {
+		return err
+	}
+	lists, err := inheritedBotLists(ctx, s.db, c, project, a.Active)
+	if err != nil {
+		return err
+	}
+	valid := map[[2]string]bool{}
+	for list, members := range lists {
+		for _, m := range members {
+			key := [2]string{list.field, m.ID}
+			if _, ok := valid[key]; !ok {
+				valid[key] = validate(ctx, list.field, m.ID) == nil
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+	}
+	return s.saveMailbox(ctx, project, c, a, sealed, false, "", func(q sqlExecutor) error {
+		live, err := inheritedBotLists(ctx, q, c, project, a.Active)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(live, lists) {
+			return channel.ErrConflict
+		}
+		for list, members := range live {
+			if _, err := q.ExecContext(ctx, `DELETE FROM channel_verified_members WHERE project_id=? AND connection_id=? AND field=?`, list.project, c.ID, list.field); err != nil {
+				return err
+			}
+			for _, m := range members {
+				if !valid[[2]string{list.field, m.ID}] {
+					continue
+				}
+				if err := channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members SELECT project_id,connection_id,?,?,?,?,grant_revision FROM channel_assignments WHERE project_id=? AND connection_id=? AND active=1`, list.field, m.ID, m.RunAs, c.Revision+1, list.project, c.ID)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}

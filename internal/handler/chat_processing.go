@@ -100,6 +100,7 @@ type streamingResponseParams struct {
 	// uses these tools for this turn instead of rebuilding the generic handler
 	// runtime, so switch_project and other channel-sensitive tools execute through
 	// the channel service handler rather than the informational web/API path.
+	ManagedBot        bool
 	RuntimeTools      *llmcontracts.RuntimeTools
 	AutomationContext *models.AutomationContext
 
@@ -302,6 +303,16 @@ func (h *Handler) buildStreamingResponseActionRuntime(ctx context.Context, param
 	}
 	if params.IsTaskFollowup && params.Task != nil && h.llmSvc != nil {
 		runtime = h.llmSvc.WithSwarmTools(runtime, *params.Task, params.ExecID)
+	}
+	if params.ManagedBot && runtime != nil {
+		runtime.Definitions = slices.DeleteFunc(slices.Clone(runtime.Definitions), func(d llmcontracts.RuntimeToolDefinition) bool { return d.Name == "switch_project" })
+		base := runtime.Executor
+		runtime.Executor = func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
+			if strings.EqualFold(strings.TrimSpace(name), "switch_project") {
+				return "", false, false, nil
+			}
+			return base(ctx, name, input)
+		}
 	}
 	return runtime
 }
@@ -678,6 +689,16 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	}
 	if stopIfAccessLost(nil) {
 		return
+	}
+	if tools, err := h.channelMessageRouter.ForWork(params.TaskID, params.ExecID).BotWorkTools(ctx, params.ChannelReply); err != nil {
+		h.completeWithFailure(ctx, params.ExecID, params.TaskID, "Channel authorization unavailable", 0, params.ChannelReply)
+		h.finalizeStreamingTurn(params, "")
+		return
+	} else if tools != nil {
+		params.ManagedBot = true
+		if params.RuntimeTools == nil {
+			params.RuntimeTools = tools
+		}
 	}
 	if err := h.prepareAutomationTaskFollowup(ctx, &params); err != nil {
 		applog.Infof("[handler] processStreamingResponse exec=%s task=%s Automation follow-up context error: %v", params.ExecID, params.TaskID, err)

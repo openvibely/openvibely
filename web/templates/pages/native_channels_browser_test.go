@@ -136,3 +136,47 @@ func TestBrowserFunctional_GitHubProjectSelection(t *testing.T) {
  edit.value='';if(new FormData(edit.form).get('github_connection_id')!=='')return 'cannot clear';return 'ok';})()`))
 	})
 }
+
+func TestBotInstallationsBrowser(t *testing.T) {
+	v := defaultChannelsSettingsView("p")
+	v.NativeAvailable = true
+	v.ManagedBots = true
+	for _, provider := range []string{"telegram", "discord", "slack"} {
+		for _, suffix := range []string{"1", "2"} {
+			id := provider + suffix
+			v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Connection: channel.Connection{ID: id, DisplayName: id, Provider: provider, Enabled: true}, Assignment: channel.Assignment{Active: true, Default: suffix == "1"}, Bot: &service.BotFields{Name: id, HasToken: true, Mode: "manual", ClientID: "123"}})
+		}
+	}
+	limited := v.NativeAccounts[len(v.NativeAccounts)-1].Bot
+	limited.Mode = "oauth"
+	limited.ScopeWarning = "Reconnect Slack to verify users and conversations in Permissions."
+	var buf bytes.Buffer
+	require.NoError(t, SettingsContent(v).Render(t.Context(), &buf))
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.FileServer(http.Dir("../../static/dist")).ServeHTTP(w, r)
+			return
+		}
+		w.Write([]byte(`<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/app-utilities.css"><body>` + buf.String()))
+	}))
+	defer s.Close()
+	runComposerFocusCDP(t, chatNavigationChromePath(t), s.URL, "channels", func(b *composerFocusCDP) {
+		b.waitFor("render", `document.readyState`, "complete")
+		for _, width := range []int{375, 1280} {
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": width < 500}, nil)
+			require.Equal(t, "ok", b.evaluate(`(()=>{for(const p of ['slack','discord','telegram']){
+ if(document.querySelector('[id^='+p+'_authorized],#'+p+'_users_modal,#'+p+'_config_modal'))return 'legacy '+p;
+ for(const suffix of ['','1','2']){const id=suffix?'account-'+p+suffix:'add-'+p,d=document.getElementById(id);if(!d)return 'missing '+id;
+ if(suffix)document.querySelector('[data-search-card][data-modal='+id+']').click();else document.querySelector('[data-add-bot='+p+']').click();if(!d.open||d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'dialog '+id;
+ const f=d.querySelector('form'),e=f.elements;if(e.installation.value!==(suffix?p+suffix:'')||!e.assigned.checked||e.default.checked!==(suffix==='1'))return 'assignment '+id;
+ if(!e[p==='telegram'?'token':p+'_bot_token']||e[p==='telegram'?'token':p+'_bot_token'].value)return 'token '+id;
+ if(e[p==='telegram'?'enabled':p+'_send_responses'].checked!==!suffix)return 'response '+id;
+ if(p==='telegram'&&e.telegram_rich_messages_v2.checked!==!suffix)return 'rich '+id;
+ if(p==='slack'){if(!e.slack_client_secret||!e.slack_app_token||e.slack_client_id.value!==(suffix?'123':'')||e.slack_bot_token_mode.value!==(suffix==='1'?'manual':'oauth'))return 'slack '+id;
+ if((f.querySelector('[data-connect]').textContent.trim()==='Reconnect Slack')!==(suffix==='2'))return 'consent '+id;
+ e.slack_bot_token_mode.value='manual';e.slack_bot_token_mode.dispatchEvent(new Event('change'));if(f.querySelector('[data-override]').hidden||!f.querySelector('[data-connect]').hidden)return 'manual'}
+ if(suffix&&['test','disconnect','disable','save'].some(op=>!f.querySelector('button[value='+op+']')))return 'controls '+id;d.close()}}
+ return 'ok'})()`))
+		}
+	})
+}

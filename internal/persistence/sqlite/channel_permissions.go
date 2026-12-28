@@ -102,11 +102,12 @@ func canChannelAct(ctx context.Context, q sqlExecutor, project, user string, man
 }
 
 func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, map[string]bool, error) {
-	// Disconnect keeps the assignment for reconnect but clears the X grant.
+	// Disconnect keeps the assignment for reconnect but clears credentials.
 	// A paused account still has its grant and participates in inherited lists.
 	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0
+		AND (c.credential_ref<>'channel_bots' OR coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0)
 		AND (a.provider<>'x' OR NOT EXISTS (SELECT 1 FROM x_grants g WHERE g.connection=c.id AND length(g.sealed)=0))
 		ORDER BY c.id`, project, provider)
 	if err != nil {
@@ -158,7 +159,7 @@ func policyVersion(project string, s channel.Snapshot, all []channel.AccountPoli
 // or change its stored Run as assignment.
 func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot, bindings string) error {
 	const key = "inbound.sender"
-	if snap.Provider == "email" {
+	if snap.Provider == "email" || snap.DirectMembers && !snap.RequireRunAs {
 		return nil
 	}
 	defaults, ok := snap.Defaults[key]
@@ -203,6 +204,44 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 	return nil
 }
 
+// A reconnected bot can inherit a list it can only partially verify. Show
+// the same missing proofs that runtime authorization treats as inactive.
+func markUnverifiedBotLists(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot) error {
+	rows, err := q.QueryContext(ctx, `SELECT v.connection_id,v.field,v.native_id FROM channel_verified_members v
+        JOIN channel_connections c ON c.id=v.connection_id AND c.revision=v.revision
+        JOIN channel_assignments a USING(project_id,connection_id,grant_revision)
+        WHERE v.project_id=? AND a.provider=? AND a.active=1 AND v.run_as=''`, project, snap.Provider)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	verified := map[[3]string]bool{}
+	for rows.Next() {
+		var k [3]string
+		if err := rows.Scan(&k[0], &k[1], &k[2]); err != nil {
+			return err
+		}
+		verified[k] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, a := range snap.Accounts {
+		for key, v := range a.Values {
+			if key == "inbound.sender" && snap.RequireRunAs {
+				continue
+			}
+			for _, m := range v.Members {
+				if !verified[[3]string{a.ID, key, m.ID}] {
+					v.UnverifiedIDs = append(v.UnverifiedIDs, m.ID)
+				}
+			}
+			a.Values[key] = v
+		}
+	}
+	return nil
+}
+
 func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Snapshot, d channel.Document, e channel.Edit) error {
 	f := s.Fields[e.Field]
 	emailSender := s.RequireRunAs && e.Field == "inbound.sender"
@@ -234,6 +273,9 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 			// Rejoining the default list can introduce members never verified here.
 			if (e.Op == "reset_list" || e.Op == "defaults") && d[id][e.Field].Members != nil {
 				for _, m := range d[""][e.Field].Members {
+					if err := bindBotProof(ctx, q, project, targets[0], e.Field, m); err != nil {
+						return err
+					}
 					if _, err := verifiedMember(ctx, q, project, id, e.Field, m); err != nil {
 						return err
 					}
@@ -287,6 +329,14 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 				return channel.ErrInvalidPolicy
 			}
 			for _, a := range targets {
+				if channel.IsBot(s.Provider) && channel.HasBotProof(ctx, channel.BotProof{Connection: a.ID, Field: e.Field, ID: m.ID, Revision: a.Revision}) {
+					if !validActor(m.RunAs, emailSender) {
+						return channel.ErrInvalidPolicy
+					}
+					if err := bindBotProof(ctx, q, project, a, e.Field, m); err != nil {
+						return err
+					}
+				}
 				var err error
 				m, err = verifiedMember(ctx, q, project, a.ID, e.Field, m)
 				if err != nil {
@@ -335,26 +385,41 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				}
 			}
 			snap := channel.Snapshot{Provider: provider, CanEditDefaults: len(denied) == 0, Accounts: accounts, Revision: rev, Fields: channel.Fields(provider), Changed: []string{}}
-			if provider == "email" {
+			var managedBot bool
+			if channel.IsBot(provider) && len(accounts) > 0 {
+				if err := q.QueryRowContext(ctx, `SELECT credential_ref='channel_bots' FROM channel_connections WHERE id=?`, accounts[0].ID).Scan(&managedBot); err != nil {
+					return err
+				}
+			}
+			snap.DirectMembers = managedBot
+			if provider == "email" || managedBot {
 				delete(snap.Fields, "actions.ack")
 				snap.RequireRunAs = !s.emailAuthOff
 			}
 			// ID-only edits resolve Run as at save time. Fence changes to the
 			// verified mappings even when the connection revision is unchanged.
 			var bindings string
-			err = q.QueryRowContext(ctx, `SELECT json_group_array(json_array(v.connection_id,v.native_id,v.run_as) ORDER BY v.connection_id,v.native_id)
+			readBindings := func() error {
+				return q.QueryRowContext(ctx, `SELECT json_group_array(json_array(v.connection_id,v.native_id,v.run_as) ORDER BY v.connection_id,v.native_id)
                 FROM channel_verified_members v
                 JOIN channel_connections c ON c.id=v.connection_id AND c.revision=v.revision
                 JOIN channel_assignments a USING(project_id,connection_id,grant_revision)
                 WHERE v.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0 AND v.field='inbound.sender'
                 AND (a.provider <> 'x' OR NOT EXISTS(SELECT 1 FROM x_grants WHERE connection=v.connection_id)
                     OR EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id=v.project_id AND x_user_id=v.native_id AND verified_by<>'' AND application_user_id=v.run_as))`, project, provider).Scan(&bindings)
+			}
+			err = readBindings()
 			if err != nil {
 				return err
 			}
 			snap.Version = policyVersion(project, snap, all, bindings)
 			if (save || len(change.Edits) > 0) && change.Version != snap.Version {
 				return fmt.Errorf("%w: %s", channel.ErrConflict, provider)
+			}
+			if managedBot && !save {
+				if _, err := q.ExecContext(ctx, "SAVEPOINT preview_bot"); err != nil {
+					return err
+				}
 			}
 			before := channel.Document{}
 			for id, rules := range d {
@@ -391,6 +456,24 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				a.Custom = len(d[a.ID]) > 0
 				if a.Custom {
 					snap.Custom++
+				}
+			}
+			if managedBot && len(change.Edits) > 0 {
+				if err := readBindings(); err != nil {
+					return err
+				}
+			}
+			if managedBot {
+				if err := markUnverifiedBotLists(ctx, q, project, snap); err != nil {
+					return err
+				}
+			}
+			if managedBot && !save {
+				if _, err := q.ExecContext(ctx, "ROLLBACK TO preview_bot"); err != nil {
+					return err
+				}
+				if _, err := q.ExecContext(ctx, "RELEASE preview_bot"); err != nil {
+					return err
 				}
 			}
 			if err := markUnverifiedSenders(ctx, q, project, snap, bindings); err != nil {

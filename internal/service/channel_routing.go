@@ -128,7 +128,7 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 			return beforeSendError(problem)
 		}
 		var result channel.Result
-		if r.scheduledRun && t.Platform == "x" && a.Kind == "account" && a.Target == "me" && persistence.ChannelPublication(ctx) == nil && persistence.IssueDispatch(ctx) == nil {
+		if r.scheduledRun && (channel.IsBot(t.Platform) || t.Platform == "x" && a.Kind == "account" && a.Target == "me") && persistence.ChannelPublication(ctx) == nil && persistence.IssueDispatch(ctx) == nil {
 			// Claim the initial attempt too. Only a confirmed unsent post may retry.
 			deliveryID := persistence.NewID()
 			if err := r.connections.Queue(ctx, deliveryID, a, time.Now()); err != nil {
@@ -159,6 +159,9 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 			return SendMessageResult{SafeToRetry: result.SafeToRetry, MessageID: result.MessageID, Error: "channel delivery blocked or unconfirmed"}
 		}
 		return SendMessageResult{OK: true, MessageID: result.MessageID}
+	}
+	if channel.IsBot(t.Platform) && r.ManagedBots() {
+		return fail
 	}
 	if t.Platform == "email" {
 		return beforeSendError("Select an assigned Email mailbox")
@@ -264,7 +267,7 @@ func (r *ChannelMessageRouter) ReloadConnections(ctx context.Context) error {
 		if c.Provider == "webhook" || c.Provider == "github" && strings.HasPrefix(c.CredentialRef, "native:") {
 			continue
 		}
-		if c.Provider == "email" && c.CredentialRef == "channel_mailboxes" {
+		if c.Provider == "email" && c.CredentialRef == "channel_mailboxes" || c.CredentialRef == "channel_bots" {
 			if !c.Enabled || r.native == nil {
 				continue
 			}
@@ -495,6 +498,9 @@ func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Tas
 	if reply.ConnectionID != "" && !strings.HasPrefix(reply.ConnectionID, "legacy:") {
 		return true
 	}
+	if r.ManagedBots() && channel.IsBot(provider) {
+		return true
+	}
 	if len(channel.Capabilities(provider)) == 0 {
 		return false
 	}
@@ -531,6 +537,13 @@ func (r *ChannelMessageRouter) Permissions(ctx context.Context, project string, 
 	if r == nil || r.connections == nil || r.requireProject(ctx, project, authz.Manage) != nil {
 		return nil, authz.ErrDenied
 	}
+	if r.ManagedBots() {
+		var err error
+		ctx, err = r.validateBots(ctx, project, changes)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return r.connections.Permissions(ctx, project, changes, save)
 }
 
@@ -564,6 +577,9 @@ func (r *ChannelMessageRouter) ReviewChannelAction(ctx context.Context, project,
 // LegacyAllowed prevents a singleton listener or completion callback from
 // taking over a converted (including revoked) project/provider assignment.
 func (r *ChannelMessageRouter) LegacyAllowed(ctx context.Context, project, provider string) bool {
+	if r.ManagedBots() && channel.IsBot(provider) {
+		return false
+	}
 	if r == nil || r.connections == nil {
 		return true
 	}
