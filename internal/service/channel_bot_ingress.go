@@ -194,7 +194,11 @@ func (r *ChannelMessageRouter) receiveInstallation(ctx context.Context, m botMes
 	if err != nil {
 		return false
 	}
-	admitted := map[channel.Origin]context.Context{}
+	type admission struct {
+		origin channel.Origin
+		actor  context.Context
+	}
+	admitted := make(map[string]admission, len(origins))
 	var eligible []channel.Origin
 	for _, o := range origins {
 		if o.Provider != m.provider || o.Account != m.account || o.Scope != m.scope && !(m.provider == "discord" && o.Scope == "discord") {
@@ -210,7 +214,7 @@ func (r *ChannelMessageRouter) receiveInstallation(ctx context.Context, m botMes
 		}
 		p, _ := models.PrincipalFromContext(actor)
 		o.Principal = p.UserID
-		admitted[o] = context.WithValue(actor, botProjectKey{}, o.Project)
+		admitted[o.Project] = admission{o, context.WithValue(actor, botProjectKey{}, o.Project)}
 		eligible = append(eligible, o)
 	}
 	saved, err := db.BotEvent(inventory, m.connection, m.id, m.lease, eligible)
@@ -218,13 +222,19 @@ func (r *ChannelMessageRouter) receiveInstallation(ctx context.Context, m botMes
 		return false
 	}
 	complete := true
-	for _, o := range saved {
-		actor, ok := admitted[o]
+	for _, original := range saved {
+		current, ok := admitted[original.Project]
 		if !ok {
 			continue
 		}
+		// A retry may cross a configuration edit. Only the revision may
+		// advance, never the original grant, principal or message route.
+		o, ok := original.WithCurrentRevision(current.origin)
+		if !ok || o != current.origin {
+			continue
+		}
 		e := channel.Event{Origin: o, ID: m.id, Lease: m.lease, Route: m.target, TargetKind: m.kind, Kind: "message"}
-		if !deliver(context.WithValue(actor, botDeliveryKey{}, e)) {
+		if !deliver(context.WithValue(current.actor, botDeliveryKey{}, e)) {
 			complete = false
 		}
 	}

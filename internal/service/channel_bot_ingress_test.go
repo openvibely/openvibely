@@ -146,3 +146,76 @@ func TestChannelSharedBots(t *testing.T) {
 		}
 	}
 }
+
+func TestBotRetryAfterConnectionEdit(t *testing.T) {
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			env := teststores.New(t)
+			db := env.ChannelConnections
+			db.(interface{ SetEmailAuthOff(bool) }).SetEmailAuthOff(true)
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+			other := &models.Project{Name: "Other"}
+			require.NoError(t, env.Projects.Create(ctx, other))
+			c := channel.Connection{ID: "bot", Provider: provider, Scope: provider, Account: "42", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots", Revision: 1}
+			msg := botMessage{connection: c.ID, provider: provider, scope: c.Scope, account: c.Account, id: "event", sender: "71", conversation: "123", kind: "channel", lease: "before"}
+			switch provider {
+			case "slack":
+				msg.sender, msg.conversation = "U1", "C1"
+			case "telegram":
+				msg.kind, msg.conversation = "chat", "-123"
+			}
+			msg.target = msg.conversation
+			require.NoError(t, db.Save(ctx, c, 0))
+			require.NoError(t, db.Acquire(ctx, c, msg.lease))
+			for _, pid := range []string{"default", other.ID} {
+				require.NoError(t, db.Assign(ctx, pid, c.ID, true, false, 0))
+				o, err := db.Resolve(ctx, pid, provider, c.ID)
+				require.NoError(t, err)
+				require.NoError(t, db.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: msg.sender, RunAs: models.BootstrapUserID}, false))
+				nativePolicy(t, ctx, db, pid, provider, nativeMode("inbound."+msg.kind, "all"), nativeMode("inbound.sender", "all"))
+			}
+			r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+			r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
+			r.ConfigureConnections(db, channel.NewManager(2, db), db.Authorize)
+			defer r.manager.Shutdown(ctx)
+			var created []string
+			deliver := func(actor context.Context) bool {
+				e := actor.Value(botDeliveryKey{}).(channel.Event)
+				if e.Origin.Project == other.ID && e.Lease == "before" {
+					return false
+				}
+				_, err := r.acceptBot(actor, e, "task", func(persistence.Tx) (string, error) {
+					created = append(created, e.Origin.Project)
+					return persistence.NewID(), nil
+				})
+				require.NoError(t, err)
+				return true
+			}
+			require.False(t, r.receiveInstallation(ctx, msg, deliver))
+			require.Equal(t, []string{"default"}, created)
+			revoked := msg
+			revoked.id = "pending-before-revocation"
+			require.False(t, r.receiveInstallation(ctx, revoked, func(context.Context) bool { return false }))
+
+			c.DisplayName = "Renamed"
+			require.NoError(t, db.Save(ctx, c, c.Revision))
+			c.Revision++
+			require.False(t, r.receiveInstallation(ctx, msg, deliver), "old lease must be fenced")
+			msg.lease = "after"
+			require.NoError(t, db.Acquire(ctx, c, msg.lease))
+			changed := msg
+			changed.parent = "different-thread"
+			require.True(t, r.receiveInstallation(ctx, changed, deliver))
+			require.Equal(t, []string{"default"}, created)
+			require.True(t, r.receiveInstallation(ctx, msg, deliver))
+			require.True(t, r.receiveInstallation(ctx, msg, deliver))
+			require.Equal(t, []string{"default", other.ID}, created)
+
+			nativePolicy(t, ctx, db, other.ID, provider, nativeMode("inbound.sender", "off"))
+			revoked.lease = msg.lease
+			created = nil
+			require.True(t, r.receiveInstallation(ctx, revoked, deliver))
+			require.Equal(t, []string{"default"}, created)
+		})
+	}
+}
