@@ -318,7 +318,7 @@ func TestRemoteProjectGitHubSelection(t *testing.T) {
 	}
 	require.NotEmpty(t, selected)
 	require.NotEmpty(t, other)
-	bound, err := github.SelectGitHubChannel(ctx, project.ID, "", selected)
+	bound, err := github.SelectGitHubChannel(ctx, project.ID, "", selected, "")
 	require.NoError(t, err)
 	require.NoError(t, host.projectRepo.UpdateSettings(bound, project))
 	rec := httptest.NewRecorder()
@@ -342,11 +342,25 @@ func TestRemoteProjectGitHubSelection(t *testing.T) {
 	app.ServeHTTP(rec, serversRequest("PUT", path, form).WithContext(ctx))
 	require.Equal(t, 204, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Header().Get("HX-Trigger"), "different server")
+
+	// Another tab saves a new selection while the original dialog stays open.
+	newer := channel.Connection{ID: persistence.NewID(), DisplayName: "New token", Scope: "github.com", Config: `{"Named":1,"API":"https://api.github.com"}`, OwnerKind: "user", OwnerID: models.BootstrapUserID, Enabled: true}
+	newer.Account = newer.ID
+	require.NoError(t, db.SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: newer, Secret: "new-secret"}))
+	changed, err := github.SelectGitHubChannel(ctx, project.ID, "", newer.ID, selected)
+	require.NoError(t, err)
+	require.NoError(t, host.projectRepo.UpdateSettings(changed, project))
+	rec = httptest.NewRecorder()
+	app.ServeHTTP(rec, serversRequest("PUT", path, form).WithContext(ctx))
+	require.Equal(t, 204, rec.Code)
+	require.Contains(t, rec.Header().Get("HX-Trigger"), "Reopen Project Settings")
+
+	// Editing only the name should leave the newer selection alone.
 	form.Set("github_connection_id", selected)
 	rec = httptest.NewRecorder()
 	app.ServeHTTP(rec, serversRequest("PUT", path, form).WithContext(ctx))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	saved, err := db.SelectedGitHub(ctx, project.ID)
 	require.NoError(t, err)
-	require.Equal(t, selected, saved)
+	require.Equal(t, newer.ID, saved)
 }

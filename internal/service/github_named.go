@@ -250,7 +250,7 @@ func (s *GitHubService) projectCredential(ctx context.Context, project string) (
 
 // SelectGitHubChannel validates a new selection before the project transaction.
 // The write checks the credential revision again, including after a reclone.
-func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoURL, id string) (context.Context, error) {
+func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoURL, id, originalID string) (context.Context, error) {
 	if id == "" {
 		return ctx, nil
 	}
@@ -261,11 +261,14 @@ func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoUR
 	if err = s.namedStore().CheckNativeOwner(s.personalContext(ctx), project, n.Connection); err != nil {
 		return ctx, err
 	}
-	previous, err := s.namedStore().SelectedGitHub(s.personalContext(ctx), project)
+	current, err := s.namedStore().SelectedGitHub(s.personalContext(ctx), project)
 	if err != nil {
 		return ctx, err
 	}
-	ctx = persistence.WithGitHubChoice(ctx, persistence.GitHubChoice{ID: id, Revision: n.Connection.Revision, Project: project, Previous: previous})
+	if current != originalID {
+		return ctx, errors.New("The GitHub connection has changed. Reopen Project Settings and try again.")
+	}
+	ctx = persistence.WithGitHubChoice(ctx, persistence.GitHubChoice{ID: id, Revision: n.Connection.Revision, Project: project, Previous: originalID})
 	ctx = context.WithValue(ctx, namedGitHubKey{}, n)
 	if repoURL != "" {
 		repo, err := ParseGitHubRepoURL(repoURL)

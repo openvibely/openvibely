@@ -353,7 +353,7 @@ func (h *Handler) CreateProject(c echo.Context) error {
 				return h.projectErrorResponse(c, http.StatusBadRequest, "Select a GitHub connection that can access this repository")
 			}
 		}
-		ctx, err := h.personalGitHub.SelectGitHubChannel(actor, "", p.RepoURL, id)
+		ctx, err := h.personalGitHub.SelectGitHubChannel(actor, "", p.RepoURL, id, "")
 		if err != nil {
 			return h.projectErrorResponse(c, http.StatusBadRequest, err.Error())
 		}

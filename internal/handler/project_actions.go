@@ -163,7 +163,7 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 	}
 
 	if id := a.Values["github_connection_id"]; id != "" && settings.RepoSource == "github" && (recloneGitHubRepo || id != a.Values["github_original_id"]) {
-		ctx, err = h.personalGitHub.SelectGitHubChannel(h.projectRuntimePrincipalContext(ctx), projectID, settings.RepoURL, id)
+		ctx, err = h.personalGitHub.SelectGitHubChannel(h.projectRuntimePrincipalContext(ctx), projectID, settings.RepoURL, id, a.Values["github_original_id"])
 		if err != nil {
 			return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error()}, nil
 		}
