@@ -401,6 +401,16 @@
             else picker.position(root);
         });
         observer.observe(root.mentionAnchor);
+        window.addEventListener('focus', () => {
+            if (!dialog.open) return;
+            // Rebuild the scroll area after an interrupted WebKit scroll, even
+            // when its painted offset disagrees with the DOM scroll position.
+            const top = Math.max(0, results.scrollTop);
+            results.style.overflow = 'clip';
+            void results.offsetHeight;
+            results.style.removeProperty('overflow');
+            results.scrollTo(0, top);
+        }, {signal:events.signal});
         let searchTimer;
         function finish(insertion) {
             if (events.signal.aborted) return;
@@ -447,6 +457,7 @@
         root.addEventListener('htmx:afterSwap', () => {
             results.inert = false;
             if (!dialog.open) return;
+            results.scrollTo(0, 0);
             const rows = Array.from(results.querySelectorAll('[data-searchable-selector-option]'));
             const query = search.value.trim().toLowerCase();
             const exact = query && (rows.find(row => row.dataset.mentionUsername?.toLowerCase() === query.replace(/^@/, '')) ||
