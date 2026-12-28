@@ -1670,14 +1670,14 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const path = settings ? '/organization?resume=organization' : '/tasks?resume=organization';
                         location.replace(org ? path + '&ov_org=' + encodeURIComponent(org) : path);
                     }
-                    function followOrganizationChange() {
+                    function followOrganizationChange(org) {
                         const warning = document.getElementById('workspace-draft-dialog');
                         if (warning.open || switching) return;
                         const builder = document.querySelector('[data-automation-yaml-builder]');
                         const permissions = document.querySelector('[data-permissions]');
                         const permissionDraft = permissions?.permissionDraftForCopy?.();
                         const draft = builder?.hasUnsavedAutomationChanges?.() ? builder.automationDraftForCopy() : null;
-                        if (!permissionDraft && !draft) return enterWorkspace();
+                        if (!permissionDraft && !draft) return enterWorkspace(false, org);
                         const [yaml, edits, channels] = warning.querySelectorAll('textarea');
                         yaml.value = draft?.yaml || '';
                         edits.value = draft?.edits || '';
@@ -1689,7 +1689,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const discard = warning.querySelector('.modal-action button');
                         discard.onclick = () => {
                             if (permissionDraft) permissions.discardForWorkspaceChange();
-                            enterWorkspace();
+                            enterWorkspace(false, org);
                         };
                         warning.querySelector('.ov-modal-close').onclick = async () => {
                             if (await window.openVibelyConfirm('Discard unsaved changes and continue to the new organization?')) discard.click();
@@ -1793,7 +1793,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const request = ++revision;
                         return fetch('/auth/me', { credentials: 'same-origin' })
                         .then(function(resp) {
-							if (resp.status === 401 && window.currentAccount?.authenticated) enterWorkspace();
+                            if (request !== revision) return null;
+                            if (resp.status === 403) {
+                                const fallback = resp.headers.get('X-OV-Fallback-Org');
+                                if (fallback && fallback !== shell.preferenceOrgId) followOrganizationChange(fallback);
+                                return null;
+                            }
+                            if (resp.status === 401 && window.currentAccount?.authenticated) enterWorkspace();
                             if (!resp.ok) return null;
                             return resp.json();
 						})

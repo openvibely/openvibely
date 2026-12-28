@@ -90,7 +90,9 @@ func TestOrganizationRemovalKeepsOtherTabSignedIn(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, orgRequest(e, "POST", "/organization/members/"+studio.UserID, url.Values{"action": {"remove"}}, owner).Code)
 
 	// Reuse the same browser cookie for both tabs and a fresh visit.
-	require.Equal(t, http.StatusForbidden, orgRequest(e, "GET", "/auth/me?ov_org=default", nil, bob).Code)
+	removed := orgRequest(e, "GET", "/auth/me?ov_org=default", nil, bob)
+	require.Equal(t, http.StatusForbidden, removed.Code)
+	require.Equal(t, studio.OrgID, removed.Header().Get("X-OV-Fallback-Org"))
 	for _, path := range []string{"/auth/me?ov_org=" + studio.OrgID, "/auth/me"} {
 		me := orgRequest(e, "GET", path, nil, bob)
 		require.Equal(t, http.StatusOK, me.Code)
@@ -288,7 +290,13 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
 	pins, err := json.Marshal([]string{project.ID, "default", remoteProject, shared, removedProject})
 	require.NoError(t, err)
 	require.NoError(t, tc.settingsRepo.SetMany(ctx, map[string]string{"ui.selected_project_id": project.ID, "ui.workspace_tabs": string(state), "ui.pinned_project_ids": string(pins)}))
+	owner := orgCookie(t, orgRequest(e, "POST", "/login", url.Values{"username": {"alice"}, "password": {"alice-password-long"}}, nil))
 	runLiveBrowser(t, handlerTestChromePath(t), "/fixture", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fixture/remove" && r.Method == http.MethodPost {
+			result := orgRequest(e, "POST", "/organization/members/"+user.UserID, url.Values{"action": {"remove"}}, owner)
+			w.WriteHeader(result.Code)
+			return
+		}
 		if r.URL.Path != "/fixture" {
 			e.ServeHTTP(w, r)
 			return
@@ -481,7 +489,11 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  const previous=f.contentDocument;win().location.reload();
  await wait(()=>f.contentDocument!==previous && win().currentAccount?.org_id===otherOrg,'reload pinned workspace');
  assert(picker().value===otherOrg && secondPicker().value==='default','picker mismatch');
- chooseOther();await ready('My Organization');
+ const kept=q('#org-name');kept.value='Still editing';kept.dispatchEvent(new (win().Event)('input',{bubbles:true}));
+ assert((await fetch('/fixture/remove',{method:'POST'})).status===303,'owner removal');
+ await wait(()=>second().currentAccount?.org_id===otherOrg && second().location.pathname.startsWith('/tasks'),'removed tab recovery');
+ assert(new URL(second().location.href).searchParams.get('ov_org')===otherOrg,'fallback URL');
+ assert(kept.isConnected && kept.value==='Still editing' && win().currentAccount.org_id===otherOrg,'removal replaced unrelated draft');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e)+' '+e.stack})}
  })()</script>`)

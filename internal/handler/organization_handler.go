@@ -127,6 +127,12 @@ func (h *Handler) organizationAuth(c echo.Context, next echo.HandlerFunc) error 
 					return err
 				}
 				if member == nil || member.Disabled || member.Role == "" {
+					// Let a stale tab navigate to the session's valid membership.
+					// Never replay the denied request in another organization.
+					if path == "/auth/me" {
+						c.Response().Header().Set("Cache-Control", "no-store")
+						c.Response().Header().Set("X-OV-Fallback-Org", principal.OrgID)
+					}
 					return echo.NewHTTPError(http.StatusForbidden, "Organization unavailable")
 				}
 				member.SessionExpiresAt = principal.SessionExpiresAt
