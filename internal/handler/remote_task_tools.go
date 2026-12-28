@@ -214,7 +214,14 @@ func (h *Handler) installPeerTaskTools(params streamingResponseParams, collector
 			}
 			if name == "send_to_task" {
 				if result.Summary != "" {
-					return result.Summary, nil
+					// Mailbox receipts arrive as raw JSON with the peer-local task ID.
+					var receipt map[string]json.RawMessage
+					if err := json.Unmarshal([]byte(result.Summary), &receipt); err != nil || receipt == nil {
+						return "", fmt.Errorf("invalid remote mailbox receipt")
+					}
+					receipt["task_id"], _ = json.Marshal(id)
+					out, err := json.Marshal(receipt)
+					return string(out), err
 				}
 				return taskDeliveryResult(id, result)
 			}
