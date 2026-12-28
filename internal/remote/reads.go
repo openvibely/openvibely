@@ -24,7 +24,7 @@ var readMethods = map[string]map[string]bool{
 		"GetAutomationMetrics": true, "GetAutomationWorkItem": true, "GetByStableKey": true, "GetConnectedNodeByRole": true, "GetCustomNotificationHandoff": true, "GetDefinition": true, "GetDefinitionVersion": true,
 		"GetDispatchEnvelope": true, "GetNodeByKey": true, "GetPendingAutomationConfirmation": true,
 		"GetRuntimeAutomationCard": true, "GetTriggerOwner": true, "GitHubIssueResourceForTask": true,
-		"GitHubIssueTaskProvenance": true, "HasAutomationConfirmationInput": true, "IsCurrentActiveBinding": true,
+		"GitHubIssueTaskProvenance": true, "HasAutomationConfirmationInput": true, "HasPullRequestReview": true, "IsCurrentActiveBinding": true,
 		"ListAbandonedQueuedDispatches": true, "ListAutomationActivities": true, "ListAutomationInvocationNodeIDs": true, "ListAutomationInvocations": true, "ListAutomationPullRequests": true, "ListAutomationTransitions": true, "ListAutomationWorkItems": true, "ListAutomationsWithStaleExternalPullRequests": true,
 		"ListBreadcrumbSelector": true, "ListCustomTaskHandoffs": true, "ListExecutionProjectionRepairs": true,
 		"ListNodeRuntimeResources": true, "ListPortfolioCards": true, "ListPortfolioCardsPageFiltered": true,

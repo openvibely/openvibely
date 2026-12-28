@@ -412,7 +412,13 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	}
 	result, err := NewTaskPullRequestService(runtime.GitHub, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
 	if errors.Is(err, errPublicationUnchanged) {
-		return nil
+		// The push and PR can be durable even if recording the workflow failed.
+		// Only recover a publication tied to this issue and automatic destination.
+		if issue == nil || existing == nil || existing.IssueNumber == nil || *existing.IssueNumber != req.IssueNumber ||
+			existing.IssueURL != req.IssueURL || existing.BaseBranch != opts.Base {
+			return nil
+		}
+		return resumeGitHubPullRequestReview(ctx, runtime, p, t, issue.AutomationID, req, opts.TargetRepoURL, existing)
 	}
 	if errors.Is(err, errReplacementDraftNeeded) {
 		return prepareDraft()

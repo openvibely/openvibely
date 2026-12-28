@@ -246,6 +246,7 @@ var paramNames = map[string]map[string][]string{
 		"GitHubIssueResourceForTask":                   {"projectID", "taskID"},
 		"GitHubIssueTaskProvenance":                    {"projectID", "taskID"},
 		"HasAutomationConfirmationInput":               {"marker"},
+		"HasPullRequestReview":                         {"projectID", "automationID", "taskID", "resourceID"},
 		"IsCurrentActiveBinding":                       {"projectID", "binding"},
 		"LeaseNextDispatch":                            {"claimant", "now", "lease"},
 		"ListAbandonedQueuedDispatches":                {"limit"},
@@ -2131,6 +2132,13 @@ func (s *AutomationStore) HasAutomationConfirmationInput(ctx context.Context, a1
 		return
 	}
 	return s.local.HasAutomationConfirmationInput(ctx, a1)
+}
+
+func (s *AutomationStore) HasPullRequestReview(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Automations", "HasPullRequestReview", []any{a1, a2, a3, a4}, func() []any { r0, r1 = s.local.HasPullRequestReview(ctx, a1, a2, a3, a4); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.HasPullRequestReview(ctx, a1, a2, a3, a4)
 }
 
 func (s *AutomationStore) IsCurrentActiveBinding(ctx context.Context, a1 string, a2 models.AutomationBinding) (r0 bool, r1 error) {

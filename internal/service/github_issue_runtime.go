@@ -1324,10 +1324,6 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 	if opts.AutomationRepo == nil || task == nil || result == nil || result.PullRequest == nil {
 		return nil
 	}
-	automationContext, err := opts.AutomationRepo.ContextForTask(ctx, opts.ProjectID, task.ID)
-	if err != nil || len(automationContext.Bindings) == 0 {
-		return err
-	}
 	// A reused PR can belong to upstream even though the project and source
 	// issue belong to the fork. Match status reconciliation's repository identity
 	// without changing the source issue's repository below.
@@ -1339,7 +1335,52 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 	if err != nil {
 		return fmt.Errorf("resolving automation pull request repository: %w", err)
 	}
-	prResourceID := githubPullRequestResourceID(prRepo, result.PullRequest.Number)
+	return recordGitHubPullRequestReview(ctx, opts, repo, task, req, githubPullRequestResourceID(prRepo, result.PullRequest.Number))
+}
+
+func resumeGitHubPullRequestReview(ctx context.Context, opts githubIssueRuntimeOptions, project *models.Project, task *models.Task, automationID string, req GitHubIssueActionRequest, targetURL string, record *models.TaskPullRequest) error {
+	repo, err := resolveAutomationProjectGitHubRepository(ctx, opts.GitHub, project)
+	if err != nil {
+		return errors.New("Could not verify the workflow repository.")
+	}
+	target, err := TaskPullRequestTarget(record.PRURL, record.PRNumber, repo)
+	if err != nil {
+		return errors.New("Could not verify the linked PR repository.")
+	}
+	expected := repo
+	if targetURL != "" {
+		expected, err = SameHostGitHubRepo(targetURL, repo)
+		if err != nil {
+			return errors.New("Could not verify the Auto-PR repository.")
+		}
+	}
+	if !strings.EqualFold(target.FullName, expected.FullName) {
+		return nil
+	}
+	resourceID := githubPullRequestResourceID(target, record.PRNumber)
+	tracked, err := opts.AutomationRepo.HasPullRequestReview(ctx, project.ID, automationID, task.ID, resourceID)
+	if err != nil {
+		return errors.New("Could not check workflow PR tracking.")
+	}
+	if tracked {
+		return nil
+	}
+	if err := recordGitHubPullRequestReview(ctx, opts, repo, task, req, resourceID); err != nil {
+		return errors.New("Could not record the PR for human review.")
+	}
+	// A graph edit can remove the binding before the review is recorded.
+	tracked, err = opts.AutomationRepo.HasPullRequestReview(ctx, project.ID, automationID, task.ID, resourceID)
+	if err != nil || !tracked {
+		return errors.New("Could not verify workflow PR tracking.")
+	}
+	return nil
+}
+
+func recordGitHubPullRequestReview(ctx context.Context, opts githubIssueRuntimeOptions, repo *GitHubRepoRef, task *models.Task, req GitHubIssueActionRequest, prResourceID string) error {
+	automationContext, err := opts.AutomationRepo.ContextForTask(ctx, opts.ProjectID, task.ID)
+	if err != nil || len(automationContext.Bindings) == 0 {
+		return err
+	}
 	// Keep one activity per PR, but record each execution's choice for review.
 	// Retrying the same publication reuses its transition.
 	reviewKey := prResourceID + ":review"
@@ -1353,30 +1394,43 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 		}
 		// ContextForTask follows the work item's current position. During review,
 		// the Open PR step is the predecessor, including when a closed PR is replaced.
-		fromReview := openPRNode == nil
-		if fromReview {
+		fromImplementation := openPRNode != nil
+		if !fromImplementation {
 			openPRNode, err = opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, sourceBinding.NodeID, "open_pull_request", false)
 			if err != nil {
 				return err
 			}
-			if openPRNode == nil {
-				continue
-			}
 		}
-		reviewNode, err := opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, openPRNode.ID, "pull_request_review", true)
+		// Registration can stop after entering Open PR but before entering review.
+		// In that case resume from the current node instead of replaying Open PR.
+		openPRNodeID := sourceBinding.NodeID
+		if openPRNode != nil {
+			openPRNodeID = openPRNode.ID
+		}
+		reviewNode, err := opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, openPRNodeID, "pull_request_review", true)
 		if err != nil {
 			return err
 		}
-		if reviewNode == nil || (fromReview && reviewNode.ID != sourceBinding.NodeID) {
+		if reviewNode == nil || (!fromImplementation && openPRNode != nil && reviewNode.ID != sourceBinding.NodeID) {
 			continue
 		}
+		if openPRNode == nil {
+			// Only resume a partially recorded Open PR step, never an unrelated predecessor.
+			predecessor, err := opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, reviewNode.ID, "open_pull_request", false)
+			if err != nil {
+				return err
+			}
+			if predecessor == nil || predecessor.ID != sourceBinding.NodeID {
+				continue
+			}
+		}
 		prBinding := sourceBinding
-		prBinding.NodeID = openPRNode.ID
+		prBinding.NodeID = openPRNodeID
 		resources := []models.AutomationActivityResource{{ResourceType: "task", ResourceID: task.ID}, {ResourceType: "pull_request", ResourceID: prResourceID}}
 		if req.IssueNumber > 0 {
 			resources = append(resources, models.AutomationActivityResource{ResourceType: "github_issue", ResourceID: githubIssueResourceID(repo, req.IssueNumber)})
 		}
-		if !fromReview {
+		if fromImplementation {
 			if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
 				Context: automationContext, Binding: sourceBinding,
 				ActivityKey:  "work-item:" + sourceBinding.WorkItemID + ":implementation-task:" + task.ID,
@@ -1391,7 +1445,7 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 				Context: automationContext, Binding: prBinding,
 				ActivityKey: prResourceID + ":open", ActivityType: "open_pull_request", ActivityStatus: models.AutomationActivityCompleted,
 				Resources: resources, EventKey: prResourceID + ":opened", FromNodeID: sourceBinding.NodeID,
-				ToNodeID: openPRNode.ID, Transition: models.AutomationTransitionEntered,
+				ToNodeID: openPRNodeID, Transition: models.AutomationTransitionEntered,
 			}); err != nil {
 				return err
 			}
@@ -1399,7 +1453,7 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 		if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
 			Context: automationContext, Binding: prBinding,
 			ActivityKey: prResourceID + ":open", ActivityType: "open_pull_request", ActivityStatus: models.AutomationActivityCompleted,
-			Resources: resources, EventKey: reviewKey, FromNodeID: openPRNode.ID,
+			Resources: resources, EventKey: reviewKey, FromNodeID: openPRNodeID,
 			ToNodeID: reviewNode.ID, Transition: models.AutomationTransitionWaiting,
 		}); err != nil {
 			return err

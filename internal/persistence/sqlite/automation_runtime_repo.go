@@ -3048,6 +3048,21 @@ func currentAutomationPullRequestReview(ctx context.Context, exec sqlExecutor, i
 	return reviewKey, err
 }
 
+// An open_pull_request activity can exist before review starts. Check for the
+// waiting transition, including older reviews superseded by another PR.
+func (r *AutomationRepo) HasPullRequestReview(ctx context.Context, projectID, automationID, taskID, resourceID string) (bool, error) {
+	var tracked bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM automation_activities a
+		JOIN automation_activity_resources task ON task.activity_id = a.id AND task.resource_type = 'task'
+		JOIN automation_activity_resources pr ON pr.activity_id = a.id AND pr.resource_type = 'pull_request'
+		JOIN automation_transitions review ON review.activity_id = a.id AND review.state = 'waiting'
+		WHERE a.project_id = ? AND a.automation_id = ? AND a.activity_type = 'open_pull_request'
+			AND task.resource_id = ? AND pr.resource_id = ? COLLATE NOCASE)`,
+		projectID, automationID, taskID, resourceID).Scan(&tracked)
+	return tracked, err
+}
+
 func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, projectID, automationID string, limit int) ([]models.AutomationPullRequest, error) {
 	if limit <= 0 || limit > 20 {
 		limit = 20

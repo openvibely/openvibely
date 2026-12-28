@@ -2959,13 +2959,28 @@ func newAutomationGitHubIssueCausalContext(t *testing.T, fixture automationRunti
 }
 
 func TestAutomaticGitPublicationForGitHubSDLC(t *testing.T) {
-	t.Run("remote change", func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, "") })
+	t.Run("remote change", func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, "", "") })
 	for _, base := range []string{"main", "release"} {
-		t.Run("manual fork PR against "+base, func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, base) })
+		t.Run("manual fork PR against "+base, func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, base, "") })
+	}
+	for _, step := range []models.AutomationTransitionState{models.AutomationTransitionEntered, models.AutomationTransitionWaiting} {
+		t.Run("retry before "+string(step), func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, "release", step) })
 	}
 }
 
-func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string) {
+type failingPRRegistrationStore struct {
+	persistence.AutomationStore
+	step models.AutomationTransitionState
+}
+
+func (s failingPRRegistrationStore) RecordProjectionEvent(ctx context.Context, in persistence.AutomationProjectionEvent) (*models.AutomationWorkItem, *models.AutomationActivity, error) {
+	if in.ActivityType == "open_pull_request" && in.Transition == s.step {
+		return nil, nil, errors.New("temporary registration failure")
+	}
+	return s.AutomationStore.RecordProjectionEvent(ctx, in)
+}
+
+func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, failAt models.AutomationTransitionState) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
@@ -2975,6 +2990,7 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string) {
 	runGitTest(t, fixture.project.RepoPath, "branch", "release")
 	prNode := automationNodeByKey(t, fixture.definition, "open_pr")
 	require.NoError(t, fixture.stores.Fixtures.SetAutomationNodeConfig(ctx, prNode.ID, `{"base":"release","draft":true,"instructions":"Summarize compatibility checks."}`))
+	publishedSHA := strings.Repeat("a", 40)
 	provider := &upstreamAutoPRProvider{fakeGitHubIssueRuntimeProvider: &fakeGitHubIssueRuntimeProvider{
 		resolveRepoFn: func(context.Context, string, string) (*GitHubRepoRef, error) {
 			return &GitHubRepoRef{Owner: "example", Name: "runtime", FullName: "example/runtime", HTMLURL: "https://github.com/example/runtime"}, nil
@@ -2988,7 +3004,7 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string) {
 			require.Equal(t, "Restore release compatibility", req.Title)
 			require.Contains(t, req.Body, "## Validation\n- Test results unavailable.")
 			require.Contains(t, req.Body, "Closes https://github.com/example/runtime/issues/42")
-			return &GitHubPullRequest{Number: 77, URL: repo.HTMLURL + "/pull/77", State: "open", BaseRef: req.Base, HeadRef: strings.TrimPrefix(req.Head, "example:"), HeadRepoFullName: "example/runtime", HeadSHA: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, nil
+			return &GitHubPullRequest{Number: 77, URL: repo.HTMLURL + "/pull/77", State: "open", BaseRef: req.Base, HeadRef: strings.TrimPrefix(req.Head, "example:"), HeadRepoFullName: "example/runtime", HeadSHA: publishedSHA}, nil
 		}}}
 	if manualBase != "" {
 		fixture.project.AutoPRTargetURL = "https://github.com/team/runtime"
@@ -3041,11 +3057,14 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string) {
 	dir, _, err := ws.SetupWorktree(ctx, implementationTask, fixture.project.RepoPath)
 	require.NoError(t, err)
 	writeAndCommitTestFile(t, dir, "file.txt", "test", "Fix issue")
+	if failAt != "" {
+		publishedSHA = gitRevParseTest(t, dir, "HEAD")
+	}
 	provider.publishBranchFn = func(ctx context.Context, _ *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
 		current, err := fixture.taskRepo.GetByID(ctx, implementationTask.ID)
 		require.NoError(t, err)
 		require.Equal(t, models.StatusRunning, current.Status)
-		return &GitHubPublishBranchResult{HeadSHA: strings.Repeat("a", 40)}, nil
+		return &GitHubPublishBranchResult{HeadSHA: publishedSHA}, nil
 	}
 	writer := models.LLMConfig{Provider: models.ProviderTest, Model: "test-model", Name: "PR writer"}
 	require.NoError(t, fixture.stores.LLMConfigs.Create(ctx, &writer))
@@ -3067,6 +3086,60 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string) {
 	llmSvc.SetLLMCaller(mock)
 	e := &models.Execution{TaskID: implementationTask.ID, AgentConfigID: writer.ID, Status: models.ExecRunning, PromptSent: "implement", Output: "Compatibility checks passed."}
 	require.NoError(t, fixture.stores.Executions.Create(ctx, e))
+	if failAt != "" {
+		llmSvc.automationRepo = failingPRRegistrationStore{fixture.repo, failAt}
+		require.ErrorContains(t, ws.FinalizeGit(ctx, implementationTask.ID, e, nil), "Could not record the PR")
+		require.NoError(t, fixture.stores.Executions.Complete(ctx, e.ID, models.ExecFailed, "", "registration failed", 0, 1))
+		require.NoError(t, fixture.taskRepo.UpdateStatus(ctx, implementationTask.ID, models.StatusFailed))
+		llmSvc.automationRepo = fixture.repo
+		provider.publishBranchFn = func(context.Context, *GitHubRepoRef, GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+			t.Fatal("retry pushed again")
+			return nil, nil
+		}
+		provider.createPRFn = func(context.Context, *GitHubRepoRef, GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+			t.Fatal("retry opened a duplicate PR")
+			return nil, nil
+		}
+		provider.getPullRequestFn = func(context.Context, *GitHubRepoRef, int) (*GitHubPullRequest, error) {
+			t.Fatal("the verified publication is already saved")
+			return nil, nil
+		}
+		for range 2 {
+			require.NoError(t, fixture.taskRepo.UpdateStatus(ctx, implementationTask.ID, models.StatusRunning))
+			retry := &models.Execution{TaskID: implementationTask.ID, Status: models.ExecRunning, PromptSent: "retry"}
+			require.NoError(t, fixture.stores.Executions.Create(ctx, retry))
+			require.NoError(t, ws.FinalizeGit(ctx, implementationTask.ID, retry, nil))
+			_, err = fixture.taskRepo.CompleteExecutionSuccess(ctx, retry.ID, "done", 0, 1)
+			require.NoError(t, err)
+			tracked, err := fixture.repo.ListAutomationPullRequests(ctx, fixture.project.ID, fixture.definition.Automation.ID, 20)
+			require.NoError(t, err)
+			require.Len(t, tracked, 1)
+			require.Equal(t, "github:team/runtime:pull:77", tracked[0].ResourceID)
+			require.Equal(t, 1, fixture.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: fixture.definition.Automation.ID, Status: "waiting"}))
+		}
+		history, err := fixture.repo.ListAutomationTransitions(ctx, fixture.project.ID, fixture.definition.Automation.ID, "", "", 50, "")
+		require.NoError(t, err)
+		reviews := 0
+		for _, transition := range history.Items {
+			if strings.HasPrefix(transition.EventKey, "github:team/runtime:pull:77:review:") {
+				reviews++
+			}
+		}
+		require.Equal(t, 1, reviews, "a second unchanged run must not restart review")
+		now := time.Now().UTC()
+		require.NoError(t, fixture.stores.Fixtures.SetTaskPullRequestUpdatedAt(ctx, implementationTask.ID, now.Add(-time.Hour)))
+		provider.getPullRequestFn = func(_ context.Context, repo *GitHubRepoRef, n int) (*GitHubPullRequest, error) {
+			require.Equal(t, "team/runtime", repo.FullName)
+			require.Equal(t, 77, n)
+			return &GitHubPullRequest{Number: n, URL: repo.HTMLURL + "/pull/77", State: "closed", Merged: true}, nil
+		}
+		external := NewAutomationExternalStateService(fixture.repo, fixture.stores.TaskPullRequests, projectRepo, provider)
+		_, err = external.Refresh(ctx, fixture.project.ID, fixture.definition.Automation.ID, now)
+		require.NoError(t, err)
+		require.Equal(t, 1, fixture.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: fixture.definition.Automation.ID, Status: "completed"}))
+		require.Equal(t, 1, mock.CallCount())
+		return
+	}
 	require.NoError(t, ws.FinalizeGit(ctx, implementationTask.ID, e, nil))
 	require.Equal(t, 1, mock.CallCount())
 	require.True(t, mock.LastAgentRequest().DisableTools)

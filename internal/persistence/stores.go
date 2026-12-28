@@ -131,6 +131,7 @@ type AutomationStore interface {
 	GitHubIssueResourceForTask(ctx context.Context, projectID string, taskID string) (string, error)
 	GitHubIssueTaskProvenance(ctx context.Context, projectID string, taskID string) (*AutomationGitHubIssueTaskProvenance, error)
 	HasAutomationConfirmationInput(ctx context.Context, marker AutomationConfirmationInputMarker) (bool, error)
+	HasPullRequestReview(ctx context.Context, projectID string, automationID string, taskID string, resourceID string) (bool, error)
 	IsCurrentActiveBinding(ctx context.Context, projectID string, binding models.AutomationBinding) (bool, error)
 	LeaseNextDispatch(ctx context.Context, claimant string, now time.Time, lease time.Duration) (*models.AutomationDispatch, error)
 	ListAbandonedQueuedDispatches(ctx context.Context, limit int) ([]models.AutomationDispatch, error)
