@@ -401,6 +401,10 @@
             else picker.position(root);
         });
         observer.observe(root.mentionAnchor);
+        window.addEventListener('focus', () => {
+            if (!dialog.open) return;
+            results.scrollTo(0, Math.max(0, results.scrollTop));
+        }, {signal:events.signal});
         let searchTimer;
         function finish(insertion) {
             if (events.signal.aborted) return;
@@ -447,6 +451,7 @@
         root.addEventListener('htmx:afterSwap', () => {
             results.inert = false;
             if (!dialog.open) return;
+            results.scrollTo(0, 0);
             const rows = Array.from(results.querySelectorAll('[data-searchable-selector-option]'));
             const query = search.value.trim().toLowerCase();
             const exact = query && (rows.find(row => row.dataset.mentionUsername?.toLowerCase() === query.replace(/^@/, '')) ||

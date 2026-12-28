@@ -57,7 +57,21 @@ window.SpeechRecognition = class {
  check(getComputedStyle(mentionList).overscrollBehavior==='none','mention list allows rubber-banding');
  mentionList.scrollTop=40;
  check(mentionList.scrollTop>0,'mention list cannot scroll');
- mentionList.scrollTop=0;
+ // Simulate a displaced list when another application took focus.
+ const listbox=mentionList.querySelector('[role=listbox]');
+ listbox.style.width='900px';
+ mentionList.scrollLeft=55;
+ check(mentionList.scrollLeft===55,'fixture needs horizontal overflow');
+ const searchInput=$('#task-mention-search');
+ searchInput.value='ui';
+ window.dispatchEvent(new Event('blur'));
+ window.dispatchEvent(new Event('focus'));
+ check(mentionList.scrollLeft===0 && mentionList.scrollTop===40,'window focus lost list alignment or reading position');
+ check(dialog.open && document.activeElement===searchInput && searchInput.value==='ui','window focus interrupted mention search');
+ listbox.style.width='';
+ set(searchInput,'Task');
+ await wait(()=>!mentionList.inert && !mentionList.contains(listbox));
+ check(mentionList.scrollTop===0,'new search retained old scroll position');
  check(searchTop()===openingTop,'mention search jumped when results loaded: '+openingTop+' to '+searchTop());
  check(!dialog.querySelector('[data-mention-username]') && $('#task-mention-search').placeholder==='Search Tasks','project Chat exposed people');
  key($('#task-mention-search'),'Escape');await wait(()=>!dialog.open);
