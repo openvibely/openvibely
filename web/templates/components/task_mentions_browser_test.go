@@ -248,6 +248,12 @@ window.SpeechRecognition = class {
  const undo=(el,redo=false)=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,shiftKey:redo,bubbles:true,cancelable:true}));
  undo(input);check(input.value==='Review @'&&!input.querySelector('[data-task-mention]'),'undo insertion');
  undo(input,true);check(input.value===first+' '&&input.querySelector('[data-task-mention]'),'redo insertion');
+ check(!key(input,'Backspace'),'picker space fell through to native deletion');
+ check(input.value==='Review ' && input.selectionStart===7 && input.selectionEnd===7,'caret jumped after deleting picker badge');
+ undo(input);check(input.value===first+' ' && input.selectionStart===input.value.length,'undo picker badge deletion');
+ set(input,first+'  ');check(key(input,'Backspace'),'extra space deleted the badge');
+ set(input,first+' now');input.setSelectionRange(first.length+1,first.length+1);
+ check(key(input,'Backspace'),'word separator deleted the badge');
  set(input,first);
  const selection=getSelection(),range=document.createRange();range.selectNodeContents(input);selection.removeAllRanges();selection.addRange(range);
  const data=new DataTransfer();input.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}));
