@@ -695,7 +695,8 @@ templ TaskWorkspaceScript() {
                 // Swarm selections can be local to the composer. Only a changed assignment supersedes them.
                 const modelChanged = picker?.hasAttribute('data-remember-task-model')
                     ? model !== (picker.dataset.savedAgent || 'auto') || previous?.reasoning_effort !== task.reasoning_effort || previous?.service_tier !== task.service_tier
-                    : previous && model !== (previous.model_id || 'auto');
+                    : previous ? model !== (previous.model_id || 'auto')
+                    : task.model_id && model !== view.dataset.taskAgent;
                 if (picker && modelChanged) {
                     const label = model === 'default' ? 'Default' : model === 'auto' ? 'Auto' : task.model || 'Unknown model';
                     window.ovModelPicker?.applyTaskModel(picker, model, label, task.reasoning_effort, task.service_tier);

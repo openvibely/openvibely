@@ -347,6 +347,7 @@ func TestTaskPaneLiveModelBeforeDetailsInChrome(t *testing.T) {
 			task := createTask(t, env.Handler, "default", "Live selection", func(task *models.Task) {
 				task.Category, task.SwarmRole, task.AgentID = models.CategoryBacklog, role, &first.ID
 			})
+			second := createTask(t, env.Handler, "default", "Other task", func(task *models.Task) { task.Category = models.CategoryBacklog })
 			runner := `<script>addEventListener('load',async()=>{
  const id='` + task.ID + `',initial='` + first.ID + `',next='` + other.ID + `',swarm=` + fmt.Sprint(role != models.SwarmRoleNone) + `;
  const wait=async fn=>{for(let i=0;i<250;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)};
@@ -356,9 +357,50 @@ func TestTaskPaneLiveModelBeforeDetailsInChrome(t *testing.T) {
  };
  let result='pass';try{
   await wait(()=>window.openVibelyTasks?.tasks.has(id));
-  document.querySelector('[data-task-list-row="'+id+'"]').click();
+  const click=i=>document.querySelector('[data-task-list-row="'+i+'"]').click();
+  const second='` + second.ID + `';
+  const live=window.openVibelyLive,open=live.paneSnapshot.bind(live);
+  let release;
+  live.paneSnapshot=async(...args)=>{
+   const reply=await open(...args);
+   if(args[0].task_id===id&&args[1]==='open')await new Promise(resolve=>release=resolve);
+   return reply;
+  };
+  click(id);await wait(()=>release);
+  await edit('agent_id',next);
+  await wait(()=>openVibelyTasks.tasks.get(id).model_id===next);
+  release();
   const pane=()=>document.querySelector('[data-task-pane][data-task-id="'+id+'"]');
-  await wait(()=>pane()?.querySelector('.chat-model-select')?._ovModels);
+  const ready=()=>pane()?.querySelector('.chat-model-select')?._ovModels&&!pane().querySelector('form.chat-input-container').dataset.modelCatalogPending;
+  const checkSend=async expected=>{
+   const form=pane().querySelector('form.chat-input-container'),input=form.querySelector('[name=message]');
+   input.value='Draft';input.dispatchEvent(new Event('input',{bubbles:true}));
+   let submitted;
+   form.addEventListener('htmx:configRequest',e=>{if(e.target===form){e.preventDefault();submitted=e.detail.parameters.agent_id}},{once:true});
+   form.requestSubmit();await wait(()=>submitted);
+   if(submitted!==expected)throw Error('stale submitted model '+submitted+' expected '+expected);
+  };
+  await wait(ready);await checkSend(next);
+  click(second);await wait(()=>document.querySelector('[data-task-pane][data-task-id="'+second+'"]'));
+  openVibelyTaskTabs.clearInactive();if(pane())throw Error('expected eviction');
+  await edit('agent_id',initial);
+  await wait(()=>openVibelyTasks.tasks.get(id).model_id===initial);
+  release=null;click(id);if(!pane())throw Error('missing cached preview');
+  await wait(()=>release);release();
+  await wait(()=>ready()&&pane().closest('[data-task-pane-slot]').getAttribute('aria-busy')!=='true');
+  await checkSend(initial);
+  if(swarm){
+   // A new local choice after the preview mounts wins over the pending snapshot.
+   click(second);await wait(()=>document.querySelector('[data-task-pane][data-task-id="'+second+'"]'));
+   openVibelyTaskTabs.clearInactive();release=null;click(id);
+   await wait(()=>release&&ready());
+   const local=pane().querySelector('.chat-model-select');
+   window._setChatCustomSelectValue(local,next);local.form.elements.agent_id.value=next;
+   release();await wait(()=>pane().closest('[data-task-pane-slot]').getAttribute('aria-busy')!=='true');
+   await checkSend(next);
+   window._setChatCustomSelectValue(local,initial);local.form.elements.agent_id.value=initial;
+  }
+  live.paneSnapshot=open;
   const picker=pane().querySelector('.chat-model-select'),field=picker.form.elements.agent_id;
   if(field.value!==initial||!pane().querySelector('[data-deferred-panel=details]'))throw Error('unexpected initial pane');
   await edit('agent_id',next);

@@ -430,6 +430,8 @@
                 // Retry incomplete refreshes on the next visit, keeping the editor mounted.
                 pane.refreshPending = pane.loaded || !!cached;
                 const memory = !pane.loaded && !cached && paneTemplate && cache?.restorePane?.(pane.ref);
+                const boardTask = () => window.openVibelyTasks?.tasks.get(pane.ref.task_id);
+                const initialTask = boardTask();
                 let reconcilePanels;
                 try {
                     if (pane.loaded) {
@@ -449,6 +451,10 @@
                         loading.setAttribute('aria-label', 'Loading conversation');
                         pane.element.replaceChildren(loading);
                     }
+                    const preview = pane.element.querySelector('[data-task-thread-view]');
+                    const previewModel = cached || memory
+                        ? preview?.querySelector('.chat-model-select')?.dataset.currentValue
+                        : preview?.dataset.taskAgent || 'auto';
                     let html, snapshot;
                     if (document.readyState === 'loading' && !window.ovInitChatComposer) {
                         await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, {once:true}));
@@ -518,8 +524,14 @@
                         // A send, disconnect or live event can invalidate the preview
                         // while this request is in flight. Keep the active editor.
                         if ((cached && cache.pages.get(key) !== cached) || (memory && !memory.current())) return;
-                        const p = snapshot.pane;
+                        let p = snapshot.pane;
                         if (p?.task !== pane.ref.task_id || p.project !== pane.ref.project_id || !Array.isArray(p.messages)) throw Error('Invalid pane owner');
+                        // A swarm assignment can change after the server captured this window.
+                        // An unchanged empty board value may still have a resolved project default.
+                        const latest = boardTask();
+                        if (!p.selection && initialTask && latest && initialTask.model_id !== latest.model_id) {
+                            p = {...p, model:latest.model_id || ''};
+                        }
                         if (!pane.loaded) {
                             const root = instantiate(pane, p);
                             if (cache) savePane(cache, key, pane.ref, root, root.outerHTML);
@@ -534,6 +546,10 @@
                             if (!pane.pendingTitle) controller?.applyTabTitle(p.title);
                             const picker = view.querySelector('.chat-model-select');
                             const choice = p.selection;
+                            // Only replace the original preview, never a local choice made during the read.
+                            if (picker && !choice && picker.dataset.currentValue === previewModel && previewModel !== (p.model || 'auto')) {
+                                window.ovModelPicker?.applyTaskModel(picker, p.model || 'auto', '');
+                            }
                             if (picker && choice && (picker.dataset.savedAgent !== choice.agent_id ||
                                 picker.dataset.savedEffort !== choice.reasoning_effort || picker.dataset.savedTier !== choice.service_tier)) {
                                 window.ovModelPicker?.applyTaskModel(picker, choice.agent_id, '', choice.reasoning_effort, choice.service_tier);
