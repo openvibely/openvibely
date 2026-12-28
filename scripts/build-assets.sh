@@ -74,7 +74,19 @@ fetch() {
   local url=$1 sha=$2 path="$cache/$2"
   if [[ ! -f "$path" ]] || [[ "$(shasum -a 256 "$path" | cut -d' ' -f1)" != "$sha" ]]; then
     mkdir -p "$cache"
-    curl -fsSL --retry 3 -o "$path.tmp" "$url"
+    if ! curl -fsSL --retry 3 -o "$path.tmp" "$url"; then
+      # Both CDNs serve the same versioned npm path. Keep the original pin.
+      if [[ "$url" != https://cdn.jsdelivr.net/npm/* ]]; then
+        rm -f "$path.tmp"
+        return 1
+      fi
+      url="https://unpkg.com/${url#https://cdn.jsdelivr.net/npm/}"
+      echo "Trying $url" >&2
+      if ! curl -fsSL --retry 3 -o "$path.tmp" "$url"; then
+        rm -f "$path.tmp"
+        return 1
+      fi
+    fi
     local got
     got=$(shasum -a 256 "$path.tmp" | cut -d' ' -f1)
     if [[ "$got" != "$sha" ]]; then
