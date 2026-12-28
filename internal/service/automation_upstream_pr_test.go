@@ -21,6 +21,26 @@ func (p *upstreamTrackingProvider) GetPullRequest(ctx context.Context, repo *Git
 	return p.fakeAutomationPullRequestProvider.GetPullRequest(ctx, repo, number)
 }
 
+func newUpstreamReviewTask(t *testing.T, ctx context.Context) (automationRuntimeFixture, *models.Task) {
+	t.Helper()
+	f := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
+	f.project.RepoURL = "https://github.com/example/runtime"
+	require.NoError(t, f.stores.Projects.Update(ctx, &f.project))
+	task := &models.Task{ProjectID: f.project.ID, Title: "Existing upstream PR", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, f.taskRepo.Create(ctx, task))
+	implementation := automationNodeByKey(t, f.definition, "implementation")
+	binding := models.AutomationBinding{AutomationID: f.definition.Automation.ID, VersionID: f.definition.Version.ID, NodeID: implementation.ID}
+	automationContext := models.AutomationContext{ProjectID: f.project.ID, Bindings: []models.AutomationBinding{binding}}
+	_, _, err := f.repo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
+		Context: automationContext, Binding: binding, WorkItemKey: "github:example/runtime:issue:42", WorkItemKind: "github_issue", WorkItemTitle: "Issue 42", WorkItemStatus: models.AutomationWorkItemActive,
+		ActivityKey: "implementation:" + task.ID, ActivityType: "implementation_task", ActivityStatus: models.AutomationActivityCompleted,
+		Resources: []models.AutomationActivityResource{{ResourceType: "task", ResourceID: task.ID}},
+		EventKey:  "implementation:" + task.ID, ToNodeID: implementation.ID, Transition: models.AutomationTransitionEntered,
+	})
+	require.NoError(t, err)
+	return f, task
+}
+
 func TestAutomationReusedUpstreamPRTracksActualRepository(t *testing.T) {
 	for _, useSavedURL := range []bool{false, true} {
 		name := "returned URL"
@@ -29,21 +49,7 @@ func TestAutomationReusedUpstreamPRTracksActualRepository(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-			f := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
-			f.project.RepoURL = "https://github.com/example/runtime"
-			require.NoError(t, f.stores.Projects.Update(ctx, &f.project))
-			task := &models.Task{ProjectID: f.project.ID, Title: "Existing upstream PR", Category: models.CategoryCompleted, Status: models.StatusCompleted}
-			require.NoError(t, f.taskRepo.Create(ctx, task))
-			implementation := automationNodeByKey(t, f.definition, "implementation")
-			binding := models.AutomationBinding{AutomationID: f.definition.Automation.ID, VersionID: f.definition.Version.ID, NodeID: implementation.ID}
-			automationContext := models.AutomationContext{ProjectID: f.project.ID, Bindings: []models.AutomationBinding{binding}}
-			_, _, err := f.repo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
-				Context: automationContext, Binding: binding, WorkItemKey: "github:example/runtime:issue:42", WorkItemKind: "github_issue", WorkItemTitle: "Issue 42", WorkItemStatus: models.AutomationWorkItemActive,
-				ActivityKey: "implementation:" + task.ID, ActivityType: "implementation_task", ActivityStatus: models.AutomationActivityCompleted,
-				Resources: []models.AutomationActivityResource{{ResourceType: "task", ResourceID: task.ID}},
-				EventKey:  "implementation:" + task.ID, ToNodeID: implementation.ID, Transition: models.AutomationTransitionEntered,
-			})
-			require.NoError(t, err)
+			f, task := newUpstreamReviewTask(t, ctx)
 			record := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 7, PRURL: "https://github.com/upstream/original/pull/7", PRState: "open", HeadRepoURL: f.project.RepoURL, BaseBranch: "main"}
 			require.NoError(t, f.stores.TaskPullRequests.Upsert(ctx, record))
 			fork, err := ParseGitHubRepoURL(f.project.RepoURL)
@@ -82,4 +88,51 @@ func TestAutomationReusedUpstreamPRTracksActualRepository(t *testing.T) {
 			require.Equal(t, 1, completed, "upstream merge must advance the waiting workflow")
 		})
 	}
+}
+
+func TestAutomationReplacementPRTakesOverReview(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	f, task := newUpstreamReviewTask(t, ctx)
+	fork, err := ParseGitHubRepoURL(f.project.RepoURL)
+	require.NoError(t, err)
+	opts := githubIssueRuntimeOptions{ProjectID: f.project.ID, AutomationRepo: f.repo}
+	publish := func(number int, url string) {
+		t.Helper()
+		record := &models.TaskPullRequest{TaskID: task.ID, PRNumber: number, PRURL: url, PRState: "open", HeadRepoURL: f.project.RepoURL, BaseBranch: "main"}
+		require.NoError(t, f.stores.TaskPullRequests.Upsert(ctx, record))
+		result := &OpenTaskPullRequestResult{Created: true, Record: record, PullRequest: &GitHubPullRequest{Number: number, URL: url, State: "open"}}
+		require.NoError(t, recordGitHubPullRequestOpened(ctx, opts, &fork, task, GitHubIssueActionRequest{IssueNumber: 42}, result))
+	}
+	publish(77, "https://github.com/upstream/original/pull/77")
+	provider := &upstreamTrackingProvider{}
+	external := NewAutomationExternalStateService(f.repo, f.stores.TaskPullRequests, f.stores.Projects, provider)
+	require.NoError(t, external.reconcilePullRequestState(ctx, f.project.ID, f.definition.Automation.ID, task.ID, "github:upstream/original:pull:77", "closed"))
+
+	// Replacing the closed PR puts the same work item back into review.
+	const replacement = "https://github.com/upstream/original/pull/87"
+	publish(87, replacement)
+	waiting, err := f.stores.Fixtures.CountMatchingWorkItems(ctx, storefixture.WorkItemMatch{AutomationID: f.definition.Automation.ID, Status: "waiting"})
+	require.NoError(t, err)
+	require.Equal(t, 1, waiting)
+	tracked, err := f.repo.ListAutomationPullRequests(ctx, f.project.ID, f.definition.Automation.ID, 20)
+	require.NoError(t, err)
+	require.Len(t, tracked, 1)
+	require.Equal(t, "github:upstream/original:pull:87", tracked[0].ResourceID)
+
+	// The composer can change View PR without taking over workflow review.
+	manual := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 99, PRURL: f.project.RepoURL + "/pull/99", PRState: "open", HeadRepoURL: f.project.RepoURL, BaseBranch: "main"}
+	require.NoError(t, f.stores.TaskPullRequests.Upsert(ctx, manual))
+	now := time.Now().UTC()
+	require.NoError(t, f.stores.Fixtures.SetTaskPullRequestUpdatedAt(ctx, task.ID, now.Add(-time.Hour)))
+	provider.pull = GitHubPullRequest{Number: 87, URL: replacement, State: "closed", Merged: true}
+	_, err = external.Refresh(ctx, f.project.ID, f.definition.Automation.ID, now)
+	require.NoError(t, err)
+	require.Equal(t, "upstream/original", provider.requestedRepo)
+	completed, err := f.stores.Fixtures.CountMatchingWorkItems(ctx, storefixture.WorkItemMatch{AutomationID: f.definition.Automation.ID, Status: "completed"})
+	require.NoError(t, err)
+	require.Equal(t, 1, completed)
+	latest, err := f.stores.TaskPullRequests.GetByTaskID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, manual.PRURL, latest.PRURL)
+	require.Equal(t, "open", latest.PRState)
 }

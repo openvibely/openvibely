@@ -1345,40 +1345,50 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 		if err != nil {
 			return err
 		}
-		if openPRNode == nil {
-			continue
+		// ContextForTask follows the work item's current position. During review,
+		// the Open PR step is the predecessor, including when a closed PR is replaced.
+		fromReview := openPRNode == nil
+		if fromReview {
+			openPRNode, err = opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, sourceBinding.NodeID, "open_pull_request", false)
+			if err != nil {
+				return err
+			}
+			if openPRNode == nil {
+				continue
+			}
 		}
 		reviewNode, err := opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, openPRNode.ID, "pull_request_review", true)
 		if err != nil {
 			return err
 		}
-		if reviewNode == nil {
+		if reviewNode == nil || (fromReview && reviewNode.ID != sourceBinding.NodeID) {
 			continue
 		}
-		implementationBinding := sourceBinding
-		if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
-			Context: automationContext, Binding: implementationBinding,
-			ActivityKey:  "work-item:" + sourceBinding.WorkItemID + ":implementation-task:" + task.ID,
-			ActivityType: "implementation_task", ActivityStatus: models.AutomationActivityCompleted,
-			Resources: []models.AutomationActivityResource{{ResourceType: "task", ResourceID: task.ID}},
-			EventKey:  "work-item:" + sourceBinding.WorkItemID + ":implementation-completed:" + task.ID,
-			ToNodeID:  sourceBinding.NodeID, Transition: models.AutomationTransitionCompleted,
-		}); err != nil {
-			return err
-		}
-		prBinding := implementationBinding
+		prBinding := sourceBinding
 		prBinding.NodeID = openPRNode.ID
 		resources := []models.AutomationActivityResource{{ResourceType: "task", ResourceID: task.ID}, {ResourceType: "pull_request", ResourceID: prResourceID}}
 		if req.IssueNumber > 0 {
 			resources = append(resources, models.AutomationActivityResource{ResourceType: "github_issue", ResourceID: githubIssueResourceID(repo, req.IssueNumber)})
 		}
-		if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
-			Context: automationContext, Binding: prBinding,
-			ActivityKey: prResourceID + ":open", ActivityType: "open_pull_request", ActivityStatus: models.AutomationActivityCompleted,
-			Resources: resources, EventKey: prResourceID + ":opened", FromNodeID: sourceBinding.NodeID,
-			ToNodeID: openPRNode.ID, Transition: models.AutomationTransitionEntered,
-		}); err != nil {
-			return err
+		if !fromReview {
+			if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
+				Context: automationContext, Binding: sourceBinding,
+				ActivityKey:  "work-item:" + sourceBinding.WorkItemID + ":implementation-task:" + task.ID,
+				ActivityType: "implementation_task", ActivityStatus: models.AutomationActivityCompleted,
+				Resources: []models.AutomationActivityResource{{ResourceType: "task", ResourceID: task.ID}},
+				EventKey:  "work-item:" + sourceBinding.WorkItemID + ":implementation-completed:" + task.ID,
+				ToNodeID:  sourceBinding.NodeID, Transition: models.AutomationTransitionCompleted,
+			}); err != nil {
+				return err
+			}
+			if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
+				Context: automationContext, Binding: prBinding,
+				ActivityKey: prResourceID + ":open", ActivityType: "open_pull_request", ActivityStatus: models.AutomationActivityCompleted,
+				Resources: resources, EventKey: prResourceID + ":opened", FromNodeID: sourceBinding.NodeID,
+				ToNodeID: openPRNode.ID, Transition: models.AutomationTransitionEntered,
+			}); err != nil {
+				return err
+			}
 		}
 		if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
 			Context: automationContext, Binding: prBinding,
