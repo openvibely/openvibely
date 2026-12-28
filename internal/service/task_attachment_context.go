@@ -21,10 +21,15 @@ func IsTaskThread(task *models.Task) bool {
 	return task != nil && task.Category != models.CategoryChat
 }
 
+// A chained lead also has a parent ID, but only legacy swarm children share files.
+func inheritsSwarmAttachments(task *models.Task) bool {
+	return task.ParentTaskID != nil && task.SwarmStatus != models.DynamicSwarm && models.IsSwarmChildRole(task.SwarmRole)
+}
+
 // swarmSharedAttachmentParent returns the swarm parent whose task attachments
 // are shared inputs for task, or nil.
 func swarmSharedAttachmentParent(ctx context.Context, taskRepo persistence.TaskStore, task *models.Task) (*models.Task, error) {
-	if taskRepo == nil || task.SharedWorker() || task.SwarmRole == "" || task.ParentTaskID == nil {
+	if taskRepo == nil || !inheritsSwarmAttachments(task) {
 		return nil, nil
 	}
 	parent, err := taskRepo.GetByID(ctx, *task.ParentTaskID)
@@ -59,7 +64,7 @@ func ListTaskConversationAttachments(ctx context.Context, attachmentRepo persist
 // swarm parent) is added or deleted.
 func NewTaskAttachmentContextSource(attachmentRepo persistence.AttachmentStore, taskRepo persistence.TaskStore, task models.Task) *attachmentcontext.Source {
 	keys := []string{task.ID}
-	if !task.SharedWorker() && task.SwarmRole != "" && task.ParentTaskID != nil {
+	if inheritsSwarmAttachments(&task) {
 		keys = append(keys, *task.ParentTaskID)
 	}
 	return attachmentcontext.NewSource(func(ctx context.Context) (string, error) {

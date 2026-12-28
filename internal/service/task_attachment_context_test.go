@@ -290,3 +290,40 @@ func TestExecuteTaskWithAgent_AttachmentLoadFailureStopsRunAndRetainsFiles(t *te
 		})
 	}
 }
+
+func TestTaskAttachmentInheritance(t *testing.T) {
+	ctx := testOrgContext(t)
+	db := teststores.New(t)
+	for _, tc := range []struct {
+		name    string
+		role    models.SwarmRole
+		status  string
+		inherit bool
+	}{
+		{"chained lead", models.SwarmRoleParent, models.DynamicSwarm, false},
+		{"dynamic worker", models.SwarmRoleWorker, models.DynamicSwarm, false},
+		{"ordinary follow-up", models.SwarmRoleNone, "", false},
+		{"legacy worker", models.SwarmRoleWorker, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := &models.Task{ProjectID: "default", Title: "Parent of " + tc.name, Category: models.CategoryActive, Status: models.StatusRunning, SwarmRole: models.SwarmRoleParent, SwarmStatus: tc.status}
+			require.NoError(t, db.Tasks.Create(ctx, parent))
+			child := &models.Task{ProjectID: parent.ProjectID, Title: tc.name, Category: models.CategoryActive, Status: models.StatusRunning, ParentTaskID: &parent.ID, SwarmRole: tc.role, SwarmStatus: tc.status}
+			require.NoError(t, db.Tasks.Create(ctx, child))
+			dir := t.TempDir()
+			add := func(id, name string) {
+				require.NoError(t, db.Attachments.Create(ctx, &models.Attachment{TaskID: id, FileName: name, FilePath: filepath.Join(dir, name), MediaType: "text/plain"}))
+			}
+			add(child.ID, "own.txt")
+			add(parent.ID, "parent.txt")
+			files, err := ListTaskConversationAttachments(ctx, db.Attachments, db.Tasks, child)
+			require.NoError(t, err)
+			require.Contains(t, TaskAttachmentReferences(files), "own.txt")
+			require.Equal(t, tc.inherit, strings.Contains(TaskAttachmentReferences(files), "parent.txt"))
+			source := NewTaskAttachmentContextSource(db.Attachments, db.Tasks, *child)
+			require.NoError(t, source.Load(ctx))
+			add(parent.ID, "late.txt")
+			require.Equal(t, tc.inherit, strings.Contains(source.References(ctx), "late.txt"))
+		})
+	}
+}
