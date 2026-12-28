@@ -698,7 +698,7 @@
     };
     var subscriptions = new Map();
     // Hold the first snapshot even when the socket connects before the composer mounts.
-    // Keep the ordinary page's catalog and each mounted task pane independent.
+    // Keep the page independent. Matching panes share a live watch until the last owner leaves.
     const catalogs = new Map([[null, {server:'local'}]]);
     // One destination snapshot per window, shared across task panes and navigation.
     let serverCatalogID, serverSnapshot, serverCatalogSupported;
@@ -752,15 +752,18 @@
     };
     function subscribeTaskCatalog(catalog, pane) {
         if (!window.taskCatalogEnabled) return;
+        catalog.snapshot = null;
+        catalog.known = window.ovModelPicker?.knownCatalog?.(catalog.server);
         catalog.id = 'task_catalog-' + (++nextID);
         send({op:'task_catalog', id:catalog.id, server_id:catalog.server === 'local' ? '' : catalog.server,
-            task_pane:!!pane, follow_up_ids:[catalog.followUp, catalog.editingFollowUp],
+            catalog_revision:catalog.known?.catalog_revision, task_pane:!!pane, follow_up_ids:[catalog.followUp, catalog.editingFollowUp],
             current_id:catalog.current, default_id:catalog.defaultID, project_id:catalog.project, task_id:catalog.task});
     }
     function releaseCatalog(pane) {
         const catalog = catalogs.get(pane);
         if (!catalog) return;
         catalogs.delete(pane);
+        if (Array.from(catalogs.values()).includes(catalog)) return;
         if (pane && connected && catalog.id) send({op:'unsubscribe', id:catalog.id});
         catalog.wait?.reject(Error('Destination changed'));
     }
@@ -769,13 +772,17 @@
         if (pane && catalogs.has(pane)) releaseCatalog(pane);
     });
     window.watchTaskCatalog = function (request, pane = null) {
+        request = {...request, user:document.documentElement.dataset.preferenceUserId};
         let catalog = catalogs.get(pane);
-        const changed = !catalog || ['server','current','defaultID','project','task','followUp','editingFollowUp'].some(key => (request[key] || '') !== (catalog[key] || ''));
-        if (changed || catalog.error) {
+        const matches = item => item && !item.error && ['user','server','current','defaultID','project','task','followUp','editingFollowUp']
+            .every(key => (request[key] || '') === (item[key] || ''));
+        if (!matches(catalog)) {
             releaseCatalog(pane);
-            catalog = {...request};
+            const shared = pane && connected && Array.from(catalogs).find(([owner, item]) =>
+                owner && owner.dataset.projectId === pane.dataset.projectId && matches(item));
+            catalog = shared ? shared[1] : {...request};
             catalogs.set(pane, catalog);
-            if (connected) subscribeTaskCatalog(catalog, pane);
+            if (connected && !shared) subscribeTaskCatalog(catalog, pane);
         }
         if (catalog.snapshot) return Promise.resolve(catalog.snapshot);
         if (!catalog.wait) {
@@ -813,6 +820,8 @@
     }
     function command(entry) {
         const cmd = Object.assign({}, entry.command, {offset: entry.offset});
+        // A reconnect must recover timing changes if Details was opened meanwhile.
+        if (cmd.defer_timing) delete entry.command.defer_timing;
         if (cmd.task_state) {
             entry.chatWindow = chatWindow(cmd.project_id);
             if (entry.chatWindow) cmd.chat_window = entry.chatWindow;
@@ -899,6 +908,7 @@
                 gitActions = frame.data?.git_actions === '1';
                 window.openVibelyLive.executionDiscovery = frame.data?.execution_discovery === '1';
                 window.openVibelyLive.executionInputs = frame.data?.execution_inputs === '1';
+                window.openVibelyLive.taskPanes = frame.data?.task_panes === '2';
                 window.openVibelyLive.chatSnapshots = frame.data?.chat_snapshots === '1';
                 window.openVibelyLive.taskQuestions = frame.data?.task_questions === '1';
                 // Catch changes between the initial render and connection, or while offline.
@@ -914,7 +924,11 @@
                     }
                     else publishServers({legacy:true});
                 }
-                catalogs.forEach(subscribeTaskCatalog);
+                const subscribed = new Set();
+                catalogs.forEach((catalog, pane) => {
+                    if (!subscribed.has(catalog)) subscribeTaskCatalog(catalog, pane);
+                    subscribed.add(catalog);
+                });
                 subscriptions.forEach(function (entry) { entry.retry.cancel(); entry.retry.start(); });
                 window.dispatchEvent(new CustomEvent('live-transport-connected'));
                 return;
@@ -935,23 +949,32 @@
                 const data = frame.data;
                 const entry = Array.from(catalogs).find(([, item]) => item.id === frame.id);
                 if (!entry) return;
-                const [pane, catalog] = entry;
+                const catalog = entry[1];
                 if ((data.server || 'local') !== catalog.server || data.user !== document.documentElement.dataset.preferenceUserId) return;
                 if (data.error) {
                     catalog.error = true;
+                    catalog.snapshot = null;
+                    for (const [pane, item] of catalogs) {
+                        if (item === catalog) document.dispatchEvent(new CustomEvent('openvibely:task-catalog', {detail:{...data, pane}}));
+                    }
                     catalog.wait?.reject(Error('Could not load destination models. Choose the server again to retry.'));
                     catalog.wait = null;
                     return;
                 }
-                if (!data.html && !catalog.snapshot) return;
-                if (data.html) data.checkedFollowUps = [catalog.followUp, catalog.editingFollowUp];
+                if (data.catalog_revision && !data.models && data.catalog_revision === catalog.known?.catalog_revision) {
+                    data.models = catalog.known.models;
+                }
+                if (!data.models && !data.html && !catalog.snapshot) return;
+                if (data.models || data.html) data.checkedFollowUps = [catalog.followUp, catalog.editingFollowUp];
                 // A disabled picker may still be awaiting the first result when
                 // discovery updates this subscription. Keep its reference current.
                 Object.assign(catalog.snapshot ??= {}, data);
                 catalog.error = false;
                 catalog.wait?.resolve(catalog.snapshot);
                 catalog.wait = null;
-                document.dispatchEvent(new CustomEvent('openvibely:task-catalog', {detail:{...data, pane}}));
+                for (const [pane, item] of Array.from(catalogs)) {
+                    if (item === catalog) document.dispatchEvent(new CustomEvent('openvibely:task-catalog', {detail:{...data, pane}}));
+                }
                 return;
             }
             if (frame.event === 'provider_models_updated') {
@@ -1049,12 +1072,13 @@
             uiPending.forEach(finish => finish(null));
             modelSaves.forEach(finish => finish(false));
             window.taskCatalogEnabled = false;
+            for (const item of catalogs.values()) item.snapshot = null;
             if (window._sidebarSSE) window._sidebarSSE.taskQueue = false;
             window.dispatchEvent(new CustomEvent('live-transport-disconnected'));
             // Connection failures are not execution failures. Keep buffers and
             // offsets and replay only unapplied bytes after the new handshake.
             subscriptions.forEach(function (entry) {
-                if (entry.command.op === 'prompt_navigation') {
+                if (entry.command.op === 'prompt_navigation' || (entry.command.op === 'task_snapshot' && ['open','inspector'].includes(entry.command.mode))) {
                     entry.close();
                     notify(entry, 'error', 'Live connection interrupted');
                 } else entry.retry.cancel();
@@ -1165,6 +1189,12 @@
         promptNavigation: function(scope, mode, anchor, signal) {
             return requestSnapshot(Object.assign({}, scope, {op:'prompt_navigation', mode:mode, anchor:anchor || ''}), signal);
         },
+        // Navigation has an HTTP fallback. Do not queue it behind socket reconnects.
+        paneSnapshot(ref, mode, options, signal) {
+            if (!connected || !this.taskPanes || socket?.readyState !== WebSocket.OPEN) return null;
+            return requestSnapshot({...options, op:'task_snapshot', mode, task_pane:true,
+                project_id:ref.project_id, task_id:ref.task_id}, signal);
+        },
         taskSnapshot: function(view, mode, options, signal) {
             const taskID = view.dataset.taskId;
             const command = Object.assign({}, options, {op:'task_snapshot', mode:mode,
@@ -1220,7 +1250,7 @@
         live: function (projectID, taskID, handlers) {
             // Notification scope is independent of execution subscriptions, which
             // may stay live in the thread snapshot owner after navigation.
-            return subscribe({op: 'live', project_id: projectID, task_id: taskID || '', ...(handlers?.promptTaskIDs ? {prompt_task_ids:handlers.promptTaskIDs} : {}), ...(handlers?.alertBadge ? {alert_badge:true} : {}), ...(handlers?.taskPane ? {task_pane:true, checklist:true} : {}), ...(handlers?.timing ? {timing:true} : {}), ...(handlers?.taskState ? {task_state:true, ...sortOptions} : {})}, handlers);
+            return subscribe({op: 'live', project_id: projectID, task_id: taskID || '', ...(handlers?.promptTaskIDs ? {prompt_task_ids:handlers.promptTaskIDs} : {}), ...(handlers?.alertBadge ? {alert_badge:true} : {}), ...(handlers?.taskPane ? {task_pane:true, checklist:true} : {}), ...(handlers?.timing ? {timing:true} : {}), ...(handlers?.deferTiming ? {defer_timing:true} : {}), ...(handlers?.taskState ? {task_state:true, ...sortOptions} : {})}, handlers);
         }
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { connectionRetry.start(); }, {once: true});

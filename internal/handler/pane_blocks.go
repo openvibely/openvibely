@@ -14,48 +14,17 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/labstack/echo/v4"
+	templateui "github.com/openvibely/openvibely/web/templates"
 )
 
 const paneBlocksHeader = "X-OV-Pane-Blocks"
-
-// Split only the large repeated script and style spans. The client joins
-// alternating pieces before parsing, so this needs no HTML normalization.
-func splitPaneBlocks(html string) (parts, blocks []string) {
-	start := 0
-	for i := 0; i < len(html); i++ {
-		if html[i] != '<' {
-			continue
-		}
-		var end string
-		switch {
-		case strings.HasPrefix(html[i:], "<script"):
-			end = "</script>"
-		case strings.HasPrefix(html[i:], "<style"):
-			end = "</style>"
-		default:
-			continue
-		}
-		n := strings.Index(html[i:], end)
-		if n < 0 {
-			break
-		}
-		n += len(end)
-		if n >= 512 {
-			parts = append(parts, html[start:i])
-			blocks = append(blocks, html[i:i+n])
-			start = i + n
-		}
-		i += n - 1
-	}
-	return append(parts, html[start:]), blocks
-}
 
 func renderPaneBlocks(c echo.Context, ctx context.Context, component templ.Component) error {
 	var buf bytes.Buffer
 	if err := component.Render(ctx, &buf); err != nil {
 		return err
 	}
-	parts, blocks := splitPaneBlocks(buf.String())
+	parts, blocks := templateui.SplitPaneBlocks(buf.String(), 512)
 	if len(blocks) == 0 {
 		return c.HTMLBlob(http.StatusOK, buf.Bytes())
 	}
@@ -72,13 +41,19 @@ func renderPaneBlocks(c echo.Context, ctx context.Context, component templ.Compo
 		blocks = nil
 	}
 	header := c.Response().Header()
-	header.Set("Cache-Control", "private, no-store")
 	header.Set(paneBlocksHeader, key)
-	header.Add("Vary", "Accept-Encoding, "+paneBlocksHeader)
+	header.Add("Vary", paneBlocksHeader)
 	body := struct {
 		Parts  []string `json:"parts"`
 		Blocks []string `json:"blocks,omitempty"`
 	}{parts, blocks}
+	return writePaneJSON(c, body)
+}
+
+func writePaneJSON(c echo.Context, body any) error {
+	header := c.Response().Header()
+	header.Set("Cache-Control", "private, no-store")
+	header.Add("Vary", "Accept-Encoding")
 	// Use only an explicit, unweighted browser offer. Proxies may already
 	// compress the response or may strip Accept-Encoding.
 	for _, token := range strings.Split(c.Request().Header.Get("Accept-Encoding"), ",") {

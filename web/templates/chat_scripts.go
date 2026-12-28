@@ -30,7 +30,7 @@ func WithChatScripts(ctx context.Context, headers http.Header, fragment bool) co
 		return context.WithValue(ctx, chatScriptKey{}, ChatScriptsReady)
 	}
 	if !fragment && headers.Get("Sec-Fetch-Dest") == "document" {
-		return context.WithValue(ctx, chatScriptKey{}, ChatScriptsExternal)
+		return WithExternalChatScripts(ctx)
 	}
 	return ctx
 }
@@ -38,4 +38,9 @@ func WithChatScripts(ctx context.Context, headers http.Header, fragment bool) co
 func ChatScriptMode(ctx context.Context) scriptMode {
 	mode, _ := ctx.Value(chatScriptKey{}).(scriptMode)
 	return mode
+}
+
+// WithExternalChatScripts keeps shared JS out of detached startup templates.
+func WithExternalChatScripts(ctx context.Context) context.Context {
+	return context.WithValue(ctx, chatScriptKey{}, ChatScriptsExternal)
 }

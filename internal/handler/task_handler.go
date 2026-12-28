@@ -1084,14 +1084,7 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 	return out, nil
 }
 
-func (h *Handler) loadTaskDetailContentData(ctx context.Context, taskID string) (*taskDetailContentData, error) {
-	task, err := h.taskSvc.GetByID(ctx, taskID)
-	if err != nil {
-		return nil, err
-	}
-	if task == nil {
-		return nil, echo.NewHTTPError(http.StatusNotFound, "task not found")
-	}
+func (h *Handler) populateTaskWorkflow(ctx context.Context, task *models.Task) {
 	if task.SwarmRole == models.SwarmRoleParent {
 		if children, childErr := h.taskRepo.ListSwarmChildrenForInspection(ctx, task.ProjectID, task.ID); childErr == nil {
 			task.SwarmChildren = children
@@ -1108,9 +1101,9 @@ func (h *Handler) loadTaskDetailContentData(ctx context.Context, taskID string) 
 			task.SwarmParent = parent
 		}
 	}
+}
 
-	executionMetrics, _ := h.execRepo.GetTaskExecutionMetrics(ctx, taskID)
-	schedules, _ := h.scheduleRepo.ListByTask(ctx, taskID)
+func (h *Handler) taskPickerOptions(ctx context.Context, task *models.Task) []models.LLMConfig {
 	agents, _ := h.llmConfigRepo.ListPickerOptions(ctx)
 	if task.AgentID != nil {
 		var retainErr error
@@ -1119,6 +1112,21 @@ func (h *Handler) loadTaskDetailContentData(ctx context.Context, taskID string) 
 			applog.Infof("[handler] unable to load saved provider model: %v", retainErr)
 		}
 	}
+	return agents
+}
+
+func (h *Handler) loadTaskDetailContentData(ctx context.Context, taskID string) (*taskDetailContentData, error) {
+	task, err := h.taskSvc.GetByID(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if task == nil {
+		return nil, echo.NewHTTPError(http.StatusNotFound, "task not found")
+	}
+	h.populateTaskWorkflow(ctx, task)
+	executionMetrics, _ := h.execRepo.GetTaskExecutionMetrics(ctx, taskID)
+	schedules, _ := h.scheduleRepo.ListByTask(ctx, taskID)
+	agents := h.taskPickerOptions(ctx, task)
 	attachments, _ := h.attachmentRepo.ListByTask(ctx, taskID)
 	generated, err := h.attachmentRepo.ListGeneratedFiles(ctx, task.ProjectID, taskID)
 	if err != nil {
@@ -1164,6 +1172,9 @@ func (h *Handler) GetTask(c echo.Context) error {
 	isHTMX := isHTMX(c)
 	applog.Infof("[handler] GetTask id=%s htmx=%v", taskID, isHTMX)
 
+	if isHTMX && c.Request().Header.Get("X-Task-Pane") == "1" && (c.Request().Header.Get("X-OV-Inspector") != "" || c.Request().Header.Get("X-OV-Pane-Version") == "2") {
+		return h.getPaneSnapshot(c, taskID)
+	}
 	data, err := h.loadTaskDetailContentData(c.Request().Context(), taskID)
 	if err != nil {
 		if httpErr, ok := err.(*echo.HTTPError); ok && httpErr.Code == http.StatusNotFound {
@@ -1516,14 +1527,6 @@ func (h *Handler) resolveTaskMergeActionStateForProjectWithLocks(ctx context.Con
 	return state
 }
 
-func (h *Handler) resolveTaskMergeActionState(ctx context.Context, task *models.Task) taskMergeActionState {
-	if task == nil {
-		return taskMergeActionState{}
-	}
-	project, _ := h.projectRepo.GetByID(ctx, task.ProjectID)
-	return h.resolveTaskMergeActionStateForProject(ctx, task, project)
-}
-
 // Order snapshots on the task owner before reading Git state. SQLite updated_at
 // has second precision, and a merge and follow-up can happen in the same second.
 // Unix microseconds fit exactly in JS numbers. Keep consecutive reads monotonic.
@@ -1571,6 +1574,7 @@ func (m *mergeConfirmations) latest(taskID string) string {
 }
 
 type taskChangesWorktreeState struct {
+	ComposerAction    *composerGitAction
 	MergeConfirmation string `remote:"raw"`
 	// Remote summaries use the owner's snapshot, including any Git reconciliation
 	// that happened after the caller's initial task lookup.
@@ -1684,8 +1688,7 @@ func (h *Handler) resolveTaskChangesWorktreeState(ctx context.Context, task *mod
 	return h.taskChangesState(ctx, task, false)
 }
 
-func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, includeWorktreeSummary bool) taskChangesWorktreeState {
-	var state taskChangesWorktreeState
+func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, includeWorktreeSummary bool) (state taskChangesWorktreeState) {
 	if task == nil {
 		return state
 	}
@@ -1709,8 +1712,14 @@ func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, inclu
 		return preservedDiffOnce.val
 	}
 
-	mergeState := h.resolveTaskMergeActionState(ctx, task)
+	mergeState := h.resolveTaskMergeActionStateForProject(ctx, task, project)
 	if includeWorktreeSummary {
+		// Resolve on the worktree owner, after reconciliation and conflict checks.
+		defer func() {
+			if state.DiffOutput != "" && task.WorktreeBranch != "" && task.MergeStatus != models.MergeStatusMerged && !state.ConflictRecovery {
+				state.ComposerAction = h.composerGitAction(ctx, task, project, !state.LocalMergeUnavailable)
+			}
+		}()
 		// The Worktree panel compares committed branches only. The review below
 		// may include uncommitted edits or a saved diff from before integration.
 		state.HasWorktreeSummary = true
@@ -1936,6 +1945,9 @@ func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
 		"worktree_path":      task.WorktreePath,
 		"action_revision":    fmt.Sprintf("%s:%s:%s:%s", task.Status, task.MergeStatus, task.WorktreeBranch, task.WorktreePath),
 		"status":             task.Status, "duration": components.FormatDuration(metrics.LatestDurationMs),
+	}
+	if files > 0 {
+		summary["composer_action"] = state.ComposerAction
 	}
 	if state.HasWorktreeSummary {
 		summary["worktree_summary"] = state.WorktreeSummary
@@ -3900,31 +3912,22 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 		executions = []models.Execution{}
 		hasEarlier = false
 	}
+	if !isPoll && beforeExecID == "" && detail == nil && c.Get("newTaskThread") == true {
+		detail, err = h.loadTaskDetailContentData(ctx, taskID)
+		if err != nil {
+			return err
+		}
+	}
 	thread := h.taskThreadComponent(ctx, task, executions, hasEarlier, limit, threadRenderOptions{
-		earlier: beforeExecID != "", snapshot: isPoll, preserved: c.QueryParam("preserved_exec_ids"),
+		detail: detail, earlier: beforeExecID != "", snapshot: isPoll, preserved: c.QueryParam("preserved_exec_ids"),
 		// Opening page chat refreshes the transcript while the user can already type.
 		keepComposer: isPoll && task.Category == models.CategoryPageChat,
 	})
 	if beforeExecID != "" || isPoll {
 		return render(c, http.StatusOK, thread)
 	}
-	if task.UsesStandardTaskModel() {
-		c.Response().Header().Set("Cache-Control", "no-store")
-		choice := task.ModelChoice()
-		selection := components.TaskModelPreference{AgentID: choice}
-		if choice != models.TaskModelAuto {
-			if saved, err := actConversationModel(h, ctx, conversationModelArgs{ProjectID: task.ProjectID, TaskID: taskID, Request: conversationModelRequest{AgentID: choice}}); err == nil && saved.Saved {
-				selection.Effort, selection.Tier = saved.Effort, saved.Tier
-			}
-		}
-		c.SetRequest(c.Request().WithContext(components.WithTaskSelection(h.withTaskServerPreference(c.Request().Context(), taskID), selection)))
-	}
-	if detail == nil && c.Get("newTaskThread") == true {
-		detail, err = h.loadTaskDetailContentData(ctx, taskID)
-		if err != nil {
-			return err
-		}
-	}
+	c.Response().Header().Set("Cache-Control", "no-store")
+	c.SetRequest(c.Request().WithContext(h.taskSelectionContext(ctx, task)))
 	if detail != nil {
 		c.SetRequest(c.Request().WithContext(components.WithTaskFiles(c.Request().Context(), detail.files)))
 		if !isHTMX(c) {
@@ -3936,16 +3939,41 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 	return render(c, http.StatusOK, thread)
 }
 
+func (h *Handler) taskSelectionContext(ctx context.Context, task *models.Task) context.Context {
+	if choice := h.taskSelection(ctx, task); choice != nil {
+		return components.WithTaskSelection(h.withTaskServerPreference(ctx, task.ID), *choice)
+	}
+	return ctx
+}
+func (h *Handler) taskSelection(ctx context.Context, task *models.Task) *components.TaskModelPreference {
+	if task.UsesStandardTaskModel() {
+		choice := task.ModelChoice()
+		selection := components.TaskModelPreference{AgentID: choice}
+		if choice != models.TaskModelAuto {
+			if saved, err := actConversationModel(h, ctx, conversationModelArgs{ProjectID: task.ProjectID, TaskID: task.ID, Request: conversationModelRequest{AgentID: choice}}); err == nil && saved.Saved {
+				selection.Effort, selection.Tier = saved.Effort, saved.Tier
+			}
+		}
+		return &selection
+	}
+	return nil
+}
+
 type threadRenderOptions struct {
+	detail                          *taskDetailContentData
 	earlier, snapshot, keepComposer bool
 	preserved                       string
 }
 
+func (h *Handler) withTaskInputCards(ctx context.Context, task *models.Task, executions []models.Execution, thread templ.Component) templ.Component {
+	return components.WithThreadInputCards(thread, h.taskInputCards(ctx, task, executions))
+}
+
 // Only use the authorized task's execution window. Missing entries (including
 // failed reads) leave the normal execution-scoped browser loader enabled.
-func (h *Handler) withTaskInputCards(ctx context.Context, task *models.Task, executions []models.Execution, thread templ.Component) templ.Component {
+func (h *Handler) taskInputCards(ctx context.Context, task *models.Task, executions []models.Execution) map[string]templ.Component {
 	if h.chatInputRequestRepo == nil || task.ProjectID == "" || task.Category == models.CategoryChat {
-		return thread
+		return nil
 	}
 	ids := make([]string, 0, len(executions))
 	cards := make(map[string]templ.Component, len(executions))
@@ -3956,12 +3984,12 @@ func (h *Handler) withTaskInputCards(ctx context.Context, task *models.Task, exe
 		}
 	}
 	if len(ids) == 0 {
-		return thread
+		return nil
 	}
 	records, err := h.chatInputRequestRepo.ListByExecutions(ctx, task.ProjectID, ids)
 	if err != nil {
 		applog.Infof("[handler] task thread input requests: %v", err)
-		return thread
+		return nil
 	}
 	pending := make(map[string][]*events.ChatInputRequestEvent)
 	for _, r := range records {
@@ -3981,7 +4009,7 @@ func (h *Handler) withTaskInputCards(ctx context.Context, task *models.Task, exe
 	for id, items := range pending {
 		cards[id] = pages.ChatInputRequestCards(items)
 	}
-	return components.WithThreadInputCards(thread, cards)
+	return cards
 }
 
 func (h *Handler) taskThreadComponent(ctx context.Context, task *models.Task, executions []models.Execution, hasEarlier bool, limit int, opts threadRenderOptions) templ.Component {
@@ -3995,18 +4023,17 @@ func (h *Handler) taskThreadView(ctx context.Context, task *models.Task, executi
 	// need picker options to resolve the transcript's effective model.
 	keepComposer := opts.snapshot && opts.keepComposer
 	var agents []models.LLMConfig
-	if !keepComposer || task.AgentID == nil {
+	if opts.detail != nil {
+		agents = opts.detail.agents
+	} else if !keepComposer {
+		agents = h.taskPickerOptions(ctx, task)
+	} else if task.AgentID == nil && task.ModelSelection != models.TaskModelAuto {
 		agents, _ = h.llmConfigRepo.ListPickerOptions(ctx)
 	}
-	if !keepComposer && task.AgentID != nil {
-		var retainErr error
-		agents, retainErr = h.retainProviderModelOption(ctx, agents, *task.AgentID)
-		if retainErr != nil {
-			applog.Infof("[handler] unable to load saved provider model: %v", retainErr)
-		}
+	var chatAttachmentsByExec map[string][]models.ChatAttachment
+	if len(executions) > 0 {
+		chatAttachmentsByExec = h.loadMessageAttachmentsForTask(ctx, task, executions, "GetTaskThread")
 	}
-
-	chatAttachmentsByExec := h.loadMessageAttachmentsForTask(ctx, task, executions, "GetTaskThread")
 
 	pendingInputs := []models.ThreadInput{}
 	if h.threadInputRepo != nil {
@@ -4028,13 +4055,13 @@ func (h *Handler) taskThreadView(ctx context.Context, task *models.Task, executi
 		return components.TaskThreadEarlierMessages(task, executions, chatAttachmentsByExec, hasEarlier, limit)
 	}
 
-	renderTask := h.taskThreadRenderTaskWithEffectiveAgent(ctx, task, agents)
 	pickerDefaultAgentID := ""
-	if !keepComposer && h.projectRepo != nil {
+	if (!keepComposer || task.AgentID == nil && task.ModelSelection != models.TaskModelAuto) && h.projectRepo != nil {
 		if id, err := h.projectRepo.GetDefaultAgentConfigID(ctx, task.ProjectID); err == nil && id != nil {
 			pickerDefaultAgentID = *id
 		}
 	}
+	renderTask := taskWithEffectiveAgent(task, agents, pickerDefaultAgentID)
 	if opts.snapshot {
 		renderTask = taskThreadPollRenderTaskWithExecutionPrompt(renderTask, executions, hasEarlier)
 		preservedExecIDs := make(map[string]bool)
@@ -4063,7 +4090,14 @@ func (h *Handler) taskThreadRenderTaskWithEffectiveAgent(ctx context.Context, ta
 	if h.projectRepo != nil && strings.TrimSpace(task.ProjectID) != "" {
 		projectDefault, _ = h.projectRepo.GetDefaultAgentConfigID(ctx, task.ProjectID)
 	}
-	resolvedID := taskThreadDefaultID(agents, optionalString(projectDefault))
+	return taskWithEffectiveAgent(task, agents, optionalString(projectDefault))
+}
+
+func taskWithEffectiveAgent(task *models.Task, agents []models.LLMConfig, projectDefault string) *models.Task {
+	if task.AgentID != nil || task.ModelSelection == models.TaskModelAuto {
+		return task
+	}
+	resolvedID := taskThreadDefaultID(agents, projectDefault)
 	if resolvedID == "" {
 		return task
 	}

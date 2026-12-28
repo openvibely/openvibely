@@ -4,6 +4,151 @@
     'use strict';
     if (window.openVibelyTaskPaneHost) return;
     const notifications = new Map();
+    let paneTemplate;
+    const bindings = [];
+    const token = /OV_(TASK|PROJECT|WORKSPACE|SUFFIX|TITLE)/g;
+    // Compile owner bindings once, before any task data enters the tree.
+    function prepare(template) {
+        if (paneTemplate || !template) return;
+        const root = template.content.firstElementChild;
+        [root, ...root.querySelectorAll('*')].forEach((el, index) => {
+            for (const {name,value} of el.attributes) {
+                if (value.includes('OV_')) bindings.push({index,name,value});
+            }
+        });
+        // The stream binder renders the seed, so the inline resume script is unnecessary.
+        document.getElementById('ov-task-stream').content.querySelector('script')?.remove();
+        paneTemplate = root;
+    }
+    function control(name) {
+        return document.getElementById('ov-task-' + name).content.firstElementChild.cloneNode(true);
+    }
+    function appendMessage(view, messages, m) {
+        const pair = document.createElement('div');
+        pair.id = 'chat-execution-' + m.id;
+        pair.className = 'chat-execution-pair space-y-4';
+        Object.assign(pair.dataset, {executionPair:'true', execId:m.id, execStatus:m.status,
+            executionRevision:m.revision, startedAt:m.started, historyOrder:m.order});
+        if (m.checked) pair.dataset.skillApprovalsLoaded = view.dataset.projectId;
+        if (m.richPrompt) pair.insertAdjacentHTML('beforeend', m.richPrompt);
+        else if (m.prompt != null) {
+            const user = control('user');
+            user.querySelector('.chat-bubble-inner > div').textContent = m.prompt;
+            pair.append(user);
+        }
+        let bubble;
+        if (m.status === 'running') {
+            bubble = control('stream');
+            for (const el of bubble.querySelectorAll('[id]')) el.id = el.id.replace('OV_EXEC', m.id);
+            for (const el of bubble.querySelectorAll('[data-exec-id]')) el.dataset.execId = m.id;
+            const content = bubble.querySelector('.chat-stream-content');
+            Object.assign(content.dataset, {messagesContainer:messages.id, pausePollingTarget:view.id,
+                initialByteLength:m.offset, outputContext:m.context || '', outputContextOffsets:m.offsets || '{}'});
+            if (m.output) {
+                bubble.querySelector('[id^=streaming-thinking-]')?.remove();
+                content.classList.remove('hidden');
+                bubble.querySelector('[id^=streaming-dots-]')?.classList.remove('hidden');
+            }
+        } else if (['completed','failed','cancelled'].includes(m.status)) {
+            pair.setAttribute('hx-preserve', 'true');
+            bubble = control(m.status === 'completed' ? 'answer' : 'error');
+            const alert = bubble.querySelector('[data-terminal-error]');
+            if (alert) {
+                const text = m.status === 'cancelled' ? 'Cancelled' : m.error;
+                if (text) alert.textContent = 'Error: ' + text;
+                else alert.remove();
+                if (!m.output) bubble.querySelector('.chat-stream-content').remove();
+            }
+        }
+        if (bubble) {
+            const content = bubble.querySelector('.chat-stream-content');
+            if (content) Object.assign(content.dataset, {rawContent:m.output, rawRevision:m.rawRevision, outputWindow:m.window || ''});
+            pair.append(bubble);
+        }
+        if (m.plan) {
+            const plan = control('plan');
+            Object.assign(plan.querySelector('.chat-stream-content').dataset, {rawContent:m.plan, rawRevision:m.planRevision});
+            pair.append(plan);
+        }
+        if (m.cards) pair.insertAdjacentHTML('beforeend', m.cards);
+        messages.append(pair);
+    }
+    function instantiate(pane, p) {
+        const root = paneTemplate.cloneNode(true);
+        const nodes = [root, ...root.querySelectorAll('*')];
+        const values = {OV_TASK:p.task, OV_PROJECT:p.project, OV_WORKSPACE:pane.workspace || p.project,
+            OV_SUFFIX:p.suffix, OV_TITLE:p.title};
+        for (const {index,name,value} of bindings) nodes[index].setAttribute(name, value.replace(token, key => values[key]));
+        root.dataset.paneClone = 'true';
+        root.querySelector('[data-breadcrumb-title]').textContent = p.title;
+        const view = root.querySelector('[data-task-thread-view]');
+        Object.assign(view.dataset, {taskStatus:p.status, taskCategory:p.category, taskAgent:p.model,
+            taskAgentDefinition:p.agent, threadRevision:p.revision});
+        const messages = view.querySelector('[data-chat-transcript]');
+        if (p.messages.length || p.pending || p.indicator) {
+            messages.innerHTML = p.header || '';
+            for (const m of p.messages) appendMessage(view, messages, m);
+            if (p.indicator) messages.insertAdjacentHTML('beforeend', p.indicator);
+        }
+        else if (p.header) messages.insertAdjacentHTML('afterbegin', p.header);
+        if (!p.messages.length) delete messages.dataset.transcriptHydrating;
+        if (p.pending) view.querySelector('[data-pending-thread-inputs]').outerHTML = p.pending;
+        const form = view.querySelector('form.chat-input-container');
+        const picker = form.querySelector('.chat-model-select');
+        picker.dataset.currentValue = form.querySelector('[name=agent_id]').value = p.model || p.selection?.agent_id || 'auto';
+        picker.querySelector('.chat-custom-select-label').textContent = 'Loading models…';
+        picker.dataset.paneCatalog = 'true';
+        if (p.selection) Object.assign(picker.dataset, {savedAgent:p.selection.agent_id,
+            savedEffort:p.selection.reasoning_effort, savedTier:p.selection.service_tier});
+        else delete picker.dataset.rememberTaskModel;
+        const server = root.querySelector('[data-task-server-switch]');
+        if (!p.movable) {
+            server?.remove();
+            form.querySelector('[data-task-server-picker]')?.remove();
+        } else if (server) {
+            server.dataset.currentServer = p.server || 'local';
+            if (p.preferredServer) {
+                server.dataset.preferredServer = p.preferredServer;
+                form.querySelector('[data-composer-server]').dataset.placeholder = p.preferredName;
+                form.querySelector('[data-task-server-picker]').hidden = false;
+            }
+            if (p.server) {
+                form.querySelector('[data-task-server-picker]').hidden = false;
+                const machines = document.querySelectorAll('[data-project-catalog-servers] option');
+                server.dataset.currentServerName = Array.from(machines).find(el => el.value === p.server)?.textContent || 'Remote server';
+            }
+        }
+        if (p.stop) {
+            const action = form.querySelector('[data-composer-running]');
+            const stop = control('stop');
+            stop.setAttribute('hx-post', p.stop);
+            action.replaceChildren(stop);
+            Object.assign(action.dataset, {composerRunning:'true', activeTurnId:p.turn, composerStopEndpoint:p.stop});
+            if (p.turn) {
+                const input = document.createElement('input');
+                Object.assign(input, {type:'hidden', name:'expected_turn_id', value:p.turn});
+                form.append(input);
+            }
+        }
+        return root;
+    }
+    function connect(element, root) {
+        element.replaceChildren(root);
+        const runtime = root.querySelector('[id^=task-thread-runtime-]');
+        const server = root.querySelector('[data-task-server-switch]');
+        window.ovBindTaskBreadcrumb(root);
+        if (server) window.ovBindTaskServer(server);
+        window.ovInitChatComposer(root.querySelector('form.chat-input-container'));
+        window.ovBindTaskEvents(runtime);
+        window.ovBindTaskTranscript(runtime);
+        window.ovBindTaskPage(root);
+        window.ovBindTaskWorkspace(root);
+        const detail = {target:element, elt:root};
+        window.htmx.trigger(element, 'htmx:afterSwap', detail);
+        window.htmx.process(root);
+        window.htmx.trigger(root, 'htmx:load', detail);
+        window.htmx.trigger(element, 'htmx:afterSettle', detail);
+    }
     const taskEvents = ['task_files_changed', 'task_deleted', 'task_board_updated', 'task_status_changed', 'task_category_changed', 'task_thread_execution_started', 'task_thread_execution_running', 'task_lifecycle_execution_changed', 'task_thread_input_applied', 'task_thread_input_queued', 'task_thread_input_steered', 'task_thread_input_edited', 'task_thread_input_cancelled', 'task_reviews_changed', 'task_chain_changed', 'task_schedule_changed', 'task_goal_updated', 'task_goal_paused', 'task_goal_resumed', 'task_goal_cleared', 'task_goal_evaluated', 'task_goal_followup_queued', 'skill_dependency_progress', 'skill_dependency_approval'];
     const chatEvents = ['chat_new_message', 'chat_response_done', 'chat_turn_steered', 'chat_thread_input_applied', 'chat_thread_input_cancelled', 'chat_user_input_requested', 'chat_user_input_resolved', 'mixture_progress'];
     const fileEvents = ['diff_snapshot', 'file_modified', 'file_deleted'];
@@ -20,6 +165,7 @@
         return !!exec && !!pane.element.querySelector('[data-execution-pair][data-exec-id="' + CSS.escape(exec) + '"]');
     }
     window.openVibelyTaskPaneHost = {
+        prepare,
         handlesLiveEvent(data, type) {
             if (executionQuestion(data, type)) return Array.from(notifications.values()).some(pane => matches(pane, data, type));
             const pane = notifications.get(data.task_id);
@@ -117,6 +263,8 @@
             function setPaneHidden(pane, hidden) {
                 if (pane.element.hidden === hidden) return;
                 if (hidden) {
+                    // An explicitly open tab still owns its initial request. retain()
+                    // immediately discards and aborts incomplete sidebar panes.
                     if (pane.loaded) pane.request?.abort();
                     window.openVibelyThreadController?.detachWithin(pane.element);
                 }
@@ -174,6 +322,7 @@
                 notifications.set(pane.ref.task_id, pane);
                 pane.live = window.openVibelyLive.live(pane.ref.project_id, pane.ref.task_id, {
                     timing: true,
+                    deferTiming: !!pane.element.querySelector('[data-deferred-panel="details"]'),
                     taskPane: true,
                     listeners,
                     onopen() {
@@ -217,8 +366,13 @@
                 const view = root.querySelector('[data-task-thread-view]');
                 return !!(root.querySelector('[data-task-pane-complete]') && view?.querySelector('[data-chat-transcript]') && view.querySelector('[name="message"]'));
             }
-            function mount(pane, html) {
-                window.htmx.swap(pane.element, html, {swapStyle: 'innerHTML', settleDelay: 0});
+            function mount(pane, html, cloned = false) {
+                if (typeof html !== 'string') connect(pane.element, html);
+                else if (cloned) {
+                    const template = document.createElement('template');
+                    template.innerHTML = html;
+                    connect(pane.element, template.content.firstElementChild);
+                } else window.htmx.swap(pane.element, html, {swapStyle: 'innerHTML', settleDelay: 0});
                 pane.loaded = true;
                 if (pane.origin) pane.element.querySelector('[data-task-pane]')?.updateTaskBreadcrumb?.(pane.origin);
                 startNotifications(pane);
@@ -237,19 +391,20 @@
             // Keep only server markup, never a serialized live editor or upload state.
             // An absolute URL distinguishes pane markup from standalone page entries.
             function savePane(cache, key, ref, template, html) {
-                const messages = template.content.querySelector('[data-chat-transcript]');
+                const messages = (template.content || template).querySelector('[data-chat-transcript]');
                 if (!messages || messages.hasAttribute('data-prompt-history')) {
                     cache.pages.delete(key);
                     return;
                 }
                 if (messages.querySelectorAll(':scope > [data-execution-pair]').length > 5) {
+                    if (!template.content) return;
                     if (!window.pruneChatExecutionWindow) return;
                     messages.dataset.windowLimit = '5';
                     window.pruneChatExecutionWindow(messages);
                     html = template.innerHTML;
                 }
                 const executionIDs = Array.from(messages.querySelectorAll('[data-execution-pair]'), pair => pair.dataset.execId);
-                cache.pages.set(key, {html, time:Date.now(), sources:[], virtual:[], executionIDs,
+                cache.pages.set(key, {html, cloned:!!template.dataset?.paneClone, time:Date.now(), sources:[], virtual:[], executionIDs,
                     threadKey:cache.threadKey(ref.project_id, ref.task_id),
                     runKeys:executionIDs.map(id => cache.runKey(ref.project_id, id))});
                 cache.sweep();
@@ -267,9 +422,16 @@
                 const key = url.href;
                 const cache = window.openVibelyThreadCache;
                 if (cache?.pages.has(key)) cache.sweep();
-                const cached = cache?.pages.get(key);
+                let cached = cache?.pages.get(key);
+                if (cache && cached && cached.threadKey !== cache.threadKey(pane.ref.project_id, pane.ref.task_id)) {
+                    cache.pages.delete(key);
+                    cached = null;
+                }
                 // Retry incomplete refreshes on the next visit, keeping the editor mounted.
                 pane.refreshPending = pane.loaded || !!cached;
+                const memory = !pane.loaded && !cached && paneTemplate && cache?.restorePane?.(pane.ref);
+                const boardTask = () => window.openVibelyTasks?.tasks.get(pane.ref.task_id);
+                const initialTask = boardTask();
                 let reconcilePanels;
                 try {
                     if (pane.loaded) {
@@ -278,7 +440,10 @@
                         reconcilePanels = window.openVibelyTaskWorkspaces.get(root)?.preparePanelRefresh();
                     } else if (cached) {
                         cached.time = Date.now();
-                        reconcilePanels = mount(pane, cached.html)?.preparePanelRefresh();
+                        reconcilePanels = mount(pane, cached.html, cached.cloned)?.preparePanelRefresh();
+                    } else if (memory) {
+                        pane.refreshPending = true;
+                        reconcilePanels = mount(pane, instantiate(pane, memory))?.preparePanelRefresh();
                     } else {
                         const loading = document.createElement('div');
                         loading.className = 'task-pane-loading';
@@ -286,49 +451,123 @@
                         loading.setAttribute('aria-label', 'Loading conversation');
                         pane.element.replaceChildren(loading);
                     }
-                    let response;
-                    const previous = bundle;
-                    try {
-                        response = await fetch(url, {signal: request.signal, headers: {'HX-Request': 'true', 'X-Task-Pane': '1', 'X-OV-Pane-Blocks': previous?.key || 'init'}, credentials: 'same-origin'});
-                    } catch (error) {
-                        // A transport failure need not displace an already usable draft.
-                        if (pane.loaded) return;
-                        throw error;
+                    const preview = pane.element.querySelector('[data-task-thread-view]');
+                    const previewModel = cached || memory
+                        ? preview?.querySelector('.chat-model-select')?.dataset.currentValue
+                        : preview?.dataset.taskAgent || 'auto';
+                    let html, snapshot;
+                    if (document.readyState === 'loading' && !window.ovInitChatComposer) {
+                        await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, {once:true}));
+                        if (disposed || request.signal.aborted) return;
                     }
-                    if (disposed || request.signal.aborted || !pane.element.isConnected) return;
-                    if (!response.ok) {
-                        if (pane.loaded && response.status >= 500) return;
-                        throw new Error('Conversation unavailable');
-                    }
-                    // A saved tab may have moved before its first mount. This fetch
-                    // has no composer or HTMX afterRequest listener to follow it.
-                    const moved = response.headers.get('X-Task-Location');
-                    if (moved) {
-                        cache?.pages.delete(key);
-                        const target = /^\/tasks\/((?:r-[0-9a-f]{16}-)?[0-9a-f]{32})\?/.exec(moved)?.[1];
-                        const source = response.headers.get('X-Task-Location-Source');
-                        const project = response.headers.get('X-Task-Handoff-Project');
-                        if (source === pane.ref.task_id && project && target && target.slice(-32) === source.slice(-32) &&
-                            window.openVibelyTaskTabs?.moveTask(source, target, project)) return;
-                        throw new Error('Conversation move could not be verified');
-                    }
-                    let html;
-                    try {
-                        const key = response.headers.get('X-OV-Pane-Blocks');
-                        if (!key) html = await response.text();
-                        else {
-                            const {parts, blocks} = await response.json();
-                            const shared = blocks || (previous?.key === key && previous.blocks);
-                            if (!Array.isArray(shared) || parts.length !== shared.length + 1) throw new Error('Invalid task pane');
-                            html = parts.map((part, i) => part + (shared[i] || '')).join('');
-                            if (blocks && !request.signal.aborted) bundle = {key, blocks};
+                    const scripts = window.ovInitChatComposer && window.cleanAssistantMessages && window.ovModelPicker
+                        ? document.querySelector('script[data-chat-version]')?.dataset.chatVersion : '';
+                    const bootstrap = paneTemplate && window.ovInitChatComposer && (!pane.loaded || pane.element.querySelector('[data-pane-clone]'));
+                    if (bootstrap) {
+                        try {
+                            const reply = await window.openVibelyLive?.paneSnapshot?.(pane.ref, 'open', {}, request.signal);
+                            if (reply && !request.signal.aborted) snapshot = reply;
                         }
-                    } catch (error) {
-                        // A download can fail after successful headers. Leave the refresh pending.
-                        if (pane.loaded) return;
-                        throw error;
+                        catch (_) { /* Retry through the task route, including move handoffs. */ }
+                        if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                    }
+                    if (!snapshot) {
+                        let response;
+                        const previous = bundle;
+                        try {
+                            const headers = {'HX-Request':'true', 'X-Task-Pane':'1', 'X-OV-Pane-Blocks':previous?.key || 'init'};
+                            if (bootstrap) headers['X-OV-Pane-Version'] = '2';
+                            if (scripts) headers['X-OV-Chat-Scripts'] = scripts;
+                            response = await fetch(url, {signal: request.signal, headers, credentials:'same-origin'});
+                        } catch (error) {
+                            // A transport failure need not displace an already usable draft.
+                            if (pane.loaded) return;
+                            throw error;
+                        }
+                        if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                        if (!response.ok) {
+                            if (pane.loaded && response.status >= 500) return;
+                            throw new Error('Conversation unavailable');
+                        }
+                        // A saved tab may have moved before its first mount. This fetch
+                        // has no composer or HTMX afterRequest listener to follow it.
+                        const moved = response.headers.get('X-Task-Location');
+                        if (moved) {
+                            cache?.pages.delete(key);
+                            cache?.invalidatePane?.(cache.threadKey(pane.ref.project_id, pane.ref.task_id));
+                            const target = /^\/tasks\/((?:r-[0-9a-f]{16}-)?[0-9a-f]{32})\?/.exec(moved)?.[1];
+                            const source = response.headers.get('X-Task-Location-Source');
+                            const project = response.headers.get('X-Task-Handoff-Project');
+                            if (source === pane.ref.task_id && project && target && target.slice(-32) === source.slice(-32) &&
+                                window.openVibelyTaskTabs?.moveTask(source, target, project)) return;
+                            throw new Error('Conversation move could not be verified');
+                        }
+                        try {
+                            const key = response.headers.get('X-OV-Pane-Blocks');
+                            if (response.headers.get('X-OV-Pane-Version') === '2') snapshot = await response.json();
+                            else if (!key) html = await response.text();
+                            else {
+                                const {parts, blocks} = await response.json();
+                                const shared = blocks || (previous?.key === key && previous.blocks);
+                                if (!Array.isArray(shared) || parts.length !== shared.length + 1) throw new Error('Invalid task pane');
+                                html = parts.map((part, i) => part + (shared[i] || '')).join('');
+                                if (blocks && !request.signal.aborted) bundle = {key, blocks};
+                            }
+                        } catch (error) {
+                            // A download can fail after successful headers. Leave the refresh pending.
+                            if (pane.loaded) return;
+                            throw error;
+                        }
                     }
                     if (disposed || request.signal.aborted || !pane.element.isConnected) return;
+                    if (snapshot) {
+                        // A send, disconnect or live event can invalidate the preview
+                        // while this request is in flight. Keep the active editor.
+                        if ((cached && cache.pages.get(key) !== cached) || (memory && !memory.current())) return;
+                        let p = snapshot.pane;
+                        if (p?.task !== pane.ref.task_id || p.project !== pane.ref.project_id || !Array.isArray(p.messages)) throw Error('Invalid pane owner');
+                        // A live edit can arrive after the server captured this window. Keep the
+                        // newer assignment in both the composer and the remembered snapshot.
+                        const latest = boardTask();
+                        if (initialTask && latest) {
+                            const changedModel = initialTask.model_id !== latest.model_id;
+                            if (p.selection && (changedModel || initialTask.reasoning_effort !== latest.reasoning_effort ||
+                                initialTask.service_tier !== latest.service_tier)) {
+                                const agent = latest.model_id || 'auto';
+                                p = {...p, model:agent === p.selection.agent_id ? p.model : latest.model_id || '',
+                                    selection:{agent_id:agent, reasoning_effort:latest.reasoning_effort || '', service_tier:latest.service_tier || ''}};
+                            } else if (!p.selection && (changedModel || (latest.model_auto && !initialTask.model_auto))) {
+                                // An unchanged empty swarm assignment can still inherit a project default.
+                                p = {...p, model:latest.model_id || ''};
+                            }
+                        }
+                        if (!pane.loaded) {
+                            const root = instantiate(pane, p);
+                            if (cache) savePane(cache, key, pane.ref, root, root.outerHTML);
+                            mount(pane, root);
+                        } else {
+                            const view = pane.element.querySelector('[data-task-thread-view]');
+                            if (view.dataset.threadRevision !== p.revision) {
+                                cache?.pages.delete(key);
+                                window.reconcileTaskThreadState?.(p.task);
+                            }
+                            const controller = window.openVibelyTaskWorkspaces.get(pane.element.querySelector('[data-task-workspace-root]'));
+                            if (!pane.pendingTitle) controller?.applyTabTitle(p.title);
+                            const picker = view.querySelector('.chat-model-select');
+                            const choice = p.selection;
+                            // Only replace the original preview, never a local choice made during the read.
+                            if (picker && !choice && picker.dataset.currentValue === previewModel && previewModel !== (p.model || 'auto')) {
+                                window.ovModelPicker?.applyTaskModel(picker, p.model || 'auto', '');
+                            }
+                            if (picker && choice && (picker.dataset.savedAgent !== choice.agent_id ||
+                                picker.dataset.savedEffort !== choice.reasoning_effort || picker.dataset.savedTier !== choice.service_tier)) {
+                                window.ovModelPicker?.applyTaskModel(picker, choice.agent_id, '', choice.reasoning_effort, choice.service_tier);
+                            }
+                        }
+                        cache?.rememberPane?.(p);
+                        pane.refreshPending = false;
+                        return;
+                    }
                     const template = document.createElement('template');
                     template.innerHTML = html;
                     const root = template.content.querySelector('[data-task-pane][data-task-id]');
@@ -363,6 +602,7 @@
                 } catch (error) {
                     if (disposed || request.signal.aborted || !pane.element.isConnected) return;
                     cache?.pages.delete(key);
+                    cache?.invalidatePane?.(cache.threadKey(pane.ref.project_id, pane.ref.task_id));
                     if (pane.loaded) {
                         clearPane(pane);
                         pane.loaded = false;
@@ -424,14 +664,16 @@
                     for (const [id, title] of titles) {
                         const pane = panes.get(id);
                         if (!pane) continue;
-                        if (!pane.loaded) pane.pendingTitle = title;
-                        else window.taskWorkspaceFor(pane.element.querySelector('[data-task-workspace-root]'))?.applyTabTitle(title);
+                        if (!pane.loaded || pane.request) pane.pendingTitle = title;
+                        if (pane.loaded) window.taskWorkspaceFor(pane.element.querySelector('[data-task-workspace-root]'))?.applyTabTitle(title);
                     }
                 },
                 handoff(taskID, ref, tab) {
                     const pane = panes.get(taskID);
                     if (disposed || !pane) return;
                     panes.delete(taskID);
+                    const cache = window.openVibelyThreadCache;
+                    cache?.invalidatePane?.(cache.threadKey(pane.ref.project_id, taskID));
                     discard(ref.task_id);
                     if (pane.element.hidden) { cleanup(pane); return; }
                     // Reuse the slot without hiding or reparenting its neighbor.

@@ -254,7 +254,7 @@ templ TaskServerSwitch(taskID, projectID string) {
       if(root&&target!==root.dataset.taskId)handleMove(root,target,xhr.getResponseHeader('X-Task-Handoff-Project'));
      });
     }
-    const root=document.currentScript?.closest('[data-task-server-switch]');
+    window.ovBindTaskServer=function(root){
     if(!root||root._taskServerSwitchBound)return;
     root._taskServerSwitchBound=true;
     const form=root.closest('form'),button=form?.querySelector('[data-composer-server]');if(!button)return;
@@ -292,7 +292,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      try{
       const snapshot=cached?{html:cached}:await fetchModels();
       if(token!==modelRequest||!root.isConnected)return;
-      picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=snapshot.html;
+      picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=window.ovModelPicker.catalogHTML(snapshot);
       if(destination===current){
        // Give restore a valid catalog entry while it loads the original task selection.
        window._setChatCustomSelectValue(picker,picker.dataset.savedAgent||'default');
@@ -457,6 +457,8 @@ templ TaskServerSwitch(taskID, projectID string) {
     root._applyServers=applyServers;
     button._retryServers=()=>{if(!window.watchServerCatalog||window.watchServerCatalog(true)?.legacy)legacyServers();else status('loading');};
     applyServers(window.watchServerCatalog?window.watchServerCatalog():{legacy:true});
+    };
+    if(!document.currentScript.dataset.paneShared)window.ovBindTaskServer(document.currentScript.closest('[data-task-server-switch]'));
    })();
   </script>
  </div>

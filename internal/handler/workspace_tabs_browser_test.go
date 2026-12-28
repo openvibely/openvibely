@@ -143,18 +143,30 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 		if r.URL.Path == "/test/background-input" {
 			var err error
 			switch r.URL.Query().Get("type") {
-			case "settings":
+			case "settings", "initial":
+				initial := r.URL.Query().Get("type") == "initial"
+				goal := "Updated goal"
+				if initial {
+					goal = "Initial goal"
+				}
 				ctx := models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
-				if _, err := owners[1].taskGoalSvc.SetGoal(ctx, tasks[1].ID, "Updated goal", service.GoalOptions{Actor: "user"}); err != nil {
+				if _, err := owners[1].taskGoalSvc.SetGoal(ctx, tasks[1].ID, goal, service.GoalOptions{Actor: "user"}); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
+				}
+				if initial {
+					break
 				}
 				if err := owners[1].scheduleRepo.Create(ctx, &models.Schedule{TaskID: tasks[1].ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
 				}
-			case "output":
-				file := &models.GeneratedFile{ProjectID: projects[1].ID, ExecutionID: executions[1].ID, FileName: "report.pdf", FilePath: filepath.Join(t.TempDir(), "report.pdf"), MediaType: "application/pdf", FileSize: 42}
+			case "output", "before-files":
+				name := "report.pdf"
+				if r.URL.Query().Get("type") == "before-files" {
+					name = "earlier.pdf"
+				}
+				file := &models.GeneratedFile{ProjectID: projects[1].ID, ExecutionID: executions[1].ID, FileName: name, FilePath: filepath.Join(t.TempDir(), name), MediaType: "application/pdf", FileSize: 42}
 				if err := owners[1].attachmentRepo.CreateGeneratedFile(bootstrapRequest(r).Context(), file); err != nil {
 					http.Error(w, err.Error(), 500)
 					return
@@ -304,6 +316,12 @@ const workspaceTabsRealBrowserScript = `
  const root=i=>Array.from(document.querySelectorAll('[data-task-pane]')).find(el=>el.dataset.taskId===refs[i].task_id);
  const form=i=>root(i)?.querySelector('form[id^="task-thread-form"]');
  const input=i=>form(i)?.querySelector('ov-editor');
+ const reveal=async(i,name,selector)=>{
+  const controller=window.taskWorkspaceFor(root(i));
+  input(i).focus();controller.openPanel(name,false,false);
+  await wait(()=>root(i).querySelector(selector),'first reveal '+i+' '+name);
+  controller.closePanel(false,false);
+ };
  await wait(()=>window.openVibelyTaskTabs,'tab controller');
  const subscriptions=[], nativeLive=window.openVibelyLive.live;
  window.openVibelyLive.live=function(project,task,handlers){
@@ -321,6 +339,27 @@ const workspaceTabsRealBrowserScript = `
  await wait(async()=>Number(await (await fetch('/test/notifications-count')).text())===2,'two task-owned notification subscriptions');
  // While another tab is visible, the execution stream must keep
  // the cached conversation's questions current without reloading it on return.
+ if([0,1].some(i=>root(i).querySelector('[data-task-files],[data-chain-form],[data-detail-property],[data-schedule-next-run]')))throw Error('mounted hidden inspector');
+ for(const i of [0,1]){
+  const {task_id:id,project_id:project}=refs[i];
+  const turn=form(i).querySelector('[name=expected_turn_id]')?.value;
+  const stop=form(i).querySelector('[aria-label="Stop response"]')?.getAttribute('hx-post');
+  const server=/^r-([a-f0-9]{16})-/.exec(project)?.[1]||'local';
+  if(!turn||!stop?.includes('/tasks/'+id+'/cancel')||!stop.includes('expected_turn_id='+turn)||
+     form(i).elements.server_id.value!==server||form(i).getAttribute('hx-post')!=='/tasks/'+id+'/thread?project_id='+project||
+     form(i).dataset.steerEndpoint!=='/tasks/'+id+'/thread/steer?project_id='+project)throw Error('turn destination '+i+' '+stop);
+ }
+ if(!(await fetch('/test/background-input?type=before-files')).ok)throw Error('initial external file');
+ if(!(await fetch('/test/background-input?type=initial')).ok)throw Error('initial external goal');
+ for(const i of [0,1]){
+  await reveal(i,'details','[data-detail-property]');
+  await reveal(i,'schedules','[id^=task-schedule-panel]');
+  await reveal(i,'chaining','[data-chain-form]');
+  await reveal(i,'attachments','[data-task-files]');
+ }
+ await wait(()=>root(1).querySelector('[data-detail-editor="goal"][data-value="Initial goal"]'),'first reveal includes earlier goal');
+ await wait(()=>root(1).querySelector('[data-task-files]').innerHTML.includes('earlier.pdf'),'first reveal includes earlier files');
+ if(root(0).querySelector('[data-task-files]').innerHTML.includes('earlier.pdf'))throw Error('file crossed owners');
  const savedPair=openVibelyTaskTabs.snapshot().selected;
  const cached=root(1), exec=cached.querySelector('[data-execution-pair][data-exec-id]');
  await wait(()=>exec?.dataset.skillApprovalsLoaded===refs[1].project_id,'initial question check');
@@ -497,6 +536,7 @@ const workspaceTabsRealBrowserScript = `
  await wait(()=>control(0,'task-details-panel').hidden&&control(1,'task-details-panel').hidden,'closed inspector stays closed');
  // Each saved follow-up editor must still target its own pane on the next edit.
  const chainForm=i=>root(i).querySelector('[data-chain-form]');
+ for(const i of [0,1])await reveal(i,'chaining','[data-chain-form]');
  const chainTargets=refs.map((_,i)=>chainForm(i).getAttribute('hx-target'));
  for(const [i,model] of [[0,'left'],[1,'right'],[1,'right-edited'],[0,'left-edited']]){
   input(i).focus();
@@ -582,6 +622,7 @@ const workspaceTabsRealBrowserScript = `
  if(!openVibelyTaskTabs.drop(refs[0],target.x+40,target.y+40,refs[1]))throw Error('restore split for timing');
  await wait(()=>form(0)&&form(1),'two panes for timing');
  // Exercise real timing notifications for both owners without reloading the inspector.
+ for(const i of [0,1])await reveal(i,'details','[data-time-value]');
  const ticking=i=>!!root(i).querySelector('[data-time-value][data-execution-elapsed-ms]');
  await wait(()=>ticking(0)&&ticking(1),'both clocks running');
  for(const [side,status] of [[1,'completed'],[0,'completed'],[0,'running'],[1,'running']]) {
@@ -617,6 +658,7 @@ const workspaceTabsRealBrowserScript = `
  const area=document.getElementById('main-content').getBoundingClientRect();
  if(!openVibelyTaskTabs.drop(refs[0],area.x+40,area.y+40,refs[1]))throw Error('restore split for inspector');
  await wait(()=>form(0)&&form(1),'inspector split');
+ for(const i of [0,1])await reveal(i,'details','[data-detail-property]');
  input(1).dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));input(1).focus();
  if(control(1,'task-details-panel').hidden)document.querySelector('[data-task-group-toggle]:not([hidden])').click();
  await wait(()=>!control(1,'task-details-panel').hidden,'inspect other project');
@@ -671,3 +713,52 @@ const workspaceTabsRealBrowserScript = `
  await fetch('/browser-result',{method:'POST',body:'pass'});
 })().catch(error=>fetch('/browser-result',{method:'POST',body:String(error.stack||error)}));
 `
+
+func TestRemoteSwarmCatalogUpdatesInChrome(t *testing.T) {
+	chrome := handlerTestChromePath(t)
+	hub := &remote.Hub{}
+	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})
+	env := wireTestHandler(t, stores, testHandlerOptions{broadcaster: events.NewBroadcaster()})
+	env.Handler.SetRemote(hub, nil)
+	t.Cleanup(hub.Shutdown)
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	sid, _ := signInTwoUsers(t, env.Handler, env.Echo, srv.URL)
+	hub.Close("bob", sid)
+	project := createProject(t, owner, "Remote swarm")
+	agent := createAgent(t, owner.llmConfigRepo)
+	var refs []map[string]string
+	for _, role := range []models.SwarmRole{models.SwarmRoleParent, models.SwarmRoleWorker} {
+		task := createTask(t, owner, project.ID, string(role), func(task *models.Task) { task.SwarmRole = role; task.AgentID = &agent.ID })
+		refs = append(refs, map[string]string{"task_id": remoteid.ID(sid, task.ID), "project_id": remoteid.ID(sid, project.ID)})
+	}
+	raw, err := json.Marshal(refs)
+	require.NoError(t, err)
+	runner := `<script>addEventListener('load',async()=>{
+ const refs=` + string(raw) + `;
+ const wait=async(fn,label)=>{for(let i=0;i<250;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error(label)};
+ const picker=i=>document.querySelector('[data-task-pane][data-task-id="'+refs[i].task_id+'"] .chat-model-select');
+ let result='pass';try{
+ await wait(()=>window.openVibelyTaskTabs,'tabs');
+ const rect=document.getElementById('main-content').getBoundingClientRect();
+ for(const i of [0,1]){
+  openVibelyTaskTabs.drop(refs[i],i?rect.right-40:rect.left+40,rect.top+40,i?refs[0]:null);
+  await wait(()=>picker(i)?._ovModels&&!picker(i).form.dataset.modelCatalogPending,'initial catalog '+i);
+ }
+ const selected=refs.map((_,i)=>picker(i).form.elements.agent_id.value);
+ const added=await (await fetch('/test/add-model')).text();
+ for(const i of [0,1]){
+  await wait(()=>picker(i)._ovModels.some(m=>m.id===added),'missing live model in '+(i?'worker':'parent'));
+  if(picker(i).hasAttribute('data-remember-task-model')||picker(i).form.elements.agent_id.value!==selected[i])throw Error('changed swarm selection or persistence');
+ }
+ }catch(e){result=String(e.stack||e)}await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveBoardBrowser(t, chrome, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/test/add-model" {
+			added := createAgent(t, owner.llmConfigRepo, func(m *models.LLMConfig) { m.Name = "Added"; m.Model = "added-model"; m.IsDefault = false })
+			owner.broadcastProviderCatalog()
+			fmt.Fprint(w, remoteid.ID(sid, added.ID))
+			return
+		}
+		env.Echo.ServeHTTP(w, r)
+	}), "default", runner)
+}

@@ -180,7 +180,7 @@ func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
  select(picker,'`+a.ID+`');await wait(()=>!!release);
  // A second client edits only B's reasoning while the first command is still in transit.
  const pushed=new Promise(done=>document.addEventListener('openvibely:task-catalog',function watch({detail}){
-   if (!detail.html) {document.removeEventListener('openvibely:task-catalog',watch);done(detail);}
+   if (!detail.models) {document.removeEventListener('openvibely:task-catalog',watch);done(detail);}
  }));
  const task_model={server:'local',agent_id:'`+b.ID+`',model_key:'`+b.ID+`:`+b.Model+`',update:'effort',reasoning_effort:'high'};
  const response=await original('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});
@@ -352,8 +352,8 @@ func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
 	one, two := subscribe(), subscribe()
 	for _, c := range []*liveTestClient{one, two} {
 		data := snapshot(c)
-		require.Contains(t, data["html"], a.ID)
-		require.NotContains(t, data["html"], a.APIKey)
+		require.Contains(t, catalogJSON(t, data), a.ID)
+		require.NotContains(t, catalogJSON(t, data), a.APIKey)
 		require.Equal(t, "default", data["selected"])
 	}
 	ctx := targetOwnerContext(t)
@@ -371,7 +371,7 @@ func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
 	h.broadcastProviderCatalog()
 	for _, c := range []*liveTestClient{one, two, subscribe()} {
 		data := snapshot(c)
-		require.Contains(t, data["html"], b.ID)
+		require.Contains(t, catalogJSON(t, data), b.ID)
 		require.Equal(t, a.ID, data["selected"])
 		require.Contains(t, data["options"], "high")
 	}
@@ -727,7 +727,7 @@ func TestTaskModelPreferenceDelayedSocketInChrome(t *testing.T) {
  const p=await navigate('/tasks/`+task.ID+`'),a='`+a.ID+`';
  // Hold only preference delivery. The real task command must already have succeeded.
  let held;
- const hold=e=>{if(!e.detail.html && e.detail.selected===a){held=e.detail;e.stopImmediatePropagation()}};
+ const hold=e=>{if(!e.detail.models && e.detail.selected===a){held=e.detail;e.stopImmediatePropagation()}};
  document.addEventListener('openvibely:task-catalog',hold,true);
  window._setChatCustomSelectValue(p,a);
  p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:a}}));
@@ -773,7 +773,7 @@ func TestTaskModelSocketEarlierUpdateInChrome(t *testing.T) {
  const p=picker(), a='`+a.ID+`',b='`+b.ID+`';await p._ovModelState.ready;
  const select=value=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}))};
  let first,held,release,received;
- const hold=e=>{if(!e.detail.html && e.detail.selected===a){held=e.detail;e.stopImmediatePropagation()}};
+ const hold=e=>{if(!e.detail.models && e.detail.selected===a){held=e.detail;e.stopImmediatePropagation()}};
  document.addEventListener('openvibely:task-catalog',hold,true);
  const send=WebSocket.prototype.send;
  WebSocket.prototype.send=function(data){
@@ -899,7 +899,7 @@ func TestTaskModelPreferenceDelayedModelOnlyInChrome(t *testing.T) {
  await wait(()=>updated);sock.close();
  // Check the acknowledgment itself before a later catalog could repair the cache.
  document.addEventListener('openvibely:task-catalog',ev=>{
-   if(!ev.detail.html && ev.detail.selected===value) changed=true;
+   if(!ev.detail.models && ev.detail.selected===value) changed=true;
    ev.stopImmediatePropagation();
  },true);
  release();await wait(()=>done && changed);

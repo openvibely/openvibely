@@ -374,6 +374,7 @@
                     (data.type === 'task_deleted' && (record.loading || record.items.some(item => item.task_id === data.task_id) ||
                         [...(record.updates?.values() || [])].some(update => update.taskID === data.task_id))));
             if (!matches) return;
+            if (record.pane) window.openVibelyThreadCache.invalidatePane(record.threadKey);
             if (data.type === 'chat_history_cleared') {
                 clearTimeout(record.timer);
                 record.timer = null;

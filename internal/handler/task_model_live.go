@@ -2,6 +2,9 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -52,6 +55,36 @@ func taskCatalogError(ctx context.Context, cmd liveCommand) liveFrame {
 	return liveFrame{ID: cmd.ID, Event: "task_catalog", Data: map[string]any{"server": server, "user": persistence.PreferenceUser(ctx), "error": true}, catalogDone: ctx.Done()}
 }
 
+// The visible models are shared, but project defaults and task overrides are
+// contextual. Always send those even when the browser has the same model list.
+func addModelCatalog(data map[string]any, agents []models.LLMConfig, defaultID, known string) {
+	rows, _ := json.Marshal(components.PickerModels(agents))
+	revision := fmt.Sprintf("%x", sha256.Sum256(rows))
+	data["catalog_revision"] = revision
+	data["project_default"] = defaultID
+	if known != revision {
+		data["models"] = json.RawMessage(rows)
+	}
+}
+
+func (h *Handler) addInheritedControls(ctx context.Context, data map[string]any, agents []models.LLMConfig, defaultID, project, taskID string) error {
+	if taskID == "" {
+		return nil
+	}
+	var controls conversationModelResult
+	if id := taskThreadDefaultID(agents, defaultID); id != "" {
+		var err error
+		controls, err = actConversationModel(h, ctx, conversationModelArgs{
+			ProjectID: project, TaskID: taskID, Request: conversationModelRequest{AgentID: id},
+		})
+		if err != nil {
+			return err
+		}
+	}
+	data["inherited"] = controls
+	return nil
+}
+
 // Only render public picker metadata. LLMConfig itself can contain secrets.
 func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed <-chan struct{}, order *sync.Mutex, send func(liveFrame) bool) {
 	server, current, defaultID, project := cmd.ServerID, cmd.CurrentID, cmd.DefaultID, cmd.ProjectID
@@ -74,7 +107,7 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 		if full {
 			// A subscription can outlive the project's default selection.
 			if project != "" {
-				if cmd.TaskID != "" && server == "" && h.requireActionProject(ctx, project, authz.View) != nil {
+				if (cmd.TaskPane || cmd.TaskID != "") && server == "" && h.requireActionProject(ctx, project, authz.View) != nil {
 					send(taskCatalogError(ctx, cmd))
 					return
 				}
@@ -104,25 +137,11 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 		}
 		data := map[string]any{"server": server, "user": persistence.PreferenceUser(ctx)}
 		if full {
-			var html strings.Builder
-			if err := components.ComposerModelOptions(agents, defaultID).Render(ctx, &html); err != nil {
-				return
-			}
-			data["html"] = html.String()
+			addModelCatalog(data, agents, defaultID, cmd.CatalogRevision)
 			data["current_id"] = current
-			if cmd.TaskID != "" {
-				var controls conversationModelResult
-				if id := taskThreadDefaultID(agents, defaultID); id != "" {
-					var err error
-					controls, err = actConversationModel(h, ctx, conversationModelArgs{
-						ProjectID: project, TaskID: cmd.TaskID, Request: conversationModelRequest{AgentID: id},
-					})
-					if err != nil {
-						send(taskCatalogError(ctx, cmd))
-						return
-					}
-				}
-				data["inherited"] = controls
+			if err := h.addInheritedControls(ctx, data, agents, defaultID, project, cmd.TaskID); err != nil {
+				send(taskCatalogError(ctx, cmd))
+				return
 			}
 		}
 		// Keep provider discovery and rendering outside the save critical section.

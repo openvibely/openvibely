@@ -23,3 +23,13 @@ templ TaskPaneDOMScript() {
  </script>
  }
 }
+
+// Reuse the normal controls and message markup without shipping scripts with each row.
+templ TaskPaneControls() {
+ <template id="ov-task-plan"><div data-execution-plan="true" class="rounded-xl p-4"><div class="text-xs font-semibold opacity-50 mb-2">Plan</div><div class="chat-stream-content"></div></div></template>
+ <template id="ov-task-stop">@chatComposerActionButton("OV_STOP",true)</template>
+ <template id="ov-task-user">@ChatBubble("User", "")</template>
+ <template id="ov-task-answer">@ChatAssistantBubble("", nil)</template>
+ <template id="ov-task-error">@ChatBubbleError("Assistant", "error", "output")</template>
+ <template id="ov-task-stream">@ChatBubbleStreamingResume("Assistant", "", "OV_EXEC", "OV_MESSAGES", "OV_VIEW")</template>
+}

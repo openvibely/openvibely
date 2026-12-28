@@ -388,6 +388,13 @@
 		// Update a custom select button's displayed label and stored value.
 		window._setChatCustomSelectValue = function(btn, value) {
 			if (!btn) return;
+			if (btn._ovModels) {
+				const model = btn._ovModels.find(m => m.id === value);
+				if (!model) return;
+				btn.querySelector('.chat-custom-select-label').textContent = model.displayName;
+				btn.dataset.currentValue = value;
+				return;
+			}
 			var optList = btn.parentElement && btn.parentElement.querySelector('.chat-custom-select-options');
 			if (!optList) return;
 			var matchingLi = null;
@@ -401,12 +408,12 @@
 			btn.dataset.currentValue = value;
 		};
 
-		(function initChatComposer() {
+		(function initChatComposer(form) {
 			window.ovInitChatComposer = initChatComposer;
 			// Find our form by walking up from the script tag
 			var script = document.currentScript;
 			var wrapper = script ? script.previousElementSibling : null;
-			var form = wrapper ? wrapper.querySelector('form.chat-input-container') : null;
+			form = form || (wrapper ? wrapper.querySelector('form.chat-input-container') : null);
 			if (!form || form.tagName !== 'FORM') return;
 			// Fragment scripts can run again while the existing composer survives.
 			// Bind once per DOM form so one drop cannot start multiple upload queues.

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -94,14 +95,21 @@ func TestConversationEffort_ChatSendQueuesSnapshot(t *testing.T) {
 }
 
 // New Task renders the destination first and loads its model options over the live socket.
-func newTaskCatalogHTML(t *testing.T, h *Handler, e *echo.Echo, page, projectID string) string {
+func newTaskCatalogJSON(t *testing.T, h *Handler, e *echo.Echo, page, projectID string) string {
 	t.Helper()
 	require.Contains(t, page, `data-project-id="`+projectID+`"`)
 	e.GET("/events/ws", h.LiveWebSocket)
 	snapshot := taskCatalogSnapshot(t, e, projectID, "")
-	html, ok := snapshot["html"].(string)
-	require.True(t, ok, "missing model catalog for %s", projectID)
-	return html
+	require.NotContains(t, snapshot, "html")
+	require.Contains(t, snapshot, "models")
+	return catalogJSON(t, snapshot)
+}
+
+func catalogJSON(t *testing.T, snapshot map[string]any) string {
+	t.Helper()
+	data, err := json.Marshal(snapshot)
+	require.NoError(t, err)
+	return string(data)
 }
 
 func taskCatalogSnapshot(t *testing.T, e *echo.Echo, projectID, currentID string) map[string]any {
@@ -139,7 +147,12 @@ func TestConversationPicker_RealPagesIncludeProviderAndEffortMetadata(t *testing
 			require.Equal(t, http.StatusOK, response.Code)
 			options := response.Body.String()
 			if strings.HasPrefix(path, "/tasks/new?") {
-				options = newTaskCatalogHTML(t, h, e, options, project.ID)
+				options := newTaskCatalogJSON(t, h, e, options, project.ID)
+				require.Contains(t, options, `"provider":"OpenAI"`)
+				require.Contains(t, options, `"provider":"Local vLLM"`)
+				require.Contains(t, options, `"defaultEffort":"high"`)
+				require.Contains(t, options, `"levels":["low","medium","high","xhigh"]`)
+				return
 			}
 			require.Contains(t, options, `data-picker-provider="OpenAI"`)
 			require.Contains(t, options, `data-picker-provider="Local vLLM"`)
@@ -188,7 +201,11 @@ func TestConversationPicker_DefaultShowsResolvedModelAndAcceptsTaskEffort(t *tes
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 			options := response.Body.String()
 			if strings.HasPrefix(tc.path, "/tasks/new?") {
-				options = newTaskCatalogHTML(t, h, e, options, project.ID)
+				options := newTaskCatalogJSON(t, h, e, options, project.ID)
+				require.Contains(t, options, `"project_default":"`+tc.id+`"`)
+				require.Contains(t, options, `"displayName":"gpt-5.5"`)
+				require.Contains(t, options, `"provider":"OpenAI"`)
+				return
 			}
 			require.Contains(t, options, `data-picker-detail="gpt-5.5 · OpenAI">Default</li>`)
 			require.Contains(t, options, `data-picker-effective-id="`+tc.id+`"`)
@@ -295,7 +312,9 @@ func TestManagedConversationPickerAndOverrides(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.Code)
 		options := response.Body.String()
 		if strings.HasPrefix(path, "/tasks/new?") {
-			options = newTaskCatalogHTML(t, h, e, options, project.ID)
+			options := newTaskCatalogJSON(t, h, e, options, project.ID)
+			require.Contains(t, options, `"levels":["high","max"]`)
+			continue
 		}
 		require.Contains(t, options, `data-picker-efforts="high,max"`)
 	}
@@ -317,4 +336,41 @@ func TestManagedConversationPickerAndOverrides(t *testing.T) {
 	response = htmxGet(e, "/tasks/"+task.ID+"/thread")
 	require.Equal(t, http.StatusOK, response.Code)
 	require.NotContains(t, response.Body.String(), `data-picker-efforts="high,max"`)
+}
+
+func TestTaskPaneCatalogRevision(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	global := createAgent(t, repo)
+	other := createAgent(t, repo, func(m *models.LLMConfig) { m.Name = "Other model"; m.IsDefault = false })
+	p := createProject(t, h, "Catalog revision")
+	task := createTask(t, h, p.ID, "Inherited")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { e.ServeHTTP(w, signedIn(r)) }))
+	defer srv.Close()
+	c := dialLive(t, srv.URL)
+	read := func(revision string) map[string]any {
+		c.send(t, liveCommand{Op: "task_catalog", ID: "pane", ProjectID: p.ID, TaskID: task.ID, CatalogRevision: revision})
+		return c.next(t, "pane", "task_catalog").Data.(map[string]any)
+	}
+	cold := read("")
+	require.NotContains(t, cold, "html")
+	require.Contains(t, catalogJSON(t, cold), global.ID)
+	require.Equal(t, global.ID, cold["inherited"].(map[string]any)["agent_id"])
+	revision := cold["catalog_revision"].(string)
+	p.DefaultAgentConfigID = &other.ID
+	require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), p))
+	warm := read(revision)
+	require.NotContains(t, warm, "models")
+	require.Equal(t, other.ID, warm["project_default"])
+	require.Equal(t, other.ID, warm["inherited"].(map[string]any)["agent_id"])
+	url := "/conversation/model-options?format=json&server_id=local&project_id=" + p.ID + "&task_id=" + task.ID + "&catalog_revision=" + revision
+	response := htmxGet(e, url)
+	require.Equal(t, http.StatusOK, response.Code)
+	var fallback map[string]any
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &fallback))
+	require.NotContains(t, fallback, "models")
+	require.Equal(t, warm["inherited"], fallback["inherited"])
+	added := createAgent(t, repo, func(m *models.LLMConfig) { m.Name = "Added model"; m.IsDefault = false })
+	fresh := read(revision)
+	require.NotEqual(t, revision, fresh["catalog_revision"])
+	require.Contains(t, catalogJSON(t, fresh), added.ID)
 }

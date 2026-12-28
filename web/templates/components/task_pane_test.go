@@ -50,3 +50,22 @@ func TestTaskPaneThreadDOMIdentity(t *testing.T) {
 		t.Fatal("legacy single-page IDs changed")
 	}
 }
+
+func TestTaskPaneBootstrapThread(t *testing.T) {
+	ctx := WithTaskPane(context.Background())
+	task := &models.Task{ID: "test", ProjectID: "default", Category: models.CategoryBacklog}
+	for _, rows := range [][]models.Execution{nil, {{ID: "row", TaskID: task.ID, Status: models.ExecCompleted, Output: "done"}}} {
+		var out strings.Builder
+		if err := TaskThreadView(task, rows, nil, nil, nil, nil, false, 5).Render(ctx, &out); err != nil {
+			t.Fatal(err)
+		}
+		markup := out.String()
+		messages, err := PaneMessages(ctx, task, rows, false, nil, nil)
+		if err != nil || len(messages) != len(rows) || (len(rows) > 0 && messages[0].Output != "done") {
+			t.Fatal("invalid pane messages", err)
+		}
+		if !strings.Contains(markup, `id="`+TaskPaneDOMID(ctx, task.ID, "task-thread-form")+`"`) {
+			t.Fatal("missing task composer")
+		}
+	}
+}

@@ -123,6 +123,22 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
   const header=row.previousElementSibling;
   assert(header?.matches('.inspector-section-header') && header.querySelector(':scope > h3')?.textContent==='Task','project must follow Task heading');
  }
+ // Exercise the live inspector on desktop and its HTTP fallback on mobile.
+ const live=window.openVibelyLive;
+ const snapshot=live.paneSnapshot;
+ const fallback=window.innerWidth<600;
+ let detailsTransport='';
+ live.paneSnapshot=async function(ref,mode,options,signal){
+  if(mode!=='inspector'||options.panel!=='details')return snapshot.call(this,ref,mode,options,signal);
+  if(fallback){detailsTransport='http';return null;}
+  const reply=await snapshot.call(this,ref,mode,options,signal);
+  if(reply?.html)detailsTransport='ws';
+  return reply;
+ };
+ window.taskWorkspaceFor(taskPane()).openPanel('details');
+ await wait(()=>taskPane().querySelector('[data-workspace-role=task-detail-metrics]'));
+ live.paneSnapshot=snapshot;
+ assert(detailsTransport===(fallback?'http':'ws'),'unexpected Details transport');
  const owner=taskPane().querySelector('[data-workspace-role=task-detail-metrics] [data-task-project]');
  assert(owner && owner.textContent.includes('` + project.Name + `'),'task owner missing from Details');
  assertProjectRow(owner);

@@ -48,7 +48,48 @@
         if (a.historyOrder !== b.historyOrder) return a.historyOrder > b.historyOrder ? -1 : 1;
         return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
     }
+    // The prompt record already has the lifetime, owner and eviction group of
+    // the conversation. Only a successful, bounded open can seed its window.
+    function paneRecord(project, task) {
+        return prompts.get(JSON.stringify({project_id:project, task_id:task, instance_id:''}));
+    }
+    function rememberPane(pane) {
+        const record = paneRecord(pane.project, pane.task);
+        if (!record) return;
+        record.pane = pane;
+        record.paneBytes = JSON.stringify(pane).length * 2;
+        scheduleSweep();
+    }
+    function invalidatePane(key) {
+        prompts.forEach(record => {
+            if (!key || key === record.threadKey) {
+                delete record.pane;
+                delete record.paneBytes;
+            }
+        });
+    }
+    function restorePane({project_id:project, task_id:task}) {
+        if (!paneRecord(project, task)?.pane) return null;
+        sweep();
+        const record = paneRecord(project, task);
+        const pane = record?.pane;
+        if (!pane || pane.task !== task || pane.project !== project) return null;
+        const messages = pane.messages.slice();
+        for (const run of runs.values()) {
+            if (run.task !== task || run.project !== project || run.terminal) continue;
+            const index = messages.findIndex(m => m.id === run.id);
+            const m = messages[index];
+            // Discovery may have found a new turn since the window was saved.
+            // Never splice a suffix, normalized seed or reset onto a different prefix.
+            if (!m || m.status !== 'running' || m.window || !run.output.startsWith(m.output) ||
+                encoder.encode(run.output).length !== run.offset || encoder.encode(m.output).length !== Number(m.offset)) return null;
+            if (run.output !== m.output) messages[index] = {...m, output:run.output, offset:String(run.offset), rawRevision:''};
+        }
+        record.time = Date.now();
+        return {...pane, messages, current:() => paneRecord(project, task)?.pane === pane};
+    }
     function discard(run) {
+        invalidatePane(group(run));
         window.releaseToolOutputState?.(run.id);
         if (run.live) suppressedExecutions.add(run.key);
         runs.delete(run.key);
@@ -161,6 +202,7 @@
         };
         stream.addEventListener('reset', event => {
             if (!current()) return;
+            invalidatePane(group(run));
             run.delta = null; run.deltaStart = -1;
             run.output = event.data;
             run.offset = stream.offset;
@@ -169,6 +211,7 @@
         });
         function finish(type, event) {
             if (!current()) return;
+            invalidatePane(group(run));
             if (type === 'error' && /^(execution not found|subscription denied|access blocked)$/.test(event.data)) {
                 window.releaseToolOutputState?.(run.id);
                 run.output = ''; run.offset = 0; run.version++;
@@ -308,6 +351,7 @@
             if (g.pinned) entry.time = Date.now();
             g.time = Math.max(g.time, entry.time);
             g.prompts.push(key);
+            g.bytes += entry.paneBytes || 0;
             g.bytes += JSON.stringify(entry.items).length * 2;
         });
         groups.forEach(g => { g.strings.forEach(value => { g.bytes += (value || '').length * 2; }); });
@@ -399,13 +443,20 @@
         suppressedThreads.clear(); suppressedExecutions.clear();
         clearTimeout(sweepTimer); sweepTimer = null;
     }
-    window.openVibelyThreadCache = {pages, runs, prompts, execution, inputState, windowExecution, sweep, discover, threadKey, runKey,
+    window.openVibelyThreadCache = {pages, runs, prompts, rememberPane, restorePane, invalidatePane, execution, inputState, windowExecution, sweep, discover, threadKey, runKey,
         source: key => runs.get(key), suppressReplay, clearChat, clear};
     document.addEventListener('htmx:afterSwap', scheduleSweep);
     document.addEventListener('htmx:historyRestore', scheduleSweep);
     window.addEventListener('live-transport-connected', connectDiscovery);
-    window.addEventListener('live-transport-disconnected', disconnectDiscovery);
-    // Local expiry only. Network discovery is driven entirely by the socket.
+    window.addEventListener('live-transport-disconnected', () => {
+        invalidatePane();
+        disconnectDiscovery();
+    });
+    for (const name of ['sse-task-event','sse-chat-live-event']) window.addEventListener(name, event => {
+        const data = event.detail;
+        if (!data?.task_id || !data.project_id) return;
+        invalidatePane(threadKey(data.project_id, data.task_id));
+    });
     const interval = setInterval(sweep, 60000);
     window.addEventListener('pagehide', () => { stopped = true; clearInterval(interval); clear(); });
     window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });

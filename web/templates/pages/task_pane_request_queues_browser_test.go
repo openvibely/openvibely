@@ -117,6 +117,15 @@ func TestBrowserFunctional_TaskPaneRequestQueues(t *testing.T) {
 		b.waitFor("both changes and action updates bypass page-wide queue", `String(!blockDone && [left,right].every(root=>root.querySelector('[data-loaded-changes="'+root.dataset.taskId+'"]') && root.querySelector('[data-run-url]')?.disabled))`, "true")
 		b.waitFor("responses preserve unique action IDs", `String(taskPaneElement(left,'task-detail-actions')!==taskPaneElement(right,'task-detail-actions') && !document.getElementById('task-detail-actions'))`, "true")
 		b.waitFor("both catalogs subscribed", `String(catalogIDs.size===2)`, "true")
+		b.evaluate(`window.siblings=[0,1].map(()=>{
+		 const pane=document.createElement('div');pane.dataset.projectId='other';document.body.append(pane);
+		 watchTaskCatalog({server:'local',defaultID:'other-model'},pane).catch(()=>{});return pane;
+		});'subscribe matching owners'`)
+		b.waitFor("matching panes add only one watch", `String(catalogIDs.size)`, "3")
+		b.evaluate(`htmx.swap(siblings[0],'',{swapStyle:'delete',settleDelay:0});'release first'`)
+		b.waitFor("second owner keeps the shared watch", `String(!siblings[0].isConnected && catalogIDs.size===3)`, "true")
+		b.evaluate(`htmx.swap(siblings[1],'',{swapStyle:'delete',settleDelay:0});'release second'`)
+		b.waitFor("last owner releases shared watch", `String(catalogIDs.size)`, "2")
 		b.evaluate(`host.retain(['right']);'close left'`)
 		b.waitFor("closed pane retained with both catalogs", `String(left.isConnected && !!left.closest('[data-retained-thread]') && catalogIDs.size===2)`, "true")
 		b.evaluate(`host.clearInactive();'evict left'`)

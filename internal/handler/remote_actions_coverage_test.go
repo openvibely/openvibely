@@ -194,6 +194,14 @@ func TestRemoteGitActions(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, saved, `"local_branch":"alternate"`)
 
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.txt"), []byte("remote change\n"), 0600))
+	require.NoError(t, service.CommitWorktreeChanges(dir, "remote summary"))
+	state, res := runAction[taskChangesWorktreeState](t, e.h, e.ctx, "changes.state", task.ID)
+	requireOK(t, res)
+	require.NotNil(t, state.ComposerAction)
+	require.True(t, state.ComposerAction.LocalAvailable)
+	require.Equal(t, prefs, state.ComposerAction.Preferences)
+
 	elig, res := runAction[changesEligibility](t, e.h, e.ctx, "changes.eligibility", changesEligibilityArgs{TaskID: task.ID, Target: "alternate"})
 	requireOK(t, res)
 	require.Equal(t, "alternate", elig.Target)

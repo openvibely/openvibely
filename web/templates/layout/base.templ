@@ -10,6 +10,8 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
+type TaskPaneTemplateKey struct{}
+
 type workspaceProjectContextKey struct{}
 
 // WithWorkspaceProject keeps navigation scope separate from an item's owner.
@@ -357,6 +359,11 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 			<script src={ static.URL("live-transport.js") }></script>
 			<script src={ static.URL("thread-snapshots.js") }></script>
             <script src={ static.URL("task-workspaces.js") }></script>
+            if ctx.Value(TaskPaneTemplateKey{}) != nil {
+                <script defer src={ static.URL("chat-model-picker.js") }></script>
+                <script defer src={ static.URL("chat-composer.js") }></script>
+                <script defer src={ static.URL("chat-rendering.js") }></script>
+            }
             <script src={ static.URL("task-pane-host.js") }></script>
             <script src={ static.URL("workspace-tabs.js") }></script>
             <script src={ static.URL("workspace-tab-controller.js") }></script>
@@ -7779,6 +7786,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
         @templateui.TaskMentionPicker()
         @templateui.Tooltips()
 		@TaskCardActionsScript()
+            if ui, ok := ctx.Value(TaskPaneTemplateKey{}).(templ.Component); ok {
+                @ui
+            }
 		</body>
 	</html>
 }

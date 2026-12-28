@@ -2040,6 +2040,11 @@ func TestHandler_MergeTaskBranch_ActiveConflictBlocksDuplicateMerge(t *testing.T
 		t.Fatal(err)
 	}
 
+	state := h.taskChangesState(ctx, task, true)
+	if !state.ConflictRecovery || state.ComposerAction != nil {
+		t.Fatal("an active conflict must expose recovery instead of a composer Git action")
+	}
+
 	form := url.Values{"merge_type": {"merge"}}
 	req := worktreeFormRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/merge", form)
 	req.Header.Set("HX-Request", "true")

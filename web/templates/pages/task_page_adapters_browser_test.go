@@ -20,13 +20,14 @@ func TestBrowserFunctional_TaskPageAdapterIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := rendered.String()
-	marker := strings.Index(html, "var taskPageRoot = document.currentScript")
-	if marker < 0 {
+	start := strings.Index(html, "window.ovBindTaskPage = function(anchor)")
+	if start < 0 {
 		t.Fatal("missing task page adapter")
 	}
-	start := strings.LastIndex(html[:marker], "(function() {")
-	end := strings.Index(html[marker:], "function copyToClipboard") + marker
-	runtime := html[start:end]
+	runtime, _, found := strings.Cut(html[start:], "function copyToClipboard")
+	if !found {
+		t.Fatal("missing end of task page adapter")
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<!doctype html><body><script>window.actions=[];window.htmx={process(button){const owner=button.closest('#task-detail-content').dataset;actions.push({url:button.getAttribute('hx-post'),task:owner.taskId,project:owner.projectId});}};</script>`)

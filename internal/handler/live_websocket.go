@@ -37,38 +37,41 @@ import (
 type liveCommand struct {
 	chatWindow *atomic.Int64 // Shared by the connection reader and project event loop.
 	// An empty task ID denotes standalone Chat, as in prompt_navigation.
-	PromptTaskIDs []string `json:"prompt_task_ids,omitempty"`
-	promptTasks   *atomic.Pointer[[]string]
-	ChatWindow    int        `json:"chat_window,omitempty"`
-	Fields        url.Values `json:"fields,omitempty"`
-	InputID       string     `json:"input_id,omitempty"`
-	Inputs        bool       `json:"inputs,omitempty"`
-	inputReads    *executionInputReads
-	AlertBadge    bool `json:"alert_badge,omitempty"`
-	badgeChanged  chan struct{}
-	TaskPane      bool           `json:"task_pane,omitempty"`
-	ModelSave     *liveModelSave `json:"model_save,omitempty"`
-	FollowUpIDs   [2]string      `json:"follow_up_ids,omitempty"` // Saved draft and open editor.
-	CurrentID     string         `json:"current_id,omitempty"`
-	DefaultID     string         `json:"default_id,omitempty"`
-	ServerID      string         `json:"server_id,omitempty"`
-	Limit         int            `json:"limit,omitempty"`
-	Preserved     string         `json:"preserved,omitempty"`
-	Timing        bool           `json:"timing,omitempty"`
-	Chat          bool           `json:"chat,omitempty"`
-	timingChanged chan struct{}
-	TaskState     bool   `json:"task_state,omitempty"`
-	Checklist     bool   `json:"checklist,omitempty"`
-	TaskOnly      bool   `json:"task_only,omitempty"` // Watch thread files independently of project notifications.
-	BacklogSort   string `json:"backlog_sort,omitempty"`
-	CompletedSort string `json:"completed_sort,omitempty"`
-	changed       chan struct{}
-	taskLoss      chan struct{}
-	updates       chan events.TaskEvent
-	resync        chan taskSortPreferences
-	AccessToken   string `json:"access_token,omitempty"`
-	Mode          string `json:"mode,omitempty"`
-	Anchor        string `json:"anchor,omitempty"`
+	PromptTaskIDs   []string `json:"prompt_task_ids,omitempty"`
+	promptTasks     *atomic.Pointer[[]string]
+	ChatWindow      int        `json:"chat_window,omitempty"`
+	Fields          url.Values `json:"fields,omitempty"`
+	InputID         string     `json:"input_id,omitempty"`
+	Inputs          bool       `json:"inputs,omitempty"`
+	inputReads      *executionInputReads
+	AlertBadge      bool `json:"alert_badge,omitempty"`
+	badgeChanged    chan struct{}
+	TaskPane        bool           `json:"task_pane,omitempty"`
+	Panel           string         `json:"panel,omitempty"`
+	ModelSave       *liveModelSave `json:"model_save,omitempty"`
+	FollowUpIDs     [2]string      `json:"follow_up_ids,omitempty"` // Saved draft and open editor.
+	CurrentID       string         `json:"current_id,omitempty"`
+	CatalogRevision string         `json:"catalog_revision,omitempty"`
+	DefaultID       string         `json:"default_id,omitempty"`
+	ServerID        string         `json:"server_id,omitempty"`
+	Limit           int            `json:"limit,omitempty"`
+	Preserved       string         `json:"preserved,omitempty"`
+	DeferTiming     bool           `json:"defer_timing,omitempty"`
+	Timing          bool           `json:"timing,omitempty"`
+	Chat            bool           `json:"chat,omitempty"`
+	timingChanged   chan struct{}
+	TaskState       bool   `json:"task_state,omitempty"`
+	Checklist       bool   `json:"checklist,omitempty"`
+	TaskOnly        bool   `json:"task_only,omitempty"` // Watch thread files independently of project notifications.
+	BacklogSort     string `json:"backlog_sort,omitempty"`
+	CompletedSort   string `json:"completed_sort,omitempty"`
+	changed         chan struct{}
+	taskLoss        chan struct{}
+	updates         chan events.TaskEvent
+	resync          chan taskSortPreferences
+	AccessToken     string `json:"access_token,omitempty"`
+	Mode            string `json:"mode,omitempty"`
+	Anchor          string `json:"anchor,omitempty"`
 	// LocalOnly keeps server-to-server subscriptions from exporting imported events.
 	LocalOnly  bool   `json:"local_only,omitempty"`
 	InstanceID string `json:"instance_id,omitempty"`
@@ -85,6 +88,7 @@ type liveCommand struct {
 	// TaskProjectID identifies the previously subscribed thread's real project,
 	// even when ProjectID is an aggregate sidebar view.
 	TaskProjectID string `json:"task_project_id,omitempty"`
+	WorkspaceID   string `json:"workspace_id,omitempty"`
 	// Read carries an "op":"read" store call from a desktop/hub client.
 	Read *remote.Read `json:"read,omitempty"`
 	// Action carries an "op":"action" server action from a desktop/hub client.
@@ -603,7 +607,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		writeFrame(liveFrame{Event: "servers_changed", Data: data})
 	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"org_id": principal.OrgID, "ui_commands": "1", "git_properties": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "server_catalog": "1", "chat_snapshots": "1", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"org_id": principal.OrgID, "ui_commands": "1", "git_properties": "1", "git_actions": "1", "execution_discovery": "1", "execution_inputs": "1", "task_catalog": "1", "server_catalog": "1", "chat_snapshots": "1", "task_panes": "2", "task_questions": "1", "version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():
@@ -857,7 +861,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 			if cmd.Op == "live" && cmd.TaskID != "" && cmd.Timing && !cmd.LocalOnly {
 				cmd.timingChanged = make(chan struct{}, 1)
-				cmd.signalTiming()
+				if !cmd.DeferTiming {
+					cmd.signalTiming()
+				}
 			}
 			if cmd.Op == "worker_capacity" {
 				cmd.changed = make(chan struct{}, 1)

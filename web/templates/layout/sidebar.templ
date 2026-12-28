@@ -36,6 +36,7 @@ func sidebarProjectDisplayName(ctx context.Context, projects []models.Project, c
 }
 
 templ Sidebar(projects []models.Project, currentProjectID string) {
+    @projectServerOptions()
 	<aside id="sidebar" class="sidebar-aside relative z-[210] lg:z-auto bg-base-100 w-64 h-screen border-r border-base-300 flex flex-col">
 		<div class="p-4 flex-1 overflow-y-auto overflow-x-hidden sidebar-inner">
 			if serverRuntimeMode(ctx) != "desktop" {
@@ -571,6 +572,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const shared = doc.getElementById('project-catalog-shared');
                         const list = document.querySelector('#project-selector-dialog [data-searchable-selector-results]');
                         if (!options || !results || !shared || !list) return;
+                        const servers = doc.querySelector('[data-project-catalog-servers]');
+                        if (servers) document.querySelector('[data-project-catalog-servers]')?.replaceWith(document.importNode(servers, true));
                         const icons = doc.getElementById('live-machine-icons');
                         if (icons) document.getElementById('live-machine-icons')?.replaceWith(document.importNode(icons, true));
                         let current = sel.value;
@@ -2108,11 +2111,7 @@ templ ProjectCatalog(projects []models.Project, currentProjectID string) {
 		@templ.JSONScript("workspace-availability", availability)
 	}
 	@liveMachineIcons()
-	<select data-project-catalog-servers>
-		for _, server := range RemoteServers(ctx) {
-			<option value={ server.ID }>{ server.Name }</option>
-		}
-	</select>
+	@projectServerOptions()
 	{{ projects = withAllProjectsOption(projects) }}
 	<select data-project-catalog-options>
 		@projectSelectorOptions(projects, currentProjectID)
@@ -2122,4 +2121,12 @@ templ ProjectCatalog(projects []models.Project, currentProjectID string) {
 	</div>
 	@templ.JSONScript("project-catalog-shared", sharedProjectMembers(ctx))
 	@templ.JSONScript("project-catalog-shared-machines", sharedProjectMachines(ctx))
+}
+
+templ projectServerOptions() {
+	<select data-project-catalog-servers hidden>
+		for _, server := range RemoteServers(ctx) {
+			<option value={ server.ID }>{ server.Name }</option>
+		}
+	</select>
 }

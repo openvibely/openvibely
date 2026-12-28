@@ -668,6 +668,7 @@
         return cache.threadKey(view.dataset.projectId, view.dataset.taskId);
     }
     function invalidatePages(threadKey) {
+        cache?.invalidatePane?.(threadKey);
         rendered.forEach((page, id) => { if (!threadKey || page.threadKey === threadKey) drop(id); });
         if (!threadKey) entries.clear();
         else entries.forEach((page, id) => {

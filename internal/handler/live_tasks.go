@@ -49,6 +49,7 @@ type liveTask struct {
 	Updated        int64               `json:"updated"`
 	Completed      int64               `json:"completed"`
 	ModelID        string              `json:"model_id,omitempty"`
+	ModelAuto      bool                `json:"model_auto,omitempty"`
 	ModelEffort    string              `json:"reasoning_effort,omitempty"`
 	ModelTier      string              `json:"service_tier,omitempty"`
 	AgentID        string              `json:"agent_id,omitempty"`
@@ -240,7 +241,11 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 		// Equal display names can still represent different inspector selections.
 		if t.AgentID != nil {
 			v.ModelID = *t.AgentID
-		} else if t.ModelSelection == models.TaskModelDefault && t.UsesStandardTaskModel() {
+		} else if !t.UsesStandardTaskModel() {
+			// Swarm defaults and Auto both omit model_id. A cached composer needs
+			// to distinguish an explicit reset from an inherited model.
+			v.ModelAuto = t.ModelSelection == models.TaskModelAuto
+		} else if t.ModelSelection == models.TaskModelDefault {
 			v.ModelID = models.TaskModelDefault
 		}
 		if v.ModelID != "" {
@@ -363,7 +368,7 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 			if t, ok := last[cmd.TaskID]; ok && len(p.Tasks)+len(p.Positions) > 0 {
 				fields := map[string]any{
 					"task_id": cmd.TaskID, "project_id": t.Project, "status": t.Status, "category": t.Category, "priority": t.Priority,
-					"model_id": t.ModelID, "model": t.Model, "agent_id": t.AgentID, "agent": t.Agent,
+					"model_id": t.ModelID, "model_auto": t.ModelAuto, "model": t.Model, "agent_id": t.AgentID, "agent": t.Agent,
 					"reasoning_effort": t.ModelEffort, "service_tier": t.ModelTier,
 					"tag_value": t.TagValue, "tag": t.Tag, "tag_class": t.TagClass,
 					"prompt": t.Prompt, "prompt_preview": t.PreviewOnly,
