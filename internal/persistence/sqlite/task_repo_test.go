@@ -61,6 +61,48 @@ func TestTaskRepo_ActiveMergeConflictOwnerIsProjectScoped(t *testing.T) {
 	}
 }
 
+func TestTaskRepo_DeleteLeadDisablesOnlySharedWorkerSchedules(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	db := testutil.NewTestDB(t)
+	tasks := NewTaskRepo(db, nil)
+	schedules := NewScheduleRepo(db)
+	lead := &models.Task{ProjectID: "default", Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning}
+	worker := &models.Task{ProjectID: lead.ProjectID, Title: "Worker", Category: models.CategoryCompleted, Status: models.StatusCompleted, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+	chain := &models.Task{ProjectID: lead.ProjectID, Title: "Follow-up", Category: models.CategoryScheduled, Status: models.StatusPending, ParentTaskID: &lead.ID}
+	for _, task := range []*models.Task{lead, worker, chain} {
+		if err := tasks.Create(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tasks.UpdateStatus(ctx, lead.ID, models.StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, task := range []*models.Task{worker, chain} {
+		if err := schedules.Create(ctx, &models.Schedule{TaskID: task.ID, RunAt: now, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	due, err := schedules.ListDue(ctx, now)
+	if err != nil || len(due) != 2 {
+		t.Fatalf("due before deletion: %v err=%v", due, err)
+	}
+	if _, deleted, err := tasks.DeleteWithCleanupManifest(ctx, lead.ID, nil); err != nil || !deleted {
+		t.Fatalf("deleted=%v err=%v", deleted, err)
+	}
+	for _, schedule := range due {
+		stored, err := schedules.ListByTask(ctx, schedule.TaskID)
+		if err != nil || len(stored) != 1 || stored[0].Enabled != (schedule.TaskID == chain.ID) {
+			t.Errorf("schedules for %s after deletion: %+v err=%v", schedule.TaskID, stored, err)
+		}
+		if schedule.TaskID == worker.ID {
+			if claimed, err := schedules.ClaimCalendarOccurrence(ctx, schedule, now, nil); err != nil || claimed {
+				t.Fatalf("stale worker occurrence claimed=%v err=%v", claimed, err)
+			}
+		}
+	}
+}
+
 func TestTaskRepo_DeleteSharedWorker(t *testing.T) {
 	for _, status := range []models.TaskStatus{models.StatusRunning, models.StatusQueued, models.StatusPending, models.StatusCompleted} {
 		t.Run(string(status), func(t *testing.T) {

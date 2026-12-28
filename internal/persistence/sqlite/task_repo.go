@@ -3036,6 +3036,13 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		return manifest, false, fmt.Errorf("cancelling shared worker before deletion: %w", err)
 	}
 	if len(manifest.SwarmChildTaskIDs) > 0 {
+		// Detached workers would otherwise run as standalone tasks on their next occurrence.
+		if _, err = tx.ExecContext(ctx, `UPDATE schedules SET enabled = 0, updated_at = datetime('now')
+			WHERE enabled = 1 AND task_id IN (
+				SELECT id FROM tasks WHERE parent_task_id = ? AND swarm_role = 'worker' AND swarm_status = 'dynamic'
+			)`, id); err != nil {
+			return manifest, false, fmt.Errorf("disabling shared worker schedules for task deletion: %w", err)
+		}
 		if _, err = tx.ExecContext(ctx, `
 			UPDATE tasks
 			SET category = 'completed',
