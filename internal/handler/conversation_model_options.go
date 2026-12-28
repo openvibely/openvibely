@@ -6,8 +6,11 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
@@ -39,6 +42,11 @@ func (h *Handler) ConversationModelOptions(c echo.Context) error {
 	defaultID := ""
 	_, localProject, _ := remoteid.Split(projectID)
 	if projectID != "" && !models.IsAggregateProject(localProject) {
+		if c.QueryParam("format") == "json" && server == "" {
+			if err := h.requireActionProject(ctx, projectID, authz.View); err != nil {
+				return actionHTTPError(err)
+			}
+		}
 		project, err := h.projectSvc.GetByID(ctx, projectID)
 		if err != nil {
 			return err
@@ -69,6 +77,21 @@ func (h *Handler) ConversationModelOptions(c echo.Context) error {
 		return err
 	}
 	c.Response().Header().Set("Cache-Control", "no-store")
+	if c.QueryParam("format") == "json" {
+		configs = service.SupportedSelectionConfigs(configs)
+		data := map[string]any{"server": server, "user": persistence.PreferenceUser(ctx), "current_id": c.QueryParam("current_id")}
+		if taskID := c.QueryParam("task_id"); taskID != "" {
+			if owner, _ := remoteid.ServerOf(taskID); owner != server || projectID == "" || models.IsAggregateProject(localProject) {
+				return echo.NewHTTPError(http.StatusBadRequest, "invalid catalog owner")
+			}
+			if err := h.addInheritedControls(ctx, data, configs, defaultID, projectID, taskID); err != nil {
+				return err
+			}
+		}
+		addModelCatalog(data, configs, defaultID, c.QueryParam("catalog_revision"))
+		data["selected"], data["options"] = h.taskModelPreferences(ctx, server, configs)
+		return c.JSON(http.StatusOK, data)
+	}
 	return render(c, http.StatusOK, components.ComposerModelOptions(configs, defaultID))
 }
 

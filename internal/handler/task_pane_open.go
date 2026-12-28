@@ -38,7 +38,6 @@ type paneBootstrap struct {
 	Stop            string                          `json:"stop"`
 	Messages        []components.PaneMessage        `json:"messages"`
 	Earlier         bool                            `json:"earlier"`
-	Options         string                          `json:"options"`
 	Header          string                          `json:"header,omitempty"`
 	Pending         string                          `json:"pending,omitempty"`
 	Indicator       string                          `json:"indicator,omitempty"`
@@ -68,16 +67,22 @@ func (h *Handler) openTaskPane(ctx context.Context, task *models.Task) (taskSnap
 	if err != nil {
 		return taskSnapshot{}, err
 	}
-	agents := h.taskPickerOptions(ctx, task)
-	var defaultID string
-	if h.projectRepo != nil {
+	effective := task
+	if task.ModelChoice() == models.TaskModelDefault {
 		id, err := h.projectRepo.GetDefaultAgentConfigID(ctx, task.ProjectID)
 		if err != nil {
 			return taskSnapshot{}, err
 		}
-		defaultID = optionalString(id)
+		if optionalString(id) == "" {
+			id, err = h.llmConfigRepo.GetDefaultID(ctx)
+			if err != nil {
+				return taskSnapshot{}, err
+			}
+		}
+		copy := *task
+		copy.AgentID = id
+		effective = &copy
 	}
-	effective := taskWithEffectiveAgent(task, agents, defaultID)
 	p.Model = optionalString(effective.AgentID)
 	p.Revision = components.TaskThreadRevision(effective, rows)
 	var header []templ.Component
@@ -100,9 +105,6 @@ func (h *Handler) openTaskPane(ctx context.Context, task *models.Task) (taskSnap
 		err := c.Render(ctx, &b)
 		*dest = b.String()
 		return err
-	}
-	if err = render(&p.Options, components.ComposerModelOptions(agents, defaultID)); err != nil {
-		return taskSnapshot{}, err
 	}
 	if err = render(&p.Header, templ.Join(header...)); err != nil {
 		return taskSnapshot{}, err

@@ -424,6 +424,7 @@ templ TaskWorkspaceScript() {
 			}
 		}
         function refreshComposerActions() {
+            if (root.dataset.paneClone) return scheduleSummary();
             var host=root.querySelector(':is(#composer-changes-action,[data-composer-changes-action])');
             if (!host || !window.htmx || thread.classList.contains('hidden')) return;
             htmx.trigger(host,'composer-actions-refresh');
@@ -584,7 +585,8 @@ templ TaskWorkspaceScript() {
                     }
                     summary = value;
                     var revision = value.action_revision || value.status;
-                    if (actionRevision === null || revision !== actionRevision) refreshComposerActions();
+                    if (root.dataset.paneClone) window.ovChangesSplit.mountComposer(root,value);
+                    else if (actionRevision === null || revision !== actionRevision) refreshComposerActions();
                     actionRevision = revision;
                     syncWorktree(value);
                     if (value.merge_status === 'merged') {

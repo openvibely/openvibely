@@ -95,11 +95,9 @@
         if (p.pending) view.querySelector('[data-pending-thread-inputs]').outerHTML = p.pending;
         const form = view.querySelector('form.chat-input-container');
         const picker = form.querySelector('.chat-model-select');
-        const options = picker.nextElementSibling;
-        options.innerHTML = p.options;
-        picker.dataset.currentValue = form.querySelector('[name=agent_id]').value = p.model || 'auto';
-        const selected = Array.from(options.children).find(el => el.dataset.value === picker.dataset.currentValue);
-        picker.querySelector('.chat-custom-select-label').textContent = selected?.textContent || 'Auto';
+        picker.dataset.currentValue = form.querySelector('[name=agent_id]').value = p.model || p.selection?.agent_id || 'auto';
+        picker.querySelector('.chat-custom-select-label').textContent = 'Loading models…';
+        picker.dataset.paneCatalog = 'true';
         if (p.selection) Object.assign(picker.dataset, {savedAgent:p.selection.agent_id,
             savedEffort:p.selection.reasoning_effort, savedTier:p.selection.service_tier});
         else delete picker.dataset.rememberTaskModel;

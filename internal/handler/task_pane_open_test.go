@@ -52,11 +52,12 @@ func TestPaneBootstrapHTTP(t *testing.T) {
 	}
 	rec := get("2", "")
 	assertCode(t, rec, 200)
-	require.Equal(t, 1, modelsRead.reads)
-	require.Equal(t, 1, projects.reads)
+	require.Zero(t, modelsRead.reads)
+	require.Zero(t, projects.reads)
 	var first taskSnapshot
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &first))
 	require.NotNil(t, first.Pane)
+	require.NotContains(t, rec.Body.String(), `"options":`)
 	require.Equal(t, task.ID, first.Pane.Task)
 	require.Equal(t, task.Title, first.Pane.Title)
 	require.Empty(t, first.HTML)
@@ -69,7 +70,7 @@ func TestPaneBootstrapHTTP(t *testing.T) {
 	assertCode(t, files, 200)
 	require.Contains(t, files.Body.String(), "panel.pdf")
 	require.NotContains(t, files.Body.String(), `id="task-detail-edit--`)
-	require.Equal(t, 1, modelsRead.reads)
+	require.Zero(t, modelsRead.reads)
 	assertCode(t, get("", "unknown"), 400)
 }
 
@@ -86,6 +87,7 @@ func TestLiveWebSocketFirstTaskPane(t *testing.T) {
 	data := client.next(t, cmd.ID, "done").Data.(map[string]any)
 	pane := data["pane"].(map[string]any)
 	require.Equal(t, task.ID, pane["task"])
+	require.NotContains(t, pane, "options")
 	require.Empty(t, data["html"])
 	require.Contains(t, pane["pending"], "queued-first-open")
 	require.Equal(t, ex.ID, pane["messages"].([]any)[0].(map[string]any)["id"])
@@ -126,10 +128,14 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus, taskGoals: true})
 	h := env.Handler
 	h.SetDesktopMode(true)
-	agent := createAgent(t, env.LLMConfigRepo)
+	agent := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 	var ids []string
 	for _, title := range []string{`First OV_TASK <b>`, "Second", "Delayed", "Fallback"} {
 		task := createTask(t, h, "default", title, func(task *models.Task) { task.Category = models.CategoryBacklog })
+		if title == "Fallback" {
+			effort, tier := "high", "priority"
+			require.NoError(t, h.taskRepo.SetModelOverrides(targetOwnerContext(t), task.ID, *agent, &effort, &tier))
+		}
 		if title == "Second" {
 			ctx := targetOwnerContext(t)
 			ex := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.PromptSent = "From the transcript" })
@@ -147,6 +153,21 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  const template=document.getElementById('ov-task-pane-template').content;
  assert(template.querySelector('form.chat-input-container')&&!template.querySelector('script,style'),'prepared once at startup');
  const bind=window.ovBindTaskWorkspace;
+ const watch=window.watchTaskCatalog;
+ let resumeModels;
+ window.watchTaskCatalog=(req,pane)=>pane?.dataset.taskId===a?new Promise(resolve=>resumeModels=()=>resolve(watch(req,pane))):watch(req,pane);
+ const action={local_available:true,preferences:{mode:'local',method:'squash',local_branch:'main'}};
+ let settings=0,fragments=0;
+ const json=window.openVibelyJSON;
+ window.openVibelyJSON=async(mode,path,opts,owner)=>{
+  if(owner?.task_id===a){
+   if(mode==='summary')return Response.json({files:1,insertions:2,deletions:0,review_comments:0,status:'completed',composer_action:action});
+   if(mode==='git_settings'){settings++;return Response.json({preferences:action.preferences,local_branches:['main']});}
+   if(mode==='git_local')return Response.json({merge_available:true});
+  }
+  return json(mode,path,opts,owner);
+ };
+ document.addEventListener('htmx:beforeRequest',e=>{if(e.detail.requestConfig.path.includes('composer_action=1'))fragments++});
  let dropped=false,reconnected=false;
  const send=WebSocket.prototype.send;
  WebSocket.prototype.send=function(payload){
@@ -164,6 +185,27 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
   return response;
  };
  click(a);assert(document.querySelector('.task-pane-loading'),'spinner');await wait(()=>input(a)?.closest('form')._chatInputInitialized);
+ const first=input(a).form, picker=first.querySelector('.chat-model-select');
+ await wait(()=>resumeModels);
+ assert(first.dataset.modelCatalogPending==='true'&&first.querySelector('[id$="-primary-action"] button[type=submit]').disabled,'cold catalog send lock');
+ resumeModels();window.watchTaskCatalog=watch;
+ await wait(()=>picker._ovModels&&!first.dataset.modelCatalogPending);
+ assert(first.elements.agent_id.value==='` + agent.ID + `'&&!picker.parentElement.querySelector('.chat-custom-select-options li[data-value="` + agent.ID + `"]'),'structured inherited selection');
+ const git=()=>root(a).querySelector('[data-composer-changes-action] [data-changes-split]');
+ await wait(()=>git());
+ assert(!settings&&!fragments&&git().querySelector('[data-changes-primary]').textContent==='Squash merge','lazy Git action');
+ const merge=git().querySelector('[data-merge-type=squash]');
+ assert(merge.getAttribute('hx-post')==='/tasks/'+a+'/worktree/merge'&&root(a).querySelector(merge.getAttribute('hx-target')),'Git ownership');
+ let attempted;
+ const intercept=event=>{if(event.target===merge){attempted=event.detail;event.preventDefault()}};
+ document.addEventListener('htmx:configRequest',intercept);
+ git().querySelector('[data-changes-primary]').click();
+ await wait(()=>attempted);
+ document.removeEventListener('htmx:configRequest',intercept);
+ assert(attempted.path.includes('/tasks/'+a+'/worktree/merge?project_id=default')&&attempted.parameters.merge_type==='squash'&&attempted.parameters.changes_target==='main','validated primary destination');
+ git().querySelector('[data-changes-settings-toggle]').click();
+ await wait(()=>settings===1&&git().querySelector('[data-changes-settings-toggle]').getAttribute('aria-expanded')==='true');
+ git().querySelector('[data-changes-settings-toggle]').click();
  assert(root(a).querySelectorAll('[data-deferred-panel]').length===6,'eager panels');
  assert(root(a).querySelector('[data-breadcrumb-title]').textContent==='First OV_TASK <b>','title');
  const editor=input(a);editor.value='private draft';editor.dispatchEvent(new Event('input',{bubbles:true}));
@@ -190,8 +232,14 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  assert(!cache.restorePane(ref),'partial buffer used as history');
  cache.runs.delete('partial');
  assert(intact.current()&&cache.restorePane(ref),'original conversation unavailable after removing partial run');
+ const fetchBefore=window.fetch;
+ let fallbackCatalog=false;
+ window.fetch=(url,...args)=>{if(String(url).includes('/conversation/model-options?')&&String(url).includes('format=json'))fallbackCatalog=true;return fetchBefore(url,...args)};
+ window.watchTaskCatalog=(req,pane)=>pane?.dataset.taskId===d?new Promise(()=>{}):watch(req,pane);
  click(d);await wait(()=>input(d)?.closest('form')._chatInputInitialized);assert(dropped&&!root(c)&&root(d).querySelector('[data-deferred-panel]'),'fallback');
- await wait(()=>reconnected);
+ await wait(()=>reconnected&&fallbackCatalog&&!input(d).form.dataset.modelCatalogPending);
+ window.fetch=fetchBefore;window.watchTaskCatalog=watch;
+ assert(input(d).form.elements.reasoning_effort.value==='high'&&input(d).form.elements.service_tier.value==='priority','HTTP overrides');
  window.taskWorkspaceFor(root(d)).openPanel('attachments');await wait(()=>!root(d).querySelector('[data-deferred-panel=attachments]'));
  click(a);await wait(()=>input(a));assert(input(a).value==='private draft','fallback changed draft');
  const rect=root(a).getBoundingClientRect();
@@ -200,6 +248,13 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  input(b).value='split draft';input(b).dispatchEvent(new Event('input',{bubbles:true}));
  assert(input(a).value==='private draft' && input(a).form!==input(b).form,'split composer ownership');
  assert(input(a).form.dataset.conversationTaskId===a && input(b).form.dataset.conversationTaskId===b,'split send targets');
+ assert(!fragments,'unexpected composer action HTML');
+ const split=window.ovChangesSplit;
+ split.mountComposer(root(b),{files:1,composer_action:{...action,pr_number:31,pr_url:'https://example.com/pull/31',local_available:false,preferences:{mode:'pr'}}});
+ const linked=root(b).querySelector('[data-composer-changes-action] [data-changes-split]');
+ assert(linked.querySelector('a').textContent==='View PR #31'&&!linked.querySelector('[data-merge-type],[data-changes-pr-transport]')&&git().dataset.taskId===a,'linked PR isolation');
+ split.mountComposer(root(b),{files:1,merge_status:'merged',composer_action:action});
+ assert(!linked.isConnected&&root(b).querySelector('[data-composer-changes-action]').hidden,'merged controls');
  }catch(e){result=String(e.stack||e)+' '+location.href}await fetch('/browser-result',{method:'POST',body:result});
 });</script>`
 	runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)

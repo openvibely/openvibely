@@ -292,7 +292,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      try{
       const snapshot=cached?{html:cached}:await fetchModels();
       if(token!==modelRequest||!root.isConnected)return;
-      picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=snapshot.html;
+      picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=window.ovModelPicker.catalogHTML(snapshot);
       if(destination===current){
        // Give restore a valid catalog entry while it loads the original task selection.
        window._setChatCustomSelectValue(picker,picker.dataset.savedAgent||'default');

@@ -102,3 +102,34 @@ func pickerModelLabel(c models.LLMConfig) string {
 	}
 	return c.Name
 }
+
+// PickerModel contains only public menu metadata. Never serialize an LLMConfig.
+type PickerModel struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	DisplayName   string   `json:"displayName"`
+	Model         string   `json:"model"`
+	Provider      string   `json:"provider"`
+	Connection    string   `json:"connection,omitempty"`
+	Account       string   `json:"account,omitempty"`
+	Hidden        bool     `json:"hidden,omitempty"`
+	Levels        []string `json:"levels"`
+	DefaultEffort string   `json:"defaultEffort,omitempty"`
+	Fast          bool     `json:"fast,omitempty"`
+	DefaultTier   string   `json:"defaultTier,omitempty"`
+	GlobalDefault bool     `json:"globalDefault,omitempty"`
+}
+
+func PickerModels(agents []models.LLMConfig) []PickerModel {
+	rows := make([]PickerModel, 0, len(agents))
+	for _, a := range agents {
+		rows = append(rows, PickerModel{
+			ID: a.ID, Name: pickerModelName(a), DisplayName: pickerModelLabel(a), Model: a.Model,
+			Provider: pickerProvider(a), Connection: a.ProviderConnectionID, Account: a.ProviderConnectionName,
+			Hidden: a.ProviderConnectionID != "" && !a.DiscoveryVisible, GlobalDefault: a.IsDefault,
+			Levels: models.ConversationEfforts(a), DefaultEffort: pickerDefaultEffort(a),
+			Fast: a.SupportsFastMode(), DefaultTier: a.EffectiveServiceTier(),
+		})
+	}
+	return rows
+}

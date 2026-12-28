@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -51,6 +52,20 @@ func TestChangesActionMergeUsesSelectedLocalBranch(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
+	checkSummary := func(visible bool) {
+		t.Helper()
+		r := htmxGet(e, "/tasks/"+task.ID+"/changes/summary?project_id="+project.ID)
+		var summary struct {
+			Action *composerGitAction `json:"composer_action"`
+		}
+		if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &summary) != nil || (summary.Action != nil) != visible {
+			t.Fatalf("summary action visible=%v: %s", visible, r.Body.String())
+		}
+		if visible && (!summary.Action.LocalAvailable || summary.Action.Preferences.Mode != "local") {
+			t.Fatalf("unexpected action %+v", summary.Action)
+		}
+	}
+	checkSummary(true)
 	before := sha(main)
 	form := url.Values{"changes_target": {"alternate"}, "merge_type": {"squash"}, "merge_source": {"changes_tab"}}
 	req := httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/merge", strings.NewReader(form.Encode()))
@@ -61,6 +76,7 @@ func TestChangesActionMergeUsesSelectedLocalBranch(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("merge failed: %d %s", rec.Code, rec.Body.String())
 	}
+	checkSummary(false)
 	if sha(main) != before || sha("alternate") == before {
 		t.Fatal("merge did not exclusively update selected branch")
 	}

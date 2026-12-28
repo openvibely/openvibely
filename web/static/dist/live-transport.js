@@ -744,9 +744,10 @@
     function subscribeTaskCatalog(catalog, pane) {
         if (!window.taskCatalogEnabled) return;
         catalog.snapshot = null;
+        catalog.known = window.ovModelPicker?.knownCatalog?.(catalog.server);
         catalog.id = 'task_catalog-' + (++nextID);
         send({op:'task_catalog', id:catalog.id, server_id:catalog.server === 'local' ? '' : catalog.server,
-            task_pane:!!pane, follow_up_ids:[catalog.followUp, catalog.editingFollowUp],
+            catalog_revision:catalog.known?.catalog_revision, task_pane:!!pane, follow_up_ids:[catalog.followUp, catalog.editingFollowUp],
             current_id:catalog.current, default_id:catalog.defaultID, project_id:catalog.project, task_id:catalog.task});
     }
     function releaseCatalog(pane) {
@@ -762,8 +763,9 @@
         if (pane && catalogs.has(pane)) releaseCatalog(pane);
     });
     window.watchTaskCatalog = function (request, pane = null) {
+        request = {...request, user:document.documentElement.dataset.preferenceUserId};
         let catalog = catalogs.get(pane);
-        const matches = item => item && !item.error && ['server','current','defaultID','project','task','followUp','editingFollowUp']
+        const matches = item => item && !item.error && ['user','server','current','defaultID','project','task','followUp','editingFollowUp']
             .every(key => (request[key] || '') === (item[key] || ''));
         if (!matches(catalog)) {
             releaseCatalog(pane);
@@ -942,12 +944,19 @@
                 if ((data.server || 'local') !== catalog.server || data.user !== document.documentElement.dataset.preferenceUserId) return;
                 if (data.error) {
                     catalog.error = true;
+                    catalog.snapshot = null;
+                    for (const [pane, item] of catalogs) {
+                        if (item === catalog) document.dispatchEvent(new CustomEvent('openvibely:task-catalog', {detail:{...data, pane}}));
+                    }
                     catalog.wait?.reject(Error('Could not load destination models. Choose the server again to retry.'));
                     catalog.wait = null;
                     return;
                 }
-                if (!data.html && !catalog.snapshot) return;
-                if (data.html) data.checkedFollowUps = [catalog.followUp, catalog.editingFollowUp];
+                if (data.catalog_revision && !data.models && data.catalog_revision === catalog.known?.catalog_revision) {
+                    data.models = catalog.known.models;
+                }
+                if (!data.models && !data.html && !catalog.snapshot) return;
+                if (data.models || data.html) data.checkedFollowUps = [catalog.followUp, catalog.editingFollowUp];
                 // A disabled picker may still be awaiting the first result when
                 // discovery updates this subscription. Keep its reference current.
                 Object.assign(catalog.snapshot ??= {}, data);
@@ -1054,6 +1063,7 @@
             uiPending.forEach(finish => finish(null));
             modelSaves.forEach(finish => finish(false));
             window.taskCatalogEnabled = false;
+            for (const item of catalogs.values()) item.snapshot = null;
             if (window._sidebarSSE) window._sidebarSSE.taskQueue = false;
             window.dispatchEvent(new CustomEvent('live-transport-disconnected'));
             // Connection failures are not execution failures. Keep buffers and

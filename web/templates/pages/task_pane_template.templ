@@ -22,6 +22,11 @@ var genericTaskPane = sync.OnceValues(func() (string, error) {
  if err := TaskPaneShell(task, thread).Render(ctx, &b); err != nil {
   return "", err
  }
+ b.WriteString(`<template id="ov-pane-git">`)
+ if err := changesSplitActionView(task, nil, false, true).Render(ctx, &b); err != nil {
+  return "", err
+ }
+ b.WriteString("</template>")
  parts, blocks := templateui.SplitPaneBlocks(b.String(), 0)
  b.Reset()
  for _, block := range blocks {

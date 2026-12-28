@@ -388,6 +388,13 @@
 		// Update a custom select button's displayed label and stored value.
 		window._setChatCustomSelectValue = function(btn, value) {
 			if (!btn) return;
+			if (btn._ovModels) {
+				const model = btn._ovModels.find(m => m.id === value);
+				if (!model) return;
+				btn.querySelector('.chat-custom-select-label').textContent = model.displayName;
+				btn.dataset.currentValue = value;
+				return;
+			}
 			var optList = btn.parentElement && btn.parentElement.querySelector('.chat-custom-select-options');
 			if (!optList) return;
 			var matchingLi = null;

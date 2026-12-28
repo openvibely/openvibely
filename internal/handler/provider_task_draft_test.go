@@ -449,7 +449,7 @@ func TestTaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
      window.watchTaskCatalog=watch;
      initial=watch(...args);
      await new Promise(done=>document.addEventListener('openvibely:task-catalog',function changed({detail}){
-       if (!detail.html?.includes('replacement')) return;
+       if (!JSON.stringify(detail.models || []).includes('replacement')) return;
        document.removeEventListener('openvibely:task-catalog',changed);
        done();
      }));
@@ -459,7 +459,7 @@ func TestTaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
    assert(p.disabled,'destination did not refresh');
    // Ensure the first snapshot predates discovery even on a slow runner.
    const before=await initial;
-   assert(!before.html.includes('replacement'),'initial catalog already refreshed');
+   assert(!JSON.stringify(before.models).includes('replacement'),'initial catalog already refreshed');
  }
  assert((await fetch('/test/discovery',{method:'POST'})).ok,'discovery failed');
  await wait(()=>![...child.options].some(o=>o.value===work && !o.hidden));

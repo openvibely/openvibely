@@ -19,6 +19,9 @@ templ TaskChangeActivity(taskID string) {
 				<span data-change-comments hidden></span>
 			</span>
 		</button>
+  if taskID == "OV_TASK" {
+   <div id={ TaskPaneDOMID(ctx, taskID, "composer-changes-action") } data-composer-changes-action class="flex-shrink-0" hidden></div>
+  } else {
 		<div id={ TaskPaneDOMID(ctx, taskID, "composer-changes-action") } data-composer-changes-action class="flex-shrink-0" hx-get={ fmt.Sprintf("/tasks/%s/changes?composer_action=1", taskID) } hx-trigger="load, composer-actions-refresh" hx-target="this" hx-sync="this:queue last" hx-swap="innerHTML"
 			hx-on::after-request="if(event.detail.failed && event.target === this){const button=this.querySelector(':scope > button');if(button){delete this.dataset.revalidating;button.hidden=false;button.nextElementSibling.hidden=true;button.textContent='Action unavailable';button.removeAttribute('aria-label');button.setAttribute('aria-busy','false');}}"
 		>
@@ -27,6 +30,7 @@ templ TaskChangeActivity(taskID string) {
     @ComposerActionChevron()
    </button>
   </div>
+  }
 	</div>
 	</div>
 	<style>

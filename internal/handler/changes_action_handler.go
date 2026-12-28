@@ -115,6 +115,58 @@ func (h *Handler) GetChangesActionSettings(c echo.Context) error {
 	return c.JSON(http.StatusOK, result)
 }
 
+type composerGitAction struct {
+	LocalAvailable bool                     `json:"local_available"`
+	Preferences    changesActionPreferences `json:"preferences"`
+	PRURL          string                   `json:"pr_url,omitempty" remote:"raw"`
+	PRNumber       int                      `json:"pr_number,omitempty"`
+}
+
+func (h *Handler) readGitPreferences(ctx context.Context, taskID string, prefs *changesActionPreferences) error {
+	if h.settingsRepo != nil {
+		raw, err := h.settingsRepo.Get(ctx, persistence.TaskGitActionKey(taskID))
+		if err != nil {
+			return err
+		}
+		if raw != "" {
+			if err = json.Unmarshal([]byte(raw), prefs); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Supply the button's presentation without listing repositories or branches.
+// The picker revalidates its destination before dispatching an action.
+func (h *Handler) composerGitAction(ctx context.Context, task *models.Task, project *models.Project, local bool) *composerGitAction {
+	if project == nil || project.RepoPath == "" {
+		return nil
+	}
+	a := &composerGitAction{LocalAvailable: local, Preferences: changesActionPreferences{Mode: "local", Method: "merge", LocalBranch: task.MergeTargetBranch}}
+	if project.RepoURL != "" {
+		a.Preferences.Mode = "pr"
+	} else if h.githubSvc != nil {
+		if repo, err := h.githubSvc.ResolveRepo(ctx, "", project.RepoPath); err == nil && repo != nil {
+			a.Preferences.Mode = "pr"
+		}
+	}
+	if err := h.readGitPreferences(ctx, task.ID, &a.Preferences); err != nil {
+		return nil
+	}
+	if h.taskPullRequestRepo != nil {
+		pr, err := h.taskPullRequestRepo.GetByTaskID(ctx, task.ID)
+		if err != nil {
+			return nil
+		}
+		if pr != nil {
+			a.PRURL, a.PRNumber = pr.PRURL, pr.PRNumber
+			a.Preferences.Mode = "pr"
+		}
+	}
+	return a
+}
+
 func (h *Handler) changesActionSettings(ctx context.Context, taskID string) (changesActionOptions, error) {
 	var result changesActionOptions
 	if remote, err := h.remoteAct(ctx, taskID, "changes.settings", taskID, &result); remote {
@@ -141,16 +193,8 @@ func (h *Handler) changesActionSettings(ctx context.Context, taskID string) (cha
 		prefs.Repository = choices[0].URL
 		prefs.Branch = choices[0].DefaultBranch
 	}
-	if h.settingsRepo != nil {
-		raw, err := h.settingsRepo.Get(ctx, persistence.TaskGitActionKey(task.ID))
-		if err != nil {
-			return result, err
-		}
-		if raw != "" {
-			if err = json.Unmarshal([]byte(raw), &prefs); err != nil {
-				return result, err
-			}
-		}
+	if err := h.readGitPreferences(ctx, task.ID, &prefs); err != nil {
+		return result, err
 	}
 	result = changesActionOptions{Preferences: prefs, Repositories: choices, LocalBranches: branches}
 	if h.taskPullRequestRepo != nil && source != nil {

@@ -1570,6 +1570,7 @@ func (m *mergeConfirmations) latest(taskID string) string {
 }
 
 type taskChangesWorktreeState struct {
+	ComposerAction    *composerGitAction
 	MergeConfirmation string `remote:"raw"`
 	// Remote summaries use the owner's snapshot, including any Git reconciliation
 	// that happened after the caller's initial task lookup.
@@ -1673,8 +1674,7 @@ func (h *Handler) resolveTaskChangesWorktreeState(ctx context.Context, task *mod
 	return h.taskChangesState(ctx, task, false)
 }
 
-func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, includeWorktreeSummary bool) taskChangesWorktreeState {
-	var state taskChangesWorktreeState
+func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, includeWorktreeSummary bool) (state taskChangesWorktreeState) {
 	if task == nil {
 		return state
 	}
@@ -1698,8 +1698,14 @@ func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, inclu
 		return preservedDiffOnce.val
 	}
 
-	mergeState := h.resolveTaskMergeActionState(ctx, task)
+	mergeState := h.resolveTaskMergeActionStateForProject(ctx, task, project)
 	if includeWorktreeSummary {
+		// Resolve on the worktree owner, after reconciliation and conflict checks.
+		defer func() {
+			if state.DiffOutput != "" && task.WorktreeBranch != "" && task.MergeStatus != models.MergeStatusMerged && !state.ConflictRecovery {
+				state.ComposerAction = h.composerGitAction(ctx, task, project, !state.LocalMergeUnavailable)
+			}
+		}()
 		// The Worktree panel compares committed branches only. The review below
 		// may include uncommitted edits or a saved diff from before integration.
 		state.HasWorktreeSummary = true
@@ -1925,6 +1931,9 @@ func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
 		"worktree_path":      task.WorktreePath,
 		"action_revision":    fmt.Sprintf("%s:%s:%s:%s", task.Status, task.MergeStatus, task.WorktreeBranch, task.WorktreePath),
 		"status":             task.Status, "duration": components.FormatDuration(metrics.LatestDurationMs),
+	}
+	if files > 0 {
+		summary["composer_action"] = state.ComposerAction
 	}
 	if state.HasWorktreeSummary {
 		summary["worktree_summary"] = state.WorktreeSummary

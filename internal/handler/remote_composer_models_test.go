@@ -147,15 +147,15 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	client.ui(t, pref, 400)
 	client.send(t, liveCommand{Op: "task_catalog", ID: "task_catalog", ServerID: sid})
 	snapshot := client.next(t, "task_catalog", "task_catalog").Data.(map[string]any)
-	require.Contains(t, snapshot["html"], remoteid.ID(sid, rm.ID))
-	require.NotContains(t, snapshot["html"], lm.Name)
+	require.Contains(t, catalogJSON(t, snapshot), remoteid.ID(sid, rm.ID))
+	require.NotContains(t, catalogJSON(t, snapshot), lm.Name)
 	require.Contains(t, snapshot["options"], "high")
 	require.Equal(t, remoteid.ID(sid, rm.ID), snapshot["selected"])
 	require.Equal(t, "default", taskCatalogSnapshot(t, e, "default", "")["selected"])
 	added := &models.LLMConfig{Name: "Discovered later", Provider: models.ProviderOpenAI, Model: "gpt-5.5"}
 	require.NoError(t, owner.remoteExecutor.Stores.LLMConfigs.Create(ctx, added))
 	owner.broadcastProviderCatalog()
-	require.Contains(t, client.next(t, "task_catalog", "task_catalog").Data.(map[string]any)["html"], remoteid.ID(sid, added.ID))
+	require.Contains(t, catalogJSON(t, client.next(t, "task_catalog", "task_catalog").Data.(map[string]any)), remoteid.ID(sid, added.ID))
 	save := &liveModelSave{User: models.BootstrapUserID, RememberEffort: true}
 	save.AgentID, save.Effort = remoteid.ID(sid, rm.ID), "medium"
 	client.send(t, liveCommand{Op: "task_model_save", ID: "remote-model", ServerID: sid, ProjectID: remoteid.ID(sid, project.ID), TaskID: remoteid.ID(sid, task.ID), ModelSave: save})
