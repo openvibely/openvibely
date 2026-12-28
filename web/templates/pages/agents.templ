@@ -184,6 +184,16 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
  } else {
  <span class="badge badge-outline badge-sm">Global</span>
  }
+									if agent.Enabled {
+										<span class="badge badge-success badge-sm">Enabled</span>
+									} else {
+										<span class="badge badge-warning badge-sm">Disabled</span>
+									}
+									if agent.Enabled && agent.SelectableAsPrimary {
+										<span class="badge badge-outline badge-sm">Selectable as primary</span>
+									} else {
+										<span class="badge badge-warning badge-sm">Unavailable as primary</span>
+									}
 									if agent.Model != "" && agent.Model != "inherit" {
 										<span class="badge badge-outline badge-sm max-w-full truncate">model: { agentModelLabel(agent.Model, modelOptions) }</span>
 									}
