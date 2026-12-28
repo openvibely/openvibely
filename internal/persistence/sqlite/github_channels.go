@@ -105,17 +105,23 @@ func (s *ChannelStore) SelectedGitHub(ctx context.Context, project string) (stri
 	return id, err
 }
 
-// PrivateGitHubOwner exposes only the OV username to a project manager.
+// PrivateGitHubOwner returns the OV username for a hidden personal selection.
+// A hidden organization App has no username and gets a generic label.
 func (s *ChannelStore) PrivateGitHubOwner(ctx context.Context, project, id string) (string, error) {
 	p, ok := models.PrincipalFromContext(ctx)
 	if !ok || requireProjectMutation(ctx, s.db, project, false) != nil {
 		return "", persistence.ErrProjectDenied
 	}
 	var name string
-	err := s.db.QueryRowContext(ctx, `SELECT u.username FROM channel_assignments a
- JOIN channel_connections c ON c.id=a.connection_id JOIN users u ON u.id=c.owner_id
+	err := s.db.QueryRowContext(ctx, `SELECT coalesce(u.username,'') FROM channel_assignments a
+ JOIN channel_connections c ON c.id=a.connection_id
+ JOIN org_memberships m ON m.org_id=c.org_id AND m.user_id=?
+ LEFT JOIN users u ON c.owner_kind='user' AND u.id=c.owner_id
  WHERE a.project_id=? AND a.active AND a.is_default AND c.id=? AND c.org_id=`+memberOrgSQL(ctx)+`
- AND c.provider='github' AND c.credential_ref='native:named' AND c.owner_kind='user' AND c.owner_id<>?`, project, id, p.UserID).Scan(&name)
+ AND c.provider='github' AND c.credential_ref='native:named' AND (
+   (c.owner_kind='user' AND c.owner_id<>m.user_id) OR
+   (c.owner_kind='organization' AND m.role NOT IN ('admin','owner'))
+ )`, p.UserID, project, id).Scan(&name)
 	return name, err
 }
 

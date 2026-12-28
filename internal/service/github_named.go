@@ -90,7 +90,11 @@ func (s *GitHubService) GitHubChannels(ctx context.Context, project string) []Gi
 	var out []GitHubChannel
 	if selected != "" {
 		if owner, err := db.PrivateGitHubOwner(ctx, project, selected); err == nil {
-			out = append(out, GitHubChannel{ID: privateGitHubSelection(project, selected), Name: "@" + owner + "'s GitHub connection", Selected: true, Private: true})
+			label := "Organization GitHub App"
+			if owner != "" {
+				label = "@" + owner + "'s GitHub connection"
+			}
+			out = append(out, GitHubChannel{ID: privateGitHubSelection(project, selected), Name: label, Selected: true, Private: true})
 		}
 	}
 	for _, c := range all {

@@ -262,10 +262,17 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 		require.Equal(t, "git.example.org", req.URL.Host)
 		body := `{"account":{"login":"company"}}`
 		switch req.URL.Path {
+		case "/api/v3/user":
+			body = `{"login":"sarah"}`
+		case "/api/v3/user/emails":
+			body = `[]`
 		case "/api/v3/app/installations/55":
 		case "/api/v3/app/installations/55/access_tokens":
 			body = `{"token":"installation-55"}`
-		case "/api/v3/repos/acme/repo", "/api/v3/repos/acme/repo/issues/3":
+		case "/api/v3/repos/acme/repo":
+			require.Contains(t, []string{"Bearer installation-55", "Bearer sarah-token"}, req.Header.Get("Authorization"))
+			body = `{"full_name":"acme/repo"}`
+		case "/api/v3/repos/acme/repo/issues/3":
 			require.Equal(t, "Bearer installation-55", req.Header.Get("Authorization"))
 			body = `{"number":3,"full_name":"acme/repo"}`
 		default:
@@ -291,6 +298,40 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 	require.Equal(t, "55", status.InstallationID)
 	managed, configured := managedAutomationGitHub(ctx, g, repo)
 	require.True(t, managed && configured)
+
+	t.Run("maintainer replaces organization app", func(t *testing.T) {
+		uid := discordTestMember(t, env, "sarah")
+		other := models.WithPrincipal(ctx, models.Principal{UserID: uid, OrgID: models.DefaultOrgID})
+		require.NoError(t, g.SaveGitHubChannel(other, GitHubChannel{Name: "Sarah", Mode: "pat", API: all[0].API}, "sarah-token", false))
+		choices := g.GitHubChannels(other, p.ID)
+		require.Len(t, choices, 1)
+		own := choices[0].ID
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "maintainer"))
+		choices = g.GitHubChannels(other, p.ID)
+		require.Len(t, choices, 2)
+		var original string
+		for _, c := range choices {
+			if c.Selected {
+				original = c.ID
+				require.Equal(t, GitHubChannel{ID: original, Name: "Organization GitHub App", Private: true, Selected: true}, c)
+			}
+		}
+		require.NotEmpty(t, original)
+		require.NotEqual(t, all[0].ID, original)
+		admin := g.GitHubChannels(ctx, p.ID)
+		require.Len(t, admin, 1)
+		require.True(t, admin[0].Enabled && admin[0].Selected)
+		_, err := g.SelectGitHubChannel(other, p.ID, p.RepoURL, original, original)
+		require.Error(t, err)
+		change, err := g.SelectGitHubChannel(other, p.ID, p.RepoURL, own, original)
+		require.NoError(t, err)
+		require.NoError(t, env.Projects.UpdateSettings(change, p))
+		selected, err := g.namedStore().SelectedGitHub(other, p.ID)
+		require.NoError(t, err)
+		require.Equal(t, own, selected)
+		_, err = g.SelectGitHubChannel(other, p.ID, p.RepoURL, own, original)
+		require.ErrorContains(t, err, "Reopen Project Settings")
+	})
 }
 
 func TestGitHubNamedNewProjectDefault(t *testing.T) {
