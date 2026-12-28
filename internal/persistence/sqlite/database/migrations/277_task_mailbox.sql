@@ -54,7 +54,23 @@ BEGIN
 END;
 -- +goose StatementEnd
 
+-- A new worker can be inserted already active, without a status transition.
+-- +goose StatementBegin
+CREATE TRIGGER shared_worker_batch_insert AFTER INSERT ON tasks
+WHEN NEW.swarm_status='dynamic' AND NEW.swarm_role='worker'
+ AND (NEW.status IN ('running','queued') OR (NEW.status='pending' AND NEW.category='active'))
+BEGIN
+ UPDATE tasks SET swarm_config=json_remove(swarm_config,'$.worker_batch_failed')
+ WHERE id=NEW.parent_task_id AND project_id=NEW.project_id AND swarm_status='dynamic' AND swarm_role='swarm_parent'
+ AND json_extract(NULLIF(swarm_config,''),'$.worker_batch_failed')=1
+ AND NOT EXISTS (SELECT 1 FROM tasks w WHERE w.parent_task_id=tasks.id AND w.id<>NEW.id
+   AND w.swarm_role='worker' AND w.swarm_status='dynamic'
+   AND (w.status IN ('running','queued') OR (w.status='pending' AND w.category='active')));
+END;
+-- +goose StatementEnd
+
 -- +goose Down
+DROP TRIGGER shared_worker_batch_insert;
 DROP TRIGGER shared_worker_batch_start;
 DROP TRIGGER shared_worker_batch_failure;
 DROP TRIGGER shared_worker_notification;

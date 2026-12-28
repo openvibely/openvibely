@@ -149,6 +149,61 @@ func TestTaskRepo_DeleteSharedWorker(t *testing.T) {
 	}
 }
 
+func TestTaskRepo_ReplacementWorkerGitHold(t *testing.T) {
+	for _, busy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("otherWorkerActive=%t", busy), func(t *testing.T) {
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+			tasks := NewTaskRepo(testutil.NewTestDB(t), nil)
+			lead := models.Task{ProjectID: "default", Title: "Lead", Status: models.StatusRunning, Category: models.CategoryActive}
+			if err := tasks.Create(ctx, &lead); err != nil {
+				t.Fatal(err)
+			}
+			spawn := func(title string) string {
+				t.Helper()
+				worker := models.Task{ProjectID: lead.ProjectID, Title: title, Status: models.StatusPending, Category: models.CategoryActive,
+					ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+				if err := tasks.Create(ctx, &worker); err != nil {
+					t.Fatal(err)
+				}
+				return worker.ID
+			}
+			set := func(id string, status models.TaskStatus) {
+				t.Helper()
+				if err := tasks.UpdateStatus(ctx, id, status); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checkHold := func(want bool) {
+				t.Helper()
+				current, err := tasks.GetByID(ctx, lead.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if current.HoldSharedGit() != want {
+					t.Fatalf("want Git hold %t, got %s", want, current.SwarmConfig)
+				}
+			}
+			first := spawn("Backend")
+			set(first, models.StatusRunning)
+			var other string
+			if busy {
+				other = spawn("Frontend")
+				set(other, models.StatusRunning)
+			}
+			set(first, models.StatusFailed)
+			checkHold(true)
+			replacement := spawn("Replacement")
+			checkHold(busy)
+			set(replacement, models.StatusRunning)
+			if busy {
+				set(other, models.StatusCompleted)
+			}
+			set(replacement, models.StatusCompleted)
+			checkHold(busy)
+		})
+	}
+}
+
 func TestTaskRepo_WorkerRetryIgnoresRunningChainedTask(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	tasks := NewTaskRepo(testutil.NewTestDB(t), nil)
