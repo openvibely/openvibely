@@ -909,7 +909,8 @@ func (s *TaskService) UpdateStatus(ctx context.Context, id string, status models
 // when a subsequent file or desktop cleanup operation failed.
 func (s *TaskService) DeleteWithResult(ctx context.Context, id string) (bool, error) {
 	applog.Infof("[task-svc] Delete id=%s", id)
-	return s.deleteTask(ctx, id, "", "")
+	ids, err := s.deleteTask(ctx, id, "", "")
+	return len(ids) > 0, err
 }
 
 // DeleteObservedTask skips tasks whose project, category, or status changed since selection.
@@ -1013,13 +1014,13 @@ func (s *TaskService) cleanupDeletionFiles(manifest persistence.TaskDeletionMani
 	return errors.Join(cleanupErrors...)
 }
 
-func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, category models.TaskCategory, observed ...*models.Task) (bool, error) {
+func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, category models.TaskCategory, observed ...*models.Task) ([]string, error) {
 	// Category and observed-state deletes come from bulk actions. Reserve each
 	// task separately before touching its runtime or database state.
 	if projectID != "" && s.reserveBulkDeletion != nil {
 		release, ok := s.reserveBulkDeletion(id)
 		if !ok {
-			return false, nil
+			return nil, nil
 		}
 		defer release()
 	}
@@ -1046,7 +1047,7 @@ func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, cate
 		manifest, deleted, err = s.repo.DeleteWithCleanupManifestIfCategory(ctx, id, projectID, category, prepareDelete)
 	}
 	if err != nil || !deleted {
-		return deleted, err
+		return nil, err
 	}
 
 	deletedIDs := manifest.TaskIDs
@@ -1078,11 +1079,11 @@ func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, cate
 		computerCleanupErrors = append(computerCleanupErrors, err)
 	}
 	if err := errors.Join(computerCleanupErrors...); err != nil {
-		return true, fmt.Errorf("task deleted but %w", err)
+		return deletedIDs, fmt.Errorf("task deleted but %w", err)
 	}
 
 	applog.Infof("[task-svc] Delete success id=%s (deleted %d task attachments, %d execution attachments, %d pending upload sessions)", id, len(manifest.TaskAttachmentPaths), len(manifest.ExecutionAttachmentPaths), len(manifest.PendingUploadSessionIDs))
-	return true, nil
+	return deletedIDs, nil
 }
 
 func (s *TaskService) RunTask(ctx context.Context, id string) error {
@@ -1364,9 +1365,18 @@ func (s *TaskService) deleteAllByCategory(ctx context.Context, projectID string,
 
 	deleted := 0
 	var deletionErrors []error
+	removed := make(map[string]bool)
 	for _, task := range tasks {
-		wasDeleted, deleteErr := s.deleteTask(ctx, task.ID, task.ProjectID, category)
-		if wasDeleted {
+		// A lead can delete workers that are also in this category snapshot.
+		if removed[task.ID] {
+			deleted++
+			continue
+		}
+		ids, deleteErr := s.deleteTask(ctx, task.ID, task.ProjectID, category)
+		for _, id := range ids {
+			removed[id] = true
+		}
+		if len(ids) > 0 {
 			deleted++
 		}
 		if deleteErr != nil {

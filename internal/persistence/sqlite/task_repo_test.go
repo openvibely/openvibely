@@ -5348,7 +5348,7 @@ func TestTaskRepo_ObservedDeletionSkipsCleanupAfterStatusChange(t *testing.T) {
 }
 
 func TestDeleteBlockedChildrenAfterSwarmPromotion(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	repo := NewTaskRepo(testutil.NewTestDB(t), nil)
 	lead := &models.Task{ProjectID: "default", Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning}
 	if err := repo.Create(ctx, lead); err != nil {

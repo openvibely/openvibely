@@ -3011,6 +3011,38 @@ func TestTaskService_DeleteAll_CleansEveryUploadOwner(t *testing.T) {
 	}
 }
 
+func TestTaskService_DeleteAll_SkipsWorkersDeletedWithLead(t *testing.T) {
+	for _, category := range []models.TaskCategory{models.CategoryCompleted, models.CategoryBacklog} {
+		t.Run(string(category), func(t *testing.T) {
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+			tasks := teststores.New(t).Tasks
+			svc := NewTaskService(tasks, nil, newTestWorkerService(t))
+			status := models.StatusCompleted
+			if category == models.CategoryBacklog {
+				status = models.StatusCancelled
+			}
+			lead := &models.Task{ProjectID: "default", Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning}
+			require.NoError(t, tasks.Create(ctx, lead))
+			worker := &models.Task{ProjectID: lead.ProjectID, Title: "Worker", Category: models.CategoryActive, Status: status, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+			require.NoError(t, tasks.Create(ctx, worker))
+			require.NoError(t, tasks.UpdateStatus(ctx, lead.ID, status))
+			require.NoError(t, tasks.UpdateCategory(ctx, lead.ID, category))
+			require.NoError(t, tasks.UpdateCategory(ctx, worker.ID, category))
+			selected, err := tasks.ListByProject(ctx, lead.ProjectID, string(category))
+			require.NoError(t, err)
+			require.Len(t, selected, 2)
+			require.Equal(t, lead.ID, selected[0].ID)
+
+			count, err := svc.deleteAllByCategory(ctx, lead.ProjectID, category)
+			require.NoError(t, err)
+			require.Equal(t, 2, count)
+			remaining, err := tasks.ListByProject(ctx, lead.ProjectID, "")
+			require.NoError(t, err)
+			require.Empty(t, remaining)
+		})
+	}
+}
+
 func TestTaskService_DeleteAll_PreservesFilesWhenDurableDeleteFails(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
