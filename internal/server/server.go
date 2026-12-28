@@ -978,7 +978,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	inventory, inventoryErr := stores.ChannelConnections.Desired(persistence.WithServerMaintenance(ctx))
 	existingMail := inventoryErr != nil
 	for _, connection := range inventory {
-		if connection.CredentialRef == "channel_mailboxes" {
+		if connection.CredentialRef == "channel_mailboxes" || connection.CredentialRef == "channel_bots" {
 			existingMail = true
 			break
 		}
@@ -1166,49 +1166,29 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		}
 	}
 	applog.Infof("[lifecycle] runner wired with catalog/tools root=%s", globalSkillRoot)
-	// Telegram Bot (optional - starts if token is configured via env or saved in DB)
-	telegramToken := cfg.TelegramToken
-	if telegramToken == "" {
-		// Fall back to token saved via Settings page
-		if dbToken, getErr := settingsRepo.Get(startupSettingsCtx, service.TelegramSettingBotToken); getErr == nil && dbToken != "" {
-			telegramToken = dbToken
-		}
-	}
-	var telegramSvc *service.TelegramService
-	if telegramToken != "" {
-		var tErr error
-		telegramSvc, tErr = service.NewTelegramService(
-			telegramToken,
-			taskSvc,
-			projectRepo,
-			llmConfigRepo,
-			taskRepo,
-			execRepo,
-			scheduleRepo,
-			chatAttachmentRepo,
-			llmSvc,
-			workerSvc,
-		)
-		if tErr != nil {
-			applog.Infof("warning: failed to initialize telegram bot: %v", tErr)
-		} else {
-			telegramSvc.SetTelegramAuthRepo(telegramAuthRepo)
-			telegramSvc.SetTelegramUserProjectRepo(telegramUserProjectRepo)
-			telegramSvc.SetSettingsRepo(settingsRepo)
-			telegramSvc.SetAlertService(alertSvc)
-			telegramSvc.SetTaskGoalService(taskGoalSvc)
-			telegramSvc.SetUpcomingService(upcomingSvc)
-			telegramSvc.SetThreadInputRepo(stores.ThreadInputs)
-			telegramSvc.SetUsageAnalyticsService(usageAnalyticsSvc)
-			telegramSvc.SetChannelMessageRouter(channelMessageRouter)
-			telegramSvc.SetProjectCreationServices(projectSvc, githubSvc, memorySvc, agentLibraryMaintenanceSvc)
-			channelMessageRouter.SetTelegramService(telegramSvc)
-			applog.Infof("telegram bot initialized")
-		}
-	} else {
-		applog.Infof("telegram bot disabled (no token configured)")
-	}
-
+	// Wire a tokenless prototype. Only leased installations start polling.
+	telegramSvc := service.NewTelegramPrototype(taskSvc,
+		projectRepo,
+		llmConfigRepo,
+		taskRepo,
+		execRepo,
+		scheduleRepo,
+		chatAttachmentRepo,
+		llmSvc,
+		workerSvc,
+	)
+	telegramSvc.SetTelegramAuthRepo(telegramAuthRepo)
+	telegramSvc.SetTelegramUserProjectRepo(telegramUserProjectRepo)
+	telegramSvc.SetSettingsRepo(settingsRepo)
+	telegramSvc.SetAlertService(alertSvc)
+	telegramSvc.SetTaskGoalService(taskGoalSvc)
+	telegramSvc.SetUpcomingService(upcomingSvc)
+	telegramSvc.SetThreadInputRepo(stores.ThreadInputs)
+	telegramSvc.SetUsageAnalyticsService(usageAnalyticsSvc)
+	telegramSvc.SetChannelMessageRouter(channelMessageRouter)
+	telegramSvc.SetProjectCreationServices(projectSvc, githubSvc, memorySvc, agentLibraryMaintenanceSvc)
+	channelMessageRouter.SetTelegramService(telegramSvc)
+	channelMessageRouter.OpenBots(slackSvc, discordSvc, telegramSvc)
 	// Validate project repo paths exist on disk (catches ephemeral path loss after container restart)
 	if missing := projectSvc.ValidateRepoPaths(maintenanceCtx); len(missing) > 0 {
 		applog.Infof("WARNING: %d project(s) have missing repo paths — tasks using these projects will fail until repos are restored. Ensure PROJECT_REPO_ROOT is on a persistent volume (e.g. /data/repos).", len(missing))
@@ -1480,17 +1460,13 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		telegramSvc.SetStartGate(local.Enabled)
 	}
 	local.resumeServices = func() {
+		for _, warning := range channelMessageRouter.UpgradeBots(srvCtx, settingsRepo, cfg.TelegramToken) {
+			applog.Infof("[channels] %s", warning)
+		}
 		if err := channelMessageRouter.ReloadConnections(persistence.WithServerMaintenance(srvCtx)); err != nil {
 			applog.Infof("warning: channel runtime reload failed")
 		}
 
-		if err := slackSvc.Start(); err != nil {
-			applog.Infof("warning: failed to start Slack: %v", err)
-		}
-		if err := discordSvc.Start(); err != nil {
-			applog.Infof("warning: failed to start Discord: %v", err)
-		}
-		h.StartDynamicLocalChannels()
 	}
 	local.startServices = func() {
 		automationReconciler.Start(srvCtx)

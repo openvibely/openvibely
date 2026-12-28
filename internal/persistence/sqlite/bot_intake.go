@@ -1,0 +1,130 @@
+package sqlite
+
+import (
+	"context"
+	"encoding/json"
+	"strconv"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+func (s *ChannelStore) BotCheckpoint(ctx context.Context, c channel.Connection, lease, offset string) error {
+	n, err := strconv.ParseInt(offset, 10, 64)
+	if err != nil || n < 0 || lease == "" || c.Provider != "telegram" {
+		return channel.ErrUnavailable
+	}
+	return channelChange(execBoundSQLite(ctx, s.db, `UPDATE channel_runtime SET checkpoint=? WHERE connection_id=? AND lease=? AND expires>unixepoch() AND CAST(checkpoint AS INTEGER)<=? AND EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND enabled AND revision=?)`, offset, c.ID, lease, n, c.ID, c.Revision))
+}
+func (s *ChannelStore) BotEvent(ctx context.Context, id, event, lease string, origins []channel.Origin) ([]channel.Origin, error) {
+	raw, err := json.Marshal(origins)
+	if err != nil {
+		return nil, err
+	}
+	err = withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		var current bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_runtime WHERE connection_id=? AND lease=? AND lease<>'' AND expires>unixepoch())`, id, lease).Scan(&current); err != nil {
+			return err
+		}
+		if !current {
+			return channel.ErrConflict
+		}
+		if _, err := q.ExecContext(ctx, `INSERT OR IGNORE INTO channel_bot_events VALUES(?,?,?)`, id, event, raw); err != nil {
+			return err
+		}
+		return q.QueryRowContext(ctx, `SELECT origins FROM channel_bot_events WHERE connection_id=? AND event_id=?`, id, event).Scan(&raw)
+	})
+	if err != nil {
+		return nil, err
+	}
+	var saved []channel.Origin
+	err = json.Unmarshal(raw, &saved)
+	return saved, err
+}
+func (s *ChannelStore) BotActor(ctx context.Context, o channel.Origin) (models.Principal, error) {
+	var org string
+	if err := s.db.QueryRowContext(ctx, `SELECT org_id FROM project_organizations WHERE project_id=?`, o.Project).Scan(&org); err != nil {
+		return models.Principal{}, err
+	}
+	ctx = models.WithPrincipal(ctx, models.Principal{OrgID: org})
+	d, _, err := readRules(ctx, s.db, o.Project, o.Provider)
+	if err != nil {
+		return models.Principal{}, err
+	}
+	actor := d.SenderActor(o.ConnectionID, o.Sender)
+	if s.emailAuthOff {
+		actor = models.BootstrapUserID
+	}
+	if actor == "" || o.Principal != "" && actor != o.Principal || !canChannelAct(ctx, s.db, o.Project, actor, false) {
+		return models.Principal{}, channel.ErrUnavailable
+	}
+	u, err := NewOrganizationRepo(s.db).UserByID(ctx, actor)
+	if err != nil {
+		return models.Principal{}, err
+	}
+	if u == nil || u.Disabled {
+		return models.Principal{}, channel.ErrUnavailable
+	}
+	return u.Principal, nil
+}
+
+func bindBotProof(ctx context.Context, q sqlExecutor, project string, a channel.AccountPolicy, field string, m channel.Member) error {
+	if !channel.HasBotProof(ctx, channel.BotProof{Connection: a.ID, Field: field, ID: m.ID, Revision: a.Revision}) {
+		return nil
+	}
+	return channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members SELECT project_id,connection_id,?,?,?,?,grant_revision FROM channel_assignments WHERE project_id=? AND connection_id=? AND active=1 ON CONFLICT DO UPDATE SET revision=excluded.revision,grant_revision=excluded.grant_revision,run_as=excluded.run_as`, field, m.ID, m.RunAs, a.Revision, project, a.ID))
+}
+
+func requireBotDelegation(ctx context.Context, q sqlExecutor, o channel.Origin) error {
+	actor, ok := models.PrincipalFromContext(ctx)
+	if !ok || actor.UserID != o.Principal || o.Sender == "" || o.Assignment == 0 {
+		return persistence.ErrProjectDenied
+	}
+	live, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
+	o, ok = o.WithCurrentRevision(live)
+	if err != nil || !ok {
+		return persistence.ErrProjectDenied
+	}
+	if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: o.TargetKind, Target: o.AdmissionTarget}); err != nil {
+		return persistence.ErrProjectDenied
+	}
+	return nil
+}
+
+func managedBotOrigin(ctx context.Context, q sqlExecutor, o channel.Origin) bool {
+	var ref string
+	// Missing records must fail revalidation. Older registered adapters keep their own checks.
+	return q.QueryRowContext(ctx, `SELECT credential_ref FROM channel_connections WHERE id=?`, o.ConnectionID).Scan(&ref) != nil || ref == "channel_bots"
+}
+
+// QueueBotNotice records a command response in the same transaction as its
+// event receipt. Delivery still goes through the normal claim and policy path.
+func (s *ChannelStore) QueueBotNotice(ctx context.Context, tx persistence.Tx, a channel.Action) (string, error) {
+	q, err := executorFromTx(tx)
+	if err != nil {
+		return "", err
+	}
+	if a.Operation != "reply" || a.Origin.Provider != "telegram" || requireBotDelegation(ctx, q, a.Origin) != nil {
+		return "", channel.ErrUnavailable
+	}
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return "", err
+	}
+	id := persistence.NewID()
+	_, err = q.ExecContext(ctx, `INSERT INTO channel_deliveries(id,project_id,connection_id,action,state,due) VALUES(?,?,?,?,'queued',unixepoch())`, id, a.Origin.Project, a.Origin.ConnectionID, string(raw))
+	return id, err
+}
+
+// Draft output must be allowed immediately. An Ask policy only reviews the
+// final reply, never an intermediate model fragment.
+func (s *ChannelStore) AllowBotDraft(ctx context.Context, a channel.Action) error {
+	if a.Operation != "reply" || a.Origin.Provider != "telegram" {
+		return channel.ErrUnavailable
+	}
+	if _, err := s.BotActor(ctx, a.Origin); err != nil {
+		return err
+	}
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error { _, err := checkChannelAction(ctx, q, a); return err })
+}

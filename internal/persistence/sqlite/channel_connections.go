@@ -118,7 +118,7 @@ func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, projec
 	if err := authorizeChannelOwner(ctx, q, ownerKind, ownerID, project); err != nil {
 		return err
 	}
-	if active && def && (provider == "x" || provider == "email" || provider == "github") {
+	if active && def && (provider == "x" || provider == "email" || provider == "github" || channel.IsBot(provider)) {
 		// Move the default within this transaction without revoking the previous account's grant.
 		if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET is_default=0, revision=revision+1
 			WHERE project_id=? AND provider=? AND active=1 AND is_default=1 AND connection_id<>?`, project, provider, id); err != nil {
@@ -176,7 +176,7 @@ func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id st
 		count(*) FILTER (WHERE a.active=1 AND c.enabled=1) OVER ()
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		WHERE c.org_id=`+textLiteral(org)+` AND a.project_id=? AND a.provider=? AND c.legacy=0 AND (?='' OR c.id=?)
-		ORDER BY a.active DESC, c.enabled DESC, a.is_default DESC LIMIT 1`, project, provider, id, id).Scan(&o.ConnectionID, &o.Account, &o.Scope, &o.Revision, &o.Assignment, &enabled, &active, &def, &count)
+		ORDER BY a.active DESC, CASE WHEN a.provider IN ('telegram','discord','slack') THEN a.is_default END DESC, c.enabled DESC, a.is_default DESC LIMIT 1`, project, provider, id, id).Scan(&o.ConnectionID, &o.Account, &o.Scope, &o.Revision, &o.Assignment, &enabled, &active, &def, &count)
 	if err == nil {
 		if !enabled || !active || count > 1 && !def {
 			return channel.Origin{}, channel.ErrUnavailable
@@ -372,6 +372,10 @@ func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(pe
 		}
 		if o.Provider == "x" && e.Kind == "mention" {
 			if err := channelChange(q.ExecContext(ctx, xAdvanceCheckpoint, e.Checkpoint, o.ConnectionID, e.Lease, o.Revision, e.Pagination)); err != nil {
+				return err
+			}
+		} else if channel.IsBot(o.Provider) {
+			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET pagination=pagination WHERE connection_id=? AND lease=? AND expires>unixepoch()`, o.ConnectionID, e.Lease)); err != nil {
 				return err
 			}
 		} else if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint=?,pagination=? WHERE connection_id=? AND lease=? AND expires>unixepoch()`, e.Checkpoint, e.Pagination, o.ConnectionID, e.Lease)); err != nil {

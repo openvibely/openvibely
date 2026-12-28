@@ -484,3 +484,26 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	}
 	return nil
 }
+
+// WithBot holds the exact live generation through execution preparation. A
+// disconnected or replaced account cannot supply tools for another bot.
+func (m *Manager) WithBot(ctx context.Context, o Origin, use func(context.Context, Runtime) error) error {
+	m.mu.Lock()
+	s := m.slots[o.ConnectionID]
+	if s == nil || s.runtime == nil || s.ctx.Err() != nil || s.attemptCtx.Err() != nil || s.conn.CredentialRef != "channel_bots" || s.conn.Provider != o.Provider || s.conn.Account != o.Account || s.conn.Scope != o.Scope || s.conn.Revision != o.Revision {
+		m.mu.Unlock()
+		return ErrUnavailable
+	}
+	runtime, attempt, lease := s.runtime, s.attemptCtx, s.lease
+	s.inflight.Add(1)
+	m.mu.Unlock()
+	defer s.inflight.Done()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(attempt, cancel)
+	defer stop()
+	if m.owner != nil && m.owner.Renew(ctx, s.conn, lease) != nil {
+		return ErrUnavailable
+	}
+	return use(ctx, runtime)
+}

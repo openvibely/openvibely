@@ -51,6 +51,10 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 		if !channel.ValidAddress(a.Target) || o.Sender != "" && (!o.EmailVerified && o.Principal != models.BootstrapUserID || !verify("inbound.sender", channel.Member{ID: o.Sender})) {
 			return 0, channel.ErrUnavailable
 		}
+	} else if ref == "channel_bots" && o.Sender != "" {
+		if o.Principal == "" {
+			return 0, channel.ErrUnavailable
+		}
 	} else if o.Sender != "" && o.Provider != "webhook" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: o.Principal}) {
 		return 0, channel.ErrUnavailable
 	}
@@ -63,6 +67,12 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	}
 	if o.Provider == "email" && o.EmailVerified && o.Sender != "" && d.EmailActor(o.ConnectionID, o.Sender) != o.Principal {
 		return 0, channel.ErrEmailSenderDenied
+	}
+	if ref == "channel_bots" && o.Sender != "" {
+		sender := d.Resolve(o.ConnectionID, "inbound.sender", channel.Fields(o.Provider)["inbound.sender"])
+		if actor := d.SenderActor(o.ConnectionID, o.Sender); actor != "" && actor != o.Principal || actor == "" && o.Principal != models.BootstrapUserID || sender.Mode == "list" && actor != "" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: actor}) {
+			return 0, channel.ErrUnavailable
+		}
 	}
 	return rev, d.Evaluate(a, verify)
 }
@@ -114,6 +124,11 @@ func matchesChannelReview(ctx context.Context, q sqlExecutor, id, outcome string
 func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 	if a.Origin.Provider == "email" && a.Origin.Sender != "" && !s.emailAuthOff && !a.Origin.EmailVerified {
 		return channel.ErrUnavailable
+	}
+	if channel.IsBot(a.Origin.Provider) && a.Origin.Assignment != 0 && a.Origin.Sender != "" && managedBotOrigin(ctx, s.db, a.Origin) {
+		if _, err := s.BotActor(ctx, a.Origin); err != nil {
+			return channel.ErrUnavailable
+		}
 	}
 	var pendingID string
 	dispatch := persistence.IssueDispatch(ctx)

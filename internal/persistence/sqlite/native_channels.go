@@ -34,7 +34,7 @@ func (s *ChannelStore) SaveMailbox(ctx context.Context, project string, c channe
 		}
 		previousScope = resetScope
 	}
-	if c.ID == "" || strings.HasPrefix(c.ID, "legacy:") || c.Provider != "email" && c.Provider != "github" || a.Default && !a.Active {
+	if c.ID == "" || strings.HasPrefix(c.ID, "legacy:") || c.Provider != "email" && c.Provider != "github" && !channel.IsBot(c.Provider) || a.Default && !a.Active {
 		return channel.ErrUnavailable
 	}
 	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
@@ -49,11 +49,16 @@ func (s *ChannelStore) SaveMailbox(ctx context.Context, project string, c channe
 			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET scope=?,config=?,display_name=?,enabled=?,revision=revision+1 WHERE id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND credential_ref=? AND org_id=`+memberOrgSQL(ctx)+` AND legacy=0`, c.Scope, c.Config, c.DisplayName, c.Enabled, c.ID, c.Revision, c.Provider, previousScope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef)); err != nil {
 				return err
 			}
+			if channel.IsBot(c.Provider) {
+				if _, err := q.ExecContext(ctx, `UPDATE channel_verified_members SET revision=revision+1 WHERE connection_id=? AND revision=?`, c.ID, c.Revision); err != nil {
+					return err
+				}
+			}
 			if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, c.ID); err != nil {
 				return err
 			}
 		}
-		if c.Provider == "email" {
+		if c.Provider == "email" || channel.IsBot(c.Provider) {
 			if resetScope != "" {
 				if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint='',pagination='' WHERE connection_id=?`, c.ID); err != nil {
 					return err
@@ -91,7 +96,7 @@ func (s *ChannelStore) MailboxAssigned(ctx context.Context, c channel.Connection
 	var assigned bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
         SELECT 1 FROM channel_connections c JOIN channel_assignments a ON a.connection_id=c.id
-        WHERE c.id=? AND c.revision=? AND c.provider='email' AND c.enabled=1 AND a.active=1
+        WHERE c.id=? AND c.revision=? AND c.provider IN ('email','slack','discord','telegram') AND c.enabled=1 AND a.active=1
     )`, c.ID, c.Revision).Scan(&assigned)
 	return assigned, err
 }

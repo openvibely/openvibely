@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
@@ -86,6 +87,9 @@ func (h *Handler) BindChannelSender(c echo.Context) error {
 		return projectAccessHTTPError(err)
 	}
 	var repo any
+	if h.channelMessageRouter.ManagedBots() && channel.IsBot(c.Param("channel")) {
+		return echo.NewHTTPError(http.StatusNotFound, "Use Channels Permissions")
+	}
 	var reload func(echo.Context, string) error
 	switch c.Param("channel") {
 	case "telegram":

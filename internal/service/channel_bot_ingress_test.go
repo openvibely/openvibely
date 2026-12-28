@@ -40,7 +40,7 @@ func TestChannelSharedBots(t *testing.T) {
 					scope, sender = "T1", "U1"
 				}
 				if provider == "telegram" {
-					kind = "chat"
+					kind = "user" // Positive private chat IDs use the DM admission rule.
 				}
 				c := channel.Connection{Provider: provider, Scope: scope, ID: "bot", Account: "42", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "fixture"}
 				require.NoError(t, db.Save(ctx, c, 0))

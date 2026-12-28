@@ -8,10 +8,13 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
 type channelOAuthFlow struct {
+	slack                   service.SlackConsent
+	project                 string
 	provider, userID, orgID string
 	expires                 time.Time
 }
@@ -19,13 +22,13 @@ type channelOAuthFlow struct {
 // Pending connection state is single-use and process-local: restart requires a
 // new connection attempt, never a fallback to the callback browser's identity.
 func (h *Handler) bindChannelOAuth(c echo.Context, provider, destination string) (string, error) {
-	if h.projectAccessSvc == nil {
+	if h.projectAccessSvc == nil && (provider != "slack" || !h.channelMessageRouter.ManagedBots()) {
 		return destination, nil
 	}
 	if err := h.requireCurrentOrgAdmin(c); err != nil {
 		return "", err
 	}
-	actor, ok := models.PrincipalFromContext(c.Request().Context())
+	actor, ok := models.PrincipalFromContext(h.projectRuntimePrincipalContext(c.Request().Context()))
 	if !ok || actor.UserID == "" || actor.OrgID == "" {
 		return "", authz.ErrDenied
 	}
@@ -66,7 +69,7 @@ func (h *Handler) bindChannelOAuth(c echo.Context, provider, destination string)
 }
 
 func (h *Handler) consumeChannelOAuth(c echo.Context, provider string) error {
-	if h.projectAccessSvc == nil {
+	if h.projectAccessSvc == nil && (provider != "slack" || !h.channelMessageRouter.ManagedBots()) {
 		return nil
 	}
 	state := c.QueryParam("state")
@@ -81,9 +84,12 @@ func (h *Handler) consumeChannelOAuth(c echo.Context, provider string) error {
 	}
 	// The browser returning from the provider may have changed sessions.
 	ctx := models.WithPrincipal(c.Request().Context(), models.Principal{UserID: flow.userID, OrgID: flow.orgID})
-	if err := h.requireOAuthActor(ctx, flow.userID); err != nil {
-		return err
+	if h.projectAccessSvc != nil {
+		if err := h.requireOAuthActor(ctx, flow.userID); err != nil {
+			return err
+		}
 	}
+	c.Set("channelFlow", flow)
 	c.SetRequest(c.Request().WithContext(ctx))
 	return nil
 }

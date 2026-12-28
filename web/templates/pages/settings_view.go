@@ -8,6 +8,7 @@ import (
 
 // ChannelsSettingsView contains all channel state rendered by the Channels settings page and fragment.
 type ChannelsSettingsView struct {
+	ManagedBots            bool
 	NativeAvailable        bool
 	NativeAccounts         []service.NativeAccount
 	Projects               []models.Project

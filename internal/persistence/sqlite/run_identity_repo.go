@@ -113,6 +113,15 @@ func (r *RunIdentityRepo) RequireChannelTaskProvenance(ctx context.Context, task
 	if err != nil {
 		return err
 	}
+	if channel.IsBot(origin) {
+		o, err := readChannelOrigin(ctx, r.db, "task", taskID)
+		if err != nil {
+			return err
+		}
+		if o.Assignment != 0 && o.Provider == origin && managedBotOrigin(ctx, r.db, o) {
+			return requireBotDelegation(ctx, r.db, o)
+		}
+	}
 	if origin == models.TaskOriginEmail {
 		o, err := readChannelOrigin(ctx, r.db, "task", taskID)
 		if err != nil {
@@ -155,6 +164,10 @@ func checkExecutionGoal(ctx context.Context, tx sqlExecutor, executionID, taskID
 	}
 	if o, err := readChannelOrigin(ctx, tx, "execution", executionID); err != nil {
 		return err
+	} else if channel.IsBot(o.Provider) && o.Assignment != 0 && o.Sender != "" && managedBotOrigin(ctx, tx, o) {
+		if err := requireBotDelegation(ctx, tx, o); err != nil {
+			return err
+		}
 	} else if o.EmailVerified {
 		if err := requireEmailDelegation(ctx, tx, o); err != nil {
 			return err
