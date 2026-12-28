@@ -28,7 +28,7 @@ func TestMailboxVerificationWarning(t *testing.T) {
 	require.NotContains(t, render(), warning)
 }
 
-func TestNativeChannelsBrowser(t *testing.T) {
+func TestBrowserFunctional_NativeChannels(t *testing.T) {
 	v := defaultChannelsSettingsView("p")
 	v.NativeAvailable = true
 	v.GitHubPersonal = true
@@ -102,7 +102,7 @@ func TestNativeChannelsBrowser(t *testing.T) {
 	})
 }
 
-func TestGitHubProjectSelectionBrowser(t *testing.T) {
+func TestBrowserFunctional_GitHubProjectSelection(t *testing.T) {
 	channels := []service.GitHubChannel{{Name: "One", ID: "1", Enabled: true}, {Name: "Two", ID: "2", Enabled: true, Default: true}, {Name: "Three", ID: "3", Enabled: true, Selected: true}}
 	var html bytes.Buffer
 	require.NoError(t, NewProjectDialog(nil, true, 2, channels...).Render(t.Context(), &html))
