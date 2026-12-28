@@ -3209,13 +3209,14 @@ func taskChildReadPredicate(ctx context.Context, table string) string {
 		" AND " + taskResourcePredicate(ctx, table+".parent_task_id", false)
 }
 
-// FindChainChildByParent finds an ordinary chained child task for the given parent task ID.
-// Returns nil, nil if no child exists. Swarm children are excluded because they
-// are orchestrated by separate swarm lifecycle code.
+// FindChainChildByParent includes chained tasks that became dynamic leads.
+// Their workers belong to a separate swarm and are never chain children.
 func (r *TaskRepo) FindChainChildByParent(ctx context.Context, parentTaskID string) (*models.Task, error) {
 	row := r.db.QueryRowContext(ctx,
 		`SELECT `+taskSelectColumns+`
-		 FROM tasks WHERE parent_task_id = ? AND swarm_role = '' AND `+taskChildReadPredicate(ctx, "tasks")+`
+		 FROM tasks WHERE parent_task_id = ?
+		   AND (swarm_role = '' OR (swarm_role = 'swarm_parent' AND swarm_status = 'dynamic'))
+		   AND `+taskChildReadPredicate(ctx, "tasks")+`
 		 ORDER BY created_at ASC, id ASC
 		 LIMIT 1`,
 		parentTaskID)

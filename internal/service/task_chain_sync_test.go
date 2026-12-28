@@ -86,6 +86,12 @@ func TestExecuteTaskEditsRefreshesBlockedChildChainConfigAndActivationCreatesGra
 }
 
 func TestExecuteTaskEditsDoesNotRewriteOrDuplicateStartedChainChild(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { checkStartedChainChild(t, false) })
+	t.Run("promoted to swarm lead", func(t *testing.T) { checkStartedChainChild(t, true) })
+}
+
+func checkStartedChainChild(t *testing.T, promoted bool) {
+	t.Helper()
 	storeEnv := teststores.New(t)
 	ctx := testOrgContext(t)
 	projectRepo := storeEnv.Stores.Projects
@@ -99,6 +105,9 @@ func TestExecuteTaskEditsDoesNotRewriteOrDuplicateStartedChainChild(t *testing.T
 	require.NoError(t, taskSvc.Create(ctx, parent))
 	startedChild := &models.Task{ProjectID: project.ID, Title: "Started child", Prompt: "already running", Category: models.CategoryActive, Status: models.StatusPending, Priority: 2, ParentTaskID: &parent.ID, ChainConfig: "{}"}
 	require.NoError(t, taskSvc.Create(ctx, startedChild))
+	if promoted {
+		require.NoError(t, taskRepo.UpdateSwarmFields(ctx, startedChild.ID, models.SwarmRoleParent, models.DynamicSwarm, "{}", 0))
+	}
 
 	summary := ExecuteTaskEdits(ctx, []TaskEditRequest{{ID: parent.ID, Chain: &models.ChainConfiguration{Enabled: true, Trigger: "on_completion", ChildTitle: "Edited child"}}}, project.ID, taskSvc, nil, "")
 	require.Contains(t, summary, "[TASK_EDITED:"+parent.ID+"]")
