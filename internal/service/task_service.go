@@ -1053,6 +1053,11 @@ func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, cate
 	if len(deletedIDs) == 0 {
 		deletedIDs = []string{id}
 	}
+	if len(deletedIDs) > 1 && s.workerSvc != nil {
+		// Running tasks were cancelled before commit. Prune queued swarm work
+		// only after commit because dispatch rechecks task state in SQLite.
+		s.workerSvc.PruneQueuedWork()
+	}
 	s.videoThumbnails.CancelTasks(deletedIDs...)
 	var computerCleanupErrors []error
 	if computerProjectID != "" {

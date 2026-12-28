@@ -62,7 +62,7 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 	<!-- Delete All Tasks Dialog -->
 	if project != nil {
 		@DestructiveConfirmDialog("delete_all_tasks_confirm_modal", "Close delete all tasks confirmation", "Delete Tasks", "Are you sure you want to delete ", "delete_all_tasks_confirm_name", "", "? This action cannot be undone.", templ.ComponentScript{Call: "delete_all_tasks_confirm_modal.close()"}, templ.ComponentScript{Call: "confirmDeleteAllTasks()"}) {
-			The selected tasks will be permanently deleted. Deleting a swarm lead also deletes its shared workers and their history.
+			The selected tasks will be permanently deleted. Deleting a swarm lead stops the swarm and deletes its shared workers and their history.
 		}
 
 

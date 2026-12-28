@@ -2915,13 +2915,6 @@ func (r *TaskRepo) deleteTaskTx(ctx context.Context, tx sqlExecutor, id, project
 		return manifest, false, err
 	}
 
-	var sharedBusy bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE parent_task_id=? AND swarm_status='dynamic' AND swarm_role='worker' AND (status IN ('running','queued') OR (status='pending' AND category='active')))`, id).Scan(&sharedBusy); err != nil {
-		return manifest, false, err
-	}
-	if sharedBusy {
-		return manifest, false, fmt.Errorf("stop active workers before deleting their shared worktree")
-	}
 	var deletedProjectID, deletedTitle string
 	var dynamicLead bool
 	if err = tx.QueryRowContext(ctx, `SELECT project_id, title, swarm_role='swarm_parent' AND swarm_status='dynamic' FROM tasks WHERE id = ?`, id).Scan(&deletedProjectID, &deletedTitle, &dynamicLead); err != nil {

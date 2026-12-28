@@ -131,12 +131,6 @@ func TestTaskRepo_DeleteLeadIsAtomic(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, deleted, err := tasks.DeleteWithCleanupManifest(ctx, lead.ID, nil); deleted || err == nil || !strings.Contains(err.Error(), "stop active workers") {
-		t.Fatalf("expected active worker guard, deleted=%v err=%v", deleted, err)
-	}
-	if err := tasks.UpdateStatus(ctx, active.ID, models.StatusCancelled); err != nil {
-		t.Fatal(err)
-	}
 	rejected := errors.New("cleanup rejected")
 	_, deleted, err := tasks.DeleteWithCleanupManifest(ctx, lead.ID, func(m persistence.TaskDeletionManifest) error {
 		if len(m.TaskIDs) != len(all) {
@@ -150,6 +144,8 @@ func TestTaskRepo_DeleteLeadIsAtomic(t *testing.T) {
 	for _, task := range all {
 		if got, err := tasks.GetByID(ctx, task.ID); err != nil || got == nil {
 			t.Fatalf("missing %s after rollback: %v", task.Title, err)
+		} else if got.Status != task.Status {
+			t.Fatalf("%s status after rollback = %s, want %s", task.Title, got.Status, task.Status)
 		}
 	}
 	if _, deleted, err := tasks.DeleteWithCleanupManifestIfObserved(ctx, lead, nil); err != nil || !deleted {

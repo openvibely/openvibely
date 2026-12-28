@@ -219,7 +219,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							<div class="modal-box">
 								@ModalCloseButton("this.closest('dialog')", "Close delete task confirmation")
 								<h3 class="font-bold text-lg pr-10">Delete Task</h3>
-								<p class="py-4">Are you sure you want to delete this task? This will also remove all executions, chat messages, schedules, and attachments. Deleting a swarm lead also deletes its shared workers and their history. This action cannot be undone.</p>
+								<p class="py-4">Are you sure you want to delete this task? This will also remove all executions, chat messages, schedules, and attachments. Deleting a swarm lead stops the swarm and deletes its shared workers and their history. This action cannot be undone.</p>
 								<div class="modal-action">
 									<form method="dialog">
 										<button class="btn btn-ghost btn-sm">Cancel</button>

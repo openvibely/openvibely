@@ -1518,6 +1518,49 @@ func TestTaskService_Update_DuplicateTitle(t *testing.T) {
 	}
 }
 
+func TestTaskService_Delete_StopsDynamicSwarm(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	tasks := teststores.New(t).Tasks
+	pool := newTestWorkerService(t)
+	pool.taskRepo = tasks
+	svc := NewTaskService(tasks, nil, pool)
+	lead := &models.Task{ProjectID: "default", Title: "Lead", Category: models.CategoryActive, Status: models.StatusRunning}
+	require.NoError(t, tasks.Create(ctx, lead))
+	all := []*models.Task{lead}
+	for _, status := range []models.TaskStatus{models.StatusRunning, models.StatusQueued, models.StatusPending} {
+		child := &models.Task{ProjectID: lead.ProjectID, Title: string(status), Category: models.CategoryActive, Status: status, ParentTaskID: &lead.ID, SwarmRole: models.SwarmRoleWorker, SwarmStatus: models.DynamicSwarm}
+		require.NoError(t, tasks.Create(ctx, child))
+		all = append(all, child)
+	}
+	chain := &models.Task{ProjectID: lead.ProjectID, Title: "Chain", Category: models.CategoryBacklog, Status: models.StatusPending, ParentTaskID: &lead.ID}
+	require.NoError(t, tasks.Create(ctx, chain))
+	for _, task := range all[2:] {
+		pool.queue = append(pool.queue, *task)
+		pool.pending[task.ID] = true
+	}
+	leadCtx, cancelLead := context.WithCancel(ctx)
+	defer cancelLead()
+	pool.RegisterCancel(lead.ID, cancelLead)
+	workerCtx, cancelWorker := context.WithCancel(ctx)
+	defer cancelWorker()
+	pool.RegisterCancel(all[1].ID, cancelWorker)
+	deleted, err := svc.DeleteWithResult(ctx, lead.ID)
+	require.NoError(t, err)
+	require.True(t, deleted)
+	require.ErrorIs(t, leadCtx.Err(), context.Canceled)
+	require.ErrorIs(t, workerCtx.Err(), context.Canceled)
+	require.Zero(t, pool.QueueSize())
+	for _, task := range all {
+		got, err := tasks.GetByID(ctx, task.ID)
+		require.NoError(t, err)
+		require.Nil(t, got)
+	}
+	got, err := tasks.GetByID(ctx, chain.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Nil(t, got.ParentTaskID)
+}
+
 func TestTaskService_Delete_TerminalizesRetainedSwarmChildren(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
