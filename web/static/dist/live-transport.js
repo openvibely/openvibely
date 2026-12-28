@@ -197,17 +197,15 @@
             }
             const role = t.swarm === 'integrator' ? 'merger' : t.swarm;
             item.querySelector('a').textContent = role === 'worker' ? t.title : role[0].toUpperCase()+role.slice(1);
-            if ((t.shared_worker && ['running','completed','failed','cancelled'].includes(t.status)) || (t.worktree_branch && ['running','completed','failed','blocked'].includes(t.status))) {
+            if (!t.shared_worker && t.worktree_branch && ['running','completed','failed','blocked'].includes(t.status)) {
                 item.lastElementChild.replaceWith(done.lastElementChild.cloneNode(true));
-                if (t.shared_worker) item.lastElementChild.querySelector('a').textContent = 'Shared diff';
             } else {
                 const status = pending.lastElementChild.cloneNode(true);
                 status.firstElementChild.textContent = t.status_label.toLowerCase();
                 item.lastElementChild.replaceWith(status);
             }
             for (const link of item.querySelectorAll('a')) {
-                const target = t.shared_worker && link.closest('div') === item.lastElementChild ? t.parent : id;
-                const path = link.getAttribute('href').replace('__task__', encodeURIComponent(target));
+                const path = link.getAttribute('href').replace('__task__', encodeURIComponent(id));
                 link.setAttribute('href',path);
                 link.setAttribute('hx-get',path);
             }
