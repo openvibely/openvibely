@@ -384,4 +384,26 @@ func TestRemoteProjectGitHubSelection(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, local.RepoURL)
 	require.Equal(t, form.Get("repo_path"), local.RepoPath)
+
+	// A dialog opened with None must not carry a newly assigned token to a different checkout.
+	form.Set("github_original_id", "")
+	changed, err = github.SelectGitHubChannel(ctx, project.ID, "", newer.ID, "")
+	require.NoError(t, err)
+	require.NoError(t, host.projectRepo.UpdateSettings(changed, local))
+	form.Set("repo_path", t.TempDir())
+	for _, picker := range []bool{true, false} {
+		if !picker {
+			form.Del("github_connection_id") // No connections were available when the form opened.
+		}
+		rec = httptest.NewRecorder()
+		app.ServeHTTP(rec, serversRequest("PUT", path, form).WithContext(ctx))
+		require.Equal(t, 204, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Header().Get("HX-Trigger"), "Reopen Project Settings")
+	}
+	current, err := host.projectRepo.GetByID(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, local.RepoPath, current.RepoPath)
+	saved, err = db.SelectedGitHub(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, newer.ID, saved)
 }

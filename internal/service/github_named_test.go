@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/pkg/gitidentity"
 	"github.com/stretchr/testify/require"
@@ -109,9 +110,21 @@ func TestGitHubNamedChannels(t *testing.T) {
 		unbound, err := g.projectCredential(ctx, local.ID)
 		require.NoError(t, err)
 		require.Nil(t, selectedGitHub(unbound))
+		// None is also a selection. Check it again if a token is assigned during the save.
+		move := *local
+		move.RepoPath = t.TempDir()
+		noToken, err := g.SelectLocalGitHubChannel(ctx, local.ID, move.RepoPath, "", "")
+		require.NoError(t, err)
+		require.NoError(t, env.Projects.UpdateSettings(noToken, local))
 		rebind, err := g.SelectLocalGitHubChannel(ctx, local.ID, path, all["two"].ID, "")
 		require.NoError(t, err)
 		require.NoError(t, env.Projects.UpdateSettings(rebind, local))
+		_, err = g.projectCredential(noToken, local.ID)
+		require.ErrorIs(t, err, channel.ErrConflict)
+		require.ErrorIs(t, env.Projects.UpdateSettings(noToken, &move), channel.ErrConflict)
+		current, err := env.Projects.GetByID(ctx, local.ID)
+		require.NoError(t, err)
+		require.Equal(t, path, current.RepoPath)
 	})
 	p.RepoURL = "https://github.com/acme/repo"
 	_, err := g.SelectGitHubChannel(ctx, p.ID, p.RepoURL, all["one"].ID, "")

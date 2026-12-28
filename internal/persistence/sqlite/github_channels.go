@@ -118,9 +118,6 @@ func (s *ChannelStore) GitHubTaskProject(ctx context.Context, task string) (stri
 // preference never touches these grants.
 func saveProjectGitHub(ctx context.Context, q sqlExecutor, project string) error {
 	choice := persistence.ProjectGitHubChoice(ctx)
-	if choice.ID == "" && choice.Previous == "" {
-		return nil
-	}
 	if choice.Project != "" {
 		var current string
 		err := q.QueryRowContext(ctx, `SELECT coalesce((SELECT a.connection_id FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id WHERE a.project_id=? AND a.active AND a.is_default AND c.credential_ref='native:named'),'')`, project).Scan(&current)
@@ -129,6 +126,9 @@ func saveProjectGitHub(ctx context.Context, q sqlExecutor, project string) error
 		}
 	}
 	if choice.ID == "" {
+		if choice.Previous == "" {
+			return nil
+		}
 		// Retain the assignment history so old approvals cannot become valid again.
 		return channelChange(q.ExecContext(ctx, `UPDATE channel_assignments SET active=0,is_default=0,revision=revision+1,grant_revision=revision+1
 			WHERE project_id=? AND connection_id=? AND active AND is_default AND provider='github'

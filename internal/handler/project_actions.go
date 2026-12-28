@@ -165,7 +165,12 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 	changingRepo := recloneGitHubRepo || (settings.RepoSource != "github" && !settings.PreserveLegacyLocalProject && (settings.RepoPath != currentRepoPath || p.RepoURL != ""))
 	id, submitted := a.Values["github_connection_id"]
 	original := a.Values["github_original_id"]
-	if submitted && (id != original || changingRepo && id != "") {
+	// An absent picker or “Keep current configuration” preserves the original
+	// selection. A new checkout must still validate it, including None.
+	if !submitted || settings.RepoSource == "github" && id == "" {
+		id = original
+	}
+	if changingRepo || id != original {
 		actor := h.projectRuntimePrincipalContext(ctx)
 		if settings.RepoSource == "local" {
 			path := settings.RepoPath
@@ -173,7 +178,7 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 				path = currentRepoPath
 			}
 			ctx, err = h.personalGitHub.SelectLocalGitHubChannel(actor, projectID, path, id, original)
-		} else if id != "" {
+		} else {
 			ctx, err = h.personalGitHub.SelectGitHubChannel(actor, projectID, settings.RepoURL, id, original)
 		}
 		if err != nil {

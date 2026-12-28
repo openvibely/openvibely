@@ -236,6 +236,9 @@ func (s *GitHubService) projectCredential(ctx context.Context, project string) (
 		if err != nil || id == "" {
 			return ctx, err
 		}
+		if choice.Project != "" && choice.Project == project && choice.Previous == "" {
+			return ctx, channel.ErrConflict
+		}
 		choice.ID = id
 	}
 	n, err := s.namedCredential(ctx, choice.ID)
@@ -280,8 +283,8 @@ func (s *GitHubService) SelectLocalGitHubChannel(ctx context.Context, project, p
 		}
 		return s.SelectGitHubChannel(ctx, project, repo.HTMLURL, id, originalID)
 	}
-	if project == "" || originalID == "" {
-		return ctx, nil
+	if originalID == "" {
+		return s.SelectGitHubChannel(ctx, project, "", "", "")
 	}
 	n, err := s.namedCredential(ctx, originalID)
 	if err != nil {
@@ -311,7 +314,14 @@ func (s *GitHubService) checkGitHubSelection(ctx context.Context, project, origi
 // The write checks the credential revision again, including after a reclone.
 func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoURL, id, originalID string) (context.Context, error) {
 	if id == "" {
-		return ctx, nil
+		if project == "" || s.namedStore() == nil {
+			return ctx, nil
+		}
+		if err := s.checkGitHubSelection(ctx, project, ""); err != nil {
+			return ctx, err
+		}
+		// Carry the expected absence of a selection into the project transaction.
+		return persistence.WithGitHubChoice(ctx, persistence.GitHubChoice{Project: project}), nil
 	}
 	n, err := s.namedCredential(ctx, id)
 	if err != nil || !n.fields().Enabled {
