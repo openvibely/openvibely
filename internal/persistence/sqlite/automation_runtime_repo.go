@@ -1694,6 +1694,14 @@ func (r *AutomationRepo) RecordProjectionEvent(ctx context.Context, in persisten
 		return nil, nil, err
 	}
 	defer finishImmediate()
+	// A replacement PR can take over review while GitHub is answering. Check
+	// under the write lock before recording any activity or transition.
+	if in.ActivityType == "pull_request_state" {
+		current, err := currentAutomationPullRequest(ctx, conn, in)
+		if err != nil || !current {
+			return nil, nil, err
+		}
+	}
 	// Discovery admits new work after a provider read; it is not an outcome
 	// receipt for an already-dispatched mutation.
 	if in.ActivityType == "discover_assigned_issue" {
@@ -2997,13 +3005,8 @@ func (r *AutomationRepo) ReleaseExternalActivityReservation(ctx context.Context,
 	})
 }
 
-func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, projectID, automationID string, limit int) ([]models.AutomationPullRequest, error) {
-	if limit <= 0 || limit > 20 {
-		limit = 20
-	}
-	rows, err := r.db.QueryContext(ctx, `SELECT pr.id, pr.task_id, pr.pr_number, pr.pr_url, pr.pr_state, pr.published_head_sha,
-		pr.needs_republish, pr.issue_number, pr.issue_url, pr.created_at, pr.updated_at, workflow.resource_id
-		FROM task_pull_requests pr
+// Use the same review selection for polling and for committing the result.
+const automationPullRequestFromSQL = `FROM task_pull_requests pr
 		JOIN tasks t ON t.id = pr.task_id
 		JOIN automation_activity_resources workflow ON workflow.id = (
 			SELECT pull_resource.id FROM automation_activities a
@@ -3015,7 +3018,32 @@ func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, project
 				AND review.activity_id = a.id AND review.state = 'waiting'
 			WHERE a.project_id = t.project_id AND a.automation_id = ?
 			ORDER BY (a.activity_type = 'open_pull_request') DESC, review.rowid DESC, a.started_at DESC, a.rowid DESC LIMIT 1
-		)
+		)`
+
+func currentAutomationPullRequest(ctx context.Context, exec sqlExecutor, in persistence.AutomationProjectionEvent) (bool, error) {
+	var taskID, pullID string
+	for _, resource := range in.Resources {
+		switch resource.ResourceType {
+		case "task":
+			taskID = resource.ResourceID
+		case "pull_request":
+			pullID = resource.ResourceID
+		}
+	}
+	var current bool
+	err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 `+automationPullRequestFromSQL+`
+		WHERE t.project_id = ? AND pr.task_id = ? AND workflow.resource_id = ? COLLATE NOCASE)`,
+		in.Binding.AutomationID, in.Context.ProjectID, taskID, pullID).Scan(&current)
+	return current, err
+}
+
+func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, projectID, automationID string, limit int) ([]models.AutomationPullRequest, error) {
+	if limit <= 0 || limit > 20 {
+		limit = 20
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT pr.id, pr.task_id, pr.pr_number, pr.pr_url, pr.pr_state, pr.published_head_sha,
+		pr.needs_republish, pr.issue_number, pr.issue_url, pr.created_at, pr.updated_at, workflow.resource_id
+		`+automationPullRequestFromSQL+`
 		WHERE t.project_id = ?
 		ORDER BY pr.updated_at, pr.id LIMIT ?`, automationID, projectID, limit)
 	if err != nil {
