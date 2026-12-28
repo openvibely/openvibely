@@ -64,19 +64,6 @@ func (s *outboundTargetTestSlack) SendOutboundDirectMessage(_ context.Context, u
 	return service.SendMessageResult{OK: true, Platform: "slack", Target: "slack:" + userID, MessageID: "dm.1"}
 }
 
-type outboundTargetTestEmail struct {
-	to      string
-	subject string
-	text    string
-}
-
-func (e *outboundTargetTestEmail) SendOutboundMessage(_ context.Context, to, subject, body string) service.SendMessageResult {
-	e.to = to
-	e.subject = subject
-	e.text = body
-	return service.SendMessageResult{OK: true, Platform: "email", Target: "email:" + to, MessageID: "email-1"}
-}
-
 func TestOutboundTargetHandlersDenyCrossProjectTargetIDs(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	ownerProject := tc.CreateProject().WithName("Owner Project").Build()
@@ -365,7 +352,6 @@ func TestOutboundTargetsCardFragmentUsesAggregateSummaryWithoutMaterializedRows(
 
 func assignedTargetMailbox(t *testing.T, h *Handler, env *teststores.Env, project string) string {
 	t.Helper()
-	ctx := targetOwnerContext(t)
 	db := env.ChannelConnections
 	m := channel.NewManager(1, db)
 	t.Cleanup(func() { _ = m.Shutdown(context.Background()) })
@@ -373,10 +359,7 @@ func assignedTargetMailbox(t *testing.T, h *Handler, env *teststores.Env, projec
 	r.ConfigureConnections(db, m, db.Authorize)
 	r.OpenNative(nil, nil, "")
 	h.SetChannelMessageRouter(r)
-	c := channel.Connection{ID: persistence.NewID(), Provider: "email", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Scope: "imap.example.org", Account: "sender@example.org", Enabled: true, CredentialRef: "channel_mailboxes"}
-	require.NoError(t, db.Save(ctx, c, 0))
-	require.NoError(t, db.Assign(ctx, project, c.ID, true, false, 0))
-	return c.ID
+	return teststores.AssignMailbox(t, db, project)
 }
 
 func TestOutboundTargetRequiresAssignedMailbox(t *testing.T) {
@@ -532,9 +515,8 @@ func TestEditingOutboundTargetPreservesIDAndTestsEditedDraft(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Edited Outbound Target Project").Build()
 	targetRepo := tc.stores.ChannelTargets
-	email := &outboundTargetTestEmail{}
+	var email channel.Action
 	router := service.NewChannelMessageRouter(targetRepo, tc.settingsRepo)
-	router.SetEmailService(email)
 	tc.handler.SetChannelTargetRepo(targetRepo)
 	tc.handler.SetChannelMessageRouter(router)
 
@@ -591,16 +573,20 @@ func TestEditingOutboundTargetPreservesIDAndTestsEditedDraft(t *testing.T) {
 		t.Fatalf("edited target was not normalized and persisted, got %+v", edited)
 	}
 
+	db := tc.stores.ChannelConnections
+	m := teststores.MailboxManager(t, db, edited.ConnectionID, func(a channel.Action) channel.Result { email = a; return channel.Result{OK: true} })
+	router.ConfigureConnections(db, m, func(context.Context, channel.Action) error { return nil })
+	router.SetProjectAuthorization(nil, true)
 	tc.handler.SetChannelMessageRouter(router)
-	draftForm := url.Values{}
+	draftForm := url.Values{"target_connection_id": {edited.ConnectionID}}
 	draftForm.Set("project_id", project.ID)
 	draftForm.Set("target_platform", "email")
 	draftForm.Set("target_kind", "email")
 	draftForm.Set("target_target_id", edited.TargetID)
 	draftForm.Set("target_default_subject", edited.DefaultSubject)
 	draftRec := tc.HTMX().Post("/channels/outbound-targets/test-draft").WithForm(draftForm).Execute()
-	if draftRec.Code != http.StatusOK || email.to != edited.TargetID || email.subject != edited.DefaultSubject || email.text != "Test message from OpenVibely" {
-		t.Fatalf("edited draft test did not use edited target values, status=%d to=%q subject=%q body=%q response=%s", draftRec.Code, email.to, email.subject, email.text, draftRec.Body.String())
+	if draftRec.Code != http.StatusOK || email.Target != edited.TargetID || email.Subject != edited.DefaultSubject || email.Body != "Test message from OpenVibely" {
+		t.Fatalf("edited draft test did not use edited target values, status=%d to=%q subject=%q body=%q response=%s", draftRec.Code, email.Target, email.Subject, email.Body, draftRec.Body.String())
 	}
 
 	invalidForm := url.Values{}

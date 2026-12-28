@@ -591,7 +591,7 @@ func TestChannelManagedIsolationAndReplay(t *testing.T) {
 }
 
 func TestChannelLegacyAuthorizationCompatibility(t *testing.T) {
-	ctx, env, _, _, _, auth, _, p, r, _, _, email, _ := setupChannelMessageRouterTest(t)
+	ctx, env, _, _, _, auth, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
 	require.NoError(t, auth.Create(ctx, &models.EmailAuthorizedSender{ProjectID: p.ID, EmailAddress: "inbox@example.org", AddedBy: "fixture"}))
 	m := channel.NewManager(2, env.ChannelConnections)
 	defer m.Shutdown(ctx)
@@ -600,7 +600,6 @@ func TestChannelLegacyAuthorizationCompatibility(t *testing.T) {
 	r.SetProjectAuthorization(access, false)
 	req := SendMessageRequest{Target: "email:inbox@example.org", Message: "fixture"}
 	require.Equal(t, "project not found", r.Send(ctx, p.ID, req).Error)
-	require.Empty(t, email.to)
 	actor := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	// An authorized recipient never substitutes for a mailbox assignment.
 	unassigned := func(ctx context.Context) {
@@ -608,7 +607,6 @@ func TestChannelLegacyAuthorizationCompatibility(t *testing.T) {
 		result := r.Send(ctx, p.ID, req)
 		require.False(t, result.OK)
 		require.Contains(t, result.Error, "assigned Email mailbox")
-		require.Empty(t, email.to)
 	}
 	unassigned(actor)
 	req.ConnectionID = "removed"
@@ -618,7 +616,6 @@ func TestChannelLegacyAuthorizationCompatibility(t *testing.T) {
 	unassigned(ctx)
 	req.Target = "email:other@example.org"
 	require.False(t, r.Send(ctx, p.ID, req).OK)
-	require.Empty(t, email.to)
 }
 
 func TestChannelBackgroundCompletion(t *testing.T) {

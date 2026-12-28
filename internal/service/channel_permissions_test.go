@@ -380,7 +380,7 @@ func testManagedPublication(t *testing.T, discord bool) {
 }
 
 func TestChannelPermissionLegacyRecipientCutover(t *testing.T) {
-	ctx, env, _, _, _, auth, _, project, r, _, _, email, _ := setupChannelMessageRouterTest(t)
+	ctx, env, _, _, _, auth, _, project, r, _, _, _, _ := setupChannelMessageRouterTest(t)
 	require.NoError(t, auth.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project.ID, EmailAddress: "recipient@example.org", AddedBy: "fixture"}))
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
 	s := env.ChannelConnections
@@ -392,7 +392,6 @@ func TestChannelPermissionLegacyRecipientCutover(t *testing.T) {
 		return r.Send(ctx, project.ID, SendMessageRequest{Target: "email:" + id, Message: "hello"})
 	}
 	require.False(t, send("recipient@example.org").OK)
-	require.Empty(t, email.to)
 	require.False(t, send("other@example.org").OK)
 	c := channel.Connection{ID: "managed", Account: "bot@example.org", Provider: "email", Scope: "fixture", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
 	require.NoError(t, s.Save(ctx, c, 0))
@@ -412,7 +411,6 @@ func TestChannelPermissionLegacyRecipientCutover(t *testing.T) {
 	}
 	require.False(t, send("recipient@example.org").OK)
 	require.Empty(t, writes)
-	require.Empty(t, email.to)
 	key := "outbound.email"
 	other := channel.Member{ID: "other@example.org"}
 	require.NoError(t, s.RecordMember(ctx, o, key, other, false))
@@ -443,7 +441,6 @@ func TestChannelPermissionLegacyRecipientCutover(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, send(other.ID).OK)
 	require.Empty(t, writes)
-	require.Empty(t, email.to)
 }
 
 func TestChannelPermissionWebhookEndpoint(t *testing.T) {

@@ -61,10 +61,6 @@ type outboundTelegramSender interface {
 	SendOutboundMessage(ctx context.Context, chatID int64, threadID int, text string) SendMessageResult
 }
 
-type outboundEmailSender interface {
-	SendOutboundMessage(ctx context.Context, to, subject, body string) SendMessageResult
-}
-
 type outboundDiscordSender interface {
 	SendOutboundMessage(ctx context.Context, channelID, threadID, text string) SendMessageResult
 }
@@ -97,7 +93,6 @@ type ChannelMessageRouter struct {
 	policy          channel.Policy
 	slack           outboundSlackSender
 	telegram        outboundTelegramSender
-	email           outboundEmailSender
 	discord         outboundDiscordSender
 	slackAuth       outboundAuthorizedUserStore
 	telegramAuth    outboundTelegramAuthorizedUserStore
@@ -166,7 +161,6 @@ func NewChannelMessageRouter(targets channelTargetStore, settings persistence.Se
 
 func (r *ChannelMessageRouter) SetSlackService(svc outboundSlackSender)       { r.slack = svc }
 func (r *ChannelMessageRouter) SetTelegramService(svc outboundTelegramSender) { r.telegram = svc }
-func (r *ChannelMessageRouter) SetEmailService(svc outboundEmailSender)       { r.email = svc }
 func (r *ChannelMessageRouter) SetDiscordService(svc outboundDiscordSender)   { r.discord = svc }
 func (r *ChannelMessageRouter) SetSlackAuthStore(store outboundAuthorizedUserStore) {
 	r.slackAuth = store
@@ -576,15 +570,6 @@ func (r *ChannelMessageRouter) dispatch(ctx context.Context, req SendMessageRequ
 			return beforeSendError(err.Error())
 		}
 		return r.telegram.SendOutboundMessage(ctx, chatID, threadID, req.Message)
-	case "email":
-		if r.email == nil {
-			return beforeSendError("email channel is not configured")
-		}
-		subject := strings.TrimSpace(req.Subject)
-		if subject == "" {
-			subject = strings.TrimSpace(target.DefaultSubject)
-		}
-		return r.email.SendOutboundMessage(ctx, target.TargetID, subject, req.Message)
 	case "discord":
 		if r.discord == nil {
 			return beforeSendError("discord channel is not configured")

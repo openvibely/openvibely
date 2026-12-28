@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -37,9 +38,16 @@ func (f *fakeTelegramOutbound) SendOutboundMessage(_ context.Context, chatID int
 
 type fakeEmailOutbound struct{ to, subject, body string }
 
-func (f *fakeEmailOutbound) SendOutboundMessage(_ context.Context, to, subject, body string) SendMessageResult {
-	f.to, f.subject, f.body = to, subject, body
-	return SendMessageResult{OK: true, Platform: "email", Target: "email:" + to}
+func (f *fakeEmailOutbound) assign(t *testing.T, env *teststores.Env, project string, router *ChannelMessageRouter) string {
+	db := env.ChannelConnections
+	id := teststores.AssignMailbox(t, db, project)
+	m := teststores.MailboxManager(t, db, id, func(a channel.Action) channel.Result {
+		f.to, f.subject, f.body = a.Target, a.Subject, a.Body
+		return channel.Result{OK: true}
+	})
+	router.ConfigureConnections(db, m, func(context.Context, channel.Action) error { return nil })
+	router.SetProjectAuthorization(nil, true)
+	return id
 }
 
 type fakeDiscordOutbound struct{ channelID, threadID, userID, text string }
@@ -74,7 +82,6 @@ func setupChannelMessageRouterTest(t *testing.T) (context.Context, *teststores.E
 	discord := &fakeDiscordOutbound{}
 	router.SetSlackService(slack)
 	router.SetTelegramService(telegram)
-	router.SetEmailService(email)
 	router.SetDiscordService(discord)
 	router.SetSlackAuthStore(slackAuthRepo)
 	router.SetTelegramAuthStore(telegramAuthRepo)
@@ -220,7 +227,7 @@ func TestChannelMessageRouter_ResolvesHomeTargets(t *testing.T) {
 	require.True(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "telegram", Message: "hello telegram"}).OK)
 	require.Equal(t, int64(-100123), telegram.chatID)
 
-	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "email-home", ProjectID: project.ID, Platform: "email", TargetID: "person@example.com", Home: true, DefaultSubject: "Default Subject"}))
+	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ConnectionID: email.assign(t, storeEnv, project.ID, router), ID: "email-home", ProjectID: project.ID, Platform: "email", TargetID: "person@example.com", Home: true, DefaultSubject: "Default Subject"}))
 	require.True(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "email", Message: "hello email"}).OK)
 	require.Equal(t, "person@example.com", email.to)
 	require.Equal(t, "Default Subject", email.subject)
@@ -242,7 +249,7 @@ func TestChannelMessageRouter_ResolvesNamedAndThreadTargets(t *testing.T) {
 	require.True(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "telegram:#topic", Message: "topic msg"}).OK)
 	require.Equal(t, 42, telegram.threadID)
 
-	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "email-ops", ProjectID: project.ID, Platform: "email", Name: "ops", TargetID: "ops@example.com"}))
+	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ConnectionID: email.assign(t, storeEnv, project.ID, router), ID: "email-ops", ProjectID: project.ID, Platform: "email", Name: "ops", TargetID: "ops@example.com"}))
 	require.True(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "email:#ops", Message: "body", Subject: "Subject"}).OK)
 	require.Equal(t, "ops@example.com", email.to)
 	require.Equal(t, "Subject", email.subject)
@@ -255,7 +262,7 @@ func TestChannelMessageRouter_ResolvesNamedAndThreadTargets(t *testing.T) {
 
 func TestChannelMessageRouter_SendDirectTargetDoesNotRequireSavedOrExplicitPolicy(t *testing.T) {
 	ctx, storeEnv, _, _, _, _, _, project, router, _, _, email, discord := setupChannelMessageRouterTest(t)
-	res := router.SendDirectTarget(ctx, project.ID, ChannelTarget{Platform: "email", TargetID: "Draft@Example.com", DefaultSubject: "Draft Subject"}, SendMessageRequest{Message: "draft test"})
+	res := router.SendDirectTarget(ctx, project.ID, ChannelTarget{ConnectionID: email.assign(t, storeEnv, project.ID, router), Platform: "email", TargetID: "Draft@Example.com", DefaultSubject: "Draft Subject"}, SendMessageRequest{Message: "draft test"})
 	require.True(t, res.OK)
 	require.Equal(t, "draft@example.com", email.to)
 	require.Equal(t, "Draft Subject", email.subject)
@@ -362,20 +369,25 @@ func TestChannelMessageRouter_ExplicitTargetsRequireSetting(t *testing.T) {
 
 	require.NoError(t, settingsRepo.Set(ctx, SendMessageAllowExplicitTargetsSetting, "true"))
 	res = router.Send(ctx, project.ID, SendMessageRequest{Target: "email:Person@Example.com", Message: "body"})
+	require.Contains(t, res.Error, "assigned Email mailbox")
+	email.assign(t, storeEnv, project.ID, router)
+	res = router.Send(ctx, project.ID, SendMessageRequest{Target: "email:Person@Example.com", Message: "body"})
 	require.True(t, res.OK)
 	require.Equal(t, "person@example.com", email.to)
 
 	sends, err := storeEnv.Fixtures.ChannelMessageSends(ctx, project.ID)
 	require.NoError(t, err)
-	require.Len(t, sends, 2)
+	require.Len(t, sends, 3)
 	require.True(t, sends[0].Success)
 	require.False(t, sends[1].Success)
+	require.False(t, sends[2].Success)
 }
 
 func TestChannelMessageRouter_AuthorizedEmailSenderBypassesExplicitTargetPolicy(t *testing.T) {
 	ctx, storeEnv, _, _, _, emailAuthRepo, _, project, router, _, _, email, _ := setupChannelMessageRouterTest(t)
 	require.NoError(t, emailAuthRepo.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project.ID, EmailAddress: "recipient@example.com", DisplayName: "Recipient", AddedBy: "test"}))
 
+	email.assign(t, storeEnv, project.ID, router)
 	res := router.Send(ctx, project.ID, SendMessageRequest{Target: `email:Recipient <RECIPIENT@Example.com>`, Message: "body", Subject: "Subject"})
 	require.True(t, res.OK, "authorized email senders should be sendable without a saved outbound target: %#v", res)
 	require.Equal(t, "recipient@example.com", email.to)
@@ -395,13 +407,12 @@ func TestChannelMessageRouter_AuthorizedEmailSenderBypassesExplicitTargetPolicy(
 }
 
 func TestChannelMessageRouter_RejectsUnsavedUnauthorizedEmailWhenExplicitTargetsDisabled(t *testing.T) {
-	ctx, storeEnv, _, _, _, emailAuthRepo, _, project, router, _, _, email, _ := setupChannelMessageRouterTest(t)
+	ctx, storeEnv, _, _, _, emailAuthRepo, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
 	require.NoError(t, emailAuthRepo.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project.ID, EmailAddress: "authorized@example.com", AddedBy: "test"}))
 
 	res := router.Send(ctx, project.ID, SendMessageRequest{Target: "email:not-authorized@example.com", Message: "body"})
 	require.False(t, res.OK)
 	require.Contains(t, res.Error, "not saved")
-	require.Empty(t, email.to)
 
 	targets, err := storeEnv.ChannelTargets.ListByProject(ctx, project.ID)
 	require.NoError(t, err)
@@ -777,15 +788,21 @@ func TestChannelMessageRouterRejectsUnsupportedThreads(t *testing.T) {
 		t.Run(tc.platform, func(t *testing.T) {
 			ctx, env, _, _, _, _, _, project, router, slack, _, email, discord := setupChannelMessageRouterTest(t)
 			dest := models.ChannelTarget{ID: "legacy", ProjectID: project.ID, Platform: tc.platform, TargetKind: tc.kind, TargetID: tc.id, Name: "old", ThreadID: "123", Home: true}
+			savedError := "do not support thread IDs"
+			if tc.platform == "email" {
+				// Managed routing returns a generic failure for invalid saved targets.
+				savedError = channel.ErrUnavailable.Error()
+				dest.ConnectionID = email.assign(t, env, project.ID, router)
+			}
 			_, err := NormalizeOutboundChannelTarget(dest)
 			require.ErrorContains(t, err, "do not support thread IDs")
 			require.NoError(t, env.Fixtures.SeedChannelTarget(ctx, dest))
 			for _, ref := range []string{tc.platform, tc.platform + ":#old"} {
 				result := router.Send(ctx, project.ID, SendMessageRequest{Target: ref, Message: "test"})
 				require.False(t, result.OK)
-				require.Contains(t, result.Error, "do not support thread IDs")
+				require.Contains(t, result.Error, savedError)
 			}
-			direct := ChannelTarget{Platform: tc.platform, TargetKind: tc.kind, TargetID: tc.id, ThreadID: "123"}
+			direct := ChannelTarget{ConnectionID: dest.ConnectionID, Platform: tc.platform, TargetKind: tc.kind, TargetID: tc.id, ThreadID: "123"}
 			result := router.SendDirectTarget(ctx, project.ID, direct, SendMessageRequest{Message: "test"})
 			require.Contains(t, result.Error, "do not support thread IDs")
 			require.Empty(t, slack.userID)

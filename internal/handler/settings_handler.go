@@ -1168,28 +1168,6 @@ func (h *Handler) handleDiscordTest(c echo.Context) error {
 	return renderStandardChannelConnectionTestFeedback(c, "Discord", true, h.discordSvc.TestConnection(c.Request().Context()))
 }
 
-func defaultIfBlank(value, fallback string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return fallback
-	}
-	return value
-}
-
-func boolFormValue(value string, fallback bool) string {
-	value = strings.TrimSpace(strings.ToLower(value))
-	if value == "true" || value == "on" || value == "1" {
-		return "true"
-	}
-	if value == "false" || value == "0" {
-		return "false"
-	}
-	if fallback {
-		return "true"
-	}
-	return "false"
-}
-
 type channelConnectionTestFeedbackOptions struct {
 	ElementID          string
 	MissingServiceText string
