@@ -95,7 +95,14 @@ func (s *ChannelStore) BotActor(ctx context.Context, o channel.Origin) (models.P
 		return models.Principal{}, err
 	}
 	actor := s.inboundActor(d, o)
-	if actor == "" || o.Principal != "" && actor != o.Principal || !canChannelAct(ctx, s.db, o.Project, actor, false) {
+	if actor == "" || o.Principal != "" && actor != o.Principal {
+		return models.Principal{}, channel.ErrUnavailable
+	}
+	allowed, err := channelRoleAllows(ctx, s.db, o.Project, actor, false)
+	if err != nil {
+		return models.Principal{}, err
+	}
+	if !allowed {
 		return models.Principal{}, channel.ErrUnavailable
 	}
 	u, err := NewOrganizationRepo(s.db).UserByID(ctx, actor)

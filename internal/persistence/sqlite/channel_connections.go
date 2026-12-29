@@ -170,6 +170,9 @@ func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id st
 	o := channel.Origin{Project: project, Provider: provider}
 	var org string
 	if err := q.QueryRowContext(ctx, `SELECT org_id FROM project_organizations WHERE project_id=? AND `+accessibleProjectPredicate(ctx, "project_id", false), project).Scan(&org); err != nil {
+		if channel.IsBot(provider) && err != sql.ErrNoRows {
+			return channel.Origin{}, err
+		}
 		return channel.Origin{}, channel.ErrUnavailable
 	}
 	var enabled, active, def bool

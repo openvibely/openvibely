@@ -70,6 +70,9 @@ func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string,
 	if key == "outbound.email" || key == "inbound.sender" || key == "outbound.repository" {
 		var ref, scope string
 		if err := q.QueryRowContext(ctx, `SELECT credential_ref,scope FROM channel_connections WHERE id=?`, id).Scan(&ref, &scope); err != nil {
+			if err != sql.ErrNoRows {
+				return m, err
+			}
 			return m, channel.ErrInvalidPolicy
 		}
 		if ref == "channel_mailboxes" {
@@ -87,18 +90,32 @@ func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string,
 	}
 	var run string
 	err := q.QueryRowContext(ctx, `SELECT v.run_as FROM channel_verified_members v JOIN channel_connections c ON c.id=v.connection_id JOIN channel_assignments a USING(project_id,connection_id) WHERE v.project_id=? AND v.connection_id=? AND v.field=? AND v.native_id=? AND v.revision=c.revision AND v.grant_revision=a.grant_revision AND a.active=1`, project, id, key, m.ID).Scan(&run)
-	if err != nil || m.RunAs != "" && run != m.RunAs {
+	if err != nil && err != sql.ErrNoRows {
+		return m, err
+	}
+	if err == sql.ErrNoRows || m.RunAs != "" && run != m.RunAs {
 		return m, channel.ErrInvalidPolicy
 	}
-	if run != "" && !canChannelAct(ctx, q, project, run, false) {
-		return m, channel.ErrInvalidPolicy
+	if run != "" {
+		allowed, err := channelRoleAllows(ctx, q, project, run, false)
+		if err != nil {
+			return m, err
+		}
+		if !allowed {
+			return m, channel.ErrInvalidPolicy
+		}
 	}
 	m.RunAs = run
 	return m, nil
 }
 func canChannelAct(ctx context.Context, q sqlExecutor, project, user string, manage bool) bool {
+	allowed, err := channelRoleAllows(ctx, q, project, user, manage)
+	return err == nil && allowed
+}
+
+func channelRoleAllows(ctx context.Context, q sqlExecutor, project, user string, manage bool) (bool, error) {
 	role, err := projectRole(ctx, q, user, project)
-	return err == nil && (role == "owner" || role == "maintainer" || !manage && role == "editor")
+	return role == "owner" || role == "maintainer" || !manage && role == "editor", err
 }
 
 func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, map[string]bool, error) {

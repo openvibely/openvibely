@@ -183,3 +183,43 @@ func TestChannelInboundLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestChannelInboundPermissionReadFailure(t *testing.T) {
+	ctx := models.WithPrincipal(t.Context(), models.Principal{OrgID: models.DefaultOrgID, UserID: models.BootstrapUserID})
+	db := testutil.NewTestDB(t)
+	s := NewChannelStore(db)
+	c := channel.Connection{ID: "bot", Scope: "T1", Account: "U9", Provider: "slack", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, Revision: 1, CredentialRef: "channel_bots"}
+	require.NoError(t, s.Save(ctx, c, 0))
+	require.NoError(t, s.Assign(ctx, "default", c.ID, true, false, 0))
+	o, err := s.Resolve(ctx, "default", c.Provider, c.ID)
+	require.NoError(t, err)
+	o.Sender, o.Principal, o.Conversation, o.TargetKind, o.AdmissionTarget = "U1", models.BootstrapUserID, "C1", "channel", "C1"
+	member := channel.Member{ID: o.Sender, RunAs: o.Principal}
+	require.NoError(t, s.RecordMember(ctx, o, "inbound.sender", member, false))
+	changes := []channel.Changes{{Provider: c.Provider}}
+	snapshots, err := s.Permissions(ctx, o.Project, changes, false)
+	require.NoError(t, err)
+	changes[0].Version = snapshots[0].Version
+	changes[0].Edits = []channel.Edit{
+		{IDs: []string{""}, Field: "inbound.channel", Op: "mode", Mode: "all"},
+		{IDs: []string{""}, Field: "inbound.sender", Op: "mode", Mode: "list"},
+		{IDs: []string{""}, Field: "inbound.sender", Op: "add", Members: []channel.Member{member}},
+	}
+	_, err = s.Permissions(ctx, o.Project, changes, true)
+	require.NoError(t, err)
+	a := channel.Action{Origin: o, Operation: "ingest", Kind: o.TargetKind, Target: o.AdmissionTarget}
+	require.NoError(t, s.Authorize(ctx, a))
+	// A failed SELECT is inconclusive. A successful SELECT with no binding is a denial.
+	for _, table := range []string{"channel_verified_members", "project_members"} {
+		_, err = db.Exec("ALTER TABLE " + table + " RENAME TO unavailable")
+		require.NoError(t, err)
+		err = s.Authorize(ctx, a)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, channel.ErrUnavailable)
+		_, err = db.Exec("ALTER TABLE unavailable RENAME TO " + table)
+		require.NoError(t, err)
+		require.NoError(t, s.Authorize(ctx, a))
+	}
+	require.NoError(t, s.RecordMember(ctx, o, "inbound.sender", member, true))
+	require.ErrorIs(t, s.Authorize(ctx, a), channel.ErrUnavailable)
+}

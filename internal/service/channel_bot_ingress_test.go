@@ -255,8 +255,24 @@ func TestChannelInboundAccessBetweenAttempts(t *testing.T) {
 			r.ConfigureConnections(db, nil, db.Authorize)
 			now := time.Now().Add(time.Second)
 			r.inboundNow = func() time.Time { return now }
+			// An inconclusive permission lookup cannot freeze an empty admission.
+			lookupFailed := func(context.Context, channel.Action) error { return fmt.Errorf("permission read failed") }
+			r.policy = lookupFailed
+			require.False(t, r.receiveInstallation(ctx, msg))
+			r.policy = db.Authorize
 			require.True(t, r.receiveInstallation(ctx, msg))
-			require.True(t, r.processInbound(t.Context(), c.ID, msg.lease, func(context.Context, channel.Event, []byte) bool { return false }))
+			// Once durable, the same failure must leave work retryable.
+			r.policy = lookupFailed
+			require.True(t, r.processInbound(t.Context(), c.ID, msg.lease, func(context.Context, channel.Event, []byte) bool {
+				t.Fatal("unexpected handoff without confirmed access")
+				return false
+			}))
+			r.policy = db.Authorize
+			pending, err := r.InboundMessages(ctx, "default")
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			require.Equal(t, "pending", pending[0].Status)
+			require.True(t, pending[0].Retryable)
 			replacement := allow
 			replacement.RunAs = models.BootstrapUserID
 			nativePolicy(t, ctx, db, "default", provider, replacement)
@@ -266,7 +282,7 @@ func TestChannelInboundAccessBetweenAttempts(t *testing.T) {
 			require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", actor, "viewer"))
 			require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", actor, "editor"))
 			viewer := models.WithPrincipal(ctx, models.Principal{UserID: actor, OrgID: models.DefaultOrgID})
-			_, err := r.InboundMessages(viewer, "default")
+			_, err = r.InboundMessages(viewer, "default")
 			require.Error(t, err)
 			rows, err := r.InboundMessages(ctx, "default")
 			require.NoError(t, err)

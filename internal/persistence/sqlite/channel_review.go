@@ -16,20 +16,29 @@ import (
 
 func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (int64, error) {
 	o := a.Origin
+	// Bot intake freezes denials, including a zero-project admission. An
+	// inconclusive database read must instead abort intake or retry replay.
+	botIngest := a.Operation == "ingest" && channel.IsBot(o.Provider)
+	denied := func(err error) error {
+		if botIngest && err != nil && err != sql.ErrNoRows && err != channel.ErrInvalidPolicy {
+			return err
+		}
+		return channel.ErrUnavailable
+	}
 	live, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
 	if err != nil || !live.Matches(o) {
-		return 0, channel.ErrUnavailable
+		return 0, denied(err)
 	}
 	if o.Assignment == 0 {
 		return 0, nil
 	} // legacy router retains its original checks
-	if !canChannelAct(ctx, q, o.Project, o.Principal, o.Provider == "webhook" || o.Provider == "github" && a.Operation != "read") {
-		return 0, channel.ErrUnavailable
+	if allowed, err := channelRoleAllows(ctx, q, o.Project, o.Principal, o.Provider == "webhook" || o.Provider == "github" && a.Operation != "read"); err != nil || !allowed {
+		return 0, denied(err)
 	}
 	var eligible bool
 	var ref, config string
 	if err := q.QueryRowContext(ctx, `SELECT owner_kind!='user' OR owner_id=?,credential_ref,config FROM channel_connections WHERE id=?`, o.Principal, o.ConnectionID).Scan(&eligible, &ref, &config); err != nil || !eligible {
-		return 0, channel.ErrUnavailable
+		return 0, denied(err)
 	}
 	if o.Provider == "webhook" && ref == "webhook_endpoints:"+o.Account {
 		var ok bool
@@ -43,8 +52,10 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 			return 0, channel.ErrUnavailable
 		}
 	}
+	var memberErr error
 	verify := func(key string, m channel.Member) bool {
 		live, err := verifiedMember(ctx, q, o.Project, o.ConnectionID, key, m)
+		memberErr = err
 		return err == nil && live == m
 	}
 	if o.Provider == "email" && ref == "channel_mailboxes" {
@@ -56,7 +67,7 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 			return 0, channel.ErrUnavailable
 		}
 	} else if o.Sender != "" && o.Provider != "webhook" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: o.Principal}) {
-		return 0, channel.ErrUnavailable
+		return 0, denied(memberErr)
 	}
 	if o.Provider == "x" && o.Sender != "" && !validXSender(ctx, q, o, o.Sender, o.Principal) {
 		return 0, channel.ErrUnavailable
@@ -71,10 +82,14 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	if ref == "channel_bots" && o.Sender != "" {
 		sender := d.Resolve(o.ConnectionID, "inbound.sender", channel.Fields(o.Provider)["inbound.sender"])
 		if actor := d.SenderActor(o.ConnectionID, o.Sender); actor != "" && actor != o.Principal || actor == "" && o.Principal != models.BootstrapUserID || sender.Mode == "list" && actor != "" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: actor}) {
-			return 0, channel.ErrUnavailable
+			return 0, denied(memberErr)
 		}
 	}
-	return rev, d.Evaluate(a, verify)
+	decision := d.Evaluate(a, verify)
+	if botIngest && memberErr != nil {
+		return rev, denied(memberErr)
+	}
+	return rev, decision
 }
 
 // Approved publication claims are themselves exact human reviews. They must
@@ -127,6 +142,9 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 	}
 	if channel.IsBot(a.Origin.Provider) && a.Origin.Assignment != 0 && a.Origin.Sender != "" && managedBotOrigin(ctx, s.db, a.Origin) {
 		if _, err := s.BotActor(ctx, a.Origin); err != nil {
+			if a.Operation == "ingest" {
+				return err
+			}
 			return channel.ErrUnavailable
 		}
 	}
