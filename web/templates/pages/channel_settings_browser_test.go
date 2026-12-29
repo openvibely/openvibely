@@ -264,15 +264,24 @@ func TestBrowserFunctional_ChannelBulkDelete(t *testing.T) {
  if(!confirm.open||!confirm.textContent.includes('all assigned projects'))return 'missing warning';
  q('[data-card-bulk-confirm-cancel]').click();return confirm.open?'cancel failed':'ok';})()`))
 		require.Empty(t, calls)
-		b.evaluate(`document.querySelector('[data-card-delete-selected]').click();document.querySelector('[data-card-bulk-confirm-delete]').click();'ok'`)
-		b.waitFor("conflict", `document.querySelector('[data-card-bulk-error]').textContent`, "Selection changed")
+		require.Equal(t, "ok", b.evaluate(`(()=>{
+    const q=s=>document.querySelector('#channels-container '+s);
+    q('[data-card-delete-selected]').click();
+    q('[data-card-bulk-confirm-delete]').click();
+    if(q('[data-card-bulk-confirm]').open)return 'confirmation stayed open';
+    q('[data-card-delete-selected]').click();
+    return q('[data-card-bulk-confirm]').open?'duplicate confirmation':'ok';
+  })()`))
+		b.waitFor("conflict toast", `document.querySelector('.toast-notification.alert-error .toast-message-container .text-sm')?.textContent || ''`, "Selection changed")
+		require.Equal(t, "2 selected", b.evaluate(`document.querySelector('[data-card-selected-count]').textContent`))
 		require.Len(t, calls, 1)
 		want := []string{"channel:account:5:one", "channel:account:5:two"}
 		require.ElementsMatch(t, want, <-calls)
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 375, "height": 800, "deviceScaleFactor": 1, "mobile": true}, nil)
 		require.Equal(t, "ok", b.evaluate(`(()=>{
     const q=s=>document.querySelector('#channels-container '+s);
-    q('[data-card-bulk-confirm-cancel]').click();q('[data-card-select-loaded]').click();
+    if(q('[data-card-bulk-confirm]').open)return 'conflict reopened confirmation';
+    q('[data-card-select-loaded]').click();
     q('[data-card-select-mode]').click();
     for(const id of ['one','two']){
       const box=q('[data-modal=account-'+id+'] [data-card-selection-gutter] input');
