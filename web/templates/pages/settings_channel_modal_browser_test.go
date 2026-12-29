@@ -236,7 +236,7 @@ func TestBrowserFunctional_XDesktopOAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture := `<!doctype html><html data-openvibely-native-window="true"><body><script>
- const account={Connection:{ID:'one',Revision:1,Enabled:true,Scope:'app',DisplayName:'company'},Options:{},Assignment:{Default:false},Cap:100,Estimate:1,AppCap:500};
+ const account={Connection:{ID:'one',Revision:1,Enabled:true,Scope:'app',DisplayName:'company'},AssignmentSetRevision:'current',Options:{},Assignment:{Default:false},Cap:100,Estimate:1,AppCap:500};
  window.fetch=async (url,options)=>{
    if (!options?.body) return Response.json([account],{headers:{'X-OV-X-Callback':'http://127.0.0.1:9111/channels/x/oauth/callback'}});
    const body=JSON.parse(options.body);
@@ -258,5 +258,9 @@ func TestBrowserFunctional_XDesktopOAuth(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL, "x-desktop-oauth", func(b *composerFocusCDP) {
 		b.waitFor("desktop account refresh", `location.pathname==='/channels' && location.search==='?project_id=project-1' && document.querySelector('#x_config_modal[open] [data-x-message]')?.textContent || 'pending'`, "Connected @company")
+		b.evaluate(`modal.openAccount('` + XAccountSelection("one", 1, "old") + `'); 'opened'`)
+		b.waitFor("stale X card", `modal.querySelector('[data-x-message]').textContent`, "X configuration changed. Refresh Channels.")
+		b.evaluate(`modal.openAccount('` + XAccountSelection("one", 1, "current") + `'); 'opened'`)
+		b.waitFor("current X card", `modal.querySelector('[data-x-message]').textContent`, "@company")
 	})
 }

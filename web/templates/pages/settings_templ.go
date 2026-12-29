@@ -63,8 +63,8 @@ type XAccountCard struct {
 	Status             service.XConnectionStatus
 }
 
-func XAccountSelection(id string, revision int64) string {
-	return fmt.Sprintf("channel:x:%d:%s", revision, id)
+func XAccountSelection(id string, revision int64, assignmentSetRevision string) string {
+	return fmt.Sprintf("channel:x:%d:%s:%s", revision, id, assignmentSetRevision)
 }
 
 type channelSettingsCard struct {

@@ -2,7 +2,9 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"slices"
 	"strconv"
 	"time"
@@ -270,6 +272,45 @@ func preserveXVerification(ctx context.Context, q sqlExecutor, id string, rev in
    OR (field='inbound.sender' AND EXISTS (SELECT 1 FROM x_authorized_users u
      WHERE u.project_id=v.project_id AND u.x_user_id=v.native_id AND u.application_user_id=v.run_as AND u.verified_by<>'')))`, id, rev)
 	return err
+}
+
+// A disconnect affects every assigned project. Track the assignment set separately
+// from the runtime revision so project edits don't restart the listener.
+func xAssignmentSetRevision(ctx context.Context, q sqlExecutor, id string) (string, error) {
+	var assignments string
+	if err := q.QueryRowContext(ctx, `SELECT json_group_array(json_array(project_id,active,revision) ORDER BY project_id)
+ FROM channel_assignments WHERE connection_id=?`, id).Scan(&assignments); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(assignments))), nil
+}
+
+func (s *ChannelStore) XAssignmentSetRevision(ctx context.Context, id string) (string, error) {
+	return xAssignmentSetRevision(ctx, s.db, id)
+}
+
+func (s *ChannelStore) XDisconnect(ctx context.Context, d persistence.XDisconnect) error {
+	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
+		return disconnectX(ctx, q, files, d)
+	})
+}
+
+func disconnectX(ctx context.Context, q sqlExecutor, files *staleFiles, d persistence.XDisconnect) error {
+	if _, err := xAdmin(ctx, q, d.Project, d.Connection); err != nil {
+		return err
+	}
+	assignments, err := xAssignmentSetRevision(ctx, q, d.Connection)
+	if err != nil {
+		return err
+	}
+	if assignments != d.AssignmentSetRevision {
+		return channel.ErrConflict
+	}
+	var version int64
+	if err := q.QueryRowContext(ctx, `SELECT version FROM x_grants WHERE connection=?`, d.Connection).Scan(&version); err != nil || version != d.Version {
+		return channel.ErrConflict
+	}
+	return switchX(ctx, q, files, d.Connection, d.Revision, "disconnect")
 }
 
 func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int64, op string) error {

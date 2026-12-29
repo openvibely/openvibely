@@ -39,8 +39,9 @@ type XGrant struct {
 
 // XDisconnect pins the authorized assignment and the grant prepared for provider cleanup.
 type XDisconnect struct {
-	Project, Connection string
-	Revision, Version   int64
+	Project, Connection   string
+	AssignmentSetRevision string
+	Revision, Version     int64
 }
 
 // XWrite identifies one outbound attempt.
@@ -83,6 +84,8 @@ type XStore interface {
 	XLoad(context.Context, string) (XGrant, error)
 	XCommit(context.Context, string, XGrant, bool, bool) error
 	XSwitch(context.Context, string, string, int64, string) error
+	XAssignmentSetRevision(context.Context, string) (string, error)
+	XDisconnect(context.Context, XDisconnect) error
 	XRotate(context.Context, XGrant, []byte) error
 	XReserve(context.Context, XGrant, int64) error
 	XResumeAt(context.Context, XGrant) (int64, error)

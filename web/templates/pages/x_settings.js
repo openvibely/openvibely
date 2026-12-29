@@ -62,7 +62,7 @@
     else added.delete(row.dataset.xUserId);
     drawAuthors();
   };
-  const selection = (a) => `channel:x:${a.Connection.Revision}:${a.Connection.ID}`;
+  const selection = (a) => `channel:x:${a.Connection.Revision}:${a.Connection.ID}:${a.AssignmentSetRevision}`;
   const op = (name) => $(`[data-op="${name}"]`);
   const params = () => '?project_id=' + encodeURIComponent(project.value);
   function notify(text, failed = false) {

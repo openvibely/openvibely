@@ -58,7 +58,7 @@ func serveChannelSettingsFixture(t *testing.T, handle ...http.HandlerFunc) strin
 				for _, provider := range []string{"discord", "telegram", "email"} {
 					current.NativeAccounts = append(current.NativeAccounts, service.NativeAccount{Connection: channel.Connection{ID: provider, Provider: provider, DisplayName: provider, Revision: 4}})
 				}
-				current.XAccounts = []XAccountCard{{Selection: XAccountSelection("social", 2), Status: service.XConnectionStatus{Username: "studio", Configured: true}}}
+				current.XAccounts = []XAccountCard{{Selection: XAccountSelection("social", 2, "scope"), Status: service.XConnectionStatus{Username: "studio", Configured: true}}}
 				current.Webhooks = []models.WebhookEndpoint{{ID: "hook", Name: "hook", ProjectID: "first"}}
 				for _, name := range []string{"work", "personal"} {
 					current.NativeAccounts = append(current.NativeAccounts, service.NativeAccount{
@@ -389,7 +389,7 @@ func TestBrowserFunctional_AllProjectsChannelBulkDelete(t *testing.T) {
 		})()`))
 		b.waitFor("selection cleared", `document.querySelector('[data-card-selected-count]').textContent`, "0 selected")
 		require.Len(t, calls, 1)
-		require.ElementsMatch(t, []string{"channel:account:5:one", "channel:account:5:two", "channel:account:4:discord", "channel:account:4:telegram", "channel:account:4:email", "channel:account:3:work", "channel:account:3:personal", "channel:x:2:social", "hook"}, <-calls)
+		require.ElementsMatch(t, []string{"channel:account:5:one", "channel:account:5:two", "channel:account:4:discord", "channel:account:4:telegram", "channel:account:4:email", "channel:account:3:work", "channel:account:3:personal", "channel:x:2:social:scope", "hook"}, <-calls)
 	})
 }
 

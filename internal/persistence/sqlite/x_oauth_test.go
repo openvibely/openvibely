@@ -453,6 +453,42 @@ func TestXThreadProgressSurvivesRestart(t *testing.T) {
 	require.Error(t, s.XReserveWrite(ctx, c, w))
 }
 
+func TestXDisconnectRechecksAssignmentsAtCommit(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	project := createThreadInputProject(t, ctx, db).ID
+	other := createThreadInputProject(t, ctx, db).ID
+	s := NewChannelStore(db)
+	var batch []persistence.XDisconnect
+	for _, id := range []string{"11", "22"} {
+		c := channel.Connection{ID: id, Scope: "app", Account: id, OwnerID: models.DefaultOrgID, Config: `{}`}
+		g := persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 5, Cap: 3, Estimate: 1}
+		require.NoError(t, s.XCommit(ctx, project, g, false, false))
+		g, err := s.XLoad(ctx, id)
+		require.NoError(t, err)
+		snapshot, err := s.XAssignmentSetRevision(ctx, id)
+		require.NoError(t, err)
+		batch = append(batch, persistence.XDisconnect{Project: project, Connection: id, Revision: g.C.Revision, Version: g.Version, AssignmentSetRevision: snapshot})
+	}
+	// The second account changes after both grants were prepared for deletion.
+	g, err := s.XLoad(ctx, "22")
+	require.NoError(t, err)
+	g.Settings = &persistence.XSettings{Assignments: []persistence.XAssignmentEdit{{Project: other, Active: true}}}
+	require.NoError(t, s.XSaveSettings(ctx, project, g))
+	require.ErrorIs(t, s.RemoveNativeChannels(ctx, models.AllProjectsID, nil, nil, nil, false, batch...), channel.ErrConflict)
+	require.ErrorIs(t, s.XDisconnect(ctx, batch[1]), channel.ErrConflict)
+	for _, d := range batch {
+		current, err := s.XLoad(ctx, d.Connection)
+		require.NoError(t, err)
+		require.Equal(t, d.Revision, current.C.Revision)
+		require.Equal(t, d.Version, current.Version)
+		require.Equal(t, []byte("token"), current.Token)
+	}
+	batch[1].AssignmentSetRevision, err = s.XAssignmentSetRevision(ctx, "22")
+	require.NoError(t, err)
+	require.NoError(t, s.RemoveNativeChannels(ctx, models.AllProjectsID, nil, nil, nil, false, batch...))
+}
+
 func TestXProjectDefaultSwitch(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})

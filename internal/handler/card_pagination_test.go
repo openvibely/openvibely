@@ -375,8 +375,8 @@ func TestCollectionSortMenusUseConsistentDefaultsAndOptions(t *testing.T) {
 
 func channelSortXAccounts() []pages.XAccountCard {
 	return []pages.XAccountCard{
-		{Selection: pages.XAccountSelection("support", 1), Status: service.XConnectionStatus{Configured: true, Connected: true, Username: "support"}},
-		{Selection: pages.XAccountSelection("company", 1), Status: service.XConnectionStatus{Configured: true, Connected: true, Username: "company"}},
+		{Selection: pages.XAccountSelection("support", 1, "scope1"), Status: service.XConnectionStatus{Configured: true, Connected: true, Username: "support"}},
+		{Selection: pages.XAccountSelection("company", 1, "scope2"), Status: service.XConnectionStatus{Configured: true, Connected: true, Username: "company"}},
 	}
 }
 
