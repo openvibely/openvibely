@@ -4052,6 +4052,9 @@ func (r *TaskRepo) PrepareSwarmParentForActiveLane(ctx context.Context, id strin
 		if err := authorizeSwarmWrite(ctx, exec, id); err != nil {
 			return err
 		}
+		if _, err := restoreActiveSelection(ctx, exec, id); err != nil {
+			return err
+		}
 		var displayOrder int
 		if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, task.ProjectID).Scan(&displayOrder); err != nil {
 			return err

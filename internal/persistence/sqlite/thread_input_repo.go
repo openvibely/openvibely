@@ -1449,6 +1449,7 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 
 	var claimedEffort string
 	var claimedTier string
+	var restored bool
 	err = withImmediateTx(ctx, r.db, func(dbexec sqlExecutor) error {
 		promoted, err := scanThreadInput(dbexec.QueryRowContext(ctx, `SELECT `+threadInputSelectColumns+`
             FROM thread_inputs i
@@ -1497,6 +1498,10 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 				return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, exec.TaskID)
 			}
 			return persistence.ErrActiveTurnChanged
+		}
+		restored, err = restoreActiveSelection(ctx, dbexec, exec.TaskID)
+		if err != nil {
+			return err
 		}
 		var taskAdmissionPredicate = `status NOT IN ('running', 'queued') AND category != 'page_chat'`
 		if pageChat {
@@ -1639,6 +1644,10 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 	}
 	if err == nil {
 		*destination = exec
+		if restored {
+			selected, _ := persistence.TaskVisibilitySelection(ctx)
+			NewTaskRepo(r.db, r.broadcaster).visibilityChanged(ctx, selected.ProjectID, exec.TaskID)
+		}
 		persistence.NotifyTaskAdmitted(ctx, exec.TaskID)
 	}
 	return err

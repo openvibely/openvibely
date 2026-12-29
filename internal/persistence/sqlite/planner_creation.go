@@ -26,6 +26,9 @@ func prepareFirstPlannerParent(ctx context.Context, tx sqlExecutor, child models
 	if expected, guarded := persistence.ActiveLaneExpectedState(ctx, observed.ID); guarded && (current == nil || current.Category != expected.ExpectedCategory || current.Status != expected.ExpectedStatus) {
 		return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, observed.ID)
 	}
+	if _, err := restoreActiveSelection(ctx, tx, observed.ID); err != nil {
+		return err
+	}
 	if !sameSwarmObservation(current, &observed) {
 		return persistence.ErrProjectDenied
 	}

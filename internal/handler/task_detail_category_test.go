@@ -1,12 +1,15 @@
 package handler
 
 import (
+	"context"
 	"net/url"
 	"testing"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/stretchr/testify/require"
 )
 
 func TestTaskDetailCategoryTransitions(t *testing.T) {
@@ -120,4 +123,100 @@ func TestTaskDetailCategoryFullEdit(t *testing.T) {
 	if err != nil || got.Location() != models.CategoryCompleted {
 		t.Fatalf("unexpected task %v, %v", got, err)
 	}
+}
+
+func TestTaskDetailCategoryHiddenActivation(t *testing.T) {
+	for _, kind := range []string{"failed", "cancelled", "queued", "planner"} {
+		for _, loc := range []models.TaskCategory{models.LocationArchive, models.LocationTrash} {
+			t.Run(kind+"/"+string(loc), func(t *testing.T) {
+				h, e, configs := setupTestHandler(t)
+				ctx := targetOwnerContext(t)
+				agent := createAgent(t, configs)
+				var id string
+				if kind == "planner" {
+					parent, err := h.swarmSvc.CreateSwarmTask(ctx, service.CreateSwarmTaskRequest{ProjectID: "default", Title: "Deferred swarm", Prompt: "Make a plan", Category: models.CategoryBacklog, Priority: 2, AgentID: &agent.ID, MaxWorkers: 2})
+					require.NoError(t, err)
+					id = parent.ID
+				} else {
+					task := createTask(t, h, "default", t.Name(), func(tk *models.Task) {
+						tk.Category = models.CategoryBacklog
+						tk.Status = models.StatusCancelled
+						tk.AgentID = &agent.ID
+						tk.Prompt = "original"
+						if kind == "failed" {
+							tk.Status = models.StatusFailed
+						}
+					})
+					id = task.ID
+					if kind == "queued" {
+						require.NoError(t, h.threadInputRepo.CreateQueued(ctx, &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: id, AgentConfigID: agent.ID, InputMode: models.ThreadInputModeQueued, Content: "next message"}))
+					} else {
+						createExec(t, h, id, agent.ID, func(ex *models.Execution) {
+							ex.Status = models.ExecFailed
+							if kind == "cancelled" {
+								ex.Status = models.ExecCancelled
+							}
+							ex.PromptSent = "next message"
+							ex.IsFollowup = true
+						})
+					}
+				}
+				require.NoError(t, h.taskSvc.ArchiveTask(ctx, id))
+				if loc == models.LocationTrash {
+					require.NoError(t, h.taskSvc.TrashTask(ctx, id))
+				}
+				rec := htmxPatch(e, "/tasks/"+id+"/details/property?project_id=default", url.Values{"field": {"category"}, "value": {"active"}, "original_category": {string(loc)}})
+				assertCode(t, rec, 200)
+				got, err := h.taskRepo.GetByID(ctx, id)
+				require.NoError(t, err)
+				require.Equal(t, models.CategoryActive, got.Location())
+				if kind == "planner" {
+					planner, err := h.taskRepo.FindSwarmChildByRole(ctx, id, models.SwarmRolePlanner)
+					require.NoError(t, err)
+					require.NotNil(t, planner)
+					return
+				}
+				execs, err := h.execRepo.ListByTaskChronological(ctx, id)
+				require.NoError(t, err)
+				count := 2
+				if kind == "queued" {
+					count = 1
+				}
+				require.Len(t, execs, count)
+				last := execs[count-1]
+				require.True(t, last.IsFollowup)
+				require.Equal(t, "next message", last.PromptSent)
+			})
+		}
+	}
+}
+
+func TestTaskDetailCategoryRetryRejectsChangedSelection(t *testing.T) {
+	h, _, configs := setupTestHandler(t)
+	ctx := targetOwnerContext(t)
+	agent := createAgent(t, configs)
+	task := createTask(t, h, "default", t.Name(), func(task *models.Task) {
+		task.Category = models.CategoryBacklog
+		task.Status = models.StatusFailed
+		task.AgentID = &agent.ID
+	})
+	createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+		ex.Status = models.ExecFailed
+		ex.IsFollowup = true
+		ex.PromptSent = "retry this"
+	})
+	require.NoError(t, h.taskSvc.ArchiveTask(ctx, task.ID))
+	h.taskSvc.SetFailedTaskThreadFollowupRetryHook(func(retryCtx context.Context, id string) (bool, error) {
+		require.NoError(t, h.taskSvc.TrashTask(ctx, id))
+		return h.RetryLatestFailedTaskThreadFollowup(retryCtx, id)
+	})
+	err := h.taskSvc.MoveHiddenTask(ctx, task.ID, models.CategoryActive)
+	require.ErrorIs(t, err, persistence.ErrActiveLaneTaskChanged)
+	got, err := h.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.LocationTrash, got.Location())
+	require.NotNil(t, got.ArchivedAt)
+	execs, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, execs, 1)
 }

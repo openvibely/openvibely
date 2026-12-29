@@ -666,6 +666,39 @@ func (s *TaskService) MoveTasksToActiveLane(ctx context.Context, projectID strin
 	return nil
 }
 
+// Admit pending work through its owner instead of replaying the original task.
+func (s *TaskService) routeActiveTask(ctx context.Context, task *models.Task) error {
+	id := task.ID
+	if s.queuedTaskThreadFollowupHook != nil {
+		handled, hookErr := s.queuedTaskThreadFollowupHook(ctx, id)
+		if hookErr != nil {
+			return hookErr
+		}
+		if handled {
+			s.resumeGoalAfterFollowup(ctx, id)
+			return nil
+		}
+	}
+	if s.failedTaskThreadFollowupRetryHook != nil {
+		handled, hookErr := s.failedTaskThreadFollowupRetryHook(ctx, id)
+		if hookErr != nil {
+			return hookErr
+		}
+		if handled {
+			s.resumeGoalAfterFollowup(ctx, id)
+			return nil
+		}
+	}
+	if task.LegacySwarmParent() && s.swarmSvc != nil {
+		if startErr := s.swarmSvc.StartPlanner(ctx, id); startErr != nil {
+			return startErr
+		}
+		s.resumeGoalAfterFollowup(ctx, id)
+		return nil
+	}
+	return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, id)
+}
+
 func (s *TaskService) UpdateCategory(ctx context.Context, id string, category models.TaskCategory) error {
 	if err := s.requireBoardTask(ctx, id); err != nil {
 		return err
@@ -711,34 +744,7 @@ func (s *TaskService) UpdateCategory(ctx context.Context, id string, category mo
 		if previousTask == nil {
 			return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, id)
 		}
-		if s.queuedTaskThreadFollowupHook != nil {
-			handled, hookErr := s.queuedTaskThreadFollowupHook(ctx, id)
-			if hookErr != nil {
-				return hookErr
-			}
-			if handled {
-				s.resumeGoalAfterFollowup(ctx, id)
-				return nil
-			}
-		}
-		if s.failedTaskThreadFollowupRetryHook != nil {
-			handled, hookErr := s.failedTaskThreadFollowupRetryHook(ctx, id)
-			if hookErr != nil {
-				return hookErr
-			}
-			if handled {
-				s.resumeGoalAfterFollowup(ctx, id)
-				return nil
-			}
-		}
-		if previousTask.LegacySwarmParent() && s.swarmSvc != nil {
-			if startErr := s.swarmSvc.StartPlanner(ctx, id); startErr != nil {
-				return startErr
-			}
-			s.resumeGoalAfterFollowup(ctx, id)
-			return nil
-		}
-		return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, id)
+		return s.routeActiveTask(ctx, previousTask)
 	}
 	rollbackActivation := func(activationErr error) error {
 		if category != models.CategoryActive || previousTask == nil || errors.Is(activationErr, ErrTaskStillStopping) {
@@ -1133,34 +1139,7 @@ func (s *TaskService) RunTask(ctx context.Context, id string) error {
 		return s.UpdateCategory(ctx, id, models.CategoryActive)
 	}
 	if _, guarded := persistence.ActiveLaneExpectedState(ctx, id); guarded {
-		if s.queuedTaskThreadFollowupHook != nil {
-			handled, hookErr := s.queuedTaskThreadFollowupHook(ctx, id)
-			if hookErr != nil {
-				return hookErr
-			}
-			if handled {
-				s.resumeGoalAfterFollowup(ctx, id)
-				return nil
-			}
-		}
-		if s.failedTaskThreadFollowupRetryHook != nil {
-			handled, hookErr := s.failedTaskThreadFollowupRetryHook(ctx, id)
-			if hookErr != nil {
-				return hookErr
-			}
-			if handled {
-				s.resumeGoalAfterFollowup(ctx, id)
-				return nil
-			}
-		}
-		if task.LegacySwarmParent() && s.swarmSvc != nil {
-			if startErr := s.swarmSvc.StartPlanner(ctx, id); startErr != nil {
-				return startErr
-			}
-			s.resumeGoalAfterFollowup(ctx, id)
-			return nil
-		}
-		return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, id)
+		return s.routeActiveTask(ctx, task)
 	}
 	if s.queuedTaskThreadFollowupHook != nil {
 		handled, err := s.queuedTaskThreadFollowupHook(ctx, id)

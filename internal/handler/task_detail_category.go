@@ -52,7 +52,7 @@ func (h *Handler) moveDetailCategory(ctx context.Context, task *models.Task, des
 		err = h.taskRepo.UpdateCategory(ctx, task.ID, dest)
 	}
 	if errors.Is(err, service.ErrTaskVisibilityChanged) || errors.Is(err, persistence.ErrTaskEditConflict) ||
-		errors.Is(err, service.ErrTaskHidden) || errors.Is(err, persistence.ErrActiveLaneLifecycleOwned) {
+		errors.Is(err, persistence.ErrActiveLaneTaskChanged) || errors.Is(err, service.ErrTaskHidden) || errors.Is(err, persistence.ErrActiveLaneLifecycleOwned) {
 		return statusErr(http.StatusConflict, persistence.ErrTaskEditConflict.Error())
 	}
 	return err

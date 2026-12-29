@@ -531,6 +531,11 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 		var status models.TaskStatus
 		var category models.TaskCategory
 		var hidden bool
+		var err error
+		reactivated, err = restoreActiveSelection(ctx, dbexec, e.TaskID)
+		if err != nil {
+			return err
+		}
 		if err := dbexec.QueryRowContext(ctx, `SELECT category, status, project_id, archived_at IS NOT NULL OR trashed_at IS NOT NULL FROM tasks WHERE id = ?`, e.TaskID).Scan(&category, &status, &projectID, &hidden); err != nil {
 			return fmt.Errorf("loading task for follow-up admission: %w", err)
 		}
@@ -565,6 +570,9 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			return fmt.Errorf("checking task follow-up admission: %w", err)
 		}
 		if status == models.StatusRunning || status == models.StatusQueued || protected != 0 {
+			if reactivated {
+				return persistence.ErrActiveLaneTaskChanged
+			}
 			input.Scope = models.ThreadInputScopeTask
 			input.ProjectID = projectID
 			input.TaskID = e.TaskID

@@ -62,7 +62,19 @@ func (s *TaskService) RestoreTask(ctx context.Context, id string) error {
 
 // MoveHiddenTask uses the explicit Details destination instead of the previous location.
 func (s *TaskService) MoveHiddenTask(ctx context.Context, id string, destination models.TaskCategory) error {
-	return s.changeVisibility(ctx, id, "move:"+string(destination))
+	task, err := s.lifecycleTask(ctx, id)
+	if err != nil {
+		return err
+	}
+	ctx = persistence.WithTaskVisibilitySelection(ctx, task)
+	err = s.changeVisibility(ctx, id, "move:"+string(destination))
+	if destination != models.CategoryActive || !errors.Is(err, persistence.ErrActiveLaneLifecycleOwned) {
+		return err
+	}
+	// The ordinary move rolled back and released the lifecycle lock. The owner
+	// rechecks this selection when it admits the follow-up or planner.
+	ctx = persistence.WithActiveLaneExpectedState(ctx, persistence.ActiveLaneTaskMove{ID: id, ExpectedCategory: task.Category, ExpectedStatus: task.Status})
+	return s.routeActiveTask(ctx, task)
 }
 
 func (s *TaskService) changeVisibility(ctx context.Context, id, action string) error {

@@ -79,6 +79,34 @@ func (r *TaskRepo) SetTaskPinned(ctx context.Context, projectID, taskID string, 
 
 func sameVisibilityTime(a, b *time.Time) bool { return a == b || (a != nil && b != nil && a.Equal(*b)) }
 
+func matchesVisibilitySelection(ctx context.Context, task *models.Task) bool {
+	observed, ok := persistence.TaskVisibilitySelection(ctx)
+	return !ok || (observed.ID == task.ID && observed.ProjectID == task.ProjectID &&
+		observed.Category == task.Category && observed.Status == task.Status && observed.UpdatedAt.Equal(task.UpdatedAt) &&
+		sameVisibilityTime(observed.ArchivedAt, task.ArchivedAt) && sameVisibilityTime(observed.TrashedAt, task.TrashedAt))
+}
+
+// Restore only an explicit Details selection, inside the owner's admission transaction.
+func restoreActiveSelection(ctx context.Context, tx sqlExecutor, id string) (bool, error) {
+	if _, guarded := persistence.ActiveLaneExpectedState(ctx, id); !guarded {
+		return false, nil
+	}
+	observed, ok := persistence.TaskVisibilitySelection(ctx)
+	if !ok || !observed.Hidden() {
+		return false, nil
+	}
+	task, err := getTaskWithExecutor(ctx, tx, `SELECT `+taskSelectColumns+` FROM tasks WHERE id=?
+ AND NOT EXISTS (SELECT 1 FROM task_moves WHERE task_id=tasks.id)
+ AND NOT EXISTS (SELECT 1 FROM task_move_imports WHERE task_id=tasks.id AND ready=0)`, id)
+	if err != nil {
+		return false, err
+	}
+	if task == nil || !matchesVisibilitySelection(ctx, task) {
+		return false, persistence.ErrActiveLaneTaskChanged
+	}
+	return reactivateHiddenTask(ctx, tx, id)
+}
+
 func (r *TaskRepo) SetTaskVisibility(ctx context.Context, projectID, taskID, action string) (bool, error) {
 	changed := false
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
@@ -89,12 +117,7 @@ func (r *TaskRepo) SetTaskVisibility(ctx context.Context, projectID, taskID, act
 		if task == nil {
 			return persistence.ErrProjectDenied
 		}
-		if observed, ok := persistence.TaskVisibilitySelection(ctx); ok &&
-			(observed.ID != task.ID || observed.ProjectID != task.ProjectID ||
-				observed.Category != task.Category || observed.Status != task.Status ||
-				!observed.UpdatedAt.Equal(task.UpdatedAt) ||
-				!sameVisibilityTime(observed.ArchivedAt, task.ArchivedAt) ||
-				!sameVisibilityTime(observed.TrashedAt, task.TrashedAt)) {
+		if !matchesVisibilitySelection(ctx, task) {
 			return nil
 		}
 		if err := authorizeSlackTaskMutation(ctx, tx, taskID); err != nil {
