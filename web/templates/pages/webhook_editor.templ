@@ -233,7 +233,7 @@ templ webhookEditorScript() {
    if(action==='merge') help.textContent='Auto-merge merges into a local branch in this project.';
    else if(target==='upstream') help.textContent=savedUpstream ? 'Task branches stay on the fork. PRs target '+savedUpstream : 'Push task branches to the fork and open PRs against its GitHub parent.';
    else if(target==='project') help.textContent='Open PRs in the project repository, even if the project default is upstream.';
-   else help.textContent='Use the Auto-PR target from Project Settings when each task publishes.';
+   else help.textContent='Use the Auto-PR repository from Project Settings when each task publishes.';
   }
   function set(key,value) {
    const trigger = row(key);

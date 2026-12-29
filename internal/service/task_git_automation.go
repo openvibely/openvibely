@@ -413,7 +413,7 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	// A project edit during draft generation must not publish to a stale destination.
 	freshProject, err := ws.projectRepo.GetByID(ctx, p.ID)
 	if err != nil || freshProject == nil || freshProject.RepoPath != p.RepoPath || freshProject.RepoURL != p.RepoURL || (t.AutoPRTargetURL == nil && freshProject.AutoPRTargetURL != p.AutoPRTargetURL) {
-		return errors.New("Project repository or Auto-PR target changed. Review Project Settings before retrying.")
+		return errors.New("Project repository or Auto-PR repository changed. Review Project Settings before retrying.")
 	}
 	result, err := NewTaskPullRequestService(runtime.GitHub, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
 	if errors.Is(err, errPublicationUnchanged) {

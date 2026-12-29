@@ -1003,12 +1003,12 @@ templ ProjectDefaultsFields(prefix string, project *models.Project, agents []mod
 
 templ projectAutoPRTarget(projectID, upstream string) {
 	@gitTargetsScript()
-	{{ help := "Choose the repository for new automatic PRs. When you select the upstream parent, task branches stay on your fork. Linked PRs keep their target. Auto-merge runs locally." }}
-	{{ if upstream != "" { help += " The saved target is " + upstream } }}
+	{{ help := "Choose the repository for new automatic PRs. When you select the upstream parent, task branches stay on your fork. Existing PRs stay in their original repository. Auto-merge runs locally." }}
+	{{ if upstream != "" { help += " The saved repository is " + upstream } }}
 	<div class="form-control mb-3">
 		<div class="label">
-			<label for="edit-project-auto-pr-target" class="label-text">Auto-PR target</label>
-			@projectPermissionHelp("Auto-PR target", help)
+			<label for="edit-project-auto-pr-target" class="label-text">Auto-PR repository</label>
+			@projectPermissionHelp("Auto-PR repository", help)
 		</div>
 		<select id="edit-project-auto-pr-target" data-project={ projectID } data-upstream={ upstream } name="auto_pr_target" class="select select-bordered">
 			<option value="project" selected?={ upstream == "" }>Project repository</option>

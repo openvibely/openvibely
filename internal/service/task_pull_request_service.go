@@ -602,7 +602,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 				return nil, publicationError("Could not verify the source or target repository for the PR.", err)
 			}
 			if metadata == nil || metadata.Parent == nil || !strings.EqualFold(metadata.Parent.FullName, repoRef.FullName) {
-				return nil, publicationError("The Auto-PR target is no longer the upstream parent. Check the webhook or project settings.", fmt.Errorf("PR target must be the project repository or its upstream parent"))
+				return nil, publicationError("The Auto-PR repository is no longer the upstream parent. Check the webhook or project settings.", fmt.Errorf("PR target must be the project repository or its upstream parent"))
 			}
 		}
 	}

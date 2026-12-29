@@ -127,7 +127,7 @@ func (h *Handler) projectAutoPRTarget(ctx context.Context, p *models.Project, ch
 		}
 	default:
 		if !strings.HasPrefix(choice, "upstream:") {
-			return "", errors.New("Invalid Auto-PR target.")
+			return "", errors.New("Invalid Auto-PR repository.")
 		}
 	}
 	if changingRepo {

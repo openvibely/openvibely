@@ -1434,15 +1434,15 @@ func projectAutoPRTarget(projectID, upstream string) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		help := "Choose the repository for new automatic PRs. When you select the upstream parent, task branches stay on your fork. Linked PRs keep their target. Auto-merge runs locally."
+		help := "Choose the repository for new automatic PRs. When you select the upstream parent, task branches stay on your fork. Existing PRs stay in their original repository. Auto-merge runs locally."
 		if upstream != "" {
-			help += " The saved target is " + upstream
+			help += " The saved repository is " + upstream
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 143, "<div class=\"form-control mb-3\"><div class=\"label\"><label for=\"edit-project-auto-pr-target\" class=\"label-text\">Auto-PR target</label>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 143, "<div class=\"form-control mb-3\"><div class=\"label\"><label for=\"edit-project-auto-pr-target\" class=\"label-text\">Auto-PR repository</label>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = projectPermissionHelp("Auto-PR target", help).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = projectPermissionHelp("Auto-PR repository", help).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

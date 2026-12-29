@@ -176,7 +176,7 @@ To update an existing project:
 
 If your project uses a GitHub fork, keep the fork as the project repository. For example, to contribute from `you/app` to `team/app`, follow these steps.
 
-1. Open **Project Settings → General → Auto-PR target**.
+1. Open **Project Settings → General → Auto-PR repository**.
 2. Choose **Upstream parent** and save. OpenVibely verifies the parent with GitHub and saves its URL. The default is **Project repository**.
 3. Enable **Auto-PR** on the task. In **Details → Git**, choose a target branch that exists both locally and in `team/app`.
 
@@ -186,7 +186,7 @@ OpenVibely pushes the task branch to `you/app` and opens the PR against `team/ap
 
 In **Channels**, edit the webhook, open **Git**, and set **Auto** to **Create PR**. Under **Repository**, choose one of these options and save.
 
-- **Project default** uses the project's Auto-PR target when the task publishes. Existing webhooks use this option.
+- **Project default** uses the project's Auto-PR repository when the task publishes. Existing webhooks use this option.
 - **Project repository** opens the PR in your fork even if the project default points upstream.
 - **Upstream parent** opens the PR in the verified parent while keeping the task branch on your fork.
 
