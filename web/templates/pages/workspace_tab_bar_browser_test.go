@@ -69,7 +69,8 @@ func TestBrowserFunctional_WorkspaceTabSplitMenu(t *testing.T) {
 }
 
 func TestBrowserFunctional_WorkspaceTabOffline(t *testing.T) {
-	runWorkspaceTabBar(t, "offline")
+	t.Run("restore", func(t *testing.T) { runWorkspaceTabBar(t, "offline") })
+	t.Run("close", func(t *testing.T) { runWorkspaceTabBar(t, "offline-close") })
 }
 
 func TestBrowserFunctional_WorkspaceTabStructure(t *testing.T) {
@@ -465,7 +466,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	sidebarDeletion := strings.HasPrefix(deletedSide, "sidebar-delete-")
 	sidebarHandoff := strings.HasPrefix(deletedSide, "sidebar-handoff")
 	var catalogReady bool
-	offline := deletedSide == "offline"
+	offline := deletedSide == "offline" || deletedSide == "offline-close"
 	if offline {
 		pinned = append(pinned, remoteProject)
 		tasks[1].ProjectID, tasks[2].ProjectID = remoteProject, remoteProject
@@ -480,6 +481,15 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			{"id":"both","kind":"split","tasks":[{"task_id":"four","project_id":%[1]q},{"task_id":"five","project_id":%[1]q}]},
 			{"id":"project:p2","kind":"project","project_id":"p2"},
 			{"id":"remote","kind":"project","project_id":%[1]q}]}`, remoteProject)
+		if deletedSide == "offline-close" {
+			saved = fmt.Sprintf(`{"version":1,"selected":"pair","tabs":[
+				{"id":"project:p1","kind":"project","project_id":"p1"},
+				{"id":"pair","kind":"split","focused_task_id":"right","tasks":[{"task_id":"right","project_id":%[1]q},{"task_id":"left","project_id":"p1"}]},
+				{"id":"single","kind":"task","tasks":[{"task_id":"third","project_id":%[1]q}]},
+				{"id":"remote","kind":"project","project_id":%[1]q},
+				{"id":"both","kind":"split","tasks":[{"task_id":"four","project_id":%[1]q},{"task_id":"five","project_id":%[1]q}]},
+				{"id":"project:p2","kind":"project","project_id":"p2"}]}`, remoteProject)
+		}
 	}
 	if sidebarHandoff {
 		tasks[1].ProjectID = "p1"
@@ -888,6 +898,29 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p1','/tasks?project_id=p1');
 				window.strip=()=>Array.from(document.querySelectorAll('#desktop-project-titlebar [role=tab]'), t=>t.dataset.workspaceTab||t.dataset.projectTab).join(',');
 				window.panes=()=>Array.from(document.querySelectorAll('[data-task-pane-slot]:not([hidden]) [data-task-pane]'), p=>p.dataset.taskId).join(',');'watch'`)
+			if deletedSide == "offline-close" {
+				b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2');'ready'`)
+				refresh(true)
+				b.waitFor("remote tasks available", `strip()`, "p1,pair,single,"+remoteProject+",both,p2")
+				b.click(`[data-workspace-tab=single]`)
+				b.waitFor("remote task active", `panes()`, "third")
+				refresh(false)
+				b.waitFor("hidden project and split to the right", `strip()`, "p1,pair,single,p2")
+				b.click(`[data-close-workspace-task=third]`)
+				b.waitFor("skip hidden neighbors to the right", `strip()+'|'+openVibelyTaskTabs.snapshot().selected+'|'+location.search`, "p1,pair,p2|project:p2|?project_id=p2")
+				refresh(true)
+				b.waitFor("restore skipped tabs in place", `strip()`, "p1,pair,"+remoteProject+",both,p2")
+				b.click(`[data-workspace-tab=both]`)
+				b.waitFor("remote split active", `panes()`, "four,five")
+				b.evaluate(`document.querySelector('[data-close-project=p2]').click();'close'`)
+				refresh(false)
+				b.waitFor("no visible tab to the right", `strip()`, "p1,pair,both")
+				b.click(`[data-close-workspace-task=four]`)
+				b.waitFor("keep remaining side selected", `panes()`, "five")
+				b.click(`[data-close-workspace-task=five]`)
+				b.waitFor("go left to the visible side of the mixed split", `strip()+'|'+new URL(location.href).searchParams.get('workspace_task')`, "p1,pair|left")
+				return
+			}
 			const local = "p1,pair,p2"
 			const connected = "p1,single,pair,both,p2,r-bbbbbbbbbbbbbbbb-p2"
 			b.waitFor("offline owners hidden at launch", `strip()`, local)
@@ -3226,8 +3259,13 @@ document.querySelector('a[data-nav-base="/tasks"]').click();'leave'`)
 		return
 	}
 	if offline {
-		require.Equal(t, 2, strings.Count(saved, `"kind":"split"`))
 		require.NotContains(t, saved, `"task_id":"third"`)
+		if deletedSide == "offline-close" {
+			require.Contains(t, saved, `"id":"remote"`)
+			require.NotContains(t, saved, `"id":"both"`)
+			return
+		}
+		require.Equal(t, 2, strings.Count(saved, `"kind":"split"`))
 		return
 	}
 	if deletedSide == "structure" || rapidSwitch || taskMenu || deletedSide == "swarm-diff-reload" || deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {

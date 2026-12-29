@@ -142,7 +142,7 @@
                     next.selected = target.id;
                 });
             },
-            close(tabID, taskID) {
+            close(tabID, taskID, neighbor) {
                 return commit(next => {
                     const tab = next.tabs.find(tab => tab.id === tabID);
                     if (!tab) return false;
@@ -152,7 +152,11 @@
                         if (!tab.tasks?.some(task => task.task_id === taskID)) return false;
                         removeTask(next, tab, taskID);
                     } else next.tabs.splice(index, 1);
-                    if (!next.tabs.some(tab => tab.id === next.selected)) next.selected = next.tabs[Math.min(index, next.tabs.length - 1)].id;
+                    if (!next.tabs.some(tab => tab.id === next.selected)) {
+                        const target = neighbor && next.tabs.find(tab => tab.id === neighbor.id);
+                        if (target && neighbor.focused_task_id) target.focused_task_id = neighbor.focused_task_id;
+                        next.selected = (target || next.tabs[Math.min(index, next.tabs.length - 1)]).id;
+                    }
                 });
             },
             separate(tabID) {

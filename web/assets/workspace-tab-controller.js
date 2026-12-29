@@ -421,11 +421,21 @@
             }
             return false;
         }
+        function visibleNeighbor(state) {
+            // Check visibility before closing. Selecting a retained offline project
+            // would make it appear available again.
+            const projects = new Set(options.shown());
+            const tabs = state.tabs.filter(tab => tab.kind !== 'project' || projects.has(tab.project_id))
+                .map(tab => visibleTab(tab, state.selected)).filter(Boolean);
+            const index = tabs.findIndex(tab => tab.id === state.selected);
+            return tabs[index + 1] || tabs[index - 1];
+        }
         function closeTask(id, taskID) {
-            const wasSelected = selected().id === id;
-            if (!model.close(id, taskID)) return;
-            // The model's next neighbor can be a hidden offline tab.
-            if (wasSelected && offline.size && !visibleTab(selected(), id)) model.openProject(availableProject());
+            const state = model.snapshot();
+            const wasSelected = state.selected === id;
+            const neighbor = wasSelected && visibleNeighbor(state);
+            if (!model.close(id, taskID, neighbor)) return;
+            if (wasSelected && !neighbor && selected().id !== id) model.openProject('__all_projects__');
             if (!wasSelected || window.openVibelyNavigationSelectionURL?.()) {
                 retainPanes();
                 if (wasSelected) pendingRefreshHost = hostElement;
