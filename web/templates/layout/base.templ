@@ -6959,14 +6959,26 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								if (kind === 'skills') body = {skills: selected.map(function(card) { return JSON.parse(card.getAttribute('data-card-select-ref')); })};
 								else body = {ids: selected.map(function(card) { return card.getAttribute('data-card-select-id'); })};
 								confirm.disabled = true; error.classList.add('hidden');
+								if (key === 'channels') {
+									dialog.close();
+									deleteButtons.forEach(function(button) { button.disabled = true; });
+								}
 								try {
 									var project = new URL(window.location.href).searchParams.get('project_id');
 									var endpoint = new URL(toolbar.getAttribute('data-card-bulk-url'), window.location.href); if (project) endpoint.searchParams.set('project_id', project);
 									var response = await fetch(endpoint.toString(), {method: 'DELETE', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'Accept': 'application/json'}, body: JSON.stringify(body)});
 									if (await window.openVibelyPermissionErrors?.fetch(response)) return;
 									if (!response.ok) { var payload = await response.json().catch(function() { return {}; }); throw new Error(payload.message || 'Bulk deletion failed'); }
-									dialog.close(); clearSelection(); await refreshCollection();
-								} catch (err) { error.textContent = err.message || 'Bulk deletion failed'; error.classList.remove('hidden'); } finally { confirm.disabled = false; }
+									if (dialog.open) dialog.close();
+									clearSelection(); await refreshCollection();
+								} catch (err) {
+									var message = err.message || 'Bulk deletion failed';
+									if (key === 'channels') window.showToast(message, 'error');
+									else { error.textContent = message; error.classList.remove('hidden'); }
+								} finally {
+									confirm.disabled = false;
+									if (key === 'channels') deleteButtons.forEach(function(button) { button.disabled = false; });
+								}
 							}
 							async function markSelectedRead() {
 								var selected = selectedCards(); if (!selected.length) return;
@@ -6993,7 +7005,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							});
 							var selectMode = toolbar.querySelector('[data-card-select-mode]'); if (selectMode) selectMode.addEventListener('click', enterMobile);
 							toolbar.querySelectorAll('[data-card-cancel-selection], [data-card-mobile-cancel]').forEach(function(button) { button.addEventListener('click', clearSelection); });
-							toolbar.querySelectorAll('[data-card-delete-selected], [data-card-mobile-delete]').forEach(function(button) { button.addEventListener('click', openConfirm); });
+							var deleteButtons = toolbar.querySelectorAll('[data-card-delete-selected], [data-card-mobile-delete]');
+							deleteButtons.forEach(function(button) { button.addEventListener('click', openConfirm); });
 							toolbar.querySelectorAll('[data-card-mark-read-selected], [data-card-mobile-mark-read]').forEach(function(button) { button.addEventListener('click', markSelectedRead); });
 							var cancel = toolbar.querySelector('[data-card-bulk-confirm-cancel]'); if (cancel) cancel.addEventListener('click', function() { cancel.closest('dialog').close(); });
 							var confirm = toolbar.querySelector('[data-card-bulk-confirm-delete]'); if (confirm) confirm.addEventListener('click', deleteSelected);
