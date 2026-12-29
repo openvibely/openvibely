@@ -67,6 +67,53 @@ func TestNativeChannelBulkRevocation(t *testing.T) {
 	}
 }
 
+func TestNativeChannelDeleteRevokesQueuedBotWork(t *testing.T) {
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+			store := NewChannelStore(db)
+			seedLegacyChannelSender(t, db, provider, true)
+			c := channelUpgradeBot(provider)
+			_, err := store.ImportBot(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), c, []byte("synthetic-sealed"), "")
+			require.NoError(t, err)
+			o, err := store.Resolve(ctx, "default", provider, c.ID)
+			require.NoError(t, err)
+			o.Principal, o.Sender, o.TargetKind, o.Conversation = models.BootstrapUserID, "17", "channel", "10"
+			switch provider {
+			case "slack":
+				o.Sender, o.Conversation = "U17", "C10"
+			case "telegram":
+				o.TargetKind, o.Conversation = "chat", "-10"
+			}
+			o.AdmissionTarget = o.Conversation
+
+			inputs := NewThreadInputRepo(db)
+			agent := createThreadInputLLMConfig(t, ctx, db)
+			queue := func(title string) (string, *models.Execution) {
+				t.Helper()
+				task := &models.Task{ProjectID: o.Project, Title: title, Category: models.CategoryActive, Status: models.StatusCompleted, Prompt: "test"}
+				require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
+				input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: o.Project, TaskID: task.ID, AgentConfigID: agent.ID, Source: provider, Content: "Continue"}
+				require.NoError(t, inputs.CreateQueued(persistence.WithFollowupOrigin(ctx, o), input))
+				return input.ID, &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true}
+			}
+			first, run := queue("Already claimed")
+			pending, next := queue("Still queued")
+			require.NoError(t, inputs.ClaimQueuedForTaskExecution(ctx, first, run))
+			identities := NewRunIdentityRepo(db)
+			require.NoError(t, identities.CheckExecutionGoal(ctx, run.ID, run.TaskID))
+			require.NoError(t, store.RemoveNativeChannels(ctx, o.Project, []channel.Connection{c}, nil, nil, false))
+			t.Run("execution", func(t *testing.T) {
+				require.ErrorIs(t, identities.CheckExecutionGoal(ctx, run.ID, run.TaskID), persistence.ErrProjectDenied)
+			})
+			t.Run("input", func(t *testing.T) {
+				require.ErrorIs(t, inputs.ClaimQueuedForTaskExecution(ctx, pending, next), persistence.ErrProjectDenied)
+			})
+		})
+	}
+}
+
 func TestNativeChannelBulkMigratedGitHub(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
