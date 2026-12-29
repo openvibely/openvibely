@@ -2243,46 +2243,20 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
         !["ArrowDown", "ArrowUp"].includes(e.key)
       )
         return;
-      if (document.activeElement === manageBtn) {
+      if (document.activeElement === manageBtn || document.activeElement?.closest(".ov-mp-rail-tabs")) {
         const tabs = [...railTabs.querySelectorAll(".ov-mp-rail-btn")];
-        if (!tabs.length) return;
-        e.preventDefault();
-        const targetTab = e.key === "ArrowUp" ? tabs[tabs.length - 1] : tabs[0];
-        targetTab.focus({ preventScroll: true });
-        switchTab(targetTab.dataset.tab, true);
-        window.openVibelyScrollIntoPanel?.(targetTab);
-        return;
-      }
-      if (document.activeElement?.closest(".ov-mp-rail-tabs")) {
-        const tabs = [...railTabs.querySelectorAll(".ov-mp-rail-btn")];
-        if (!tabs.length) return;
-        e.preventDefault();
-        const i = tabs.indexOf(document.activeElement),
-          next =
-            e.key === "ArrowDown"
-              ? (i + 1) % tabs.length
-              : i <= 0
-                ? tabs.length - 1
-                : i - 1;
-        tabs[next].focus({ preventScroll: true });
-        switchTab(tabs[next].dataset.tab, true);
-        window.openVibelyScrollIntoPanel?.(tabs[next]);
+        const next = window.ovMenuController.arrowOption(e, tabs);
+        if (!next) return;
+        next.focus({ preventScroll: true });
+        switchTab(next.dataset.tab, true);
+        window.openVibelyScrollIntoPanel?.(next);
         return;
       }
       const rows = [...list.querySelectorAll(".ov-mp-pick")];
-      if (!rows.length) return;
-      e.preventDefault();
-      const i = rows.indexOf(document.activeElement),
-        next =
-          e.key === "ArrowDown"
-            ? (i + 1) % rows.length
-            : i <= 0
-              ? rows.length - 1
-              : i - 1;
-      rows[next].focus({ preventScroll: true });
-      if (window.openVibelyScrollIntoPanel)
-        window.openVibelyScrollIntoPanel(rows[next]);
-
+      const next = window.ovMenuController.arrowOption(e, rows);
+      if (!next) return;
+      next.focus({ preventScroll: true });
+      window.openVibelyScrollIntoPanel?.(next);
     },
     true,
   );

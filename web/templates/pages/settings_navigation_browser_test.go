@@ -1126,17 +1126,35 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/fixture/account", "account-org-menu", func(b *composerFocusCDP) {
+		press := func(key string, code int) {
+			t.Helper()
+			for _, event := range []string{"keyDown", "keyUp"} {
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": key, "code": key, "windowsVirtualKeyCode": code}, nil)
+			}
+		}
 		b.waitFor("membership loaded", `String(document.querySelectorAll('#account-org-list .ov-menu-row').length)`, "1")
-		b.evaluate(`window.orgSearch=document.querySelector('#account-org-search');document.querySelector('#sidebar-user-menu-trigger').click();'opened'`)
+		b.evaluate(`window.orgSearch=document.querySelector('#account-org-search');'ready'`)
+		b.click("#sidebar-user-menu-trigger")
 		b.waitFor("disabled create action and no search", `String(!orgSearch.getClientRects().length && document.activeElement !== orgSearch && document.querySelector('#account-org-create:disabled').getClientRects().length>0)`, "true")
-		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();'closed'`)
+		press("ArrowUp", 38)
+		b.waitFor("up reaches the last action without search", `document.activeElement.id`, "sidebar-logout-label")
+		press("ArrowDown", 40)
+		b.waitFor("down wraps to the first organization", `document.activeElement.dataset.orgId`, "default")
+		press("Escape", 27)
+		b.waitFor("escape restores avatar focus", `document.activeElement.id`, "sidebar-user-menu-trigger")
 		multiple.Store(true)
 		b.evaluateAwait(`window.refreshAccount().then(()=>'refreshed')`)
 		b.click("#sidebar-user-menu-trigger")
 		b.typeText(" AcME ")
 		b.waitFor("matching organization only", `document.querySelector('#account-org-list').innerText.includes('My Organization')?'unfiltered':document.querySelector('#account-org-list .ov-menu-row:not([hidden]) .account-menu-organization')?.textContent`, "Acme Corp")
-		b.evaluate(`orgSearch.value='missing';orgSearch.dispatchEvent(new Event('input'));'filtered'`)
+		press("ArrowUp", 38)
+		b.waitFor("only the matching organization receives focus", `document.activeElement.dataset.orgId`, "acme")
+		press("ArrowDown", 40)
+		b.waitFor("filtered navigation wraps within matches", `document.activeElement.dataset.orgId`, "acme")
+		b.evaluate(`orgSearch.focus();orgSearch.value='missing';orgSearch.dispatchEvent(new Event('input'));'filtered'`)
 		b.waitFor("empty results", `String(!document.querySelector('#account-org-empty').hidden)`, "true")
+		press("ArrowDown", 40)
+		b.waitFor("empty search keeps focus", `document.activeElement.id`, "account-org-search")
 		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();document.querySelector('#sidebar-user-menu-trigger').click();'reopened'`)
 		b.waitFor("search reset", `String(orgSearch.value==='' && document.querySelectorAll('#account-org-list .ov-menu-row:not([hidden])').length===2)`, "true")
 		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();'closed'`)
@@ -1174,6 +1192,8 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 			b.waitFor("project search focused", `document.activeElement.id`, "project-selector-search")
 			focusedSearch := b.evaluate(searchStyle)
 			const otherProject = `[data-project-selector-option][data-project-id="p2"]`
+			press("ArrowDown", 40)
+			b.waitFor("project keyboard highlight without title bar outline in "+view.theme, `String(document.activeElement.matches('`+otherProject+`:focus-visible') && getComputedStyle(document.activeElement).outlineStyle === 'none')`, "true")
 			hover(otherProject)
 			selected := b.evaluate(background(`[data-project-selector-option][aria-selected="true"]`))
 			hovered := b.evaluate(background(otherProject))
@@ -1200,13 +1220,19 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 				const icon=document.querySelector('#sidebar-user-menu '+selector+' svg').getBoundingClientRect();
 				return icon.width===16 && icon.height===16;
 			}))`, "true")
-			b.evaluate(`document.querySelector('#sidebar-user-menu [data-nav-base="/settings/account"]').focus();'focused'`)
-			for _, event := range []string{"keyDown", "keyUp"} {
-				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9}, nil)
-			}
+			press("ArrowDown", 40)
+			b.waitFor("arrow advances from current organization in "+view.theme, `document.activeElement.dataset.orgId`, "acme")
+			b.waitFor("keyboard highlight matches hover in "+view.theme, background(otherOrg), hovered)
+			press("ArrowUp", 38)
+			b.waitFor("arrow returns to current organization", `document.activeElement.dataset.orgId`, "default")
+			press("ArrowDown", 40)
+			press("ArrowDown", 40)
+			b.waitFor("account actions follow organizations", `document.activeElement.dataset.navBase`, "/settings/account")
+			press("Tab", 9)
 			b.waitFor("Settings follows Personal account", `String(document.activeElement.matches('[data-settings-entry]'))`, "true")
-			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
-			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape"}, nil)
+			press("ArrowDown", 40)
+			b.waitFor("arrow skips disabled create action", `document.activeElement.dataset.navBase`, "/organization")
+			press("Escape", 27)
 			b.waitFor("menu dismissed", `String(!document.querySelector('#sidebar-user-menu').matches(':popover-open'))`, "true")
 		}
 	})

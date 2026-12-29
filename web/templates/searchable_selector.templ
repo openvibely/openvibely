@@ -468,19 +468,18 @@ templ searchableSelectorScript() {
 				if (event.target === state.button && (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown')) { event.preventDefault(); if (event.key === 'ArrowDown') open(root); else selectorMenu(root).toggle(event); return; }
 				if (!state.dialog || !state.dialog.open) return;
 				var list = visibleOptions(root);
-                var index = list.indexOf(root.__selectorActive);
                 if ((root.mentionAnchor && event.key === 'Tab') || event.key === 'Enter' || (event.key === ' ' && event.target !== state.search)) {
                     event.preventDefault();
+                    var index = list.indexOf(root.__selectorActive);
                     if (index < 0 && event.target === state.search && root.dataset.searchableSelectorKind === 'Task' && list[0]?.hasAttribute('data-searchable-selector-action')) return;
                     if (list.length && (index >= 0 || !root.hasAttribute('data-searchable-selector-no-default-highlight'))) (list[index < 0 ? 0 : index]).click();
                     return;
                 }
                 if (list.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-                    event.preventDefault();
-                    index = index < 0 ? (event.key === 'ArrowDown' ? 0 : list.length - 1) : (index + (event.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length;
-                    highlight(root, list[index]);
-                    if (root.mentionAnchor) window.openVibelyScrollIntoPanel?.(list[index]);
-                    else list[index].focus();
+                    var next = window.ovMenuController.arrowOption(event, list, root.__selectorActive);
+                    highlight(root, next);
+                    if (root.mentionAnchor) window.openVibelyScrollIntoPanel?.(next);
+                    else next.focus();
                 }
 			});
             // A modal dialog makes its trigger inert. Track pointer geometry so

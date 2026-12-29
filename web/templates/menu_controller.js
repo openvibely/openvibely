@@ -120,6 +120,15 @@
       else if (!menu.isOpen()) active.delete(menu);
     }
   }).observe(document.documentElement, {childList: true, subtree: true});
+  // Callers supply visible, enabled options in display order. Some pickers
+  // keep focus in the search field while moving a separate highlight.
+  function arrowOption(event, items, current = document.activeElement) {
+    if (!items.length || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return null;
+    event.preventDefault();
+    const index = items.indexOf(current);
+    if (event.key === 'ArrowDown') return items[(index + 1) % items.length];
+    return items[index <= 0 ? items.length - 1 : index - 1];
+  }
   function searchPattern(text, exact) {
     const literal = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(exact ? '^' + literal + '$' : literal, 'iu');
@@ -136,5 +145,5 @@
     }
     return null;
   }
-  window.ovMenuController = {create, searchPattern, exactOption, updatePickerLoading};
+  window.ovMenuController = {create, arrowOption, searchPattern, exactOption, updatePickerLoading};
 })();

@@ -1651,7 +1651,21 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         document.getElementById('account-org-empty').hidden = !!list.querySelector(':not([hidden]).ov-menu-row');
                     }
                     search.addEventListener('input', filterOrganizations);
-                    search.closest('[popover]').addEventListener('beforetoggle', event => {
+                    const userMenu = search.closest('[popover]');
+                    userMenu.closest('.dropdown').addEventListener('keydown', event => {
+                        if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                        if (!['ArrowDown', 'ArrowUp'].includes(event.key) || !userMenu.matches(':popover-open')) return;
+                        // Keep filtered searches within their matches, away from account actions.
+                        const inSearch = event.target === search;
+                        const scope = search.value.trim() && (inSearch || list.contains(event.target)) ? list : userMenu;
+                        const items = Array.from(scope.querySelectorAll('[role="menuitem"]:not(:disabled)')).filter(item => item.getClientRects().length);
+                        const current = inSearch ? list.querySelector('[aria-current="true"]') : event.target;
+                        const next = window.ovMenuController.arrowOption(event, items, current);
+                        if (!next) return;
+                        next.focus({preventScroll: true});
+                        window.openVibelyScrollIntoPanel(next);
+                    });
+                    userMenu.addEventListener('beforetoggle', event => {
                         if (event.newState !== 'open' || searchRow.hidden) return;
                         search.value = '';
                         filterOrganizations();
@@ -1781,7 +1795,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const path = menu.create_path || '';
                         create.disabled = !/^\/[a-zA-Z0-9_-][a-zA-Z0-9_/-]*$/.test(path);
                         create.onclick = create.disabled ? null : () => {
-                            search.closest('[popover]').hidePopover();
+                            userMenu.hidePopover();
                             form.reset();
                             nameInput.setCustomValidity('');
                             error.textContent = '';
