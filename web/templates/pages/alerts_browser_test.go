@@ -861,6 +861,7 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	      return current === searchTerm && pagination && !pagination.loading && !pagination.resetPending && pagination.search === searchTerm;
 	    }, label + ' settle');
 	    await nextPaint();
+	    await report('progress', label);
 	  }
 	  async function waitForCardSearchSettled(term, label) {
 	    await waitFor(function() {
@@ -1184,11 +1185,21 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	if err := startBrowserProcess(t, cmd); err != nil {
 		t.Fatalf("start Chrome: %v", err)
 	}
+	// Bound inactivity between completed swaps. Each browser assertion
+	// still has its own five-second deadline.
 	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
+	last := "startup"
+	for outcome == "" {
+		select {
+		case result := <-browserResult:
+			if label, ok := strings.CutPrefix(result, "progress:"); ok {
+				last = label
+				continue
+			}
+			outcome = result
+		case <-time.After(30 * time.Second):
+			outcome = "fail:timed out after " + last
+		}
 	}
 	stopBrowserProcess(cmd)
 	if !strings.HasPrefix(outcome, "pass:") {

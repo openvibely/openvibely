@@ -89,7 +89,7 @@ func TestTaskChangesWorktreeContent_SettingsUseTopLayerPopover(t *testing.T) {
 	}
 	out := buf.String()
 	for _, want := range []string{
-		`data-changes-settings-toggle disabled popovertarget="changes-split-settings"`,
+		`data-changes-settings-toggle data-picker-skeleton disabled popovertarget="changes-split-settings"`,
 		`aria-label="Action settings" aria-expanded="false"`,
 		`id="changes-split-settings" data-changes-settings data-menu-content hidden popover="manual"`,
 		`style="position:fixed;inset:auto;margin:0;"`,

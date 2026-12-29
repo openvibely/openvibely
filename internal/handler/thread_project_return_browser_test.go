@@ -109,7 +109,7 @@ async function until(fn,label){for(let i=0;i<600;i++){if(fn())return;await wait(
  await until(()=>!latest.hidden,'latest message button visible');
  latest.click();
  await until(()=>messages().scrollHeight-messages().scrollTop-messages().clientHeight<20,'following running output');
- sessionStorage.setItem('openvibely.project-location.'+%q, %q);
+ sessionStorage.setItem((window.openVibelyWorkspacePrefix || '')+'openvibely.project-location.'+%q, %q);
  const selector=document.getElementById('project-selector');
  selector.value=%q; selector.dispatchEvent(new Event('change',{bubbles:true}));
  await until(()=>new URL(location.href).searchParams.get('project_id')===%q && view()?.dataset.taskId!==%q,'away');

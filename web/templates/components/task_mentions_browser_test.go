@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -413,7 +414,9 @@ window.SpeechRecognition = class {
  check(input.value==='Keep this' && warning.includes('@Tab expansion'),'fixed composer accepted another computer');
  $('#browser-result').textContent='PASS';document.body.dataset.testResult='pass';
  }catch(error){document.body.dataset.testError=error.message+' '+input.value+' active='+document.activeElement.id;document.body.dataset.testResult='fail';$('#browser-result').textContent='FAIL:'+error.message}
+ await fetch('/browser-result',{method:'POST',body:new URLSearchParams({result:$('#browser-result').textContent})});
  });</script></body></html>`)
+	result := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -422,6 +425,9 @@ window.SpeechRecognition = class {
 		switch r.URL.Path {
 		case "/":
 			_, _ = w.Write(page.Bytes())
+		case "/browser-result":
+			result <- r.FormValue("result")
+			w.WriteHeader(http.StatusNoContent)
 		case "/breadcrumb-selectors/tasks":
 			if r.FormValue("project_id") == "__repo_1234567890abcdef" && r.FormValue("mention_project") == "p" && r.FormValue("search") == "1+1" {
 				items := []models.BreadcrumbSelectorItem{{ID: "r-1234567890abcdef-t3", Name: "1+1=", ProjectID: "r-1234567890abcdef-p"}}
@@ -467,7 +473,18 @@ window.SpeechRecognition = class {
 		}
 	}))
 	defer server.Close()
-	runHeadlessChromeFixture(t, chrome, server.URL+"/", "task mentions", 8000, 25*time.Second)
+	// Let the final assertion signal completion. Virtual time can advance
+	// while the selector and send requests are still in flight.
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--disable-background-networking", "--no-first-run", "--no-default-browser-check", server.URL+"/")
+	configureTestBrowserProcess(cmd)
+	require.NoError(t, startTestBrowserProcess(t, cmd))
+	defer stopTestBrowserProcess(cmd)
+	select {
+	case outcome := <-result:
+		require.Equal(t, "PASS", outcome)
+	case <-time.After(25 * time.Second):
+		t.Fatal("timed out waiting for task mentions")
+	}
 }
 
 func TestTaskMentionProjectComposer(t *testing.T) {

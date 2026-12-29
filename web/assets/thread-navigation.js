@@ -229,6 +229,11 @@
     setInterval(trimRendered, 60000);
     // Standalone project URLs still render full pages. Never restore a second
     // editor for a task that has entered the shared pane host.
+    window.hasStandaloneThread = url => entries.has(key(url));
+    // A parked editor must expire with the snapshots it displays.
+    if (cache) cache.onEvict = threadKey => {
+        for (const [id, page] of rendered) if (page.threadKey === threadKey) drop(id);
+    };
     window.releaseStandaloneThread = taskID => {
         const path = '/tasks/' + encodeURIComponent(taskID);
         for (const id of rendered.keys()) if (new URL(id, location.href).pathname === path) drop(id);

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const source = await readFile(new URL('../../assets/prompt-navigation.js', import.meta.url), 'utf8');
 const history = await readFile(new URL('../../assets/prompt-history.js', import.meta.url), 'utf8');
 const css = await readFile(new URL('../../assets/prompt-navigation.css', import.meta.url), 'utf8');
-const composerCSS = await readFile(new URL('./conversation_model_picker.css', import.meta.url), 'utf8');
+const composerCSS = await readFile(new URL('./picker_loading.css', import.meta.url), 'utf8');
 const navigation = await readFile(new URL('../../assets/thread-navigation.js', import.meta.url), 'utf8');
 const scrollHelpers = process.argv[3] ? await readFile(process.argv[3], 'utf8') : '';
 const renderer = await readFile(new URL('../../assets/conversation-renderer.js', import.meta.url), 'utf8');

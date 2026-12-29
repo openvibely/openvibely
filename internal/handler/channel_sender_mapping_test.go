@@ -119,7 +119,14 @@ func TestLegacySenderListsStayInDefaultOrganization(t *testing.T) {
 			for _, path := range []string{provider.path, "/channels"} {
 				allowed := call(owner, http.MethodGet, path+"?project_id=default", nil)
 				require.Equal(t, http.StatusOK, allowed.Code)
-				require.Contains(t, allowed.Body.String(), provider.name)
+				// Email permissions moved to individual mailboxes. Only the
+				// legacy endpoint should still render the global sender list.
+				if path == "/channels" && provider.path == "/channels/email/authorized-senders" {
+					require.NotContains(t, allowed.Body.String(), provider.name)
+					require.NotContains(t, allowed.Body.String(), "legacy@example.com")
+				} else {
+					require.Contains(t, allowed.Body.String(), provider.name)
+				}
 				denied := call(otherOwner, http.MethodGet, path+"?project_id="+project.ID, nil)
 				require.Equal(t, http.StatusOK, denied.Code)
 				require.NotContains(t, denied.Body.String(), provider.name)

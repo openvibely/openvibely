@@ -2,7 +2,6 @@ package handler
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -212,6 +211,9 @@ window.addEventListener('DOMContentLoaded',function(){
      const messages=document.getElementById('task-thread-messages');
      let readingHistory=false;
      if(round===1 && messages.querySelectorAll('[data-virtual-chat-row]').length>100){
+       // Settle the panel resize and disclosure layout before the reader scrolls.
+       await window.renderVisibleChatRows(messages);
+       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
        messages.dispatchEvent(new WheelEvent('wheel',{deltaY:-600,bubbles:true}));
        messages.scrollTop=Math.max(0,messages.scrollTop-600);
        // Deliver input before releasing the older initializer, but before
@@ -227,6 +229,7 @@ window.addEventListener('DOMContentLoaded',function(){
      let lost=false;
      const observer=new MutationObserver(()=>{if(!view() || document.getElementById('task-thread-form')!==form)lost=true});
      observer.observe(document.getElementById('main-content'),{childList:true,subtree:true});
+     await fetch('/release-refresh');
      await warm; await wait(150); observer.disconnect();
      assert(!lost,'refresh removed the cached transcript or composer');
      assert(document.getElementById('task-thread-form')===form && input.value==='draft typed during refresh','refresh lost composer edits');
@@ -260,6 +263,7 @@ window.addEventListener('DOMContentLoaded',function(){
 });</script>`, "/tasks/"+other.ID, other.ID, path, large, task.ID, "/tasks/"+other.ID, other.ID)
 	var threadRequests atomic.Int32
 	var warmRequests atomic.Int32
+	releaseRefresh := make(chan struct{}, 2)
 	results := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -270,6 +274,12 @@ window.addEventListener('DOMContentLoaded',function(){
 			case results <- r.URL.Query().Get("status"):
 			default:
 			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Path == "/release-refresh" {
+			results <- "preview ready"
+			releaseRefresh <- struct{}{}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -298,7 +308,12 @@ window.addEventListener('DOMContentLoaded',function(){
 		}
 		if r.URL.Path == path && r.Header.Get("X-OpenVibely-Thread-Refresh") == "true" {
 			warmRequests.Add(1)
-			time.Sleep(500 * time.Millisecond)
+			// Keep the response pending until the browser finishes exercising the preview.
+			select {
+			case <-releaseRefresh:
+			case <-r.Context().Done():
+				return
+			}
 		}
 		if r.URL.Path == path && r.Header.Get("HX-Request") != "true" {
 			rec := httptest.NewRecorder()
@@ -313,17 +328,21 @@ window.addEventListener('DOMContentLoaded',function(){
 		e.ServeHTTP(w, r)
 	}))
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--no-first-run", "--window-size=1280,900", server.URL+path)
+	cmd := exec.CommandContext(t.Context(), chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--no-first-run", "--window-size=1280,900", server.URL+path)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	var outcome string
-	select {
-	case outcome = <-results:
-	case <-ctx.Done():
-		outcome = "timeout"
+	// Bound each preview and the final history navigation independently.
+	for phase := 0; phase < 3; phase++ {
+		select {
+		case outcome = <-results:
+		case <-time.After(30 * time.Second):
+			outcome = fmt.Sprintf("timeout in phase %d", phase)
+		}
+		if outcome != "preview ready" {
+			break
+		}
 	}
 	stopHandlerBrowserProcess(t, cmd)
 	require.Equal(t, "pass", outcome, stderr.String())

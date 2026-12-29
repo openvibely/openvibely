@@ -676,11 +676,20 @@ func runLiveBrowser(t *testing.T, chrome, target string, app http.Handler) {
 	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+target)
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case got := <-result:
-		require.Equal(t, "pass", got)
-	case <-time.After(45 * time.Second):
-		t.Fatal("browser timed out")
+	// Multi-stage scenarios report completed milestones across page reloads.
+	last := "startup"
+	for {
+		select {
+		case got := <-result:
+			if stage, ok := strings.CutPrefix(got, "progress:"); ok {
+				last = stage
+				continue
+			}
+			require.Equal(t, "pass", got)
+			return
+		case <-time.After(45 * time.Second):
+			t.Fatalf("browser timed out after %s", last)
+		}
 	}
 }
 

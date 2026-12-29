@@ -763,6 +763,9 @@
                 return selectSidebar(id, ref.project_id, url.href, push);
             }
             if (ref || !/^(?:r-[0-9a-f]{16}-)?[0-9a-f]{32}$/.test(id)) return false;
+            // Let HTMX restore and refresh an existing standalone thread before
+            // creating a cold sidebar pane for the same URL.
+            if (!model.owner(id) && window.hasStandaloneThread?.(url.href)) return false;
             let project = scope;
             if (window.openVibelyIsAggregateProject(scope)) {
                 // Older locations lack an owner. Only infer it for a unique copy on the task's machine.

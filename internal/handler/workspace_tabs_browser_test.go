@@ -312,6 +312,7 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 const workspaceTabsRealBrowserScript = `
 (async()=>{
  const refs=TASK_REFS;
+ const progress=stage=>fetch('/browser-result',{method:'POST',body:'progress:'+stage});
  const wait=async(fn,label)=>{for(let n=0;n<500;n++){if(await fn())return;await new Promise(r=>setTimeout(r,20));}throw Error(label);};
  const root=i=>Array.from(document.querySelectorAll('[data-task-pane]')).find(el=>el.dataset.taskId===refs[i].task_id);
  const form=i=>root(i)?.querySelector('form[id^="task-thread-form"]');
@@ -337,6 +338,7 @@ const workspaceTabsRealBrowserScript = `
  await wait(()=>form(1),'second actual pane');
  await wait(async()=>Number(await (await fetch('/test/streams')).text())===2,'two actual execution subscriptions');
  await wait(async()=>Number(await (await fetch('/test/notifications-count')).text())===2,'two task-owned notification subscriptions');
+ await progress('split subscriptions');
  // While another tab is visible, the execution stream must keep
  // the cached conversation's questions current without reloading it on return.
  if([0,1].some(i=>root(i).querySelector('[data-task-files],[data-chain-form],[data-detail-property],[data-schedule-next-run]')))throw Error('mounted hidden inspector');
@@ -518,6 +520,7 @@ const workspaceTabsRealBrowserScript = `
   if(sessionStorage.getItem(openVibelyWorkspacePrefix+'openvibely-'+key)!=='unsent-'+i)throw Error('missing scoped task draft');
   sessionStorage.setItem(key,'legacy draft'); // Older versions persisted drafts across reloads.
  }
+ await progress('queued sends');
  // Persist selection with the remote task focused, then restore the actual URL.
  input(1).focus();
  sessionStorage.setItem('workspace-reload-check','1');
@@ -526,6 +529,7 @@ const workspaceTabsRealBrowserScript = `
  await wait(()=>form(0)&&form(1),'both owners restored after reload');
  if(input(0).value!=='unsent-0'||input(1).value!=='unsent-1')throw Error('reload lost or mixed task drafts');
  if(!openVibelyTaskTabs.snapshot().tabs.some(tab=>tab.id===openVibelyTaskTabs.snapshot().selected&&tab.kind==='split'&&tab.focused_task_id===refs[1].task_id))throw Error('remote pair selection not persisted');
+ await progress('restored drafts');
  const control=(i,role)=>window.taskPaneElement(root(i),role);
  input(0).dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));input(0).focus();document.querySelector('[data-task-group-toggle]:not([hidden])').click();
  await wait(()=>!control(0,'task-details-panel').hidden,'local inspector open');
@@ -557,6 +561,7 @@ const workspaceTabsRealBrowserScript = `
   if(saved.elements.chain_child_model.value!==model)throw Error('follow-up model did not persist '+model);
  }
  await wait(async()=>Number(await (await fetch('/test/notifications-count')).text())===2,'both pane subscriptions restored');
+ await progress('follow-up edits');
  for(const i of [0,1])await wait(()=>{
   return root(i).querySelector('.ov-list-toggle')?.textContent==='unique-live-output-'+i;
  },'restored checklist '+i);
@@ -637,6 +642,7 @@ const workspaceTabsRealBrowserScript = `
  // Leave the owner project and its task page before the deletion arrives.
  selector.value=refs[0].project_id;selector.dispatchEvent(new Event('change',{bubbles:true}));
  await wait(()=>!root(1)&&document.querySelector('[data-task-list-row="'+refs[0].task_id+'"]'),'hide remote task in another project');
+ await progress('pane timing');
  // No pane is mounted to fetch a summary or update the saved title.
  const beforeRename=openVibelyTaskTabs.snapshot();
  const inactive=beforeRename.tabs.find(tab=>tab.tasks?.some(task=>task.task_id===refs[1].task_id));
@@ -698,6 +704,7 @@ const workspaceTabsRealBrowserScript = `
  window.openVibelyNavigate('/tasks?project_id='+encodeURIComponent(refs[0].project_id));
  await wait(()=>!document.querySelector('[data-task-pane]'),'hide task before missed deletion');
  // A failed owner check must never be mistaken for a deletion.
+ await progress('hidden task');
  const originalJSON=window.openVibelyJSON;
  for(const status of [403,404,503,0]) {
   window.openVibelyJSON=(mode,...args)=>mode==='presence'?(status?Promise.resolve(new Response(JSON.stringify({missing:[MISSED_TASK_ID]}),{status})):Promise.reject(new TypeError('offline'))):originalJSON(mode,...args);
