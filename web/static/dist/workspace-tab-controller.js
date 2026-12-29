@@ -343,7 +343,13 @@
         }
         window.addEventListener('openvibely-project-catalog-updated', event => {
             // The selector may retain a stale current option. Use the returned catalog.
-            if (event.detail?.options) updateTaskVisibility(event.detail.options);
+            if (event.detail?.options) {
+                updateTaskVisibility(event.detail.options);
+                // A project can disappear even when it owns no open task tabs.
+                if (select.selectedOptions[0]?.hasAttribute('data-retained-project') &&
+                    selected().project_id === select.value && !window.openVibelyNavigationSelectionURL?.() &&
+                    !window.isSettingsWorkspaceURL?.(location.href)) returnToAvailableProject();
+            }
             // Let the catalog finish updating shared project groups first.
             queueMicrotask(() => {
                 if (!pendingSidebarProject || !sidebarID || window.openVibelyNavigationSelectionURL?.()) return;
