@@ -654,9 +654,9 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
       if (!switchProject(next, request) || !request.navigation || !await request.navigation) return;
       if (tabFor(select.value) !== next) return;
      }
-     // Navigation may have allowed other tab changes while this close was pending.
+     // Switching away may already have hidden the disconnected tab.
      index = ids.indexOf(closingID);
-     if (index < 0 || shown().length <= 1) return;
+     if (index < 0 || !shown().some(id => id !== closingID)) return;
      // Closing another background tab must not repin the sidebar project.
      if (closingID === tabFor(select.value)) closedActive = closingID;
      ids.splice(index, 1); render(); saveTabs();
