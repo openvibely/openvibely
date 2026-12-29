@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCh7ProvidersGitHubSelection(t *testing.T) {
+func TestChannelProviderGitHubSelection(t *testing.T) {
 	ctx, env, _, _, _, _, _, existing, router, _, _, _, _ := setupChannelMessageRouterTest(t)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	db := env.ChannelConnections

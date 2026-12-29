@@ -20,19 +20,19 @@ import (
 
 // Exercise the real managed destination lookups and send path against a fake
 // transport. The simulated gateway is already running when registration starts.
-type ch7QueueDiscord struct {
+type queueDiscordRuntime struct {
 	*botRuntime
 	ready chan struct{}
 }
 
-func (d *ch7QueueDiscord) Run(ctx context.Context, g channel.Generation) error {
+func (d *queueDiscordRuntime) Run(ctx context.Context, g channel.Generation) error {
 	g.Pulse()
 	close(d.ready)
 	<-ctx.Done()
 	return ctx.Err()
 }
 
-func TestCh7QueueDiscordDestinationLookup(t *testing.T) {
+func TestChannelQueueDiscordDestinationLookup(t *testing.T) {
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	env := teststores.New(t)
 	db := env.ChannelConnections
@@ -63,7 +63,7 @@ func TestCh7QueueDiscordDestinationLookup(t *testing.T) {
 	defer m.Shutdown(ctx)
 	started := make(chan struct{})
 	m.Register(c.Provider, func(_ context.Context, conn channel.Connection) (channel.Runtime, error) {
-		return &ch7QueueDiscord{&botRuntime{botInstallation: discord, c: conn}, started}, nil
+		return &queueDiscordRuntime{&botRuntime{botInstallation: discord, c: conn}, started}, nil
 	})
 	r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
 	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
@@ -128,7 +128,7 @@ func TestCh7QueueDiscordDestinationLookup(t *testing.T) {
 	}
 }
 
-func TestCh7QueueFrozenAdmissionAcrossRestart(t *testing.T) {
+func TestChannelQueueFrozenAdmissionAcrossRestart(t *testing.T) {
 	for _, provider := range []string{"slack", "discord", "telegram"} {
 		t.Run(provider, func(t *testing.T) {
 			env, ctx, actor, c, msg, r := inboundAccessFixture(t, provider)
@@ -253,7 +253,7 @@ func TestCh7QueueFrozenAdmissionAcrossRestart(t *testing.T) {
 
 // The first lookup is inconclusive. A subsequent permanent rejection must
 // release the next message immediately and survive a replay after dismissal.
-func TestCh7QueueAttachmentRetryAndDismiss(t *testing.T) {
+func TestChannelQueueAttachmentRetryAndDismiss(t *testing.T) {
 	for _, provider := range []string{"slack", "telegram"} {
 		t.Run(provider, func(t *testing.T) {
 			var r *ChannelMessageRouter
@@ -351,15 +351,15 @@ func TestCh7QueueAttachmentRetryAndDismiss(t *testing.T) {
 
 // Discord has a parent channel, a thread channel, and the message to reply to.
 // A saved send targets the first two. A reply targets the last two.
-type ch7QueueBot struct{ channelFixture }
+type queueDeliveryBot struct{ channelFixture }
 
-func (*ch7QueueBot) DiscordThreadParent(_ context.Context, id string) (string, error) {
+func (*queueDeliveryBot) DiscordThreadParent(_ context.Context, id string) (string, error) {
 	if id == "21" {
 		return "20", nil
 	}
 	return "", channel.ErrUnavailable
 }
-func (b *ch7QueueBot) Send(ctx context.Context, a channel.Action) channel.Result {
+func (b *queueDeliveryBot) Send(ctx context.Context, a channel.Action) channel.Result {
 	if a.Origin.ConnectionID != b.ID || a.Origin.Account != b.Account || a.Origin.Scope != b.Scope {
 		return channel.Result{Blocked: true}
 	}
@@ -370,7 +370,7 @@ func (b *ch7QueueBot) Send(ctx context.Context, a channel.Action) channel.Result
 	return result
 }
 
-func TestCh7QueuePinnedDelivery(t *testing.T) {
+func TestChannelQueuePinnedDelivery(t *testing.T) {
 	for _, tc := range []struct{ provider, kind, sender, target, thread, conversation, parent, route string }{
 		{"discord", "channel", "41", "20", "21", "21", "80", "20"},
 		{"slack", "channel", "U1", "C1", "10.01", "C1", "10.01", "C1"},
@@ -388,7 +388,7 @@ func TestCh7QueuePinnedDelivery(t *testing.T) {
 			ready := map[string]chan channel.Generation{"original": make(chan channel.Generation, 1), "new": make(chan channel.Generation, 1)}
 			writes := make(chan channel.Action, 8)
 			m.Register(tc.provider, func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
-				return &ch7QueueBot{channelFixture{c, ready[c.ID], writes}}, nil
+				return &queueDeliveryBot{channelFixture{c, ready[c.ID], writes}}, nil
 			})
 			for id, account := range map[string]string{"original": "101", "new": "102"} {
 				c := channel.Connection{ID: id, Provider: tc.provider, Scope: tc.provider, Account: account, OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "fixture"}

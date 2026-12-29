@@ -40,6 +40,18 @@ Use a backup before any real upgrade. The down migration reconstructs the old ta
 
 `TestChannelUpgrade263` upgrades two independently seeded databases twice. `TestChannelManagedIsolationAndReplay`, `TestChannelLegacyAuthorizationCompatibility` and `TestChannelLeaseAndQueuedOrigin` cover role gates, duplicate events, transaction rollback, promotion, schedules, retry, rotation, disconnect and stale ownership. `TestChannelHundredRuntimes` recorded 99 successful starts in 51.8 ms with six concurrent opens, 522,000 bytes allocated during startup, zero remaining ready notifications and seven retries on the failing account in one local race run. These measurements describe fake adapters only.
 
+`TestChannelUpgradeLegacyBackupRestore` restores a version 262 snapshot and repeats the upgrade. `TestChannelUpgradeManagedRecovery` checks that the restored account retains its checkpoint, pending approval and queued reply, and that only the current stream owner can advance it.
+
+### Manual channel load test
+
+Run this command locally from the repository root with disposable test storage and simulated providers. The `loadtest` build tag keeps the workload and its helpers out of ordinary tests. Do not set it in CI or persistent `GOFLAGS`. Even with the tag, the test skips before setup if `CI` or `GITHUB_ACTIONS` is nonempty.
+
+```sh
+go test -tags=loadtest -run '^TestLoadSharedXAppAndBotQueues$' -count=1 -v ./internal/service
+```
+
+The test runs 100 X accounts on one app alongside two installations each of Slack, Discord and Telegram. It reports startup time, heap usage, goroutines, queue latency, retries and simulated provider calls. It checks shared limits, reconnects, replay, restart and uncertain writes, and fails on duplicate or wrong-account effects.
+
 ## Email, GitHub and webhooks in migration 276
 
 Back up SQLite and the private `mail-grant.key` file in the app data directory together. The server creates a separate key for managed mailboxes and refuses to replace a missing key when mailbox records exist. Migration 276 leaves the old Email settings, personal GitHub connections, reviewer attestations, inbox rules and message history in place. It creates no mailbox passwords, personal tokens or sender grants. Downgrade is guarded once managed credentials or custom endpoint permissions exist.
