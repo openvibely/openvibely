@@ -142,8 +142,9 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 		browser.waitFor("transparent rail restored", `window.computed('#sidebar', 'backgroundColor')`, "rgba(0, 0, 0, 0)")
 		browser.evaluate(`window.openVibelyThemes.apply('vscode-kimbie-dark');'ok'`)
 
-		browser.evaluate(`document.querySelector('#fixture-search [data-kanban-search]').dataset.open = 'true';'ok'`)
 		for _, themeID := range []string{"vscode-dark-2026", "vscode-light-2026", "github-light", "catppuccin-mocha"} {
+			// Blurring the empty search after each theme closes it.
+			browser.evaluate(`document.querySelector('#fixture-search [data-kanban-search]').dataset.open = 'true';'ok'`)
 			browser.evaluate(`window.openVibelyThemes.apply('` + themeID + `');'ok'`)
 			for _, property := range []string{"backgroundColor", "borderTopColor", "borderTopWidth", "borderRadius", "boxShadow"} {
 				browser.waitFor(themeID+" search matches card search "+property, `String(window.computed('#fixture-search .kanban-search', '`+property+`') === getComputedStyle(document.querySelector('[data-card-search="themes"]').parentElement)['`+property+`'])`, "true")
