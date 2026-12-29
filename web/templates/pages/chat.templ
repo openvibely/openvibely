@@ -1862,6 +1862,35 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     composer.style.display = 'none';
                     composer.before(opening);
                 }
+                var editor = form.querySelector('#shared-chat-input');
+                function draftKey() {
+                    return (window.openVibelyWorkspacePrefix || '') + 'openvibely.empty-chat.' + JSON.stringify([root.dataset.projectId, destination.value]);
+                }
+                // The normal composer emits input when a send is accepted or the user clears the editor.
+                var savedKey;
+                function saveDraft() {
+                    if (!destination.value) return;
+                    try {
+                        var key = draftKey();
+                        if (editor.value) sessionStorage.setItem(key, editor.value);
+                        else sessionStorage.removeItem(key);
+                        // A deliberate server change carries the current draft with it.
+                        if (savedKey && savedKey !== key) sessionStorage.removeItem(savedKey);
+                        savedKey = key;
+                    } catch (_) {}
+                }
+                editor.addEventListener('input', saveDraft);
+                destination.addEventListener('change', function() {
+                    if (editor.value) saveDraft();
+                });
+                function restoreDraft() {
+                    if (editor.value || !destination.value) return;
+                    var text;
+                    try { text = sessionStorage.getItem(draftKey()); } catch (_) {}
+                    if (!text) return;
+                    editor.value = text;
+                    editor.dispatchEvent(new Event('input', {bubbles:true}));
+                }
                 function showComposer() {
                     opening?.remove();
                     opening = null;
@@ -1973,6 +2002,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                                     try { sessionStorage.setItem('htmx-current-path-for-history', current.pathname + current.search); } catch (_) {}
                                 }
                                 showComposer();
+                                if (!restored && !window.restoreEmptyChat?.(root)) restoreDraft();
                                 return false;
                             }
                         });

@@ -224,6 +224,20 @@
         }
         return key(url);
     }
+    // The generic Chat URL has no owner until the destination check finishes.
+    window.restoreEmptyChat = function(root) {
+        const main = root.parentElement;
+        if (main?.id !== 'main-content') return false;
+        const id = chatKey(main);
+        trimRendered();
+        const page = rendered.get(id);
+        if (!page) return false;
+        rendered.delete(id);
+        htmx.swap(main, '', {swapStyle:'innerHTML', settleDelay:0});
+        page.restore();
+        window.openVibelyRequestComposerFocus?.({root:main, reason:'history-restore', force:true});
+        return true;
+    };
     function parkOutgoing(main, saveHistory = false) {
         if (main.querySelector(':scope > [data-workspace-tab-host]')) {
             if (saveHistory) keepOutgoingHistory(main);

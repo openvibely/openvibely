@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
@@ -118,7 +118,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					case <-time.After(10 * time.Second):
 					}
 				}
-				hasHistory := cold || (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || cached || id == remoteID
+				hasHistory := cold || (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || cached || (id == remoteID && mode != "reopen-empty-cloud")
 				if cached && id != groupID && r.Header.Get("HX-Target") == "main-content" {
 					select {
 					case <-r.Context().Done():
@@ -284,6 +284,41 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				b.evaluate(`window.localForm=document.getElementById('shared-chat-form');window.beforeSwitch = history.length; 'ready'`)
+				if mode == "reopen" || mode == "reopen-evicted" || mode == "reopen-cloud" || mode == "reopen-empty-cloud" {
+					b.evaluate(`document.getElementById('shared-chat-input').focus();'ready'`)
+					b.typeText("Unsent local message")
+					b.waitFor("local draft typed", `document.getElementById('shared-chat-input').value`, "Unsent local message")
+					b.evaluate(`window.openVibelyNavigate('/tasks/new?project_id=` + groupID + `');'leaving'`)
+					b.waitFor("new task", `String(!!document.getElementById('task-thread-form'))`, "true")
+					if mode == "reopen-evicted" {
+						b.evaluate(`window.openVibelyThreadCache.clear();'cleared'`)
+					}
+					if mode == "reopen-cloud" || mode == "reopen-empty-cloud" {
+						b.evaluate(`localStorage.setItem('ov.composer.destination.` + groupID + `','` + remoteID + `');'cloud'`)
+					}
+					b.evaluate(`window.openVibelyNavigate('/chat?project_id=` + groupID + `');'reopening'`)
+					if mode == "reopen-cloud" {
+						b.waitFor("Cloud conversation", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
+						require.Empty(t, b.evaluate(`document.getElementById('message-input').value`))
+						return
+					}
+					b.waitFor("empty Chat ready", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
+					if mode == "reopen-empty-cloud" {
+						require.Equal(t, remoteID, b.evaluate(`document.getElementById('shared-chat-project').value`))
+						require.Empty(t, b.evaluate(`document.getElementById('shared-chat-input').value`))
+						return
+					}
+					require.Equal(t, "Unsent local message", b.evaluate(`document.getElementById('shared-chat-input').value`))
+					require.Equal(t, mode == "reopen", b.evaluate(`String(document.getElementById('shared-chat-form')===localForm)`) == "true")
+					b.waitFor("send unblocked", `String(document.getElementById('shared-chat-form')?._composerSendBlocked())`, "false")
+					if mode == "reopen-evicted" {
+						b.evaluate(`const input=document.getElementById('shared-chat-input');input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));'cleared'`)
+						b.reload()
+						b.waitFor("empty composer after reload", `String(document.getElementById('shared-chat-composer')?.inert === false)`, "true")
+						require.Empty(t, b.evaluate(`document.getElementById('shared-chat-input').value`))
+					}
+					return
+				}
 				if mode == "draft" {
 					b.evaluate(`document.querySelector('#shared-chat-form ov-editor').value='keep my unsent message';'set'`)
 				}
