@@ -650,6 +650,13 @@ type TaskModelSaver interface {
 
 // TaskStore persists tasks and their lifecycle state.
 type TaskStore interface {
+	ListHiddenTasks(ctx context.Context, projectID string, trash bool) ([]models.Task, error)
+	SetTaskVisibility(ctx context.Context, projectID, taskID, action string) (bool, error)
+	SetTaskPinned(ctx context.Context, projectID, taskID string, pinned bool) error
+	ListExpiredTrash(ctx context.Context, cutoff time.Time) ([]models.Task, error)
+	DeleteWithCleanupManifestIfTrashed(ctx context.Context, projectID, taskID string, cutoff time.Time, beforeDelete func(TaskDeletionManifest) error) (TaskDeletionManifest, bool, error)
+	ListAutoArchiveCandidates(ctx context.Context, cutoff time.Time) ([]models.Task, error)
+	AutoArchiveTask(ctx context.Context, projectID, taskID string, cutoff time.Time) (bool, error)
 	GetTaskChecklist(ctx context.Context, taskID string) (models.TaskChecklist, error)
 	SaveTaskChecklist(ctx context.Context, taskID string, state models.TaskChecklist) (models.TaskChecklist, bool, error)
 	GetTaskMove(ctx context.Context, taskID string) (*models.TaskMove, error)

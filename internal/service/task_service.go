@@ -35,6 +35,8 @@ type TaskService struct {
 	taskChainChangedHook              func(context.Context, *models.Task)
 	taskInputQueuedHook               func(models.ThreadInput)
 	reserveBulkDeletion               func(string) (func(), bool)
+	authorizeHiddenTaskStop           func(context.Context, string) error
+	stopHiddenTaskInputs              func(context.Context, string, int64) error
 	videoThumbnails                   filecontent.VideoThumbnails
 	computerSvc                       *ProjectComputerService
 	repo                              persistence.TaskStore
@@ -304,7 +306,7 @@ func (s *TaskService) ListTaskReferences(ctx context.Context, projectID string) 
 	}
 	moved := 0
 	for _, reference := range references {
-		if reference.Category != models.CategoryActive ||
+		if reference.RestoredActive || reference.Category != models.CategoryActive ||
 			(reference.Status != models.StatusFailed && reference.Status != models.StatusCancelled) {
 			continue
 		}
@@ -335,7 +337,7 @@ func (s *TaskService) BoardTask(ctx context.Context, projectID, id string) (*mod
 func (s *TaskService) normalizeActiveTerminalTasks(ctx context.Context, tasks []models.Task) (int, error) {
 	moved := 0
 	for _, task := range tasks {
-		if task.Category != models.CategoryActive {
+		if task.Hidden() || task.RestoredActive || task.Category != models.CategoryActive {
 			continue
 		}
 		if task.Status != models.StatusFailed && task.Status != models.StatusCancelled {
@@ -687,6 +689,9 @@ func (s *TaskService) UpdateCategory(ctx context.Context, id string, category mo
 		applog.Infof("[task-svc] UpdateCategory error fetching previous task state: %v", err)
 		return err
 	}
+	if category == models.CategoryActive && previousTask != nil && previousTask.Hidden() {
+		return ErrTaskHidden
+	}
 	if category != models.CategoryActive && previousTask != nil && previousTask.SwarmRole == models.SwarmRoleParent && s.swarmSvc != nil {
 		// Keep child callbacks out from the board write through cancellation.
 		// Refresh after acquiring the gate: a callback may have finished while
@@ -884,6 +889,13 @@ func (s *TaskService) UpdateStatus(ctx context.Context, id string, status models
 		if s.workerSvc.IsTaskStopping(id) {
 			return ErrTaskStillStopping
 		}
+		task, err := s.repo.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if task != nil && task.Hidden() {
+			return ErrTaskHidden
+		}
 	}
 	if err := s.repo.UpdateStatus(ctx, id, status); err != nil {
 		applog.Infof("[task-svc] UpdateStatus error: %v", err)
@@ -1054,6 +1066,10 @@ func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, cate
 		return nil, err
 	}
 
+	return s.finishTaskDeletion(ctx, id, computerProjectID, manifest)
+}
+
+func (s *TaskService) finishTaskDeletion(ctx context.Context, id, computerProjectID string, manifest persistence.TaskDeletionManifest) ([]string, error) {
 	deletedIDs := manifest.TaskIDs
 	if len(deletedIDs) == 0 {
 		deletedIDs = []string{id}
@@ -1065,7 +1081,7 @@ func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, cate
 	}
 	s.videoThumbnails.CancelTasks(deletedIDs...)
 	var computerCleanupErrors []error
-	if computerProjectID != "" {
+	if computerProjectID != "" && s.computerSvc != nil {
 		for _, taskID := range append([]string{id}, manifest.SwarmChildTaskIDs...) {
 			if err := s.computerSvc.CloseTaskDesktop(ctx, computerProjectID, taskID); err != nil {
 				computerCleanupErrors = append(computerCleanupErrors, fmt.Errorf("desktop cleanup failed: %w", err))
@@ -1104,6 +1120,9 @@ func (s *TaskService) RunTask(ctx context.Context, id string) error {
 	if task == nil {
 		applog.Infof("[task-svc] RunTask not found id=%s", id)
 		return fmt.Errorf("task not found: %s", id)
+	}
+	if task.Hidden() {
+		return ErrTaskHidden
 	}
 	// Use board activation for shared workers. It checks capacity atomically
 	// when setting pending and restores the previous lane on rejection.
@@ -1180,6 +1199,9 @@ func (s *TaskService) RunTask(ctx context.Context, id string) error {
 			err = fmt.Errorf("task not found: %s", id)
 		}
 		return err
+	}
+	if task.Hidden() {
+		return ErrTaskHidden
 	}
 	if task.Category != models.CategoryActive {
 		if err := s.repo.UpdateCategory(ctx, id, models.CategoryActive); err != nil {

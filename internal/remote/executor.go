@@ -67,6 +67,9 @@ func (e *Executor) run(ctx context.Context, read Read) ([]reflect.Value, error) 
 		}
 		ctx = cardcursor.With(ctx, read.Page)
 	}
+	if read.Sidebar && read.boardProjection() {
+		ctx = persistence.WithSidebarTasks(ctx)
+	}
 	if read.Scope != nil {
 		ctx = models.WithScopeProjects(ctx, read.Scope)
 	}

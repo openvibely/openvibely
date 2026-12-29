@@ -205,4 +205,24 @@ for (const count of [0, 1, 101, 20000]) {
     h.destroy();
     window.openVibelyThreadCache.clear();
 }
+
+// A visibility change expires the standalone and pane shells for every origin.
+// Only a permanent deletion also evicts execution data.
+context.location.href = 'http://localhost/tasks/other';
+vm.runInContext(readFileSync(new URL('../../assets/thread-navigation.js', import.meta.url), 'utf8'), context);
+const archived = '/tasks/a?from=archive&project_id=p';
+const pane = 'http://localhost/tasks/a?project_id=all&task_pane=1';
+const other = '/tasks/b?project_id=p';
+cache.pages.set(archived, {});
+cache.pages.set(pane, {});
+cache.pages.set(other, {});
+const runKey = cache.runKey('p','exec');
+cache.runs.set(runKey, {key:runKey, project:'p', task:'a', id:'exec'});
+emit('sse-task-event',{type:'task_board_updated',project_id:'p',task_id:'a'});
+assert(!cache.pages.has(archived) && !cache.pages.has(pane));
+assert(cache.pages.has(other) && cache.runs.has(runKey));
+cache.pages.set(pane, {});
+emit('sse-task-event',{type:'task_deleted',project_id:'p',task_id:'a'});
+assert(!cache.pages.has(pane) && !cache.runs.has(runKey));
+assert(cache.pages.has(other));
 console.log('Prompt history cache and live-event checks passed');

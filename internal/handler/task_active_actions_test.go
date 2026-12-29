@@ -88,16 +88,20 @@ func TestActiveBulkActionsScope(t *testing.T) {
 					t.Fatal(err)
 				}
 				if deleting {
-					if got != nil {
-						t.Errorf("task %s not deleted", task.ID)
+					if got == nil || got.TrashedAt == nil || got.Status != models.StatusCancelled {
+						t.Errorf("task %s was not stopped and trashed: %+v", task.ID, got)
 					}
 				} else if got == nil || got.Status != models.StatusCancelled {
 					t.Errorf("task %s not stopped: %+v", task.ID, got)
 				}
 			}
+			saved, err := h.execRepo.GetByID(ctx, execution.ID)
+			if err != nil || saved == nil || saved.Status != models.ExecCancelled {
+				t.Fatalf("scheduled execution was not retained as cancelled: %+v %v", saved, err)
+			}
 			for _, task := range []*models.Task{backlog, other, scheduled} {
 				got, err := h.taskSvc.GetByID(ctx, task.ID)
-				if err != nil || got == nil || got.Status != task.Status || got.Category != task.Category {
+				if err != nil || got == nil || got.Hidden() || got.Status != task.Status || got.Category != task.Category {
 					t.Errorf("unrelated task changed: %s", task.ID)
 				}
 			}
@@ -119,18 +123,18 @@ func TestActiveDeletionSkipsChangedScheduledState(t *testing.T) {
 	if err := h.taskSvc.UpdateStatus(ctx, task.ID, models.StatusCompleted); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.taskSvc.DeleteObservedTask(ctx, observed); err != nil {
+	if _, err := h.taskSvc.TrashObservedTask(ctx, observed); err != nil {
 		t.Fatal(err)
 	}
 	current, err := h.taskSvc.GetByID(ctx, task.ID)
-	if err != nil || current == nil || current.Status != models.StatusCompleted {
+	if err != nil || current == nil || current.TrashedAt != nil || current.Status != models.StatusCompleted {
 		t.Fatalf("finished scheduled task was deleted: %+v %v", current, err)
 	}
-	if err := h.taskSvc.DeleteObservedTask(ctx, current); err != nil {
+	if _, err := h.taskSvc.TrashObservedTask(ctx, current); err != nil {
 		t.Fatal(err)
 	}
 	current, err = h.taskSvc.GetByID(ctx, task.ID)
-	if err != nil || current != nil {
+	if err != nil || current == nil || current.TrashedAt == nil {
 		t.Fatalf("unchanged observation not deleted: %+v %v", current, err)
 	}
 }

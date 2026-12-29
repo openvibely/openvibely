@@ -86,7 +86,12 @@ func filterRunningTasks(tasks []models.Task) []models.Task {
 func filterPendingTasks(tasks []models.Task) []models.Task {
 	var pending []models.Task
 	for _, task := range tasks {
-		// Include only genuinely active queued/pending work. Terminal failed/cancelled
+		// Restored stopped tasks were explicitly returned to their previous lane.
+		if task.RestoredActive {
+			pending = append(pending, task)
+			continue
+		}
+		// Other terminal failed/cancelled
 		// tasks are normalized out of Active by finalization and should not render
 		// under the Queued dropzone if a stale row still has category=active.
 		switch activeBoardStatus(task) {
@@ -100,6 +105,10 @@ func filterPendingTasks(tasks []models.Task) []models.Task {
 func countActiveDisplayedTasks(tasks []models.Task) int {
 	count := 0
 	for _, task := range tasks {
+		if task.RestoredActive {
+			count++
+			continue
+		}
 		switch activeBoardStatus(task) {
 		case models.StatusRunning, models.StatusPending, models.StatusQueued, models.StatusBlocked:
 			count++

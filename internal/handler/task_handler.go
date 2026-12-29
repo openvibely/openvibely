@@ -756,7 +756,15 @@ func (h *Handler) CreateTask(c echo.Context) error {
 			var status *echo.HTTPError
 			if errors.As(err, &status) && status.Code == http.StatusServiceUnavailable &&
 				(status.Message == update.ErrLocalServicesDisabled.Error() || status.Message == update.ErrDraining.Error()) {
-				if _, cleanupErr := actDeleteTask(h, context.WithoutCancel(h.actionCtx(c)), TaskRef{TaskID: t.ID}); cleanupErr != nil {
+				cleanupCtx := context.WithoutCancel(h.actionCtx(c))
+				var cleanupErr error
+				if _, remote := remoteid.ServerOf(t.ID); remote {
+					// Remote cleanup runs on the owner. Its public delete action only trashes.
+					_, cleanupErr = actDeleteTask(h, cleanupCtx, TaskRef{TaskID: t.ID})
+				} else {
+					cleanupErr = h.taskSvc.DeleteObservedTask(cleanupCtx, t)
+				}
+				if cleanupErr != nil {
 					applog.Infof("[handler] CreateTask admission rollback task=%s: %v", t.ID, cleanupErr)
 					message := "The first message was not accepted, but the new task could not be removed. Check Backlog before retrying."
 					setHTMXToast(c, message, "failed")
@@ -3224,7 +3232,7 @@ var actTaskChain = defineAction("task.chain", ownTaskRef[taskChainArgs], func(h 
 					applog.Infof("[handler] UpdateTaskChainConfig error creating blocked child: %v", createErr)
 				}
 			}
-		} else {
+		} else if !existing.Hidden() {
 			llmworkflow.ApplyBlockedChildMaterialization(*task, config, existing)
 			if updateErr := h.taskSvc.Update(ctx, existing); updateErr != nil {
 				applog.Infof("[handler] UpdateTaskChainConfig error refreshing blocked child id=%s for parent=%s: %v", existing.ID, taskID, updateErr)
@@ -4293,11 +4301,18 @@ func (h *Handler) TaskListPanel(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "project_id required")
 	}
 	sortPrefs := getSortPreferences(c)
-	tasks, err := h.taskSvc.ListBoardByProjectWithCategorySorts(c.Request().Context(), projectID, "", sortPrefs.Backlog, sortPrefs.Completed)
+	tasks, err := h.taskSvc.ListBoardByProjectWithCategorySorts(persistence.WithSidebarTasks(c.Request().Context()), projectID, "", sortPrefs.Backlog, sortPrefs.Completed)
 	if err != nil {
 		return err
 	}
-	tasks = service.AttachSwarmChildren(tasks)
+	// Preserve individually pinned and archived children as sidebar entries.
+	grouped := service.AttachSwarmChildren(tasks)
+	for _, task := range tasks {
+		if task.ParentTaskID != nil && models.IsSwarmChildRole(task.SwarmRole) && (task.Pinned || task.ArchivedAt != nil) {
+			grouped = append(grouped, task)
+		}
+	}
+	tasks = grouped
 	menus := make(map[string]templ.Component, len(tasks))
 	for _, task := range tasks {
 		menus[task.ID] = components.TaskListMenuItems(task)

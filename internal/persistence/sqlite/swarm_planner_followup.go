@@ -48,6 +48,11 @@ func (r *TaskRepo) PreparePlannerFollowup(ctx context.Context, parent, child, ne
 		if _, err := models.ParseSwarmConfig(childConfig); err != nil {
 			return err
 		}
+		for _, id := range []string{parent.ID, child.ID} {
+			if _, err := reactivateHiddenTask(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		var order int
 		if err := tx.QueryRowContext(ctx, activeBoardTailOrderQuery, parent.ProjectID).Scan(&order); err != nil {
 			return err

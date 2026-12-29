@@ -42,7 +42,7 @@ func TestTaskSchedulerAdmissionQueryShape(t *testing.T) {
 	admissionQueries := 0
 	for _, statement := range statements {
 		query := strings.ToLower(statement)
-		if strings.Contains(query, "from tasks where category = 'active' and status = 'pending'") {
+		if strings.Contains(query, "from tasks where archived_at is null and trashed_at is null and category = 'active' and status = 'pending'") {
 			admissionQueries++
 			projection := strings.SplitN(query, " from ", 2)[0]
 			if strings.Contains(projection, "prompt") || strings.Contains(projection, "chain_config") || strings.Contains(projection, "swarm_config") {

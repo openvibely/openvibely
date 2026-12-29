@@ -10,6 +10,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/cardcursor"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
 )
 
@@ -192,6 +193,7 @@ func (r *Router) call(ctx context.Context, server, store, method string, args []
 		return err
 	}
 	read := Read{Store: store, Method: method, Args: payload, Scope: scope}
+	read.Sidebar = read.boardProjection() && persistence.SidebarTasks(ctx)
 	if s := cardcursor.From(ctx); cursorRead(s, store, method) {
 		read.Page = s.ForSource(server)
 	}

@@ -1498,7 +1498,11 @@ templ taskDetailContent(lazy bool, task *models.Task, goal *models.TaskGoal, met
 						btn.toggleAttribute('data-swarm-diff-return', from === 'swarm-diff' && params.get('tab') === 'changes');
 						var url = btn.dataset.tasksUrl;
 						var text = 'Tasks';
-						if (from === 'schedule') {
+						if (from === 'archive' || from === 'trash') {
+							url = '/tasks/archive?project_id=' + encodeURIComponent(btn.dataset.projectId);
+							if (from === 'trash') url += '&view=trash';
+							text = from === 'trash' ? 'Trash' : 'Archive';
+						} else if (from === 'schedule') {
 							url = btn.dataset.scheduleUrl;
 							text = 'Schedule';
 						} else if (from === 'chat') {

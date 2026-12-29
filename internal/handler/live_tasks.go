@@ -24,6 +24,9 @@ import (
 // serialize the underlying model (it also contains private execution fields).
 // Fields excluded from JSON still participate in change detection.
 type liveTask struct {
+	RestoredActive bool                `json:"restored_active,omitempty"`
+	Pinned         bool                `json:"pinned,omitempty"`
+	ArchivedAt     int64               `json:"archived_at,omitempty"`
 	ActorUserID    string              `json:"actor_user_id,omitempty"`
 	Target         string              `json:"merge_target_branch"`
 	GitAutoAction  string              `json:"git_auto_action"`
@@ -111,7 +114,7 @@ type taskPatch struct {
 // baseline (initial subscription, membership change or missed events).
 func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskSortPreferences, dirty map[string]string, previous map[string]liveTask) (taskPatch, error) {
 	p := taskPatch{Scope: scope, Snapshot: previous == nil, Tasks: map[string]liveTask{}}
-	ctx = withProjectLookups(ctx)
+	ctx = persistence.WithSidebarTasks(withProjectLookups(ctx))
 	if !isValidBacklogSort(sorts.Backlog) {
 		sorts.Backlog = defaultBacklogSort
 	}
@@ -230,6 +233,11 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 		}
 		if t.AutoPRTargetURL != nil {
 			v.AutoPRURL = *t.AutoPRTargetURL
+		}
+		v.RestoredActive = t.RestoredActive
+		v.Pinned = t.Pinned
+		if t.ArchivedAt != nil {
+			v.ArchivedAt = t.ArchivedAt.Unix()
 		}
 		if t.CompletedAt != nil {
 			v.Completed = t.CompletedAt.UnixMicro()

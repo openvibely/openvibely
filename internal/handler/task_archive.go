@@ -1,0 +1,207 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/web/templates/pages"
+)
+
+func (h *Handler) archiveContext(ctx context.Context, id string) (context.Context, error) {
+	if models.IsSharedProjectID(id) {
+		shared := h.sharedProject(ctx, id)
+		if shared == nil {
+			return ctx, echo.ErrNotFound
+		}
+		return models.WithScopeProjects(ctx, sharedMemberIDs(shared)), nil
+	}
+	if id != models.AllProjectsID {
+		return ctx, h.requireActionProject(ctx, id, authz.View)
+	}
+	return ctx, nil
+}
+
+func (h *Handler) TaskArchive(c echo.Context) error {
+	ctx := c.Request().Context()
+	projects, err := h.projectSvc.ListSelectorOptions(ctx)
+	if err != nil {
+		return err
+	}
+	id := c.FormValue("project_id")
+	if id == "" && len(projects) > 0 {
+		id = projects[0].ID
+	}
+	ctx, err = h.archiveContext(ctx, id)
+	if err != nil {
+		return projectAccessResponse(c, err)
+	}
+	project := h.virtualProject(ctx, id)
+	if project == nil {
+		project, err = h.projectSvc.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+	}
+	if project == nil {
+		return echo.ErrNotFound
+	}
+	tasks, err := h.taskSvc.ListHiddenTasks(ctx, id, false)
+	if err != nil {
+		return err
+	}
+	deleted, err := h.taskSvc.ListHiddenTasks(ctx, id, true)
+	if err != nil {
+		return err
+	}
+	tasks = append(tasks, deleted...)
+	trash := c.FormValue("view") == "trash"
+	if isHTMX(c) || c.Request().Method == http.MethodPost {
+		return render(c, http.StatusOK, pages.TaskArchiveContent(project, tasks, trash))
+	}
+	return render(c, http.StatusOK, pages.TaskArchive(projects, project, tasks, trash))
+}
+
+type taskLifecycleArgs struct {
+	TaskRef
+	Action, View string
+	TrashedAt    string
+}
+
+func (a taskLifecycleArgs) owner(h *Handler, ctx context.Context) (string, authz.Permission, error) {
+	if a.Action == "pin" || a.Action == "unpin" {
+		return a.checkProject(h.taskActionOwner(ctx, a.TaskID, authz.View))
+	}
+	return a.TaskRef.owner(h, ctx)
+}
+
+func (a taskLifecycleArgs) check(t *models.Task) error {
+	if t.Category == models.CategoryChat || t.Category == models.CategoryPageChat {
+		return statusErr(http.StatusNotFound, "task not found")
+	}
+	// Bind permanent deletion to the exact Trash entry confirmed by the user.
+	if a.Action == "purge" && (t.TrashedAt == nil || t.TrashedAt.UTC().Format(time.RFC3339Nano) != a.TrashedAt) {
+		return statusErr(http.StatusConflict, "Trash changed. Review the selection again.")
+	}
+	if (a.View == "trash" && t.TrashedAt == nil) || (a.View == "archive" && (t.ArchivedAt == nil || t.TrashedAt != nil)) {
+		return statusErr(http.StatusConflict, "task location changed")
+	}
+	return nil
+}
+
+var actTaskLifecycle = defineAction("task.lifecycle", func(h *Handler, ctx context.Context, a taskLifecycleArgs) (string, authz.Permission, error) {
+	return a.owner(h, ctx)
+}, func(h *Handler, ctx context.Context, a taskLifecycleArgs) (struct{}, error) {
+	t, err := h.loadTask(ctx, a.TaskID)
+	if err != nil {
+		return struct{}{}, err
+	}
+	if err = a.check(t); err != nil {
+		return struct{}{}, err
+	}
+	ctx = persistence.WithTaskVisibilitySelection(ctx, t)
+	switch a.Action {
+	case "pin", "unpin":
+		err = h.taskSvc.SetTaskPinned(ctx, t.ID, a.Action == "pin")
+	case "archive":
+		err = h.taskSvc.ArchiveTask(ctx, t.ID)
+	case "restore":
+		err = h.taskSvc.RestoreTask(ctx, t.ID)
+	case "trash":
+		err = h.taskSvc.TrashTask(ctx, t.ID)
+	case "purge":
+		err = h.taskSvc.PurgeTask(ctx, t.ID)
+	default:
+		return struct{}{}, statusErr(http.StatusBadRequest, "invalid task action")
+	}
+	if errors.Is(err, service.ErrTaskVisibilityChanged) {
+		err = statusErr(http.StatusConflict, err.Error())
+	}
+	if errors.Is(err, service.ErrTaskNotFoundInProject) {
+		err = statusErr(http.StatusNotFound, "task not found")
+	}
+	return struct{}{}, err
+})
+
+func (h *Handler) taskLifecycle(action string, bulk bool) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		project := c.FormValue("project_id")
+		ids := []string{c.Param("taskId")}
+		view := ""
+		if bulk {
+			form, err := c.FormParams()
+			if err != nil {
+				return echo.ErrBadRequest
+			}
+			ids = form["task_id"]
+			view = c.FormValue("view")
+			if len(ids) == 0 || project == "" || (view != "archive" && view != "trash") {
+				return echo.ErrBadRequest
+			}
+		}
+		ctx := c.Request().Context()
+		if models.IsSharedProjectID(project) {
+			var err error
+			ctx, err = h.archiveContext(ctx, project)
+			if err != nil {
+				return err
+			}
+		}
+		// Check every owner and location before applying a bulk selection.
+		seen := map[string]bool{}
+		var actions []taskLifecycleArgs
+		for _, id := range ids {
+			if id == "" {
+				return echo.ErrBadRequest
+			}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			a := taskLifecycleArgs{TaskRef: TaskRef{TaskID: id, ProjectID: project}, Action: action, View: view}
+			owner, perm, err := a.owner(h, ctx)
+			if err != nil {
+				return actionHTTPError(err)
+			}
+			if !models.InScope(ctx, owner) {
+				return echo.ErrNotFound
+			}
+			if err = h.requireActionProject(ctx, owner, perm); err != nil {
+				return projectAccessResponse(c, err)
+			}
+			a.ProjectID = owner
+			if action == "purge" {
+				a.TrashedAt = c.FormValue("trashed_at_" + id)
+			}
+			if bulk {
+				t, err := h.loadTask(ctx, id)
+				if err != nil {
+					return actionHTTPError(err)
+				}
+				if err = a.check(t); err != nil {
+					return actionHTTPError(err)
+				}
+			}
+			actions = append(actions, a)
+		}
+		for _, a := range actions {
+			if _, err := actTaskLifecycle(h, ctx, a); err != nil {
+				return actionHTTPError(err)
+			}
+		}
+		if bulk {
+			c.Response().Header().Set("HX-Trigger", "taskUpdated")
+			return h.TaskArchive(c)
+		}
+		trigger, _ := json.Marshal(map[string]any{"taskUpdated": map[string]string{"project_id": actions[0].ProjectID, "task_id": ids[0]}})
+		c.Response().Header().Set("HX-Trigger", string(trigger))
+		return c.NoContent(http.StatusNoContent)
+	}
+}

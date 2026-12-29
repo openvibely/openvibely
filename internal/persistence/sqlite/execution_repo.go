@@ -525,19 +525,17 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 	threadRepo := NewThreadInputRepo(r.db)
 	threadRepo.broadcaster = r.broadcaster
 	started := false
+	var reactivated bool
+	var projectID string
 	err = withImmediateTx(ctx, r.db, func(dbexec sqlExecutor) error {
 		var status models.TaskStatus
-		var projectID string
-		if expected, guarded := persistence.ActiveLaneExpectedState(ctx, e.TaskID); guarded {
-			var category models.TaskCategory
-			if err := dbexec.QueryRowContext(ctx, `SELECT category, status, project_id FROM tasks WHERE id = ?`, e.TaskID).Scan(&category, &status, &projectID); err != nil {
-				return fmt.Errorf("loading task for guarded follow-up admission: %w", err)
-			}
-			if category != expected.ExpectedCategory || status != expected.ExpectedStatus {
-				return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, e.TaskID)
-			}
-		} else if err := dbexec.QueryRowContext(ctx, `SELECT status, project_id FROM tasks WHERE id = ?`, e.TaskID).Scan(&status, &projectID); err != nil {
+		var category models.TaskCategory
+		var hidden bool
+		if err := dbexec.QueryRowContext(ctx, `SELECT category, status, project_id, archived_at IS NOT NULL OR trashed_at IS NOT NULL FROM tasks WHERE id = ?`, e.TaskID).Scan(&category, &status, &projectID, &hidden); err != nil {
 			return fmt.Errorf("loading task for follow-up admission: %w", err)
+		}
+		if expected, guarded := persistence.ActiveLaneExpectedState(ctx, e.TaskID); guarded && (category != expected.ExpectedCategory || status != expected.ExpectedStatus) {
+			return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, e.TaskID)
 		}
 		if actor, identified := models.PrincipalFromContext(ctx); identified {
 			if _, err := authorizeExecutionActor(ctx, dbexec, e.TaskID, actor.UserID); err != nil {
@@ -552,6 +550,9 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 					return persistence.ErrProjectDenied
 				}
 			}
+		}
+		if hidden && (!e.IsFollowup || !submittedFollowup(input)) {
+			return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, e.TaskID)
 		}
 		var protected int
 		if err := dbexec.QueryRowContext(ctx, `SELECT EXISTS (
@@ -569,10 +570,17 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			input.TaskID = e.TaskID
 			input.InputMode = models.ThreadInputModeQueued
 			input.InputStatus = models.ThreadInputPending
-			return threadRepo.createQueuedWithExecutor(ctx, dbexec, input)
+			reactivated, err = threadRepo.queueFollowup(ctx, dbexec, input)
+			return err
 		}
 		if err := checkSwarmFollowup(ctx, dbexec, e.TaskID, false); err != nil {
 			return err
+		}
+		if hidden {
+			reactivated, err = reactivateHiddenTask(ctx, dbexec, e.TaskID)
+			if err != nil {
+				return err
+			}
 		}
 		if _, err := dbexec.ExecContext(ctx, `UPDATE tasks
 			SET status = 'queued', category = 'active',
@@ -606,6 +614,9 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 		}
 		return nil
 	})
+	if err == nil && reactivated {
+		NewTaskRepo(r.db, r.broadcaster).visibilityChanged(ctx, projectID, e.TaskID)
+	}
 	if err == nil && started {
 		persistence.NotifyTaskAdmitted(ctx, e.TaskID)
 	}

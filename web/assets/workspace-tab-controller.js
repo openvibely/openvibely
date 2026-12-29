@@ -660,7 +660,7 @@
             return true;
         }
         function taskLinkID(url) {
-            if (url.origin !== location.origin || url.hash) return false;
+            if (url.origin !== location.origin || url.hash || url.pathname === '/tasks/archive') return false;
             const match = /^\/tasks\/([\w-]+)$/.exec(url.pathname);
             const orgs = url.searchParams.getAll('ov_org');
             if (orgs.length && (orgs.length !== 1 || orgs[0] !== document.documentElement.dataset.preferenceOrgId)) return false;

@@ -30,8 +30,13 @@ func init() {
 // signed-in user, so local user IDs never select remote rows.
 const Self = "\x00self"
 
+func (r Read) boardProjection() bool {
+	return r.isBoard() || (r.Store == "Tasks" && r.Method == "GetBoardTaskForProject")
+}
+
 // Read is the request body of an "op":"read" socket command.
 type Read struct {
+	Sidebar bool `json:"sidebar,omitempty"`
 	// Non-nil opts into per-socket board snapshots and incremental replies.
 	BoardBase *string           `json:"board_base,omitempty"`
 	Page      *cardcursor.State `json:"page,omitempty"`

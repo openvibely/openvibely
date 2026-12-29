@@ -40,7 +40,7 @@ func (h *Handler) applyActiveTaskAction(ctx context.Context, projectID string, d
 	var actionErrors []error
 	for _, task := range tasks {
 		if deleting {
-			err = h.taskSvc.DeleteObservedTask(ctx, &task)
+			_, err = h.taskSvc.TrashObservedTask(ctx, &task)
 		} else {
 			observed, cutoff, observeErr := h.taskSvc.ObserveTaskCancellation(ctx, task.ID)
 			if observeErr != nil {

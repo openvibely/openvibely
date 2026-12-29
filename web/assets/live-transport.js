@@ -281,6 +281,17 @@
             edit.replaceWith(blueprint('task-cancel-'+field,id,task.project_id,scope));
             menu.querySelector('li > [hx-delete]').closest('li').before(item);
         }
+        const archivedMenu = menu.querySelector('[data-archived-menu]');
+        if (row && task.archived_at) {
+            menu.replaceChildren(archivedMenu.content);
+        } else {
+            archivedMenu?.remove();
+            const pin = menu.querySelector('[data-task-pin]');
+            if (pin && task.pinned) {
+                pin.setAttribute('hx-post','/tasks/'+encodeURIComponent(id)+'/unpin');
+                pin.textContent = 'Unpin task';
+            }
+        }
         const icons = document.getElementById('live-task-icons').content;
         const icon = icons.querySelector('[data-task-state="'+CSS.escape(iconKey)+'"]').cloneNode(true);
         if (iconKey === 'queued' && task.status === 'pending' && task.icon === 'queued') icon.setAttribute('aria-label','Task state: '+task.status_label);
@@ -320,6 +331,8 @@
         return Array.from(content.children);
     }
     function laneOf(t, row, children) {
+        if (t.archived_at) return row ? 'archive' : '';
+        if (row && t.pinned) return 'pinned';
         if (row && t.parent || !row && isSwarmChild(t)) return '';
         if (t.category === 'scheduled') {
             if (row) return t.capacity || t.worker_queued || ['running','queued'].includes(t.status) ? 'active' : 'scheduled';
@@ -332,6 +345,7 @@
         }
         if (t.swarm === 'swarm_parent' && t.status === 'blocked' && !busy) return 'backlog';
         if (row) return t.category;
+        if (t.restored_active) return 'pending';
         if (!['running','pending','queued','blocked'].includes(t.status)) return '';
         return !t.worker_queued && (busy || t.status === 'running') ? 'running' : 'pending';
     }
@@ -350,11 +364,11 @@
     function groupFor(root, lane, scope, count) {
         const title = lane[0].toUpperCase()+lane.slice(1);
         let group = root.querySelector('[data-task-list-group="'+title+'"]');
-        if (!count) { group?.remove(); return; }
+        if (!count && lane !== 'archive') { group?.remove(); return; }
         if (!group) {
             group = blueprint('task-group','', '',scope).firstElementChild;
             group.dataset.taskListGroup = title;
-            group.open = lane === 'active' || lane === 'completed';
+            group.open = lane === 'pinned' || lane === 'active' || lane === 'completed';
             group.querySelector('.task-list-group-label').textContent = title;
             root.append(group);
         } else if (group.dataset.taskListProjectScope !== scope) {
@@ -374,10 +388,10 @@
         const old = views.get(root);
         if (old?.sequence === state.sequence && old.epoch === state.epoch && old.sorts === state.sorts) return false;
         const slots = old?.slots || new Map();
-        const lanes = new Map((row ? ['active','completed','backlog','scheduled'] : ['running','pending','backlog','completed']).map(key=>[key,[]]));
+        const lanes = new Map((row ? ['pinned','active','completed','backlog','scheduled','archive'] : ['running','pending','backlog','completed']).map(key=>[key,[]]));
         const children = new Map();
         for (const [id,t] of state.tasks) {
-            if (!t.parent || !isSwarmChild(t)) continue;
+            if (t.archived_at || !t.parent || !isSwarmChild(t)) continue;
             if (!children.has(t.parent)) children.set(t.parent,[]);
             children.get(t.parent).push([id,t]);
         }
@@ -413,7 +427,8 @@
         for (const [lane,items] of lanes) {
             const zone = row ? groupFor(root,lane,state.scope,items.length) : root.querySelector('.category-drop-zone[data-status="'+lane+'"],.category-drop-zone[data-category="'+lane+'"]');
             if (!zone) continue;
-            items.sort((a,b)=>compareTasks(state.sorts[lane],a[1],b[1]));
+            if (lane === 'archive') items.sort((a,b)=>b[1].archived_at-a[1].archived_at || compareTasks('',a[1],b[1]));
+            else items.sort((a,b)=>compareTasks(state.sorts[lane],a[1],b[1]));
             let cursor = zone.querySelector(row ? '.task-list-row' : '.card[data-task-id]');
             for (const [id,task,kids,iconKey] of items) {
                 kids.sort(swarmOrder);

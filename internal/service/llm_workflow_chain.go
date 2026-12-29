@@ -135,6 +135,9 @@ func (s *LLMService) triggerTaskChain(ctx context.Context, parentTask models.Tas
 		if findErr != nil {
 			applog.Infof("[agent-svc] triggerTaskChain error finding blocked child for parent=%s: %v", parentTask.ID, findErr)
 		}
+		if blockedChild != nil && blockedChild.Hidden() {
+			return nil
+		}
 		if blockedChild != nil {
 			applog.Infof("[agent-svc] triggerTaskChain activating blocked child id=%s parent=%s", blockedChild.ID, parentTask.ID)
 			llmworkflow.ApplyBlockedChildMaterialization(parentTask, config, blockedChild)

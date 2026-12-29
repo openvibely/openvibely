@@ -104,7 +104,7 @@ func TestRemoteTaskActions(t *testing.T) {
 
 	_, res = runAction[string](t, e.h, e.ctx, "task.delete", ref)
 	requireOK(t, res)
-	require.Nil(t, e.reload(t, ref.TaskID))
+	require.NotNil(t, e.reload(t, ref.TaskID).TrashedAt)
 }
 
 func TestRemoteBoardActions(t *testing.T) {
@@ -130,7 +130,7 @@ func TestRemoteBoardActions(t *testing.T) {
 	c, _ := e.task(t, "C")
 	_, res = runAction[int](t, e.h, e.ctx, "board.delete_active", e.project.ID)
 	requireOK(t, res)
-	require.Nil(t, e.reload(t, c.ID))
+	require.NotNil(t, e.reload(t, c.ID).TrashedAt)
 
 	done, _ := e.task(t, "Finished", func(tk *models.Task) { tk.Status = models.StatusCompleted })
 	n, res = runAction[int](t, e.h, e.ctx, "board.move_completed", e.project.ID)
@@ -141,12 +141,12 @@ func TestRemoteBoardActions(t *testing.T) {
 	n, res = runAction[int](t, e.h, e.ctx, "board.delete_completed", e.project.ID)
 	requireOK(t, res)
 	require.Equal(t, 2, n)
-	require.Nil(t, e.reload(t, a.ID))
+	require.NotNil(t, e.reload(t, a.ID).TrashedAt)
 
 	n, res = runAction[int](t, e.h, e.ctx, "board.delete_backlog", e.project.ID)
 	requireOK(t, res)
 	require.Equal(t, 1, n)
-	require.Nil(t, e.reload(t, b.ID))
+	require.NotNil(t, e.reload(t, b.ID).TrashedAt)
 
 	_, res = runAction[int](t, e.h, e.ctx, "board.delete_active", "")
 	require.Equal(t, "status:400", res.Code)
@@ -470,4 +470,25 @@ func TestRemoteAutomationActions(t *testing.T) {
 	require.Contains(t, res.Error, "unavailable", "describing needs a model-backed draft service")
 	_, res = runAction[struct{}](t, e.h, e.ctx, "automation.refresh", automationMutationArgs{ProjectID: e.project.ID, AutomationID: saved.Definition.Automation.ID})
 	require.Equal(t, "status:503", res.Code, "refresh needs the external-state service")
+}
+
+func TestRemoteTaskLifecycle(t *testing.T) {
+	e := newActionEnv(t)
+	task, ref := e.task(t, "Remote lifecycle", backlog)
+	act := func(action, stamp string) remote.Result {
+		_, result := runAction[struct{}](t, e.h, e.ctx, "task.lifecycle", taskLifecycleArgs{TaskRef: ref, Action: action, TrashedAt: stamp})
+		return result
+	}
+	requireOK(t, act("pin", ""))
+	require.True(t, e.reload(t, task.ID).Pinned)
+	requireOK(t, act("archive", ""))
+	require.False(t, e.reload(t, task.ID).Pinned)
+	requireOK(t, act("trash", ""))
+	old := e.reload(t, task.ID).TrashedAt.UTC().Format(time.RFC3339Nano)
+	requireOK(t, act("restore", ""))
+	require.NotNil(t, e.reload(t, task.ID).ArchivedAt)
+	requireOK(t, act("trash", ""))
+	require.Equal(t, "status:409", act("purge", old).Code)
+	requireOK(t, act("purge", e.reload(t, task.ID).TrashedAt.UTC().Format(time.RFC3339Nano)))
+	require.Nil(t, e.reload(t, task.ID))
 }

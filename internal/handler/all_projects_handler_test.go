@@ -353,7 +353,7 @@ func TestAllProjectsDeleteTaskReturnList(t *testing.T) {
 	h, app, _, stores := setupTestHandlerWithStores(t)
 	project := createProject(t, h, "Delete destination")
 	for _, returnList := range []string{"/tasks?project_id=__all_projects__&search=Review&filter_project=" + project.ID, "https://example.com/tasks?project_id=__all_projects__", "//example.com/tasks?project_id=__all_projects__", "/automations?project_id=__all_projects__", "/tasks?project_id=default"} {
-		task := models.Task{ProjectID: project.ID, Title: "Review", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
+		task := models.Task{ProjectID: project.ID, Title: "Review " + returnList, Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
 		require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), &task))
 		req := httptest.NewRequest(http.MethodDelete, "/tasks/"+task.ID+"?project_id=__all_projects__&redirect=list&return_list="+url.QueryEscape(returnList), nil)
 		req.Header.Set("HX-Request", "true")

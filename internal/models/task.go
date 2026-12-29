@@ -273,6 +273,10 @@ type Task struct {
 	StartsNewContext         bool         `json:"-"`                               // Runtime-only: this dispatch starts a new model replay context
 	CreatedAt                time.Time    `json:"created_at"`
 	UpdatedAt                time.Time    `json:"updated_at"`
+	ArchivedAt               *time.Time   `json:"archived_at,omitempty"`
+	TrashedAt                *time.Time   `json:"trashed_at,omitempty"`
+	RestoredActive           bool         `json:"restored_active,omitempty"`
+	Pinned                   bool         `json:"pinned,omitempty"`
 	CompletedAt              *time.Time   `json:"completed_at,omitempty"`
 }
 
@@ -365,3 +369,5 @@ func (t Task) LegacySwarmParent() bool {
 func (t Task) ReservesWorkerSlot() bool {
 	return t.Status == StatusRunning || t.Status == StatusQueued || (t.Status == StatusPending && t.Category == CategoryActive)
 }
+
+func (t Task) Hidden() bool { return t.ArchivedAt != nil || t.TrashedAt != nil }

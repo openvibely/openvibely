@@ -58,6 +58,9 @@ var actRunTask = defineAction("task.run", ownTaskRef[TaskRef], func(h *Handler, 
 	if err != nil {
 		return struct{}{}, err
 	}
+	if task.Hidden() {
+		return struct{}{}, statusErr(http.StatusConflict, service.ErrTaskHidden.Error())
+	}
 	if task.LegacySwarmParent() {
 		if h.swarmSvc == nil {
 			return struct{}{}, statusErr(http.StatusInternalServerError, "swarm service unavailable")
@@ -168,6 +171,15 @@ func (h *Handler) reserveTaskDeletion(id string) (func(), bool) {
 	return func() { h.taskTransfers.Delete(id) }, true
 }
 
+func (h *Handler) stopHiddenTaskInputs(ctx context.Context, id string, cutoff int64) error {
+	if h.threadInputRepo != nil {
+		if err := h.threadInputRepo.CancelPendingForTask(ctx, id); err != nil {
+			return err
+		}
+	}
+	return h.stopExecutionsThrough(ctx, id, cutoff)
+}
+
 // Explicit deletion may discard an interrupted transfer. Other edits remain frozen.
 var actDeleteTask = defineAction("task.delete", func(h *Handler, ctx context.Context, a TaskRef) (string, authz.Permission, error) {
 	return a.checkProject(h.taskActionOwner(ctx, a.TaskID, authz.Edit))
@@ -188,7 +200,17 @@ var actDeleteTask = defineAction("task.delete", func(h *Handler, ctx context.Con
 	if move != nil && ((move.State != "preparing" && move.State != "receiving") || move.TargetTaskID != "") {
 		return "", statusErr(http.StatusConflict, "This task has moved. Open its destination to continue.")
 	}
-	deleted, err := h.taskSvc.DeleteWithResult(persistence.WithTaskDeletionSelection(ctx, a.TaskID, move), a.TaskID)
+	ctx = persistence.WithTaskDeletionSelection(ctx, a.TaskID, move)
+	var deleted bool
+	if move != nil && move.State == "receiving" {
+		// An unfinished import is a partial copy of the source task.
+		deleted, err = h.taskSvc.DeleteWithResult(ctx, a.TaskID)
+	} else {
+		deleted, err = h.taskSvc.TrashObservedTask(ctx, task)
+	}
+	if err == nil && !deleted && task.TrashedAt == nil {
+		return "", statusErr(http.StatusConflict, "The task changed. Refresh the task before deleting it.")
+	}
 	if errors.Is(err, persistence.ErrTaskMoveChanged) {
 		return "", statusErr(http.StatusConflict, "The transfer changed. Refresh the task before deleting it.")
 	}

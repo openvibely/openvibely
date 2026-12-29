@@ -53,13 +53,13 @@ var actMoveCompleted = defineAction("board.move_completed", requiredBoardProject
 })
 
 var actDeleteCompleted = defineAction("board.delete_completed", boardProject, func(h *Handler, ctx context.Context, projectID string) (int, error) {
-	count, err := h.taskSvc.DeleteAllCompleted(ctx, projectID)
+	count, err := h.taskSvc.TrashByCategory(ctx, projectID, models.CategoryCompleted)
 	applog.Infof("[handler] DeleteAllCompletedTasks project=%s deleted=%d err=%v", projectID, count, err)
 	return count, err
 })
 
 var actDeleteBacklog = defineAction("board.delete_backlog", boardProject, func(h *Handler, ctx context.Context, projectID string) (int, error) {
-	count, err := h.taskSvc.DeleteAllBacklog(ctx, projectID)
+	count, err := h.taskSvc.TrashByCategory(ctx, projectID, models.CategoryBacklog)
 	applog.Infof("[handler] DeleteAllBacklogTasks project=%s deleted=%d err=%v", projectID, count, err)
 	return count, err
 })

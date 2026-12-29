@@ -102,6 +102,7 @@ var writeMethods = map[string][]string{
 		"MarkAutomationRefreshed", "RefreshStateIfCurrent", "SavePendingHead", "SetNeedsRepublish", "Upsert",
 	},
 	"Tasks": {
+		"AutoArchiveTask", "DeleteWithCleanupManifestIfTrashed", "ListAutoArchiveCandidates", "ListExpiredTrash", "SetTaskPinned", "SetTaskVisibility",
 		"SaveTaskChecklist",
 		"RetireTaskMove", "AcknowledgeTaskMoveImport", "ClaimTaskMoveFollowup", "BeginTaskMove", "FinishTaskMove", "AbortTaskMove", "ImportTaskMove", "FinishTaskMoveImport",
 		"ActivateAllBacklog", "ActivateAutomationChainedTask", "ActiveMergeConflictOwner",

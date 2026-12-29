@@ -388,7 +388,7 @@ func (r *AutomationRepo) ClaimManualAutomationRun(ctx context.Context, projectID
 	rows, err := conn.QueryContext(ctx, `SELECT o.schedule_id, o.node_id, s.task_id, t.title, t.status, t.category
 		FROM automation_trigger_owners o
 		JOIN schedules s ON s.id = o.schedule_id AND s.enabled = 1
-		JOIN tasks t ON t.id = s.task_id AND t.project_id = o.project_id
+		JOIN tasks t ON t.id = s.task_id AND t.project_id = o.project_id AND t.archived_at IS NULL AND t.trashed_at IS NULL
 		JOIN automation_definition_resources sr ON sr.project_id = o.project_id
 			AND sr.automation_id = o.automation_id AND sr.version_id = o.version_id
 			AND sr.node_id = o.node_id AND sr.resource_type = 'schedule' AND sr.resource_id = o.schedule_id
@@ -494,7 +494,10 @@ func (r *AutomationRepo) ClaimScheduledOccurrence(ctx context.Context, schedule 
 	// Check the durable scheduler identity before either admitting new work or
 	// returning/advancing an existing occurrence during recovery.
 	var runUser, runProject string
-	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(r.user_id,''),t.project_id FROM schedules s JOIN tasks t ON t.id=s.task_id LEFT JOIN schedule_run_identities r ON r.schedule_id=s.id WHERE s.id=? AND s.task_id=?`, schedule.ID, schedule.TaskID).Scan(&runUser, &runProject); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(r.user_id,''),t.project_id FROM schedules s JOIN tasks t ON t.id=s.task_id LEFT JOIN schedule_run_identities r ON r.schedule_id=s.id WHERE s.id=? AND s.task_id=? AND t.archived_at IS NULL AND t.trashed_at IS NULL`, schedule.ID, schedule.TaskID).Scan(&runUser, &runProject); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, persistence.ErrAutomationScheduleChanged
+		}
 		return nil, nil, err
 	}
 	if actor, identified := models.PrincipalFromContext(ctx); identified {
@@ -740,6 +743,7 @@ func loadInvocationForOccurrence(ctx context.Context, exec sqlExecutor, schedule
 const nextAutomationDispatchSQL = `SELECT id FROM automation_dispatch_outbox INDEXED BY idx_automation_dispatch_order
     WHERE status IN ('pending', 'processing') AND next_attempt_at <= ?
       AND (status = 'pending' OR (status = 'processing' AND claim_expires_at <= ?))
+    AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = automation_dispatch_outbox.task_id AND t.archived_at IS NULL AND t.trashed_at IS NULL)
     ORDER BY next_attempt_at, created_at, id LIMIT 1`
 
 const leaseAutomationDispatchSQL = `UPDATE automation_dispatch_outbox
@@ -909,6 +913,9 @@ func (r *AutomationRepo) CancelDispatchesForTaskReturningIDs(ctx context.Context
 	}
 
 	var ids []string
+	// A stop requested by archive/trash must preserve the restore destination.
+	selected, hiding := persistence.TaskVisibilitySelection(ctx)
+	preserveCategory := hiding && selected.ID == taskID
 	for i := range cancellations {
 		item := &cancellations[i]
 		if item.executionID != "" {
@@ -929,15 +936,15 @@ func (r *AutomationRepo) CancelDispatchesForTaskReturningIDs(ctx context.Context
 				return nil, err
 			}
 			result, err = conn.ExecContext(ctx, `UPDATE tasks SET status = 'cancelled',
-				category = CASE WHEN category IN ('active', 'scheduled') THEN 'backlog' ELSE category END,
+				category = CASE WHEN NOT ? AND category IN ('active', 'scheduled') THEN 'backlog' ELSE category END,
 				updated_at = CURRENT_TIMESTAMP
-				WHERE id = ? AND status = 'running'`, taskID)
+				WHERE id = ? AND status = 'running'`, preserveCategory, taskID)
 			if err != nil {
 				return nil, err
 			}
 			changed, _ = result.RowsAffected()
 			item.taskChanged = changed == 1
-			if item.taskChanged && (item.oldTaskCategory == models.CategoryActive || item.oldTaskCategory == models.CategoryScheduled) {
+			if !preserveCategory && item.taskChanged && (item.oldTaskCategory == models.CategoryActive || item.oldTaskCategory == models.CategoryScheduled) {
 				item.taskCategory = models.CategoryBacklog
 				item.categoryChanged = true
 			}
@@ -957,7 +964,7 @@ func (r *AutomationRepo) CancelDispatchesForTaskReturningIDs(ctx context.Context
 				}
 			}
 		}
-		if !item.categoryChanged && (item.taskCategory == models.CategoryActive || item.taskCategory == models.CategoryScheduled) {
+		if !preserveCategory && !item.categoryChanged && (item.taskCategory == models.CategoryActive || item.taskCategory == models.CategoryScheduled) {
 			result, err := conn.ExecContext(ctx, `UPDATE tasks SET category = 'backlog', updated_at = CURRENT_TIMESTAMP
 				WHERE id = ? AND status IN ('cancelled', 'failed') AND category IN ('active', 'scheduled')`, taskID)
 			if err != nil {
@@ -3308,7 +3315,7 @@ func (r *AutomationRepo) ListRecoverablePreparedDispatches(ctx context.Context, 
 		LEFT JOIN executions e ON e.id = d.execution_id AND e.dispatch_id = d.id
 		JOIN tasks t ON t.id = d.task_id
 		JOIN automation_task_run_reservations r ON r.dispatch_id = d.id AND r.task_id = d.task_id
-		WHERE d.status = 'submitted' AND (
+		WHERE t.archived_at IS NULL AND t.trashed_at IS NULL AND d.status = 'submitted' AND (
 			(d.execution_id IS NULL AND t.status = 'pending') OR
 			(d.execution_id IS NOT NULL AND e.status = 'running' AND t.status = 'running'))
 		ORDER BY d.updated_at, d.id LIMIT ?`, limit)

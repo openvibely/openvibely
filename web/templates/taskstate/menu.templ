@@ -68,10 +68,35 @@ templ MergePlaceholder(task models.Task, projectID string) {
 	</li>
 }
 
-templ ListMenu(task models.Task) {
-	@Actions(task, string(task.Category), "#task-list-groups", "none")
-	@MergePlaceholder(task, task.ProjectID)
+templ LibraryActions(task models.Task) {
+	{{ owner := fmt.Sprintf(`{"project_id":%q}`, task.ProjectID) }}
+	<li>
+		if task.Pinned {
+			<button type="button" data-task-pin hx-post={ "/tasks/" + task.ID + "/unpin" } hx-vals={ owner } hx-swap="none">Unpin task</button>
+		} else {
+			<button type="button" data-task-pin hx-post={ "/tasks/" + task.ID + "/pin" } hx-vals={ owner } hx-swap="none">Pin task</button>
+		}
+	</li>
+	<li><button type="button" data-task-archive-action hx-post={ "/tasks/" + task.ID + "/archive" } hx-vals={ owner } hx-swap="none">Archive</button></li>
+}
+
+templ archivedMenu(task models.Task) {
+	<li><button type="button" hx-post={ "/tasks/" + task.ID + "/restore" } hx-swap="none">Restore</button></li>
 	@CancelAndDelete(task, "#task-list-groups", "none")
+}
+
+templ ListMenu(task models.Task) {
+	if task.ArchivedAt != nil {
+		@archivedMenu(task)
+	} else {
+		@Actions(task, string(task.Category), "#task-list-groups", "none")
+		@MergePlaceholder(task, task.ProjectID)
+		@LibraryActions(task)
+		@CancelAndDelete(task, "#task-list-groups", "none")
+		if task.ID == "__task__" {
+			<template data-archived-menu>@archivedMenu(task)</template>
+		}
+	}
 }
 
 templ CancelAndDelete(task models.Task, actionTarget, actionSwap string) {

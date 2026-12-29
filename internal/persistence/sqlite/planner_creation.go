@@ -44,6 +44,9 @@ func prepareFirstPlannerParent(ctx context.Context, tx sqlExecutor, child models
 		if _, err := models.ParseSwarmConfig(swarmConfig); err != nil {
 			return err
 		}
+		if _, err := reactivateHiddenTask(ctx, tx, observed.ID); err != nil {
+			return err
+		}
 		config := defaultJSON(swarmConfig)
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET swarm_status=?,swarm_config=`+monotonicParentStopRevisionSQL+`,category='active',status='blocked',display_order=?,completed_at=NULL,updated_at=datetime('now') WHERE id=?`, swarmStatus, observed.SwarmRole, config, config, config, order, observed.ID); err != nil {
 			return err

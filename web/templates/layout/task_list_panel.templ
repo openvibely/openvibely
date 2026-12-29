@@ -3,6 +3,7 @@ package layout
 import (
 	"fmt"
 	"net/url"
+	"sort"
 	"strconv"
 	"time"
 
@@ -23,8 +24,18 @@ func TaskListGroups(tasks []models.Task) []TaskListGroup {
 	order := []models.TaskCategory{models.CategoryActive, models.CategoryCompleted, models.CategoryBacklog, models.CategoryScheduled}
 	labels := map[models.TaskCategory]string{models.CategoryActive: "Active", models.CategoryBacklog: "Backlog", models.CategoryScheduled: "Scheduled", models.CategoryCompleted: "Completed"}
 	byCategory := map[models.TaskCategory][]models.Task{}
+	var pinned, archived []models.Task
 	for _, task := range tasks {
-		if task.ParentTaskID != nil {
+		switch {
+		case task.TrashedAt != nil:
+			continue
+		case task.ArchivedAt != nil:
+			archived = append(archived, task)
+			continue
+		case task.Pinned:
+			pinned = append(pinned, task)
+			continue
+		case task.ParentTaskID != nil:
 			continue
 		}
 		category := taskstate.BoardCategory(task)
@@ -35,11 +46,18 @@ func TaskListGroups(tasks []models.Task) []TaskListGroup {
 		}
 		byCategory[category] = append(byCategory[category], task)
 	}
-	groups := make([]TaskListGroup, 0, len(order))
+	groups := make([]TaskListGroup, 0, len(order)+2)
+	if len(pinned) > 0 {
+		groups = append(groups, TaskListGroup{Label: "Pinned", Tasks: pinned})
+	}
 	for _, category := range order {
 		if len(byCategory[category]) > 0 {
 			groups = append(groups, TaskListGroup{Label: labels[category], Tasks: byCategory[category]})
 		}
+	}
+	if len(archived) > 0 {
+		sort.SliceStable(archived, func(i, j int) bool { return archived[i].ArchivedAt.After(*archived[j].ArchivedAt) })
+		groups = append(groups, TaskListGroup{Label: "Archive", Tasks: archived})
 	}
 	return groups
 }
@@ -83,10 +101,13 @@ templ TaskListPanelContentWithProjects(projectID string, groups []TaskListGroup,
 	for _, group := range groups {
         @taskListGroup(projectID,group,names,menus,false)
     }
+	if len(groups) == 0 || groups[len(groups)-1].Label != "Archive" {
+		@taskListGroup(projectID, TaskListGroup{Label: "Archive"}, names, menus, false)
+	}
 }
 
 templ taskListGroup(projectID string, group TaskListGroup, names map[string]string, menus []map[string]templ.Component, prototype bool) {
-		<details class="task-list-group" open?={ group.Label == "Active" || group.Label == "Completed" } data-task-list-group={ group.Label } data-task-list-project-scope={ projectID }>
+		<details class="task-list-group" open?={ group.Label == "Pinned" || group.Label == "Active" || group.Label == "Completed" } data-task-list-group={ group.Label } data-task-list-project-scope={ projectID }>
 			<summary>
 				<span class="task-list-group-label">{ group.Label }</span>
 				<span class="task-list-count">{ strconv.Itoa(len(group.Tasks)) }</span>
@@ -837,7 +858,7 @@ templ TaskListPanel(currentProjectID string) {
 
 			function filter() {
 				var q = searchMode === 'tasks' ? searchInput.value.trim().toLowerCase() : '';
-groups.querySelectorAll('.task-list-group').forEach(function(group) {
+				groups.querySelectorAll('.task-list-group').forEach(function(group) {
 						var label = taskListGroupKey(group);
 						var wasSearching = group.hasAttribute('data-searching');
 						if (q && !wasSearching) {
@@ -845,17 +866,15 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 							groupState[label] = Object.assign({}, groupState[label], { closed: !group.open });
 							saveGroupState();
 						}
-						var visible = 0;					group.querySelectorAll('[data-task-list-row]').forEach(function(row) {
+						var visible = 0;
+					group.querySelectorAll('[data-task-list-row]').forEach(function(row) {
 						var match = !q || (row.getAttribute('data-task-list-title') || '').toLowerCase().indexOf(q) !== -1;
 						row.hidden = !match; if (match) visible++;
 					});
-					group.hidden = visible === 0;
+					group.hidden = visible === 0 && (q !== '' || group.dataset.taskListGroup !== 'Archive');
 					group.toggleAttribute('data-searching', !!q);
 						if (q) group.open = visible > 0;
-						else if (wasSearching) {
-                            var saved = groupState[label] || {};
-                            group.open = saved.closed === undefined ? ['Active', 'Completed'].includes(group.dataset.taskListGroup) : !saved.closed;
-                        }
+						else if (wasSearching) group.open = preferredGroupOpen(group);
 				});
                 layoutTaskPreviews();
 			}
@@ -968,6 +987,10 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 			var groupStateKey = 'openvibely.taskListGroups';
 			var groupState = {};
             var browseScroll = {};
+            function preferredGroupOpen(group) {
+                var closed = groupState[taskListGroupKey(group)]?.closed;
+                return closed === undefined ? ['Pinned', 'Active', 'Completed'].includes(group.dataset.taskListGroup) : !closed;
+            }
             function taskListGroupKey(group) {
                 // The rendered rows can still belong to the outgoing project while
                 // hx-get already points at the incoming project's request.
@@ -1047,7 +1070,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 			function restoreGroups() {
 				groups.querySelectorAll('.task-list-group').forEach(function(group) {
 					var st = groupState[taskListGroupKey(group)] || {};
-					group.open = st.closed === undefined ? ['Active', 'Completed'].includes(group.dataset.taskListGroup) : !st.closed;
+					group.open = preferredGroupOpen(group);
 					group.toggleAttribute('data-browsing', !!st.browsing);
                     syncMore(group);
                 });
@@ -1100,11 +1123,36 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 
 			var hoverCard = document.createElement('div');
 			hoverCard.className = 'task-list-hovercard ov-menu';
-			hoverCard.setAttribute('role', 'tooltip');
+			hoverCard.setAttribute('role', 'group');
+			hoverCard.setAttribute('aria-label', 'Task preview');
 			hoverCard.hidden = true;
 			document.body.appendChild(hoverCard);
 			var hoverTimer = null, hoverRow = null;
-			function hideHoverCard() { clearTimeout(hoverTimer); hoverRow = null; hoverCard.hidden = true; }
+			function hideHoverCard() {
+                clearTimeout(hoverTimer);
+                hoverRow?.removeAttribute('data-peek');
+                hoverRow = null;
+                hoverCard.hidden = true;
+            }
+            function leavePreview() {
+                if (hoverCard.hidden) { hideHoverCard(); return; }
+                clearTimeout(hoverTimer);
+                hoverTimer = setTimeout(hideHoverCard, 120);
+            }
+            hoverCard.addEventListener('mouseenter', function() { clearTimeout(hoverTimer); });
+            hoverCard.addEventListener('mouseleave', leavePreview);
+            document.addEventListener('keydown', function(event) { if (event.key === 'Escape') hideHoverCard(); });
+            window.addEventListener('resize', hideHoverCard);
+            hoverCard.addEventListener('click', function(event) {
+                var button = event.target.closest('[data-toggle-pin]');
+                if (!button || !hoverRow) return;
+                var action = button.getAttribute('aria-pressed') === 'true' ? 'unpin' : 'pin';
+                var path = '/tasks/' + encodeURIComponent(button.dataset.togglePin) + '/' + action + '?project_id=' + encodeURIComponent(hoverRow.dataset.taskOwnerProject);
+                hideHoverCard();
+                htmx.ajax('POST', path, {source:hoverCard, target:groups, swap:'none'}).catch(function() {
+                    window.showToast?.('Could not ' + action + ' task.', 'failed');
+                });
+            });
 			function showHoverCard(row) {
                 if (window.isDragging) { hideHoverCard(); return; }
 				hoverCard.replaceChildren();
@@ -1113,6 +1161,20 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				if (icon) head.appendChild(icon.cloneNode(true));
 				var title = document.createElement('strong'); title.textContent = row.getAttribute('data-task-list-title') || '';
 				head.appendChild(title);
+                row.setAttribute('data-peek', '');
+                var group = row.closest('[data-task-list-group]').dataset.taskListGroup;
+                if (group !== 'Archive') {
+                    var pinned = group === 'Pinned';
+                    var button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'ov-mp-star';
+                    button.title = pinned ? 'Unpin task' : 'Pin task';
+                    button.setAttribute('aria-label', button.title);
+                    button.setAttribute('aria-pressed', String(pinned));
+                    button.dataset.togglePin = row.dataset.taskListRow;
+                    button.textContent = pinned ? '★' : '☆';
+                    head.appendChild(button);
+                }
 				hoverCard.appendChild(head);
 				var prompt = row.querySelector('template[data-task-list-prompt]');
 				if (prompt && prompt.content.textContent.trim()) {
@@ -1127,8 +1189,12 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				hoverCard.hidden = false;
 				var r = row.getBoundingClientRect(), panelRect = panel.getBoundingClientRect();
 				var top = Math.max(8, Math.min(r.top - 4, window.innerHeight - hoverCard.offsetHeight - 8));
-				hoverCard.style.left = Math.round(panelRect.right + 8) + 'px';
-				hoverCard.style.top = Math.round(top) + 'px';
+				hoverCard.style.left = Math.max(8, Math.min(panelRect.right, innerWidth - hoverCard.offsetWidth - 8)) + 'px';
+                hoverCard.style.top = top + 'px';
+                var bounds = hoverCard.getBoundingClientRect();
+                hoverCard.style.setProperty('--bridge', Math.max(0, bounds.left - r.right + 2) + 'px');
+                hoverCard.style.setProperty('--row-y', (r.top - bounds.top - hoverCard.clientTop) + 'px');
+                hoverCard.style.setProperty('--row-height', r.height + 'px');
 			}
             window.addEventListener('task-list-titles-changed', function() {
                 if (searchMode === 'tasks' && searchInput.value.trim()) filter();
@@ -1140,19 +1206,18 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 var row = e.target.closest('[data-task-list-row]');
                 syncSplitHover(row);
                 if (window.isDragging) { hideHoverCard(); return; }
-				if (row && row === hoverRow) return;
-				clearTimeout(hoverTimer);
-				hoverRow = row;
-				// Keep an open preview alive while crossing the narrow gap between rows.
-				if (!row) {
-					if (!hoverCard.hidden && e.target.matches('.task-list-rows')) hoverTimer = setTimeout(hideHoverCard, 60);
-					else hideHoverCard();
-					return;
-				}
-				if (!hoverCard.hidden) showHoverCard(row);
+				if (!row) { leavePreview(); return; }
+                if (row === hoverRow) {
+                    if (!hoverCard.hidden) clearTimeout(hoverTimer);
+                    return;
+                }
+                clearTimeout(hoverTimer);
+                hoverRow?.removeAttribute('data-peek');
+                hoverRow = row;
+                if (!hoverCard.hidden) showHoverCard(row);
 				else hoverTimer = setTimeout(function() { if (hoverRow === row && row.isConnected) showHoverCard(row); }, 450);
 			});
-			groups.addEventListener('mouseleave', function() { syncSplitHover(null); hideHoverCard(); });
+			groups.addEventListener('mouseleave', function() { syncSplitHover(null); leavePreview(); });
 			groups.addEventListener('scroll', function(e) {
                 hideHoverCard();
                 if (e.target.matches('.task-list-rows')) {
@@ -1226,6 +1291,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 var group = hit.closest('[data-task-list-group]');
                 if (!group || !groups.contains(group)) return null;
                 var category = group.dataset.taskListGroup.toLowerCase();
+                if (category === 'archive' || category === 'pinned') return null;
                 var rows = Array.from(group.querySelectorAll('[data-task-list-row]')).filter(function(row) {
                     return row !== rowDrag.row && row.getClientRects().length && getComputedStyle(row).display !== 'none';
                 });
@@ -1351,7 +1417,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             groups.addEventListener('click', function(event) { if (suppressRowClick) { event.preventDefault(); event.stopImmediatePropagation(); } }, true);
             groups.addEventListener('pointerdown', function(event) {
                 var row = event.target.closest('[data-task-list-row]');
-                if (!row || event.button !== 0 || event.pointerType === 'touch' || rowMovePending || window.isDragging || window.kanbanBatchRunning || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                if (!row || row.closest('[data-task-list-group="Archive"]') || event.button !== 0 || event.pointerType === 'touch' || rowMovePending || window.isDragging || window.kanbanBatchRunning || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 rowDrag = {row: row, conversation: window.openVibelyTaskTabs?.currentConversation(), group: row.closest('[data-task-list-group]').dataset.taskListGroup.toLowerCase(), pointerId: event.pointerId, x: event.clientX, y: event.clientY, started: false};
                 window.addEventListener('pointermove', moveRowDrag, true);
                 window.addEventListener('pointerup', endRowDrag, true);
@@ -1593,7 +1659,11 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             document.body.addEventListener('taskDeleted', function(event) {
                 window.dispatchEvent(new CustomEvent('sse-task-event', {detail: event.detail}));
             });
-			var listEvents = ['task_board_updated', 'task_status_changed', 'task_category_changed', 'task_thread_execution_started', 'task_lifecycle_execution_changed', 'task_thread_input_applied', 'task_thread_input_queued', 'task_goal_updated', 'task_goal_paused', 'task_goal_resumed', 'task_goal_cleared', 'task_goal_evaluated', 'task_goal_followup_queued'];
+			document.body.addEventListener('taskUpdated', function() {
+                if (window.openVibelyTasks?.enabled) window.openVibelyTasks.refresh();
+                else refreshSoon(0);
+            });
+            var listEvents = ['task_board_updated', 'task_status_changed', 'task_category_changed', 'task_thread_execution_started', 'task_lifecycle_execution_changed', 'task_thread_input_applied', 'task_thread_input_queued', 'task_goal_updated', 'task_goal_paused', 'task_goal_resumed', 'task_goal_cleared', 'task_goal_evaluated', 'task_goal_followup_queued'];
 			window.addEventListener('sse-task-event', function(e) {
 				var data = e.detail || {};
                 if (data.type === 'task_deleted') { applyTaskDeletion(data); return; }
