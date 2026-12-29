@@ -90,7 +90,7 @@ func TestSlackInboundRecovery(t *testing.T) {
 	require.False(t, rows[2].Retryable)
 	s = install()
 	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
-	f.failFileLookup = true
+	f.fileLookupError = "internal_error"
 	now = now.Add(time.Second)
 	require.True(t, process())
 	require.Empty(t, calls)
@@ -99,7 +99,7 @@ func TestSlackInboundRecovery(t *testing.T) {
 	require.Equal(t, "attachment download failed", rows[0].Reason)
 	require.Equal(t, 2, rows[0].Attempts)
 	require.False(t, process())
-	f.failFileLookup = false
+	f.fileLookupError = ""
 	now = now.Add(2 * time.Second)
 	require.True(t, process())
 	select {
@@ -126,6 +126,47 @@ func TestSlackInboundRecovery(t *testing.T) {
 	require.Len(t, pending, 1)
 	require.Equal(t, "9.01", pending[0].SlackThreadTS)
 	require.Empty(t, f.posts)
+}
+
+func TestSlackInboundDeletedFileReleasesThread(t *testing.T) {
+	p, f, env, ctx, project, calls := newSlackQueueFixture(t)
+	r := p.channelMessageRouter
+	now := time.Now().Add(time.Minute)
+	r.inboundNow = func() time.Time { return now }
+	s := stagedSlack(t, p, "one", "a", true)
+	verifySlackFixture(t, s, "T1")
+	s.installation.lease = "lease-one"
+	process := func() bool { return r.processInbound(ctx, "one", "lease-one", s.resumeSlack) }
+	s.llmConfigRepo = slackMissingModel{env.LLMConfigs}
+	event := slackevents.AppMentionEvent{User: "U1", Channel: "C1", TimeStamp: "10.01", ThreadTimeStamp: "9.01", Text: "<@U9> review", Files: []slack.File{{ID: "F1"}}}
+	s.handleAppMention(ctx, "T1", event)
+	require.True(t, process())
+	event.TimeStamp, event.Text, event.Files = "11.01", "<@U9> second", nil
+	s.handleAppMention(ctx, "T1", event)
+	require.False(t, process())
+
+	// The file is deleted while the first message waits for model recovery.
+	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
+	s.llmConfigRepo = env.LLMConfigs
+	f.fileLookupError = "file_deleted"
+	now = now.Add(time.Second)
+	require.True(t, process())
+	rows, err := r.InboundMessages(ctx, project)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, "failed", rows[0].Status)
+	require.Equal(t, "attachment deleted", rows[0].Reason)
+	require.False(t, rows[0].Retryable)
+	require.Equal(t, 2, rows[0].Attempts)
+	require.Empty(t, calls)
+	require.True(t, process(), "the next message must run without advancing the clock")
+	select {
+	case req := <-calls:
+		require.Equal(t, "second", req.Message)
+		require.Equal(t, "9.01", req.ReplyContext.SlackThreadTS)
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing second message")
+	}
 }
 
 func TestSlackInboundPermissionRevokedBeforeHandoff(t *testing.T) {

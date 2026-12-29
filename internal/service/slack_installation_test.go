@@ -26,10 +26,10 @@ import (
 // Only the in-process fake receives requests. Both workspaces deliberately
 // return the same team name, bot/user IDs, channel, file URL and thread.
 type slackInstallationFixture struct {
-	posts          chan string
-	socket         string
-	checkScopes    bool
-	failFileLookup bool
+	posts           chan string
+	socket          string
+	checkScopes     bool
+	fileLookupError string
 }
 
 func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -82,7 +82,9 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 		}
 		body = `{"ok":true,"channel":"C1","ts":"23.01"}`
 	case "/api/files.info":
-		if !f.failFileLookup && team == "T1" && req.FormValue("file") == "F1" {
+		if f.fileLookupError != "" {
+			body = fmt.Sprintf(`{"ok":false,"error":%q}`, f.fileLookupError)
+		} else if team == "T1" && req.FormValue("file") == "F1" {
 			body = `{"ok":true,"file":{"id":"F1","name":"note.txt","mimetype":"text/plain","url_private_download":"https://files.slack.com/attachment"}}`
 		}
 	case "/attachment":

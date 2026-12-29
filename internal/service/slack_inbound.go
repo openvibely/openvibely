@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"regexp"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/slack-go/slack"
 )
 
 // Never persist download links or thumbnails. Resolve native file IDs with
@@ -80,7 +82,12 @@ func (s *SlackService) resumeSlack(ctx context.Context, e channel.Event, payload
 		}
 		file, err := s.resolveSlackFileInfo(ctx, slackIncomingFile{ID: id})
 		if err != nil {
-			failInbound(ctx, "attachment download failed", false)
+			var apiErr slack.SlackErrorResponse
+			if errors.As(err, &apiErr) && apiErr.Err == "file_deleted" {
+				failInbound(ctx, "attachment deleted", true)
+			} else {
+				failInbound(ctx, "attachment download failed", false)
+			}
 			return false
 		}
 		if file.ID != id || file.Size > slackMaxFileSize {
