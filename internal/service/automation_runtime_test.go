@@ -2993,7 +2993,12 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, f
 	require.NoError(t, projectRepo.Update(ctx, &fixture.project))
 	runGitTest(t, fixture.project.RepoPath, "branch", "release")
 	prNode := automationNodeByKey(t, fixture.definition, "open_pr")
-	require.NoError(t, fixture.stores.Fixtures.SetAutomationNodeConfig(ctx, prNode.ID, `{"base":"release","draft":true,"instructions":"Summarize compatibility checks."}`))
+	configuredBase := "release"
+	if failAt != "" {
+		configuredBase = "" // Follow the default branch, which can change before recovery.
+		require.NoError(t, fixture.stores.Settings.Set(ctx, "worktree_merge_target", "release"))
+	}
+	require.NoError(t, fixture.stores.Fixtures.SetAutomationNodeConfig(ctx, prNode.ID, fmt.Sprintf(`{"base":%q,"draft":true,"instructions":"Summarize compatibility checks."}`, configuredBase)))
 	publishedSHA := strings.Repeat("a", 40)
 	provider := &upstreamAutoPRProvider{fakeGitHubIssueRuntimeProvider: &fakeGitHubIssueRuntimeProvider{
 		resolveRepoFn: func(context.Context, string, string) (*GitHubRepoRef, error) {
@@ -3052,7 +3057,7 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, f
 	}
 	require.Equal(t, models.GitCreatePR, implementationTask.GitAutoAction)
 	require.NotContains(t, implementationTask.Prompt, "github_open_pull_request")
-	require.Equal(t, "release", implementationTask.MergeTargetBranch)
+	require.Equal(t, configuredBase, implementationTask.MergeTargetBranch)
 	require.Contains(t, implementationTask.Prompt, "Summarize compatibility checks.")
 	require.NoError(t, fixture.taskRepo.UpdateStatus(ctx, implementationTask.ID, models.StatusRunning))
 	ws := NewWorktreeService(fixture.taskRepo, projectRepo, fixture.stores.Settings)
@@ -3165,6 +3170,7 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, f
 		require.NoError(t, fixture.stores.Executions.Complete(ctx, e.ID, models.ExecFailed, "", "registration failed", 0, 1))
 		require.NoError(t, fixture.taskRepo.UpdateStatus(ctx, implementationTask.ID, models.StatusFailed))
 		llmSvc.automationRepo = fixture.repo
+		require.NoError(t, fixture.stores.Settings.Set(ctx, "worktree_merge_target", "main"))
 		wantRepo, wantNumber := "team/runtime", 77
 		if manualBase != "" {
 			record, err := fixture.stores.TaskPullRequests.GetByTaskID(ctx, implementationTask.ID)
@@ -3173,8 +3179,7 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, f
 			publishManual(record)
 			wantRepo, wantNumber = "example/runtime", 87
 		} else {
-			// Changing the project default only affects future publications.
-			// The interrupted registration still belongs to upstream PR #77.
+			// Both defaults changed, but the saved PR still targets upstream release.
 			fixture.project.AutoPRTargetURL = ""
 			require.NoError(t, projectRepo.UpdateSettings(ctx, &fixture.project))
 		}

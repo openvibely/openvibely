@@ -415,10 +415,10 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 		if issue == nil || existing == nil {
 			return nil
 		}
-		// A reused workflow PR has its own identity. Issue and branch fields
-		// on the latest link belong to View PR and can describe a manual PR.
+		// Recover the published PR for this issue even if the default branch changed.
+		// A reused workflow PR has its own identity because View PR can point elsewhere.
 		if existing.ReusedReviewID == "" && (existing.IssueNumber == nil || *existing.IssueNumber != req.IssueNumber ||
-			existing.IssueURL != req.IssueURL || existing.BaseBranch != opts.Base) {
+			existing.IssueURL != req.IssueURL) {
 			return nil
 		}
 		return resumeGitHubPullRequestReview(ctx, runtime, p, t, issue.AutomationID, req, existing)
