@@ -52,8 +52,18 @@ func serveChannelSettingsFixture(t *testing.T, handle ...http.HandlerFunc) strin
 		case "/channels":
 			current := view
 			current.CurrentProjectID = id
+			if id == models.AllProjectsID {
+				current.NativeAvailable = false
+				current.NativeAccounts = nil
+				for _, name := range []string{"work", "personal"} {
+					current.NativeAccounts = append(current.NativeAccounts, service.NativeAccount{
+						Connection: channel.Connection{ID: name, Provider: "github", DisplayName: name, Enabled: true, Revision: 3},
+						GitHub:     &service.GitHubChannel{ID: name, Name: name, Mode: "pat", Enabled: true, Revision: 3},
+					})
+				}
+			}
 			content = SettingsContent(current)
-		case "/channels/inbound", "/channels/account", "/channels/bulk":
+		case "/channels/inbound", "/channels/account", "/channels/bulk", "/channels/github/bulk":
 			if len(handle) == 0 {
 				http.NotFound(w, r)
 				return
@@ -295,5 +305,55 @@ func TestBrowserFunctional_ChannelBulkDelete(t *testing.T) {
 		b.waitFor("success", `String(!document.querySelector('[data-card-bulk-confirm]').open && document.querySelector('[data-card-selected-count]').textContent==='0 selected')`, "true")
 		require.Len(t, calls, 1)
 		require.ElementsMatch(t, want, <-calls)
+	})
+}
+
+func TestBrowserFunctional_GitHubConnectionDelete(t *testing.T) {
+	calls := make(chan []string, 3)
+	url := serveChannelSettingsFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/channels/github/bulk", r.URL.Path)
+		assert.Equal(t, "DELETE", r.Method)
+		var req struct {
+			IDs []string `json:"ids"`
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		calls <- req.IDs
+		w.Header().Set("Content-Type", "application/json")
+		if len(req.IDs) == 1 {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"message":"Refresh Channels"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"deleted":2}`))
+	})
+	runComposerFocusCDP(t, chatNavigationChromePath(t), url+"/channels?project_id="+models.AllProjectsID, "github-delete", func(b *composerFocusCDP) {
+		b.waitFor("personal selection", `String(document.querySelectorAll('[data-github] [data-card-selection-gutter] input:not(:disabled)').length)`, "2")
+		require.Equal(t, "ok", b.evaluate(`(()=>{
+ const q=s=>document.querySelector('#channels-container '+s);
+ q('[data-modal=account-personal] [data-card-selection-gutter] input').click();
+ const menu=q('[data-modal=account-work] [data-menu-dropdown]');
+ menu.querySelector('button').click();
+ const remove=menu.querySelector('[data-github-delete]');
+ if(!remove.getClientRects().length)return 'missing menu action';
+ remove.click();
+ const dialog=q('[data-card-bulk-confirm]');
+ if(!dialog.open||!dialog.textContent.includes('all assigned projects'))return 'missing confirmation';
+ if(q('[data-card-bulk-confirm-title]').textContent!=='Delete GitHub work?')return 'wrong target';
+ q('[data-card-bulk-confirm-delete]').click();
+ if(dialog.open)return 'dialog stayed open';
+ remove.click();return dialog.open?'duplicate confirmation':'ok';})()`))
+		b.waitFor("conflict toast", `document.querySelector('.toast-notification.alert-error .toast-message-container .text-sm')?.textContent || ''`, "Refresh Channels")
+		require.Len(t, calls, 1)
+		require.Equal(t, []string{"channel:account:3:work"}, <-calls)
+		require.Equal(t, "ok", b.evaluate(`(()=>{
+ const q=s=>document.querySelector('#channels-container '+s);
+ if(!q('[data-modal=account-personal] [data-card-selection-gutter] input').checked)return 'lost previous selection';
+ q('[data-modal=account-work] [data-card-selection-gutter] input').click();
+ q('[data-card-delete-selected]').click();
+ if(!q('[data-card-bulk-confirm-title]').textContent.includes('2 selected'))return 'wrong bulk count';
+ q('[data-card-bulk-confirm-delete]').click();return 'ok';})()`))
+		b.waitFor("success", `document.querySelector('[data-card-selected-count]').textContent`, "0 selected")
+		require.Len(t, calls, 1)
+		require.ElementsMatch(t, []string{"channel:account:3:work", "channel:account:3:personal"}, <-calls)
 	})
 }

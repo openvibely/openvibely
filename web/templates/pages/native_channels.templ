@@ -32,7 +32,7 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 		style="overflow-wrap:anywhere"
 		data-channel-type={ c.Provider }
 		data-card-sort-name={ name }
-		if view.NativeAvailable {
+		if view.NativeAvailable || a.GitHub!=nil {
 			data-card-select-id={ fmt.Sprintf("channel:account:%d:%s", c.Revision, c.ID) }
 			data-card-select-eligible="true"
 			data-card-select-label={ name }
@@ -51,6 +51,9 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 				@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + name}) {
 					<li><button type="button" onclick="openNativeCard(this)">Edit</button></li>
 					<li><a href={ "/channels/permissions?project_id=" + url.QueryEscape(view.CurrentProjectID) }>Permissions</a></li>
+					if a.GitHub!=nil {
+						<li><button type="button" class="text-error" data-github-delete>Delete</button></li>
+					}
 				}
 			</div>
 			<div class="pr-12">

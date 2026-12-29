@@ -1,6 +1,10 @@
 package handler
 
 import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -68,6 +72,10 @@ func TestPersonalGitHubModalAndHandlersIsolateMembers(t *testing.T) {
 		require.Contains(t, response.Body.String(), `name="github_author_name"`)
 		if actor.UserID == bob.UserID {
 			require.NotContains(t, response.Body.String(), "alice@example.com")
+			require.NotContains(t, response.Body.String(), `data-card-select-id="channel:account:1:work"`)
+		} else {
+			require.Contains(t, response.Body.String(), `data-card-select-id="channel:account:1:work"`)
+			require.Contains(t, response.Body.String(), `data-github-delete`)
 		}
 	}
 	for _, actor := range []models.Principal{alice, bob} {
@@ -98,4 +106,57 @@ func TestPersonalGitHubModalAndHandlersIsolateMembers(t *testing.T) {
 	other, err := stores.GitHubConnections.GetOwn(models.WithPrincipal(t.Context(), bob))
 	require.NoError(t, err)
 	require.Empty(t, other.PAT)
+
+	t.Run("delete named connections", func(t *testing.T) {
+		owner := targetOwnerContext(t)
+		bobCtx := models.WithPrincipal(t.Context(), bob)
+		create := func(ctx context.Context, id, kind, ownerID string) {
+			t.Helper()
+			c := named
+			c.ID, c.DisplayName, c.OwnerKind, c.OwnerID, c.Account = id, id, kind, ownerID, "pat:"+id
+			if kind == "organization" {
+				c.Account = "app:42"
+			}
+			require.NoError(t, db.SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: c, Secret: "synthetic-" + id}))
+		}
+		create(aliceCtx, "first", "user", alice.UserID)
+		create(aliceCtx, "second", "user", alice.UserID)
+		create(bobCtx, "private", "user", bob.UserID)
+		create(owner, "shared", "organization", models.DefaultOrgID)
+		bot := channel.Connection{ID: "bot", Provider: "slack", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Scope: "T1", Account: "B1", CredentialRef: "channel_bots", Enabled: true}
+		require.NoError(t, db.Save(owner, bot, 0))
+		remove := func(ctx context.Context, want int, ids ...string) {
+			t.Helper()
+			body, err := json.Marshal(bulkIDsRequest{IDs: ids})
+			require.NoError(t, err)
+			req := httptest.NewRequest("DELETE", "/channels/github/bulk?project_id=__all_projects__", bytes.NewReader(body)).WithContext(ctx)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			require.Equal(t, want, rec.Code, rec.Body.String())
+		}
+		const first, second, shared, private = "channel:account:1:first", "channel:account:1:second", "channel:account:1:shared", "channel:account:1:private"
+		remove(aliceCtx, 409, first, shared)
+		remove(aliceCtx, 409, first, private)
+		remove(aliceCtx, 409, first, "channel:account:1:work") // stale before disconnect
+		remove(aliceCtx, 400, first, "webhook")
+		remove(owner, 409, shared, "channel:account:1:bot")
+		remove(owner, 409, shared, private)
+		for id, ctx := range map[string]context.Context{"first": aliceCtx, "second": aliceCtx, "shared": owner, "private": bobCtx} {
+			v, err := db.GitHubCredential(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, "synthetic-"+id, v.Secret)
+		}
+		remove(aliceCtx, 200, "channel:account:2:work")
+		remove(aliceCtx, 200, first, second)
+		remove(owner, 200, shared)
+		for id, ctx := range map[string]context.Context{"work": aliceCtx, "first": aliceCtx, "second": aliceCtx, "shared": owner} {
+			_, err := db.GitHubCredential(ctx, id)
+			require.ErrorIs(t, err, sql.ErrNoRows)
+		}
+		remove(aliceCtx, 409, first)
+		v, err := db.GitHubCredential(bobCtx, "private")
+		require.NoError(t, err)
+		require.Equal(t, "synthetic-private", v.Secret)
+	})
 }

@@ -42,6 +42,15 @@ func (s *GitHubService) namedStore() nativeStore {
 	return s.channelRouter.native.db
 }
 
+// DeleteNamedChannels uses account ownership, independent of the project open in Settings.
+func (s *GitHubService) DeleteNamedChannels(ctx context.Context, accounts []channel.Connection) error {
+	db := s.namedStore()
+	if db == nil {
+		return channel.ErrUnavailable
+	}
+	return db.RemoveNativeChannels(s.personalContext(ctx), "", accounts, nil, nil, false)
+}
+
 func (s *GitHubService) namedCredential(ctx context.Context, id string) (*namedGitHub, error) {
 	db := s.namedStore()
 	if db == nil {

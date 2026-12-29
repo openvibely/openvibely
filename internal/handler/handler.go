@@ -1137,6 +1137,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	}
 	e.GET("/channels/github/runtime-settings", h.GitHubRuntimeSettingsFragment)
 	e.POST("/channels/github/configure", h.handleGitHubConfigure)
+	e.DELETE("/channels/github/bulk", h.handleGitHubChannelsDelete)
 	e.POST("/channels/github/identity", h.lookupPersonalGitHub)
 	e.GET("/channels/github/connect", h.handleGitHubConnect)
 	e.GET("/channels/github/callback", h.handleGitHubCallback)
