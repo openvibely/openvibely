@@ -134,7 +134,7 @@ func (r *TaskRepo) SetTaskVisibility(ctx context.Context, projectID, taskID, act
 				return nil
 			}
 			update = `trashed_at=NULL, archived_at=COALESCE(archived_at,?)`
-		case "move:active", "move:completed", "move:backlog", "move:scheduled":
+		case "move:completed", "move:backlog", "move:scheduled":
 			if !task.Hidden() {
 				return nil
 			}
@@ -175,10 +175,6 @@ func (r *TaskRepo) SetTaskVisibility(ctx context.Context, projectID, taskID, act
 			}
 			changed, err = reactivateHiddenTask(ctx, tx, taskID)
 			if err != nil || !changed {
-				return err
-			}
-			if destination == models.CategoryActive {
-				_, err = moveTasksToActiveLaneTx(ctx, tx, projectID, []persistence.ActiveLaneTaskMove{{ID: taskID, ExpectedCategory: task.Category, ExpectedStatus: task.Status}}, models.StatusPending)
 				return err
 			}
 			return updateCategoryTx(ctx, tx, task, destination)

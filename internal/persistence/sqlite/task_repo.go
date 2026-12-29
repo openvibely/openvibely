@@ -1630,10 +1630,28 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 		if task == nil {
 			return nil, fmt.Errorf("task not found in project: %s", move.ID)
 		}
-		if task.Hidden() || task.Category != move.ExpectedCategory || task.Status != move.ExpectedStatus {
+		if task.Category != move.ExpectedCategory || task.Status != move.ExpectedStatus || !matchesVisibilitySelection(ctx, task) {
 			return nil, fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, move.ID)
 		}
-		if task.Category == models.CategoryActive && task.Status == status {
+		if _, selected := persistence.TaskVisibilitySelection(ctx); selected {
+			if err := authorizeSlackTaskMutation(ctx, exec, task.ID); err != nil {
+				return nil, err
+			}
+			if err := authorizeSwarmWrite(ctx, exec, task.ID); err != nil {
+				return nil, err
+			}
+		}
+		if task.Hidden() {
+			// Only Details supplies the observed visibility. A stale board move must fail.
+			restored, err := restoreActiveSelection(persistence.WithActiveLaneExpectedState(ctx, move), exec, task.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !restored {
+				return nil, fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, move.ID)
+			}
+			task.ArchivedAt, task.TrashedAt = nil, nil
+		} else if task.Category == models.CategoryActive && task.Status == status {
 			continue
 		}
 		var lifecycleOwned int

@@ -62,19 +62,35 @@ func (s *TaskService) RestoreTask(ctx context.Context, id string) error {
 
 // MoveHiddenTask uses the explicit Details destination instead of the previous location.
 func (s *TaskService) MoveHiddenTask(ctx context.Context, id string, destination models.TaskCategory) error {
-	task, err := s.lifecycleTask(ctx, id)
-	if err != nil {
-		return err
+	if destination == models.CategoryActive {
+		task, err := s.lifecycleTask(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !task.Hidden() {
+			return ErrTaskVisibilityChanged
+		}
+		return s.QueueTaskFromDetails(ctx, task)
+	}
+	return s.changeVisibility(ctx, id, "move:"+string(destination))
+}
+
+// QueueTaskFromDetails is the single-task equivalent of a drop into Kanban's Queued lane.
+func (s *TaskService) QueueTaskFromDetails(ctx context.Context, task *models.Task) error {
+	if task.Hidden() && s.reserveBulkDeletion != nil {
+		release, ok := s.reserveBulkDeletion(task.ID)
+		if !ok {
+			return ErrTaskVisibilityChanged
+		}
+		defer release()
 	}
 	ctx = persistence.WithTaskVisibilitySelection(ctx, task)
-	err = s.changeVisibility(ctx, id, "move:"+string(destination))
-	if destination != models.CategoryActive || !errors.Is(err, persistence.ErrActiveLaneLifecycleOwned) {
-		return err
+	move := persistence.ActiveLaneTaskMove{ID: task.ID, ExpectedCategory: task.Category, ExpectedStatus: task.Status}
+	err := s.MoveTasksToActiveLane(ctx, task.ProjectID, []persistence.ActiveLaneTaskMove{move}, models.StatusPending)
+	if errors.Is(err, ErrActiveLaneLifecycleRouted) {
+		return nil
 	}
-	// The ordinary move rolled back and released the lifecycle lock. The owner
-	// rechecks this selection when it admits the follow-up or planner.
-	ctx = persistence.WithActiveLaneExpectedState(ctx, persistence.ActiveLaneTaskMove{ID: id, ExpectedCategory: task.Category, ExpectedStatus: task.Status})
-	return s.routeActiveTask(ctx, task)
+	return err
 }
 
 func (s *TaskService) changeVisibility(ctx context.Context, id, action string) error {
@@ -130,11 +146,6 @@ func (s *TaskService) changeObservedVisibility(ctx context.Context, observed *mo
 	}
 	if (move != nil && (move.ID != transferID || move.State != state)) || (move == nil && transferID != "") {
 		return false, persistence.ErrTaskMoveChanged
-	}
-	if action == "move:active" {
-		if err := persistence.CheckTaskActivation(s.workerSvc.TaskActivationContext(ctx), id); err != nil {
-			return false, err
-		}
 	}
 	if action == "archive" || action == "trash" {
 		if current.TrashedAt != nil || (action == "archive" && current.ArchivedAt != nil) {

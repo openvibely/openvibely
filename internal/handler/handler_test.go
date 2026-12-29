@@ -3546,7 +3546,7 @@ func TestHandler_UpdateTask_CategoryChangeFromActiveQueuedToCompletedStopsTask(t
 	assert.Equal(t, service.TaskGoalStoppedByUserReason, paused.Reason)
 }
 
-func TestHandler_UpdateTask_CategoryChangeFromCompletedToActiveIsMetadataOnly(t *testing.T) {
+func TestHandler_UpdateTask_CategoryChangeFromCompletedToActiveQueuesTask(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	ctx := targetOwnerContext(t)
 	task := createTask(t, tc.handler, "default", "Completed Task", func(tk *models.Task) {
@@ -3570,32 +3570,32 @@ func TestHandler_UpdateTask_CategoryChangeFromCompletedToActiveIsMetadataOnly(t 
 	if updated.Category != models.CategoryActive {
 		t.Errorf("expected category 'active', got %q", updated.Category)
 	}
-	if updated.Status != models.StatusCompleted {
-		t.Errorf("expected status to remain completed after metadata edit, got %q", updated.Status)
+	if updated.Status != models.StatusPending {
+		t.Errorf("expected pending status after activation, got %q", updated.Status)
 	}
 	execs, err := tc.execRepo.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
-	assert.Empty(t, execs, "task detail metadata save must not create an execution")
+	assert.Empty(t, execs, "activation must not create an execution")
 	threadInputs, err := tc.stores.Fixtures.CountTaskThreadInputs(ctx, task.ID)
 	require.NoError(t, err)
-	assert.Equal(t, 0, threadInputs, "task detail metadata save must not queue a thread input")
-	assert.Equal(t, 0, tc.handler.workerSvc.QueueSize(), "task detail metadata save must not queue worker work")
-	assert.Equal(t, 0, tc.handler.workerSvc.TotalRunning(), "task detail metadata save must not start worker work")
-	assert.Equal(t, 0, tc.handler.workerSvc.ProjectRunning(updated.ProjectID), "task detail metadata save must not start project worker work")
+	assert.Equal(t, 0, threadInputs, "activation must not queue a thread input")
+	assert.Equal(t, 1, tc.handler.workerSvc.QueueSize(), "activation should queue one task")
+	assert.Equal(t, 0, tc.handler.workerSvc.TotalRunning(), "activation must not start worker work")
+	assert.Equal(t, 0, tc.handler.workerSvc.ProjectRunning(updated.ProjectID), "activation must not start project worker work")
 	lifecyclePage, err := tc.stores.Lifecycle.ListExecutionsForTaskPage(ctx, task.ID, 1, "")
 	require.NoError(t, err)
-	assert.Empty(t, lifecyclePage.Items, "task detail metadata save must not create lifecycle continuations")
+	assert.Empty(t, lifecyclePage.Items, "activation must not create lifecycle continuations")
 	schedules, err := tc.scheduleRepo.ListByTask(ctx, task.ID)
 	require.NoError(t, err)
 	for _, schedule := range schedules {
-		assert.Nil(t, schedule.LastRun, "task detail metadata save must not mark schedule runs")
+		assert.Nil(t, schedule.LastRun, "activation must not mark schedule runs")
 	}
 	resumed, err := tc.handler.taskGoalSvc.GetGoal(ctx, task.ID)
 	require.NoError(t, err)
 	require.NotNil(t, resumed)
 	assert.Equal(t, goal.GoalID, resumed.GoalID)
-	assert.Equal(t, models.TaskGoalStatusPaused, resumed.Status)
-	assert.Equal(t, service.TaskGoalStoppedByUserReason, resumed.Reason)
+	assert.Equal(t, models.TaskGoalStatusActive, resumed.Status)
+	assert.Equal(t, "resumed by user", resumed.Reason)
 }
 
 func TestHandler_UpdateTaskStatus_DragDrop(t *testing.T) {

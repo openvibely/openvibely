@@ -43,6 +43,7 @@ func TestTaskDetailCategoryTransitions(t *testing.T) {
 						}
 					}
 				}
+				before := h.workerSvc.QueueSize()
 				rec := htmxPatch(e, "/tasks/"+task.ID+"/details/property?project_id=default", url.Values{"field": {"category"}, "value": {string(to)}, "original_category": {string(from)}})
 				assertCode(t, rec, 200)
 				got, err := h.taskRepo.GetByID(ctx, task.ID)
@@ -52,8 +53,12 @@ func TestTaskDetailCategoryTransitions(t *testing.T) {
 				if got.Location() != to {
 					t.Fatalf("got %s, want %s", got.Location(), to)
 				}
-				if to == models.CategoryActive && (from == models.LocationArchive || from == models.LocationTrash) && got.Status != models.StatusPending {
-					t.Fatalf("activation status %s", got.Status)
+				if to == models.CategoryActive {
+					require.Equal(t, models.StatusPending, got.Status)
+					require.Equal(t, before+1, h.workerSvc.QueueSize())
+					// Selecting Active again must not enqueue another run.
+					assertCode(t, htmxPatch(e, "/tasks/"+task.ID+"/details/property?project_id=default", url.Values{"field": {"category"}, "value": {"active"}, "original_category": {"active"}}), 200)
+					require.Equal(t, before+1, h.workerSvc.QueueSize())
 				}
 				if from == models.LocationArchive && to == models.LocationTrash && got.ArchivedAt == nil {
 					t.Fatal("lost Archive restore destination")
@@ -125,9 +130,9 @@ func TestTaskDetailCategoryFullEdit(t *testing.T) {
 	}
 }
 
-func TestTaskDetailCategoryHiddenActivation(t *testing.T) {
+func TestTaskDetailCategoryLifecycleActivation(t *testing.T) {
 	for _, kind := range []string{"failed", "cancelled", "queued", "planner"} {
-		for _, loc := range []models.TaskCategory{models.LocationArchive, models.LocationTrash} {
+		for _, loc := range []models.TaskCategory{models.CategoryBacklog, models.LocationArchive, models.LocationTrash} {
 			t.Run(kind+"/"+string(loc), func(t *testing.T) {
 				h, e, configs := setupTestHandler(t)
 				ctx := targetOwnerContext(t)
@@ -161,7 +166,9 @@ func TestTaskDetailCategoryHiddenActivation(t *testing.T) {
 						})
 					}
 				}
-				require.NoError(t, h.taskSvc.ArchiveTask(ctx, id))
+				if loc != models.CategoryBacklog {
+					require.NoError(t, h.taskSvc.ArchiveTask(ctx, id))
+				}
 				if loc == models.LocationTrash {
 					require.NoError(t, h.taskSvc.TrashTask(ctx, id))
 				}
@@ -207,7 +214,10 @@ func TestTaskDetailCategoryRetryRejectsChangedSelection(t *testing.T) {
 	})
 	require.NoError(t, h.taskSvc.ArchiveTask(ctx, task.ID))
 	h.taskSvc.SetFailedTaskThreadFollowupRetryHook(func(retryCtx context.Context, id string) (bool, error) {
-		require.NoError(t, h.taskSvc.TrashTask(ctx, id))
+		// Simulate a concurrent writer outside this handler's transfer reservation.
+		changed, err := h.taskRepo.SetTaskVisibility(ctx, "default", id, "trash")
+		require.NoError(t, err)
+		require.True(t, changed)
 		return h.RetryLatestFailedTaskThreadFollowup(retryCtx, id)
 	})
 	err := h.taskSvc.MoveHiddenTask(ctx, task.ID, models.CategoryActive)

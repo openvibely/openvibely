@@ -638,7 +638,9 @@ func (s *TaskService) MoveTasksToActiveLane(ctx context.Context, projectID strin
 			s.beforeActiveLaneLifecycleRoute()
 		}
 		var routeErr error
-		if move.ExpectedCategory == models.CategoryActive || move.ExpectedStatus == models.StatusFailed {
+		if selected, ok := persistence.TaskVisibilitySelection(ctx); ok && selected.ID == move.ID && selected.Hidden() {
+			routeErr = s.routeActiveTask(routeCtx, &selected)
+		} else if move.ExpectedCategory == models.CategoryActive || move.ExpectedStatus == models.StatusFailed {
 			routeErr = s.RunTask(routeCtx, move.ID)
 		} else {
 			routeErr = s.UpdateCategory(routeCtx, move.ID, models.CategoryActive)

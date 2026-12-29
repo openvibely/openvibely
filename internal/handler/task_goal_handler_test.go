@@ -306,7 +306,7 @@ func TestUpdateTaskGoalOnCompletedTaskDoesNotReactivateFromOriginalPrompt(t *tes
 
 	form := url.Values{
 		"title":              {task.Title},
-		"category":           {string(models.CategoryActive)},
+		"category":           {string(models.CategoryCompleted)},
 		"priority":           {"3"},
 		"prompt":             {task.Prompt},
 		"tag":                {""},
@@ -320,7 +320,7 @@ func TestUpdateTaskGoalOnCompletedTaskDoesNotReactivateFromOriginalPrompt(t *tes
 		t.Fatalf("update task status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	assertCompletedTaskEditDidNotStartWork(t, tc, task.ID, models.CategoryActive, models.StatusCompleted, 1)
+	assertCompletedTaskEditDidNotStartWork(t, tc, task.ID, models.CategoryCompleted, models.StatusCompleted, 1)
 	goal, err := tc.handler.taskGoalSvc.GetGoal(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("get goal: %v", err)

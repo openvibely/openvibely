@@ -34,22 +34,20 @@ func (h *Handler) validateDetailCategory(ctx context.Context, task *models.Task,
 
 func (h *Handler) moveDetailCategory(ctx context.Context, task *models.Task, dest models.TaskCategory) error {
 	ctx = persistence.WithTaskVisibilitySelection(ctx, task)
-	pendingWorker := task.Status == models.StatusPending && models.IsSwarmChildRole(task.SwarmRole) && task.Category == models.CategoryActive
 	var err error
 	switch {
 	case task.Location() == dest:
 		return nil
+	case dest == models.CategoryActive:
+		err = h.taskSvc.QueueTaskFromDetails(ctx, task)
 	case dest == models.LocationTrash:
 		err = h.taskSvc.TrashTask(ctx, task.ID)
 	case task.Hidden():
 		err = h.taskSvc.MoveHiddenTask(ctx, task.ID, dest)
 	case dest == models.LocationArchive:
 		err = h.taskSvc.ArchiveTask(ctx, task.ID)
-	case dest != models.CategoryActive && (task.Status == models.StatusRunning || task.Status == models.StatusQueued || pendingWorker):
-		err = h.taskSvc.UpdateCategory(ctx, task.ID, dest)
 	default:
-		// Preserve existing Details semantics for visible tasks, including completed work.
-		err = h.taskRepo.UpdateCategory(ctx, task.ID, dest)
+		err = h.taskSvc.UpdateCategory(ctx, task.ID, dest)
 	}
 	if errors.Is(err, service.ErrTaskVisibilityChanged) || errors.Is(err, persistence.ErrTaskEditConflict) ||
 		errors.Is(err, persistence.ErrActiveLaneTaskChanged) || errors.Is(err, service.ErrTaskHidden) || errors.Is(err, persistence.ErrActiveLaneLifecycleOwned) {
