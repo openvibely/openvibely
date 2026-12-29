@@ -1335,7 +1335,7 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 	if err != nil {
 		return fmt.Errorf("resolving automation pull request repository: %w", err)
 	}
-	return recordGitHubPullRequestReview(ctx, opts, repo, task, req, githubPullRequestResourceID(prRepo, result.PullRequest.Number))
+	return recordGitHubPullRequestReview(ctx, opts, repo, task, req, githubPullRequestResourceID(prRepo, result.PullRequest.Number), "")
 }
 
 func resumeGitHubPullRequestReview(ctx context.Context, opts githubIssueRuntimeOptions, project *models.Project, task *models.Task, automationID string, req GitHubIssueActionRequest, targetURL string, record *models.TaskPullRequest) error {
@@ -1365,7 +1365,7 @@ func resumeGitHubPullRequestReview(ctx context.Context, opts githubIssueRuntimeO
 	if tracked {
 		return nil
 	}
-	if err := recordGitHubPullRequestReview(ctx, opts, repo, task, req, resourceID); err != nil {
+	if err := recordGitHubPullRequestReview(ctx, opts, repo, task, req, resourceID, ""); err != nil {
 		return errors.New("Could not record the PR for human review.")
 	}
 	// A graph edit can remove the binding before the review is recorded.
@@ -1376,18 +1376,38 @@ func resumeGitHubPullRequestReview(ctx context.Context, opts githubIssueRuntimeO
 	return nil
 }
 
-func recordGitHubPullRequestReview(ctx context.Context, opts githubIssueRuntimeOptions, repo *GitHubRepoRef, task *models.Task, req GitHubIssueActionRequest, prResourceID string) error {
+// Manual publication moves the current issue's review without changing the
+// task's automatic destination or adding a closing reference to the manual PR.
+func (s *AutomationGraphService) recordManualPullRequestReview(ctx context.Context, task *models.Task, source, target *GitHubRepoRef, number int) error {
+	issue, err := s.GitHubIssueTaskProvenance(ctx, task.ProjectID, task.ID)
+	if err != nil || issue == nil {
+		return err
+	}
+	n := githubIssueFromCanonicalResource(issue.IssueResourceID).Number
+	if n <= 0 || !strings.EqualFold(issue.IssueResourceID, githubIssueResourceID(source, n)) {
+		return errors.New("the workflow issue does not belong to the project repository")
+	}
+	opts := githubIssueRuntimeOptions{ProjectID: task.ProjectID, AutomationRepo: s.repo}
+	return recordGitHubPullRequestReview(ctx, opts, source, task, GitHubIssueActionRequest{IssueNumber: n}, githubPullRequestResourceID(target, number), issue.AutomationID)
+}
+
+func recordGitHubPullRequestReview(ctx context.Context, opts githubIssueRuntimeOptions, repo *GitHubRepoRef, task *models.Task, req GitHubIssueActionRequest, prResourceID, manualAutomationID string) error {
 	automationContext, err := opts.AutomationRepo.ContextForTask(ctx, opts.ProjectID, task.ID)
 	if err != nil || len(automationContext.Bindings) == 0 {
 		return err
 	}
-	// Keep one activity per PR, but record each execution's choice for review.
-	// Retrying the same publication reuses its transition.
+	// An explicit user action has no execution ID. Give it a distinct review
+	// so a pending status check for an earlier publication cannot override it.
 	reviewKey := prResourceID + ":review"
-	if opts.ExecutionID != "" {
+	if manualAutomationID != "" {
+		reviewKey += ":manual:" + persistence.NewID()
+	} else if opts.ExecutionID != "" {
 		reviewKey += ":" + opts.ExecutionID
 	}
 	for _, sourceBinding := range automationContext.Bindings {
+		if manualAutomationID != "" && sourceBinding.AutomationID != manualAutomationID {
+			continue
+		}
 		openPRNode, err := opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, sourceBinding.NodeID, "open_pull_request", true)
 		if err != nil {
 			return err

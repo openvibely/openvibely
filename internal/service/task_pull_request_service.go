@@ -50,6 +50,7 @@ type TaskPullRequestService struct {
 	repo               persistence.TaskPullRequestStore
 	taskCommitStatRepo persistence.TaskCommitStatStore
 	taskRepo           persistence.TaskStore
+	automationGraph    *AutomationGraphService
 }
 
 var errPublicationUnchanged = errors.New("no new changes since the last PR")
@@ -88,6 +89,11 @@ type OpenTaskPullRequestResult struct {
 
 func NewTaskPullRequestService(github TaskPullRequestGitHubProvider, repo persistence.TaskPullRequestStore) *TaskPullRequestService {
 	return &TaskPullRequestService{github: github, repo: repo}
+}
+
+func (s *TaskPullRequestService) SetAutomationGraphService(graph *AutomationGraphService) *TaskPullRequestService {
+	s.automationGraph = graph
+	return s
 }
 
 func (s *TaskPullRequestService) SetTaskRepo(repo persistence.TaskStore) *TaskPullRequestService {
@@ -716,6 +722,16 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		publishedPR.HeadSHA = publishedHeadSHA
 		validatedExistingPR = &publishedPR
 	}
+	// Record the user's choice only after the verified PR is saved, while the
+	// repository lock still orders it with respect to automatic publications.
+	finish := func(result *OpenTaskPullRequestResult) (*OpenTaskPullRequestResult, error) {
+		if s.automationGraph != nil && !opts.automatic {
+			if err := s.automationGraph.recordManualPullRequestReview(ctx, task, projectSource, repoRef, result.PullRequest.Number); err != nil {
+				return nil, publicationError("PR published, but workflow tracking could not be updated. Retry Create PR for the same destination.", err)
+			}
+		}
+		return result, nil
+	}
 	if existingPR != nil && !replacing && (validatedExistingPR != nil || IsOpenPullRequestState(existingPR.PRState)) {
 		livePR := validatedExistingPR
 		if livePR == nil {
@@ -757,11 +773,11 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 				}
 				existingPR.NeedsRepublish = false
 			}
-			return &OpenTaskPullRequestResult{
+			return finish(&OpenTaskPullRequestResult{
 				PullRequest:          livePR,
 				Record:               existingPR,
 				ReusedExistingRecord: true,
-			}, nil
+			})
 		}
 	}
 
@@ -849,12 +865,12 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		return nil, publicationError("PR published, but its local publication status could not be updated.", fmt.Errorf("clearing pull request publication requirement: %w", err))
 	}
 	record.NeedsRepublish = false
-	return &OpenTaskPullRequestResult{
+	return finish(&OpenTaskPullRequestResult{
 		PullRequest:  pr,
 		Record:       record,
 		ReusedRemote: foundPR != nil || !created,
 		Created:      created,
-	}, nil
+	})
 }
 
 // Resolve the issue against its source, never the PR destination.

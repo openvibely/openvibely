@@ -53,6 +53,8 @@ Select a local target branch that also exists in the destination repository. Pub
 
 **View PR** opens the most recently created PR. To publish manually to another destination, use the composer’s Git menu to choose a repository and branch, then click **Create PR**. This leaves Auto-PR settings unchanged.
 
+For GitHub SDLC tasks, the workflow follows the PR you create or reuse in the composer. A retry with no new commits keeps that PR under review. When Auto-PR publishes new commits, the workflow follows the PR it uses.
+
 Publication errors appear as toasts. If the remote PR branch changed since the last publication, Auto-PR stops. Review and incorporate the remote changes before manually publishing from the composer. Git status shows the local merge state. The task stays Running during a Git action. A failed Git action marks the task Failed. While waiting for a goal, intermediate runs can complete.
 
 Git automation requires project management permission. Swarms apply it to the parent after integration. GitHub SDLC implementation tasks use Create PR on successful completion with the connected Open Pull Request settings. Synchronizing a task with its local target branch never publishes by itself. Moving a task to another project resets its Git settings.
