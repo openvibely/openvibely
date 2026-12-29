@@ -141,6 +141,51 @@ func TestAutomationReplacementPRTakesOverReview(t *testing.T) {
 	require.Equal(t, "open", latest.PRState)
 }
 
+func TestAutomationRetryRestoresReviewForReopenedPR(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	f, task := newUpstreamReviewTask(t, ctx)
+	const upstream = "https://github.com/upstream/original"
+	const url = upstream + "/pull/77"
+	publishReviewPR(t, ctx, f, task, 77, url)
+	automationID := f.definition.Automation.ID
+	provider := &upstreamTrackingProvider{}
+	provider.pull = GitHubPullRequest{Number: 77, URL: url, State: "closed"}
+	external := NewAutomationExternalStateService(f.repo, f.stores.TaskPullRequests, f.stores.Projects, provider)
+	now := time.Now().UTC()
+	require.NoError(t, f.stores.Fixtures.SetTaskPullRequestUpdatedAt(ctx, task.ID, now.Add(-time.Hour)))
+	_, err := external.Refresh(ctx, f.project.ID, automationID, now)
+	require.NoError(t, err)
+	record, err := f.stores.TaskPullRequests.GetByTaskID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", record.PRState)
+	opts := githubIssueRuntimeOptions{ProjectID: f.project.ID, AutomationRepo: f.repo}
+	req := GitHubIssueActionRequest{IssueNumber: 42}
+	retry := func(run string) {
+		t.Helper()
+		opts.ExecutionID = run
+		require.NoError(t, resumeGitHubPullRequestReview(ctx, opts, &f.project, task, automationID, req, upstream, record))
+	}
+	retry("still-closed")
+	require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: "failed"}))
+
+	// The push to the reopened PR was saved, but registration stopped before review.
+	record.PRState, record.PublishedHeadSHA = "open", "new-commit"
+	require.NoError(t, f.stores.TaskPullRequests.Upsert(ctx, record))
+	fork, err := ParseGitHubRepoURL(f.project.RepoURL)
+	require.NoError(t, err)
+	opts.AutomationRepo = failingPRRegistrationStore{f.repo, models.AutomationTransitionWaiting}
+	result := &OpenTaskPullRequestResult{Record: record, PullRequest: &GitHubPullRequest{Number: 77, URL: url, State: "open"}}
+	require.ErrorContains(t, recordGitHubPullRequestOpened(ctx, opts, &fork, task, req, result), "temporary registration failure")
+	opts.AutomationRepo = f.repo
+	retry("recovered")
+	retry("unchanged")
+	require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: "waiting"}))
+	tracked, err := f.repo.ListAutomationPullRequests(ctx, f.project.ID, automationID, 1)
+	require.NoError(t, err)
+	require.Len(t, tracked, 1)
+	require.Equal(t, "github:upstream/original:pull:77:review:recovered", tracked[0].ReviewKey)
+}
+
 func TestAutomationExternalRefreshCountsEachClosureAfterRepublication(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	f, task := newUpstreamReviewTask(t, ctx)

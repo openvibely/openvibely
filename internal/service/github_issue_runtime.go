@@ -1339,6 +1339,10 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 }
 
 func resumeGitHubPullRequestReview(ctx context.Context, opts githubIssueRuntimeOptions, project *models.Project, task *models.Task, automationID string, req GitHubIssueActionRequest, targetURL string, record *models.TaskPullRequest) error {
+	// An unchanged run must never put a closed or merged PR back into review.
+	if !IsOpenPullRequestState(record.PRState) {
+		return nil
+	}
 	repo, err := resolveAutomationProjectGitHubRepository(ctx, opts.GitHub, project)
 	if err != nil {
 		return errors.New("Could not verify the workflow repository.")
