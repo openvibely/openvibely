@@ -579,7 +579,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         let current = sel.value;
                         const kept = Array.from(sel.options).find(function(option) { return option.value === current; });
                         sel.replaceChildren.apply(sel, Array.from(options.children).map(function(node) { return document.importNode(node, true); }));
-                        if (current && !Array.from(sel.options).some(function(option) { return option.value === current; }) && kept) sel.append(kept);
+                        if (current && !Array.from(sel.options).some(function(option) { return option.value === current; }) && kept) {
+                            // Retain the current page without offering its offline project as a fallback.
+                            kept.dataset.retainedProject = '';
+                            sel.append(kept);
+                        }
                         sel.value = current;
                         list.replaceChildren.apply(list, Array.from(results.children).map(function(node) { return document.importNode(node, true); }));
                         try { window.openVibelySharedProjects = JSON.parse(shared.textContent || '{}') || {}; } catch (_) {}
@@ -975,8 +979,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         var activeProject = '';
                         function syncProjectLives() {
                             var wanted = new Set([activeProject]);
-                            var tabs = window.openVibelyTaskTabs?.snapshot().tabs || [];
-                            tabs.forEach(tab => (tab.tasks || []).forEach(ref => wanted.add(ref.project_id)));
+                            const taskProjects = window.openVibelyTaskTabs?.liveProjects() || [];
+                            for (const project of taskProjects) wanted.add(project);
                             wanted.delete('');
                             projectLives.forEach(function(record, id) {
                                 var active = id === activeProject;

@@ -904,6 +904,18 @@
                     suspended = false;
                     return true;
                 },
+                reconnectTask(id) {
+                    const pane = panes.get(id);
+                    if (!pane) return;
+                    if (suspended || pane.element.hidden) {
+                        if (!pane.loaded) return discard(id);
+                        pane.refreshPending = true;
+                    } else if (!pane.loaded) {
+                        // A cold launch offline has no editor yet. Retry just that pane.
+                        load(pane);
+                        layoutLoadingPanel(pane);
+                    }
+                },
                 refreshVisible() {
                     for (const pane of panes.values()) {
                         if (!pane.element.hidden && pane.loaded && !pane.request) load(pane);
