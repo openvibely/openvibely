@@ -40,14 +40,7 @@ func (s *ChannelStore) RemoveNativeChannels(ctx context.Context, project string,
 			if models.IsAggregateProject(d.Project) || (project != models.AllProjectsID && project != d.Project) {
 				return persistence.ErrProjectDenied
 			}
-			if _, err := xAdmin(ctx, q, d.Project, d.Connection); err != nil {
-				return err
-			}
-			var version int64
-			if err := q.QueryRowContext(ctx, `SELECT version FROM x_grants WHERE connection=?`, d.Connection).Scan(&version); err != nil || version != d.Version {
-				return channel.ErrConflict
-			}
-			if err := switchX(ctx, q, files, d.Connection, d.Revision, "disconnect"); err != nil {
+			if err := disconnectX(ctx, q, files, d); err != nil {
 				return err
 			}
 			if err := projectAudit(ctx, q, d.Project, actor.UserID, "channel.removed", d.Connection, `{}`); err != nil {

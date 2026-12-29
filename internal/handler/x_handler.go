@@ -24,7 +24,11 @@ func (h *Handler) selectedXAccounts(ctx context.Context, project string, selecti
 	available := make(map[string]service.XManage)
 	for _, a := range accounts {
 		c := a.Connection
-		available[pages.XAccountSelection(c.ID, c.Revision)] = service.XManage{Project: a.CardProject, Operation: "disconnect", Connection: c.ID, Revision: c.Revision}
+		key := pages.XAccountSelection(c.ID, c.Revision, a.AssignmentSetRevision)
+		available[key] = service.XManage{
+			Project: a.CardProject, Operation: "disconnect", Connection: c.ID,
+			Revision: c.Revision, AssignmentSetRevision: a.AssignmentSetRevision,
+		}
 	}
 	var out []service.XManage
 	for _, key := range selections {

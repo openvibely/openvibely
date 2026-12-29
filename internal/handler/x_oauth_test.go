@@ -293,7 +293,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.Equal(t, 1, strings.Count(body, `data-x-form class=`))
 		require.Contains(t, body, `onclick="openXConfigModal()"`)
 		for _, a := range accounts {
-			require.Contains(t, body, `data-card-select-id="channel:x:1:`+a.Connection.ID+`"`)
+			require.Contains(t, body, `data-card-select-id="channel:x:1:`+a.Connection.ID+":"+a.AssignmentSetRevision+`"`)
 		}
 		op := service.XManage{Operation: "assignment", Project: other.ID, Connection: accounts[0].Connection.ID, Revision: 1}
 		apply := func(status int) {
@@ -310,6 +310,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.NoError(t, err)
 		require.Len(t, list, 1)
 		require.Equal(t, op.Connection, list[0].Connection.ID)
+		sharedRevision := list[0].AssignmentSetRevision
 		op.Settings.Assignments[0] = persistence.XAssignmentEdit{Project: other.ID, Revision: list[0].Assignment.Revision}
 		apply(200)
 		list, err = h.xAccounts.List(ctx, other.ID)
@@ -318,6 +319,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		list, err = h.xAccounts.List(ctx, p.ID)
 		require.NoError(t, err)
 		require.Len(t, list, 2)
+		for _, revision := range []string{accounts[0].AssignmentSetRevision, sharedRevision} {
+			call("accounts"+query, `{"Operation":"disconnect","Connection":"`+op.Connection+`","Revision":1,"AssignmentSetRevision":"`+revision+`"}`, nil, 409)
+		}
 		// A stale destination must roll back the default and shared cap too.
 		before, err := db.XLoad(ctx, op.Connection)
 		require.NoError(t, err)
@@ -699,8 +703,8 @@ func testXHTTP(t *testing.T, origin, failure string) {
 			require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
 			return rec.Body.String()
 		}
-		selection := "channel:x:1:" + id
-		other := "channel:x:1:" + accounts[1].Connection.ID
+		selection := "channel:x:1:" + id + ":" + accounts[0].AssignmentSetRevision
+		other := "channel:x:1:" + accounts[1].Connection.ID + ":" + accounts[1].AssignmentSetRevision
 		cards := renderCards()
 		require.True(t, strings.Contains(cards, `data-card-select-id="`+selection+`"`) && strings.Contains(cards, `data-card-select-id="`+other+`"`))
 		require.True(t, strings.Contains(cards, "selection="+url.QueryEscape(selection)))
@@ -710,7 +714,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 			req := httptest.NewRequest("DELETE", "/channels/bulk"+query, strings.NewReader(string(body))).WithContext(ctx)
 			return h.handleChannelsBulkDelete(e.NewContext(req, httptest.NewRecorder()))
 		}
-		require.Error(t, bulk(selection, "channel:x:2:"+accounts[1].Connection.ID))
+		require.Error(t, bulk(selection, strings.Replace(other, "channel:x:1:", "channel:x:2:", 1)))
 		require.True(t, strings.Contains(renderCards(), selection))
 		if bearer == "" {
 			require.NoError(t, bulk(selection))
@@ -743,7 +747,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	require.Equal(t, other, o.ConnectionID)
 	if failure == "GET /2/activity/stream" && bearer != "" {
 		failRevoke.Store(true)
-		req := httptest.NewRequest("POST", "/channels/x/remove"+query+"&selection=channel:x:1:"+other, nil).WithContext(ctx)
+		req := httptest.NewRequest("POST", "/channels/x/remove"+query+"&selection="+url.QueryEscape("channel:x:1:"+other+":"+accounts[1].AssignmentSetRevision), nil).WithContext(ctx)
 		err := h.handleXRemove(e.NewContext(req, httptest.NewRecorder()))
 		require.ErrorContains(t, err, "disconnected locally")
 		grant, err := db.XLoad(ctx, other)

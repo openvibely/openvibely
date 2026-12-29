@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -121,10 +122,10 @@ func checkAllProjectsChannelBulkDelete(t *testing.T, h *Handler, e *echo.Echo, e
 		require.NoError(t, store.Assign(ctx, other.ID, bot.ID, true, false, 0))
 		keys = append(keys, "channel:account:1:"+bot.ID)
 	}
-	require.NoError(t, store.Assign(ctx, other.ID, accounts[0].Connection.ID, true, false, 0))
 	firstX := len(keys)
 	for _, account := range accounts {
-		keys = append(keys, "channel:x:1:"+account.Connection.ID)
+		require.NotEmpty(t, account.AssignmentSetRevision)
+		keys = append(keys, "channel:x:1:"+account.Connection.ID+":"+account.AssignmentSetRevision)
 	}
 	for _, project := range []string{projectID, other.ID} {
 		w := &models.WebhookEndpoint{ProjectID: project, Name: project}
@@ -167,8 +168,20 @@ func checkAllProjectsChannelBulkDelete(t *testing.T, h *Handler, e *echo.Echo, e
 	stale[0] = "channel:account:2:work"
 	remove(stale, 409)
 	stale[0] = keys[0]
-	stale[firstX] = "channel:x:2:" + accounts[0].Connection.ID
+	stale[firstX] = strings.Replace(keys[firstX], "channel:x:1:", "channel:x:2:", 1)
 	remove(stale, 409)
+	unchanged()
+	// Another admin assigns the first X account after the cards were loaded.
+	require.NoError(t, store.Assign(ctx, other.ID, accounts[0].Connection.ID, true, false, 0))
+	require.Contains(t, remove(keys, http.StatusConflict), "Refresh Channels")
+	req := httptest.NewRequest(http.MethodPost, "/channels/x/remove"+page+"&selection="+url.QueryEscape(keys[firstX]), nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	updated, err := store.XAssignmentSetRevision(ctx, accounts[0].Connection.ID)
+	require.NoError(t, err)
+	require.NotEqual(t, accounts[0].AssignmentSetRevision, updated)
+	keys[firstX] = "channel:x:1:" + accounts[0].Connection.ID + ":" + updated
 	unchanged()
 	if failRevoke {
 		body := remove(keys, http.StatusBadGateway)
