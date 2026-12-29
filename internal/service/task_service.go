@@ -629,6 +629,27 @@ func (s *TaskService) MoveTasksToActiveLane(ctx context.Context, projectID strin
 			return ErrTaskStillStopping
 		}
 	}
+	// A committed Active move is recoverable by the scheduler even if worker
+	// submission fails. Authorize the whole selection before making it runnable.
+	if s.workerSvc.runIdentities != nil {
+		var err error
+		ctx, err = s.workerSvc.submissionContext(ctx)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			task, err := s.repo.GetByID(ctx, id)
+			if err != nil {
+				return err
+			}
+			if task == nil || (!models.IsAggregateProject(projectID) && task.ProjectID != projectID) {
+				return ErrTaskNotFoundInProject
+			}
+			if err := s.workerSvc.checkRunPermission(ctx, *task); err != nil {
+				return err
+			}
+		}
+	}
 	admissions, err := s.repo.MoveTasksToActiveLane(ctx, projectID, moves, status)
 	if errors.Is(err, persistence.ErrActiveLaneLifecycleOwned) && len(moves) == 1 {
 		release() // lifecycle routing can reenter RunTask for this task

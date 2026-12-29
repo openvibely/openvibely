@@ -38,6 +38,9 @@ func TestBindTaskRechecksRequiredRoleTransactionally(t *testing.T) {
 				require.NoError(t, identities.BindTask(actor, task.ID))
 				return
 			}
+			moves := []persistence.ActiveLaneTaskMove{{ID: task.ID, ExpectedCategory: task.Category, ExpectedStatus: task.Status}}
+			_, err = NewTaskRepo(db, nil).MoveTasksToActiveLane(actor, task.ProjectID, moves, models.StatusPending)
+			require.ErrorIs(t, err, persistence.ErrProjectDenied)
 			require.ErrorIs(t, identities.BindTask(actor, task.ID), persistence.ErrProjectDenied)
 			saved, err := identities.TaskUser(ctx, task.ID)
 			require.NoError(t, err)

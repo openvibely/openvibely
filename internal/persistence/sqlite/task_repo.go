@@ -1641,6 +1641,12 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 				return nil, err
 			}
 		}
+		// Recheck against the current role and task settings under the write lock.
+		if actor, ok := models.PrincipalFromContext(ctx); ok {
+			if err := requireTaskRunRole(ctx, exec, actor.UserID, task.ProjectID, task.CreatedVia, task.HasGitAutomation()); err != nil {
+				return nil, err
+			}
+		}
 		if task.Hidden() {
 			// Only Details supplies the observed visibility. A stale board move must fail.
 			restored, err := restoreActiveSelection(persistence.WithActiveLaneExpectedState(ctx, move), exec, task.ID)

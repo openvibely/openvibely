@@ -92,6 +92,16 @@ func (w *WorkerService) checkRunPermission(ctx context.Context, task models.Task
 	return (&authz.Authorizer{Store: w.runAccess}).Require(ctx, task.ProjectID, permission)
 }
 
+func (w *WorkerService) submissionContext(ctx context.Context) (context.Context, error) {
+	if _, ok := models.PrincipalFromContext(ctx); !ok {
+		if !w.runAuthOff {
+			return ctx, authz.ErrDenied
+		}
+		ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	}
+	return ctx, nil
+}
+
 // SubmitAs saves the requesting principal before admitting ordinary queued work.
 // Queue recovery uses Submit and resolves this saved identity again at startup.
 func (w *WorkerService) SubmitAs(ctx context.Context, task models.Task) error {
@@ -102,11 +112,9 @@ func (w *WorkerService) SubmitAs(ctx context.Context, task models.Task) error {
 		w.Submit(task)
 		return nil
 	}
-	if _, ok := models.PrincipalFromContext(ctx); !ok {
-		if !w.runAuthOff {
-			return authz.ErrDenied
-		}
-		ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	ctx, err := w.submissionContext(ctx)
+	if err != nil {
+		return err
 	}
 	// Check the full run policy before changing the durable identity or queue.
 	// BindTask's editor check alone does not authorize merge/webhook work.
