@@ -747,10 +747,11 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 		</script>
 		<!-- Real-time chat updates via SSE (receives messages from Telegram, API, other tabs) -->
 		<script>
-			(function() {
+			(function bindChatEvents() {
 				var chatRoot = document.getElementById('chat-page-root');
 				if (!chatRoot) return;
 				var projectId = chatRoot.getAttribute('data-project-id');
+				chatRoot._resumeChat = bindChatEvents;
 
 				// Track exec IDs already displayed to avoid duplicates
 				window._chatKnownExecIds = window._chatKnownExecIds || {};
@@ -1891,9 +1892,14 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 // Only a deliberate picker change starts a separate navigation.
                 var emptyProject = '';
                 var pickedProject = '';
-                form.querySelector('#shared-chat-form-project-select')?.addEventListener('chat-select-change', function(event) {
-                    pickedProject = event.detail.value;
-                }, true);
+                var canOpen;
+                form._openChatDestination = function(project, usableDestination) {
+                    if (!emptyProject || hasDraft() || project === destination.value) return false;
+                    pickedProject = project;
+                    canOpen = usableDestination;
+                    resumeConversation();
+                    return true;
+                };
                 function hasDraft() {
                     return !!form.querySelector('ov-editor')?.value.trim() ||
                         !!form.querySelector('[data-pending-attachment]') ||
@@ -1905,11 +1911,14 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     // Recheck a restored empty Chat without hiding the live composer.
                     var restored = event?.type === 'openvibely:workspace-restored';
                     if (restored && (composer.inert || navigating || hasDraft() || !form.getClientRects().length)) return;
-                    var project = destination.value;
+                    if (form.closest('[data-retained-thread]')) return;
+                    var project = pickedProject || destination.value;
+                    var offline = pickedProject ? !canOpen(project) : form.dataset.destinationOffline === 'true';
                     // Refreshing the destination catalog can briefly mark the same
                     // selection pending. Only a changed or unavailable owner cancels its read.
-                    if (navigating && project === checked && !hasDraft() && form.dataset.destinationOffline !== 'true') return;
-                    if (!project || hasDraft() || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true') {
+                    if (navigating && project === checked && !hasDraft() && !offline) return;
+                    if (!project || hasDraft() || form.dataset.destinationCatalogPending === 'true' || offline) {
+                        if (hasDraft() || offline) pickedProject = '';
                         ++generation;
                         navigating = false;
                         request?.abort();
@@ -1932,27 +1941,38 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         await window.openVibelyNavigate(url, undefined, request.signal, undefined, {
                             replaceHistory: restored || pickedProject !== project, preserveOnError: true,
                             resolveChat: function(html) {
-                                if (token !== generation || !form.isConnected || destination.value !== project ||
+                                if (token !== generation || !form.isConnected || (pickedProject || destination.value) !== project ||
                                     !root.getClientRects().length) return false;
-                                if (hasDraft()) { showComposer(); return false; }
+                                if (hasDraft() || (pickedProject && !canOpen(project))) { pickedProject = ''; showComposer(); return false; }
                                 var doc = new DOMParser().parseFromString(html, 'text/html');
-                                if (doc.querySelector('#chat-page-root')) {
-                                    // Save the outgoing destination in both the form and its URL.
-                                    // Back can then restore it even after HTMX evicts the form.
-                                    if (emptyProject && pickedProject === project && !restored) {
-                                        destination.value = emptyProject;
-                                        var previous = new URL(location.href);
-                                        previous.searchParams.set('chat_project', emptyProject);
-                                        history.replaceState(history.state, '', previous);
-                                        // Keep HTMX's snapshot key aligned with the replaced entry.
-                                        try { sessionStorage.setItem('htmx-current-path-for-history', previous.pathname + previous.search); } catch (_) {}
+                                var existing = doc.querySelector('#chat-page-root');
+                                if (!existing && !doc.querySelector('#shared-chat-root')) { invalid = true; return false; }
+                                if (pickedProject) {
+                                    try { localStorage.setItem('ov.composer.destination.' + root.dataset.projectId, project); } catch (_) {}
+                                }
+                                if (existing) {
+                                    // Park the outgoing form with its original models and controls.
+                                    if (pickedProject) {
+                                        pickedProject = '';
+                                        checked = emptyProject;
+                                        showComposer();
                                     }
                                     return true;
                                 }
-                                if (doc.querySelector('#shared-chat-root')) {
-                                    emptyProject = project;
-                                    showComposer();
-                                } else invalid = true;
+                                emptyProject = project;
+                                if (pickedProject) {
+                                    pickedProject = '';
+                                    destination.value = project;
+                                    destination.dispatchEvent(new Event('change', {bubbles:true}));
+                                }
+                                // Key empty history entries by copy just like the retained form.
+                                var current = new URL(location.href);
+                                if (current.pathname === '/chat' && current.searchParams.get('project_id') === root.dataset.projectId) {
+                                    current.searchParams.set('chat_project', project);
+                                    history.replaceState(history.state, '', current);
+                                    try { sessionStorage.setItem('htmx-current-path-for-history', current.pathname + current.search); } catch (_) {}
+                                }
+                                showComposer();
                                 return false;
                             }
                         });
@@ -1961,7 +1981,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         if (token === generation && form.isConnected) {
                             if (restored) return;
                             checked = '';
-                            if (error?.name === 'AbortError') { showComposer(); return; }
+                            if (error?.name === 'AbortError') { pickedProject = ''; showComposer(); return; }
                             status.hidden = false;
                             status.style.display = 'flex';
                             spinner.style.display = "none";

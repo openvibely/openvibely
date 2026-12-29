@@ -1888,6 +1888,11 @@
                         }
                         return;
                     }
+                    // Keep the outgoing empty conversation intact while resolving a picker change.
+                    if (!projectSendPending && usableDestination(e.detail.value) && form._openChatDestination?.(e.detail.value, usableDestination)) {
+                        syncProjectLabel();
+                        return;
+                    }
                     if (newTask && !serverSelect) rememberProjectServer(e.detail.value);
                     if (destinationStorageKey && usableDestination(e.detail.value)) {
                         try { localStorage.setItem(destinationStorageKey, e.detail.value); } catch (_) {}
@@ -1914,7 +1919,12 @@
                 }
                 // Run after page-specific destination listeners and draft restoration are installed.
                 function applyDefaultDestination() {
-                    if (!form.isConnected || projectInput.value) return;
+                    if (!form.isConnected) return;
+                    if (projectInput.value) {
+                        // History HTML has no live request to finish a pending model load.
+                        if (form.id === 'shared-chat-form' && !modelRequest && form.dataset.destinationModelsPending === 'true') refreshProjectModels();
+                        return;
+                    }
                     var savedDestination = '';
                     try { if (destinationStorageKey) savedDestination = localStorage.getItem(destinationStorageKey) || ''; } catch (_) {}
                     var destination = usableDestination(savedDestination) ? savedDestination : projectSelect.dataset.defaultDestination;

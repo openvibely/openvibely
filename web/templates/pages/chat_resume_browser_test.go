@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-evicted", "reconnect", "draft", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
@@ -58,6 +58,13 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				}
 				if r.URL.Path == "/tasks/new" {
 					if r.URL.Query().Get("model_options") != "" || r.URL.Query().Get("agent_options") != "" {
+						if r.FormValue("project_id") == remoteID && mode == "switch" {
+							select {
+							case <-time.After(750 * time.Millisecond):
+							case <-r.Context().Done():
+								return
+							}
+						}
 						w.WriteHeader(204)
 						return
 					}
@@ -276,7 +283,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					require.Equal(t, int32(1), requests.Load())
 					return
 				}
-				b.evaluate(`window.beforeSwitch = history.length; 'ready'`)
+				b.evaluate(`window.localForm=document.getElementById('shared-chat-form');window.beforeSwitch = history.length; 'ready'`)
 				if mode == "draft" {
 					b.evaluate(`document.querySelector('#shared-chat-form ov-editor').value='keep my unsent message';'set'`)
 				}
@@ -291,19 +298,28 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("draft retained", `document.querySelector('#shared-chat-form ov-editor')?.value || ''`, "keep my unsent message")
 				} else {
 					b.waitFor("remote conversation resumed", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
-					if mode == "switch" || mode == "switch-evicted" {
+					if mode == "switch" || mode == "switch-html" || mode == "switch-evicted" {
+						b.waitFor("remote transcript mounted", `String(!document.querySelector('#chat-messages[data-transcript-hydrating]'))`, "true")
+						b.evaluate(`window.cloudForm=document.getElementById('chat-form');'saved'`)
 						require.Equal(t, "1", b.evaluate(`String(history.length - beforeSwitch)`))
+						if mode == "switch-html" {
+							b.evaluate(`window.clearRenderedThreads();htmx.config.historyCacheSize=1;'html only'`)
+						}
 						if mode == "switch-evicted" {
+							b.evaluate(`window.openVibelyThreadCache.clear();'cleared'`)
 							// Saving Cloud on Back evicts the previous empty page.
 							b.evaluate(`htmx.config.historyCacheSize = 1; 'limited'`)
 						}
 						b.evaluate(`history.back(); 'back'`)
 						b.waitFor("back restores empty Local Chat", `String(document.querySelector('#shared-chat-project')?.value === 'local-one' && document.querySelector('#shared-chat-composer')?.inert === false && document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending === 'false')`, "true")
 						require.Equal(t, mode == "switch-evicted", restoredFromServer.Load())
+						b.waitFor("Local Send unblocked", `String(document.getElementById('shared-chat-form')?._composerSendBlocked())`, "false")
+						require.Equal(t, mode == "switch", b.evaluate(`String(localForm === document.getElementById('shared-chat-form'))`) == "true")
 						require.Equal(t, "local-one", b.evaluate(`document.querySelector('#shared-chat-form-project-select').dataset.currentValue`))
 						require.Equal(t, remoteID, b.evaluate(`localStorage.getItem('ov.composer.destination.`+groupID+`')`))
 						b.evaluate(`history.forward(); 'forward'`)
 						b.waitFor("forward restores remote conversation", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
+						require.Equal(t, "true", b.evaluate(`String(cloudForm===document.getElementById('chat-form'))`))
 					}
 				}
 			})

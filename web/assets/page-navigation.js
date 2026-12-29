@@ -36,7 +36,7 @@
         if (target?.id !== 'main-content' || xhr !== currentPageRequest || !shouldSwap) return;
         const frame = target.querySelector(':scope > [data-chat-opening]');
         const shared = target.querySelector(':scope > #shared-chat-root');
-        if (frame || (shared && xhr._ovResolvingChat)) {
+        if (frame || (shared?.hasAttribute('data-chat-resolving') && xhr._ovResolvingChat)) {
             openingChat = {button: (frame || shared).querySelector('[aria-controls="chat-actions-menu"]'),
                 gutter: (frame || shared).querySelector('[data-chat-opening-gutter]')};
             frame?.remove();

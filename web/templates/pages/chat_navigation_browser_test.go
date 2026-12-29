@@ -29,7 +29,7 @@ func TestBrowserFunctional_ChatNavigationStateAndActiveStreamInChrome(t *testing
 		t.Fatalf("read pinned HTMX fixture: %v", err)
 	}
 
-	performanceScripts := `<script src="` + static.URL("task-mentions.js") + `"></script><script src="` + static.URL("chat-input-requests.js") + `"></script><script src="` + static.URL("thread-navigation.js") + `"></script><script src="` + static.URL("chat-virtual-list.js") + `"></script>`
+	performanceScripts := `<script src="` + static.URL("conversation-renderer.js") + `"></script><script src="` + static.URL("task-mentions.js") + `"></script><script src="` + static.URL("chat-input-requests.js") + `"></script><script src="` + static.URL("thread-navigation.js") + `"></script><script src="` + static.URL("chat-virtual-list.js") + `"></script>`
 
 	history := make([]models.Execution, 0, 14)
 	for i := 0; i < 14; i++ {
@@ -187,6 +187,7 @@ window.addEventListener('DOMContentLoaded', function() {
     await window.openVibelyNavigate('/chat?project_id=project-browser');
 	    await waitForChat('direct in-app return');
 	    assertComposerState('direct in-app return');
+    if (document.getElementById('message-input') !== draft) fail('direct return replaced the retained editor');
 	    await waitFor(function() { return rawStream() === 'héllo'; }, 'offset-aware direct-return stream catch-up');
     if (streamNode().getAttribute('data-initial-byte-length') !== '6') fail('direct-return stream offset was not advanced to six UTF-8 bytes');
     if (bottomDistance() > 1) fail('direct in-app return did not restore pinned bottom: ' + bottomDistance());
@@ -223,6 +224,8 @@ window.addEventListener('DOMContentLoaded', function() {
 	    await reportResult('progress', 'reading-state=' + JSON.stringify(readingState));
 	    await window.openVibelyNavigate('/other');
 	    await waitForOther();
+	    // A queued scroll from the last wheel gesture can arrive after parking.
+	    readingMessages.dispatchEvent(new Event('scroll'));
 	    var awayReadingState = window.getChatTranscriptScrollState('chat-scroll-project-browser');
 	    if (!awayReadingState || !awayReadingState.userScrolledUp || Math.abs(awayReadingState.scrollTop - 80) > 2) fail('navigation-away capture overwrote reading state: ' + JSON.stringify(awayReadingState));
 	    history.back();

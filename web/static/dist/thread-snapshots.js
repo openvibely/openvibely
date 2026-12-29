@@ -429,6 +429,7 @@
         discovery = null;
     }
     function clearChat(project) {
+        window.releaseChatThread?.(project);
         const key = threadKey(project, 'chat');
         pages.forEach((page, id) => { if (page.threadKey === key) pages.delete(id); });
         runs.forEach(run => { if (group(run) === key) discard(run); });

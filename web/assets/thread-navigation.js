@@ -183,8 +183,9 @@
             restore() {
                 main.append(...slot.childNodes);
                 host.remove();
+                main.querySelector('#chat-page-root')?._resumeChat?.();
                 restorePositions(main);
-                window._initThreadStreaming?.();
+                if (!main.querySelector('#chat-page-root')) window._initThreadStreaming?.();
                 main.querySelectorAll('[data-task-workspace-root]').forEach(root => root.dispatchEvent(new Event('task-pane-visibility')));
             },
             dispose() {
@@ -209,20 +210,40 @@
             drop(id);
         }
     }
+    // A shared empty draft belongs to a specific copy, never the unresolved
+    // workspace URL. Fresh workspace visits must still follow the latest preference.
+    function chatKey(main) {
+        const view = main.querySelector(':scope > #chat-page-root, :scope > #shared-chat-root');
+        if (!view || view.hasAttribute('data-chat-resolving')) return null;
+        const url = new URL('/chat', location.origin);
+        url.searchParams.set('project_id', view.dataset.projectId);
+        if (view.id === 'shared-chat-root') {
+            const project = view.querySelector('#shared-chat-project')?.value;
+            if (!project) return null;
+            url.searchParams.set('chat_project', project);
+        }
+        return key(url);
+    }
     function parkOutgoing(main, saveHistory = false) {
         if (main.querySelector(':scope > [data-workspace-tab-host]')) {
             if (saveHistory) keepOutgoingHistory(main);
             window.parkWorkspaceTabs?.(main, park);
             return;
         }
-        const view = main.querySelector('#task-thread-view');
-        const id = key(activeURL);
-        if (!view || !id || window.openVibelyTaskTabs?.ownsPane?.(view.dataset.taskId) || new URL(id, location.href).pathname !== '/tasks/' + encodeURIComponent(view.dataset.taskId) ||
+        const chat = chatKey(main);
+        const view = chat ? main.querySelector('#chat-page-root, #shared-chat-root') : main.querySelector('#task-thread-view');
+        const id = chat || key(activeURL);
+        if (!view || !id || (!chat && (window.openVibelyTaskTabs?.ownsPane?.(view.dataset.taskId) || new URL(id, location.href).pathname !== '/tasks/' + encodeURIComponent(view.dataset.taskId))) ||
             invalidatedViews.has(view) || view.closest('#settings-retained-workspace') ||
             main.querySelector('[data-transcript-hydrating], [data-prompt-history], dialog[open], [aria-busy=true].chat-input-container')) return;
+        if (view.id === 'chat-page-root') {
+            window.saveChatTranscriptScrollState?.('chat-scroll-' + view.dataset.projectId, view.querySelector('#chat-messages'), window._chatPageTracker);
+            window.saveChatDraftState?.(view);
+        } else if (chat) save(main);
         if (saveHistory) keepOutgoingHistory(main);
         drop(id);
-        const threadKey = cache?.threadKey(view.dataset.projectId, view.dataset.taskId) || id;
+        const project = view.querySelector('#shared-chat-project')?.value || view.dataset.projectId;
+        const threadKey = cache?.threadKey(project, chat ? 'chat' : view.dataset.taskId) || id;
         rendered.set(id, {...park(main), threadKey, time:Date.now()});
         trimRendered();
     }
@@ -237,6 +258,38 @@
         rendered.forEach((_, id) => drop(id));
         window.openVibelyTaskTabs?.clearInactive?.();
     };
+    // HTMX has saved the outgoing history entry by this point. Prefer its
+    // live counterpart even if the session-storage copy has been evicted.
+    function restoreChatHistory(event) {
+        const {historyElt:main, path} = event.detail;
+        if (event.defaultPrevented || main?.id !== 'main-content') return;
+        const id = key(path);
+        const target = new URL(path, location.href);
+        const chat = id && target.pathname === '/chat';
+        if (chat) { forgetExpired(); trimRendered(); }
+        const page = chat && rendered.get(id);
+        const entry = chat && (target.searchParams.has('chat_project') || event.type === 'htmx:historyCacheMiss') && entries.get(id);
+        if (!page && !entry) {
+            if (event.type !== 'htmx:historyCacheMiss' && chatKey(main)) parkOutgoing(main);
+            return;
+        }
+        event.preventDefault();
+        if (page) rendered.delete(id);
+        if (chatKey(main) || main.querySelector(':scope > [data-workspace-tab-host]')) parkOutgoing(main);
+        restoringEntry = entry || page;
+        try {
+            htmx.swap(main, page ? '' : entry.html, {swapStyle:'innerHTML', settleDelay:0});
+            page?.restore();
+        } finally { restoringEntry = null; }
+        try { sessionStorage.setItem('htmx-current-path-for-history', path); } catch (_) {}
+        htmx.trigger(document.body, 'htmx:historyRestore', event.detail);
+    }
+    document.addEventListener('htmx:historyCacheHit', restoreChatHistory);
+    document.addEventListener('htmx:historyCacheMiss', restoreChatHistory);
+    document.addEventListener('htmx:historyCacheMissLoad', event => {
+        const main = event.detail.historyElt;
+        if (main?.id === 'main-content' && chatKey(main)) parkOutgoing(main);
+    });
     document.addEventListener('htmx:historyRestore', () => drop(key(location.href)));
     document.addEventListener('workspace-task-removed', event => {
         const task = event.detail?.task_id;
@@ -341,14 +394,18 @@
         clearRefreshPreview?.();
         if (!pending && !historySnapshot) activeURL = location.pathname + location.search;
         const view = main.querySelector('#task-thread-view');
-        if (view && new URL(activeURL, location.href).pathname === '/tasks/' + encodeURIComponent(view.dataset.taskId)) { save(main); parkOutgoing(main); }
+        if (chatKey(main) || (view && new URL(activeURL, location.href).pathname === '/tasks/' + encodeURIComponent(view.dataset.taskId))) {
+            if (transcript(main)) save(main);
+            parkOutgoing(main);
+        }
         restoreSource(pending);
         pending = null;
         releaseHistorySnapshot();
     };
     function save(main) {
-        const id = key(activeURL);
-        const thread = transcript(main);
+        const shared = main.querySelector(':scope > #shared-chat-root');
+        const id = shared ? chatKey(main) : key(activeURL);
+        const thread = shared || transcript(main);
         if (!id || !thread || invalidatedViews.has(thread)) return;
         if (thread.querySelector('[data-prompt-history]')) { entries.delete(id); return; }
         // A half-rendered shell has no usable viewport. Keep the last complete
@@ -365,6 +422,7 @@
             if (seed) outputSeeds.set(pair.dataset.execId, seed);
         });
         const clone = main.cloneNode(true);
+        clone.querySelector('#chat-form')?.removeAttribute('inert');
         clone.querySelectorAll('[data-execution-pair]').forEach(pair => {
             const seed = outputSeeds.get(pair.dataset.execId);
             const node = pair.querySelector('.chat-stream-content');
@@ -488,8 +546,8 @@
         let bytes = overhead;
         strings.forEach(text => { bytes += text.length * 2; });
         entries.delete(id);
-        const project = thread.getAttribute('data-project-id') || main.querySelector('[data-project-id]')?.getAttribute('data-project-id') || document.getElementById('project-selector')?.value || '';
-        const task = thread.id === 'chat-page-root' ? 'chat' : thread.getAttribute('data-task-id');
+        const project = shared?.querySelector('#shared-chat-project')?.value || thread.getAttribute('data-project-id') || main.querySelector('[data-project-id]')?.getAttribute('data-project-id') || document.getElementById('project-selector')?.value || '';
+        const task = shared || thread.id === 'chat-page-root' ? 'chat' : thread.getAttribute('data-task-id');
         if (cache || bytes <= maxBytes) entries.set(id, { html: html, sources: sources, virtual: virtual, bytes: bytes, time: Date.now(),
             threadKey: cache && task ? cache.threadKey(project, task) : id, executionIDs: Array.from(retained),
             runKeys: sources.filter(source => source.liveKey).map(source => source.liveKey) });
@@ -519,6 +577,7 @@
             historySnapshot.setAttribute('hx-history', 'false');
         }
         const clone = main.cloneNode(true);
+        clone.querySelector('#chat-form')?.removeAttribute('inert');
         if (window.cloneVirtualChatRows) window.cloneVirtualChatRows(main, clone);
         historySnapshot.innerHTML = clone.innerHTML;
         main.removeAttribute('hx-history-elt');
@@ -554,7 +613,7 @@
             if (view?.id === 'task-thread-view') detail.xhr.setRequestHeader('X-OpenVibely-Thread-Refresh', 'true');
             return true;
         }
-        if (!main.querySelector(':scope > [data-workspace-tab-host]')) save(main);
+        if (!main.querySelector(':scope > [data-workspace-tab-host], :scope > #shared-chat-root')) save(main);
         forgetExpired();
         trimRendered();
         const entry = id && entries.get(id);
@@ -588,7 +647,8 @@
             if (page) {
                 if (main.childNodes.length) htmx.swap(main, '', {swapStyle:'innerHTML', settleDelay:0});
                 page.restore();
-                window.openVibelyTaskWorkspaces?.activate(main.querySelector('[data-task-workspace-root]'));
+                const workspace = main.querySelector('[data-task-workspace-root]');
+                if (workspace) window.openVibelyTaskWorkspaces?.activate(workspace);
                 // An existing transcript has already been positioned. Skip fresh-open pinning.
                 swap._ovThreadRefresh = true;
                 htmx.trigger(main, 'htmx:afterSwap', swap);
@@ -668,6 +728,7 @@
         view.setAttribute('hx-history', 'false');
         return cache.threadKey(view.dataset.projectId, view.dataset.taskId);
     }
+    window.releaseChatThread = project => invalidatePages(cache.threadKey(project, 'chat'));
     function invalidatePages(threadKey) {
         rendered.forEach((page, id) => { if (!threadKey || page.threadKey === threadKey) drop(id); });
         if (!threadKey) entries.clear();
@@ -725,6 +786,10 @@
     // its controllers. Settings owns a separate retained workspace.
     document.addEventListener('htmx:beforeSwap', event => {
         const detail = event.detail;
+        if (detail.xhr?._ovResolvingChat && detail.shouldSwap && !event.defaultPrevented && chatKey(detail.target)) {
+            parkOutgoing(detail.target, true);
+            return;
+        }
         if (!pending || pending.cached || pending.xhr !== detail.xhr || detail._ovCachedPreview ||
             detail.target?.id !== 'main-content' || !detail.shouldSwap || detail.xhr.status !== 200 ||
             event.defaultPrevented ||
