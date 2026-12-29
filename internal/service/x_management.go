@@ -453,7 +453,11 @@ func (x *XAccounts) reloadSettings(ctx context.Context, project string, g persis
 }
 
 func (x *XAccounts) finishDisconnect(ctx context.Context, project string, g persistence.XGrant) (map[string]bool, error) {
-	x.reconnectAlert(context.WithoutCancel(ctx), g.C, false)
+	// The local grant is already gone. Give each account its own cleanup
+	// deadline so closing the browser cannot interrupt revocation.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	x.reconnectAlert(ctx, g.C, false)
 	var t xToken
 	if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
 		return nil, channel.ErrTerminal
