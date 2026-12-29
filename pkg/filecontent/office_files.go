@@ -809,8 +809,8 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 					}
 				}
 			}
-			if token.Name.Local == "rPrChange" {
-				// The nested rPr in a formatting revision is the formatting before the change; skip it.
+			if token.Name.Local == "rPrChange" || token.Name.Local == "tcPrChange" {
+				// Formatting revisions contain previous properties, not the current preview state.
 				skipDepth = depth
 				continue
 			}
