@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/pkg/gitidentity"
 	"github.com/stretchr/testify/require"
@@ -72,6 +73,42 @@ func TestChannelProviderGitHubSelection(t *testing.T) {
 			require.Error(t, err, "the returned repository differs from the requested project URL")
 		})
 	}
+	t.Run("explicit replacement after deletion", func(t *testing.T) {
+		require.NoError(t, g.SaveGitHubChannel(ctx, GitHubChannel{Name: "retiring", Mode: "pat"}, "old", false))
+		var old GitHubChannel
+		for _, c := range g.GitHubChannels(ctx, "") {
+			if c.Name == "retiring" {
+				old = c
+			}
+		}
+		require.NotEmpty(t, old.ID)
+		project := &models.Project{Name: "Replacement", RepoURL: repoURL}
+		create, err := g.SelectGitHubChannel(ctx, "", repoURL, old.ID, "")
+		require.NoError(t, err)
+		require.NoError(t, env.Projects.Create(create, project))
+		require.NoError(t, router.DeleteNativeChannels(ctx, project.ID, []channel.Connection{{ID: old.ID, Revision: old.Revision}}, nil, nil, false))
+
+		calls = nil
+		for _, option := range g.GitHubChannels(ctx, project.ID) {
+			require.False(t, option.Selected)
+		}
+		_, err = gitidentity.Resolve(g.ProjectGitContext(ctx, project.ID))
+		require.ErrorIs(t, err, channel.ErrUnavailable, "do not fall back to the default token")
+		_, err = g.SelectGitHubChannel(ctx, project.ID, repoURL, "", "")
+		require.ErrorIs(t, err, channel.ErrUnavailable, "no implicit replacement")
+		_, err = g.SelectGitHubChannel(ctx, project.ID, repoURL, release.ID, old.ID)
+		require.ErrorContains(t, err, "Reopen Project Settings", "a form opened before deletion is stale")
+		require.Empty(t, calls)
+
+		edit, err := g.SelectGitHubChannel(ctx, project.ID, repoURL, release.ID, "")
+		require.NoError(t, err)
+		require.Equal(t, []string{"GET /repos/acme/tools Bearer release"}, calls)
+		require.NoError(t, env.Projects.UpdateSettings(edit, project))
+		identity, err := gitidentity.Resolve(g.ProjectGitContext(ctx, project.ID))
+		require.NoError(t, err)
+		require.Equal(t, "release", identity.Token)
+		require.ErrorIs(t, env.Projects.UpdateSettings(edit, project), channel.ErrConflict, "reject a replayed edit")
+	})
 	t.Run("same owner PAT rotation and default change", func(t *testing.T) {
 		created := &models.Project{Name: "Release", RepoURL: repoURL}
 		create, err := g.SelectGitHubChannel(ctx, "", repoURL, release.ID, "")
