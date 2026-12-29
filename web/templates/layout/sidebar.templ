@@ -1466,7 +1466,9 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             </div>
                         </li>
                         <li role="none" id="account-menu-membership" hidden>
-                            <input id="account-org-search" type="search" placeholder="Search organizations" aria-label="Search organizations" autocomplete="off" hidden/>
+                            <div class="ov-menu-search" hidden>
+                                <input id="account-org-search" type="search" placeholder="Search organizations" aria-label="Search organizations" aria-controls="account-org-list" autocomplete="off" autofocus/>
+                            </div>
                             <template id="account-org-template">
                                 <button type="button" role="menuitem" class="ov-menu-row ov-menu-option ov-menu-choice w-full">
                                     <span class="account-menu-mark" aria-hidden="true"></span>
@@ -1590,9 +1592,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
             #sidebar-user-menu .account-menu-profile {display:flex;align-items:center;gap:10px;padding:12px 16px;margin:-6px -6px 6px;border-bottom:1px solid oklch(var(--b3))}
             #account-menu-avatar {flex:none;width:29px;height:29px;font-size:11px}
             #account-menu-membership {margin:0 -6px 6px;padding:0 6px 6px;border-bottom:1px solid oklch(var(--b3))}
-            #account-org-search {display:block;box-sizing:border-box;width:calc(100% + 12px);margin:-6px -6px 6px;padding:12px;border:0;border-bottom:1px solid var(--ov-border-subtle);background:transparent;color:inherit;font:inherit}
-            #account-org-search:focus {outline:none;border-color:oklch(var(--p))}
-            #account-org-search[hidden], #account-org-list [hidden] {display:none}
+            #account-menu-membership .ov-menu-search {margin:-6px -6px 6px}
             #account-org-empty {padding:10px;opacity:.65}
             #account-org-list {max-height:30dvh;overflow-y:auto}
             .account-menu-mark {display:grid;place-items:center;flex:none;width:26px;height:26px;background:oklch(var(--p));color:oklch(var(--pc));font-size:11px;font-weight:650;border-radius:8px}
@@ -1641,6 +1641,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				(function() {
 					let revision = 0;
                     const search = document.getElementById('account-org-search');
+                    const searchRow = search.closest('.ov-menu-search');
                     const list = document.getElementById('account-org-list');
                     function filterOrganizations() {
                         const query = search.value.trim().toLowerCase();
@@ -1649,15 +1650,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         }
                         document.getElementById('account-org-empty').hidden = !!list.querySelector(':not([hidden]).ov-menu-row');
                     }
-                    if (search) {
-                        search.addEventListener('input', filterOrganizations);
-                        search.closest('[popover]').addEventListener('beforetoggle', event => {
-                            if (event.newState !== 'open' || search.hidden) return;
-                            search.value = '';
-                            filterOrganizations();
-                            list.scrollTop = 0;
-                        });
-                    }
+                    search.addEventListener('input', filterOrganizations);
+                    search.closest('[popover]').addEventListener('beforetoggle', event => {
+                        if (event.newState !== 'open' || searchRow.hidden) return;
+                        search.value = '';
+                        filterOrganizations();
+                        list.scrollTop = 0;
+                    });
                     const dialog = document.getElementById('account-org-dialog');
                     const form = dialog.querySelector('form');
                     const nameInput = form.elements.name;
@@ -1760,7 +1759,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const menu = data.org_menu || {};
                         const memberships = menu.memberships || (data.org_name ? [{id:data.org_id, name:data.org_name, role:data.role}] : []);
                         document.getElementById('account-menu-membership').hidden = !memberships.length;
-                        search.hidden = memberships.length < 2;
+                        searchRow.hidden = memberships.length < 2;
                         search.value = '';
                         const template = document.getElementById('account-org-template');
                         list.replaceChildren();

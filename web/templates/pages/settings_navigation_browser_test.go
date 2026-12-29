@@ -1128,11 +1128,12 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"/fixture/account", "account-org-menu", func(b *composerFocusCDP) {
 		b.waitFor("membership loaded", `String(document.querySelectorAll('#account-org-list .ov-menu-row').length)`, "1")
 		b.evaluate(`window.orgSearch=document.querySelector('#account-org-search');document.querySelector('#sidebar-user-menu-trigger').click();'opened'`)
-		b.waitFor("disabled create action and no search", `String(orgSearch.hidden && document.querySelector('#account-org-create:disabled').getClientRects().length>0)`, "true")
+		b.waitFor("disabled create action and no search", `String(!orgSearch.getClientRects().length && document.activeElement !== orgSearch && document.querySelector('#account-org-create:disabled').getClientRects().length>0)`, "true")
+		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();'closed'`)
 		multiple.Store(true)
 		b.evaluateAwait(`window.refreshAccount().then(()=>'refreshed')`)
-		b.waitFor("search shown for multiple memberships", `String(orgSearch.getClientRects().length>0)`, "true")
-		b.evaluate(`orgSearch.value=' AcME ';orgSearch.dispatchEvent(new Event('input'));'filtered'`)
+		b.click("#sidebar-user-menu-trigger")
+		b.typeText(" AcME ")
 		b.waitFor("matching organization only", `document.querySelector('#account-org-list').innerText.includes('My Organization')?'unfiltered':document.querySelector('#account-org-list .ov-menu-row:not([hidden]) .account-menu-organization')?.textContent`, "Acme Corp")
 		b.evaluate(`orgSearch.value='missing';orgSearch.dispatchEvent(new Event('input'));'filtered'`)
 		b.waitFor("empty results", `String(!document.querySelector('#account-org-empty').hidden)`, "true")
@@ -1164,6 +1165,14 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 			b.waitFor("avatar menu layout", `String(document.documentElement.hasAttribute('data-shell-frame'))`, strconv.FormatBool(view.width > 1024))
 			b.evaluate(`document.getElementById('project-selector-trigger').click();'opened'`)
 			b.waitFor("project picker open", `String(document.getElementById('project-selector-dialog').open)`, "true")
+			const searchStyle = `(() => {
+				const input = document.activeElement;
+				const style = getComputedStyle(input);
+				const row = getComputedStyle(input.closest('.ov-menu-search'));
+				return [style.borderBottom, style.outlineStyle, style.boxShadow, row.borderBottom].join('|');
+			})()`
+			b.waitFor("project search focused", `document.activeElement.id`, "project-selector-search")
+			focusedSearch := b.evaluate(searchStyle)
 			const otherProject = `[data-project-selector-option][data-project-id="p2"]`
 			hover(otherProject)
 			selected := b.evaluate(background(`[data-project-selector-option][aria-selected="true"]`))
@@ -1171,6 +1180,9 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 			b.evaluate(`document.getElementById('project-selector-dialog').close();'closed'`)
 
 			b.click("#sidebar-user-menu-trigger")
+			b.waitFor("organization search focused on open in "+view.theme, `document.activeElement.id`, "account-org-search")
+			b.click("#account-org-search")
+			b.waitFor("clicked search matches project picker in "+view.theme, searchStyle, focusedSearch)
 			const currentOrg = `#account-org-list [data-org-id="default"][aria-current="true"]`
 			const otherOrg = `#account-org-list [data-org-id="acme"][aria-current="false"]`
 			b.waitFor("no organization checkmark in "+view.theme, `getComputedStyle(document.querySelector('`+currentOrg+`'), '::after').content`, "none")
