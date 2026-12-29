@@ -231,6 +231,13 @@ func (a taskCategoryArgs) ref() TaskRef { return a.TaskRef }
 
 var actUpdateTaskCategory = defineAction("task.category", ownTaskRef[taskCategoryArgs], func(h *Handler, ctx context.Context, a taskCategoryArgs) (string, error) {
 	defer persistence.LockTaskSettings(a.TaskID)()
+	task, err := h.loadTask(ctx, a.TaskID)
+	if err != nil {
+		return "", err
+	}
+	if task.Hidden() {
+		return "", boardMoveError(service.ErrTaskHidden)
+	}
 	if a.Category == models.CategoryScheduled {
 		schedules, err := h.scheduleRepo.ListByTask(ctx, a.TaskID)
 		if err != nil {
@@ -249,10 +256,6 @@ var actUpdateTaskCategory = defineAction("task.category", ownTaskRef[taskCategor
 			return "", errNoModels
 		}
 	}
-	task, err := h.loadTask(ctx, a.TaskID)
-	if err != nil {
-		return "", err
-	}
 	if a.Category == models.CategoryActive && a.TargetStatus != "" {
 		moves, err := h.activeLaneTaskMoves(ctx, []string{a.TaskID}, a.ExpectedStates)
 		if err != nil {
@@ -266,7 +269,7 @@ var actUpdateTaskCategory = defineAction("task.category", ownTaskRef[taskCategor
 		}
 		return task.ProjectID, nil
 	}
-	return task.ProjectID, h.taskSvc.UpdateCategory(ctx, a.TaskID, a.Category)
+	return task.ProjectID, boardMoveError(h.taskSvc.UpdateCategory(ctx, a.TaskID, a.Category))
 })
 
 type taskStatusArgs struct {

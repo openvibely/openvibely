@@ -379,6 +379,9 @@ func (s *TaskService) ValidateTaskIDsForProject(ctx context.Context, projectID s
 		if task == nil || task.Category == models.CategoryChat || pageOwned {
 			return fmt.Errorf("%w: %s", ErrTaskNotFoundInProject, id)
 		}
+		if task.Hidden() {
+			return ErrTaskHidden
+		}
 	}
 	return nil
 }
@@ -689,7 +692,7 @@ func (s *TaskService) UpdateCategory(ctx context.Context, id string, category mo
 		applog.Infof("[task-svc] UpdateCategory error fetching previous task state: %v", err)
 		return err
 	}
-	if category == models.CategoryActive && previousTask != nil && previousTask.Hidden() {
+	if previousTask != nil && previousTask.Hidden() {
 		return ErrTaskHidden
 	}
 	if category != models.CategoryActive && previousTask != nil && previousTask.SwarmRole == models.SwarmRoleParent && s.swarmSvc != nil {

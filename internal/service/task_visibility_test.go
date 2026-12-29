@@ -33,6 +33,7 @@ func TestTaskVisibilityRestoreAndPurge(t *testing.T) {
 	require.NoError(t, svc.ArchiveTask(ctx, task.ID))
 	require.False(t, reload().Pinned)
 	require.ErrorIs(t, svc.RunTask(ctx, task.ID), ErrTaskHidden)
+	require.ErrorIs(t, svc.UpdateCategory(ctx, task.ID, models.CategoryBacklog), ErrTaskHidden)
 	require.ErrorIs(t, svc.PurgeTask(ctx, task.ID), ErrTaskVisibilityChanged)
 	require.NoError(t, svc.TrashTask(ctx, task.ID))
 	trashed := reload()

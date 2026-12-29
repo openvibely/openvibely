@@ -264,3 +264,29 @@ func TestTaskLifecycleStoppedTaskRestoresToActive(t *testing.T) {
 	require.Equal(t, models.CategoryActive, saved.Category)
 	require.Equal(t, models.StatusCancelled, saved.Status)
 }
+
+func TestTaskLifecycleStaleBoardMovesPreserveRestoreCategory(t *testing.T) {
+	for _, action := range []string{"archive", "trash"} {
+		t.Run(action, func(t *testing.T) {
+			h, e, _ := setupTestHandler(t)
+			backlog := func(task *models.Task) { task.Category = models.CategoryBacklog }
+			visible := createTask(t, h, "default", "Still visible", backlog)
+			hidden := createTask(t, h, "default", "Hidden in another tab", backlog)
+			postTaskLifecycle(t, e, hidden, action)
+			for _, category := range []string{"completed", "active", "scheduled"} {
+				form := url.Values{"project_id": {"default"}, "category": {category}}
+				assertCode(t, htmxPatch(e, "/tasks/"+hidden.ID+"/category", form), http.StatusConflict)
+				form.Set("task_ids", visible.ID+","+hidden.ID)
+				assertCode(t, htmxPatch(e, "/tasks/batch-category", form), http.StatusConflict)
+			}
+			postTaskLifecycle(t, e, hidden, "restore")
+			for _, id := range []string{visible.ID, hidden.ID} {
+				saved, err := h.taskRepo.GetByID(targetOwnerContext(t), id)
+				require.NoError(t, err)
+				require.NotNil(t, saved)
+				require.Equal(t, models.CategoryBacklog, saved.Category)
+				require.False(t, saved.Hidden())
+			}
+		})
+	}
+}
