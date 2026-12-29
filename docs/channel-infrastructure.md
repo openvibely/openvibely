@@ -1,5 +1,7 @@
 # Channel infrastructure and migrations 263–264
 
+This is the historical migration design. For current behavior, see [Channels setup and recovery](channels-setup-and-recovery.md).
+
 ## Baseline at `cd716fe18`
 
 The schema ended at 262. Migration 103 stores target kinds and one nonempty alias per project and platform. Migrations 161 and 195 add lookup and list indexes. Migration 172 carries X account and conversation context. Migration 224 separates verified identities and execution provenance from global sender lists. Migration 228 moved personal GitHub PATs to their users. Migration 249 stores publication review snapshots. Webhook task defaults extend through 261.

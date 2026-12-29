@@ -1,0 +1,235 @@
+package pages
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/a-h/templ"
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/layout"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func ch7BrowserSettings(t *testing.T, handle ...http.HandlerFunc) string {
+	t.Helper()
+	projects := []models.Project{models.AllProjectsOption(), {ID: "first", Name: "Studio"}, {ID: "second", Name: "Remote"}}
+	view := defaultChannelsSettingsView("first")
+	view.ManagedBots, view.NativeAvailable, view.ManageInbound = true, true, true
+	view.CurrentProjectName = "Studio"
+	view.Inbound = []channel.InboundSummary{{ID: "retryable", Provider: "slack", Project: "Studio", Connection: "One", Status: "pending", Attempts: 2, Retryable: true, Version: 4}, {ID: "blocked", Provider: "telegram", Project: "Studio", Connection: "Two", Status: "failed", Version: 2}}
+	for _, id := range []string{"one", "two"} {
+		name := id + strings.Repeat("workspace", 8)
+		view.NativeAccounts = append(view.NativeAccounts, service.NativeAccount{Connection: channel.Connection{ID: id, Provider: "slack", DisplayName: name, Account: "B200", Enabled: true, Revision: 5}, Assignment: channel.Assignment{Active: id == "one", Revision: 3}, Bot: &service.BotFields{Name: name, Mode: "manual", HasToken: true}})
+	}
+	mail := channel.Snapshot{Provider: "email", RequireRunAs: true, CanEditDefaults: true, Fields: channel.Fields("email")}
+	values := func(id string) map[string]channel.Effective {
+		v := map[string]channel.Effective{}
+		for k, field := range mail.Fields {
+			v[k] = channel.Document{}.Resolve(id, k, field)
+		}
+		return v
+	}
+	mail.Defaults = values("")
+	for _, id := range []string{"one", "two"} {
+		mail.Accounts = append(mail.Accounts, channel.AccountPolicy{ID: id, Name: id + "@example.org", Values: values(id)})
+	}
+	mail.Index()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		id := r.URL.Query().Get("project_id")
+		var content templ.Component
+		switch r.URL.Path {
+		case "/channels":
+			current := view
+			current.CurrentProjectID = id
+			content = SettingsContent(current)
+		case "/channels/inbound", "/channels/account":
+			if len(handle) == 0 {
+				http.NotFound(w, r)
+				return
+			}
+			handle[0](w, r)
+			return
+		case "/channels/permissions":
+			if r.URL.Query().Has("provider") {
+				assert.Contains(t, []string{"first", "second"}, id)
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode([]channel.Snapshot{mail})
+				return
+			}
+			content = ChannelPermissionsContent(projects, id)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		ctx := models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true})
+		if r.Header.Get("HX-Request") != "true" {
+			ctx = templ.WithChildren(ctx, content)
+			content = layout.Base("Channels", projects, id)
+		}
+		if err := content.Render(ctx, w); err != nil && r.Context().Err() == nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+func ch7BrowserViewport(b *composerFocusCDP, width int) {
+	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 760, "deviceScaleFactor": 1, "mobile": width < 500}, nil)
+}
+
+func TestCh7BrowserBulkLayout(t *testing.T) {
+	runComposerFocusCDP(t, chatNavigationChromePath(t), ch7BrowserSettings(t)+"/channels/permissions?project_id=first", "bulk-layout", func(b *composerFocusCDP) {
+		b.waitFor("permissions", `String(!!document.querySelector('.cp-field'))`, "true")
+		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(2)').click(); 'inbound'`)
+		for _, width := range []int{1280, 768, 375, 320} {
+			ch7BrowserViewport(b, width)
+			assert.Equal(t, "ok", b.evaluate(`(()=>{
+				const q=s=>document.querySelector('[data-permissions] '+s),box=()=>q('.cp-check').getBoundingClientRect(),initial=box();
+				q('.cp-check').click();
+				const bulk=q('[data-bulk]'),bounds=bulk.getBoundingClientRect(),issues=[];
+				if(initial.top!==box().top||initial.left!==box().left)issues.push('checkbox moved');
+				if(!bulk.querySelector('[aria-label="Run as for Allow all"]'))issues.push('missing Run as');
+				for(const el of bulk.querySelectorAll('button,select')){
+					const r=el.getBoundingClientRect();
+					if(r.top<bounds.top-1||r.bottom>bounds.bottom+1||r.right>bounds.right+1||r.left<bounds.left-1||!r.width)
+						issues.push([el.ariaLabel||el.textContent,r.left,r.top,r.width,r.height]);
+				}
+				q('.cp-check').click();
+				return issues.length?JSON.stringify([bounds,issues]):'ok';
+			})()`), "width %d", width)
+		}
+	})
+}
+
+func TestCh7BrowserConnectionLayout(t *testing.T) {
+	runComposerFocusCDP(t, chatNavigationChromePath(t), ch7BrowserSettings(t)+"/channels?project_id=first", "connection-layout", func(b *composerFocusCDP) {
+		b.waitFor("render", `document.readyState`, "complete")
+		require.Equal(t, "outbound-targets", b.evaluate(`document.querySelector('[data-channel-type]').dataset.channelType`))
+		for _, width := range []int{1280, 768, 375, 320} {
+			ch7BrowserViewport(b, width)
+			assert.Equal(t, "ok", b.evaluate(`(()=>{
+				const container=document.querySelector('#channels-container'),issues=[];
+				for(const card of container.querySelectorAll('[data-channel-type=slack]')) {
+					if(card.getBoundingClientRect().right>container.getBoundingClientRect().right+1||card.scrollWidth>card.clientWidth+1) issues.push([card.dataset.modal,card.clientWidth,card.scrollWidth,container.clientWidth]);
+					card.click();
+					const d=document.querySelector('dialog[open]'),f=d.querySelector('form'),box=d.querySelector('.modal-box');
+					if(d.id!==card.dataset.modal||d.id!=='account-'+f.elements.connection.value)return 'wrong account';
+					if(box.scrollWidth>box.clientWidth+1)issues.push(['modal',box.clientWidth,box.scrollWidth]);
+					d.close();
+				}
+				return issues.length?JSON.stringify(issues):'ok';
+			})()`), "width %d", width)
+		}
+	})
+}
+
+func TestCh7BrowserAssignmentAndQueue(t *testing.T) {
+	url := ch7BrowserSettings(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "first", r.URL.Query().Get("project_id"))
+		if r.URL.Path == "/channels/account" {
+			assert.Equal(t, "POST", r.Method)
+			for name, want := range map[string]string{"operation": "save", "provider": "slack", "connection": "two", "assigned": "on", "default": "on", "revision": "5", "assignment": "3"} {
+				assert.Equal(t, want, r.PostFormValue(name), name)
+			}
+			http.Error(w, "internal conflict", http.StatusConflict)
+			return
+		}
+		if r.Method == "GET" {
+			_ = InboundMessages("first", []channel.InboundSummary{{ID: "blocked", Provider: "telegram", Project: "Studio", Connection: "Two", Status: "failed", Version: 3}}).Render(r.Context(), w)
+			return
+		}
+		assert.Equal(t, "POST", r.Method)
+		switch r.PostFormValue("action") {
+		case "retry":
+			assert.Equal(t, "retryable", r.PostFormValue("id"))
+			assert.Equal(t, "4", r.PostFormValue("version"))
+			http.Error(w, "internal conflict", http.StatusConflict)
+		case "dismiss":
+			assert.Equal(t, "blocked", r.PostFormValue("id"))
+			assert.Equal(t, "3", r.PostFormValue("version"))
+			_ = InboundMessages("first", nil).Render(r.Context(), w)
+		default:
+			t.Error("unexpected queue action")
+		}
+	})
+	runComposerFocusCDP(t, chatNavigationChromePath(t), url+"/channels?project_id=first", "queue-assignment", func(b *composerFocusCDP) {
+		b.waitFor("render", `document.readyState`, "complete")
+		require.Equal(t, "ok", b.evaluate(`(()=>{
+			const q=s=>document.querySelector('#channels-container '+s);
+			const ids=Array.from(document.querySelectorAll('#channels-container [id]'),el=>el.id);
+			if(ids.length!==new Set(ids).size)return 'duplicate IDs '+ids.filter((id,i)=>ids.indexOf(id)!==i);
+			q('[data-modal=account-two]').click();
+			const form=q('#account-two form');
+			if(!q('#account-two').open||form.elements.assigned.checked||form.elements.default.checked)return 'assignment';
+			form.elements.assigned.click();form.elements.default.click();
+			form.querySelector('[value=save]').click();return 'ok';
+		})()`))
+		b.waitFor("account conflict", `document.querySelector('#account-two output').textContent`, "Connection changed. Refresh and try again.")
+		require.Equal(t, "true", b.evaluate(`String(document.querySelector('#account-two [name=default]').checked&&!document.querySelector('#account-one [name=default]').checked)`))
+		b.evaluate(`document.querySelector('#account-two').close();'closed'`)
+		ch7BrowserViewport(b, 375)
+		b.evaluate(`window.queueErrors=[];window.addEventListener('error',e=>queueErrors.push(e.message));'watch'`)
+		b.click(`#channel-inbound [value=retry]`)
+		b.waitFor("stale retry", `document.querySelector('#channel-inbound output').textContent`, "Message or access changed. Refresh to check the latest status.")
+		require.Equal(t, "2", b.evaluate(`String(document.querySelectorAll('#channel-inbound [value=dismiss]:enabled').length)`))
+		b.click(`#channel-inbound [hx-get]`)
+		b.waitFor("updated failure", `String(!!document.querySelector('#channel-inbound input[name=version][value="3"]')&&!document.querySelector('#channel-inbound [value=retry],.htmx-settling,.htmx-swapping'))`, "true")
+		b.click(`#channel-inbound [value=dismiss]`)
+		b.waitFor("dismissed", `document.querySelector('#channel-inbound h3').textContent`, "Failed Messages (0)")
+		require.Empty(t, b.evaluate(`queueErrors.join('; ')`))
+	})
+}
+
+func TestCh7BrowserNavigationAndKeyboard(t *testing.T) {
+	url := ch7BrowserSettings(t)
+	runComposerFocusCDP(t, chatNavigationChromePath(t), url+"/channels?project_id=first", "permission-nav", func(b *composerFocusCDP) {
+		b.waitFor("connections active", `String(!!document.querySelector('#appearance-settings-nav [data-nav-base="/channels"][aria-current=page]'))`, "true")
+		b.click(`#appearance-settings-nav [data-nav-base="/channels/permissions"]`)
+		ready := `String(location.pathname==='/channels/permissions'&&new URLSearchParams(location.search).get('project_id')==='first'&&!!document.querySelector('.cp-field')&&!document.querySelector('.htmx-settling,.htmx-swapping'))`
+		b.waitFor("permissions", ready, "true")
+		b.navigateHistory(-1)
+		b.waitFor("back to connections", `String(location.pathname==='/channels'&&!!document.querySelector('#channel-card-list')&&!document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
+		b.navigateHistory(1)
+		b.waitFor("forward to permissions", ready, "true")
+		key := func(key string, code int, text string) {
+			for _, event := range []string{"keyDown", "keyUp"} {
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": key, "code": key, "windowsVirtualKeyCode": code, "text": text}, nil)
+			}
+		}
+		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(2)').click();'inbound'`)
+		for _, width := range []int{1280, 768, 375, 320} {
+			ch7BrowserViewport(b, width)
+			b.evaluate(`document.querySelector('.cp-row:nth-child(2) .cp-check').focus();'focus'`)
+			key("Tab", 9, "")
+			require.Equal(t, "true", b.evaluate(`String(document.activeElement.matches('.cp-field[data-source-focus]')&&document.activeElement.getAttribute('aria-description').includes('Default list'))`))
+			key("Enter", 13, "\r")
+			b.waitFor("focused popup", `String(!!document.activeElement.closest('.cp-popup:popover-open'))`, "true")
+			assert.Equal(t, "ok", b.evaluate(`(()=>{const p=document.querySelector('.cp-popup'),r=p.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&p.scrollWidth<=p.clientWidth+1?'ok':JSON.stringify([r,p.clientWidth,p.scrollWidth])})()`), "width %d", width)
+			key("Escape", 27, "")
+			b.waitFor("escape restores field", `String(!document.querySelector('.cp-popup:popover-open')&&document.activeElement===document.querySelector('.cp-field'))`, "true")
+		}
+		require.Equal(t, "true", b.evaluate(`String(Array.from(document.querySelectorAll('.settings-mobile-nav [aria-current=page]')).some(el=>el.dataset.navBase==='/channels/permissions'&&el.offsetWidth))`))
+		loads := b.loads
+		b.evaluate(`const p=document.querySelector('[data-permissions] [data-project]');p.value='second';p.dispatchEvent(new Event('change'));'change'`)
+		b.waitForPageLoad(loads)
+		b.waitFor("second project", `String(new URLSearchParams(location.search).get('project_id')==='second'&&document.querySelector('[data-permissions] [data-project]')?.value==='second'&&!!document.querySelector('.cp-field'))`, "true")
+		b.click(`.settings-mobile-nav [data-nav-base="/channels"]`)
+		b.waitFor("mobile connections", `String(location.pathname==='/channels'&&new URLSearchParams(location.search).get('project_id')==='second'&&!!document.querySelector('#channel-card-list'))`, "true")
+	})
+	runComposerFocusCDP(t, chatNavigationChromePath(t), url+"/channels/permissions?project_id="+models.AllProjectsID, "permission-all", func(b *composerFocusCDP) {
+		b.waitFor("render", `document.readyState`, "complete")
+		require.Equal(t, "Choose a project", b.evaluate(`document.querySelector('[data-permissions] [data-table] p').textContent`))
+		require.Equal(t, ",first,second", b.evaluate(`Array.from(document.querySelector('[data-permissions] [data-project]').options,o=>o.value).join(',')`))
+	})
+}

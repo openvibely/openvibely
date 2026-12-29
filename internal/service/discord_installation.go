@@ -115,13 +115,20 @@ func discordLookupError(err error) error {
 		return channel.ErrUnavailable
 	}
 	var rest *discordgo.RESTError
-	if errors.As(err, &rest) && rest.Response != nil && (rest.Response.StatusCode == http.StatusForbidden || rest.Response.StatusCode == http.StatusNotFound) {
-		return channel.ErrUnavailable
+	if errors.As(err, &rest) && rest.Response != nil {
+		switch rest.Response.StatusCode {
+		case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound:
+			return channel.ErrUnavailable
+		case http.StatusUnauthorized:
+			// Block sends until reconnect without discarding pending intake.
+			return channel.ErrAuthentication
+		}
 	}
 	if delay := discordReadError(err); delay != channel.ErrUnavailable {
 		return delay
 	}
-	return errors.New("Discord lookup failed")
+	// No message was sent. Use the queue default delay for transport errors.
+	return channel.RetryAfter{}
 }
 
 func (s *DiscordService) recordDiscordDenial(ctx context.Context, id string) {
@@ -416,7 +423,10 @@ func (s *DiscordService) discordDestination(ctx context.Context, sess *discordgo
 			return a.Target, "", s.ValidateMember(ctx, "outbound.channel", a.Target)
 		}
 		parent, err := s.DiscordThreadParent(ctx, a.Thread)
-		if err != nil || parent != a.Target {
+		if err != nil {
+			return "", "", err
+		}
+		if parent != a.Target {
 			return "", "", channel.ErrUnavailable
 		}
 		return a.Thread, "", nil
@@ -433,6 +443,9 @@ func (s *DiscordService) discordDestination(ctx context.Context, sess *discordgo
 			ch, err = discordChannel(ctx, sess, a.DiscordConversation)
 		} else {
 			ch, err = sess.UserChannelCreate(a.Target, discordgo.WithContext(ctx))
+		}
+		if a.DiscordConversation != "" && err != nil {
+			return "", "", err
 		}
 		if err != nil || !discordDMMatches(ch, a.Target) {
 			return "", "", discordReadError(err)

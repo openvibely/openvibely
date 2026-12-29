@@ -17,6 +17,7 @@ type taskPublicationRepositoryProvider interface {
 }
 
 type publicationRepository struct {
+	FullName      string `json:"full_name"`
 	ID            int64  `json:"id"`
 	URL           string `json:"html_url"`
 	DefaultBranch string `json:"default_branch"`
