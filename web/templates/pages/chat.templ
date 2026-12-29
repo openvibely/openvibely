@@ -345,7 +345,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					window.chatDraftStorageKey = function(root) {
 						root = root || document.getElementById('chat-page-root');
 						var pid = root ? (root.getAttribute('data-project-id') || '') : '';
-						return pid ? (window.openVibelyWorkspacePrefix || '') + 'chat-draft-' + pid : '';
+						return window.ovChatDrafts.key(pid);
 					};
 					window.saveChatDraftState = function(root) {
 						root = root || document.getElementById('chat-page-root');
@@ -356,16 +356,14 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 							clearTimeout(window._chatDraftSaveTimers[key]);
 							delete window._chatDraftSaveTimers[key];
 						}
-						if (input.value.trim() !== '') localStorage.setItem(key, input.value);
-						else localStorage.removeItem(key);
-						return true;
+						return window.ovChatDrafts.save(key, input.value);
 					};
 					window.restoreChatDraftState = function(root) {
 						root = root || document.getElementById('chat-page-root');
 						var key = window.chatDraftStorageKey(root);
 						var input = root ? root.querySelector('#message-input') : null;
 						if (!key || !input) return false;
-						var saved = localStorage.getItem(key) || '';
+						var saved = window.ovChatDrafts.read(root.dataset.projectId, root.querySelector('[data-destination-scope]')?.dataset.destinationScope);
 						if (saved.trim() !== '') {
 							input.value = saved;
 							if (window.syncChatComposerHeight) window.syncChatComposerHeight(input);
@@ -381,7 +379,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 							clearTimeout(window._chatDraftSaveTimers[key]);
 							delete window._chatDraftSaveTimers[key];
 						}
-						localStorage.removeItem(key);
+						window.ovChatDrafts.save(key, '');
 						if (input) {
 							input.value = '';
 							if (window.syncChatComposerHeight) window.syncChatComposerHeight(input);
@@ -1863,36 +1861,27 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     composer.before(opening);
                 }
                 var editor = form.querySelector('#shared-chat-input');
-                function draftKey() {
-                    return (window.openVibelyWorkspacePrefix || '') + 'openvibely.empty-chat.' + JSON.stringify([root.dataset.projectId, destination.value]);
-                }
-                // The normal composer emits input when a send is accepted or the user clears the editor.
+                var drafts = window.ovChatDrafts;
                 var savedKey;
                 function saveDraft() {
-                    if (!destination.value) return;
-                    try {
-                        var key = draftKey();
-                        if (editor.value) sessionStorage.setItem(key, editor.value);
-                        else sessionStorage.removeItem(key);
-                        // A deliberate server change carries the current draft with it.
-                        if (savedKey && savedKey !== key) sessionStorage.removeItem(savedKey);
-                        savedKey = key;
-                    } catch (_) {}
+                    var key = drafts.key(destination.value);
+                    if (!drafts.save(key, editor.value)) return;
+                    // Retire the source only after successfully transferring its text.
+                    if (savedKey && savedKey !== key) drafts.save(savedKey, '');
+                    savedKey = key;
                 }
                 editor.addEventListener('input', saveDraft);
                 destination.addEventListener('change', function() {
-                    if (editor.value && destination.value && savedKey !== draftKey()) {
+                    if (editor.value && destination.value && savedKey !== drafts.key(destination.value)) {
                         if (!restoreDraft(true)) saveDraft();
                     }
                 });
                 function restoreDraft(switching = false) {
-                    if ((!switching && editor.value) || !destination.value) return false;
-                    var key = draftKey();
-                    var text;
-                    try { text = sessionStorage.getItem(key); } catch (_) { return false; }
+                    if (!switching && editor.value) return false;
+                    var text = drafts.read(destination.value, root.dataset.projectId);
                     if (!text) return false;
                     // Keep the outgoing draft when the destination has its own reply.
-                    savedKey = key;
+                    savedKey = drafts.key(destination.value);
                     editor.value = text;
                     editor.dispatchEvent(new Event('input', {bubbles:true}));
                     return true;

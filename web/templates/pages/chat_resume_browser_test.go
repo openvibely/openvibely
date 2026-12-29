@@ -19,11 +19,12 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "existing-legacy", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
 			movingDraft := mode == "draft-reload" || mode == "draft-back"
+			existingDraft := mode == "existing-reload" || mode == "existing-back" || mode == "existing-conflict" || mode == "existing-legacy"
 			var requests atomic.Int32
 			var restoredFromServer atomic.Bool
 			release := make(chan struct{}, 1)
@@ -285,18 +286,41 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				b.evaluate(`window.localForm=document.getElementById('shared-chat-form');window.beforeSwitch = history.length; 'ready'`)
-				if movingDraft {
+				if movingDraft || existingDraft {
+					if mode == "existing-conflict" {
+						b.evaluate(`localStorage.setItem('chat-draft-` + remoteID + `','Independent Cloud reply');'saved'`)
+					}
 					b.evaluate(`document.getElementById('shared-chat-input').focus();'ready'`)
 					b.typeText("Move my draft")
 					b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'}}));'selected'`)
 					b.waitFor("draft moved to Cloud", `document.getElementById('shared-chat-project').value`, remoteID)
 					require.Equal(t, "0", b.evaluate(`String(history.length-beforeSwitch)`))
-					if mode == "draft-reload" {
+					if mode == "existing-conflict" {
+						require.Equal(t, "Independent Cloud reply", b.evaluate(`document.getElementById('shared-chat-input').value`))
+						require.Equal(t, "Move my draft", b.evaluate(`localStorage.getItem('chat-draft-local-one')`))
+					}
+					if mode == "existing-legacy" {
+						b.evaluate(`localStorage.removeItem('chat-draft-` + remoteID + `');sessionStorage.setItem('openvibely.empty-chat.'+JSON.stringify(['` + groupID + `','` + remoteID + `']),'Legacy Cloud reply');'seeded'`)
+					}
+					if mode != "draft-back" && mode != "existing-back" {
 						b.reload()
 					} else {
 						b.evaluate(`window.openVibelyNavigate('/tasks/new?project_id=` + groupID + `');'leaving'`)
 						b.waitFor("new task", `String(!!document.getElementById('task-thread-form'))`, "true")
 						b.evaluate(`window.openVibelyThreadCache.clear();htmx.config.historyCacheSize=1;history.back();'back'`)
+					}
+					if existingDraft {
+						b.waitFor("existing Cloud conversation", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
+						expected := "Move my draft"
+						if mode == "existing-conflict" {
+							expected = "Independent Cloud reply"
+						}
+						if mode == "existing-legacy" {
+							expected = "Legacy Cloud reply"
+						}
+						require.Equal(t, expected, b.evaluate(`document.getElementById('message-input').value`))
+						require.Equal(t, mode == "existing-back", restoredFromServer.Load())
+						return
 					}
 					b.waitFor("restored composer ready", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
 					require.Equal(t, remoteID, b.evaluate(`document.getElementById('shared-chat-project').value`))

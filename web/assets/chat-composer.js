@@ -1,3 +1,31 @@
+// Empty and established Chat share the concrete project's draft across navigation.
+window.ovChatDrafts = {
+    key(project) {
+        return project ? (window.openVibelyWorkspacePrefix || '') + 'chat-draft-' + project : '';
+    },
+    save(key, text) {
+        if (!key) return false;
+        try {
+            if (text.trim()) localStorage.setItem(key, text);
+            else localStorage.removeItem(key);
+            return true;
+        } catch (_) { return false; }
+    },
+    read(project, scope) {
+        const key = this.key(project);
+        if (!key) return '';
+        try {
+            const saved = localStorage.getItem(key);
+            if (saved || !scope) return saved || '';
+            // Import a previous empty Chat draft only if no reply already exists.
+            const legacy = (window.openVibelyWorkspacePrefix || '') + 'openvibely.empty-chat.' + JSON.stringify([scope, project]);
+            const text = sessionStorage.getItem(legacy);
+            if (text && this.save(key, text)) sessionStorage.removeItem(legacy);
+            return text || '';
+        } catch (_) { return ''; }
+    }
+};
+
 			// Shared, swap-safe composer focus lifecycle for Chat and task Threads.
 			if (!window._openVibelyComposerFocusReady) {
 				window._openVibelyComposerFocusReady = true;
