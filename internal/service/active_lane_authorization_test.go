@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -42,6 +43,29 @@ func TestActiveLaneChecksEntireSelectionBeforeActivation(t *testing.T) {
 		}
 	}
 	id := moves[1].ID
+	t.Run("direct Run leaves restricted tasks unchanged", func(t *testing.T) {
+		before, err := env.Tasks.GetByID(owner, id)
+		require.NoError(t, err)
+		require.ErrorIs(t, tasks.RunTask(actor, id), authz.ErrDenied)
+		after, err := env.Tasks.GetByID(owner, id)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+		require.Zero(t, worker.QueueSize())
+	})
+	t.Run("direct Run rechecks settings after follow-up lookup", func(t *testing.T) {
+		task := models.Task{ProjectID: "default", Title: "Settings changed", Prompt: "review", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+		require.NoError(t, env.Tasks.Create(owner, &task))
+		runner := NewTaskService(env.Tasks, nil, worker)
+		runner.SetQueuedTaskThreadFollowupHook(func(_ context.Context, id string) (bool, error) {
+			return false, env.Tasks.UpdateAutoMerge(owner, id, true, "main")
+		})
+		require.ErrorIs(t, runner.RunTask(actor, task.ID), authz.ErrDenied)
+		got, err := env.Tasks.GetByID(owner, task.ID)
+		require.NoError(t, err)
+		require.Equal(t, models.CategoryCompleted, got.Category)
+		require.Equal(t, models.StatusCompleted, got.Status)
+		require.Zero(t, worker.QueueSize())
+	})
 	for _, action := range []string{"archive", "trash"} {
 		changed, err := env.Tasks.SetTaskVisibility(owner, "default", id, action)
 		require.NoError(t, err)

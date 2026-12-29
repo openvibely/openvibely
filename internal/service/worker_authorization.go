@@ -102,6 +102,19 @@ func (w *WorkerService) submissionContext(ctx context.Context) (context.Context,
 	return ctx, nil
 }
 
+// authorizeSubmission checks the requesting principal before a manual run
+// changes task state, and again when the worker accepts the request.
+func (w *WorkerService) authorizeSubmission(ctx context.Context, task models.Task) (context.Context, error) {
+	if w == nil || w.runIdentities == nil {
+		return ctx, nil
+	}
+	ctx, err := w.submissionContext(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	return ctx, w.checkRunPermission(ctx, task)
+}
+
 // SubmitAs saves the requesting principal before admitting ordinary queued work.
 // Queue recovery uses Submit and resolves this saved identity again at startup.
 func (w *WorkerService) SubmitAs(ctx context.Context, task models.Task) error {
@@ -112,13 +125,8 @@ func (w *WorkerService) SubmitAs(ctx context.Context, task models.Task) error {
 		w.Submit(task)
 		return nil
 	}
-	ctx, err := w.submissionContext(ctx)
+	ctx, err := w.authorizeSubmission(ctx, task)
 	if err != nil {
-		return err
-	}
-	// Check the full run policy before changing the durable identity or queue.
-	// BindTask's editor check alone does not authorize merge/webhook work.
-	if err := w.checkRunPermission(ctx, task); err != nil {
 		return err
 	}
 	// Serialize binding with admission so a duplicate cannot replace the queued

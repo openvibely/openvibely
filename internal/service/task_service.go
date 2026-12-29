@@ -1183,6 +1183,10 @@ func (s *TaskService) RunTask(ctx context.Context, id string) error {
 	if task.Hidden() {
 		return ErrTaskHidden
 	}
+	ctx, err = s.workerSvc.authorizeSubmission(ctx, *task)
+	if err != nil {
+		return err
+	}
 	// Use board activation for shared workers. It checks capacity atomically
 	// when setting pending and restores the previous lane on rejection.
 	if task.SharedWorker() {
@@ -1235,6 +1239,10 @@ func (s *TaskService) RunTask(ctx context.Context, id string) error {
 	if task.Hidden() {
 		return ErrTaskHidden
 	}
+	ctx, err = s.workerSvc.authorizeSubmission(ctx, *task)
+	if err != nil {
+		return err
+	}
 	if task.Category != models.CategoryActive && task.Category != models.CategoryScheduled {
 		if err := s.repo.UpdateCategory(ctx, id, models.CategoryActive); err != nil {
 			applog.Infof("[task-svc] RunTask error updating category: %v", err)
@@ -1246,15 +1254,6 @@ func (s *TaskService) RunTask(ctx context.Context, id string) error {
 	if task.Category == models.CategoryScheduled && !task.LegacySwarmParent() {
 		if s.workerSvc == nil {
 			return errors.New("worker service unavailable")
-		}
-		if s.workerSvc.runIdentities != nil {
-			ctx, err = s.workerSvc.submissionContext(ctx)
-			if err != nil {
-				return err
-			}
-			if err := s.workerSvc.checkRunPermission(ctx, *task); err != nil {
-				return err
-			}
 		}
 		admission, err := s.repo.ReserveScheduledRun(ctx, id)
 		if err != nil || admission == nil {

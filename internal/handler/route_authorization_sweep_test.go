@@ -195,7 +195,7 @@ func sweepRegisteredRoutes(t *testing.T, role string) {
 	require.NoError(t, err)
 	require.Equal(t, task.Title, storedTask.Title)
 	require.Equal(t, models.StatusPending, storedTask.Status)
-	require.Equal(t, models.CategoryBacklog, storedTask.Category)
+	require.Equal(t, models.CategoryScheduled, storedTask.Category)
 	storedSchedule, err := tc.stores.Schedules.GetByID(ctx, schedule.ID)
 	require.NoError(t, err)
 	require.NotNil(t, storedSchedule)
