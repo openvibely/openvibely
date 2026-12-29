@@ -155,9 +155,6 @@
   opacity: 0.65;
   text-align: center;
 }
-.ov-model-picker button:focus-visible {
-  outline: none;
-}
 
 .ov-mp-effort {
   padding: 8px 12px;

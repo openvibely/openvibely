@@ -56,6 +56,26 @@
   speedBox.hidden = true;
   status.setAttribute("role", "status");
 
+  // A model and its favorite action share a row but restore focus independently.
+  const modelUI = window.ovMenuController.searchable({
+    search, list,
+    options: () => list.querySelectorAll("button"),
+    key: button => button.dataset.model != null
+      ? "model:" + button.dataset.model
+      : "favorite:" + button.dataset.id,
+  });
+  const providerUI = window.ovMenuController.searchable({
+    search, list: railTabs,
+    options: () => railTabs.children,
+    key: button => button.dataset.tab,
+  });
+  const settingsUI = window.ovMenuController.searchable({
+    search,
+    options: () => panel.querySelectorAll(".ov-mp-effort :is(button, input), .ov-mp-speed button"),
+    key: control => (speedBox.contains(control) ? "speed:" : "effort:") +
+      (control.getAttribute("role") || control.type),
+  });
+
   // WebKit can miss native wheel scrolling in floating menus. Keep vertical
   // gestures inside both the model list and the icon rail, including at ends.
   for (const scrollList of [list, railTabs]) {
@@ -1039,8 +1059,7 @@
     if (activeTab === tab && !clearSearch) return;
     activeTab = tab;
     list.scrollTop = 0;
-    renderRail();
-    renderList();
+    renderChoices();
   }
   function row(m, target) {
     const r = el("div", "ov-menu-row ov-mp-row");
@@ -1063,8 +1082,7 @@
         const desired = !favorites[m.id];
         if (desired) favorites[m.id] = true;
         else delete favorites[m.id];
-        renderRail();
-        renderList();
+        renderChoices();
         position();
         const nextStars = [...panel.querySelectorAll(".ov-mp-star")];
         const focusTarget =
@@ -1083,8 +1101,7 @@
             "Could not save favorites. Reopen the picker to retry.";
           if (active) {
             status.textContent = favoritesError;
-            renderRail();
-            renderList();
+            renderChoices();
           }
         });
       };
@@ -1131,7 +1148,6 @@
     if (!manageBtn.innerHTML && icons.__manage) {
       manageBtn.innerHTML = icons.__manage;
     }
-    const scroll = railTabs.scrollTop;
     const all = pickerChoices(active);
     const listProviders = providers(all);
     if (activeTab !== "pins" && !listProviders.includes(activeTab)) {
@@ -1160,6 +1176,7 @@
       return;
     }
     iconsLoaded = hasIcons;
+    const previous = providerUI.snapshot();
     railTabs.replaceChildren();
 
     const pinsBtn = el("button", "ov-mp-rail-btn");
@@ -1193,39 +1210,23 @@
       railTabs.append(b);
     });
     syncRailSelection();
-    railTabs.scrollTop = scroll;
+    providerUI.restore(previous);
+  }
+  function renderChoices() {
+    if (!active) return;
+    renderRail();
+    modelUI.refresh(renderList);
   }
   function renderList() {
-    if (!active) return;
-    const scroll = list.scrollTop,
-      all = pickerChoices(active).filter((m) => !m.hidden),
-      q = search.value.trim().toLowerCase();
-    const focused = list.contains(document.activeElement)
-      ? document.activeElement
-      : null;
-    function restoreListPosition() {
-      list.scrollTop = scroll;
-      if (!focused) return;
-      const pick = focused.matches(".ov-mp-pick");
-      const id = pick ? focused.dataset.model : focused.dataset.id;
-      const replacement = [
-        ...list.querySelectorAll(pick ? ".ov-mp-pick" : ".ov-mp-star"),
-      ].find(
-        (button) =>
-          (pick ? button.dataset.model : button.dataset.id) === id &&
-          !button.disabled,
-      );
-      // Preserve the same action on the same model. If it disappeared, return
-      // to search rather than leaving keyboard focus on the page body.
-      (replacement || search).focus({ preventScroll: true });
-    }
+    const all = pickerChoices(active).filter((m) => !m.hidden),
+      q = search.value.trim();
     list.replaceChildren();
     clear.hidden = !q;
     if (q) {
+      // Search the full catalog before building rows, including account metadata.
+      const contains = window.ovMenuController.searchPattern(q);
       const matches = all.filter((m) =>
-        (m.name + " " + m.displayName + " " + m.account + " " + m.provider + " " + m.model + " " + m.detail)
-          .toLowerCase()
-          .includes(q),
+        contains.test([m.name, m.displayName, m.account, m.provider, m.model, m.detail].join(" ")),
       );
       matches.sort((a, b) => {
         if (a.provider && b.provider) return compareModelDisplayNames(a, b);
@@ -1234,7 +1235,6 @@
       matches.forEach((m) => row(m, list));
       if (!matches.length)
         list.append(el("div", "ov-mp-empty", "No matching models"));
-      restoreListPosition();
       return;
     }
     if (activeTab === "pins") {
@@ -1257,38 +1257,19 @@
       if (!group.length)
         list.append(el("div", "ov-mp-empty", "No models for this provider"));
     }
-    restoreListPosition();
-  }
-  function preserveControlFocus(container) {
-    const focused = container.contains(document.activeElement)
-      ? document.activeElement
-      : null;
-    const selector =
-      focused &&
-      ['input[type="range"]', ".ov-mp-reset", ".ov-mp-fast-toggle"].find(
-        (selector) => focused.matches(selector),
-      );
-    return () => {
-      if (!selector || panel.hidden) return;
-      const replacement = container.querySelector(selector);
-      const target =
-        replacement && !replacement.disabled && replacement.getClientRects().length
-          ? replacement
-          : search;
-      target.focus({ preventScroll: true });
-    };
   }
   function renderEffort() {
-    const restoreFocus = preserveControlFocus(effortBox);
-    renderSpeed();
+    settingsUI.refresh(() => {
+      renderSpeed();
+      renderReasoning();
+    });
+    if (!panel.hidden) position();
+  }
+  function renderReasoning() {
     effortBox.replaceChildren();
     const m = active && current(active);
     effortBox.hidden = !m?.levels.length;
-    if (effortBox.hidden) {
-      restoreFocus();
-      if (!panel.hidden) position();
-      return;
-    }
+    if (effortBox.hidden) return;
     const s = state(active),
       override = field(active).value,
       value = override || m.defaultEffort;
@@ -1346,18 +1327,12 @@
       ticks.append(el("span", "", v ? label(v) : "Default")),
     );
     effortBox.append(head, slider, ticks);
-    restoreFocus();
-    if (!panel.hidden) position();
   }
   function renderSpeed() {
-    const restoreFocus = preserveControlFocus(speedBox);
     speedBox.replaceChildren();
     const m = active && current(active);
     speedBox.hidden = !m?.fast;
-    if (speedBox.hidden) {
-      restoreFocus();
-      return;
-    }
+    if (speedBox.hidden) return;
     const s = state(active),
       override = s.tiers[key(m)] || "";
     const rowEl = el("div", "ov-mp-speed-row"),
@@ -1391,12 +1366,10 @@
     actions.append(reset, toggle);
     rowEl.append(title, actions);
     speedBox.append(rowEl);
-    restoreFocus();
   }
   function render() {
     if (!active) return;
-    renderRail();
-    renderList();
+    renderChoices();
     renderEffort();
     status.textContent =
       state(active).catalogError || inlineSettingsError(state(active)) || favoritesError || "";
@@ -1833,15 +1806,14 @@
     active = btn;
     userSwitchedTab = false;
     activeTab = initialTabForCurrentModel();
-    search.value = "";
     panel.hidden = false;
+    modelUI.open();
     btn.setAttribute("aria-expanded", "true");
     render();
     scrollSelectedIntoView();
     loadFavorites();
     if (btn._ovRefreshModels) btn._ovRefreshModels();
     else if (btn._ovModelsStale) refreshModels(btn);
-    search.focus({ preventScroll: true });
     observeOwner();
     const s = state(btn);
     // Keep failed writes for Send recovery. Opening the menu only retries failed reads.
@@ -2040,9 +2012,8 @@
     render();
   };
   clear.onclick = () => {
-    search.value = "";
+    modelUI.open();
     render();
-    search.focus();
   };
   document.addEventListener(
     "keydown",
@@ -2088,57 +2059,43 @@
         e.stopPropagation();
         if (active) close(true);
         else window.ovModelPicker.open(btn);
-        return;
       }
-      if (!active || e.defaultPrevented || e.isComposing || e.keyCode === 229)
-        return;
-      if (
-        e.key === "ArrowRight" &&
-        document.activeElement?.closest(".ov-mp-rail")
-      ) {
-        const firstPick = list.querySelector(".ov-mp-pick");
-        if (firstPick) {
-          e.preventDefault();
-          firstPick.focus({ preventScroll: true });
-          window.openVibelyScrollIntoPanel?.(firstPick);
-        }
-        return;
-      }
-      if (
-        e.key === "ArrowLeft" &&
-        document.activeElement?.closest(".ov-mp-list")
-      ) {
-        const tab =
-          railTabs.querySelector('.ov-mp-rail-btn[aria-selected="true"]') ||
-          railTabs.querySelector(".ov-mp-rail-btn");
-        if (tab) {
-          e.preventDefault();
-          tab.focus({ preventScroll: true });
-        }
-        return;
-      }
-      if (
-        e.target.type === "range" ||
-        !["ArrowDown", "ArrowUp"].includes(e.key)
-      )
-        return;
-      if (document.activeElement === manageBtn || document.activeElement?.closest(".ov-mp-rail-tabs")) {
-        const tabs = [...railTabs.querySelectorAll(".ov-mp-rail-btn")];
-        const next = window.ovMenuController.arrowOption(e, tabs);
-        if (!next) return;
-        next.focus({ preventScroll: true });
-        switchTab(next.dataset.tab, true);
-        window.openVibelyScrollIntoPanel?.(next);
-        return;
-      }
-      const rows = [...list.querySelectorAll(".ov-mp-pick")];
-      const next = window.ovMenuController.arrowOption(e, rows);
-      if (!next) return;
-      next.focus({ preventScroll: true });
-      window.openVibelyScrollIntoPanel?.(next);
     },
     true,
   );
+  panel.onkeydown = (e) => {
+    if (!active || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    const inRail = rail.contains(e.target);
+    if (e.key === "ArrowRight" && inRail || e.key === "ArrowLeft" && list.contains(e.target)) {
+      const next = inRail
+        ? list.querySelector(".ov-mp-pick")
+        : railTabs.querySelector('[aria-selected="true"]') || railTabs.firstElementChild;
+      if (next) {
+        e.preventDefault();
+        next.focus({ preventScroll: true });
+        window.openVibelyScrollIntoPanel?.(next);
+      }
+      return;
+    }
+    if (inRail) {
+      providerUI.keydown(e, {
+        move(next) {
+          next.focus({ preventScroll: true });
+          switchTab(next.dataset.tab, true);
+        },
+      });
+      return;
+    }
+    if (e.target !== search && !list.contains(e.target)) return;
+    if (!["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return;
+    // Move by model, leaving Enter on a favorite button to its native action.
+    const star = e.target.matches(".ov-mp-star");
+    modelUI.keydown(e, {
+      items: modelUI.items().filter(button => button.hasAttribute("data-model")),
+      current: star ? e.target.previousElementSibling : e.target,
+      activate: star ? false : undefined,
+    });
+  };
   window.addEventListener("resize", position);
   document.addEventListener(
     "scroll",

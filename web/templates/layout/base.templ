@@ -4204,7 +4204,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
             window.addEventListener('resize', () => requestAnimationFrame(repositionOpenMenus));
             document.addEventListener('openvibely:shell-frame-change', () => requestAnimationFrame(repositionOpenMenus));
 
-			function positionMenuSubmenu(container) {
+			function positionMenuSubmenu(container, {hover = false} = {}) {
 				if (!container || !container.querySelector || returningFromMenuSubmenu) return;
 				const sourcePanel = container.querySelector(':scope > [data-menu-submenu-panel]');
 				const dropdown = menuDropdownForTarget(container);
@@ -4218,6 +4218,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				closeMenuSubmenus(dropdown, panel || parentPanel);
 				if (!panel) {
 					panel = sourcePanel.cloneNode(true);
+					panel.classList.remove('hidden');
 					panel.__openVibelySubmenuSourcePanel = sourcePanel;
 					panel.__openVibelySubmenuDropdown = dropdown;
                     panel.__openVibelySubmenuParent = menu;
@@ -4242,6 +4243,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				panel.style.bottom = 'auto';
 				panel.style.transform = 'none';
                 layoutSubmenu(panel);
+                if (!hover) panel.openSearch?.();
+                return panel;
             }
 
             function layoutSubmenu(panel) {
@@ -4452,18 +4455,16 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                 if (container.parentElement.__submenuLayout?.slots === 0) return;
                 // Row entry is authoritative. Delayed intent heuristics can leave
                 // nested menus waiting on a sibling panel that is no longer active.
-                positionMenuSubmenu(container);
+                positionMenuSubmenu(container, {hover: true});
             }
 
 			function handleMenuSubmenuKeydown(event, container) {
 				if (!event || (event.key !== 'ArrowRight' && event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Tab')) return;
 				if (event.key === 'Tab' && event.shiftKey) return;
 				event.preventDefault();
-				positionMenuSubmenu(container);
-				const panel = Array.from(openMenuSubmenuPanels).find(candidate => candidate.__openVibelySubmenuSourcePanel === container.querySelector(':scope > [data-menu-submenu-panel]'));
-				if (!panel) return;
-				const action = panel.querySelector(':scope > li > .ov-menu-search input') ||
-					Array.from(panel.querySelectorAll('summary, button:not([disabled]), a[href]')).find(item => item.getClientRects().length > 0);
+				const panel = positionMenuSubmenu(container);
+				if (!panel || panel.openSearch) return;
+				const action = Array.from(panel.querySelectorAll('summary, button:not([disabled]), a[href]')).find(item => item.getClientRects().length > 0);
 				if (action) action.focus({preventScroll: true});
 			}
 

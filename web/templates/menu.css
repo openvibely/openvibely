@@ -1,5 +1,6 @@
 /* Hidden controls must not be exposed by flex/grid display utilities. */
 [data-composer-options] > [hidden],
+[data-project-results] > [hidden],
 .inspector-property-row[hidden] { display: none !important; }
 
 /* Focus never opens a popup. Explicit lifecycle state is authoritative. */
@@ -110,7 +111,15 @@
 .ov-menu[data-filter-panel] [data-filter-options] { max-height: min(18rem, 48dvh); overflow-y: auto; }
 .ov-menu[data-filter-panel] [data-filter-options] button { overflow-wrap: anywhere; }
 .ov-menu[data-filter-panel="server"] [data-filter-options] svg { width: 14px; height: 14px; flex-shrink: 0; }
-.ov-menu .ov-menu-option:focus-visible { outline: none; }
+/* Layer keyboard focus over the row color so selection remains visible. */
+.ov-menu :is(.ov-menu-option, .ov-menu-choice):focus-visible {
+  outline: none;
+  --ov-menu-focus: color-mix(in srgb, currentColor 13%, transparent);
+  background-image: linear-gradient(var(--ov-menu-focus), var(--ov-menu-focus)) !important;
+}
+@media (forced-colors: active) {
+  .ov-menu :is(.ov-menu-option, .ov-menu-choice):focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+}
 .ov-menu-actions > li > :is(a, button, summary) > svg { width: 16px; height: 16px; flex-shrink: 0; }
 .ov-menu-chevron { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex-shrink: 0; }
 .ov-menu-check { width: 15px; flex-shrink: 0; color: var(--fallback-bc, oklch(var(--bc) / 1)); }

@@ -61,7 +61,7 @@ func TestBreadcrumbSelectorRendersAccessibleBoundedDialog(t *testing.T) {
 	for _, want := range []string{
 		`data-breadcrumb-selector`, `aria-expanded="false"`, `aria-haspopup="dialog"`,
 		`role="dialog"`, `aria-modal="true"`, `aria-label="Select Task"`, `Search Tasks`, `type="text"`,
-		`hx-trigger="input changed delay:200ms, search"`, `hx-sync="this:replace"`,
+		`hx-trigger="input delay:200ms, search"`, `hx-sync="this:replace"`,
 		`hx-include="closest [data-breadcrumb-selector]"`, `name="tab" value="changes"`,
 		`name="from" value="schedule" data-breadcrumb-selector-origin`, `max-w-[calc(100vw-1rem)]`, `overflow-hidden`, `data-breadcrumb-selector-status`,
 		`data-searchable-selector-search-shell`, `class="ov-menu-search"`,
@@ -101,7 +101,19 @@ func TestBrowserFunctional_BreadcrumbSelectorKeyboardFocusAndContainmentInChrome
 	    if(!dialog.open || button.getAttribute('aria-expanded')!=='true' || document.activeElement!==input) throw new Error('keyboard open or search focus failed');
 	    await waitFor(function(){ return document.querySelectorAll('[data-breadcrumb-selector-option]').length===2; });
 	    input.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
-	    if(!document.activeElement.matches('[data-breadcrumb-selector-option]')) throw new Error('ArrowDown did not focus an option');
+	    const previous=document.activeElement;
+	    if(previous.dataset.searchableSelectorId!=='two') throw new Error('ArrowDown did not advance past the selected row');
+	    window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
+	    if(!dialog.open || document.activeElement!==previous) throw new Error('unchanged catalog interrupted the picker');
+	    htmx.trigger(input,'search');
+	    await waitFor(()=>!previous.isConnected);
+	    if(document.activeElement.dataset.searchableSelectorId!=='two' || !document.activeElement.hasAttribute('data-selector-active')) throw new Error('server refresh lost keyboard focus or highlight');
+	    // Hovering another result must not redirect keyboard activation.
+	    dialog.querySelector('[data-searchable-selector-id="one"]').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+	    let clicked;
+	    dialog.addEventListener('click', e=>{clicked=e.target.dataset.searchableSelectorId;e.preventDefault();e.stopPropagation();},{once:true});
+	    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+	    if(clicked!=='two') throw new Error('Enter did not activate the focused row');
 	    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
 		    if(dialog.open || document.activeElement!==button || button.getAttribute('aria-expanded')!=='false') throw new Error('Escape did not close and restore focus');
 		    var clickX=button.getBoundingClientRect().left+24;
@@ -224,8 +236,10 @@ func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInCh
 	    if(filter('_')!=='one,two') throw new Error('unsupported query narrowed locally');
 	    input.value='Other';
 	    input.dispatchEvent(new Event('input', {bubbles:true}));
+	    results.querySelector('[href="/tasks/two"]').focus();
 	    await waitFor(function(){ return results.firstElementChild!==beforeSearch; });
 	    if(results.querySelector('[data-breadcrumb-selector-option]') || !results.querySelector('[data-breadcrumb-selector-empty]')) throw new Error('stale task remained after server removal');
+	    if(document.activeElement!==input || input.value!=='Other') throw new Error('removed result did not return focus to the current query');
 	    document.body.setAttribute('data-test-result','pass');
 	  })().catch(function(error){ var message=String(error.stack||error); document.body.setAttribute('data-test-result','fail'); document.body.setAttribute('data-test-error',message); document.body.appendChild(document.createTextNode(' BREADCRUMB_SSE_TEST_ERROR: '+message)); });
 	});

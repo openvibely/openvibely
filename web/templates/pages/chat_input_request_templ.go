@@ -368,7 +368,7 @@ func ChatInputRequestCard(req *events.ChatInputRequestEvent) templ.Component {
 				}
 			}
 			if q.Kind == "projects" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "<div data-project-picker class=\"hidden rounded-lg border border-base-300 p-2 space-y-2\"><div data-project-chips class=\"flex flex-wrap gap-1\"></div><input type=\"search\" data-project-search class=\"input input-bordered input-sm w-full\" placeholder=\"Search projects…\" aria-label=\"Search projects\"><div data-project-results class=\"hidden max-h-48 overflow-auto pr-4\" role=\"group\" aria-label=\"Select projects\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "<div data-project-picker class=\"hidden rounded-lg border border-base-300 p-2 space-y-2\"><div data-project-chips class=\"flex flex-wrap gap-1\"></div><input type=\"search\" data-project-search class=\"input input-bordered input-sm w-full\" placeholder=\"Search projects…\" aria-label=\"Search projects\" autocomplete=\"off\"><div data-project-results class=\"hidden max-h-48 overflow-auto pr-4\" role=\"group\" aria-label=\"Select projects\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -380,7 +380,7 @@ func ChatInputRequestCard(req *events.ChatInputRequestEvent) templ.Component {
 					var templ_7745c5c3_Var19 string
 					templ_7745c5c3_Var19, templ_7745c5c3_Err = templruntime.NewAttributeExpression(project.ID).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat_input_request.templ`, Line: 101, Col: 108}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat_input_request.templ`, Line: 101, Col: 113}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var19)
 					if templ_7745c5c3_Err != nil {
@@ -393,7 +393,7 @@ func ChatInputRequestCard(req *events.ChatInputRequestEvent) templ.Component {
 					var templ_7745c5c3_Var20 string
 					templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(project.Name).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat_input_request.templ`, Line: 101, Col: 143}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat_input_request.templ`, Line: 101, Col: 148}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
 					if templ_7745c5c3_Err != nil {
@@ -406,7 +406,7 @@ func ChatInputRequestCard(req *events.ChatInputRequestEvent) templ.Component {
 					var templ_7745c5c3_Var21 string
 					templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(project.Name)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat_input_request.templ`, Line: 101, Col: 235}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat_input_request.templ`, Line: 101, Col: 240}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var21))
 					if templ_7745c5c3_Err != nil {
@@ -417,7 +417,7 @@ func ChatInputRequestCard(req *events.ChatInputRequestEvent) templ.Component {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "<p data-project-empty class=\"hidden text-sm p-2 opacity-70\">No matching projects</p></div></div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "<p data-project-empty hidden aria-live=\"polite\" class=\"text-sm p-2 opacity-70\">No matching projects</p></div></div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

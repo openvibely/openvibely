@@ -585,11 +585,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             sel.append(kept);
                         }
                         sel.value = current;
-                        list.replaceChildren.apply(list, Array.from(results.children).map(function(node) { return document.importNode(node, true); }));
-                        try { window.openVibelySharedProjects = JSON.parse(shared.textContent || '{}') || {}; } catch (_) {}
-                        try { window.openVibelySharedProjectMachines = JSON.parse(doc.getElementById('project-catalog-shared-machines').textContent || '{}') || {}; } catch (_) {}
-                        if (window.openVibelyProjectTabsRender) window.openVibelyProjectTabsRender();
-                        syncProjectSelector();
+                        window.openVibelySearchableSelector.refresh(list.closest('[data-searchable-selector]'), () => {
+                            list.replaceChildren.apply(list, Array.from(results.children).map(function(node) { return document.importNode(node, true); }));
+                            try { window.openVibelySharedProjects = JSON.parse(shared.textContent || '{}') || {}; } catch (_) {}
+                            try { window.openVibelySharedProjectMachines = JSON.parse(doc.getElementById('project-catalog-shared-machines').textContent || '{}') || {}; } catch (_) {}
+                            if (window.openVibelyProjectTabsRender) window.openVibelyProjectTabsRender();
+                            syncProjectSelector();
+                        });
                         const availability = doc.getElementById('workspace-availability');
                         window.dispatchEvent(new CustomEvent('openvibely-project-catalog-updated', {detail:{availability, options:options.options}}));
                         current = sel.value;
@@ -1643,33 +1645,30 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     const search = document.getElementById('account-org-search');
                     const searchRow = search.closest('.ov-menu-search');
                     const list = document.getElementById('account-org-list');
-                    function filterOrganizations() {
-                        const query = search.value.trim().toLowerCase();
-                        for (const row of list.children) {
-                            row.hidden = !row.dataset.name.includes(query);
-                        }
-                        document.getElementById('account-org-empty').hidden = !!list.querySelector(':not([hidden]).ov-menu-row');
-                    }
-                    search.addEventListener('input', filterOrganizations);
                     const userMenu = search.closest('[popover]');
+                    const organizations = window.ovMenuController.searchable({
+                        search, list, options: () => list.children, key: row => row.dataset.orgId,
+                        empty: document.getElementById('account-org-empty'), fallback: userMenu
+                    });
+                    const filterOrganizations = () => organizations.filter(row => row.dataset.name);
+                    search.addEventListener('input', filterOrganizations);
                     userMenu.closest('.dropdown').addEventListener('keydown', event => {
-                        if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-                        if (!['ArrowDown', 'ArrowUp'].includes(event.key) || !userMenu.matches(':popover-open')) return;
-                        // Keep filtered searches within their matches, away from account actions.
+                        if (!userMenu.matches(':popover-open')) return;
+                        // Only organization matches can be activated from the search field.
                         const inSearch = event.target === search;
-                        const scope = search.value.trim() && (inSearch || list.contains(event.target)) ? list : userMenu;
-                        const items = Array.from(scope.querySelectorAll('[role="menuitem"]:not(:disabled)')).filter(item => item.getClientRects().length);
+                        const filtered = search.value.trim() && (inSearch || list.contains(event.target));
+                        if (!['ArrowDown', 'ArrowUp'].includes(event.key)) {
+                            if (filtered && inSearch) organizations.keydown(event);
+                            return;
+                        }
+                        const items = filtered ? organizations.items() : Array.from(userMenu.querySelectorAll('[role="menuitem"]:not(:disabled)')).filter(item => item.getClientRects().length);
                         const current = inSearch ? list.querySelector('[aria-current="true"]') : event.target;
-                        const next = window.ovMenuController.arrowOption(event, items, current);
-                        if (!next) return;
-                        next.focus({preventScroll: true});
-                        window.openVibelyScrollIntoPanel(next);
+                        organizations.keydown(event, {items, current});
                     });
                     userMenu.addEventListener('beforetoggle', event => {
-                        if (event.newState !== 'open' || searchRow.hidden) return;
-                        search.value = '';
+                        if (event.newState !== 'open') return;
+                        organizations.open();
                         filterOrganizations();
-                        list.scrollTop = 0;
                     });
                     const dialog = document.getElementById('account-org-dialog');
                     const form = dialog.querySelector('form');
@@ -1772,25 +1771,27 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         window.populateOrganizationPicker(data);
                         const menu = data.org_menu || {};
                         const memberships = menu.memberships || (data.org_name ? [{id:data.org_id, name:data.org_name, role:data.role}] : []);
+                        // A query must never filter the only organization once search is hidden.
+                        if (memberships.length < 2) search.value = '';
+                        const state = organizations.snapshot();
                         document.getElementById('account-menu-membership').hidden = !memberships.length;
-                        searchRow.hidden = memberships.length < 2;
-                        search.value = '';
+                        search.hidden = searchRow.hidden = memberships.length < 2;
                         const template = document.getElementById('account-org-template');
-                        list.replaceChildren();
-                        for (const membership of memberships) {
+                        list.replaceChildren(...memberships.map(membership => {
                             const row = template.content.firstElementChild.cloneNode(true);
                             const active = membership.id === data.org_id;
                             row.setAttribute('aria-current', String(active));
                             row.dataset.orgId = membership.id;
                             if (!active) row.onclick = () => selectOrganization('/organization/switch', new URLSearchParams({org_id:membership.id}));
-                            row.dataset.name = membership.name.toLowerCase();
+                            row.dataset.name = membership.name;
                             row.querySelector('.account-menu-mark').textContent = window.accountInitials(membership.name);
                             const name = row.querySelector('.account-menu-organization');
                             name.title = name.textContent = membership.name;
                             row.querySelector('.account-menu-role').textContent = membership.role || '';
-                            list.append(row);
-                        }
+                            return row;
+                        }));
                         filterOrganizations();
+                        organizations.restore(state);
                         const create = document.getElementById('account-org-create');
                         const path = menu.create_path || '';
                         create.disabled = !/^\/[a-zA-Z0-9_-][a-zA-Z0-9_/-]*$/.test(path);

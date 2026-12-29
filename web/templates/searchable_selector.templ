@@ -15,53 +15,42 @@ templ SearchableSelector(config SearchableSelectorConfig) {
 	>
 		<div class={ SearchableSelectorPanelClass } data-searchable-selector-panel>
 			<div class={ SearchableSelectorSearchShellClass } data-searchable-selector-search-shell>
-					<div class="relative w-full">
-						<label class="sr-only" for={ config.ID + "-search" }>Search { config.Kind }s</label>
+				<div class="relative w-full">
+					<label class="sr-only" for={ config.ID + "-search" }>Search { config.Kind }s</label>
+					<input
+						id={ config.ID + "-search" }
+						class={ SearchableSelectorSearchClass }
+						type="text"
+						name="search"
+						placeholder={ "Search " + config.Kind + "s" }
+						autocomplete="off"
+						aria-controls={ config.ID + "-results" }
+						aria-autocomplete="list"
+						data-searchable-selector-search
 						if config.Local {
-						<input
-							id={ config.ID + "-search" }
-							class={ SearchableSelectorSearchClass }
-							type="text"
-							name="search"
-							placeholder={ "Search " + config.Kind + "s" }
-							autocomplete="off"
-							aria-controls={ config.ID + "-results" }
-							aria-autocomplete="list"
+							data-project-selector-search
 							oninput="window.openVibelySearchableSelector && window.openVibelySearchableSelector.filter(this.closest('[data-searchable-selector]'))"
 							onsearch="window.openVibelySearchableSelector && window.openVibelySearchableSelector.filter(this.closest('[data-searchable-selector]'))"
-							data-searchable-selector-search
-							data-project-selector-search
-						/>
-					} else {
-						<input
-							id={ config.ID + "-search" }
-							class={ SearchableSelectorSearchClass }
-							type="text"
-							name="search"
-							placeholder={ "Search " + config.Kind + "s" }
-							autocomplete="off"
-							aria-controls={ config.ID + "-results" }
-							aria-autocomplete="list"
+						} else {
+							data-breadcrumb-selector-search
 							hx-get={ config.SearchURL }
 							hx-include="closest [data-breadcrumb-selector]"
 							if config.ID == "task-mention" {
-                                hx-trigger="search"
-                            } else {
-                                hx-trigger="input changed delay:200ms, search"
-                            }
+								hx-trigger="search"
+							} else {
+								hx-trigger="input delay:200ms, search"
+								oninput="window.openVibelySearchableSelector && window.openVibelySearchableSelector.preview(this.closest('[data-searchable-selector]'))"
+							}
 							hx-target={ "#" + config.ID + "-results" }
 							hx-swap="innerHTML"
 							hx-sync="this:replace"
 							hx-indicator={ "#" + config.ID + "-loading" }
-							data-searchable-selector-search
-							data-breadcrumb-selector-search
-							oninput="window.openVibelySearchableSelector && window.openVibelySearchableSelector.preview(this.closest('[data-searchable-selector]'))"
-						/>
-					}
-						if !config.Local {
-							<span id={ config.ID + "-loading" } class="loading loading-spinner loading-xs htmx-indicator pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true"></span>
 						}
-					</div>
+					/>
+					if !config.Local {
+						<span id={ config.ID + "-loading" } class="loading loading-spinner loading-xs htmx-indicator pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true"></span>
+					}
+				</div>
 			</div>
 			if config.CreateURL != "" || config.CreateButtonID != "" {
                 <div class="ov-menu-create-row" data-searchable-selector-divider>
@@ -102,7 +91,7 @@ templ searchableSelectorScript() {
 	@searchableSelectorScriptOnce.Once() {
 	<script>
 		(function() {
-			var controllerVersion = 35;
+			var controllerVersion = 36;
 			var previousController = window.openVibelySearchableSelectorController;
 			document.querySelectorAll('[data-searchable-selector-search]').forEach(function(input) { input.type = 'text'; });
 			document.querySelectorAll('[data-project-selector-clear]').forEach(function(control) { control.remove(); });
@@ -135,19 +124,53 @@ templ searchableSelectorScript() {
 					value: root && root.querySelector('[data-searchable-selector-value]')
 				};
 			}
-			function options(root) { return root ? Array.prototype.slice.call(root.querySelectorAll('[data-searchable-selector-option]')) : []; }
-			function visibleOptions(root) { return options(root).filter(function(option) { return !option.disabled && !option.hidden && !option.classList.contains('hidden'); }); }
+            function optionKey(option) {
+                if (!option) return null;
+                if (option.dataset.mentionUserId) return 'user:' + option.dataset.mentionUserId;
+                return option.dataset.searchableSelectorId ?? option.getAttribute('href') ?? option.id;
+            }
+            // Fixed actions participate in keyboard navigation, but never in filtering or match counts.
+            function searchable(root, resultsOnly = false) {
+                const list = root.querySelector('[data-searchable-selector-results]');
+                let empty = resultsOnly && list.querySelector('[data-searchable-selector-no-match]');
+                // Dynamic lists replace their contents, including any empty message.
+                // Leave loaders, errors and lists without options alone.
+                if (resultsOnly && !empty) {
+                    const row = list.querySelector('[data-searchable-selector-option]');
+                    if (row) {
+                        empty = document.createElement('p');
+                        empty.dataset.searchableSelectorNoMatch = '';
+                        empty.className = 'px-3 py-4 text-sm opacity-60';
+                        empty.textContent = 'No ' + root.dataset.searchableSelectorKind + 's match your search.';
+                        row.parentElement.append(empty);
+                    }
+                }
+                return window.ovMenuController.searchable({
+                    search: root.querySelector('[data-searchable-selector-search]'), list,
+                    options: () => (resultsOnly ? list : root).querySelectorAll('[data-searchable-selector-option]'),
+                    key: optionKey,
+                    empty,
+                });
+            }
+            function refresh(root, render) {
+                if (nodes(root).dialog?.open) searchable(root).refresh(render);
+                else render();
+            }
             function highlight(root, option) {
                 if (root.__selectorActive === option && (!option || option.hasAttribute('data-selector-active'))) return;
+                root.__selectorActive?.removeAttribute('data-selector-active');
                 root.__selectorActive = option;
-                options(root).forEach(function(item) { item.toggleAttribute('data-selector-active', item === option); });
+                option?.setAttribute('data-selector-active', '');
             }
-            function optionKey(option) { return option ? option.getAttribute('data-searchable-selector-id') || option.getAttribute('href') : null; }
             function reconcileHighlight(root, reset) {
-                var list = visibleOptions(root);
+                const list = searchable(root).items();
                 if (!reset && list.includes(root.__selectorActive)) return;
-                var key = !reset && optionKey(root.__selectorActive);
-                highlight(root, (key && list.find(function(item) { return optionKey(item) === key; })) || list.find(function(item) { return item.getAttribute('aria-selected') === 'true'; }) || (root.hasAttribute('data-searchable-selector-no-default-highlight') ? null : list.find(function(item) { return !item.hasAttribute('data-searchable-selector-action'); })));
+                const key = reset ? null : optionKey(root.__selectorActive);
+                const previous = key != null && list.find(item => optionKey(item) === key);
+                const selected = list.find(item => item.getAttribute('aria-selected') === 'true');
+                const first = !root.hasAttribute('data-searchable-selector-no-default-highlight') &&
+                    list.find(item => !item.hasAttribute('data-searchable-selector-action'));
+                highlight(root, previous || selected || first || null);
             }
 			function position(root) {
 				var state = nodes(root), dialog = state.dialog, button = state.button;
@@ -226,36 +249,27 @@ templ searchableSelectorScript() {
                 reconcileHighlight(root, true);
                 position(root);
             }
-			function applyLocalFilter(root) {
+			function applyLocalFilter(root, reset = false) {
 				if (!root || !root.hasAttribute('data-searchable-selector-local')) return;
 				var state = nodes(root); if (!state.search || !state.value) return;
-				var query = String(state.search.value || '').trim().toLowerCase(), matchCount = 0;
-				options(root).forEach(function(option) {
-                    if (option.hasAttribute('data-searchable-selector-action')) return;
-					var match = !query || String(option.getAttribute('data-searchable-selector-name') || '').trim().toLowerCase().indexOf(query) !== -1;
-					var hidden = !match;
-					if (!hidden) matchCount++;
-					option.hidden = hidden;
-					option.classList.toggle('hidden', hidden);
-					option.setAttribute('aria-hidden', hidden ? 'true' : 'false');
-					option.tabIndex = hidden ? -1 : 0;
-				});
-				var empty = root.querySelector('[data-searchable-selector-no-match]'); if (empty) empty.hidden = !query || matchCount > 0;
+                const query = state.search.value.trim();
+                const matches = searchable(root, true).filter(option => option.dataset.searchableSelectorName);
 				var status = root.querySelector('[data-searchable-selector-status]');
-				if (status) status.textContent = query && matchCount === 0 ? 'No ' + root.getAttribute('data-searchable-selector-kind') + 's match your search.' : (query ? 'Matching results updated.' : 'All results shown.');
-                reconcileHighlight(root, false);
+				if (status) status.textContent = query && !matches.length ? 'No ' + root.getAttribute('data-searchable-selector-kind') + 's match your search.' : (query ? 'Matching results updated.' : 'All results shown.');
+                reconcileHighlight(root, reset);
 				position(root);
 			}
-			function syncLocal(root, value) {
+			function syncLocal(root, value, reset = false) {
 				if (!root) return;
 				var name = '';
-				options(root).forEach(function(option) {
+				root.querySelectorAll('[data-searchable-selector-id]').forEach(function(option) {
+                    option.tabIndex = 0;
 					var current = option.getAttribute('data-searchable-selector-id') === value;
 					option.setAttribute('aria-selected', current ? 'true' : 'false');
 					if (current) name = option.getAttribute('data-searchable-selector-name') || '';
 				});
 				var label = root.querySelector('[data-searchable-selector-current-label]'); if (label && name) label.textContent = name;
-				applyLocalFilter(root);
+				applyLocalFilter(root, reset);
 			}
             const selectorMenus = new WeakMap();
             function selectorMenu(root) {
@@ -291,7 +305,6 @@ templ searchableSelectorScript() {
 				if (root) {
 					delete root.__openVibelySearchableSelectorAnchorX;
 				}
-				if (state.button) state.button.setAttribute('aria-expanded', 'false');
 			}
             // Breadcrumbs browse the selected workspace, not the current item's owner.
             function workspaceURL(root, path) {
@@ -312,9 +325,12 @@ templ searchableSelectorScript() {
             });
             function invalidateBreadcrumbs(event) {
                 document.querySelectorAll('[data-breadcrumb-selector]').forEach(function(root) {
-                    // Background catalog refreshes leave an unchanged composer scope valid.
-                    if (event.type === 'openvibely-project-catalog-updated' && root.mentionScopeCurrent?.()) return;
-                    var state = nodes(root);
+                    const state = nodes(root);
+                    // Reconnecting the same workspace should not interrupt a search.
+                    if (event.type === 'openvibely-project-catalog-updated' && state.dialog?.open) {
+                        if (root.mentionAnchor ? root.mentionScopeCurrent() :
+                            root.__selectorScope === workspaceURL(root, state.search.getAttribute('hx-get')).href) return;
+                    }
                     if (state.search && window.htmx) htmx.trigger(state.search, 'htmx:abort');
                     if (state.dialog && state.dialog.open) close(root, false);
                 });
@@ -327,11 +343,21 @@ templ searchableSelectorScript() {
 				else delete root.__openVibelySearchableSelectorAnchorX;
                 var create = root.querySelector('a[data-searchable-selector-action]');
                 if (create) { var destination = workspaceURL(root, create.getAttribute('href')); create.setAttribute('href', destination.pathname + destination.search); }
-				state.dialog.showModal(); state.button.setAttribute('aria-expanded', 'true');
-				if (root.hasAttribute('data-searchable-selector-local')) syncLocal(root, state.value && state.value.value);
+                const local = root.hasAttribute('data-searchable-selector-local');
+                if (!local && !root.mentionAnchor) {
+                    const scope = workspaceURL(root, state.search.getAttribute('hx-get')).href;
+                    if (state.search.value || (root.__selectorScope && root.__selectorScope !== scope)) {
+                        root.querySelector('[data-searchable-selector-results]').replaceChildren();
+                        root.querySelector('[data-searchable-selector-fixed-action]')?.remove();
+                    }
+                    root.__selectorScope = scope;
+                }
+				state.dialog.showModal();
+                searchable(root).open();
+                if (local) return syncLocal(root, state.value?.value, true);
 				reconcileHighlight(root, true);
-                position(root); state.search.focus(); state.search.select();
-				if (root.hasAttribute('data-searchable-selector-local') || !window.htmx) return;
+                position(root);
+				if (!window.htmx) return;
 				// The trigger is usable before HTMX's DOMContentLoaded initialization.
 				// Process this selector explicitly so its first search cannot be dropped.
 				htmx.process(root);
@@ -467,20 +493,25 @@ templ searchableSelectorScript() {
                 root.__selectorKeyboard = true;
 				if (event.target === state.button && (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown')) { event.preventDefault(); if (event.key === 'ArrowDown') open(root); else selectorMenu(root).toggle(event); return; }
 				if (!state.dialog || !state.dialog.open) return;
-				var list = visibleOptions(root);
-                if ((root.mentionAnchor && event.key === 'Tab') || event.key === 'Enter' || (event.key === ' ' && event.target !== state.search)) {
+                const ui = searchable(root);
+                // Pointer movement must not redirect a keystroke from a focused option.
+                const focused = event.target.closest('[data-searchable-selector-option]');
+                const current = focused || root.__selectorActive;
+                if ((root.mentionAnchor && event.key === 'Tab') || (event.key === ' ' && event.target !== state.search)) {
                     event.preventDefault();
-                    var index = list.indexOf(root.__selectorActive);
-                    if (index < 0 && event.target === state.search && root.dataset.searchableSelectorKind === 'Task' && list[0]?.hasAttribute('data-searchable-selector-action')) return;
-                    if (list.length && (index >= 0 || !root.hasAttribute('data-searchable-selector-no-default-highlight'))) (list[index < 0 ? 0 : index]).click();
+                    if (ui.items().includes(current)) current.click();
                     return;
                 }
-                if (list.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-                    var next = window.ovMenuController.arrowOption(event, list, root.__selectorActive);
-                    highlight(root, next);
-                    if (root.mentionAnchor) window.openVibelyScrollIntoPanel?.(next);
-                    else next.focus();
-                }
+                ui.keydown(event, {
+                    current,
+                    move: root.mentionAnchor ? option => highlight(root, option) : undefined,
+                    activate(option) {
+                        // Never implicitly create a resource or revoke a permission on Enter.
+                        if (!focused && (option.hasAttribute('data-searchable-selector-action') ||
+                            root.hasAttribute('data-searchable-selector-no-default-highlight'))) return;
+                        option.click();
+                    },
+                });
 			});
             // A modal dialog makes its trigger inert. Track pointer geometry so
             // clicking the backdrop over the trigger retains its hover state.
@@ -530,10 +561,12 @@ templ searchableSelectorScript() {
 				if (results) results.innerHTML = '<div class="px-3 py-8 text-center"><p class="font-medium">Could not load results</p><p class="mt-1 text-sm opacity-60">Try searching again.</p></div>';
 				if (status) status.textContent = 'Could not load results.';
 			});
+            const swapState = new WeakMap();
 			listen(document, 'htmx:afterSwap', function(event) {
-				var root = rootFor(event.detail && event.detail.target); if (!root) return;
+                const target = event.detail?.target;
+                const root = rootFor(event.target) || rootFor(target);
+                if (!root || !target) return;
 				// Actions returned with search results belong beside Create, outside the scroller.
-				var target = event.detail.target;
 				if (target.matches('[data-searchable-selector-results]')) {
 					var previous = target.previousElementSibling;
 					if (previous?.matches('[data-searchable-selector-fixed-action]')) previous.remove();
@@ -545,18 +578,29 @@ templ searchableSelectorScript() {
 				reconcileHighlight(root, false);
 				if (status && !root.hasAttribute('data-searchable-selector-local')) status.textContent = root.querySelector('[data-searchable-selector-empty]') ? 'No results.' : 'Search results updated.';
 				position(root);
+                const state = swapState.get(target);
+                swapState.delete(target);
+                if (state && nodes(root).dialog?.open) searchable(root).restore(state);
 			});
-			// Keep open results stable under the pointer and keyboard focus. Task
-			// events can reorder recent tasks; opening or searching fetches fresh results.
 			listen(document, 'htmx:beforeSwap', function(event) {
-				var target = event.detail && event.detail.target; if (!target || rootFor(target) || target.id !== 'main-content') return;
+                const target = event.detail?.target;
+                if (!target) return;
+                const root = rootFor(target);
+                if (root) {
+                    // Mentions keep focus in the input and scroll to the exact match on each response.
+                    if (event.detail.shouldSwap !== false && !root.mentionAnchor && nodes(root).dialog?.open) {
+                        swapState.set(target, searchable(root).snapshot());
+                    }
+                    return;
+                }
+                if (target.id !== 'main-content') return;
 				document.querySelectorAll('[data-searchable-selector-dialog][open]').forEach(function(dialog) { close(rootFor(dialog), false); });
 			});
 			listen(document, 'htmx:historyRestore', function() { document.querySelectorAll('[data-searchable-selector-dialog][open]').forEach(function(dialog) { close(rootFor(dialog), false); }); });
 			listen(window, 'resize', function() { document.querySelectorAll('[data-searchable-selector]').forEach(position); });
 			listen(document, 'scroll', function(event) { if (rootFor(event.target) && event.target.closest('[data-searchable-selector-dialog]')) return; document.querySelectorAll('[data-searchable-selector]').forEach(position); }, true);
 			listen(window, 'popstate', function() { document.querySelectorAll('[data-searchable-selector-dialog][open]').forEach(function(dialog) { close(rootFor(dialog), false); }); });
-			window.openVibelySearchableSelector = { sync: syncLocal, preview: previewTasks, filter: applyLocalFilter, position: position, highlight: highlight, close: close };
+			window.openVibelySearchableSelector = { sync: syncLocal, preview: previewTasks, filter: applyLocalFilter, position, highlight, open, close, searchable, refresh };
 		})();
 	</script>
 	}

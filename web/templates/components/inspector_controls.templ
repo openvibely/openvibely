@@ -125,7 +125,10 @@ templ InspectorPicker(id string, actions ...templ.Component) {
   for _, action := range actions {
    @action
   }
-  <div class="ov-menu-list ov-menu-scroll" style="max-height:240px">{ children... }</div>
+  <div class="ov-menu-list ov-menu-scroll" style="max-height:240px">
+   { children... }
+   <p data-picker-empty role="status" class="px-3 py-2 opacity-60" hidden>No matches</p>
+  </div>
   <p data-property-error role="alert" class="text-error text-sm"></p>
  </div>
 }
@@ -142,7 +145,8 @@ templ InspectorPickerScript() {
   function isOpen(){return nativePopover?picker.matches(':popover-open'):picker.hasAttribute('data-openvibely-picker-open');}
   function hide(){if(nativePopover && isOpen())picker.hidePopover();picker.removeAttribute('data-openvibely-picker-open');}
   function returnFocus(row){if(!row||!row.isConnected)return;row.setAttribute('data-picker-return-focus','');row.focus({preventScroll:true});row.addEventListener('blur',function(){row.removeAttribute('data-picker-return-focus');},{once:true});}
-  function options(){return Array.from(picker.querySelectorAll('[data-options]:not([hidden]) button[data-value]:not([hidden])')).filter(function(b){return !b.disabled;});}
+  // Groups share a picker. Filter only open groups, including previously hidden matches.
+  function options(){return picker.querySelectorAll('[data-options]:not([hidden]) button[data-value]');}
   function highlight(option){
    if(active===option && (!option || option.hasAttribute('data-active'))) return;
    if(active) active.removeAttribute('data-active');
@@ -152,6 +156,8 @@ templ InspectorPickerScript() {
   if(!nativePopover)picker.removeAttribute('popover');
   // Own vertical wheel scrolling for top-layer pickers, including WebKit.
   var list=picker.querySelector('.ov-menu-scroll');
+  var empty=list.querySelector('[data-picker-empty]');
+  var ui=window.ovMenuController.searchable({search,list,options,empty});
   list.addEventListener('wheel',function(e){
    if(e.ctrlKey||e.metaKey||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;
    var unit=e.deltaMode===1?16:e.deltaMode===2?list.clientHeight:1;
@@ -171,48 +177,71 @@ templ InspectorPickerScript() {
   var optionsState='ready';
   function setOptionsState(state){
    optionsState=state;
-   if(state!=='ready' || !current?.dataset.value)return;
-   // Search can hide a saved option that still exists in the loaded list.
-   const saved=Array.from(picker.querySelectorAll('[data-options]:not([hidden]) button[data-value]')).find(b=>b.dataset.value===current.dataset.value);
-   if(!saved){
-    optionsState='missing';
-    highlight(null);
-    if(current.dataset.detailProperty==='merge_target_branch') window.showToast?.('Saved branch “'+current.dataset.value+'” no longer exists.', 'error');
-   }else if(saved && !search.value.trim() && document.activeElement===search){
-    highlight(saved);
+   if(state==='ready') syncOptions(true);
+  }
+  function filter(){
+   const items=ui.filter(undefined,available);
+   const query=search.value.trim();
+   // Loading indicators and retry actions already explain an empty list.
+   if(!empty.hidden && (!query || optionsState==='loading' || optionsState==='failed' || list.querySelector('[data-tag-loading]:not([hidden]), button:not([data-value]):not([hidden])'))) empty.hidden=true;
+   const exact=document.activeElement===search && window.ovMenuController.exactOption(items,query);
+   if(optionsState==='missing') highlight(null);
+   else if(exact) highlight(exact);
+   else if(!items.includes(active)){
+    const saved=!query && items.find(option=>option.dataset.value===current.dataset.value);
+    highlight(saved || (picker.hasAttribute('data-picker-no-default-highlight')?null:items[0]));
    }
   }
-  function show(row){optionsState='ready';current=row;search.value='';picker.querySelector('[data-property-error]').textContent='';picker.querySelectorAll('button[data-value]').forEach(function(b){b.hidden=!!available&&!available(b);if(!b.closest('.ov-menu-create-row')){b.setAttribute('aria-pressed',String(b.dataset.value===row.dataset.value));}});highlight(options().find(function(b){return b.dataset.value===row.dataset.value;})||(picker.hasAttribute('data-picker-no-default-highlight')?null:options()[0]));picker.style.visibility='hidden';if(nativePopover)picker.showPopover();else picker.setAttribute('data-openvibely-picker-open','true');place(row);picker.style.visibility='';search.focus();}
-  var searchPattern = window.ovMenuController.searchPattern;
-  on(search,'input',function(){
-   var query = search.value.trim();
-   var contains = searchPattern(query);
-   // A picker shares its DOM across properties. Only filter the open groups,
-   // including options hidden by a previous query and newly loaded results.
-   var items = [];
-   picker.querySelectorAll('[data-options]:not([hidden])').forEach(function(group) {
-    group.querySelectorAll('button[data-value]').forEach(function(option) {
-     var hidden = (!!available && !available(option)) || !contains.test(option.textContent);
-     if (option.hidden !== hidden) option.hidden = hidden;
-     if (!hidden && !option.disabled) items.push(option);
-    });
+  function syncOptions(verifySaved){
+   // Search can hide a saved option that still exists in the loaded list.
+   let found=false;
+   for(const option of options()){
+    if(option.closest('.ov-menu-create-row')) continue;
+    const selected=option.dataset.value===current.dataset.value;
+    if(selected) found=true;
+    option.setAttribute('aria-pressed',String(selected));
+   }
+   if(verifySaved && current.dataset.value && !found){
+    optionsState='missing';
+    if(current.dataset.detailProperty==='merge_target_branch') window.showToast?.('Saved branch “'+current.dataset.value+'” no longer exists.', 'error');
+   }
+   if(document.activeElement===search && !search.value.trim()) highlight(null);
+   filter();
+  }
+  function refresh(render,{verifySaved=true}={}){
+   ui.refresh(()=>{
+    render();
+    // Relabeling existing choices must not mark an in-flight list as loaded.
+    if(verifySaved) optionsState='ready';
+    syncOptions(verifySaved);
    });
-   var exact = document.activeElement === search && window.ovMenuController.exactOption(items, query);
-   if (optionsState==='missing') highlight(null);
-   else if (exact) highlight(exact);
-   else if (!items.includes(active)) highlight((!query && items.find(option => option.dataset.value === current.dataset.value)) || (picker.hasAttribute('data-picker-no-default-highlight')?null:items[0]));
-  });
+  }
+  function show(row){
+   optionsState='ready'; current=row; highlight(null);
+   picker.querySelector('[data-property-error]').textContent='';
+   if(nativePopover) picker.showPopover();
+   else picker.setAttribute('data-openvibely-picker-open','true');
+   ui.open({reset:true});
+   syncOptions();
+   place(row);
+  }
+  on(search,'input',filter);
   // Pointer hover is CSS-only; it must not change the keyboard/search choice.
   on(picker,'focusin',function(e){if(e.target.matches('button[data-value]'))highlight(e.target);});
   on(picker, 'keydown', function(e) {
-   if(e.defaultPrevented||e.isComposing||e.keyCode===229)return;
    // Require explicit focus when the saved selection cannot be verified.
-   if(e.key==='Enter' && (optionsState==='loading' || (optionsState!=='ready' && e.target===search))){e.preventDefault();return;}
-   if((isBusy&&isBusy())||e.altKey||e.ctrlKey||e.metaKey||!['ArrowDown','ArrowUp','Enter'].includes(e.key))return;var items=options();if(!items.length)return;e.preventDefault();var focused=items.includes(document.activeElement)?document.activeElement:active;var i=items.indexOf(focused);if(e.key==='Enter'){if(i<0&&picker.hasAttribute('data-picker-no-default-highlight'))return;(items[i]||items[0]).click();return;}i=i<0?(e.key==='ArrowDown'?0:items.length-1):(i+(e.key==='ArrowDown'?1:items.length-1))%items.length;items[i].focus({preventScroll:true});window.openVibelyScrollIntoPanel(items[i]);
+   if(e.key==='Enter' && !e.isComposing && e.keyCode!==229){
+    const needsFocus=optionsState!=='ready' || (!active && picker.hasAttribute('data-picker-no-default-highlight'));
+    if(optionsState==='loading' || (e.target===search && needsFocus)){
+     e.preventDefault();
+     return;
+    }
+   }
+   if(!isBusy?.()) ui.keydown(e,{current:e.target===search?active:e.target});
   });
   function dispose(){hide();highlight(null);abort.abort();}
   on(root,'htmx:beforeCleanupElement',function(e){if(e.target===root)dispose();});
-  return {open:open,close:close,isOpen:isOpen,setOptionsState:setOptionsState,returnFocus:returnFocus,searchPattern:searchPattern,dispose:dispose};
+  return {open:open,close:close,isOpen:isOpen,filter,refresh,setOptionsState:setOptionsState,returnFocus:returnFocus,searchPattern:window.ovMenuController.searchPattern,dispose:dispose};
  };
  </script>
  }

@@ -398,7 +398,7 @@
         search.placeholder = people ? 'Search people and tasks' : 'Search Tasks';
         root.querySelector('label').textContent = search.placeholder;
         dialog.setAttribute('aria-label', people ? 'Mention a person or link a task' : 'Select Task');
-        search.value = '';
+        const ui = picker.searchable(root);
         results.replaceChildren();
         const events = new AbortController();
         const observer = new ResizeObserver(() => {
@@ -457,10 +457,12 @@
             results.inert = false;
             if (!dialog.open) return;
             results.scrollTo(0, 0);
-            const rows = Array.from(results.querySelectorAll('[data-searchable-selector-option]'));
-            const query = search.value.trim().toLowerCase();
-            const exact = query && (rows.find(row => row.dataset.mentionUsername?.toLowerCase() === query.replace(/^@/, '')) ||
-                rows.find(row => row.querySelector('.truncate')?.textContent.trim().toLowerCase() === query));
+            const rows = ui.items();
+            const query = search.value.trim();
+            const username = window.ovMenuController.searchPattern(query.replace(/^@/, ''), true);
+            const title = window.ovMenuController.searchPattern(query, true);
+            const exact = query && (rows.find(row => row.dataset.mentionUsername && username.test(row.dataset.mentionUsername)) ||
+                rows.find(row => title.test(row.querySelector('.truncate')?.textContent.trim() ?? '')));
             if (pendingKey) (exact || rows[0])?.click();
             else if (pasted && exact && !exact.dataset.mentionUsername && rows.length === 1) exact.click();
             else if (exact) {
@@ -488,7 +490,7 @@
             finish(link(row.querySelector('.truncate').textContent, id, input.dataset.mentionProject === owner ? null : owner));
         }, {signal:events.signal});
         search.addEventListener('keydown', event => {
-            if (event.isComposing) return;
+            if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
             if ((event.key === 'Enter' || event.key === 'Tab') && (results.inert || !results.childElementCount)) {
                 event.preventDefault();
                 // A single matching row in the complete task menu can be picked
@@ -517,7 +519,7 @@
             if (!dialog.open) finish();
         });
         visibility.observe(dialog, {attributes:true, attributeFilter:['open']});
-        root.querySelector('[data-searchable-selector-trigger]').click();
+        picker.open(root);
     }
 
     const rawID = id => id.replace(/^r-[0-9a-f]{16}-/, '');

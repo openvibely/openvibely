@@ -664,7 +664,11 @@ func TestBrowserFunctional_ChatProjectPickerConsumesOutsideClick(t *testing.T) {
 		if static.ServeAsset(w, r) {
 			return
 		}
-		requests := []*events.ChatInputRequestEvent{{ID: "projects", ProjectID: "project", Questions: []events.ChatInputRequestQuestion{{ID: "scope", Kind: "projects", Question: "Choose projects", Options: []events.ChatInputRequestOption{{Label: "Specific projects"}}, Projects: []events.ChatInputProject{{ID: "project", Name: "Project"}}}}}}
+		requests := []*events.ChatInputRequestEvent{{ID: "projects", ProjectID: "project", Questions: []events.ChatInputRequestQuestion{{
+			ID: "scope", Kind: "projects", Question: "Choose projects",
+			Options:  []events.ChatInputRequestOption{{Label: "Specific projects"}},
+			Projects: []events.ChatInputProject{{ID: "project", Name: "Project"}, {ID: "team", Name: "[Team]"}},
+		}}}}
 		if r.URL.Path == "/chat/input-requests" {
 			if err := ChatInputRequestCards(requests).Render(r.Context(), w); err != nil {
 				t.Error(err)
@@ -714,6 +718,21 @@ func TestBrowserFunctional_ChatProjectPickerConsumesOutsideClick(t *testing.T) {
 		b.waitFor("keyboard reaches Submit after dismissal", `String(document.activeElement.matches('[data-chat-input-nav="submit"]') && !document.activeElement.disabled && !document.querySelector('[data-project-results]').checkVisibility())`, "true")
 		b.click(`[data-project-search]`)
 		b.waitFor("project search reopens after Escape", `String(document.querySelector('[data-project-results]').checkVisibility())`, "true")
+		b.pressMenuKey("ArrowUp", 38)
+		b.waitFor("up from search goes to last project", `document.activeElement.dataset.projectChoice`, "team")
+		b.pressMenuKey("ArrowDown", 40)
+		b.waitFor("down wraps past chips to first project", `document.activeElement.dataset.projectChoice`, "project")
+		b.pressMenuKey("Escape", 27)
+		b.typeText("[t")
+		b.waitFor("typing reopens with an intact literal query", `String(document.activeElement.value === '[t' && document.querySelector('[data-project-choice="team"]').checkVisibility() && !document.querySelector('[data-project-choice="project"]').checkVisibility())`, "true")
+		b.pressMenuKey("Enter", 13)
+		b.waitFor("Enter adds the filtered project without clearing the search or prior selection", `String(document.activeElement.value === '[t' && document.querySelectorAll('[data-project-remove]').length === 2)`, "true")
+		b.typeText(".")
+		b.pressMenuKey("Enter", 13)
+		b.waitFor("no matches leaves both selections intact", `String(document.querySelector('[data-project-empty]').checkVisibility() && document.querySelectorAll('[data-project-remove]').length === 2)`, "true")
+		b.pressMenuKey("Escape", 27)
+		b.click(`[data-project-search]`)
+		b.waitFor("explicit reopen resets search and retains both choices", `String(document.activeElement.value === '' && document.querySelectorAll('[data-project-choice][aria-pressed="true"]:not([hidden])').length === 2)`, "true")
 	})
 }
 
@@ -1100,9 +1119,16 @@ func TestBrowserFunctional_SettingsNewTaskDraft(t *testing.T) {
 	}
 }
 
+func (b *composerFocusCDP) pressMenuKey(key string, code int) {
+	b.t.Helper()
+	for _, event := range []string{"keyDown", "keyUp"} {
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": key, "code": key, "windowsVirtualKeyCode": code}, nil)
+	}
+}
+
 func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	var multiple atomic.Bool
+	var extraMemberships atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -1111,8 +1137,11 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 		case "/auth/me":
 			w.Header().Set("Content-Type", "application/json")
 			extra := ""
-			if multiple.Load() {
+			if count := extraMemberships.Load(); count > 0 {
 				extra = `,{"id":"acme","name":"Acme Corp","role":"member"}`
+				for i := int32(2); i <= count; i++ {
+					extra += fmt.Sprintf(`,{"id":"team-%d","name":"Team.%d","role":"member"}`, i, i)
+				}
 			}
 			w.Write([]byte(`{"authenticated":true,"username":"alice","org_id":"default","org_name":"My Organization","org_menu":{"memberships":[{"id":"default","name":"My Organization","role":"owner"}` + extra + `]}}`))
 		case "/fixture/account":
@@ -1126,14 +1155,14 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/fixture/account", "account-org-menu", func(b *composerFocusCDP) {
-		press := func(key string, code int) {
+		press := b.pressMenuKey
+		refresh := func(extra int32) {
 			t.Helper()
-			for _, event := range []string{"keyDown", "keyUp"} {
-				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": key, "code": key, "windowsVirtualKeyCode": code}, nil)
-			}
+			extraMemberships.Store(extra)
+			b.evaluateAwait(`window.refreshAccount().then(()=>'refreshed')`)
 		}
 		b.waitFor("membership loaded", `String(document.querySelectorAll('#account-org-list .ov-menu-row').length)`, "1")
-		b.evaluate(`window.orgSearch=document.querySelector('#account-org-search');'ready'`)
+		b.evaluate(`window.orgSearch=document.querySelector('#account-org-search');window.orgList=document.querySelector('#account-org-list');'ready'`)
 		b.click("#sidebar-user-menu-trigger")
 		b.waitFor("disabled create action and no search", `String(!orgSearch.getClientRects().length && document.activeElement !== orgSearch && document.querySelector('#account-org-create:disabled').getClientRects().length>0)`, "true")
 		press("ArrowUp", 38)
@@ -1142,8 +1171,7 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 		b.waitFor("down wraps to the first organization", `document.activeElement.dataset.orgId`, "default")
 		press("Escape", 27)
 		b.waitFor("escape restores avatar focus", `document.activeElement.id`, "sidebar-user-menu-trigger")
-		multiple.Store(true)
-		b.evaluateAwait(`window.refreshAccount().then(()=>'refreshed')`)
+		refresh(1)
 		b.click("#sidebar-user-menu-trigger")
 		b.typeText(" AcME ")
 		b.waitFor("matching organization only", `document.querySelector('#account-org-list').innerText.includes('My Organization')?'unfiltered':document.querySelector('#account-org-list .ov-menu-row:not([hidden]) .account-menu-organization')?.textContent`, "Acme Corp")
@@ -1157,7 +1185,24 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 		b.waitFor("empty search keeps focus", `document.activeElement.id`, "account-org-search")
 		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();document.querySelector('#sidebar-user-menu-trigger').click();'reopened'`)
 		b.waitFor("search reset", `String(orgSearch.value==='' && document.querySelectorAll('#account-org-list .ov-menu-row:not([hidden])').length===2)`, "true")
-		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();'closed'`)
+		refresh(40)
+		b.typeText(" TeAm. ")
+		press("ArrowUp", 38)
+		b.waitFor("last match scrolled into view", `String(document.activeElement.dataset.orgId==='team-40' && orgList.scrollTop>0)`, "true")
+		b.evaluate(`window.orgScroll=orgList.scrollTop;'saved'`)
+		refresh(41)
+		b.waitFor("refresh preserves query, focus and scroll", `String(orgSearch.value===' TeAm. ' && orgList.scrollTop===orgScroll && document.activeElement.dataset.orgId==='team-40' && orgList.querySelectorAll('button:not([hidden])').length===40)`, "true")
+		refresh(1)
+		b.waitFor("removed organization returns focus to the filtered search", `String(document.activeElement===orgSearch && orgSearch.value===' TeAm. ' && !document.querySelector('#account-org-empty').hidden)`, "true")
+		b.evaluate(`window.orgMenuClicks=0;document.querySelector('#sidebar-user-menu').addEventListener('click',()=>orgMenuClicks++,true);'ready'`)
+		press("Enter", 13)
+		b.waitFor("empty search cannot activate an account action", `String(orgMenuClicks===0 && document.activeElement===orgSearch)`, "true")
+		refresh(0)
+		b.waitFor("hidden search clears its filter and returns focus to the menu", `String(orgSearch.hidden && !orgSearch.value && document.activeElement.id==='sidebar-user-menu' && orgList.querySelector('[data-org-id="default"]').checkVisibility())`, "true")
+		press("Enter", 13)
+		b.waitFor("fallback does not activate an action", `String(orgMenuClicks)`, "0")
+		press("Escape", 27)
+		refresh(1)
 		background := func(selector string) string {
 			return `getComputedStyle(document.querySelector('` + selector + `')).backgroundColor`
 		}
@@ -1207,6 +1252,9 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 			const otherOrg = `#account-org-list [data-org-id="acme"][aria-current="false"]`
 			b.waitFor("no organization checkmark in "+view.theme, `getComputedStyle(document.querySelector('`+currentOrg+`'), '::after').content`, "none")
 			b.waitFor("selection matches project picker in "+view.theme, background(currentOrg), selected)
+			press("Tab", 9)
+			b.waitFor("Tab visibly focuses the selected organization in "+view.theme, `String(document.activeElement.matches('`+currentOrg+`:focus-visible') && getComputedStyle(document.activeElement).backgroundImage !== 'none')`, "true")
+			b.click("#account-org-search")
 			idle := b.evaluate(background(otherOrg))
 			if idle == hovered || selected == hovered || idle == selected {
 				t.Fatalf("%s needs distinct row colors, got idle %s, hover %s, selection %s", view.theme, idle, hovered, selected)

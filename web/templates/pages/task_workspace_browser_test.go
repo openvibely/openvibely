@@ -211,6 +211,8 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.waitFor("loading spinner centered", `String((() => { const spinner = document.querySelector('[data-tag-loading] .loading-spinner'); const bounds = spinner.getBoundingClientRect(), row = spinner.parentElement.getBoundingClientRect(); return spinner.checkVisibility() && Math.abs(bounds.left + bounds.width / 2 - row.left - row.width / 2) < 1; })())`, "true")
 		b.waitFor("partial Feature hidden during refresh", `String(document.querySelector('[data-options="tag"] [data-value="feature"]').checkVisibility())`, "false")
 		b.waitFor("pending refresh hides Add", addVisible, "false")
+		emptyVisible := `String(document.querySelector('#task-property-picker [data-picker-empty]').checkVisibility())`
+		b.waitFor("loading tags suppresses No matches", emptyVisible, "false")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
 		b.waitFor("Enter during refresh leaves draft tag empty", `document.querySelector('[data-draft-property="tag"]').value`, "")
 		b.evaluate(`window.failTagRefresh(); window.fetch=window.originalTagFetch; 'failed'`)
@@ -252,6 +254,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.waitFor("existing None tag is highlighted", `document.querySelector('#task-property-picker [data-active]')?.dataset.value || ''`, "None")
 		setSearch(" Docs/Security ")
 		b.waitFor("new tag can be added after refresh", addVisible, "true")
+		b.waitFor("creation action suppresses No matches", emptyVisible, "false")
 		b.waitFor("no divider below lone Add action", `getComputedStyle(document.querySelector('#task-property-picker .ov-menu-create-row')).borderBottomWidth`, "0px")
 
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter"}, nil)
@@ -276,7 +279,10 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.clickRightEdge(`[data-detail-property="priority"]`)
 		assertMenuConsumesOutsideClick(b, `!document.getElementById('task-property-picker').matches(':popover-open')`)
 		b.click(`[data-detail-property="priority"]`)
+		setSearch(".*")
+		b.waitFor("no literal priority match", emptyVisible, "true")
 		setSearch("urg")
+		b.waitFor("priority results replace empty message", emptyVisible, "false")
 		b.waitFor("priority search filters only priority options", `String(document.querySelector('[data-options="priority"] [data-value="2"]').hidden && !document.querySelector('[data-options="agent_id"] [data-value="model-1"]').hidden && document.querySelector('[data-custom-tag]').dataset.value !== 'urg')`, "true")
 		setSearch("")
 		b.click(`[data-options="priority"] [data-value="4"]`)
@@ -303,10 +309,22 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.click(`#task-property-picker [data-options="agent_id"] [data-value="model-2"]`)
 		b.click(`[data-detail-property="agent_id"]`)
 
-		b.evaluate(`(()=>{const group=document.querySelector('#task-property-picker [data-options="agent_id"]');for(let i=0;i<30;i++){const option=document.createElement('button');option.className='ov-menu-option w-full';option.dataset.value='scroll-test-'+i;option.dataset.scrollTest='';option.textContent='Extra model '+i;group.appendChild(option);}return 'ready';})()`)
+		b.evaluate(`(()=>{const group=document.querySelector('#task-property-picker [data-options="agent_id"]');for(let i=0;i<30;i++){const option=document.createElement('button');option.className='ov-menu-option w-full';option.dataset.value='scroll-test-'+i;option.textContent='Extra model '+i;group.appendChild(option);}return 'ready';})()`)
 		b.wheel("#task-property-picker .ov-menu-scroll", 180)
 		b.waitFor("model menu wheel scrolls", `String(document.querySelector('#task-property-picker .ov-menu-scroll').scrollTop>0)`, "true")
-		b.evaluate(`(()=>{const list=document.querySelector('#task-property-picker .ov-menu-scroll');list.scrollTop=0;const event=new WheelEvent('wheel',{deltaY:-100,bubbles:true,cancelable:true});list.dispatchEvent(event);if(!event.defaultPrevented||list.scrollTop!==0)throw Error('wheel escaped menu boundary');document.querySelectorAll('[data-scroll-test]').forEach(option=>option.remove());return 'clean';})()`)
+		setSearch("Extra model")
+		if refreshed := b.evaluate(`(() => {
+		 const picker=document.querySelector('#task-property-picker'), list=picker.querySelector('.ov-menu-scroll');
+		 const models=Array.from(list.querySelectorAll('[data-options="agent_id"] button'), option=>({id:option.dataset.value,name:option.textContent}));
+		 const focused=picker.querySelector('[data-value="scroll-test-6"]');
+		 focused.focus(); list.scrollTop=130;
+		 document.getElementById('task-detail-content')._taskDetailEditors.replaceModels(models);
+		 return String(!focused.isConnected && document.activeElement.dataset.value==='scroll-test-6' && list.scrollTop===130 &&
+		  picker.querySelector('input').value==='Extra model' && picker.querySelector('[data-value="model-2"][aria-pressed="true"]').hidden);
+		})()`); refreshed != "true" {
+			t.Fatal("model catalog refresh lost the query, scroll, focus or selection")
+		}
+		b.evaluate(`(()=>{const list=document.querySelector('#task-property-picker .ov-menu-scroll');list.scrollTop=0;const event=new WheelEvent('wheel',{deltaY:-100,bubbles:true,cancelable:true});list.dispatchEvent(event);if(!event.defaultPrevented||list.scrollTop!==0)throw Error('wheel escaped menu boundary');document.querySelectorAll('[data-value^="scroll-test-"]').forEach(option=>option.remove());return 'clean';})()`)
 
 		b.clickMenuBackdrop(`[data-detail-property="agent_id"]`)
 		b.waitFor("same row closes model picker", `String(document.getElementById('task-property-picker').matches(':popover-open'))`, "false")
@@ -801,6 +819,18 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			})()`, "true")
 		}
 		b.waitFor("inherited PR destination shows concrete names", `Array.from(document.querySelectorAll('[data-detail-property=auto_pr_target] [data-property-label],[data-detail-property=merge_target_branch] [data-property-label]'), b=>b.textContent).join(' ')`, "contributor/fork main")
+		b.evaluate(`const loadJSON=window.openVibelyJSON;
+			window.openVibelyJSON=(mode,...args)=>mode==='git_targets'
+				? new Promise(resolve=>window.releaseRepos=()=>resolve(Response.json({repositories:[]})))
+				: loadJSON(mode,...args);
+			document.querySelector('[data-detail-property="auto_pr_target"]').click();
+			window.openVibelyJSON=loadJSON; 'opened'`)
+		b.typeText("maintainer")
+		b.pressMenuKey("ArrowDown", 40)
+		b.waitFor("focus upstream before refresh", `String(document.activeElement.dataset.value)`, "upstream")
+		b.evaluate(`releaseRepos(); 'released'`)
+		b.waitFor("disabled upstream returns focus to filtered search", `String(document.activeElement.matches('.inspector-picker input') && document.activeElement.value==='maintainer')`, "true")
+		b.pressMenuKey("Escape", 27)
 		for _, field := range []struct{ name, value string }{{"git_auto_trigger", "goal_achieved"}, {"auto_pr_target", "upstream"}, {"merge_target_branch", "release"}} {
 			b.evaluate(`document.querySelector('[data-detail-property="` + field.name + `"]').click();'open'`)
 			option := `[data-options="` + field.name + `"] [data-value="` + field.value + `"]`
