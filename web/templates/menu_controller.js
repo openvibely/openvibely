@@ -122,8 +122,8 @@
   }).observe(document.documentElement, {childList: true, subtree: true});
   // Callers supply visible, enabled options in display order. Some pickers
   // keep focus in the search field while moving a separate highlight.
-  function arrowOption(event, items, current = document.activeElement) {
-    if (!items.length || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return null;
+  function arrowOption(event, items, current) {
+    if (!items.length) return null;
     event.preventDefault();
     const index = items.indexOf(current);
     if (event.key === 'ArrowDown') return items[(index + 1) % items.length];
@@ -174,24 +174,23 @@
     // A virtual highlight can move while focus stays in the search input.
     // Tab and Shift+Tab retain the browser's normal focus order.
     function keydown(event, config = {}) {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return false;
-      if (!['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)) return false;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (!['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)) return;
       const {items: rows = items(), current = event.target, move, activate} = config;
       if (event.key === 'Enter') {
-        if (activate === false) return false;
+        if (activate === false) return;
         const row = rows.includes(current) ? current : event.target === search ? rows[0] : null;
-        if (!row && event.target !== search) return false;
+        if (!row && event.target !== search) return;
         // Keep Enter in the search field from submitting the enclosing form.
         event.preventDefault();
-        if (!row) return true;
+        if (!row) return;
         if (activate) activate(row); else row.click();
       } else {
         const next = arrowOption(event, rows, current);
-        if (!next) return false;
+        if (!next) return;
         if (move) move(next); else next.focus({preventScroll: true});
         window.openVibelyScrollIntoPanel?.(next);
       }
-      return true;
     }
     // Snapshot just before replacing results, never when a request starts.
     // The user may have typed more or moved focus while waiting for a response.
@@ -219,5 +218,5 @@
     }
     return {open, items, filter, keydown, snapshot, restore, refresh};
   }
-  window.ovMenuController = {create, searchable, arrowOption, searchPattern, exactOption, updatePickerLoading};
+  window.ovMenuController = {create, searchable, searchPattern, exactOption, updatePickerLoading};
 })();
