@@ -1881,15 +1881,21 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 }
                 editor.addEventListener('input', saveDraft);
                 destination.addEventListener('change', function() {
-                    if (editor.value) saveDraft();
+                    if (editor.value && destination.value && savedKey !== draftKey()) {
+                        if (!restoreDraft(true)) saveDraft();
+                    }
                 });
-                function restoreDraft() {
-                    if (editor.value || !destination.value) return;
+                function restoreDraft(switching = false) {
+                    if ((!switching && editor.value) || !destination.value) return false;
+                    var key = draftKey();
                     var text;
-                    try { text = sessionStorage.getItem(draftKey()); } catch (_) {}
-                    if (!text) return;
+                    try { text = sessionStorage.getItem(key); } catch (_) { return false; }
+                    if (!text) return false;
+                    // Keep the outgoing draft when the destination has its own reply.
+                    savedKey = key;
                     editor.value = text;
                     editor.dispatchEvent(new Event('input', {bubbles:true}));
+                    return true;
                 }
                 function showComposer() {
                     opening?.remove();

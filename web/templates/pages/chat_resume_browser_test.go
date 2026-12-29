@@ -326,6 +326,17 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					if mode == "reopen-empty-cloud" {
 						require.Equal(t, remoteID, b.evaluate(`document.getElementById('shared-chat-project').value`))
 						require.Empty(t, b.evaluate(`document.getElementById('shared-chat-input').value`))
+						b.evaluate(`document.getElementById('shared-chat-input').focus();'ready'`)
+						b.typeText("Unsent Cloud message")
+						for _, draft := range []struct{ project, text string }{{"local-one", "Unsent local message"}, {remoteID, "Unsent Cloud message"}} {
+							b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + draft.project + `'}}));'selected'`)
+							b.waitFor("selected destination", `document.getElementById('shared-chat-project').value`, draft.project)
+							require.Equal(t, draft.text, b.evaluate(`document.getElementById('shared-chat-input').value`))
+							b.reload()
+							b.waitFor("draft composer restored", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
+							require.Equal(t, draft.project, b.evaluate(`document.getElementById('shared-chat-project').value`))
+							require.Equal(t, draft.text, b.evaluate(`document.getElementById('shared-chat-input').value`))
+						}
 						return
 					}
 					require.Equal(t, "Unsent local message", b.evaluate(`document.getElementById('shared-chat-input').value`))
