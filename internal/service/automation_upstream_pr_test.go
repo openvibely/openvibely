@@ -174,7 +174,7 @@ func TestAutomationRetryPreservesReusedManualReview(t *testing.T) {
 			external := NewAutomationExternalStateService(f.repo, f.stores.TaskPullRequests, f.stores.Projects, opts.GitHub)
 			require.NoError(t, external.reconcilePullRequestState(ctx, f.project.ID, automationID, &before, manual, state))
 			opts.ExecutionID = "no-changes"
-			require.NoError(t, resumeGitHubPullRequestReview(ctx, opts, &f.project, task, automationID, req, upstream, record))
+			require.NoError(t, resumeGitHubPullRequestReview(ctx, opts, &f.project, task, automationID, req, record))
 			require.Equal(t, before.ReviewKey, tracked().ReviewKey)
 			require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: status}))
 
@@ -182,7 +182,7 @@ func TestAutomationRetryPreservesReusedManualReview(t *testing.T) {
 			record.PublishedHeadSHA = "next-commit"
 			require.NoError(t, f.stores.TaskPullRequests.Upsert(ctx, record))
 			opts.ExecutionID = "recover-next"
-			require.NoError(t, resumeGitHubPullRequestReview(ctx, opts, &f.project, task, automationID, req, upstream, record))
+			require.NoError(t, resumeGitHubPullRequestReview(ctx, opts, &f.project, task, automationID, req, record))
 			require.Equal(t, "github:upstream/original:pull:77", tracked().ResourceID)
 			require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: "waiting"}))
 		})
@@ -192,8 +192,7 @@ func TestAutomationRetryPreservesReusedManualReview(t *testing.T) {
 func TestAutomationRetryRestoresReviewForReopenedPR(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	f, task := newUpstreamReviewTask(t, ctx)
-	const upstream = "https://github.com/upstream/original"
-	const url = upstream + "/pull/77"
+	const url = "https://github.com/upstream/original/pull/77"
 	publishReviewPR(t, ctx, f, task, 77, url)
 	automationID := f.definition.Automation.ID
 	provider := &upstreamTrackingProvider{}
@@ -211,7 +210,7 @@ func TestAutomationRetryRestoresReviewForReopenedPR(t *testing.T) {
 	retry := func(run string) {
 		t.Helper()
 		opts.ExecutionID = run
-		require.NoError(t, resumeGitHubPullRequestReview(ctx, opts, &f.project, task, automationID, req, upstream, record))
+		require.NoError(t, resumeGitHubPullRequestReview(ctx, opts, &f.project, task, automationID, req, record))
 	}
 	retry("still-closed")
 	require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: "failed"}))

@@ -421,7 +421,7 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 			existing.IssueURL != req.IssueURL || existing.BaseBranch != opts.Base) {
 			return nil
 		}
-		return resumeGitHubPullRequestReview(ctx, runtime, p, t, issue.AutomationID, req, opts.TargetRepoURL, existing)
+		return resumeGitHubPullRequestReview(ctx, runtime, p, t, issue.AutomationID, req, existing)
 	}
 	if errors.Is(err, errReplacementDraftNeeded) {
 		return prepareDraft()

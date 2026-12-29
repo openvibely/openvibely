@@ -3172,6 +3172,11 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, f
 			require.Equal(t, 77, record.PRNumber)
 			publishManual(record)
 			wantRepo, wantNumber = "example/runtime", 87
+		} else {
+			// Changing the project default only affects future publications.
+			// The interrupted registration still belongs to upstream PR #77.
+			fixture.project.AutoPRTargetURL = ""
+			require.NoError(t, projectRepo.UpdateSettings(ctx, &fixture.project))
 		}
 		wantResource := fmt.Sprintf("github:%s:pull:%d", wantRepo, wantNumber)
 		retryRegistration(wantResource)
