@@ -347,7 +347,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    });
    var tabFor = window.openVibelyProjectTab, pageFor = window.openVibelyProjectPage;
    var recoveredTabs = (window.openVibelyRecoveredProjectPreferences || {}).pinned_project_ids;
-   function has(id) { return Array.from(select.options).some(function(option) { return option.value === id; }); }
+   function has(id) { return Array.from(select.options).some(function(option) { return option.value === id && !option.hasAttribute('data-retained-project'); }); }
    // A partial selector cannot tell us which saved tabs have been closed.
    const pendingPins = document.getElementById('workspace-pending-pins');
    let catalogPending = !!pendingPins;
@@ -370,7 +370,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    }
    const available = availability && reconcilePins(availability);
    function shown() { return ids.filter(has); }
- var workspaceTabs = window.openVibelyInstallWorkspaceTabs({available:available, list:list, tabTooltip:tabTooltip, select:select, add:add, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
+ var workspaceTabs = window.openVibelyInstallWorkspaceTabs({available:available, shown:shown, list:list, tabTooltip:tabTooltip, select:select, add:add, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
  var closedActive = "";
  var pendingCloses = new Set();
    function saveTabs() {

@@ -904,6 +904,16 @@
                     suspended = false;
                     return true;
                 },
+                disconnectTask(id) {
+                    const pane = panes.get(id);
+                    if (!pane) return;
+                    // Drop failed or pending loads so the next visit retries.
+                    // Keep mounted editors and drafts across disconnections.
+                    if (!pane.loaded) return discard(id);
+                    stopNotifications(pane);
+                    pane.request?.abort();
+                    pane.refreshPending = true;
+                },
                 refreshVisible() {
                     for (const pane of panes.values()) {
                         if (!pane.element.hidden && pane.loaded && !pane.request) load(pane);
