@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-imap"
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -138,6 +139,9 @@ func TestEmailMailboxSettings(t *testing.T) {
 	op := edit()
 	off := false
 	op.EmailSendResponses = &off
+	op.EmailIntakePresent = true
+	op.Email.SkipAttachments = true
+	op.Email.MarkExistingSeenOnStart = true
 	op.Email.PollInterval = 4 * time.Second
 	require.ErrorIs(t, r.ManageNative(ctx, project, op), ErrMailboxInterval)
 	op.Email.PollInterval = 5 * time.Second
@@ -148,6 +152,12 @@ func TestEmailMailboxSettings(t *testing.T) {
 	require.Equal(t, 5*time.Second, first.cfg.PollInterval)
 	require.Equal(t, "original", first.cfg.Password)
 	require.False(t, first.cfg.SendResponses)
+	require.True(t, first.cfg.MarkExistingSeenOnStart)
+	require.True(t, first.cfg.SkipAttachments)
+	require.True(t, card(a).Mailbox.MarkExistingSeenOnStart)
+	require.True(t, card(a).Mailbox.SkipAttachments)
+	require.False(t, card(b).Mailbox.MarkExistingSeenOnStart)
+	require.False(t, card(b).Mailbox.SkipAttachments)
 	require.False(t, card(a).Mailbox.SendResponses)
 	require.EqualValues(t, 5, card(a).Mailbox.PollSeconds)
 	require.True(t, card(b).Mailbox.SendResponses)
@@ -254,6 +264,8 @@ func TestEmailMailboxSettings(t *testing.T) {
 	moved = <-started
 	require.Equal(t, EmailProviderGmail, card(a).Mailbox.Provider)
 	require.Equal(t, "newcredential", moved.cfg.Password)
+	require.True(t, moved.cfg.SkipAttachments)
+	require.True(t, moved.cfg.MarkExistingSeenOnStart)
 	require.False(t, moved.cfg.SendResponses)
 	policy(nativeMode(key, "all"))
 	_, err = event(moved, "any@example.org")
@@ -436,6 +448,75 @@ func TestEmailSharedMailbox(t *testing.T) {
 			poll()
 			check(a, mode != "neither" && mode != "B")
 			check(b.ID, mode != "neither" && mode != "A")
+		})
+	}
+}
+
+func TestEmailMailboxStartupSnapshot(t *testing.T) {
+	for _, scenario := range []string{"enabled", "disabled", "empty", "retry", "lost lease", "changed validity"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, ctx, p, cfg := newMailboxPollFixture(t)
+			const sender = "allowed@example.com"
+			nativePolicy(t, ctx, h.env.ChannelConnections, h.project.ID, "email", nativeMode("inbound.sender", "list"), nativeList("", "inbound.sender", sender))
+			client := newFakeEmailIMAPClient()
+			client.uidValidity = 123
+			if scenario != "empty" {
+				client.setMessage(testIMAPMessageWithBody(1, "existing", sender, "old"))
+			}
+			h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
+			cfg.MarkExistingSeenOnStart = scenario != "disabled"
+			cfg.SkipAttachments = true
+			poll := func() error { return h.svc.pollOnce(context.WithValue(ctx, mailboxKey{}, p), cfg) }
+			if scenario == "lost lease" {
+				p.lease = "stale"
+				require.Error(t, poll())
+				require.Zero(t, client.storeCallCount())
+				return
+			}
+			if scenario == "retry" || scenario == "changed validity" {
+				client.storeFailures = 1
+				require.Error(t, poll())
+				require.Empty(t, client.seenIDs())
+				if scenario == "changed validity" {
+					client.uidValidity++
+					require.ErrorIs(t, poll(), channel.ErrTerminal)
+					require.Equal(t, 1, client.storeCallCount())
+					return
+				}
+			} else {
+				require.NoError(t, poll())
+			}
+			if scenario == "disabled" {
+				require.Equal(t, [][]uint32{{1}}, client.fullBodyFetchIDs)
+				return
+			}
+			client.setMessage(testIMAPMessageWithMIME(2, "new", sender, "process this text", []byte("attachment")))
+			if scenario == "retry" {
+				require.NoError(t, poll())
+				require.Equal(t, [][]uint32{{1}, {1}}, client.storeBatches())
+			}
+			if scenario == "empty" {
+				require.Empty(t, client.seenIDs())
+			} else {
+				require.Equal(t, []uint32{1}, client.seenIDs())
+			}
+			require.Zero(t, client.fetchCount)
+			tasks, err := h.taskRepo.ListByProject(ctx, h.project.ID, "")
+			require.NoError(t, err)
+			require.Empty(t, tasks)
+			h.svc.parseIMAPMessageFn = func(msg *imap.Message, section *imap.BodySectionName, skip bool) (EmailInboundMessage, error) {
+				require.True(t, skip)
+				mail, err := parseIMAPMessage(msg, section, skip)
+				require.Empty(t, mail.Attachments)
+				require.Contains(t, mail.Body, "process this text")
+				return mail, err
+			}
+			require.NoError(t, poll())
+			require.NoError(t, poll())
+			require.Equal(t, [][]uint32{{2}}, client.fullBodyFetchIDs)
+			tasks, err = h.taskRepo.ListByProject(ctx, h.project.ID, "")
+			require.NoError(t, err)
+			require.Len(t, tasks, 1)
 		})
 	}
 }

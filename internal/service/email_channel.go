@@ -66,6 +66,9 @@ func (m *mailboxRuntime) Run(ctx context.Context, g channel.Generation) error {
 		ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: m.c.OwnerID})
 	}
 	ctx = context.WithValue(ctx, mailboxKey{}, mailboxPoll{m.c, g.Lease})
+	if !m.cfg.MarkExistingSeenOnStart {
+		m.base.channelMessageRouter.native.mailStarts.Delete(m.c.ID)
+	}
 	ticker := time.NewTicker(m.cfg.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -259,6 +262,10 @@ func (n *NativeAccounts) mailboxChange(c channel.Connection, sealed []byte, op N
 	}
 	if cfg.PollInterval < 5*time.Second || cfg.PollInterval%time.Second != 0 {
 		return EmailRuntimeConfig{}, false, false, ErrMailboxInterval
+	}
+	if op.EmailIntakePresent || c.Revision == 0 {
+		cfg.SkipAttachments = input.SkipAttachments
+		cfg.MarkExistingSeenOnStart = input.MarkExistingSeenOnStart
 	}
 	if op.EmailSendResponses != nil {
 		cfg.SendResponses = *op.EmailSendResponses

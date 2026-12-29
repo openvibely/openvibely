@@ -1,0 +1,98 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+// RemoveNativeChannels commits the local selection together. Preserve disabled
+// identities and revoked grants so old work cannot fall back to a singleton,
+// and startup cannot import a deleted legacy installation a second time.
+func (s *ChannelStore) RemoveNativeChannels(ctx context.Context, project string, accounts []channel.Connection, resets map[string]string, webhooks []string, discord bool) error {
+	actor, ok := models.PrincipalFromContext(ctx)
+	if !ok || !hasOrganizationScope(ctx) || len(accounts) == 0 || project == "" || models.IsAggregateProject(project) {
+		return persistence.ErrProjectDenied
+	}
+	return removeChannelsTx(ctx, s.db, project, resets, webhooks, discord, func(q sqlExecutor) error {
+		for _, c := range accounts {
+			if err := removeNativeAccount(ctx, q, project, c); err != nil {
+				return err
+			}
+			if err := projectAudit(ctx, q, project, actor.UserID, "channel.removed", c.ID, `{}`); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func removeNativeAccount(ctx context.Context, q sqlExecutor, project string, c channel.Connection) error {
+	if err := q.QueryRowContext(ctx, `SELECT provider,owner_kind,owner_id,credential_ref FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND revision=? AND legacy=0 AND credential_ref<>'native:deleted'`, c.ID, c.Revision).Scan(&c.Provider, &c.OwnerKind, &c.OwnerID, &c.CredentialRef); err != nil {
+		if err != sql.ErrNoRows {
+			return err
+		}
+		return channel.ErrConflict
+	}
+	if err := authorizeChannelOwner(ctx, q, c.OwnerKind, c.OwnerID, project); err != nil {
+		return err
+	}
+	switch {
+	case c.Provider == "github" && c.CredentialRef == "native:named":
+		v, err := githubCredential(ctx, q, c.ID)
+		if err != nil {
+			return err
+		}
+		v.Secret, v.AppSlug = "", ""
+		if err := syncOriginalGitHub(ctx, q, &v); err != nil {
+			return err
+		}
+		if v.OriginalApp {
+			// The installation and endpoint were checked under this write lock.
+			// Preserve App mode so unpinned projects cannot silently switch to PATs.
+			var inferred bool
+			if err := q.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM `+settingsSource(ctx)+` WHERE key='github_auth_mode' AND trim(value)<>'')`).Scan(&inferred); err != nil {
+				return err
+			}
+			if inferred {
+				if _, err := q.ExecContext(ctx, settingsUpsert(ctx), "github_auth_mode", "app"); err != nil {
+					return err
+				}
+			}
+			for _, key := range []string{"github_app_id", "github_app_installation_id", "github_app_account_login", "github_app_account_type", "github_app_connected_at"} {
+				if _, err := q.ExecContext(ctx, settingsUpsert(ctx), key, ""); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := q.ExecContext(ctx, `DELETE FROM github_channel_defaults WHERE connection_id=?`, c.ID); err != nil {
+			return err
+		}
+		if err := channelChange(q.ExecContext(ctx, `DELETE FROM github_channel_credentials WHERE connection_id=?`, c.ID)); err != nil {
+			return err
+		}
+	case c.Provider == "github" && (c.CredentialRef == "native:personal" || c.CredentialRef == "native:app"):
+		// These assignments reference a separate, independently managed credential.
+	case c.Provider == "email" && c.CredentialRef == "channel_mailboxes", channel.IsBot(c.Provider) && c.CredentialRef == "channel_bots":
+		if _, err := q.ExecContext(ctx, `DELETE FROM channel_mailboxes WHERE connection_id=?`, c.ID); err != nil {
+			return err
+		}
+	default:
+		return channel.ErrUnavailable
+	}
+	if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, c.ID); err != nil {
+		return err
+	}
+	if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET active=0,is_default=0,revision=revision+1,grant_revision=revision+1 WHERE connection_id=? AND active`, c.ID); err != nil {
+		return err
+	}
+	if channel.IsBot(c.Provider) {
+		if _, err := q.ExecContext(ctx, revokeInboundByConnectionSQL, c.ID); err != nil {
+			return err
+		}
+	}
+	return channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET enabled=0,revision=revision+1,credential_ref='native:deleted',config='{}',display_name='' WHERE id=? AND revision=?`, c.ID, c.Revision))
+}

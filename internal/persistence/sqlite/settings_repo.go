@@ -150,7 +150,16 @@ func (r *SettingsRepo) removeChannels(ctx context.Context, projectID string, val
 	if len(values) == 0 && len(webhookIDs) == 0 {
 		return fmt.Errorf("at least one channel is required")
 	}
-	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+	return removeChannelsTx(ctx, r.db, projectID, values, webhookIDs, removeDiscordAuthorization, nil)
+}
+
+func removeChannelsTx(ctx context.Context, db *sql.DB, projectID string, values map[string]string, webhookIDs []string, removeDiscordAuthorization bool, removeAccounts func(sqlExecutor) error) error {
+	return withImmediateTx(ctx, db, func(tx sqlExecutor) error {
+		if removeAccounts != nil {
+			if err := removeAccounts(tx); err != nil {
+				return err
+			}
+		}
 		actor, identified := models.PrincipalFromContext(ctx)
 		if identified {
 			if len(values) > 0 || removeDiscordAuthorization {

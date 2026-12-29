@@ -118,6 +118,9 @@ func mailboxForm(c echo.Context, op *service.NativeChange) error {
 		}
 		cfg.PollInterval = time.Duration(seconds) * time.Second
 	}
+	op.EmailIntakePresent = fields.Has("intake_present") || fields.Has("skip_attachments") || fields.Has("mark_existing_seen_on_start")
+	cfg.SkipAttachments = fields.Get("skip_attachments") == "on"
+	cfg.MarkExistingSeenOnStart = fields.Get("mark_existing_seen_on_start") == "on"
 	if fields.Has("responses_present") || fields.Has("send_responses") {
 		enabled := fields.Get("send_responses") == "on"
 		op.EmailSendResponses = &enabled
