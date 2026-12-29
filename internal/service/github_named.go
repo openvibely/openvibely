@@ -304,7 +304,7 @@ func (s *GitHubService) SelectLocalGitHubChannel(ctx context.Context, project, p
 	if originalID == "" {
 		return s.SelectGitHubChannel(ctx, project, "", "", "")
 	}
-	previous, err := s.checkGitHubSelection(ctx, project, originalID)
+	previous, err := s.checkGitHubSelection(ctx, project, id, originalID)
 	if err != nil {
 		return ctx, err
 	}
@@ -322,13 +322,17 @@ func (s *GitHubService) SelectLocalGitHubChannel(ctx context.Context, project, p
 	return persistence.WithGitHubChoice(ctx, persistence.GitHubChoice{Project: project, Previous: originalID}), nil
 }
 
-func (s *GitHubService) checkGitHubSelection(ctx context.Context, project, originalID string) (string, error) {
+func (s *GitHubService) checkGitHubSelection(ctx context.Context, project, id, originalID string) (string, error) {
 	db := s.namedStore()
 	if db == nil {
 		return "", channel.ErrUnavailable
 	}
 	ctx = s.personalContext(ctx)
-	current, err := db.SelectedGitHub(ctx, project)
+	selection := db.SelectedGitHub
+	if id != "" {
+		selection = db.GitHubSelectionForReplacement
+	}
+	current, err := selection(ctx, project)
 	if err != nil {
 		return "", err
 	}
@@ -350,7 +354,7 @@ func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoUR
 		if project == "" || s.namedStore() == nil {
 			return ctx, nil
 		}
-		if _, err := s.checkGitHubSelection(ctx, project, ""); err != nil {
+		if _, err := s.checkGitHubSelection(ctx, project, id, ""); err != nil {
 			return ctx, err
 		}
 		// Carry the expected absence of a selection into the project transaction.
@@ -363,7 +367,7 @@ func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoUR
 	if err = s.namedStore().CheckNativeOwner(s.personalContext(ctx), project, n.Connection); err != nil {
 		return ctx, err
 	}
-	previous, err := s.checkGitHubSelection(ctx, project, originalID)
+	previous, err := s.checkGitHubSelection(ctx, project, id, originalID)
 	if err != nil {
 		return ctx, err
 	}
