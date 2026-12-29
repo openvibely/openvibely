@@ -1889,6 +1889,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 var checked = '';
                 // The shared page already owns the Chat click's history entry.
                 // Only a deliberate picker change starts a separate navigation.
+                var emptyProject = '';
                 var pickedProject = '';
                 form.querySelector('#shared-chat-form-project-select')?.addEventListener('chat-select-change', function(event) {
                     pickedProject = event.detail.value;
@@ -1935,9 +1936,16 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                                     !root.getClientRects().length) return false;
                                 if (hasDraft()) { showComposer(); return false; }
                                 var doc = new DOMParser().parseFromString(html, 'text/html');
-                                if (doc.querySelector('#chat-page-root')) return true;
-                                if (doc.querySelector('#shared-chat-root')) showComposer();
-                                else invalid = true;
+                                if (doc.querySelector('#chat-page-root')) {
+                                    // HTMX snapshots the outgoing form after this callback. Back
+                                    // should restore the empty conversation we just left.
+                                    if (emptyProject && pickedProject === project) destination.value = emptyProject;
+                                    return true;
+                                }
+                                if (doc.querySelector('#shared-chat-root')) {
+                                    emptyProject = project;
+                                    showComposer();
+                                } else invalid = true;
                                 return false;
                             }
                         });

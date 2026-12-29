@@ -289,6 +289,12 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("remote conversation resumed", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
 					if mode == "switch" {
 						require.Equal(t, "1", b.evaluate(`String(history.length - beforeSwitch)`))
+						b.evaluate(`history.back(); 'back'`)
+						b.waitFor("back restores empty Local Chat", `String(document.querySelector('#shared-chat-project')?.value === 'local-one' && document.querySelector('#shared-chat-composer')?.inert === false && document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending === 'false')`, "true")
+						require.Equal(t, "local-one", b.evaluate(`document.querySelector('#shared-chat-form-project-select').dataset.currentValue`))
+						require.Equal(t, remoteID, b.evaluate(`localStorage.getItem('ov.composer.destination.`+groupID+`')`))
+						b.evaluate(`history.forward(); 'forward'`)
+						b.waitFor("forward restores remote conversation", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
 					}
 				}
 			})
