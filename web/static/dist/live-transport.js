@@ -187,6 +187,8 @@
             const item = (t.status === 'completed' ? done : pending).cloneNode(true);
             const indicator = item.firstElementChild.lastElementChild;
             const markers = item.firstElementChild;
+            markers.title = (t.status_label || 'pending').toLowerCase();
+            markers.setAttribute('aria-label', markers.title);
             markers.replaceChildren(indicator);
             if (index) markers.prepend(pending.firstElementChild.firstElementChild.cloneNode(true));
             if (index < children.length-1) markers.prepend(done.firstElementChild.firstElementChild.cloneNode(true));
@@ -197,12 +199,12 @@
             }
             const role = t.swarm === 'integrator' ? 'merger' : t.swarm;
             item.querySelector('a').textContent = role === 'worker' ? t.title : role[0].toUpperCase()+role.slice(1);
-            if (!t.shared_worker && t.worktree_branch && ['running','completed','failed','blocked'].includes(t.status)) {
-                item.lastElementChild.replaceWith(done.lastElementChild.cloneNode(true));
-            } else {
-                const status = pending.lastElementChild.cloneNode(true);
-                status.firstElementChild.textContent = t.status_label.toLowerCase();
-                item.lastElementChild.replaceWith(status);
+            // Only the completed sample includes a Diff control. Keep the title link in both rows.
+            const showDiff = !t.shared_worker && t.worktree_branch && ['running','completed','failed','blocked'].includes(t.status);
+            if (t.status === 'completed') {
+                if (!showDiff) item.lastElementChild.remove();
+            } else if (showDiff) {
+                item.append(done.lastElementChild.cloneNode(true));
             }
             for (const link of item.querySelectorAll('a')) {
                 const path = link.getAttribute('href').replace('__task__', encodeURIComponent(id));
