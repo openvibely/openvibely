@@ -482,7 +482,8 @@ func (r *AutomationRepo) deleteAutomations(ctx context.Context, projectID string
 		FROM automation_trigger_owners owner
 		JOIN schedules schedule ON schedule.id = owner.schedule_id
 		JOIN tasks task ON task.id = schedule.task_id AND task.project_id = owner.project_id
-		WHERE `+analyticsProjectPredicate(ctx, "owner.project_id", projectID)+` AND owner.automation_id IN (`+placeholders+`)`, args...)
+		WHERE task.archived_at IS NULL AND task.trashed_at IS NULL
+		  AND `+analyticsProjectPredicate(ctx, "owner.project_id", projectID)+` AND owner.automation_id IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return nil, nil, err
 	}

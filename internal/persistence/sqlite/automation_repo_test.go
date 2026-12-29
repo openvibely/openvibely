@@ -414,6 +414,29 @@ func TestAutomationRepoDeleteGitHubSDLCTriggerOwnershipBoundaries(t *testing.T) 
 	}
 }
 
+func TestAutomationRepoDeletePreservesHiddenTriggerTasks(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithServerMaintenance(context.Background())
+	repo, tasks, schedules := NewAutomationRepo(db), NewTaskRepo(db, nil), NewScheduleRepo(db)
+	for _, action := range []string{"archive", "trash"} {
+		t.Run(action, func(t *testing.T) {
+			automationID, taskID, scheduleID := createOwnedTriggerAutomation(t, ctx, repo, tasks, schedules, "default", "hidden-"+action)
+			changed, err := tasks.SetTaskVisibility(ctx, "default", taskID, action)
+			require.NoError(t, err)
+			require.True(t, changed)
+			before, err := tasks.GetByID(ctx, taskID)
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			require.NoError(t, repo.DeleteAutomation(ctx, "default", automationID))
+			assertRowMissing(t, db, "automations", automationID)
+			assertRowMissing(t, db, "schedules", scheduleID)
+			after, err := tasks.GetByID(ctx, taskID)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		})
+	}
+}
+
 func TestAutomationRepoDeleteBulkMatchesSingleAndRollsBackFailures(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := persistence.WithServerMaintenance(context.Background())
