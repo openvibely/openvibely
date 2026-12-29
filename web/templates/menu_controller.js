@@ -180,8 +180,10 @@
       if (event.key === 'Enter') {
         if (activate === false) return false;
         const row = rows.includes(current) ? current : event.target === search ? rows[0] : null;
-        if (!row) return false;
+        if (!row && event.target !== search) return false;
+        // Keep Enter in the search field from submitting the enclosing form.
         event.preventDefault();
+        if (!row) return true;
         if (activate) activate(row); else row.click();
       } else {
         const next = arrowOption(event, rows, current);

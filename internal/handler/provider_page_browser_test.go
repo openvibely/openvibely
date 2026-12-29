@@ -62,6 +62,9 @@ const popup=document.getElementById('provider-kind-dialog');assert(popup.open,'s
 const search=popup.querySelector('[data-searchable-selector-search]');
 search.value='nonexistent provider';search.dispatchEvent(new Event('input',{bubbles:true}));
 assert(popup.querySelector('[data-searchable-selector-no-match]')?.checkVisibility(),'missing empty result after provider list rebuild');
+const enter=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});
+search.dispatchEvent(enter);
+assert(enter.defaultPrevented && popup.open && document.activeElement===search,'empty provider search must consume Enter and retain focus');
 search.value='LiteLLM';search.dispatchEvent(new Event('input',{bubbles:true}));
 assert(!popup.querySelector('[data-searchable-selector-no-match]').checkVisibility(),'empty message remained after match');
 const visible=[...popup.querySelectorAll('[data-searchable-selector-option]')].filter(b=>!b.hidden);

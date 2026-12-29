@@ -1536,6 +1536,10 @@ func TestBrowserFunctional_TaskScheduleModal(t *testing.T) {
 			const a = button.getBoundingClientRect(), b = menu.getBoundingClientRect();
 			return String(b.width > 0 && Math.abs(a.left-b.left)<1 && Math.abs(a.right-b.right)<1);
 		})()`, "true")
+		b.typeText("missing-zone")
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "text": "\r", "windowsVirtualKeyCode": 13}, nil)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+		b.waitFor("empty timezone search stays editable after Enter", `String(document.activeElement.matches('#task-schedule-saved .inspector-picker:popover-open input') && document.activeElement.value === 'missing-zone')`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
 		b.waitFor("timezone menu closes", `String(!document.querySelector('#task-schedule-saved .inspector-picker:popover-open'))`, "true")
 		b.click(`[data-run-at-picker]`)
