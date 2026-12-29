@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strconv"
 
@@ -23,17 +24,44 @@ func (s *ChannelStore) BotEvent(ctx context.Context, id, event, lease string, or
 
 func (s *ChannelStore) StoreInbound(ctx context.Context, id, event, lease string, origins []channel.Origin, payload []byte, thread string) ([]channel.Origin, error) {
 	var saved []channel.Origin
-	raw, err := json.Marshal(origins)
-	if err != nil {
-		return nil, err
-	}
-	err = withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
-		var current bool
-		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_runtime WHERE connection_id=? AND lease=? AND lease<>'' AND expires>unixepoch())`, id, lease).Scan(&current); err != nil {
+	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		var org string
+		err := q.QueryRowContext(ctx, `SELECT c.org_id FROM channel_runtime r JOIN channel_connections c ON c.id=r.connection_id
+   WHERE r.connection_id=? AND r.lease=? AND r.lease<>'' AND r.expires>unixepoch() AND c.enabled`, id, lease).Scan(&org)
+		if err == sql.ErrNoRows {
+			return channel.ErrConflict
+		}
+		if err != nil {
 			return err
 		}
-		if !current {
-			return channel.ErrConflict
+
+		// A revocation can commit between routing and this write. Only narrow the
+		// original candidates, and freeze even an empty set before acknowledging.
+		eligible := make([]channel.Origin, 0, len(origins))
+		for _, o := range origins {
+			if o.ConnectionID != id || !channel.IsBot(o.Provider) || o.Assignment == 0 || o.Principal == "" || o.Sender == "" {
+				return channel.ErrConflict
+			}
+			actor := models.WithPrincipal(ctx, models.Principal{OrgID: org, UserID: o.Principal})
+			d, _, err := readRules(actor, q, o.Project, o.Provider)
+			if err != nil {
+				return err
+			}
+			if s.inboundActor(d, o) != o.Principal {
+				continue
+			}
+			_, err = checkChannelAction(actor, q, channel.Action{Origin: o, Operation: "ingest", Kind: o.TargetKind, Target: o.AdmissionTarget})
+			if err == channel.ErrUnavailable {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			eligible = append(eligible, o)
+		}
+		raw, err := json.Marshal(eligible)
+		if err != nil {
+			return err
 		}
 		if _, err := q.ExecContext(ctx, `INSERT OR IGNORE INTO channel_bot_events VALUES(?,?,?)`, id, event, raw); err != nil {
 			return err
@@ -49,8 +77,8 @@ func (s *ChannelStore) StoreInbound(ctx context.Context, id, event, lease string
 		}
 		// An admission from before upgrade may still await provider redelivery.
 		// Require the same route and grant before filling a missing payload.
-		live := make(map[string]channel.Origin, len(origins))
-		for _, o := range origins {
+		live := make(map[string]channel.Origin, len(eligible))
+		for _, o := range eligible {
 			live[o.Project] = o
 		}
 		for _, o := range saved {

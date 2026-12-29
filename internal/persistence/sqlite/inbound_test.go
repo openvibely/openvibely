@@ -209,6 +209,10 @@ func TestChannelInboundPermissionReadFailure(t *testing.T) {
 	require.NoError(t, err)
 	a := channel.Action{Origin: o, Operation: "ingest", Kind: o.TargetKind, Target: o.AdmissionTarget}
 	require.NoError(t, s.Authorize(ctx, a))
+	require.NoError(t, s.Acquire(ctx, c, "lease"))
+	store := func(id string) ([]channel.Origin, error) {
+		return s.StoreInbound(ctx, c.ID, id, "lease", []channel.Origin{o}, []byte("body"), "")
+	}
 	// A failed SELECT is inconclusive. A successful SELECT with no binding is a denial.
 	for _, table := range []string{"channel_verified_members", "project_members"} {
 		_, err = db.Exec("ALTER TABLE " + table + " RENAME TO unavailable")
@@ -216,10 +220,23 @@ func TestChannelInboundPermissionReadFailure(t *testing.T) {
 		err = s.Authorize(ctx, a)
 		require.Error(t, err)
 		require.NotErrorIs(t, err, channel.ErrUnavailable)
+		_, err = store(table)
+		require.Error(t, err, "database failure must not freeze a denial")
 		_, err = db.Exec("ALTER TABLE unavailable RENAME TO " + table)
 		require.NoError(t, err)
 		require.NoError(t, s.Authorize(ctx, a))
+		saved, err := store(table)
+		require.NoError(t, err)
+		require.Equal(t, []channel.Origin{o}, saved)
 	}
 	require.NoError(t, s.RecordMember(ctx, o, "inbound.sender", member, true))
 	require.ErrorIs(t, s.Authorize(ctx, a), channel.ErrUnavailable)
+	saved, err := store("revoked")
+	require.NoError(t, err)
+	require.Empty(t, saved)
+	require.NoError(t, s.RecordMember(ctx, o, "inbound.sender", member, false))
+	require.NoError(t, s.Authorize(ctx, a))
+	saved, err = store("revoked")
+	require.NoError(t, err)
+	require.Empty(t, saved, "restoring access cannot revive a denied delivery")
 }

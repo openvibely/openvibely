@@ -31,6 +31,20 @@ func TestChannelInboundHTTP(t *testing.T) {
 	o, err := s.Resolve(ctx, p.ID, c.Provider, c.ID)
 	require.NoError(t, err)
 	o.Sender, o.Principal, o.TargetKind, o.Conversation, o.AdmissionTarget = "U1234", models.BootstrapUserID, "channel", "C999", "C999"
+	setAccess := func(mode string) {
+		t.Helper()
+		changes := []channel.Changes{{Provider: c.Provider}}
+		snapshots, err := s.Permissions(ctx, p.ID, changes, false)
+		require.NoError(t, err)
+		changes[0].Version = snapshots[0].Version
+		changes[0].Edits = []channel.Edit{
+			{IDs: []string{""}, Field: "inbound.sender", Op: "mode", Mode: "all", RunAs: o.Principal},
+			{IDs: []string{""}, Field: "inbound.channel", Op: "mode", Mode: mode},
+		}
+		_, err = s.Permissions(ctx, p.ID, changes, true)
+		require.NoError(t, err)
+	}
+	setAccess("all")
 	queue := s.(interface {
 		ClaimInbound(context.Context, string, string, int64) (channel.Event, []byte, error)
 		FailInbound(context.Context, channel.Event, int64, string, bool) error
@@ -42,6 +56,7 @@ func TestChannelInboundHTTP(t *testing.T) {
 	event, _, err := queue.ClaimInbound(ctx, c.ID, "lease", now)
 	require.NoError(t, err)
 	require.NoError(t, queue.FailInbound(ctx, event, now, "private payload", false))
+	setAccess("off")
 	rows, err := r.InboundMessages(ctx, p.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -73,7 +88,7 @@ func TestChannelInboundHTTP(t *testing.T) {
 	call(stranger, p.ID, "", 403)
 	call(stranger, p.ID, "retry", 403)
 	call(stranger, p.ID, "dismiss", 403)
-	call(ctx, p.ID, "retry", 409) // No inbound grant exists in this fixture.
+	call(ctx, p.ID, "retry", 409) // Access was revoked after admission.
 	require.NotContains(t, call(ctx, p.ID, "dismiss", 200), "Original workspace")
 	call(ctx, p.ID, "dismiss", 409)
 }

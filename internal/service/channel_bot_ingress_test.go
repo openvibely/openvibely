@@ -178,6 +178,30 @@ func TestBotRetryAfterConnectionEdit(t *testing.T) {
 			r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
 			r.ConfigureConnections(db, channel.NewManager(2, db), db.Authorize)
 			defer r.manager.Shutdown(ctx)
+			// Revoke one project's permission after routing approved it but
+			// before the queue freezes the recipients. Redelivery after restore
+			// must still be limited to the other project.
+			r.policy = func(actor context.Context, a channel.Action) error {
+				if err := db.Authorize(actor, a); err != nil {
+					return err
+				}
+				if a.Origin.Project == other.ID {
+					nativePolicy(t, ctx, db, other.ID, provider, nativeMode("inbound."+msg.kind, "off"))
+				}
+				return nil
+			}
+			during := msg
+			during.id, during.payload = "during-revocation", []byte("original")
+			require.True(t, r.receiveInstallation(ctx, during))
+			r.policy = db.Authorize
+			nativePolicy(t, ctx, db, other.ID, provider, nativeMode("inbound."+msg.kind, "all"))
+			require.True(t, r.receiveInstallation(ctx, during))
+			denied, err := r.InboundMessages(ctx, other.ID)
+			require.NoError(t, err)
+			require.Empty(t, denied)
+			allowed, err := r.InboundMessages(ctx, "default")
+			require.NoError(t, err)
+			require.Len(t, allowed, 1)
 			var created []string
 			deliver := func(actor context.Context) bool {
 				e := actor.Value(botDeliveryKey{}).(channel.Event)
@@ -193,6 +217,12 @@ func TestBotRetryAfterConnectionEdit(t *testing.T) {
 			}
 			now := time.Now().Add(time.Second)
 			r.inboundNow = func() time.Time { return now }
+			require.True(t, r.processInbound(ctx, c.ID, msg.lease, func(actor context.Context, e channel.Event, payload []byte) bool {
+				require.Equal(t, during.id, e.ID)
+				return deliver(actor)
+			}))
+			require.Equal(t, []string{"default"}, created)
+			created = nil
 			msg.payload = []byte("first")
 			resume := func(actor context.Context, e channel.Event, payload []byte) bool {
 				require.Equal(t, "first", string(payload))
