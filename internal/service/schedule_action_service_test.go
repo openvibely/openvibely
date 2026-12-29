@@ -1387,3 +1387,44 @@ func TestModifyScheduleClockPreservesClampedMonthlyDay(t *testing.T) {
 		})
 	}
 }
+
+// Model a second request deleting the schedule after the insert commits.
+type deleteScheduleAfterInsert struct{ persistence.ScheduleStore }
+
+func (r deleteScheduleAfterInsert) Create(ctx context.Context, schedule *models.Schedule) error {
+	if err := r.ScheduleStore.Create(ctx, schedule); err != nil {
+		return err
+	}
+	return r.ScheduleStore.Delete(ctx, schedule.ID)
+}
+
+func TestScheduleCreationRespectsConcurrentLastScheduleDeletion(t *testing.T) {
+	for _, source := range []string{"browser", "runtime", "conversation"} {
+		t.Run(source, func(t *testing.T) {
+			ctx := testOrgContext(t)
+			env := teststores.New(t)
+			task := &models.Task{ProjectID: "default", Title: "Review", Prompt: "Review", Category: models.CategoryBacklog, Status: models.StatusCancelled}
+			if source == "conversation" {
+				task.Category = models.CategoryChat
+			}
+			require.NoError(t, env.Tasks.Create(ctx, task))
+			svc := NewScheduleActionService(env.Tasks, deleteScheduleAfterInsert{env.Schedules})
+			var result *ScheduleActionResult
+			var err error
+			if source != "runtime" {
+				result, err = svc.CreateAbsoluteForTask(ctx, CreateAbsoluteScheduleForTaskRequest{ProjectID: task.ProjectID, TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1})
+			} else {
+				result, err = svc.Create(ctx, task.ProjectID, ScheduleTaskRequest{TaskID: task.ID, Time: "09:30", Repeat: "once", Date: "tomorrow"})
+			}
+			require.NoError(t, err)
+			rows, err := env.Schedules.ListByTask(ctx, task.ID)
+			require.NoError(t, err)
+			require.Empty(t, rows)
+			saved, err := env.Tasks.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, task.Category, saved.Category)
+			require.Equal(t, models.StatusCancelled, saved.Status)
+			require.Equal(t, saved.Category, result.Task.Category)
+		})
+	}
+}
