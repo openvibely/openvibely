@@ -347,7 +347,11 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    });
    var tabFor = window.openVibelyProjectTab, pageFor = window.openVibelyProjectPage;
    var recoveredTabs = (window.openVibelyRecoveredProjectPreferences || {}).pinned_project_ids;
-   function has(id) { return Array.from(select.options).some(function(option) { return option.value === id && !option.hasAttribute('data-retained-project'); }); }
+   function has(id) {
+    // Keep the current page and its edits until the user leaves the project.
+    return Array.from(select.options).some(option => option.value === id &&
+     (!option.hasAttribute('data-retained-project') || (option.selected && workspaceTabs.selectedProject === id)));
+   }
    // A partial selector cannot tell us which saved tabs have been closed.
    const pendingPins = document.getElementById('workspace-pending-pins');
    let catalogPending = !!pendingPins;
@@ -707,6 +711,12 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     event.preventDefault();
     index = (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
     workspaceTabs.activateTab(tabs[index]);
+   });
+   window.addEventListener('openvibely-task-tab-selection', function() {
+    const retained = select.querySelector('[data-retained-project]');
+    if (!retained || !ids.includes(retained.value)) return;
+    const tab = list.querySelector('[data-project-tab="' + CSS.escape(retained.value) + '"]');
+    if (!!tab !== has(retained.value)) render();
    });
    window.openVibelyProjectTabsSync = sync;
    window.openVibelyProjectTabsRender = render;

@@ -1032,10 +1032,6 @@ func TestBrowserFunctional_AllProjectsPluginNavServerChanges(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/tasks":
-			if r.Header.Get("HX-Request") == "true" {
-				fmt.Fprint(w, `<div>Tasks</div>`)
-				return
-			}
 			_ = layout.Base("Tasks", projects, r.URL.Query().Get("project_id")).Render(ctx, w)
 		case "/ui/project-catalog":
 			_ = layout.ProjectCatalog(projects, r.URL.Query().Get("current")).Render(ctx, w)
@@ -1088,7 +1084,6 @@ func TestBrowserFunctional_AllProjectsPluginNavServerChanges(t *testing.T) {
 		b.waitFor("remote sidebar", `document.getElementById('plugin-pages-nav')?.textContent.trim() || ''`, "Remote")
 		connected.Store(false)
 		b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));'sent'`)
-		b.waitFor("offline project falls back to All Projects", `location.search`, "?project_id="+models.AllProjectsID)
-		b.waitFor("sidebar shows only available pages", `document.getElementById('plugin-pages-nav')?.textContent.trim() || ''`, "Local")
+		b.waitFor("offline sidebar cleared", `String(document.getElementById('plugin-pages-nav')?.childElementCount)`, "0")
 	})
 }

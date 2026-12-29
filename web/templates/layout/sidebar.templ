@@ -580,7 +580,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const kept = Array.from(sel.options).find(function(option) { return option.value === current; });
                         sel.replaceChildren.apply(sel, Array.from(options.children).map(function(node) { return document.importNode(node, true); }));
                         if (current && !Array.from(sel.options).some(function(option) { return option.value === current; }) && kept) {
-                            // Keep the browsing scope until navigation finishes, but don't advertise it as an available tab.
+                            // Retain the current page without offering its offline project as a fallback.
                             kept.dataset.retainedProject = '';
                             sel.append(kept);
                         }

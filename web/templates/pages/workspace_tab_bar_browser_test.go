@@ -808,6 +808,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			}
 			thread := components.TaskThreadView(task, executions, nil, nil, nil, nil, false, 30)
 			content = TaskDetailContent(task, goal, nil, schedules, nil, nil, nil, "chat", nil, thread)
+		} else if offline && r.URL.Path == "/automations/auto1/builder" {
+			page := models.AutomationBuilderPage{AutomationID: "auto1", Source: "blank", YAML: "schema_version: 1\nname: Original\n"}
+			page.Result.Candidate = models.AutomationDraftCandidate{SchemaVersion: 1, Name: "Original", AutomationType: "custom", AdapterKey: "custom"}
+			content = AutomationBuilderContent(page, remoteProject)
 		} else if r.URL.Path == "/tasks/new" {
 			ctx = layout.WithDesktopMode(ctx, desktop)
 			content = NewTaskContent(&projects[0], nil, nil, projects...)
@@ -882,15 +886,27 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("fall back to visible project", `[!!document.querySelector('[data-project-page]'),location.search,strip(),openVibelyTaskTabs.snapshot().selected].join('|')`, "true|?project_id=p1|p1,pair,p2|project:p1")
 			refresh(true)
 			b.waitFor("return without stealing selection", `String(!!document.querySelector('[data-project-page]') && strip()==='`+connected+`')`, "true")
-			b.evaluate(`sessionStorage.setItem('openvibely.project-location.` + remoteProject + `','/tasks?project_id=` + remoteProject + `');'ready'`)
+			b.evaluate(`sessionStorage.setItem('openvibely.project-location.` + remoteProject + `','/automations/auto1/builder?project_id=` + remoteProject + `');'ready'`)
 			b.click(`[data-project-tab="` + remoteProject + `"]`)
-			b.waitFor("remote project selected", `String(!!document.querySelector('[data-project-tab="`+remoteProject+`"][aria-selected=true]') && !openVibelyNavigationSelectionURL())`, "true")
+			b.waitFor("remote editor open", `String(!!document.querySelector('#automation-builder')?.hasUnsavedAutomationChanges && !openVibelyNavigationSelectionURL())`, "true")
+			b.evaluate(`window.editor=document.getElementById('automation-builder');window.editorURL=location.href;
+				const field=editor.querySelector('[data-automation-name]');field.value='Unsaved';field.dispatchEvent(new Event('input',{bubbles:true}));'edited'`)
+			require.Equal(t, "true", b.evaluate(`String(editor.hasUnsavedAutomationChanges())`))
+			edited := `String(editor.isConnected && editor.querySelector('[data-automation-name]').value==='Unsaved' && location.href===editorURL && !!document.querySelector('[data-project-tab="` + remoteProject + `"][aria-selected=true]'))`
 			refresh(false)
-			b.waitFor("disconnected project yields to a visible tab", `String(strip()==='p1,pair,p2' && location.search==='?project_id=p1' && !!document.querySelector('[data-project-tab=p1][aria-selected=true]'))`, "true")
-			b.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));'next'`)
-			b.waitFor("keyboard reaches next visible tab", `panes()`, "left")
+			b.waitFor("only active remote project remains", `strip()`, local+","+remoteProject)
+			require.Equal(t, "true", b.evaluate(edited))
 			refresh(true)
-			b.waitFor("reconnected project stays in the background", `String(strip()==='`+connected+`' && panes()==='right,left' && openVibelyTaskTabs.snapshot().selected==='pair')`, "true")
+			b.waitFor("remote tasks return", `strip()`, connected)
+			require.Equal(t, "true", b.evaluate(edited))
+			refresh(false)
+			b.waitFor("remote project still selected", `strip()`, local+","+remoteProject)
+			b.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));'next'`)
+			b.waitFor("leaving prompts before discarding", `String(document.getElementById('app_confirm_modal').open)`, "true")
+			b.click(`#app_confirm_modal [data-confirm-accept]`)
+			b.waitFor("offline project hidden once inactive", `String(strip()==='p1,pair,p2' && location.search==='?project_id=p1' && !!document.querySelector('[data-project-tab=p1][aria-selected=true]'))`, "true")
+			refresh(true)
+			b.waitFor("reconnected project stays in the background", `String(strip()==='`+connected+`' && openVibelyTaskTabs.snapshot().selected==='project:p1')`, "true")
 			b.click(`[data-workspace-tab=both]`)
 			b.waitFor("both remote conversations loaded", `panes()`, "four,five")
 			refresh(false)
