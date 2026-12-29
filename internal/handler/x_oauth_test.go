@@ -707,7 +707,8 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		other := "channel:x:1:" + accounts[1].Connection.ID + ":" + accounts[1].AssignmentSetRevision
 		cards := renderCards()
 		require.True(t, strings.Contains(cards, `data-card-select-id="`+selection+`"`) && strings.Contains(cards, `data-card-select-id="`+other+`"`))
-		require.True(t, strings.Contains(cards, "selection="+url.QueryEscape(selection)))
+		require.Equal(t, 2, strings.Count(cards, `data-x-delete`))
+		require.NotContains(t, cards, `data-channel-delete-url="/channels/x/remove?`)
 		require.False(t, strings.Contains(cards, `data-card-select-id="channel:x"`))
 		bulk := func(ids ...string) error {
 			body, _ := json.Marshal(map[string][]string{"ids": ids})

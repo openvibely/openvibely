@@ -167,9 +167,6 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    x.close();await wait();
    window.fetch = originalFetch;
    const prompt = () => field('delete_channel_confirm_modal').querySelector('p').textContent.trim();
-   openDeleteChannelConfirm('@company', '/channels/x/remove?project_id=project-1&selection=account', 'POST');
-   assert(prompt() === 'Are you sure you want to disconnect @company from all assigned projects? This action cannot be undone.', prompt());
-   closeDeleteChannelConfirm();
    openDeleteChannelConfirm('Slack', '/channels/slack/remove', 'POST');
    assert(prompt() === 'Are you sure you want to delete Slack? This action cannot be undone.', prompt());
    closeDeleteChannelConfirm();
