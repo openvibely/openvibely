@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCh7PermissionsXMentions(t *testing.T) {
+func TestChannelPermissionsXMentions(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	s := NewChannelStore(db)
 	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})

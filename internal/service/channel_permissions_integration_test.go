@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCh7PermissionsPausedDefault(t *testing.T) {
+func TestChannelPermissionsPausedDefault(t *testing.T) {
 	_, env, _, _, _, _, _, project, r, _, _, _, _ := setupChannelMessageRouterTest(t)
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	s := env.ChannelConnections
@@ -46,7 +46,7 @@ func TestCh7PermissionsPausedDefault(t *testing.T) {
 			}
 		}
 		kind := map[string]string{"email": "email", "x": "account"}[provider]
-		ch7SetModes(t, ctx, r, project.ID, provider, map[string]string{"actions.send": "allow", "outbound." + kind: "all"})
+		setChannelPermissionModes(t, ctx, r, project.ID, provider, map[string]string{"actions.send": "allow", "outbound." + kind: "all"})
 	}
 	require.NoError(t, r.ReloadConnections(ctx))
 	for range 2 {
@@ -75,7 +75,7 @@ func TestCh7PermissionsPausedDefault(t *testing.T) {
 	}
 }
 
-func ch7SetModes(t *testing.T, ctx context.Context, r *ChannelMessageRouter, project, provider string, modes map[string]string) {
+func setChannelPermissionModes(t *testing.T, ctx context.Context, r *ChannelMessageRouter, project, provider string, modes map[string]string) {
 	t.Helper()
 	changes := []channel.Changes{{Provider: provider}}
 	view, err := r.Permissions(ctx, project, changes, false)
@@ -88,7 +88,7 @@ func ch7SetModes(t *testing.T, ctx context.Context, r *ChannelMessageRouter, pro
 	require.NoError(t, err)
 }
 
-func TestCh7PermissionsReviewDispatch(t *testing.T) {
+func TestChannelPermissionsReviewDispatch(t *testing.T) {
 	env := teststores.New(t)
 	_, base, _, auth, p, other := setupXServiceTestWithStores(t, env)
 	ctx, x, _, grant, _ := setupXGrant(t, env, base, p.ID, time.Hour)
@@ -121,7 +121,7 @@ func TestCh7PermissionsReviewDispatch(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("missing simulated runtime")
 	}
-	set := func(modes map[string]string) { t.Helper(); ch7SetModes(t, ctx, r, p.ID, "x", modes) }
+	set := func(modes map[string]string) { t.Helper(); setChannelPermissionModes(t, ctx, r, p.ID, "x", modes) }
 	pending := func(count int) string {
 		t.Helper()
 		alerts, err := env.Alerts.ListByProject(ctx, p.ID, 20)
