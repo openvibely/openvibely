@@ -412,15 +412,14 @@ func TestGitTargets(t *testing.T) {
 	require.Equal(t, "develop", get("").DefaultBranch)
 	require.NoError(t, h.settingsRepo.Set(ctx, "worktree_merge_target", "release"))
 	require.Equal(t, "release", get("").DefaultBranch)
-	task := &models.Task{ProjectID: p.ID, Title: "Linked", Category: models.CategoryActive, Status: models.StatusCompleted}
+	task := &models.Task{ProjectID: p.ID, Title: "Task", Category: models.CategoryActive, Status: models.StatusCompleted}
 	require.NoError(t, h.taskRepo.Create(ctx, task))
-	require.NoError(t, h.taskPullRequestRepo.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 4, PRURL: p.RepoURL + "/pull/4", PRState: "open", BaseBranch: "release"}))
 	provider.sourceErr = errors.New("offline")
-	linked := get(task.ID)
-	require.True(t, linked.Unavailable)
-	require.NotNil(t, linked.LinkedPR)
-	require.Equal(t, p.RepoURL, linked.LinkedPR.Repository)
-	require.Equal(t, "release", linked.LinkedPR.Branch)
+	offline := get(task.ID)
+	require.Len(t, offline.Repositories, 1)
+	require.Equal(t, p.RepoURL, offline.Repositories[0].URL)
+	require.Equal(t, p.AutoPRTargetURL, offline.ProjectDefault)
+	require.Equal(t, "release", offline.DefaultBranch)
 	_, err := actGitTargets(h, ctx, TaskRef{ProjectID: "different", TaskID: task.ID})
 	require.Error(t, err)
 }

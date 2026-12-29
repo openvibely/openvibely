@@ -167,7 +167,7 @@ func scheduleCalendarQuery(ctx context.Context, projectID string) string {
 const taskSelectColumnsWithGoal = `t.id, t.project_id, t.title, t.category, t.priority, t.status, t.prompt, t.agent_id, t.model_selection, t.agent_definition_id, t.tag, t.display_order, t.parent_task_id, t.chain_config, t.swarm_role, t.swarm_status, t.swarm_config, t.swarm_sequence, t.worktree_path, t.worktree_branch, t.auto_merge, t.auto_merge_on_goal_achieved, t.git_auto_action, t.git_auto_trigger, t.git_auto_run, t.git_auto_error, t.auto_pr_target_url, t.merge_target_branch, t.merge_status, t.base_branch, t.base_commit_sha, t.lineage_depth, t.created_via, t.telegram_chat_id,
 				EXISTS(SELECT 1 FROM task_goals g WHERE g.task_id = t.id AND g.status != 'cleared') AS has_goal,
 				EXISTS(SELECT 1 FROM task_goals g WHERE g.task_id = t.id AND g.status = 'achieved') AS goal_met,
-				(SELECT lower(trim(pr.pr_state)) = 'open' FROM task_pull_requests pr WHERE pr.task_id = t.id) AS has_open_pull_request,
+				EXISTS(SELECT 1 FROM task_pull_requests pr WHERE pr.task_id = t.id AND lower(trim(pr.pr_state)) = 'open') AS has_open_pull_request,
 				0 AS automation_capacity_queued,
 				0 AS worker_capacity_queued, '' AS board_execution_id,
 				t.created_at, t.updated_at, t.completed_at`
@@ -186,7 +186,7 @@ var taskBoardSelectColumnsWithGoal = fmt.Sprintf(`t.id, t.project_id, t.title, t
                      ELSE substr(t.prompt, 1, %[1]d) END, t.agent_id, t.model_selection, t.agent_definition_id, t.tag, t.display_order, t.parent_task_id, t.chain_config, t.swarm_role, t.swarm_status, t.swarm_config, t.swarm_sequence, t.worktree_path, t.worktree_branch, t.auto_merge, t.auto_merge_on_goal_achieved, t.git_auto_action, t.git_auto_trigger, t.git_auto_run, t.git_auto_error, t.auto_pr_target_url, t.merge_target_branch, t.merge_status, t.base_branch, t.base_commit_sha, t.lineage_depth, t.created_via, t.telegram_chat_id,
 					EXISTS(SELECT 1 FROM task_goals g WHERE g.task_id = t.id AND g.status != 'cleared') AS has_goal,
 					EXISTS(SELECT 1 FROM task_goals g WHERE g.task_id = t.id AND g.status = 'achieved') AS goal_met,
-				(SELECT lower(trim(pr.pr_state)) = 'open' FROM task_pull_requests pr WHERE pr.task_id = t.id) AS has_open_pull_request,
+				EXISTS(SELECT 1 FROM task_pull_requests pr WHERE pr.task_id = t.id AND lower(trim(pr.pr_state)) = 'open') AS has_open_pull_request,
 					EXISTS(SELECT 1 FROM automation_dispatch_outbox d
 						JOIN automation_task_run_reservations r ON r.dispatch_id = d.id AND r.task_id = d.task_id
 					WHERE d.task_id = t.id AND d.execution_id IS NULL AND d.status IN ('pending', 'processing', 'submitted')) AS automation_capacity_queued,
@@ -695,12 +695,10 @@ func (r *TaskRepo) readTaskRows(ctx context.Context, board bool, projectID, cate
 	var tasks []models.Task
 	for rows.Next() {
 		var t models.Task
-		var openPR sql.NullBool
 		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Category,
-			&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.ModelSelection, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.GitAutoAction, &t.GitAutoTrigger, &t.GitAutoRun, &t.GitAutoError, &t.AutoPRTargetURL, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.HasGoal, &t.GoalMet, &openPR, &t.AutomationCapacityQueued, &t.WorkerCapacityQueued, &t.BoardExecutionID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.BoardModelEffort, &t.BoardModelTier); err != nil {
+			&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.ModelSelection, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.GitAutoAction, &t.GitAutoTrigger, &t.GitAutoRun, &t.GitAutoError, &t.AutoPRTargetURL, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.HasGoal, &t.GoalMet, &t.HasOpenPullRequest, &t.AutomationCapacityQueued, &t.WorkerCapacityQueued, &t.BoardExecutionID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.BoardModelEffort, &t.BoardModelTier); err != nil {
 			return nil, fmt.Errorf("scanning task: %w", err)
 		}
-		t.HasLinkedPullRequest, t.HasOpenPullRequest = openPR.Valid, openPR.Bool
 		if board && strings.Contains(t.Prompt, "[") {
 			preview := taskmention.Readable(t.Prompt)
 			t.BoardPromptFormatted = preview != t.Prompt

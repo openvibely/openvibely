@@ -244,8 +244,6 @@ type gitTargets struct {
 	Repositories   []changesRepositoryChoice `json:"repositories"`
 	ProjectDefault string                    `json:"project_default"`
 	DefaultBranch  string                    `json:"default_branch"`
-	LinkedPR       *changesActionPreferences `json:"linked_pr,omitempty"`
-	Unavailable    bool                      `json:"unavailable,omitempty"`
 }
 
 var actGitTargets = defineAction("task.git-targets", func(h *Handler, ctx context.Context, a TaskRef) (string, authz.Permission, error) {
@@ -263,8 +261,8 @@ var actGitTargets = defineAction("task.git-targets", func(h *Handler, ctx contex
 	if err != nil {
 		return result, err
 	}
-	choices, source, lookupErr := h.changesRepositories(ctx, project)
-	result.Unavailable = lookupErr != nil
+	// Keep the project repository available even when GitHub discovery fails.
+	choices, source, _ := h.changesRepositories(ctx, project)
 	if source == nil {
 		if ref, parseErr := service.ParseGitHubRepoURL(project.RepoURL); parseErr == nil {
 			source = &ref
@@ -278,8 +276,7 @@ var actGitTargets = defineAction("task.git-targets", func(h *Handler, ctx contex
 	if result.ProjectDefault == "" && source != nil {
 		result.ProjectDefault = source.HTMLURL
 	}
-	result.LinkedPR, err = h.linkedPRTarget(ctx, a.TaskID, source)
-	return result, err
+	return result, nil
 })
 
 // GetGitTargets resolves repository names for task, schedule and webhook editors.

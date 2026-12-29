@@ -18,10 +18,10 @@ func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><body><script src="/static/task-mentions.js"></script><script>window.saves=[];window.fetch=(url,options)=>url.startsWith('/api/tasks/git-targets?')?Promise.resolve(Response.json({project_default:'https://github.com/me/fork',repositories:[{name:'team/repo',url:'https://github.com/team/repo',upstream:true}],linked_pr:{repository:'https://github.com/team/repo',branch:'release'}})):new Promise((resolve,reject)=>{saves.push({url,options,resolve,reject});options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});</script>`)
+		fmt.Fprint(w, `<!doctype html><body><script src="/static/task-mentions.js"></script><script>window.saves=[];window.fetch=(url,options)=>url.startsWith('/api/tasks/git-targets?')?Promise.resolve(Response.json({project_default:'https://github.com/me/fork',repositories:[{name:'team/repo',url:'https://github.com/team/repo',upstream:true}]})):new Promise((resolve,reject)=>{saves.push({url,options,resolve,reject});options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});</script>`)
 		ctx := components.WithTaskPane(r.Context())
 		for _, id := range []string{"left", "right"} {
-			task := &models.Task{ID: id, ProjectID: "project-" + id, Prompt: "prompt-" + id}
+			task := &models.Task{ID: id, ProjectID: "project-" + id, Prompt: "prompt-" + id, HasOpenPullRequest: id == "right"}
 			fmt.Fprintf(w, `<section id="%s" data-task-workspace-root data-task-pane data-task-id="%s" data-project-id="project-%s">`, id, id, id)
 			if err := TaskDetailMetrics(task, models.TaskExecutionMetrics{}, nil, "").Render(ctx, w); err != nil {
 				t.Error(err)

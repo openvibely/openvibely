@@ -27,7 +27,6 @@ type changesRepositoryChoice struct {
 	DefaultBranch string `json:"default_branch"`
 }
 type changesActionOptions struct {
-	LinkedPR      *changesActionPreferences `json:"linked_pr,omitempty"`
 	Preferences   changesActionPreferences  `json:"preferences"`
 	Repositories  []changesRepositoryChoice `json:"repositories"`
 	LocalBranches []string                  `json:"local_branches"`
@@ -197,29 +196,10 @@ func (h *Handler) changesActionSettings(ctx context.Context, taskID string) (cha
 		return result, err
 	}
 	result = changesActionOptions{Preferences: prefs, Repositories: choices, LocalBranches: branches}
-	result.LinkedPR, err = h.linkedPRTarget(ctx, task.ID, source)
-	if err != nil {
-		return result, err
-	}
 	if githubErr != nil {
 		result.GitHubError = githubErr.Error()
 	}
 	return result, nil
-}
-
-func (h *Handler) linkedPRTarget(ctx context.Context, taskID string, source *service.GitHubRepoRef) (*changesActionPreferences, error) {
-	if h.taskPullRequestRepo == nil || source == nil || taskID == "" {
-		return nil, nil
-	}
-	record, err := h.taskPullRequestRepo.GetByTaskID(ctx, taskID)
-	if err != nil || record == nil {
-		return nil, err
-	}
-	target, err := service.TaskPullRequestTarget(record.PRURL, record.PRNumber, source)
-	if err != nil {
-		return nil, err
-	}
-	return &changesActionPreferences{Repository: target.HTMLURL, Branch: record.BaseBranch}, nil
 }
 
 func (h *Handler) validateChangesPreferences(ctx context.Context, project *models.Project, prefs changesActionPreferences) error {
