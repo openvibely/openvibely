@@ -629,7 +629,11 @@ func (s *ScheduleActionService) applyScheduleTaskLifecycle(ctx context.Context, 
 			categoryChanged = true
 		}
 	}
-	shouldResetStatus := task.Status != models.StatusPending && task.Status != models.StatusRunning && (opts.ResetTerminal || categoryChanged)
+	// Attaching or editing a schedule must not reset an outstanding run.
+	if task.Status == models.StatusRunning || task.Status == models.StatusQueued {
+		return categoryChanged
+	}
+	shouldResetStatus := task.Status != models.StatusPending && (opts.ResetTerminal || categoryChanged)
 	scheduleEligible := false
 	if opts.RequireEnabledSchedule {
 		scheduleID := ""
@@ -637,10 +641,8 @@ func (s *ScheduleActionService) applyScheduleTaskLifecycle(ctx context.Context, 
 			scheduleID = result.Schedule.ID
 		}
 		if scheduleID == "" {
-			if task.Status != models.StatusRunning && task.Status != models.StatusQueued {
-				result.Warnings = append(result.Warnings, fmt.Errorf("scheduled lifecycle reset requires a schedule"))
-			}
-		} else if task.Status != models.StatusRunning && task.Status != models.StatusQueued {
+			result.Warnings = append(result.Warnings, fmt.Errorf("scheduled lifecycle reset requires a schedule"))
+		} else {
 			// Run the schedule guard even when the task is already pending. A
 			// successful resume must clear stale cancellation intent without
 			// allowing a paused schedule to do so.

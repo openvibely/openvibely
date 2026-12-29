@@ -367,3 +367,43 @@ func TestTaskLifecycleStopBeforeHiding(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskLifecycleScheduleQueuedFollowup(t *testing.T) {
+	for _, action := range []string{"stop", "archive", "trash"} {
+		t.Run(action, func(t *testing.T) {
+			h, e, _ := setupTestHandler(t)
+			ctx := targetOwnerContext(t)
+			task := createTask(t, h, "default", "Queued follow-up", func(task *models.Task) {
+				task.Category = models.CategoryCompleted
+				task.Status = models.StatusCompleted
+			})
+			run := &models.Execution{TaskID: task.ID, PromptSent: "follow up", IsFollowup: true}
+			started, err := h.execRepo.CreateDirectTaskFollowupOrQueue(ctx, run, &models.ThreadInput{Content: run.PromptSent})
+			require.NoError(t, err)
+			require.True(t, started)
+			schedules := service.NewScheduleActionService(h.taskRepo, h.scheduleRepo, h.workerSvc)
+			result, err := schedules.CreateAbsoluteForTask(ctx, service.CreateAbsoluteScheduleForTaskRequest{TaskID: task.ID, ProjectID: task.ProjectID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1})
+			require.NoError(t, err)
+			require.Empty(t, result.Warnings)
+			card, err := h.taskSvc.BoardTask(ctx, task.ProjectID, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.CategoryScheduled, card.Category)
+			require.Equal(t, models.StatusQueued, card.Status)
+			checkTaskLocation(t, e, task, "board")
+			if action == "stop" {
+				_, err := actCancelTask(h, ctx, cancelTaskArgs{TaskRef: TaskRef{TaskID: task.ID, ProjectID: task.ProjectID}})
+				require.NoError(t, err)
+			} else {
+				postTaskLifecycle(t, e, task, action)
+				checkTaskLocation(t, e, task, action)
+			}
+			saved, err := h.execRepo.GetByID(ctx, run.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecCancelled, saved.Status)
+			schedule, err := h.scheduleRepo.GetByID(ctx, result.Schedule.ID)
+			require.NoError(t, err)
+			require.True(t, schedule.Enabled)
+			require.True(t, schedule.NextRun.Equal(*result.Schedule.NextRun))
+		})
+	}
+}
