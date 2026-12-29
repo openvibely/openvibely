@@ -104,7 +104,18 @@ func (r *TaskRepo) SetTaskVisibility(ctx context.Context, projectID, taskID, act
 			return nil
 		}
 		var update string
+		var destination models.TaskCategory
 		switch action {
+		case "move:archive":
+			if task.TrashedAt == nil {
+				return nil
+			}
+			update = `trashed_at=NULL, archived_at=COALESCE(archived_at,?)`
+		case "move:active", "move:completed", "move:backlog", "move:scheduled":
+			if !task.Hidden() {
+				return nil
+			}
+			destination = models.TaskCategory(action[len("move:"):])
 		case "archive":
 			if task.Hidden() {
 				return nil
@@ -134,6 +145,20 @@ func (r *TaskRepo) SetTaskVisibility(ctx context.Context, projectID, taskID, act
 		}
 		if moving {
 			return persistence.ErrTaskMoveChanged
+		}
+		if destination != "" {
+			if err := authorizeSwarmWrite(ctx, tx, taskID); err != nil {
+				return err
+			}
+			changed, err = reactivateHiddenTask(ctx, tx, taskID)
+			if err != nil || !changed {
+				return err
+			}
+			if destination == models.CategoryActive {
+				_, err = moveTasksToActiveLaneTx(ctx, tx, projectID, []persistence.ActiveLaneTaskMove{{ID: taskID, ExpectedCategory: task.Category, ExpectedStatus: task.Status}}, models.StatusPending)
+				return err
+			}
+			return updateCategoryTx(ctx, tx, task, destination)
 		}
 		if action == "reactivate" || (action == "restore" && (task.TrashedAt == nil || task.ArchivedAt == nil)) {
 			changed, err = reactivateHiddenTask(ctx, tx, taskID)

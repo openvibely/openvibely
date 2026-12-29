@@ -36,7 +36,8 @@ func (r Read) boardProjection() bool {
 
 // Read is the request body of an "op":"read" socket command.
 type Read struct {
-	Sidebar bool `json:"sidebar,omitempty"`
+	Sidebar   bool `json:"sidebar,omitempty"`
+	Inspector bool `json:"inspector,omitempty"`
 	// Non-nil opts into per-socket board snapshots and incremental replies.
 	BoardBase *string           `json:"board_base,omitempty"`
 	Page      *cardcursor.State `json:"page,omitempty"`

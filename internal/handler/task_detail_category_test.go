@@ -1,0 +1,123 @@
+package handler
+
+import (
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+func TestTaskDetailCategoryTransitions(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	ctx := targetOwnerContext(t)
+	locations := []models.TaskCategory{models.CategoryActive, models.CategoryBacklog, models.CategoryCompleted, models.CategoryScheduled, models.LocationArchive, models.LocationTrash}
+	for i, from := range locations {
+		for j, to := range locations {
+			if from == to {
+				continue
+			}
+			t.Run(string(from)+"_to_"+string(to), func(t *testing.T) {
+				task := createTask(t, h, "default", t.Name(), func(task *models.Task) {
+					task.Category = from
+					if from == models.LocationArchive || from == models.LocationTrash {
+						task.Category = models.CategoryBacklog
+					}
+					if from == models.CategoryCompleted {
+						task.Status = models.StatusCompleted
+					}
+				})
+				enabled := (i+j)%2 == 0
+				createSchedule(t, h, task.ID, time.Now().Add(time.Hour), func(s *models.Schedule) { s.Enabled = enabled })
+				if from == models.LocationArchive || from == models.LocationTrash {
+					if err := h.taskSvc.ArchiveTask(ctx, task.ID); err != nil {
+						t.Fatal(err)
+					}
+					if from == models.LocationTrash {
+						if err := h.taskSvc.TrashTask(ctx, task.ID); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				rec := htmxPatch(e, "/tasks/"+task.ID+"/details/property?project_id=default", url.Values{"field": {"category"}, "value": {string(to)}, "original_category": {string(from)}})
+				assertCode(t, rec, 200)
+				got, err := h.taskRepo.GetByID(ctx, task.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.Location() != to {
+					t.Fatalf("got %s, want %s", got.Location(), to)
+				}
+				if to == models.CategoryActive && (from == models.LocationArchive || from == models.LocationTrash) && got.Status != models.StatusPending {
+					t.Fatalf("activation status %s", got.Status)
+				}
+				if from == models.LocationArchive && to == models.LocationTrash && got.ArchivedAt == nil {
+					t.Fatal("lost Archive restore destination")
+				}
+				if from == models.CategoryActive && got.Hidden() && (got.Category != models.CategoryBacklog || got.Status != models.StatusCancelled) {
+					t.Fatal("active task was not stopped before hiding")
+				}
+				schedules, err := h.scheduleRepo.ListByTask(ctx, task.ID)
+				if err != nil || len(schedules) != 1 || schedules[0].Enabled != enabled {
+					t.Fatalf("schedule changed: %v %v", schedules, err)
+				}
+			})
+		}
+	}
+}
+
+func TestTaskDetailCategoryStaleOrMissingSchedule(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	ctx := targetOwnerContext(t)
+	task := createTask(t, h, "default", "Hidden", func(task *models.Task) { task.Category = models.CategoryBacklog })
+	if err := h.taskSvc.TrashTask(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	path := "/tasks/" + task.ID + "/details/property?project_id=default"
+	patch := func(from, to string, status int) {
+		t.Helper()
+		assertCode(t, htmxPatch(e, path, url.Values{"field": {"category"}, "value": {to}, "original_category": {from}}), status)
+	}
+	patch("backlog", "active", 409)
+	patch("trash", "scheduled", 400)
+	patch("trash", "archive", 200)
+	patch("archive", "archive", 200)
+	assertCode(t, htmxPatch(e, path, url.Values{"field": {"priority"}, "value": {"4"}}), 200)
+	got, err := h.taskRepo.GetByID(ctx, task.ID)
+	if err != nil || got.Location() != models.LocationArchive || got.Category != models.CategoryBacklog || got.Priority != 4 {
+		t.Fatalf("unexpected task %v, %v", got, err)
+	}
+	if err := h.taskSvc.RestoreTask(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	patch("backlog", "scheduled", 400)
+}
+
+func TestTaskDetailCategoryFullEdit(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	ctx := targetOwnerContext(t)
+	task := createTask(t, h, "default", "Full edit", func(task *models.Task) { task.Category = models.CategoryBacklog })
+	path := "/tasks/" + task.ID
+	form := url.Values{"title": {task.Title}, "prompt": {task.Prompt}, "category": {"archive"}, "priority": {"2"}}
+	assertCode(t, htmxPut(e, path, form), 200)
+	form.Set("settings_hash", persistence.TaskSettingsFingerprint(task, nil))
+	form.Set("category", "active")
+	assertCode(t, htmxPut(e, path, form), 409)
+	form.Del("settings_hash")
+	form.Set("category", "archive")
+	form.Set("prompt", "Updated while archived")
+	assertCode(t, htmxPut(e, path, form), 200)
+	form.Set("category", "scheduled")
+	assertCode(t, htmxPut(e, path, form), 400)
+	got, err := h.taskRepo.GetByID(ctx, task.ID)
+	if err != nil || got.Location() != models.LocationArchive || got.Prompt != form.Get("prompt") || got.Category != models.CategoryBacklog {
+		t.Fatalf("unexpected task %v, %v", got, err)
+	}
+	form.Set("category", "completed")
+	assertCode(t, htmxPut(e, path, form), 200)
+	got, err = h.taskRepo.GetByID(ctx, task.ID)
+	if err != nil || got.Location() != models.CategoryCompleted {
+		t.Fatalf("unexpected task %v, %v", got, err)
+	}
+}

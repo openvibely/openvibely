@@ -60,6 +60,11 @@ func (s *TaskService) RestoreTask(ctx context.Context, id string) error {
 	return s.changeVisibility(ctx, id, "restore")
 }
 
+// MoveHiddenTask uses the explicit Details destination instead of the previous location.
+func (s *TaskService) MoveHiddenTask(ctx context.Context, id string, destination models.TaskCategory) error {
+	return s.changeVisibility(ctx, id, "move:"+string(destination))
+}
+
 func (s *TaskService) changeVisibility(ctx context.Context, id, action string) error {
 	task, err := s.lifecycleTask(ctx, id)
 	if err != nil {
@@ -114,7 +119,12 @@ func (s *TaskService) changeObservedVisibility(ctx context.Context, observed *mo
 	if (move != nil && (move.ID != transferID || move.State != state)) || (move == nil && transferID != "") {
 		return false, persistence.ErrTaskMoveChanged
 	}
-	if action != "restore" {
+	if action == "move:active" {
+		if err := persistence.CheckTaskActivation(s.workerSvc.TaskActivationContext(ctx), id); err != nil {
+			return false, err
+		}
+	}
+	if action == "archive" || action == "trash" {
 		if current.TrashedAt != nil || (action == "archive" && current.ArchivedAt != nil) {
 			return false, nil
 		}

@@ -144,7 +144,7 @@ func chatTaskContextQuery(ctx context.Context) string {
 
 const worktreeCleanupTaskSelectColumns = `id, project_id, status, swarm_role, swarm_status, worktree_path, worktree_branch, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, git_auto_run, git_auto_error, merge_target_branch, merge_status`
 
-const swarmChildTaskSelectColumns = `id, project_id, title, category, priority, status, agent_id, model_selection, agent_definition_id, tag, display_order, parent_task_id, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, git_auto_run, git_auto_error, auto_pr_target_url, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id, created_at, updated_at, completed_at,
+const swarmChildTaskSelectColumns = `id, project_id, title, category, priority, status, agent_id, model_selection, agent_definition_id, tag, display_order, parent_task_id, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, git_auto_action, git_auto_trigger, git_auto_run, git_auto_error, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id, created_at, updated_at, completed_at,
  EXISTS(SELECT 1 FROM executions e WHERE e.task_id=tasks.id AND e.status IN ('queued','running')),
  EXISTS(SELECT 1 FROM thread_inputs i WHERE i.task_id=tasks.id AND i.scope='task_thread' AND i.input_status='pending')`
 
@@ -678,7 +678,7 @@ func (r *TaskRepo) readTaskRows(ctx context.Context, board bool, projectID, cate
 		args = append(args, category)
 	}
 
-	if board || !persistence.TaskInventory(ctx) {
+	if (board && taskID == "") || !persistence.TaskInventory(ctx) {
 		query += ` AND t.trashed_at IS NULL`
 		if !board || !persistence.SidebarTasks(ctx) {
 			query += ` AND t.archived_at IS NULL`
@@ -839,7 +839,7 @@ func taskScanFields(t *models.Task) []any {
 		&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.ModelSelection,
 		&t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig,
 		&t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch,
-		&t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.GitAutoAction, &t.GitAutoTrigger, &t.GitAutoRun, &t.GitAutoError,
+		&t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.GitAutoAction, &t.GitAutoTrigger, &t.GitAutoRun, &t.GitAutoError, &t.AutoPRTargetURL,
 		&t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth,
 		&t.CreatedVia, &t.TelegramChatID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.ArchivedAt, &t.TrashedAt, &t.RestoredActive}
 }
@@ -1698,6 +1698,50 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 	return admissions, nil
 }
 
+func updateCategoryTx(ctx context.Context, exec sqlExecutor, task *models.Task, category models.TaskCategory) error {
+	id := task.ID
+	if _, selected := persistence.TaskVisibilitySelection(ctx); selected && category == models.CategoryScheduled {
+		var exists bool
+		if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schedules WHERE task_id=?)`, id).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return persistence.ErrTaskEditConflict
+		}
+	}
+	if task.SharedWorker() && category == models.CategoryActive && task.Category != category && task.Status == models.StatusPending {
+		if err := checkSharedWorker(ctx, exec, id, false); err != nil {
+			return err
+		}
+	}
+	if task.Category == category {
+		return nil
+	}
+
+	var displayOrder int
+	if category == models.CategoryActive {
+		if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, task.ProjectID).Scan(&displayOrder); err != nil {
+			return fmt.Errorf("getting next display_order: %w", err)
+		}
+	} else if err := exec.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(display_order), -1) + 1 FROM tasks WHERE project_id = ? AND category = ?`,
+		task.ProjectID, category).Scan(&displayOrder); err != nil {
+		return fmt.Errorf("getting next display_order: %w", err)
+	}
+	if _, err := exec.ExecContext(ctx,
+		`UPDATE tasks SET category = ?, display_order = ?, updated_at = datetime('now'), completed_at = CASE WHEN ? = 'completed' THEN datetime('now') ELSE NULL END WHERE id = ?`,
+		category, displayOrder, string(category), id); err != nil {
+		return fmt.Errorf("updating task category: %w", err)
+	}
+	if category != models.CategoryActive {
+		if _, err := exec.ExecContext(ctx, `UPDATE executions SET status = 'cancelled', error_message = 'Task left the reserved running lane', completed_at = datetime('now')
+				WHERE task_id = ? AND status = 'queued' AND is_followup = 0 AND dispatch_id IS NULL`, id); err != nil {
+			return fmt.Errorf("cancelling reserved task execution: %w", err)
+		}
+	}
+	return auditSwarmWrite(ctx, exec, id, "swarm.category_updated")
+}
+
 func (r *TaskRepo) UpdateCategory(ctx context.Context, id string, category models.TaskCategory) error {
 	var task *models.Task
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
@@ -1715,37 +1759,10 @@ func (r *TaskRepo) UpdateCategory(ctx context.Context, id string, category model
 		if task == nil {
 			return fmt.Errorf("task not found: %s", id)
 		}
-		if task.SharedWorker() && category == models.CategoryActive && task.Category != category && task.Status == models.StatusPending {
-			if err := checkSharedWorker(ctx, exec, id, false); err != nil {
-				return err
-			}
+		if observed, ok := persistence.TaskVisibilitySelection(ctx); ok && (task.Hidden() || observed.Category != task.Category) {
+			return persistence.ErrTaskEditConflict
 		}
-		if task.Category == category {
-			return nil
-		}
-
-		var displayOrder int
-		if category == models.CategoryActive {
-			if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, task.ProjectID).Scan(&displayOrder); err != nil {
-				return fmt.Errorf("getting next display_order: %w", err)
-			}
-		} else if err := exec.QueryRowContext(ctx,
-			`SELECT COALESCE(MAX(display_order), -1) + 1 FROM tasks WHERE project_id = ? AND category = ?`,
-			task.ProjectID, category).Scan(&displayOrder); err != nil {
-			return fmt.Errorf("getting next display_order: %w", err)
-		}
-		if _, err := exec.ExecContext(ctx,
-			`UPDATE tasks SET category = ?, display_order = ?, updated_at = datetime('now'), completed_at = CASE WHEN ? = 'completed' THEN datetime('now') ELSE NULL END WHERE id = ?`,
-			category, displayOrder, string(category), id); err != nil {
-			return fmt.Errorf("updating task category: %w", err)
-		}
-		if category != models.CategoryActive {
-			if _, err := exec.ExecContext(ctx, `UPDATE executions SET status = 'cancelled', error_message = 'Task left the reserved running lane', completed_at = datetime('now')
-				WHERE task_id = ? AND status = 'queued' AND is_followup = 0 AND dispatch_id IS NULL`, id); err != nil {
-				return fmt.Errorf("cancelling reserved task execution: %w", err)
-			}
-		}
-		return auditSwarmWrite(ctx, exec, id, "swarm.category_updated")
+		return updateCategoryTx(ctx, exec, task, category)
 	})
 	if err != nil {
 		return err
@@ -3504,7 +3521,7 @@ func (r *TaskRepo) getOneSwarmChild(ctx context.Context, query string, args ...a
 func scanSwarmChildTask(scan func(dest ...any) error) (models.Task, error) {
 	var t models.Task
 	err := scan(&t.ID, &t.ProjectID, &t.Title, &t.Category,
-		&t.Priority, &t.Status, &t.AgentID, &t.ModelSelection, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.GitAutoAction, &t.GitAutoTrigger, &t.GitAutoRun, &t.GitAutoError, &t.AutoPRTargetURL, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.SwarmExecutionActive, &t.SwarmInputPending)
+		&t.Priority, &t.Status, &t.AgentID, &t.ModelSelection, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.GitAutoAction, &t.GitAutoTrigger, &t.GitAutoRun, &t.GitAutoError, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.SwarmExecutionActive, &t.SwarmInputPending)
 	return t, err
 }
 

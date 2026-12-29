@@ -573,7 +573,7 @@ func TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoal
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			for _, cat := range models.AllCategoriesIncludingScheduled {
+			for _, cat := range task.DetailCategories(len(schedules) > 0 || task.Location() == models.CategoryScheduled) {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "<option value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -591,7 +591,7 @@ func TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoal
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				if cat == task.Category {
+				if cat == task.Location() {
 					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, " selected")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
@@ -1019,7 +1019,7 @@ func TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoal
 				return templ_7745c5c3_Err
 			}
 			if only == "details" {
-				templ_7745c5c3_Err = TaskDetailEditors(task, agents, agentDefs).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = TaskDetailEditors(task, agents, agentDefs, schedules...).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -2155,7 +2155,7 @@ func taskDetailContent(lazy bool, task *models.Task, goal *models.TaskGoal, metr
 			return templ_7745c5c3_Err
 		}
 		if !lazy {
-			templ_7745c5c3_Err = TaskDetailEditors(task, agents, agentDefs).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = TaskDetailEditors(task, agents, agentDefs, schedules...).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2606,7 +2606,7 @@ func TaskDetailMetricsWithGoal(task *models.Task, metrics models.TaskExecutionMe
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = TaskPropertyRow("Category", "category", string(task.Category), string(task.Category)).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = TaskPropertyRow("Category", "category", string(task.Location()), string(task.Location())).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

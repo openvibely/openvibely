@@ -13,8 +13,8 @@ func SidebarTasks(ctx context.Context) bool { return ctx.Value(sidebarReadKey{})
 
 type inventoryReadKey struct{}
 
-// WithTaskInventory includes retained rows in local resource ownership checks.
-// It does not change project access checks or board projections.
+// WithTaskInventory includes retained rows in resource ownership checks and single-task inspectors.
+// It does not change project access checks or board lists.
 func WithTaskInventory(ctx context.Context) context.Context {
 	return context.WithValue(ctx, inventoryReadKey{}, true)
 }

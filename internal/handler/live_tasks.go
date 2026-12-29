@@ -26,6 +26,7 @@ import (
 type liveTask struct {
 	RestoredActive bool                `json:"restored_active,omitempty"`
 	Pinned         bool                `json:"pinned,omitempty"`
+	TrashedAt      int64               `json:"trashed_at,omitempty"`
 	ArchivedAt     int64               `json:"archived_at,omitempty"`
 	ActorUserID    string              `json:"actor_user_id,omitempty"`
 	Target         string              `json:"merge_target_branch"`
@@ -236,6 +237,9 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 		}
 		v.RestoredActive = t.RestoredActive
 		v.Pinned = t.Pinned
+		if t.TrashedAt != nil {
+			v.TrashedAt = t.TrashedAt.Unix()
+		}
 		if t.ArchivedAt != nil {
 			v.ArchivedAt = t.ArchivedAt.Unix()
 		}
@@ -322,6 +326,7 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 		// Pane subscriptions always read just the authorized task, even on recovery.
 		targets := dirty
 		if cmd.paneInspector() {
+			readCtx = persistence.WithTaskInventory(readCtx)
 			targets = map[string]string{cmd.TaskID: cmd.ProjectID}
 		}
 		p, err := h.readTaskChanges(readCtx, cmd.ProjectID, sorts, targets, last)
@@ -382,6 +387,7 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 			if t, ok := last[cmd.TaskID]; ok && len(p.Tasks)+len(p.Positions) > 0 {
 				fields := map[string]any{
 					"task_id": cmd.TaskID, "project_id": t.Project, "status": t.Status, "category": t.Category, "priority": t.Priority,
+					"archived_at": t.ArchivedAt, "trashed_at": t.TrashedAt,
 					"model_id": t.ModelID, "model_auto": t.ModelAuto, "model": t.Model, "agent_id": t.AgentID, "agent": t.Agent,
 					"reasoning_effort": t.ModelEffort, "service_tier": t.ModelTier,
 					"tag_value": t.TagValue, "tag": t.Tag, "tag_class": t.TagClass,

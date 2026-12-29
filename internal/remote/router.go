@@ -194,6 +194,7 @@ func (r *Router) call(ctx context.Context, server, store, method string, args []
 	}
 	read := Read{Store: store, Method: method, Args: payload, Scope: scope}
 	read.Sidebar = read.boardProjection() && persistence.SidebarTasks(ctx)
+	read.Inspector = store == "Tasks" && method == "GetBoardTaskForProject" && persistence.TaskInventory(ctx)
 	if s := cardcursor.From(ctx); cursorRead(s, store, method) {
 		read.Page = s.ForSource(server)
 	}

@@ -840,3 +840,21 @@ func TestSharedBoardRefreshAfterDelayedMembershipReload(t *testing.T) {
 		t.Logf("%s: %d board reads", tc.name, count())
 	}
 }
+
+func TestLiveTasksPaneInspectorLocation(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b}), stores)
+	task := createTask(t, tc.handler, "default", "Inspector location", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	client, next := watchTaskState(t, tc.handler, "default")
+	next()
+	client.send(t, liveCommand{ID: "pane", Op: "live", TaskPane: true, TaskID: task.ID, ProjectID: "default"})
+	client.next(t, "pane", "task_inspector")
+	ctx := targetOwnerContext(t)
+	require.NoError(t, tc.handler.taskSvc.ArchiveTask(ctx, task.ID))
+	fields := client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.NotZero(t, fields["archived_at"])
+	require.NoError(t, tc.handler.taskSvc.TrashTask(ctx, task.ID))
+	fields = client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.NotZero(t, fields["trashed_at"])
+}

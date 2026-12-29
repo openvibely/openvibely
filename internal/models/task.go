@@ -371,3 +371,30 @@ func (t Task) ReservesWorkerSlot() bool {
 }
 
 func (t Task) Hidden() bool { return t.ArchivedAt != nil || t.TrashedAt != nil }
+
+// These locations are derived from timestamps and never stored in category.
+const (
+	LocationArchive TaskCategory = "archive"
+	LocationTrash   TaskCategory = "trash"
+)
+
+func (t *Task) Location() TaskCategory {
+	if t.TrashedAt != nil {
+		return LocationTrash
+	}
+	if t.ArchivedAt != nil {
+		return LocationArchive
+	}
+	return t.Category
+}
+
+func (t *Task) DetailCategories(hasSchedule bool) []TaskCategory {
+	if t.ID == "" {
+		return SelectableCategories
+	}
+	categories := []TaskCategory{CategoryActive, CategoryBacklog, CategoryCompleted}
+	if hasSchedule {
+		categories = append(categories, CategoryScheduled)
+	}
+	return append(categories, LocationArchive, LocationTrash)
+}

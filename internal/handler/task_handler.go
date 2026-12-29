@@ -2281,25 +2281,15 @@ func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (stru
 	if err != nil {
 		return struct{}{}, err
 	}
-	oldCategory := task.Category
-	oldStatus := task.Status
+	oldCategory := task.Location()
 	newCategory := a.Category
-	isCancellableActiveWork := oldStatus == models.StatusRunning || oldStatus == models.StatusQueued || (oldStatus == models.StatusPending && models.IsSwarmChildRole(task.SwarmRole))
-	stopActiveViaCategoryUpdate := oldCategory == models.CategoryActive && newCategory != oldCategory && newCategory != models.CategoryActive && isCancellableActiveWork
-	if oldCategory != newCategory && newCategory == models.CategoryActive {
-		hasModels, err := h.llmConfigRepo.HasAny(ctx)
-		if err != nil {
-			return struct{}{}, statusErr(http.StatusInternalServerError, "failed to check model availability")
-		}
-		if !hasModels {
-			return struct{}{}, errNoModels
-		}
+	if newCategory == "" {
+		newCategory = oldCategory
 	}
-
+	if err := h.validateDetailCategory(ctx, task, newCategory); err != nil {
+		return struct{}{}, err
+	}
 	task.Title = a.Title
-	// Category transitions go through UpdateCategory after the field update so
-	// completed_at, display order, events and execution lifecycle stay consistent.
-	task.Category = oldCategory
 	task.Prompt, err = h.canonicalTaskMentions(ctx, task.ProjectID, a.Prompt)
 	if err != nil {
 		return struct{}{}, err
@@ -2397,15 +2387,17 @@ func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (stru
 		h.removeTaskAttachmentFileIfUnreferenced(ctx, taskID, att.FilePath, "UpdateTask")
 	}
 
-	// Detail edits are metadata saves: they may change the stored category but
-	// never activate or enqueue work.
-	if stopActiveViaCategoryUpdate {
-		return struct{}{}, h.taskSvc.UpdateCategory(ctx, taskID, newCategory)
+	if oldCategory == newCategory {
+		return struct{}{}, nil
 	}
-	if oldCategory != newCategory {
-		return struct{}{}, h.taskRepo.UpdateCategory(ctx, taskID, newCategory)
+	current, err := h.loadTask(ctx, taskID)
+	if err != nil {
+		return struct{}{}, err
 	}
-	return struct{}{}, nil
+	if current.Location() != oldCategory {
+		return struct{}{}, statusErr(http.StatusConflict, persistence.ErrTaskEditConflict.Error())
+	}
+	return struct{}{}, h.moveDetailCategory(ctx, current, newCategory)
 }
 
 func liveTaskListRequest(c echo.Context) bool {

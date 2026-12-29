@@ -114,3 +114,40 @@ window.addEventListener('DOMContentLoaded', async () => {
 </script>`, active.ID, match.ID, other.ID, trashed.ID)
 	runLiveBoardBrowser(t, chrome, e, project.ID, runner)
 }
+
+func TestTaskDetailCategoryPickerInChrome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	task := createTask(t, env.Handler, "default", "Details picker", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	runner := `<script>window.addEventListener('load',async()=>{
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const row=document.querySelector('[data-detail-property="category"]');
+ const id=document.getElementById('task-detail-content').dataset.taskId;
+ const entry=()=>window.openVibelyTasks.tasks.get(id);
+ const choose=value=>{
+ row.click();
+ const menu=document.querySelector('[data-options=category]');
+ if(menu.querySelector('[data-value=scheduled]'))throw Error('unexpected schedule option');
+ menu.querySelector('[data-value="'+value+'"]').click();
+ if(row.dataset.value!==value)throw Error('did not select '+value);
+ };
+ let result='pass';
+ try {
+ await wait(()=>window._sidebarSSE?.taskQueue && entry());
+ choose('archive'); await wait(()=>entry()?.archived_at && row.dataset.value==='archive');
+ choose('trash'); await wait(()=>!entry() && row.dataset.value==='trash');
+ choose('archive'); await wait(()=>entry()?.archived_at && row.dataset.value==='archive');
+ choose('completed'); await wait(()=>entry()?.category==='completed' && !entry().archived_at && row.dataset.value==='completed');
+ }catch(e){result=String(e)+' current '+row?.dataset.value}
+ await fetch('/browser-result',{method:'POST',body:result});
+ });</script>`
+	runLiveProjectBrowser(t, chrome, env.Echo, "/tasks/"+task.ID, task.ProjectID, runner)
+}
