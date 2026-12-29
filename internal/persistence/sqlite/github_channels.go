@@ -99,6 +99,16 @@ func syncOriginalGitHub(ctx context.Context, q sqlExecutor, v *persistence.GitHu
 }
 
 func (s *ChannelStore) SelectedGitHub(ctx context.Context, project string) (string, error) {
+	return s.selectedGitHub(ctx, project, true)
+}
+
+// GitHubSelectionForReplacement compares the edit form with the active selection.
+// Inactive assignments still block implicit credentials during normal operations.
+func (s *ChannelStore) GitHubSelectionForReplacement(ctx context.Context, project string) (string, error) {
+	return s.selectedGitHub(ctx, project, false)
+}
+
+func (s *ChannelStore) selectedGitHub(ctx context.Context, project string, includeInactive bool) (string, error) {
 	if project == "" {
 		return "", nil
 	}
@@ -109,8 +119,8 @@ func (s *ChannelStore) SelectedGitHub(ctx context.Context, project string) (stri
 	err := s.db.QueryRowContext(ctx, `SELECT c.id,coalesce(c.org_id=`+memberOrgSQL(ctx)+`,0) AND a.active AND a.is_default AND `+accessibleProjectPredicate(ctx, "a.project_id", false)+`
  FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
  WHERE a.project_id=? AND c.provider='github' AND c.credential_ref IN ('native:named','native:deleted')
- AND (a.active OR EXISTS (SELECT 1 FROM projects p WHERE p.id=a.project_id AND p.repo_url<>''))
- ORDER BY a.active DESC,a.is_default DESC LIMIT 1`, project).Scan(&id, &allowed)
+ AND (a.active OR (? AND EXISTS (SELECT 1 FROM projects p WHERE p.id=a.project_id AND p.repo_url<>'')))
+ ORDER BY a.active DESC,a.is_default DESC LIMIT 1`, project, includeInactive).Scan(&id, &allowed)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}

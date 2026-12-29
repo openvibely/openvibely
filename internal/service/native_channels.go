@@ -24,6 +24,7 @@ type nativeStore interface {
 	SaveGitHubCredential(context.Context, persistence.GitHubCredential) error
 	PrivateGitHubOwner(context.Context, string, string) (string, error)
 	SelectedGitHub(context.Context, string) (string, error)
+	GitHubSelectionForReplacement(context.Context, string) (string, error)
 	GitHubTaskProject(context.Context, string) (string, error)
 	persistence.ChannelStore
 	CheckNativeOwner(context.Context, string, channel.Connection) error
