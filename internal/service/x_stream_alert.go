@@ -33,6 +33,11 @@ const (
 
 // Posting-only accounts can be assigned to projects without an inbound route.
 func (x *XAccounts) reconnectAlert(ctx context.Context, c channel.Connection, active bool) {
+	x.assignedAlerts(ctx, c, active, xReconnect)
+}
+
+// Project assignments remain available after disconnect, even when inbound routes are disabled.
+func (x *XAccounts) assignedAlerts(ctx context.Context, c channel.Connection, active bool, sources ...string) {
 	if x.alerts == nil {
 		return
 	}
@@ -42,8 +47,10 @@ func (x *XAccounts) reconnectAlert(ctx context.Context, c channel.Connection, ac
 		return
 	}
 	for _, project := range projects {
-		if err := x.alerts.xAccountAlert(ctx, project, c, xReconnect, active); err != nil {
-			applog.Infof("[x] failed to update reconnect alert for connection %s: %v", c.ID, err)
+		for _, source := range sources {
+			if err := x.alerts.xAccountAlert(ctx, project, c, source, active); err != nil {
+				applog.Infof("[x] failed to update %s alert for connection %s: %v", source, c.ID, err)
+			}
 		}
 	}
 }

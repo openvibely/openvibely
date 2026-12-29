@@ -10,6 +10,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/internal/testutil/xfixture"
 	"github.com/stretchr/testify/require"
 )
@@ -275,6 +276,62 @@ func TestXDeleteNotFoundRequiresConfirmation(t *testing.T) {
 	alerts, err := x.alerts.ListByProject(ctx, o.Project, 10)
 	require.NoError(t, err)
 	require.Empty(t, alerts)
+}
+
+func TestXDisconnectSharedProjectAlerts(t *testing.T) {
+	for _, mode := range []string{"individual", "bulk", "subscription removal failed"} {
+		t.Run(mode, func(t *testing.T) {
+			env := teststores.New(t)
+			_, base, _, _, first, second := setupXServiceTestWithStores(t, env)
+			ctx, x, api, g, _ := setupXGrant(t, env, base, first.ID, time.Hour)
+			require.NoError(t, x.db.Assign(ctx, second.ID, g.C.ID, true, false, 0))
+			require.NoError(t, x.db.XSubscription(ctx, g.C, "11"))
+			other := channel.Connection{ID: "other", Account: "22"}
+			projects := []string{first.ID, second.ID}
+			for _, project := range projects {
+				for _, source := range []string{xReconnect, xStreamAuth, xStreamBudget} {
+					require.NoError(t, x.alerts.xAccountAlert(ctx, project, g.C, source, true))
+				}
+				require.NoError(t, x.alerts.xAccountAlert(ctx, project, other, xStreamAuth, true))
+			}
+			failed := mode == "subscription removal failed"
+			api.Hook = func(req *http.Request) (int, string) {
+				if req.Method == http.MethodDelete {
+					if failed {
+						return 503, `{}`
+					}
+					return 200, `{"data":{"deleted":true}}`
+				}
+				return 0, ""
+			}
+			revision, err := x.db.XAssignmentSetRevision(ctx, g.C.ID)
+			require.NoError(t, err)
+			op := XManage{Operation: "disconnect", Project: first.ID, Connection: g.C.ID, Revision: g.C.Revision, AssignmentSetRevision: revision}
+			if mode == "bulk" {
+				err := x.disconnectSelection(ctx, []XManage{op}, func(ds []persistence.XDisconnect) error {
+					return x.db.(nativeStore).RemoveNativeChannels(ctx, first.ID, nil, nil, nil, false, ds...)
+				})
+				require.NoError(t, err)
+			} else {
+				result, err := x.Manage(ctx, first.ID, op)
+				require.NoError(t, err)
+				require.Equal(t, !failed, result.(map[string]bool)["unsubscribed"])
+			}
+			want := []string{xStreamAuth + ":" + other.ID}
+			if failed {
+				want = append(want, xStreamBudget+":"+g.C.ID)
+			}
+			for _, project := range projects {
+				alerts, err := x.alerts.ListByProject(ctx, project, 10)
+				require.NoError(t, err)
+				var keys []string
+				for _, alert := range alerts {
+					keys = append(keys, alert.IdempotencyKey)
+				}
+				require.ElementsMatch(t, want, keys, project)
+			}
+		})
+	}
 }
 
 func TestXDisconnectSurvivesBrowserClose(t *testing.T) {
