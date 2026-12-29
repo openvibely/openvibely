@@ -311,6 +311,7 @@ function submitChatInputRequest(button, overrideAnswers) {
         ui.open({reset: event?.type !== 'input'});
         filter();
       },
+      escape() { search.value = ''; },
       close: () => list.classList.add('hidden'),
     });
     search.addEventListener('click', menu.open);
