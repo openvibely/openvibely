@@ -4963,3 +4963,68 @@ func TestTaskService_AttachingScheduleKeepsQueuedRunAcrossRestart(t *testing.T) 
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 }
+
+func TestDeleteLastSchedulePreservesWork(t *testing.T) {
+	for _, state := range []string{"idle", "queued", "running", "timer queued", "timer running"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+			env := teststores.New(t)
+			task := &models.Task{ProjectID: "default", Title: "Delete last schedule", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "review"}
+			require.NoError(t, env.Tasks.Create(ctx, task))
+			now := time.Now().UTC().Truncate(time.Second)
+			schedule := &models.Schedule{TaskID: task.ID, RunAt: now, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true, ClearContextOnStart: true}
+			require.NoError(t, env.Schedules.Create(ctx, schedule))
+			worker := newTestWorkerService(t)
+			svc := NewTaskService(env.Tasks, env.Attachments, worker)
+			timer := state == "timer queued" || state == "timer running"
+			queued := state == "queued" || state == "timer queued"
+			if timer {
+				ok, err := env.Fixtures.ClaimScheduleOccurrence(ctx, *schedule, now, nil)
+				require.NoError(t, err)
+				require.True(t, ok)
+			} else if state != "idle" {
+				require.NoError(t, svc.RunTask(ctx, task.ID))
+			}
+			var id string
+			if state != "idle" {
+				admissions, err := env.Tasks.ListReservedActiveLaneAdmissions(ctx)
+				require.NoError(t, err)
+				require.Len(t, admissions, 1)
+				id = admissions[0].ExecutionID
+				if !queued {
+					_, ok, err := env.Tasks.ClaimReservedTaskForDispatch(ctx, task.ID, id)
+					require.NoError(t, err)
+					require.True(t, ok)
+				}
+			}
+			_, err := NewScheduleActionService(env.Tasks, env.Schedules, worker).Delete(ctx, task.ProjectID, DeleteScheduleRequest{ScheduleID: schedule.ID})
+			require.NoError(t, err)
+			got, err := env.Tasks.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			if state == "idle" {
+				require.Equal(t, models.CategoryBacklog, got.Category)
+				return
+			}
+			require.Equal(t, models.CategoryActive, got.Category)
+			if queued {
+				fresh := newTestWorkerService(t)
+				fresh.taskRepo = env.Tasks
+				fresh.admissionOpen = func() bool { return false }
+				fresh.Start(ctx)
+				defer fresh.Stop()
+				fresh.ReconcilePendingTasks(ctx)
+				require.Equal(t, 1, fresh.QueueSize())
+				require.Equal(t, id, fresh.reserved[task.ID])
+				claim, ok, err := env.Tasks.ClaimReservedTaskForDispatch(ctx, task.ID, id)
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.Equal(t, timer, claim.Task.ScheduledRun)
+			}
+			runs, err := env.Executions.ListByTask(ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, runs, 1)
+			require.Equal(t, id, runs[0].ID)
+			require.Equal(t, models.ExecRunning, runs[0].Status)
+		})
+	}
+}

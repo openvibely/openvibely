@@ -909,7 +909,7 @@ func (r *ScheduleRepo) AdvanceSuppressedOccurrence(ctx context.Context, schedule
 
 func (r *ScheduleRepo) ListCalendarAdmissions(ctx context.Context) ([]persistence.ActiveLaneTaskAdmission, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT task_id, COALESCE(execution_id,''), starts_new_context, run_as_user_id FROM schedule_dispatch_admissions a
-    WHERE EXISTS (SELECT 1 FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=a.schedule_id AND t.archived_at IS NULL AND t.trashed_at IS NULL)`)
+    WHERE a.schedule_id IS NULL OR EXISTS (SELECT 1 FROM schedules s JOIN tasks t ON t.id=s.task_id WHERE s.id=a.schedule_id AND t.archived_at IS NULL AND t.trashed_at IS NULL)`)
 	if err != nil {
 		return nil, err
 	}

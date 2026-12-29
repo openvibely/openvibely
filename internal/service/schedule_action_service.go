@@ -587,15 +587,12 @@ func (s *ScheduleActionService) Delete(ctx context.Context, projectID string, re
 	if err := s.scheduleRepo.Delete(ctx, schedule.ID); err != nil {
 		return result, actionError(ScheduleActionPersistError, "", err)
 	}
-	remaining, err := s.scheduleRepo.ListByTask(ctx, task.ID)
+	// Deletion decides the destination atomically with the outstanding run.
+	current, err := s.taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		result.Warnings = append(result.Warnings, err)
-		return result, nil
-	}
-	if len(remaining) == 0 && task.Category == models.CategoryScheduled {
-		if err := s.taskRepo.UpdateCategory(ctx, task.ID, models.CategoryBacklog); err != nil {
-			result.Warnings = append(result.Warnings, err)
-		}
+	} else if current != nil {
+		result.Task = current
 	}
 	return result, nil
 }
