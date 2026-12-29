@@ -88,7 +88,7 @@ func TestActiveBulkActionsScope(t *testing.T) {
 					t.Fatal(err)
 				}
 				if deleting {
-					if got == nil || got.TrashedAt == nil || got.Status != models.StatusCancelled {
+					if got == nil || got.TrashedAt == nil || got.Status != models.StatusCancelled || got.Category != models.CategoryBacklog {
 						t.Errorf("task %s was not stopped and trashed: %+v", task.ID, got)
 					}
 				} else if got == nil || got.Status != models.StatusCancelled {

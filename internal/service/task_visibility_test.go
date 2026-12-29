@@ -101,4 +101,9 @@ func TestTaskVisibilityStopsOnlyObservedRun(t *testing.T) {
 	moved, err := svc.normalizeActiveTerminalTasks(ctx, []models.Task{*archived})
 	require.NoError(t, err)
 	require.Zero(t, moved)
+	require.NoError(t, svc.RestoreTask(ctx, task.ID))
+	restored, err := svc.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.CategoryBacklog, restored.Category)
+	require.Equal(t, models.StatusCancelled, restored.Status)
 }

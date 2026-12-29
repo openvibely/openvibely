@@ -946,10 +946,8 @@ func TestAutomationRepoCancelsQueuedDispatchAndPreparedExecution(t *testing.T) {
 			if err := repo.MarkDispatchSubmitted(ctx, dispatch.ID, "prepared-cancellation-owner", execution.ID); err != nil {
 				t.Fatalf("mark prepared dispatch submitted: %v", err)
 			}
-			wantCategory := models.CategoryBacklog
 			if hide {
 				ctx = persistence.WithTaskVisibilitySelection(ctx, task)
-				wantCategory = models.CategoryScheduled
 			}
 			cancelledIDs, err := repo.CancelDispatchesForTaskReturningIDs(ctx, task.ID, "prepared execution cancelled")
 			if err != nil {
@@ -990,7 +988,7 @@ func TestAutomationRepoCancelsQueuedDispatchAndPreparedExecution(t *testing.T) {
 			if asyncState == nil || asyncState.Status != models.OpenAIAsyncToolCallCancelled {
 				t.Fatalf("async state after CancelDispatchesForTask = %#v, want cancelled", asyncState)
 			}
-			if taskStatus != string(models.StatusCancelled) || taskCategory != string(wantCategory) || executionStatus != string(models.ExecCancelled) ||
+			if taskStatus != string(models.StatusCancelled) || taskCategory != string(models.CategoryBacklog) || executionStatus != string(models.ExecCancelled) ||
 				dispatchStatus != "failed" || invocationStatus != string(models.AutomationInvocationCancelled) || activityStatus != string(models.AutomationActivityCancelled) || reservations != 0 {
 				t.Fatalf("prepared cancellation state task=%q/%q execution=%q dispatch=%q invocation=%q activity=%q reservations=%d",
 					taskStatus, taskCategory, executionStatus, dispatchStatus, invocationStatus, activityStatus, reservations)

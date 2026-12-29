@@ -126,12 +126,12 @@ func (s *TaskService) changeObservedVisibility(ctx context.Context, observed *mo
 			}
 		}
 		if running {
-			if err := s.stopTaskBeforeHiding(persistence.WithTaskVisibilitySelection(ctx, current), current); err != nil {
+			if err := s.stopTaskBeforeHiding(ctx, current); err != nil {
 				return false, err
 			}
-			// Cancellation changes status and updated_at. Never adopt an intervening run.
+			// Only hide the stopped task in Backlog, never an intervening run.
 			current, err = s.repo.GetByIDForProject(ctx, observed.ProjectID, id)
-			if err != nil || current == nil || current.Status != models.StatusCancelled || current.Category != observed.Category || current.Hidden() {
+			if err != nil || current == nil || current.Status != models.StatusCancelled || current.Category != models.CategoryBacklog || current.Hidden() {
 				return false, err
 			}
 		}
@@ -157,7 +157,7 @@ func (s *TaskService) stopTaskBeforeHiding(ctx context.Context, current *models.
 			return err
 		}
 	}
-	if err := s.cancelActiveTaskWork(ctx, id); err != nil {
+	if err := s.cancelToBacklogLocked(ctx, id); err != nil {
 		return err
 	}
 	if s.stopHiddenTaskInputs != nil {

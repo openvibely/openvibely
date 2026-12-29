@@ -249,7 +249,7 @@ func TestTaskLifecycleBulkProjectBoundary(t *testing.T) {
 	checkTaskLocation(t, e, foreign, "archive")
 }
 
-func TestTaskLifecycleStoppedTaskRestoresToActive(t *testing.T) {
+func TestTaskLifecycleStoppedPendingTaskRestoresToBacklog(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	task := createTask(t, h, "default", "Restore stopped work", func(t *models.Task) { t.Category = models.CategoryActive; t.Status = models.StatusPending })
 	postTaskLifecycle(t, e, task, "archive")
@@ -261,7 +261,7 @@ func TestTaskLifecycleStoppedTaskRestoresToActive(t *testing.T) {
 	require.NoError(t, err)
 	saved, err := h.taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
-	require.Equal(t, models.CategoryActive, saved.Category)
+	require.Equal(t, models.CategoryBacklog, saved.Category)
 	require.Equal(t, models.StatusCancelled, saved.Status)
 }
 
@@ -323,4 +323,47 @@ func TestTaskLifecycleBulkPurgeCleanupToast(t *testing.T) {
 	assertCode(t, rec, http.StatusOK)
 	require.Contains(t, rec.Header().Get("HX-Trigger"), "1 task permanently deleted. Cleanup failed for 1 task.")
 	checkTaskLocation(t, e, task, "purged")
+}
+
+func TestTaskLifecycleStopBeforeHiding(t *testing.T) {
+	for _, action := range []string{"archive", "trash"} {
+		t.Run(action, func(t *testing.T) {
+			h, e, configs := setupTestHandler(t)
+			agent := createAgent(t, configs)
+			ctx := targetOwnerContext(t)
+			task := createTask(t, h, "default", "Running", func(task *models.Task) {
+				task.Category = models.CategoryActive
+				task.Status = models.StatusRunning
+				task.AgentID = &agent.ID
+			})
+			run := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "run"}
+			require.NoError(t, h.execRepo.Create(ctx, run))
+			postTaskLifecycle(t, e, task, action)
+			hidden, err := h.taskRepo.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.True(t, hidden.Hidden())
+			require.Equal(t, models.CategoryBacklog, hidden.Category)
+			require.Equal(t, models.StatusCancelled, hidden.Status)
+			// A delayed worker completion must leave the same restore destination.
+			h.completeWithCancellation(ctx, run.ID, task.ID, "", 0, 0, 0)
+			postTaskLifecycle(t, e, task, "restore")
+			checkTaskLocation(t, e, task, "board")
+			saved, err := h.taskRepo.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.CategoryBacklog, saved.Category)
+			require.Equal(t, models.StatusCancelled, saved.Status)
+
+			idle := createTask(t, h, "default", "Idle", func(task *models.Task) {
+				task.Category = models.CategoryScheduled
+				task.Status = models.StatusPending
+			})
+			postTaskLifecycle(t, e, idle, action)
+			postTaskLifecycle(t, e, idle, "restore")
+			saved, err = h.taskRepo.GetByID(ctx, idle.ID)
+			require.NoError(t, err)
+			require.False(t, saved.Hidden())
+			require.Equal(t, models.CategoryScheduled, saved.Category)
+			require.Equal(t, models.StatusPending, saved.Status)
+		})
+	}
 }

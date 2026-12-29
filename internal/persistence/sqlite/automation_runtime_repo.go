@@ -913,9 +913,6 @@ func (r *AutomationRepo) CancelDispatchesForTaskReturningIDs(ctx context.Context
 	}
 
 	var ids []string
-	// A stop requested by archive/trash must preserve the restore destination.
-	selected, hiding := persistence.TaskVisibilitySelection(ctx)
-	preserveCategory := hiding && selected.ID == taskID
 	for i := range cancellations {
 		item := &cancellations[i]
 		if item.executionID != "" {
@@ -936,15 +933,15 @@ func (r *AutomationRepo) CancelDispatchesForTaskReturningIDs(ctx context.Context
 				return nil, err
 			}
 			result, err = conn.ExecContext(ctx, `UPDATE tasks SET status = 'cancelled',
-				category = CASE WHEN NOT ? AND category IN ('active', 'scheduled') THEN 'backlog' ELSE category END,
+				category = CASE WHEN category IN ('active', 'scheduled') THEN 'backlog' ELSE category END,
 				updated_at = CURRENT_TIMESTAMP
-				WHERE id = ? AND status = 'running'`, preserveCategory, taskID)
+				WHERE id = ? AND status = 'running'`, taskID)
 			if err != nil {
 				return nil, err
 			}
 			changed, _ = result.RowsAffected()
 			item.taskChanged = changed == 1
-			if !preserveCategory && item.taskChanged && (item.oldTaskCategory == models.CategoryActive || item.oldTaskCategory == models.CategoryScheduled) {
+			if item.taskChanged && (item.oldTaskCategory == models.CategoryActive || item.oldTaskCategory == models.CategoryScheduled) {
 				item.taskCategory = models.CategoryBacklog
 				item.categoryChanged = true
 			}
@@ -964,7 +961,7 @@ func (r *AutomationRepo) CancelDispatchesForTaskReturningIDs(ctx context.Context
 				}
 			}
 		}
-		if !preserveCategory && !item.categoryChanged && (item.taskCategory == models.CategoryActive || item.taskCategory == models.CategoryScheduled) {
+		if !item.categoryChanged && (item.taskCategory == models.CategoryActive || item.taskCategory == models.CategoryScheduled) {
 			result, err := conn.ExecContext(ctx, `UPDATE tasks SET category = 'backlog', updated_at = CURRENT_TIMESTAMP
 				WHERE id = ? AND status IN ('cancelled', 'failed') AND category IN ('active', 'scheduled')`, taskID)
 			if err != nil {

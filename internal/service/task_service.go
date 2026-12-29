@@ -1330,6 +1330,10 @@ func (s *TaskService) cancelTaskLocked(ctx context.Context, id string) error {
 		return fmt.Errorf("task is not running, queued, or active pending")
 	}
 
+	return s.cancelToBacklogLocked(ctx, id)
+}
+
+func (s *TaskService) cancelToBacklogLocked(ctx context.Context, id string) error {
 	// Kill the running CLI process or cancel a queued follow-up waiting for a worker slot.
 	// This must happen BEFORE updating the DB status so the worker/handler sees
 	// context.Canceled and marks the execution as cancelled (not failed).
