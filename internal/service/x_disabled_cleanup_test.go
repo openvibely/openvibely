@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/xfixture"
 	"github.com/stretchr/testify/require"
 )
@@ -274,6 +275,46 @@ func TestXDeleteNotFoundRequiresConfirmation(t *testing.T) {
 	alerts, err := x.alerts.ListByProject(ctx, o.Project, 10)
 	require.NoError(t, err)
 	require.Empty(t, alerts)
+}
+
+func TestXDisconnectSurvivesBrowserClose(t *testing.T) {
+	for _, mode := range []string{"bulk after commit", "individual during unsubscribe"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, x, api, g, token := setupXRefresh(t, time.Hour)
+			o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
+			require.NoError(t, err)
+			require.NoError(t, x.db.XSubscription(ctx, g.C, "11"))
+			request, closeTab := context.WithCancel(ctx)
+			defer closeTab()
+			var calls []string
+			api.Hook = func(req *http.Request) (int, string) {
+				calls = append(calls, req.Method+" "+req.URL.Path)
+				if req.Method == http.MethodDelete {
+					closeTab()
+					require.NoError(t, req.Context().Err())
+					return 200, `{"data":{"deleted":true}}`
+				}
+				require.NoError(t, req.Context().Err())
+				require.Equal(t, token.Refresh, req.PostFormValue("token"))
+				return 200, `{}`
+			}
+			op := XManage{Operation: "disconnect", Project: o.Project, Connection: g.C.ID, Revision: g.C.Revision}
+			if mode == "bulk after commit" {
+				err := x.disconnectSelection(request, []XManage{op}, func(ds []persistence.XDisconnect) error {
+					err := x.db.(nativeStore).RemoveNativeChannels(request, o.Project, nil, nil, nil, false, ds...)
+					closeTab()
+					return err
+				})
+				require.NoError(t, err)
+			} else {
+				result, err := x.Manage(request, o.Project, op)
+				require.NoError(t, err)
+				require.Equal(t, map[string]bool{"disconnected": true, "revoked": true, "unsubscribed": true}, result)
+			}
+			require.ErrorIs(t, request.Err(), context.Canceled)
+			require.Equal(t, []string{"DELETE /2/activity/subscriptions/11", "POST /2/oauth2/revoke"}, calls)
+		})
+	}
 }
 
 func TestXDisconnectExpiredGrant(t *testing.T) {
