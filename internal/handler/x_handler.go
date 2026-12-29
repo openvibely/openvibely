@@ -2,14 +2,8 @@ package handler
 
 import (
 	"context"
-	"fmt"
-	"net/http"
-	"strconv"
-	"strings"
 
 	"github.com/labstack/echo/v4"
-	"github.com/openvibely/openvibely/internal/auth"
-	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
@@ -73,71 +67,6 @@ func (h *Handler) handleXRemove(c echo.Context) error {
 	}
 	if err = h.disconnectXAccounts(ctx, project, ops); err != nil {
 		return err
-	}
-	return returnToChannels(c)
-}
-func (h *Handler) xAuthorizedUserProjectID(c echo.Context) (string, error) {
-	if projectID := strings.TrimSpace(c.FormValue("project_id")); projectID != "" {
-		project, err := h.projectSvc.GetByID(c.Request().Context(), projectID)
-		if err != nil {
-			return "", err
-		}
-		if project == nil {
-			return "", fmt.Errorf("project not found")
-		}
-		return projectID, nil
-	}
-	return h.getCurrentProjectID(c)
-}
-
-func (h *Handler) createXSender(ctx context.Context, u *models.XAuthorizedUser) error {
-	u.ApplicationUserID = strings.TrimSpace(u.ApplicationUserID)
-	if u.ApplicationUserID == "" {
-		if h.authMode != auth.AuthModeDisabled {
-			return statusErr(http.StatusBadRequest, "An application user ID is required when login is enabled")
-		}
-		u.ApplicationUserID = models.BootstrapUserID
-	}
-	return h.xAuthRepo.Create(h.projectRuntimePrincipalContext(ctx), u)
-}
-
-func (h *Handler) AddXAuthorizedUser(c echo.Context) error {
-	if handled, err := h.remoteChannelTrust(c, "x", "create"); handled {
-		return err
-	}
-	if h.xAuthRepo == nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "X authorization repository not configured")
-	}
-	projectID, err := h.xAuthorizedUserProjectID(c)
-	if err != nil || projectID == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "project is required")
-	}
-	userID := strings.TrimSpace(c.FormValue("x_user_id"))
-	if userID == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "X user ID is required")
-	}
-	if _, err := strconv.ParseUint(userID, 10, 64); err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "X user ID must be numeric")
-	}
-	u := &models.XAuthorizedUser{ProjectID: projectID, XUserID: userID, Username: strings.TrimPrefix(strings.TrimSpace(c.FormValue("x_username")), "@"), ApplicationUserID: c.FormValue("application_user_id")}
-	if err := h.createXSender(c.Request().Context(), u); err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
-	}
-	return returnToChannels(c)
-}
-func (h *Handler) RemoveXAuthorizedUser(c echo.Context) error {
-	if handled, err := h.remoteChannelTrust(c, "x", "delete"); handled {
-		return err
-	}
-	if h.xAuthRepo == nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "X authorization repository not configured")
-	}
-	projectID, err := h.getCurrentProjectID(c)
-	if err != nil || projectID == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "project is required")
-	}
-	if err := h.xAuthRepo.Delete(h.projectRuntimePrincipalContext(c.Request().Context()), projectID, c.Param("id")); err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, "X authorized user not found")
 	}
 	return returnToChannels(c)
 }

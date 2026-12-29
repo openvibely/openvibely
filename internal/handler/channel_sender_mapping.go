@@ -101,9 +101,6 @@ func (h *Handler) BindChannelSender(c echo.Context) error {
 	case "discord":
 		repo = h.discordAuthRepo
 		reload = h.discordAuthorizedUserCRUD().reload
-	case "email":
-		repo = h.emailAuthRepo
-		reload = h.emailAuthorizedUserCRUD().reload
 	default:
 		return echo.ErrNotFound
 	}

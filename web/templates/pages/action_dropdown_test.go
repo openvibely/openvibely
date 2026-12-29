@@ -50,7 +50,7 @@ func TestCardActionDropdownMenusRenderSharedShellAndLocalActions(t *testing.T) {
 				view.Webhooks = []models.WebhookEndpoint{{ID: "webhook-1", ProjectID: "project-1", Name: "Deploy Hook", PathToken: "deploy-hook", Enabled: true}}
 				return renderActionDropdownComponent(t, SettingsContent(view))
 			},
-			required: []string{`aria-label="More actions for GitHub"`, `aria-label="More actions for Slack"`, `aria-label="More actions for Telegram Bot"`, `aria-label="More actions for Discord"`, `aria-label="More actions for Email bot@example.com"`, `aria-label="More actions for X (formerly Twitter)"`, `aria-label="More actions for Webhook"`, `aria-label="More actions for Outbound Message Targets"`, `openGitHubConfigModal()`, `openSlackConfigModal()`, `data-channel-delete-url="/channels/x/remove?`, `hx-post="/channels/slack/test"`, `hx-post="/channels/telegram/test"`, `value="test"`, `Rotate Secret`, `openOutboundTargetsModal()`},
+			required: []string{`aria-label="More actions for Slack"`, `aria-label="More actions for Telegram Bot"`, `aria-label="More actions for Discord"`, `aria-label="More actions for Email bot@example.com"`, `aria-label="More actions for X (formerly Twitter)"`, `aria-label="More actions for Webhook"`, `aria-label="More actions for Outbound Message Targets"`, `openGitHubConfigModal()`, `openSlackConfigModal()`, `data-channel-delete-url="/channels/x/remove?`, `hx-post="/channels/slack/test"`, `hx-post="/channels/telegram/test"`, `value="test"`, `Rotate Secret`, `openOutboundTargetsModal()`},
 		},
 		{
 			name: "automations",

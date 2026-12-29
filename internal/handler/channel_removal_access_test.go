@@ -13,7 +13,7 @@ import (
 )
 
 func TestChannelRemovalFailurePreservesCredentialsAndRuntime(t *testing.T) {
-	for _, provider := range []string{"github", "slack", "discord"} {
+	for _, provider := range []string{"slack", "discord"} {
 		for _, failure := range []string{"storage", "revocation"} {
 			t.Run(provider+"/"+failure, func(t *testing.T) {
 				h, e, _, stores := setupTestHandlerWithStores(t)
@@ -31,7 +31,6 @@ func TestChannelRemovalFailurePreservesCredentialsAndRuntime(t *testing.T) {
 				require.NoError(t, stores.Settings.SetMany(ctx, old))
 				calls := 0
 				disconnect := func(context.Context) error { calls++; return nil }
-				h.SetGitHubService(&fakeGitHubService{disconnectFn: disconnect})
 				h.SetSlackService(&fakeSlackService{disconnectFn: disconnect})
 				h.SetDiscordService(&fakeDiscordService{disconnectFn: disconnect})
 				wrapper := &removalConfigurationStore{SettingsStore: stores.Settings}

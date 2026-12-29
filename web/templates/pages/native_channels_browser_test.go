@@ -31,7 +31,6 @@ func TestMailboxVerificationWarning(t *testing.T) {
 func TestBrowserFunctional_NativeChannels(t *testing.T) {
 	v := defaultChannelsSettingsView("p")
 	v.NativeAvailable = true
-	v.GitHubPersonal = true
 	v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Connection: channel.Connection{ID: "gh", Provider: "github", Enabled: true, DisplayName: "Work"}, GitHub: &service.GitHubChannel{ID: "gh", Name: "Work", Mode: "pat", Default: true, Enabled: true, Revision: 3}})
 	var empty bytes.Buffer
 	require.NoError(t, OutboundTargetsSection("p", nil, nil, false, "", service.NativeAccount{Connection: channel.Connection{Provider: "email", Enabled: true}}, service.NativeAccount{Connection: channel.Connection{Provider: "email"}, Assignment: channel.Assignment{Active: true}}).Render(context.Background(), &empty))

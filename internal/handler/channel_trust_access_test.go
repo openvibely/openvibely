@@ -30,7 +30,7 @@ func TestChannelTrustRolesAndRevocation(t *testing.T) {
 	e := echo.New()
 	e.Use(h.projectAccessBoundary)
 	calls := 0
-	for _, base := range []string{"/channels/github/authorized-actors", "/channels/telegram/authorized-users", "/channels/slack/authorized-users", "/channels/discord/authorized-users", "/channels/email/authorized-senders"} {
+	for _, base := range []string{"/channels/github/authorized-actors", "/channels/telegram/authorized-users", "/channels/slack/authorized-users", "/channels/discord/authorized-users"} {
 		for _, method := range []string{"GET", "POST", "DELETE"} {
 			path := base
 			if method == "DELETE" {
@@ -54,7 +54,7 @@ func TestChannelTrustRolesAndRevocation(t *testing.T) {
 		e.ServeHTTP(rec, req)
 		return rec.Code
 	}
-	for _, base := range []string{"/channels/github/authorized-actors", "/channels/telegram/authorized-users", "/channels/slack/authorized-users", "/channels/discord/authorized-users", "/channels/email/authorized-senders"} {
+	for _, base := range []string{"/channels/github/authorized-actors", "/channels/telegram/authorized-users", "/channels/slack/authorized-users", "/channels/discord/authorized-users"} {
 		for _, role := range []string{"viewer", "editor", "maintainer"} {
 			require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, role))
 			require.Equal(t, 204, request("GET", base, project.ID, user.Principal))
@@ -106,7 +106,6 @@ func TestChannelTrustDirectHandlersRequireIdentity(t *testing.T) {
 		{"telegram", "user_id_or_username", "12345", h.ListTelegramAuthorizedUsers, h.AddTelegramAuthorizedUser, h.RemoveTelegramAuthorizedUser},
 		{"slack", "slack_user_id", "U12345", h.ListSlackAuthorizedUsers, h.AddSlackAuthorizedUser, h.RemoveSlackAuthorizedUser},
 		{"discord", "discord_user_id", "12345", h.ListDiscordAuthorizedUsers, h.AddDiscordAuthorizedUser, h.RemoveDiscordAuthorizedUser},
-		{"email", "authorized_email_address", "sender@example.com", h.ListEmailAuthorizedSenders, h.AddEmailAuthorizedSender, h.RemoveEmailAuthorizedSender},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -156,9 +155,9 @@ func TestSlackIdentityBindingHandler(t *testing.T) {
 			req = req.WithContext(models.WithPrincipal(ctx, *principal))
 		}
 		c := echo.New().NewContext(req, httptest.NewRecorder())
-		c.SetParamNames("id")
-		c.SetParamValues(entry.ID)
-		return h.BindSlackApplicationUser(c)
+		c.SetParamNames("channel", "id")
+		c.SetParamValues("slack", entry.ID)
+		return h.BindChannelSender(c)
 	}
 	require.Error(t, call(project.ID, nil))
 	require.NoError(t, call("foreign", &owner))
@@ -276,20 +275,20 @@ func TestDiscordIdentityBindingHandler(t *testing.T) {
 	require.NoError(t, tc.stores.DiscordAuth.Create(models.WithPrincipal(ctx, owner), entry))
 	call := func(principal *models.Principal, attested, projectID string) (string, error) {
 		values := url.Values{"project_id": {projectID}, "application_user_id": {models.BootstrapUserID}, "attested": {attested}}
-		req := httptest.NewRequest("POST", "/channels/discord/authorized-users/"+entry.ID+"/identity", strings.NewReader(values.Encode()))
+		req := httptest.NewRequest("POST", "/channels/discord/senders/"+entry.ID, strings.NewReader(values.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		if principal != nil {
 			req = req.WithContext(models.WithPrincipal(ctx, *principal))
 		}
 		rec := httptest.NewRecorder()
 		c := echo.New().NewContext(req, rec)
-		c.SetPath("/channels/discord/authorized-users/:id/identity")
-		c.SetParamNames("id")
-		c.SetParamValues(entry.ID)
+		c.SetPath("/channels/:channel/senders/:id")
+		c.SetParamNames("channel", "id")
+		c.SetParamValues("discord", entry.ID)
 		if err := h.authorizeChannelTrustResource(c); err != nil {
 			return "", err
 		}
-		err := h.BindDiscordApplicationUser(c)
+		err := h.BindChannelSender(c)
 		return rec.Body.String(), err
 	}
 	_, err := call(nil, "true", project.ID)

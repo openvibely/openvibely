@@ -45,7 +45,7 @@ func (h *Handler) GitHubRuntimeSettingsFragment(c echo.Context) error {
 
 // AddGitHubAuthorizedActor adds or updates a system-level GitHub authorized actor.
 func (h *Handler) AddGitHubAuthorizedActor(c echo.Context) error {
-	if handled, err := h.remoteChannelTrust(c, "github", "create"); handled {
+	if handled, err := h.remoteGitHubTrust(c, "create"); handled {
 		return err
 	}
 	projectID := strings.TrimSpace(c.FormValue("project_id"))
@@ -84,7 +84,7 @@ func (h *Handler) AddGitHubAuthorizedActor(c echo.Context) error {
 
 // RemoveGitHubAuthorizedActor removes a system-level GitHub authorized actor.
 func (h *Handler) RemoveGitHubAuthorizedActor(c echo.Context) error {
-	if handled, err := h.remoteChannelTrust(c, "github", "delete"); handled {
+	if handled, err := h.remoteGitHubTrust(c, "delete"); handled {
 		return err
 	}
 	projectID := strings.TrimSpace(c.QueryParam("project_id"))
@@ -120,7 +120,7 @@ func (h *Handler) SaveGitHubProjectInbox(c echo.Context) error {
 // BindGitHubReviewerIdentity requires explicit administrator attestation of the
 // provider host, immutable numeric identity, and project application user.
 func (h *Handler) BindGitHubReviewerIdentity(c echo.Context) error {
-	if handled, err := h.remoteChannelTrust(c, "github", "bind"); handled {
+	if handled, err := h.remoteGitHubTrust(c, "bind"); handled {
 		return err
 	}
 	projectID := strings.TrimSpace(c.FormValue("project_id"))
