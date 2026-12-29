@@ -1984,8 +1984,15 @@
                     projectInput.value = '';
                     projectInput.dispatchEvent(new Event('change', {bubbles:true}));
                 }
+                // Retained forms stay connected. Coalesce catalog updates until restoration.
+                var catalogDeferred = false;
+                function catalogHidden() {
+                    return form.closest('[data-retained-thread], #settings-retained-workspace');
+                }
                 async function updateDraftDestinations() {
                     if (!form.isConnected) return;
+                    catalogDeferred = !!catalogHidden();
+                    if (catalogDeferred) return;
                     var currentScope = projectSelect.dataset.destinationScope;
                     var scope = window.openVibelyProjectTab?.(currentScope) || currentScope;
                     if (!scope) return;
@@ -2146,7 +2153,10 @@
                 }
                 window.addEventListener('openvibely-project-catalog-updated', updateDraftDestinations);
                 var catalogObserver = new MutationObserver(function() {
-                    if (form.isConnected) return;
+                    if (form.isConnected) {
+                        if (catalogDeferred && !catalogHidden()) updateDraftDestinations();
+                        return;
+                    }
                     window.removeEventListener('openvibely-project-catalog-updated', updateDraftDestinations);
                     catalogObserver.disconnect();
                     ++catalogRequest;

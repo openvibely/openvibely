@@ -337,6 +337,20 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.waitFor("remote transcript mounted", `String(!document.querySelector('#chat-messages[data-transcript-hydrating]'))`, "true")
 						b.evaluate(`window.cloudForm=document.getElementById('chat-form');'saved'`)
 						require.Equal(t, "1", b.evaluate(`String(history.length - beforeSwitch)`))
+						if mode == "switch" {
+							b.waitFor("Cloud catalog ready", `cloudForm.dataset.destinationCatalogPending || ''`, "false")
+							b.evaluate(`window.catalogReads=0;
+                                const originalFetch=window.fetch;
+                                window.fetch=function(url,...args) {
+                                    if (String(url).startsWith('/tasks/new?project_id=')) window.catalogReads++;
+                                    return originalFetch.call(this,url,...args);
+                                };
+                                window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'updated'`)
+							require.Equal(t, "1", b.evaluate(`String(window.catalogReads)`), "only visible Cloud should fetch the catalog")
+							b.evaluate(`window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'updated again'`)
+							b.waitFor("Cloud catalog refreshed", `cloudForm.dataset.destinationCatalogPending`, "false")
+							require.Equal(t, "2", b.evaluate(`String(window.catalogReads)`))
+						}
 						if mode == "switch-html" {
 							b.evaluate(`window.clearRenderedThreads();htmx.config.historyCacheSize=1;'html only'`)
 						}
@@ -347,6 +361,9 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						}
 						b.evaluate(`history.back(); 'back'`)
 						b.waitFor("back restores empty Local Chat", `String(document.querySelector('#shared-chat-project')?.value === 'local-one' && document.querySelector('#shared-chat-composer')?.inert === false && document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending === 'false')`, "true")
+						if mode == "switch" {
+							require.Equal(t, "3", b.evaluate(`String(window.catalogReads)`), "Local should refresh once on Back")
+						}
 						require.Equal(t, mode == "switch-evicted", restoredFromServer.Load())
 						b.waitFor("Local Send unblocked", `String(document.getElementById('shared-chat-form')?._composerSendBlocked())`, "false")
 						require.Equal(t, mode == "switch", b.evaluate(`String(localForm === document.getElementById('shared-chat-form'))`) == "true")
