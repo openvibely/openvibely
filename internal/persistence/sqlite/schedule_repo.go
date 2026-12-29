@@ -248,12 +248,24 @@ func (r *ScheduleRepo) Create(ctx context.Context, s *models.Schedule) error {
 		t := s.RunAt
 		s.NextRun = &t
 	}
+	run, preserve := persistence.PendingRunForSchedule(ctx, s.TaskID)
+	var admission *persistence.ActiveLaneTaskAdmission
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 		if err := requireTaskEdit(ctx, exec, s.TaskID, false); err != nil {
 			return err
 		}
 		if err := authorizeSlackTaskMutation(ctx, exec, s.TaskID); err != nil {
 			return err
+		}
+		// The insert trigger replaces Active with Scheduled. Capture only an
+		// existing ordinary admission, never a task waiting for its first timer.
+		var pending *models.Task
+		if preserve {
+			var err error
+			pending, err = getTaskWithExecutor(ctx, exec, `SELECT `+taskSelectColumns+` FROM tasks WHERE id=? AND category='active' AND status='pending' AND archived_at IS NULL AND trashed_at IS NULL`, s.TaskID)
+			if err != nil {
+				return err
+			}
 		}
 		err := exec.QueryRowContext(ctx,
 			`INSERT INTO schedules (id, task_id, run_at, timezone, local_time, monthly_day, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run)
@@ -263,6 +275,13 @@ func (r *ScheduleRepo) Create(ctx context.Context, s *models.Schedule) error {
 			Scan(&s.ID, &s.CreatedAt, &s.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("creating schedule: %w", err)
+		}
+		if pending != nil {
+			pending.Category = models.CategoryScheduled
+			admission, err = reserveScheduledRun(run.RunContext, exec, pending)
+			if err != nil {
+				return err
+			}
 		}
 		if err := copyChannelOrigin(ctx, exec, "task", s.TaskID, "schedule", s.ID); err != nil {
 			return err
@@ -293,6 +312,9 @@ func (r *ScheduleRepo) Create(ctx context.Context, s *models.Schedule) error {
 		return nil
 	})
 	if err == nil {
+		if admission != nil {
+			run.Submit(admission.Task, admission.ExecutionID)
+		}
 		r.notifyTask(ctx, s.TaskID)
 	}
 	return err

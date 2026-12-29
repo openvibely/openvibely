@@ -1163,20 +1163,20 @@ func TestTaskService_AttachingScheduleKeepsWaitingTaskOnBoard(t *testing.T) {
 	task := &models.Task{ProjectID: project.ID, Title: "Waiting", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "review", AgentID: &agent.ID}
 	require.NoError(t, env.Tasks.Create(ctx, task))
 	llm := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, nil, env.Attachments)
-	llm.SetLLMCaller(&testutil.MockLLMCaller{Response: "done", TextOnly: "done"})
+	claimed, release := make(chan struct{}), make(chan struct{})
+	llm.SetLLMCaller(&testutil.MockLLMCaller{Response: "done", TextOnly: "done", OnCall: func(context.Context, testutil.MockLLMCall) { close(claimed); <-release }})
 	worker := NewWorkerService(llm, 2, env.Projects)
 	worker.SetTaskRepo(env.Tasks)
 	worker.SetLLMConfigRepo(env.LLMConfigs)
 	require.True(t, worker.TryAcquireProjectSlot(project.ID))
-	claimed, release := make(chan struct{}), make(chan struct{})
-	worker.afterOrdinaryTaskClaim = func(models.Task) { close(claimed); <-release }
+	worker.SetExecutionRepo(env.Executions)
 	worker.Start(ctx)
 	defer worker.Stop()
 	defer close(release)
 	svc := NewTaskService(env.Tasks, env.Attachments, worker)
 	move := persistence.ActiveLaneTaskMove{ID: task.ID, ExpectedCategory: task.Category, ExpectedStatus: task.Status}
 	require.NoError(t, svc.MoveTasksToActiveLane(ctx, project.ID, []persistence.ActiveLaneTaskMove{move}, models.StatusPending))
-	schedules := NewScheduleActionService(env.Tasks, env.Schedules)
+	schedules := NewScheduleActionService(env.Tasks, env.Schedules, worker)
 	_, err := schedules.CreateAbsoluteForTask(ctx, CreateAbsoluteScheduleForTaskRequest{ProjectID: project.ID, TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1})
 	require.NoError(t, err)
 	require.Equal(t, 1, worker.QueueSize())
@@ -1193,7 +1193,7 @@ func TestTaskService_AttachingScheduleKeepsWaitingTaskOnBoard(t *testing.T) {
 			require.Equal(t, waiting, row.WorkerCapacityQueued)
 		}
 	}
-	checkBoard(models.StatusPending, true)
+	checkBoard(models.StatusRunning, true)
 	worker.ReleaseProjectSlot(project.ID)
 	worker.DispatchNext()
 	select {
@@ -1210,6 +1210,8 @@ func TestTaskService_CancelAfterAttachingSchedule(t *testing.T) {
 			ctx := testOrgContext(t)
 			env := teststores.New(t)
 			worker := newTestWorkerService(t)
+			worker.SetExecutionRepo(env.Executions)
+			worker.llmSvc = &LLMService{}
 			svc := NewTaskService(env.Tasks, env.Attachments, worker)
 			task := &models.Task{ProjectID: "default", Title: "Waiting", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "review"}
 			require.NoError(t, env.Tasks.Create(ctx, task))
@@ -1238,6 +1240,14 @@ func TestTaskService_CancelAfterAttachingSchedule(t *testing.T) {
 				require.Error(t, svc.CancelTask(ctx, task.ID))
 			}
 			require.Zero(t, worker.QueueSize())
+			runs, err := env.Executions.ListByTask(ctx, task.ID)
+			require.NoError(t, err)
+			if action == "idle" {
+				require.Empty(t, runs)
+			} else {
+				require.Len(t, runs, 1)
+				require.Equal(t, models.ExecCancelled, runs[0].Status)
+			}
 			if action == "archive" || action == "trash" {
 				require.NoError(t, svc.RestoreTask(ctx, task.ID))
 			}
@@ -4901,4 +4911,55 @@ func TestTaskHandoffOrdinaryCleanupAfterRetirement(t *testing.T) {
 	require.Equal(t, 1, count)
 	_, err = os.Stat(task.WorktreePath)
 	require.True(t, os.IsNotExist(err))
+}
+
+func TestTaskService_AttachingScheduleKeepsQueuedRunAcrossRestart(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	org := NewOrganizationService(env.Organizations, "secret")
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	editor, err := org.Accept(ctx, invite, "schedule-editor", "long-password-value", "")
+	require.NoError(t, err)
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", editor.UserID, "editor"))
+	task := &models.Task{ProjectID: "default", Title: "Waiting before schedule", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "review"}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	worker := newTestWorkerService(t)
+	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
+	svc := NewTaskService(env.Tasks, env.Attachments, worker)
+	move := persistence.ActiveLaneTaskMove{ID: task.ID, ExpectedCategory: task.Category, ExpectedStatus: task.Status}
+	require.NoError(t, svc.MoveTasksToActiveLane(ctx, task.ProjectID, []persistence.ActiveLaneTaskMove{move}, models.StatusPending))
+	require.Equal(t, 1, worker.QueueSize())
+	schedules := NewScheduleActionService(env.Tasks, env.Schedules, worker)
+	_, err = schedules.CreateAbsoluteForTask(models.WithPrincipal(t.Context(), editor.Principal), CreateAbsoluteScheduleForTaskRequest{ProjectID: task.ProjectID, TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1})
+	require.NoError(t, err)
+	before, err := env.Schedules.ListByTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	require.Equal(t, 1, worker.QueueSize())
+	fresh := newTestWorkerService(t)
+	fresh.taskRepo = env.Tasks
+	fresh.admissionOpen = func() bool { return false }
+	fresh.Start(ctx)
+	defer fresh.Stop()
+	fresh.ReconcilePendingTasks(ctx)
+	fresh.ReconcileReservedTasks(ctx)
+	require.Equal(t, 1, fresh.QueueSize())
+	id := fresh.reserved[task.ID]
+	require.NotEmpty(t, id)
+	require.Equal(t, worker.reserved[task.ID], id)
+	user, ok, err := env.RunIdentities.ExecutionUser(ctx, id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, models.BootstrapUserID, user)
+	claim, ok, err := env.Tasks.ClaimReservedTaskForDispatch(ctx, task.ID, id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.False(t, claim.Task.ScheduledRun)
+	_, ok, err = env.Tasks.ClaimReservedTaskForDispatch(ctx, task.ID, id)
+	require.NoError(t, err)
+	require.False(t, ok)
+	after, err := env.Schedules.ListByTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
 }

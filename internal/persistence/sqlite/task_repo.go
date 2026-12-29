@@ -2521,35 +2521,8 @@ func (r *TaskRepo) ReserveScheduledRun(ctx context.Context, id string) (*persist
 		if task == nil || task.Hidden() || task.Category != models.CategoryScheduled || task.LegacySwarmParent() || task.SharedWorker() {
 			return persistence.ErrTaskEditConflict
 		}
-		if actor, ok := models.PrincipalFromContext(ctx); ok {
-			if err := requireTaskRunRole(ctx, tx, actor.UserID, task.ProjectID, task.CreatedVia, task.HasGitAutomation()); err != nil {
-				return err
-			}
-		}
-		result, err := tx.ExecContext(ctx, `UPDATE tasks
-			SET status = 'running', completed_at = NULL, updated_at = datetime('now'), display_order = `+activeBoardTailOrderExpression+`
-			WHERE id = ? AND status NOT IN ('running','queued')
-			  AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.task_id = tasks.id AND e.status IN ('running','queued'))
-			  AND NOT EXISTS (SELECT 1 FROM automation_task_run_reservations r WHERE r.task_id = tasks.id)
-			  AND NOT EXISTS (SELECT 1 FROM schedule_dispatch_admissions a WHERE a.task_id = tasks.id)
-			  AND NOT EXISTS (SELECT 1 FROM task_computer_sessions c WHERE c.task_id = tasks.id AND c.handoff_kind <> '')
-			  AND NOT `+taskThreadInputOwnsAdmissionPredicate, id)
-		if err != nil {
-			return err
-		}
-		if n, err := result.RowsAffected(); err != nil || n == 0 {
-			return err
-		}
-		execution := &models.Execution{TaskID: id, Status: models.ExecQueued, PromptSent: task.Prompt, StartsNewContext: task.StartsNewContext}
-		if task.AgentID != nil {
-			execution.AgentConfigID = *task.AgentID
-		}
-		if err := createIdentifiedExecution(ctx, tx, execution); err != nil {
-			return err
-		}
-		task.Status, task.CompletedAt = models.StatusRunning, nil
-		admission = &persistence.ActiveLaneTaskAdmission{Task: *task, ExecutionID: execution.ID}
-		return nil
+		admission, err = reserveScheduledRun(ctx, tx, task)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -2558,6 +2531,38 @@ func (r *TaskRepo) ReserveScheduledRun(ctx context.Context, id string) (*persist
 		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: id, TaskName: admission.Task.Title, ProjectID: admission.Task.ProjectID, Category: string(models.CategoryScheduled), Status: string(models.StatusRunning)})
 	}
 	return admission, nil
+}
+
+func reserveScheduledRun(ctx context.Context, tx sqlExecutor, task *models.Task) (*persistence.ActiveLaneTaskAdmission, error) {
+	id := task.ID
+	if actor, ok := models.PrincipalFromContext(ctx); ok {
+		if err := requireTaskRunRole(ctx, tx, actor.UserID, task.ProjectID, task.CreatedVia, task.HasGitAutomation()); err != nil {
+			return nil, err
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE tasks
+			SET status = 'running', completed_at = NULL, updated_at = datetime('now'), display_order = `+activeBoardTailOrderExpression+`
+			WHERE id = ? AND status NOT IN ('running','queued')
+			  AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.task_id = tasks.id AND e.status IN ('running','queued'))
+			  AND NOT EXISTS (SELECT 1 FROM automation_task_run_reservations r WHERE r.task_id = tasks.id)
+			  AND NOT EXISTS (SELECT 1 FROM schedule_dispatch_admissions a WHERE a.task_id = tasks.id)
+			  AND NOT EXISTS (SELECT 1 FROM task_computer_sessions c WHERE c.task_id = tasks.id AND c.handoff_kind <> '')
+			  AND NOT `+taskThreadInputOwnsAdmissionPredicate, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return nil, err
+	}
+	execution := &models.Execution{TaskID: id, Status: models.ExecQueued, PromptSent: task.Prompt, StartsNewContext: task.StartsNewContext}
+	if task.AgentID != nil {
+		execution.AgentConfigID = *task.AgentID
+	}
+	if err := createIdentifiedExecution(ctx, tx, execution); err != nil {
+		return nil, err
+	}
+	task.Status, task.CompletedAt = models.StatusRunning, nil
+	return &persistence.ActiveLaneTaskAdmission{Task: *task, ExecutionID: execution.ID}, nil
 }
 
 func (r *TaskRepo) ListReservedActiveLaneAdmissions(ctx context.Context) ([]persistence.ActiveLaneTaskAdmission, error) {

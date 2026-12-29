@@ -146,6 +146,25 @@ func (s *ScheduleActionService) CreateForTask(ctx context.Context, req CreateSch
 		Enabled:             true,
 		ClearContextOnStart: clearContext,
 	}
+	// Serialize the queue handoff with Stop and manual admission. A task
+	// already claimed by a worker will no longer be pending in the transaction.
+	if s.workerSvc != nil {
+		unlock := persistence.LockTaskLifecycle(req.TaskID)
+		defer unlock()
+		if s.workerSvc.hasPendingTask(req.TaskID) {
+			task, err := s.taskRepo.GetByID(ctx, req.TaskID)
+			if err != nil {
+				return nil, err
+			}
+			if task != nil && task.Category == models.CategoryActive && task.Status == models.StatusPending && !task.LegacySwarmParent() && !task.SharedWorker() {
+				runCtx, err := s.workerSvc.runPrincipalContext(persistence.WithServerMaintenance(context.Background()), *task)
+				if err != nil {
+					return nil, err
+				}
+				ctx = persistence.WithSchedulePendingRun(ctx, persistence.SchedulePendingRun{TaskID: task.ID, RunContext: runCtx, Submit: s.workerSvc.SubmitReserved})
+			}
+		}
+	}
 	// ScheduleRepo.Create owns the lower-level initial NextRun rule: absent
 	// NextRun starts at RunAt so past recurring schedules are due immediately.
 	if err := s.scheduleRepo.Create(ctx, schedule); err != nil {
