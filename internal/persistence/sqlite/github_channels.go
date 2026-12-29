@@ -119,7 +119,7 @@ func (s *ChannelStore) selectedGitHub(ctx context.Context, project string, inclu
 	err := s.db.QueryRowContext(ctx, `SELECT c.id,coalesce(c.org_id=`+memberOrgSQL(ctx)+`,0) AND a.active AND a.is_default AND `+accessibleProjectPredicate(ctx, "a.project_id", false)+`
  FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
  WHERE a.project_id=? AND c.provider='github' AND c.credential_ref IN ('native:named','native:deleted')
- AND (a.active OR (? AND EXISTS (SELECT 1 FROM projects p WHERE p.id=a.project_id AND p.repo_url<>'')))
+ AND (a.active OR (? AND (a.is_default OR EXISTS (SELECT 1 FROM projects p WHERE p.id=a.project_id AND p.repo_url<>''))))
  ORDER BY a.active DESC,a.is_default DESC LIMIT 1`, project, includeInactive).Scan(&id, &allowed)
 	if err == sql.ErrNoRows {
 		return "", nil
@@ -186,7 +186,9 @@ func saveProjectGitHub(ctx context.Context, q sqlExecutor, project string) error
 	if err := authorizeChannelOwner(ctx, q, kind, owner, project); err != nil {
 		return err
 	}
-	if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET active=0,is_default=0,revision=revision+1,grant_revision=revision+1 WHERE project_id=? AND provider='github' AND active AND connection_id<>? AND connection_id IN (SELECT id FROM channel_connections WHERE credential_ref='native:named')`, project, choice.ID); err != nil {
+	if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET active=0,is_default=0,revision=revision+1,grant_revision=revision+1
+		WHERE project_id=? AND provider='github' AND (active OR is_default) AND connection_id<>?
+		AND connection_id IN (SELECT id FROM channel_connections WHERE credential_ref IN ('native:named','native:deleted'))`, project, choice.ID); err != nil {
 		return err
 	}
 	var rev int64

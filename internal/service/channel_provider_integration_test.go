@@ -109,6 +109,50 @@ func TestChannelProviderGitHubSelection(t *testing.T) {
 		require.Equal(t, "release", identity.Token)
 		require.ErrorIs(t, env.Projects.UpdateSettings(edit, project), channel.ErrConflict, "reject a replayed edit")
 	})
+	t.Run("local checkout after deletion", func(t *testing.T) {
+		t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+		path := createTestGitRepo(t)
+		runGitTest(t, path, "remote", "add", "origin", repoURL)
+		project := &models.Project{Name: "Local checkout", RepoPath: path}
+		require.NoError(t, env.Projects.Create(ctx, project))
+		resolve := func() (gitidentity.Identity, error) {
+			return gitidentity.Resolve(g.ProjectGitContext(ctx, project.ID))
+		}
+		identity, err := resolve()
+		require.NoError(t, err)
+		require.Equal(t, "owner-token", identity.Token, "never assigned")
+
+		require.NoError(t, g.SaveGitHubChannel(ctx, GitHubChannel{Name: "local", Mode: "pat"}, "work", false))
+		var work GitHubChannel
+		for _, c := range g.GitHubChannels(ctx, "") {
+			if c.Name == "local" {
+				work = c
+			}
+		}
+		require.NotEmpty(t, work.ID)
+		selectLocal := func(id, previous string) {
+			t.Helper()
+			edit, err := g.SelectLocalGitHubChannel(ctx, project.ID, path, id, previous)
+			require.NoError(t, err)
+			require.NoError(t, env.Projects.UpdateSettings(edit, project))
+		}
+		selectLocal(work.ID, "")
+		identity, err = resolve()
+		require.NoError(t, err)
+		require.Equal(t, "work", identity.Token)
+		require.NoError(t, router.DeleteNativeChannels(ctx, project.ID, []channel.Connection{{ID: work.ID, Revision: work.Revision}}, nil, nil, false))
+		identity, err = resolve()
+		require.Empty(t, identity.Token, "deletion must not switch to the personal credential")
+		require.ErrorIs(t, err, channel.ErrUnavailable)
+		selectLocal(release.ID, "")
+		identity, err = resolve()
+		require.NoError(t, err)
+		require.Equal(t, "release", identity.Token)
+		selectLocal("", release.ID)
+		identity, err = resolve()
+		require.NoError(t, err)
+		require.Equal(t, "owner-token", identity.Token, "explicit None")
+	})
 	t.Run("same owner PAT rotation and default change", func(t *testing.T) {
 		created := &models.Project{Name: "Release", RepoURL: repoURL}
 		create, err := g.SelectGitHubChannel(ctx, "", repoURL, release.ID, "")
