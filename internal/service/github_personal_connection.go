@@ -286,19 +286,6 @@ func (s *GitHubService) TaskGitContext(ctx context.Context, taskID, executionID 
 	return authorize(ctx)
 }
 
-// UsesPersonalPAT distinguishes personal lifecycle actions from shared App actions.
-func (s *GitHubService) UsesPersonalPAT(ctx context.Context) (bool, error) {
-	if s.personalConnections == nil {
-		return false, nil
-	}
-	cfg, err := s.getAppConfig(ctx)
-	if err != nil {
-		return false, err
-	}
-	mode, err := s.resolveAuthMode(ctx, cfg)
-	return mode == GitHubAuthModePAT, err
-}
-
 func personalGitHubStatusProvider(s *GitHubService) automationGitHubConnectionProvider {
 	if s == nil {
 		return nil

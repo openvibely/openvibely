@@ -48,10 +48,24 @@ func TestChannelPermissionsSenderEditor(t *testing.T) {
 		require.Equal(t, status, rec.Code, "%s %s: %s", method, path, rec.Body.String())
 		return rec.Body.Bytes()
 	}
+	for _, route := range []string{"telegram", "telegram/test", "telegram/send-responses", "telegram/remove", "slack/configure", "slack/test", "slack/disconnect", "slack/remove", "discord/configure", "discord/test", "discord/remove"} {
+		call(http.MethodPost, "/channels/"+route, "", echo.MIMEApplicationForm, 404)
+	}
+	call(http.MethodGet, "/channels/slack/connect", "", "", 404)
 	for _, provider := range []string{"slack", "discord", "telegram"} {
+		call(http.MethodGet, "/channels/"+provider+"/authorized-users", "", "", 404)
+		call(http.MethodDelete, "/channels/"+provider+"/authorized-users/fixture", "", "", 404)
+		call(http.MethodPost, "/channels/"+provider+"/authorized-users/fixture/identity", "", echo.MIMEApplicationForm, 404)
+		require.Error(t, h.deleteChannels(ctx, project, []string{"channel:" + provider}))
+		_, err := actChannelConfigure(h, ctx, channelConfigureArgs{Provider: provider, ProjectID: project})
+		require.Error(t, err)
+		_, err = actChannelSender(h, ctx, channelSenderArgs{Provider: provider, ProjectID: project, Operation: "list"})
+		require.Error(t, err)
 		call(http.MethodPost, "/channels/"+provider+"/authorized-users", "", echo.MIMEApplicationForm, http.StatusNotFound)
 		call(http.MethodPost, "/channels/"+provider+"/senders/fixture", "", echo.MIMEApplicationForm, http.StatusNotFound)
 	}
+	_, err := actChannelTrust(h, ctx, channelTrustArgs{Provider: "x", Operation: "create", ProjectID: project, ExternalID: "123", ApplicationUserID: owner.UserID})
+	require.Error(t, err)
 	const path = "/channels/permissions?project_id=default&provider=email"
 	read := func() channel.Snapshot {
 		t.Helper()
@@ -64,9 +78,15 @@ func TestChannelPermissionsSenderEditor(t *testing.T) {
 	require.True(t, base.RequireRunAs)
 	const field = "inbound.sender"
 	const sender = "legacy@example.org"
-	// The historical sender directory cannot grant admission to a mailbox.
+	// Obsolete sender APIs must neither create nor modify legacy rows.
 	form := url.Values{"authorized_email_address": {sender}, "project_id": {project}, "application_user_id": {owner.UserID}}
-	call(http.MethodPost, "/channels/email/authorized-senders", form.Encode(), echo.MIMEApplicationForm, 200)
+	call(http.MethodGet, "/channels/email/authorized-senders", "", "", 404)
+	call(http.MethodPost, "/channels/email/authorized-senders", form.Encode(), echo.MIMEApplicationForm, 404)
+	legacy, err := env.EmailAuth.ListByProject(ctx, project)
+	require.NoError(t, err)
+	require.Empty(t, legacy)
+	old := &models.EmailAuthorizedSender{ProjectID: project, EmailAddress: sender, AddedBy: "test"}
+	require.NoError(t, env.EmailAuth.Create(ctx, old))
 	require.Equal(t, base, read())
 	o, err := s.Resolve(ctx, project, "email", id)
 	require.NoError(t, err)
@@ -94,10 +114,12 @@ func TestChannelPermissionsSenderEditor(t *testing.T) {
 	a.Origin.EmailVerified = false
 	require.Error(t, s.Authorize(ctx, a))
 	saved := read()
-	legacy, err := env.EmailAuth.ListByProject(ctx, project)
+	call(http.MethodDelete, "/channels/email/authorized-senders/"+old.ID+"?project_id=default", "", "", 404)
+	call(http.MethodPost, "/channels/email/senders/"+old.ID, form.Encode(), echo.MIMEApplicationForm, 404)
+	legacy, err = env.EmailAuth.ListByProject(ctx, project)
 	require.NoError(t, err)
 	require.Len(t, legacy, 1)
-	call(http.MethodDelete, "/channels/email/authorized-senders/"+legacy[0].ID+"?project_id=default", "", "", 200)
+	require.Equal(t, old.ID, legacy[0].ID)
 	require.Equal(t, saved, read())
 	a.Origin.EmailVerified = true
 	require.NoError(t, s.Authorize(ctx, a))

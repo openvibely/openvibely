@@ -76,7 +76,8 @@ func TestNativeChannelBulkRemovedAppCard(t *testing.T) {
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/channels?project_id=default", nil).WithContext(ctx))
 		require.Equal(t, http.StatusOK, rec.Code)
-		return strings.Contains(rec.Body.String(), `data-card-select-id="channel:github"`)
+		require.NotContains(t, rec.Body.String(), `data-card-select-id="channel:github"`)
+		return strings.Contains(rec.Body.String(), `data-channel-type="github"`)
 	}
 	require.False(t, hasApp(), "auth mode alone should not recreate a removed connection")
 	require.NoError(t, h.settingsRepo.Set(ctx, service.GitHubSettingAppID, "42"))

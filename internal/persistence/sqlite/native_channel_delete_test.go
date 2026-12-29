@@ -165,6 +165,47 @@ func TestNativeChannelBulkMigratedGitHub(t *testing.T) {
 	require.Equal(t, other.Revision, kept.Connection.Revision)
 }
 
+func TestNativeChannelDeleteDisconnectedEnterprisePAT(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	project := createThreadInputProject(t, t.Context(), db).ID
+	personal := NewGitHubConnectionRepo(db)
+	ok, err := personal.SaveOwn(ctx, models.GitHubConnection{PAT: "synthetic", APIEndpoint: "https://git.example.org/api/v3"}, 0)
+	require.NoError(t, err)
+	require.True(t, ok)
+	store := NewChannelStore(db)
+	c := channel.Connection{ID: "enterprise", OwnerKind: "user", OwnerID: models.BootstrapUserID, Provider: "github", Account: "personal:owner", Scope: "git.example.org", Config: `{"API":"https://git.example.org/api/v3","Named":1}`, Enabled: true}
+	require.NoError(t, store.SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: c}))
+	_, err = db.Exec(`UPDATE github_channel_credentials SET original_pat=1 WHERE connection_id='enterprise'`)
+	require.NoError(t, err)
+	// A different server also breaks the endpoint match. Even a freshly
+	// loaded card must leave that server's credential untouched.
+	ok, err = personal.SaveOwn(ctx, models.GitHubConnection{PAT: "replacement", APIEndpoint: "https://other.example.org/api/v3"}, 1)
+	require.NoError(t, err)
+	require.True(t, ok)
+	mismatch, err := store.GitHubCredential(ctx, c.ID)
+	require.NoError(t, err)
+	require.ErrorIs(t, store.RemoveNativeChannels(ctx, project, []channel.Connection{mismatch.Connection}, nil, nil, false), channel.ErrConflict)
+	kept, err := personal.GetOwn(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "replacement", kept.PAT)
+
+	// A pre-upgrade disconnect cleared the old server address as well as the token.
+	ok, err = personal.DeleteOwn(ctx, 2)
+	require.NoError(t, err)
+	require.True(t, ok)
+	c.Revision = 1
+	require.ErrorIs(t, store.RemoveNativeChannels(ctx, project, []channel.Connection{c}, nil, nil, false), channel.ErrConflict)
+	current, err := store.GitHubCredential(ctx, c.ID)
+	require.NoError(t, err)
+	require.Empty(t, current.Secret)
+	require.NoError(t, store.RemoveNativeChannels(ctx, project, []channel.Connection{current.Connection}, nil, nil, false))
+	remaining, err := personal.GetOwn(ctx)
+	require.NoError(t, err)
+	require.Empty(t, remaining.PAT)
+	require.EqualValues(t, 3, remaining.Revision)
+}
+
 func TestNativeChannelBulkMigratedApp(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
@@ -181,11 +222,20 @@ func TestNativeChannelBulkMigratedApp(t *testing.T) {
 	remove := func() error {
 		return store.RemoveNativeChannels(ctx, project, []channel.Connection{c}, nil, nil, false)
 	}
+	original, err := store.GitHubCredential(ctx, c.ID)
+	require.NoError(t, err)
+	original.Secret = "rotated"
+	require.NoError(t, store.SaveGitHubCredential(ctx, original))
+	require.ErrorIs(t, remove(), channel.ErrConflict)
+	rotated, err := store.GitHubCredential(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, "rotated", rotated.Secret)
+	c.Revision = rotated.Connection.Revision
 	require.NoError(t, settings.Set(ctx, "github_app_installation_id", "13"))
 	require.ErrorIs(t, remove(), channel.ErrConflict)
 	key, err := settings.Get(ctx, "github_app_private_key")
 	require.NoError(t, err)
-	require.Equal(t, "synthetic", key)
+	require.Equal(t, "rotated", key)
 	require.NoError(t, settings.Set(ctx, "github_app_installation_id", "12"))
 	require.NoError(t, remove())
 	for k := range app {

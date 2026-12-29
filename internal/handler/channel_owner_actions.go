@@ -34,27 +34,16 @@ type channelConfigureArgs struct {
 }
 
 var actChannelConfigure = defineAction("channel.configure", func(h *Handler, ctx context.Context, a channelConfigureArgs) (string, authz.Permission, error) {
-	if a.Provider == "github" && h.personalGitHub != nil && service.NormalizeGitHubAuthMode(a.Values.Get("github_auth_mode")) == service.GitHubAuthModePAT {
-		personal, err := h.personalGitHub.UsesPersonalPAT(ctx)
-		if err != nil {
-			return "", authz.View, err
-		}
-		if personal {
-			return a.ProjectID, authz.View, nil
-		}
+	if h.channelMessageRouter.ManagedBots() && a.Provider != "github" {
+		return "", authz.Edit, statusErr(http.StatusNotFound, "Manage accounts in Channels")
+	}
+	if a.Provider == "github" && a.Values.Get("github_named") == "1" && a.Values.Get("github_auth_mode") == service.GitHubAuthModePAT {
+		return a.ProjectID, authz.View, nil
 	}
 	return h.instanceSettingsOwner(ctx, a.ProjectID)
 }, func(h *Handler, ctx context.Context, a channelConfigureArgs) (struct{}, error) {
 	var err error
 	switch a.Provider {
-	case "telegram-responses":
-		value := "false"
-		if a.Values.Get("enabled") == "true" {
-			value = "true"
-		}
-		if h.settingsRepo != nil {
-			err = h.settingsRepo.Set(ctx, service.TelegramSettingSendResponses, value)
-		}
 	case "telegram":
 		err = h.configureTelegramOnOwner(ctx, a.Values)
 	case "github":

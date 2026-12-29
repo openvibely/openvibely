@@ -1141,6 +1141,12 @@ func TestChannelsPageTelegramMenuShowsDeleteAndNoChannelMenuUsesRemove(t *testin
 		if card == "" {
 			t.Fatalf("expected %s card to render", channelType)
 		}
+		if channelType == "github" {
+			if strings.Contains(card, "data-menu-content") || strings.Contains(card, "channel:github") {
+				t.Fatal("global GitHub status must not offer unversioned edits or deletion")
+			}
+			continue
+		}
 		_, content, found := strings.Cut(card, "data-menu-content")
 		menu, _, closed := strings.Cut(content, "</ul>")
 		if !found || !closed {
@@ -1215,7 +1221,6 @@ func TestChannelsPageDeleteActionsUseConfirmationDialog(t *testing.T) {
 		url         string
 		method      string
 	}{
-		{channelType: "github", name: "GitHub", url: "/channels/github/remove", method: "POST"},
 		{channelType: "slack", name: "Slack", url: "/channels/slack/remove", method: "POST"},
 		{channelType: "discord", name: "Discord", url: "/channels/discord/remove", method: "POST"},
 		{channelType: "telegram", name: "Telegram Bot", url: "/channels/telegram/remove", method: "POST"},

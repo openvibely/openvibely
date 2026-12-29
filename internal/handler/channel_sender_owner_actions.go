@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
@@ -23,7 +22,6 @@ type channelSenderResult struct {
 	Slack    []models.SlackAuthorizedUser
 	Telegram []models.TelegramAuthorizedUser
 	Discord  []models.DiscordAuthorizedUser
-	Email    []models.EmailAuthorizedSender
 	Options  models.ChannelSenderOptions
 }
 
@@ -31,6 +29,9 @@ var actChannelSender = defineAction("channel.sender", func(h *Handler, ctx conte
 	return a.ProjectID, authz.View, nil
 }, func(h *Handler, ctx context.Context, a channelSenderArgs) (channelSenderResult, error) {
 	out := channelSenderResult{}
+	if h.channelMessageRouter.ManagedBots() {
+		return out, statusErr(http.StatusNotFound, "Use Channels Permissions")
+	}
 	if h.organizationSvc != nil {
 		principal, ok := models.PrincipalFromContext(ctx)
 		if !ok {
@@ -81,10 +82,6 @@ var actChannelSender = defineAction("channel.sender", func(h *Handler, ctx conte
 				return out, statusErr(http.StatusNotFound, "User not found")
 			}
 			err = h.slackAuthRepo.DeleteForProject(ctx, a.ProjectID, a.ID)
-		case "bind-application":
-			if err = h.requireActionAdmin(ctx); err == nil {
-				err = h.slackAuthRepo.BindApplicationUser(ctx, a.ProjectID, a.ID, a.Mapping.TeamID, a.Mapping.ApplicationUserID)
-			}
 		case "bind":
 			err = bindOwnerSender(ctx, h.slackAuthRepo, a.ID, a.Mapping)
 		case "list":
@@ -172,42 +169,6 @@ var actChannelSender = defineAction("channel.sender", func(h *Handler, ctx conte
 			return out, err
 		}
 		out.Discord, err = h.discordAuthRepo.ListByProject(ctx, a.ProjectID)
-	case "email":
-		if h.emailAuthRepo == nil {
-			return out, statusErr(http.StatusServiceUnavailable, "channel authorization unavailable")
-		}
-		switch a.Operation {
-		case "create":
-			value := strings.TrimSpace(a.Values.Get("authorized_email_address"))
-			if value == "" {
-				return out, statusErr(http.StatusBadRequest, "sender identity is required")
-			}
-			user := &models.EmailAuthorizedSender{ChannelSenderMapping: a.Mapping, ProjectID: a.ProjectID, AddedBy: "web", DisplayName: strings.TrimSpace(a.Values.Get("display_name"))}
-			value = persistence.NormalizeEmailAddress(value)
-			user.EmailAddress = value
-			if user.DisplayName == "" {
-				user.DisplayName = value
-			}
-			err = h.emailAuthRepo.Create(ctx, user)
-		case "delete":
-			user, e := h.emailAuthRepo.GetByID(ctx, a.ID)
-			if e != nil {
-				return out, e
-			}
-			if user == nil {
-				return out, statusErr(http.StatusNotFound, "User not found")
-			}
-			err = h.emailAuthRepo.DeleteForProject(ctx, a.ProjectID, a.ID)
-		case "bind":
-			err = bindOwnerSender(ctx, h.emailAuthRepo, a.ID, a.Mapping)
-		case "list":
-		default:
-			return out, statusErr(http.StatusBadRequest, "unknown sender operation")
-		}
-		if err != nil {
-			return out, err
-		}
-		out.Email, err = h.emailAuthRepo.ListByProject(ctx, a.ProjectID)
 	default:
 		return out, statusErr(http.StatusBadRequest, "unsupported provider")
 	}
@@ -216,7 +177,7 @@ var actChannelSender = defineAction("channel.sender", func(h *Handler, ctx conte
 
 func (h *Handler) remoteChannelSender(c echo.Context, provider, operation string) (bool, error) {
 	project := c.QueryParam("project_id")
-	if operation == "create" || operation == "bind" || operation == "bind-application" {
+	if operation == "create" || operation == "bind" {
 		if value := c.FormValue("project_id"); value != "" {
 			project = value
 		}
@@ -243,8 +204,6 @@ func (h *Handler) remoteChannelSender(c echo.Context, provider, operation string
 		return true, render(c, http.StatusOK, components.TelegramAuthorizedUsersList(out.Telegram, project))
 	case "discord":
 		return true, render(c, http.StatusOK, components.DiscordAuthorizedUsersList(out.Discord, project))
-	case "email":
-		return true, render(c, http.StatusOK, components.EmailAuthorizedSendersList(out.Email, project))
 	}
 	return true, echo.ErrNotFound
 }

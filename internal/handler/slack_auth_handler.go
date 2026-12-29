@@ -70,25 +70,3 @@ func (h *Handler) slackAuthorizedUserCRUD() authorizedUserCRUD[models.SlackAutho
 	}
 	return crud
 }
-
-// BindSlackApplicationUser records an administrator-attested workspace identity.
-func (h *Handler) BindSlackApplicationUser(c echo.Context) error {
-	if handled, err := h.remoteChannelSender(c, "slack", "bind-application"); handled {
-		return err
-	}
-	projectID := c.FormValue("project_id")
-	if err := h.prepareChannelSenderOptions(c, projectID, true); err != nil {
-		return err
-	}
-	if h.slackAuthRepo == nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Slack auth not configured")
-	}
-	teamID, userID := strings.TrimSpace(c.FormValue("team_id")), strings.TrimSpace(c.FormValue("application_user_id"))
-	if teamID == "" || userID == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "Workspace and application user IDs are required")
-	}
-	if err := h.slackAuthRepo.BindApplicationUser(c.Request().Context(), projectID, c.Param("id"), teamID, userID); err != nil {
-		return err
-	}
-	return h.slackAuthorizedUserCRUD().reload(c, projectID)
-}

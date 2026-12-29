@@ -34,10 +34,6 @@ type ChannelsSettingsView struct {
 	GitHubAuthMode             string
 	GitHubAppID                string
 	GitHubAppSlug              string
-	GitHubPersonal             bool
-	GitHubRevision             string
-	GitHubAuthorName           string
-	GitHubAuthorEmail          string
 	GitHubAPIEndpoint          string
 	GitHubHasPrivateKey        bool
 	GitHubHasPAT               bool
