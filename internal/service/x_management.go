@@ -16,7 +16,7 @@ import (
 
 type XStatus struct {
 	CardProject                                           string `json:"-"`
-	AppRevision                                           string
+	AppRevision, AssignmentSetRevision                    string
 	Connection                                            channel.Connection
 	Assignment                                            channel.Assignment
 	Health                                                channel.Health
@@ -118,6 +118,10 @@ func (x *XAccounts) list(ctx context.Context, project string, allProjects bool) 
 			return nil, err
 		}
 		v := XStatus{CardProject: source, AppRevision: xAppRevision(g), Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Problem: g.Problem}
+		v.AssignmentSetRevision, err = x.db.XAssignmentSetRevision(ctx, c.ID)
+		if err != nil {
+			return nil, err
+		}
 		v.RateLimits, err = x.db.XLimits(ctx, c.Scope, c.Account)
 		if err != nil {
 			return nil, err
@@ -173,7 +177,7 @@ type XManage struct {
 	Project                              string
 	AssignmentRevision                   int64
 	AppCap                               int64
-	AppRevision                          string
+	AppRevision, AssignmentSetRevision   string
 	Secret, AppBearer                    *string
 	Attempt, Outcome                     string
 	Connection, Operation, Handle, Field string
@@ -273,7 +277,15 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 	case "reconnect":
 		return nil, x.router.manager.Reconnect(id)
 	case "enable", "disable", "disconnect":
-		// XSwitch clears the grant on disconnect. Refresh beforehand, then
+		// Direct API calls can disconnect without a card. Pin the assignments
+		// before refreshing credentials in that case.
+		if in.Operation == "disconnect" && in.AssignmentSetRevision == "" {
+			in.AssignmentSetRevision, err = x.db.XAssignmentSetRevision(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+		}
+		// Disconnect clears the grant locally. Refresh beforehand, then
 		// reload under the lock so cleanup and revocation use the latest tokens.
 		// Enabled refresh takes the lock itself. Disabled cleanup requires it held.
 		if in.Operation == "disconnect" && g.C.Enabled && g.Subscription != "" {
@@ -287,7 +299,15 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if err != nil || g.C.Revision != in.Revision {
 			return nil, channel.ErrConflict
 		}
-		if err = x.db.XSwitch(ctx, project, id, in.Revision, in.Operation); err != nil {
+		if in.Operation == "disconnect" {
+			err = x.db.XDisconnect(ctx, persistence.XDisconnect{
+				Project: project, Connection: id, Version: g.Version,
+				Revision: in.Revision, AssignmentSetRevision: in.AssignmentSetRevision,
+			})
+		} else {
+			err = x.db.XSwitch(ctx, project, id, in.Revision, in.Operation)
+		}
+		if err != nil {
 			return nil, err
 		}
 		if in.Operation == "enable" && g.C.Enabled {
@@ -512,7 +532,10 @@ func (x *XAccounts) disconnectSelection(ctx context.Context, ops []XManage, comm
 			return channel.ErrConflict
 		}
 		grants[i] = g
-		disconnects[i] = persistence.XDisconnect{Project: op.Project, Connection: op.Connection, Revision: op.Revision, Version: g.Version}
+		disconnects[i] = persistence.XDisconnect{
+			Project: op.Project, Connection: op.Connection, Version: g.Version,
+			Revision: op.Revision, AssignmentSetRevision: op.AssignmentSetRevision,
+		}
 	}
 	if err := commit(disconnects); err != nil {
 		return err

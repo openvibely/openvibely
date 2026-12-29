@@ -1190,7 +1190,7 @@ func (h *Handler) xAccountCards(ctx context.Context, projectID string) []pages.X
 			}
 			xCards = append(xCards, pages.XAccountCard{
 				TargetConnectionID: targetID,
-				Selection:          pages.XAccountSelection(a.Connection.ID, a.Connection.Revision),
+				Selection:          pages.XAccountSelection(a.Connection.ID, a.Connection.Revision, a.AssignmentSetRevision),
 				RequiresReconnect:  a.RequiresReconnect(),
 				Status: service.XConnectionStatus{
 					Configured: true, Connected: a.Connected(), Username: a.Connection.DisplayName,

@@ -298,7 +298,9 @@ func TestXDisconnectSurvivesBrowserClose(t *testing.T) {
 				require.Equal(t, token.Refresh, req.PostFormValue("token"))
 				return 200, `{}`
 			}
-			op := XManage{Operation: "disconnect", Project: o.Project, Connection: g.C.ID, Revision: g.C.Revision}
+			assignments, err := x.db.XAssignmentSetRevision(ctx, g.C.ID)
+			require.NoError(t, err)
+			op := XManage{Operation: "disconnect", Project: o.Project, Connection: g.C.ID, Revision: g.C.Revision, AssignmentSetRevision: assignments}
 			if mode == "bulk after commit" {
 				err := x.disconnectSelection(request, []XManage{op}, func(ds []persistence.XDisconnect) error {
 					err := x.db.(nativeStore).RemoveNativeChannels(request, o.Project, nil, nil, nil, false, ds...)
