@@ -102,6 +102,37 @@ func returnToChannels(c echo.Context) error {
 	return c.Redirect(http.StatusSeeOther, "/channels")
 }
 
+func selectedNativeAccount(id string) (channel.Connection, error) {
+	key, ok := strings.CutPrefix(id, "channel:account:")
+	version, account, found := strings.Cut(key, ":")
+	rev, err := strconv.ParseInt(version, 10, 64)
+	if !ok || err != nil || rev < 1 || !found || account == "" {
+		return channel.Connection{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid account selection")
+	}
+	return channel.Connection{ID: account, Revision: rev}, nil
+}
+
+func (h *Handler) handleGitHubChannelsDelete(c echo.Context) error {
+	ids, err := decodeBulkIDs(c.Request().Body)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+	accounts := make([]channel.Connection, 0, len(ids))
+	for _, id := range ids {
+		account, err := selectedNativeAccount(id)
+		if err != nil {
+			return err
+		}
+		accounts = append(accounts, account)
+	}
+	ctx := h.projectRuntimePrincipalContext(c.Request().Context())
+	if err := h.personalGitHub.DeleteNamedChannels(ctx, accounts); err != nil {
+		// Report the same conflict for missing, stale and inaccessible accounts.
+		return echo.NewHTTPError(http.StatusConflict, "Could not delete the selection. Refresh Channels and check account ownership.")
+	}
+	return c.JSON(http.StatusOK, map[string]int{"deleted": len(accounts)})
+}
+
 func (h *Handler) handleChannelsBulkDelete(c echo.Context) error {
 	ids, err := decodeBulkIDs(c.Request().Body)
 	if err != nil {
@@ -128,13 +159,12 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	var xSelections []string
 	var native []channel.Connection
 	for _, id := range ids {
-		if key, ok := strings.CutPrefix(id, "channel:account:"); ok {
-			version, account, found := strings.Cut(key, ":")
-			rev, err := strconv.ParseInt(version, 10, 64)
-			if err != nil || rev < 1 || !found || account == "" {
-				return echo.NewHTTPError(400, "Invalid account selection")
+		if strings.HasPrefix(id, "channel:account:") {
+			account, err := selectedNativeAccount(id)
+			if err != nil {
+				return err
 			}
-			native = append(native, channel.Connection{ID: account, Revision: rev})
+			native = append(native, account)
 			continue
 		}
 		if strings.HasPrefix(id, "channel:x:") {

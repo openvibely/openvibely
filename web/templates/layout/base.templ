@@ -6734,6 +6734,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							function installCards() {
 								cards().forEach(function(card, index) {
 									if (card.querySelector(':scope > [data-card-selection-gutter]')) return;
+									if (key === 'channels') {
+										var remove = card.querySelector('[data-github-delete]');
+										if (remove) remove.addEventListener('click', function() { openConfirm(card); });
+									}
 									card.classList.add('relative');
 									var gutter = document.createElement('div'); gutter.className = 'absolute left-5 top-8 z-20 hidden md:block'; gutter.setAttribute('data-card-selection-gutter', '');
 									var checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.className = 'checkbox checkbox-sm'; checkbox.setAttribute('aria-label', 'Select ' + (card.getAttribute('data-card-select-label') || card.getAttribute('data-card-select-id') || card.getAttribute('data-channel-type') || 'card'));
@@ -6752,15 +6756,18 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								render();
 							}
 							function enterMobile() { state.mobile = true; cards().forEach(function(card) { var gutter = card.querySelector(':scope > [data-card-selection-gutter]'); if (gutter) gutter.classList.remove('hidden'); }); render(); }
-							function openConfirm() {
-								var selected = selectedCards(); if (!selected.length) return;
+							var channelSelection = [];
+							function openConfirm(single) {
+								var selected = single ? [single] : selectedCards(); if (!selected.length || confirm.disabled) return;
 								var dialog = toolbar.querySelector('[data-card-bulk-confirm]');
 								var entity = toolbar.getAttribute('data-card-entity-type') || 'items';
-								dialog.querySelector('[data-card-bulk-confirm-title]').textContent = 'Delete ' + selected.length + ' selected ' + entity + '?';
+								dialog.querySelector('[data-card-bulk-confirm-title]').textContent = single ? 'Delete ' + single.dataset.cardSelectLabel + '?' : 'Delete ' + selected.length + ' selected ' + entity + '?';
 								if (key === 'channels') {
+									channelSelection = selected;
 									var includesAccount = selected.some(function(card) { return card.dataset.cardSelectId.startsWith('channel:account:'); });
 									var includesX = selected.some(function(card) { return card.dataset.channelType === 'x'; });
 									var warning = includesAccount ? 'Selected connections will be deleted from all assigned projects. To remove a connection from this project only, edit its assignment instead. ' : '';
+									if (single) warning = 'This connection will be deleted from all assigned projects. To change it for one project, use Edit Project instead. ';
 									if (includesX) warning += 'Selected X accounts will be disconnected from all assigned projects. ';
 									dialog.querySelector('#channels-bulk-description').textContent = warning + 'This action cannot be undone.';
 								}
@@ -6774,7 +6781,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								var focus = next && next.querySelector('[data-card-search]'); if (focus) focus.focus({preventScroll: true});
 							}
 							async function deleteSelected() {
-								var selected = selectedCards(); if (!selected.length) return;
+								var selected = key === 'channels' ? channelSelection : selectedCards(); if (!selected.length) return;
 								var dialog = toolbar.querySelector('[data-card-bulk-confirm]'); var confirm = dialog.querySelector('[data-card-bulk-confirm-delete]'); var error = dialog.querySelector('[data-card-bulk-error]');
 								var kind = toolbar.getAttribute('data-card-identity-kind'); var body;
 								if (kind === 'skills') body = {skills: selected.map(function(card) { return JSON.parse(card.getAttribute('data-card-select-ref')); })};
@@ -6787,6 +6794,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								try {
 									var project = new URL(window.location.href).searchParams.get('project_id');
 									var endpoint = new URL(toolbar.getAttribute('data-card-bulk-url'), window.location.href); if (project) endpoint.searchParams.set('project_id', project);
+									if (key === 'channels' && selected.every(function(card) { return card.hasAttribute('data-github'); })) endpoint.pathname = '/channels/github/bulk';
 									var response = await fetch(endpoint.toString(), {method: 'DELETE', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'Accept': 'application/json'}, body: JSON.stringify(body)});
 									if (await window.openVibelyPermissionErrors?.fetch(response)) return;
 									if (!response.ok) { var payload = await response.json().catch(function() { return {}; }); throw new Error(payload.message || 'Bulk deletion failed'); }
@@ -6827,7 +6835,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							var selectMode = toolbar.querySelector('[data-card-select-mode]'); if (selectMode) selectMode.addEventListener('click', enterMobile);
 							toolbar.querySelectorAll('[data-card-cancel-selection], [data-card-mobile-cancel]').forEach(function(button) { button.addEventListener('click', clearSelection); });
 							var deleteButtons = toolbar.querySelectorAll('[data-card-delete-selected], [data-card-mobile-delete]');
-							deleteButtons.forEach(function(button) { button.addEventListener('click', openConfirm); });
+							deleteButtons.forEach(function(button) { button.addEventListener('click', function() { openConfirm(); }); });
 							toolbar.querySelectorAll('[data-card-mark-read-selected], [data-card-mobile-mark-read]').forEach(function(button) { button.addEventListener('click', markSelectedRead); });
 							var cancel = toolbar.querySelector('[data-card-bulk-confirm-cancel]'); if (cancel) cancel.addEventListener('click', function() { cancel.closest('dialog').close(); });
 							var confirm = toolbar.querySelector('[data-card-bulk-confirm-delete]'); if (confirm) confirm.addEventListener('click', deleteSelected);
