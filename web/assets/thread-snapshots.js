@@ -366,6 +366,7 @@
             });
             g.runs.forEach(key => { const run = runs.get(key); if (run) discard(run); });
             g.prompts.forEach(key => { prompts.get(key)?.controller.abort(); prompts.delete(key); });
+            window.openVibelyThreadCache.onEvict?.(g.key);
             bytes -= g.bytes; count--;
         });
     }
