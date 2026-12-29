@@ -8,6 +8,13 @@ CREATE TABLE IF NOT EXISTS channel_inbound_events (
  received INTEGER NOT NULL DEFAULT (unixepoch()), updated INTEGER NOT NULL DEFAULT (unixepoch()),
  due INTEGER NOT NULL DEFAULT (unixepoch()), claim TEXT NOT NULL DEFAULT '', lease TEXT NOT NULL DEFAULT '',
  version INTEGER NOT NULL DEFAULT 1, retryable INTEGER NOT NULL DEFAULT 1,
+ -- Slack root messages use their own timestamp as the reply target.
+ slack_root INTEGER GENERATED ALWAYS AS (
+ CASE WHEN json_valid(origin) THEN
+   origin->>'Provider' = 'slack' AND thread <> '' AND
+   event_id = (origin->>'Scope') || '|' || conversation || '|' || thread || '|' || (origin->>'Sender')
+ ELSE 0 END
+) VIRTUAL,
  UNIQUE(connection_id,event_id,project_id),
  FOREIGN KEY(connection_id,event_id) REFERENCES channel_bot_events(connection_id,event_id) ON DELETE CASCADE,
  FOREIGN KEY(project_id,connection_id) REFERENCES channel_assignments(project_id,connection_id) ON DELETE CASCADE
@@ -19,7 +26,11 @@ CREATE INDEX IF NOT EXISTS inbound_project ON channel_inbound_events(project_id,
 -- A downgrade can only run the old Telegram retries. Recover the other
 -- records on re-upgrade if the original admission and assignment still exist.
 CREATE TABLE IF NOT EXISTS inbound_280_backup AS SELECT * FROM channel_inbound_events WHERE 0;
-INSERT OR IGNORE INTO channel_inbound_events SELECT b.* FROM inbound_280_backup b
+-- SQLite computes slack_root on restore. Copy only writable columns.
+INSERT OR IGNORE INTO channel_inbound_events
+ SELECT b.seq,b.id,b.connection_id,b.event_id,b.project_id,b.origin,b.conversation,b.thread,b.payload,
+        b.status,b.reason,b.attempts,b.received,b.updated,b.due,b.claim,b.lease,b.version,b.retryable
+ FROM inbound_280_backup b
  JOIN channel_bot_events USING(connection_id,event_id) JOIN channel_assignments USING(connection_id,project_id);
 DROP TABLE inbound_280_backup;
 
