@@ -3055,20 +3055,19 @@ func currentAutomationPullRequestReview(ctx context.Context, exec sqlExecutor, i
 	return reviewKey, err
 }
 
-// A previous waiting transition survives closure. Only count it while the
-// workflow is still waiting at that review step, including on a newer PR.
+// Once the latest publication reached review, an unchanged retry must preserve
+// that decision even if the selected PR has since been merged or closed.
+// Older reviews lack a commit, so retain explicit choices and active reviews.
 func (r *AutomationRepo) HasPullRequestReview(ctx context.Context, projectID, automationID, taskID, resourceID string) (bool, error) {
 	var tracked bool
 	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM automation_activities a
-		JOIN automation_activity_resources task ON task.activity_id = a.id AND task.resource_type = 'task'
-		JOIN automation_activity_resources pr ON pr.activity_id = a.id AND pr.resource_type = 'pull_request'
-		JOIN automation_transitions review ON review.activity_id = a.id AND review.state = 'waiting'
-		JOIN automation_work_item_positions pos ON pos.work_item_id = review.work_item_id
+		SELECT 1 `+automationPullRequestFromSQL+`
+		LEFT JOIN automation_work_item_positions pos ON pos.work_item_id = review.work_item_id
 			AND pos.node_id = review.to_node_id AND pos.state = 'waiting'
-		WHERE a.project_id = ? AND a.automation_id = ? AND a.activity_type = 'open_pull_request'
-			AND task.resource_id = ? AND pr.resource_id = ? COLLATE NOCASE)`,
-		projectID, automationID, taskID, resourceID).Scan(&tracked)
+		WHERE t.project_id = ? AND pr.task_id = ? AND activity.activity_type = 'open_pull_request'
+			AND COALESCE(json_extract(review.metadata_json, '$.published_head_sha') = pr.published_head_sha,
+				review.event_key GLOB '*:review:manual:*' OR (pos.node_id IS NOT NULL AND workflow.resource_id = ? COLLATE NOCASE)))`,
+		automationID, projectID, taskID, resourceID).Scan(&tracked)
 	return tracked, err
 }
 

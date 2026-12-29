@@ -141,6 +141,54 @@ func TestAutomationReplacementPRTakesOverReview(t *testing.T) {
 	require.Equal(t, "open", latest.PRState)
 }
 
+func TestAutomationRetryPreservesReusedManualReview(t *testing.T) {
+	for state, status := range map[string]string{"open": "waiting", "closed": "failed", "merged": "completed"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+			f, task := newUpstreamReviewTask(t, ctx)
+			automationID := f.definition.Automation.ID
+			fork, err := ParseGitHubRepoURL(f.project.RepoURL)
+			require.NoError(t, err)
+			const upstream = "https://github.com/upstream/original"
+			record := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 77, PRURL: upstream + "/pull/77", PRState: "open", PublishedHeadSHA: "first-commit"}
+			require.NoError(t, f.stores.TaskPullRequests.Upsert(ctx, record))
+			opts := githubIssueRuntimeOptions{ProjectID: f.project.ID, AutomationRepo: f.repo, ExecutionID: "first"}
+			req := GitHubIssueActionRequest{IssueNumber: 42}
+			if state != "open" {
+				// In the open case the automatic publication never reached review.
+				require.NoError(t, recordGitHubPullRequestReview(ctx, opts, &fork, task, req, "github:upstream/original:pull:77", record.PublishedHeadSHA, ""))
+			}
+
+			// Choosing an existing fork PR leaves View PR on the newer upstream PR.
+			const manual = "github:example/runtime:pull:87"
+			require.NoError(t, recordGitHubPullRequestReview(ctx, opts, &fork, task, req, manual, record.PublishedHeadSHA, automationID))
+			tracked := func() models.AutomationPullRequest {
+				t.Helper()
+				prs, err := f.repo.ListAutomationPullRequests(ctx, f.project.ID, automationID, 1)
+				require.NoError(t, err)
+				require.Len(t, prs, 1)
+				return prs[0]
+			}
+			before := tracked()
+			require.Equal(t, manual, before.ResourceID)
+			external := NewAutomationExternalStateService(f.repo, f.stores.TaskPullRequests, f.stores.Projects, opts.GitHub)
+			require.NoError(t, external.reconcilePullRequestState(ctx, f.project.ID, automationID, &before, manual, state))
+			opts.ExecutionID = "no-changes"
+			require.NoError(t, resumeGitHubPullRequestReview(ctx, opts, &f.project, task, automationID, req, upstream, record))
+			require.Equal(t, before.ReviewKey, tracked().ReviewKey)
+			require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: status}))
+
+			// A newer automatic push that stopped before registration still needs recovery.
+			record.PublishedHeadSHA = "next-commit"
+			require.NoError(t, f.stores.TaskPullRequests.Upsert(ctx, record))
+			opts.ExecutionID = "recover-next"
+			require.NoError(t, resumeGitHubPullRequestReview(ctx, opts, &f.project, task, automationID, req, upstream, record))
+			require.Equal(t, "github:upstream/original:pull:77", tracked().ResourceID)
+			require.Equal(t, 1, f.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: automationID, Status: "waiting"}))
+		})
+	}
+}
+
 func TestAutomationRetryRestoresReviewForReopenedPR(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	f, task := newUpstreamReviewTask(t, ctx)

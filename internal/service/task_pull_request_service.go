@@ -726,7 +726,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	// repository lock still orders it with respect to automatic publications.
 	finish := func(result *OpenTaskPullRequestResult) (*OpenTaskPullRequestResult, error) {
 		if s.automationGraph != nil && !opts.automatic {
-			if err := s.automationGraph.recordManualPullRequestReview(ctx, task, projectSource, repoRef, result.PullRequest.Number); err != nil {
+			if err := s.automationGraph.recordManualPullRequestReview(ctx, task, projectSource, repoRef, result.PullRequest); err != nil {
 				return nil, publicationError("PR published, but workflow tracking could not be updated. Retry Create PR for the same destination.", err)
 			}
 		}
