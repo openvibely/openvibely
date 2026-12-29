@@ -321,6 +321,11 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	if err != nil {
 		return errors.New("Could not check the linked PR.")
 	}
+	// Unchanged follow-ups need no local base. Issue workflows may still need
+	// to recover review registration for an already published commit.
+	if issue == nil && taskHeadAlreadyPublished(ctx, dir, existing) {
+		return nil
+	}
 	// The latest linked PR can be a manual publication to another destination.
 	opts := OpenTaskPullRequestOptions{Base: t.MergeTargetBranch, TargetRepoURL: p.AutoPRTargetURL, automatic: true}
 	if t.AutoPRTargetURL != nil {

@@ -390,6 +390,14 @@ func manualPRLocalBase(ctx context.Context, task *models.Task, target string) st
 	return target
 }
 
+func taskHeadAlreadyPublished(ctx context.Context, dir string, pr *models.TaskPullRequest) bool {
+	if pr == nil || pr.PRNumber <= 0 || pr.PublishedHeadSHA == "" || pr.NeedsRepublish {
+		return false
+	}
+	head, err := defaultRunGit(ctx, dir, nil, "rev-parse", "HEAD")
+	return err == nil && strings.TrimSpace(string(head)) == pr.PublishedHeadSHA
+}
+
 func (s *TaskPullRequestService) openForTask(ctx context.Context, project *models.Project, task *models.Task, opts OpenTaskPullRequestOptions) (*OpenTaskPullRequestResult, error) {
 	if task == nil {
 		return nil, fmt.Errorf("task is required")
@@ -474,8 +482,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			if existingPR.PRNumber <= 0 {
 				return nil, errors.New("Check the linked PR number.")
 			}
-			head, err := defaultRunGit(ctx, task.WorktreePath, nil, "rev-parse", "HEAD")
-			if err == nil && strings.TrimSpace(string(head)) == existingPR.PublishedHeadSHA && !existingPR.NeedsRepublish {
+			if taskHeadAlreadyPublished(ctx, task.WorktreePath, existingPR) {
 				return nil, errPublicationUnchanged
 			}
 		}

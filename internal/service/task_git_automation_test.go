@@ -198,6 +198,20 @@ func TestAutomaticGitPublication(t *testing.T) {
 			if calls != 4 || created != 1 || sha != reverted || read().GitAutoRun != "" {
 				t.Fatalf("expected existing PR to receive the revert, pushes=%d PRs=%d head=%s want=%s", calls, created, sha, reverted)
 			}
+			if tc.useDefaultBranch {
+				// Cleaning up the local base must not break a conversation-only follow-up.
+				runGitTest(t, p.RepoPath, "branch", "-d", "release")
+				check(run())
+				require.Equal(t, models.StatusCompleted, read().Status)
+
+				check(db.TaskPullRequests.SetNeedsRepublish(ctx, task.ID, true))
+				require.ErrorContains(t, run(), "Check that the target branch exists locally.")
+				check(db.TaskPullRequests.SetNeedsRepublish(ctx, task.ID, false))
+				writeAndCommitTestFile(t, dir, "another.txt", "more", "Another change")
+				require.ErrorContains(t, run(), "Check that the target branch exists locally.")
+				require.Equal(t, 4, calls)
+				require.Equal(t, 1, created)
+			}
 		})
 	}
 }
