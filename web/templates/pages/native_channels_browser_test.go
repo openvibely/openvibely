@@ -137,7 +137,7 @@ func TestBrowserFunctional_GitHubProjectSelection(t *testing.T) {
 	})
 }
 
-func TestBotInstallationsBrowser(t *testing.T) {
+func TestBrowserFunctional_BotInstallations(t *testing.T) {
 	v := defaultChannelsSettingsView("p")
 	v.NativeAvailable = true
 	v.ManagedBots = true
