@@ -1468,7 +1468,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         <li role="none" id="account-menu-membership" hidden>
                             <input id="account-org-search" type="search" placeholder="Search organizations" aria-label="Search organizations" autocomplete="off" hidden/>
                             <template id="account-org-template">
-                                <button type="button" role="menuitem" class="ov-menu-row w-full">
+                                <button type="button" role="menuitem" class="ov-menu-row ov-menu-option ov-menu-choice w-full">
                                     <span class="account-menu-mark" aria-hidden="true"></span>
                                     <span class="account-menu-organization truncate"></span>
                                     <span class="account-menu-role"></span>
@@ -1593,10 +1593,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
             #account-org-search {display:block;box-sizing:border-box;width:calc(100% + 12px);margin:-6px -6px 6px;padding:12px;border:0;border-bottom:1px solid var(--ov-border-subtle);background:transparent;color:inherit;font:inherit}
             #account-org-search:focus {outline:none;border-color:oklch(var(--p))}
             #account-org-search[hidden], #account-org-list [hidden] {display:none}
-            #account-org-list [aria-current=true]::after {content:'✓'}
             #account-org-empty {padding:10px;opacity:.65}
             #account-org-list {max-height:30dvh;overflow-y:auto}
-            #account-menu-membership .ov-menu-row {gap:8px;padding:7px 10px}
             .account-menu-mark {display:grid;place-items:center;flex:none;width:26px;height:26px;background:oklch(var(--p));color:oklch(var(--pc));font-size:11px;font-weight:650;border-radius:8px}
             .account-menu-role {margin-left:auto;border-radius:12px;padding:0 8px;font-size:12px;background:oklch(var(--b2))}
             #sidebar-auth-user[data-account-pending] #sidebar-user-menu > li:not(:has([data-settings-entry])) {display:none}
@@ -1769,7 +1767,6 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         for (const membership of memberships) {
                             const row = template.content.firstElementChild.cloneNode(true);
                             const active = membership.id === data.org_id;
-                            row.toggleAttribute('data-picker-active', active);
                             row.setAttribute('aria-current', String(active));
                             row.dataset.orgId = membership.id;
                             if (!active) row.onclick = () => selectOrganization('/organization/switch', new URLSearchParams({org_id:membership.id}));

@@ -1145,6 +1145,12 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 			b.evaluate(`document.documentElement.dataset.theme='` + view.theme + `';document.getElementById('sidebar-toggle').checked=true;'ready'`)
 			b.waitFor("avatar menu layout", `String(document.documentElement.hasAttribute('data-shell-frame'))`, strconv.FormatBool(view.width > 1024))
 			b.click("#sidebar-user-menu-trigger")
+			b.waitFor("current organization highlighted without a checkmark in "+view.theme, `(() => {
+				const current = document.querySelector('#account-org-list [aria-current="true"]');
+				const other = document.querySelector('#account-org-list [aria-current="false"]');
+				return String(current.dataset.orgId === 'default' && getComputedStyle(current, '::after').content === 'none' &&
+					getComputedStyle(current).backgroundColor !== getComputedStyle(other).backgroundColor);
+			})()`, "true")
 			b.waitFor("matching action icons in "+view.theme, `String(['[data-settings-entry]', '[data-nav-base="/organization"]'].every(selector=>{
 				const icon=document.querySelector('#sidebar-user-menu '+selector+' svg').getBoundingClientRect();
 				return icon.width===16 && icon.height===16;
