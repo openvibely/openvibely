@@ -460,7 +460,7 @@
             retainPanes();
             const projectID = options.project();
             const next = selected().project_id;
-            if (!next || !options.shown().includes(next)) return returnToAvailableProject();
+            if (!options.shown().includes(next)) return returnToAvailableProject();
             if (next !== projectID) {
                 // Deletions and failed navigation return to the browsing project
                 // only while its tab is still open.
