@@ -130,6 +130,11 @@ func (r *ProjectAccessRepo) Update(ctx context.Context, actor string, p models.P
 		if err != nil {
 			return err
 		}
+		if p.OwnerUserID != old.OwnerUserID {
+			if err := revokeInboundIfDenied(ctx, tx, p.ProjectID, old.OwnerUserID); err != nil {
+				return err
+			}
+		}
 		p.OrgID = old.OrgID
 		audit := map[string]any{"before": old, "after": p}
 		if p.OwnerUserID != old.OwnerUserID && actor != old.OwnerUserID {

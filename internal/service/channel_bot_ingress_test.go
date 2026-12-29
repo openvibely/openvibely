@@ -285,6 +285,52 @@ func inboundAccessFixture(t *testing.T, provider string) (*teststores.Env, conte
 	return env, ctx, actor, c, msg, r
 }
 
+func TestChannelInboundOwnershipTransfer(t *testing.T) {
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			env, ctx, actor, c, msg, r := inboundAccessFixture(t, provider)
+			access := NewProjectAccessService(env.ProjectAccess)
+			policy, err := access.Policy(ctx, "default")
+			require.NoError(t, err)
+			transfer := func(owner string) {
+				t.Helper()
+				policy.OwnerUserID = owner
+				require.NoError(t, access.Update(ctx, *policy))
+			}
+
+			// Ownership is the Run as user's only grant for the first message.
+			transfer(actor)
+			require.NoError(t, access.SetMember(ctx, "default", actor, ""))
+			require.True(t, r.receiveInstallation(ctx, msg))
+			transfer(models.BootstrapUserID)
+			transfer(actor)
+			rows, err := r.InboundMessages(ctx, "default")
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Equal(t, "failed", rows[0].Status)
+			require.False(t, rows[0].Retryable)
+			require.Error(t, r.ChangeInbound(ctx, "default", rows[0].ID, rows[0].Version, "retry"))
+
+			// A new message survives the same transfer with an editor grant.
+			require.NoError(t, access.SetMember(ctx, "default", actor, "editor"))
+			msg.id = "second"
+			require.True(t, r.receiveInstallation(ctx, msg))
+			transfer(models.BootstrapUserID)
+			r.inboundNow = func() time.Time { return time.Now().Add(time.Minute) }
+			var accepted string
+			require.True(t, r.processInbound(t.Context(), c.ID, msg.lease, func(ctx context.Context, e channel.Event, _ []byte) bool {
+				_, err := r.acceptBot(ctx, e, "task", func(persistence.Tx) (string, error) {
+					accepted = e.ID
+					return "accepted", nil
+				})
+				require.NoError(t, err)
+				return true
+			}))
+			require.Equal(t, "second", accepted)
+		})
+	}
+}
+
 func TestChannelInboundOrgRoleChange(t *testing.T) {
 	for _, provider := range []string{"slack", "discord", "telegram"} {
 		t.Run(provider, func(t *testing.T) {
