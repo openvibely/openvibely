@@ -573,7 +573,7 @@ func TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoal
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			for _, cat := range task.DetailCategories(len(schedules) > 0 || task.Location() == models.CategoryScheduled) {
+			for _, cat := range task.DetailCategories(len(schedules) > 0) {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "<option value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err

@@ -248,9 +248,17 @@ func TestCalendarAdmissionSurvivesLostWorkerAndStartsExactlyOnce(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	schedule := &models.Schedule{TaskID: task.ID, RunAt: now, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true, ClearContextOnStart: true}
 	require.NoError(t, repo.Create(ctx, schedule))
+	idle, err := tasks.GetBoardTaskForProject(ctx, task.ProjectID, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.CategoryScheduled, idle.Category)
+	require.False(t, idle.WorkerCapacityQueued)
 	admitted, err := repo.ClaimCalendarOccurrence(ctx, *schedule, now, nil)
 	require.NoError(t, err)
 	require.True(t, admitted)
+	waiting, err := tasks.GetBoardTaskForProject(ctx, task.ProjectID, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.CategoryScheduled, waiting.Category)
+	require.True(t, waiting.WorkerCapacityQueued)
 	// No worker submission occurred. Fresh repositories recover durable work even
 	// though the one-time schedule has no next_run left to list.
 	restarted := NewScheduleRepo(db)

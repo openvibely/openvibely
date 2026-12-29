@@ -1165,7 +1165,8 @@ func TestTaskService_RunTask_ResetsStatusAndSubmits(t *testing.T) {
 		Category:  models.CategoryScheduled,
 		Prompt:    "do something",
 	}
-	svc.Create(ctx, task)
+	require.NoError(t, svc.Create(ctx, task))
+	require.NoError(t, env.Schedules.Create(ctx, &models.Schedule{TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: false}))
 
 	// Drain create submission
 	select {
@@ -1182,6 +1183,13 @@ func TestTaskService_RunTask_ResetsStatusAndSubmits(t *testing.T) {
 	}
 
 	got, _ := taskRepo.GetByID(ctx, task.ID)
+	require.Equal(t, models.CategoryScheduled, got.Category)
+	card, err := svc.BoardTask(ctx, task.ProjectID, task.ID)
+	require.NoError(t, err)
+	require.True(t, card.WorkerCapacityQueued)
+	observed, _, err := svc.ObserveTaskCancellation(ctx, task.ID)
+	require.NoError(t, err)
+	require.True(t, models.TaskIsUserCancellable(observed))
 	if got.Status != models.StatusPending {
 		t.Errorf("expected Status=pending after RunTask, got %q", got.Status)
 	}

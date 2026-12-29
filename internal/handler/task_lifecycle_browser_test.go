@@ -3,6 +3,7 @@ package handler
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
@@ -126,8 +127,13 @@ func TestTaskDetailCategoryPickerInChrome(t *testing.T) {
 	b := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(b))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
-	task := createTask(t, env.Handler, "default", "Details picker", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
-	runner := `<script>window.addEventListener('load',async()=>{
+	for _, scheduled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("schedule=%t", scheduled), func(t *testing.T) {
+			task := createTask(t, env.Handler, "default", t.Name(), func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+			if scheduled {
+				createSchedule(t, env.Handler, task.ID, time.Now().Add(time.Hour), func(s *models.Schedule) { s.Enabled = false })
+			}
+			runner := fmt.Sprintf(`<script>window.addEventListener('load',async()=>{
  const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
  const row=document.querySelector('[data-detail-property="category"]');
  const id=document.getElementById('task-detail-content').dataset.taskId;
@@ -135,7 +141,8 @@ func TestTaskDetailCategoryPickerInChrome(t *testing.T) {
  const choose=value=>{
  row.click();
  const menu=document.querySelector('[data-options=category]');
- if(menu.querySelector('[data-value=scheduled]'))throw Error('unexpected schedule option');
+ const values=Array.from(menu.querySelectorAll('[data-value]'),option=>option.dataset.value).join(' ');
+ if(values!==(%t?'scheduled archive trash':'active backlog completed archive trash'))throw Error('unexpected options '+values);
  menu.querySelector('[data-value="'+value+'"]').click();
  if(row.dataset.value!==value)throw Error('did not select '+value);
  };
@@ -145,9 +152,12 @@ func TestTaskDetailCategoryPickerInChrome(t *testing.T) {
  choose('archive'); await wait(()=>entry()?.archived_at && row.dataset.value==='archive');
  choose('trash'); await wait(()=>!entry() && row.dataset.value==='trash');
  choose('archive'); await wait(()=>entry()?.archived_at && row.dataset.value==='archive');
- choose('completed'); await wait(()=>entry()?.category==='completed' && !entry().archived_at && row.dataset.value==='completed');
+ const target=%t?'scheduled':'completed';
+ choose(target); await wait(()=>entry()?.category===target && !entry().archived_at && row.dataset.value===target);
  }catch(e){result=String(e)+' current '+row?.dataset.value}
  await fetch('/browser-result',{method:'POST',body:result});
- });</script>`
-	runLiveProjectBrowser(t, chrome, env.Echo, "/tasks/"+task.ID, task.ProjectID, runner)
+ });</script>`, scheduled, scheduled)
+			runLiveProjectBrowser(t, chrome, env.Echo, "/tasks/"+task.ID, task.ProjectID, runner)
+		})
+	}
 }

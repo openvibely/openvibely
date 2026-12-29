@@ -15,17 +15,15 @@ func (h *Handler) validateDetailCategory(ctx context.Context, task *models.Task,
 		return nil
 	}
 	switch dest {
-	case models.CategoryActive:
-		return h.requireModels(ctx)
-	case models.CategoryScheduled:
-		schedules, err := h.scheduleRepo.ListByTask(ctx, task.ID)
-		if err != nil {
+	case models.LocationArchive, models.LocationTrash:
+		return nil
+	case models.CategoryActive, models.CategoryScheduled, models.CategoryBacklog, models.CategoryCompleted:
+		if err := h.validateScheduleDestination(ctx, task.ID, dest); err != nil {
 			return err
 		}
-		if len(schedules) == 0 {
-			return statusErr(http.StatusBadRequest, "Add a schedule first")
+		if dest == models.CategoryActive {
+			return h.requireModels(ctx)
 		}
-	case models.CategoryBacklog, models.CategoryCompleted, models.LocationArchive, models.LocationTrash:
 	default:
 		return statusErr(http.StatusBadRequest, "invalid category")
 	}
@@ -54,4 +52,18 @@ func (h *Handler) moveDetailCategory(ctx context.Context, task *models.Task, des
 		return statusErr(http.StatusConflict, persistence.ErrTaskEditConflict.Error())
 	}
 	return err
+}
+
+func (h *Handler) validateScheduleDestination(ctx context.Context, id string, dest models.TaskCategory) error {
+	schedules, err := h.scheduleRepo.ListByTask(ctx, id)
+	if err != nil {
+		return err
+	}
+	if len(schedules) == 0 && dest == models.CategoryScheduled {
+		return statusErr(http.StatusBadRequest, "Cannot move task to Scheduled category: task has no schedule. Create a schedule first.")
+	}
+	if len(schedules) > 0 && dest != models.CategoryScheduled {
+		return statusErr(http.StatusConflict, "Remove the task's schedules before changing its category.")
+	}
+	return nil
 }

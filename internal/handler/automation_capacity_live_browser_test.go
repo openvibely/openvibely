@@ -109,6 +109,13 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			mux := http.NewServeMux()
 			mux.Handle(static.Prefix, static.Handler())
 			mux.Handle("/events/ws", e)
+			mux.HandleFunc("POST /purge-parent", func(w http.ResponseWriter, r *http.Request) {
+				if err := tc.handler.taskSvc.PurgeTask(ctx, cancelled.ID); err != nil {
+					http.Error(w, err.Error(), http.StatusConflict)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
 			mux.HandleFunc("/htmx-2.0.11.min.js", func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 				_, _ = w.Write(htmxJS)
@@ -632,6 +639,10 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       await waitFor(() => deleteStatus, 'board delete response');
       if (deleteStatus !== 204) fail('expected live delete acknowledgement, got '+deleteStatus);
       await waitFor(() => !store.tasks.has(removed) && !document.getElementById('task-'+removed), 'selected task deletion');
+      // Delete moves the parent to Trash. Only permanent deletion detaches its child.
+      if (store.tasks.get(child)?.parent !== removed || !chained()) fail('Trash detached the child');
+      const purge = await fetch('/purge-parent', {method:'POST'});
+      if (!purge.ok) fail('purge parent: '+await purge.text());
       await waitFor(() => childRow() && !chained(), 'detached child in sidebar and board');
       if (!boardBeforeDelete.isConnected) fail('delete replaced the entire board');
       if (selection.size !== 2 || !survivors.every(id => selection.has(id) && document.getElementById('task-'+id)?.classList.contains('task-selected'))) fail('selection after deletion: '+Array.from(selection));

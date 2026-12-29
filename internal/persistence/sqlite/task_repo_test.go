@@ -5042,7 +5042,7 @@ func TestTaskRepo_ListWithSchedulesByProject_UsesCalendarProjection(t *testing.T
 	}
 
 	withSchedule := byID[scheduledWithSchedule.ID]
-	if withSchedule.Task.ProjectID != "default" || withSchedule.Task.Title != scheduledWithSchedule.Title || withSchedule.Task.Category != models.CategoryActive || withSchedule.Task.Status != models.StatusPending {
+	if withSchedule.Task.ProjectID != "default" || withSchedule.Task.Title != scheduledWithSchedule.Title || withSchedule.Task.Category != models.CategoryScheduled || withSchedule.Task.Status != models.StatusPending {
 		t.Fatalf("calendar task fields changed: %+v", withSchedule.Task)
 	}
 	if withSchedule.AutomationScheduleName != "Automation Node Override" {

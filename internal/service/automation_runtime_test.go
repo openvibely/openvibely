@@ -767,7 +767,7 @@ func TestAutomationRuntimeSchedulerRoutesOwnedTriggerAtomically(t *testing.T) {
 	require.True(t, stored.NextRun.After(time.Now().UTC()))
 	storedTask, err := fixture.taskRepo.GetByID(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), fixture.task.ID)
 	require.NoError(t, err)
-	require.Equal(t, models.CategoryActive, storedTask.Category, "automation scheduling must preserve an existing runnable category")
+	require.Equal(t, models.CategoryScheduled, storedTask.Category)
 	claimedOrdinarily, err := fixture.taskRepo.ClaimTask(testOrgContext(t), fixture.task.ID)
 	require.NoError(t, err)
 	require.False(t, claimedOrdinarily, "ordinary task claiming must not consume an Automation reservation")
@@ -1336,7 +1336,7 @@ func TestAutomationRuntimeCancelCapacityQueuedDispatchCleansQueueAndReservation(
 	storedTask, err := fixture.taskRepo.GetByID(ctx, fixture.task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusCancelled, storedTask.Status)
-	require.Equal(t, models.CategoryBacklog, storedTask.Category)
+	require.Equal(t, models.CategoryScheduled, storedTask.Category)
 	require.Zero(t, worker.QueueSize(), "cancelled queued Automation work must leave the in-memory queue")
 
 	var dispatchStatus string
@@ -1843,7 +1843,7 @@ func TestAutomationRuntimeReconcilerCancelsPreparedDispatchForCancelledTask(t *t
 	require.Zero(t, reservations)
 	storedTask, err := fixture.taskRepo.GetByID(ctx, fixture.task.ID)
 	require.NoError(t, err)
-	require.Equal(t, models.CategoryBacklog, storedTask.Category, "recovered cancelled scheduled Automation task must remain visible in Backlog")
+	require.Equal(t, models.CategoryScheduled, storedTask.Category)
 }
 
 func TestAutomationRuntimeDispatcherDoesNotResurrectCancelledPreparedExecution(t *testing.T) {
@@ -2324,8 +2324,8 @@ func TestAutomationRuntimeDispatchFailureBackoffIsOwnerOnlyAndTerminal(t *testin
 	storedTask, err := fixture.taskRepo.GetByID(ctx, fixture.task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusFailed, storedTask.Status)
-	require.Equal(t, models.CategoryCompleted, storedTask.Category)
-	require.NotNil(t, storedTask.CompletedAt)
+	require.Equal(t, models.CategoryScheduled, storedTask.Category)
+	require.Nil(t, storedTask.CompletedAt)
 	require.ErrorIs(t, fixture.repo.FailDispatch(ctx, dispatch.ID, "owner", "duplicate terminal retry", 2, nextAttempt.Add(2*time.Millisecond)), persistence.ErrAutomationDispatchLease)
 	status = fixture.dispatchOutcome(t, dispatch.ID).Status
 	require.Equal(t, "failed", status)

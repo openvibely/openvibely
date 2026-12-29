@@ -3556,7 +3556,6 @@ func TestHandler_UpdateTask_CategoryChangeFromCompletedToActiveQueuesTask(t *tes
 	goal, err := tc.handler.taskGoalSvc.SetGoal(ctx, task.ID, "finish the objective", service.GoalOptions{Actor: "test"})
 	require.NoError(t, err)
 	require.NoError(t, tc.handler.taskGoalSvc.PauseActiveGoalStoppedByUser(ctx, task.ID))
-	tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(time.Hour)).Build()
 
 	form := url.Values{}
 	form.Set("title", task.Title)
@@ -3585,11 +3584,6 @@ func TestHandler_UpdateTask_CategoryChangeFromCompletedToActiveQueuesTask(t *tes
 	lifecyclePage, err := tc.stores.Lifecycle.ListExecutionsForTaskPage(ctx, task.ID, 1, "")
 	require.NoError(t, err)
 	assert.Empty(t, lifecyclePage.Items, "activation must not create lifecycle continuations")
-	schedules, err := tc.scheduleRepo.ListByTask(ctx, task.ID)
-	require.NoError(t, err)
-	for _, schedule := range schedules {
-		assert.Nil(t, schedule.LastRun, "activation must not mark schedule runs")
-	}
 	resumed, err := tc.handler.taskGoalSvc.GetGoal(ctx, task.ID)
 	require.NoError(t, err)
 	require.NotNil(t, resumed)

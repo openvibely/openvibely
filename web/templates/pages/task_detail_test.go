@@ -1239,8 +1239,8 @@ func TestTaskDetailCategoryOptions(t *testing.T) {
 	}{
 		{"new", models.Task{}, nil, "active backlog"},
 		{"unscheduled", models.Task{ID: "task", Category: models.CategoryBacklog}, nil, "active backlog completed archive trash"},
-		{"enabled", models.Task{ID: "task", Category: models.CategoryBacklog, ArchivedAt: &now}, []models.Schedule{{Enabled: true}}, "active backlog completed scheduled archive trash"},
-		{"disabled", models.Task{ID: "task", Category: models.CategoryBacklog, ArchivedAt: &now, TrashedAt: &now}, []models.Schedule{{Enabled: false}}, "active backlog completed scheduled archive trash"},
+		{"enabled", models.Task{ID: "task", Category: models.CategoryBacklog, ArchivedAt: &now}, []models.Schedule{{Enabled: true}}, "scheduled archive trash"},
+		{"disabled", models.Task{ID: "task", Category: models.CategoryBacklog, ArchivedAt: &now, TrashedAt: &now}, []models.Schedule{{Enabled: false}}, "scheduled archive trash"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer

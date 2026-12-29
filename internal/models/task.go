@@ -299,7 +299,10 @@ func TaskIsUserCancellable(task *Task) bool {
 	if task == nil {
 		return false
 	}
-	return task.Status == StatusRunning || task.Status == StatusQueued || (task.Status == StatusPending && task.Category == CategoryActive) || (task.SwarmRole == SwarmRoleParent && task.Status == StatusBlocked && task.Category == CategoryActive)
+	if task.Status == StatusPending {
+		return task.Category == CategoryActive || (task.Category == CategoryScheduled && (task.WorkerCapacityQueued || task.AutomationCapacityQueued))
+	}
+	return task.Status == StatusRunning || task.Status == StatusQueued || (task.SwarmRole == SwarmRoleParent && task.Status == StatusBlocked && task.Category == CategoryActive)
 }
 
 // ChainConfiguration defines the chaining behavior for tasks
@@ -394,7 +397,7 @@ func (t *Task) DetailCategories(hasSchedule bool) []TaskCategory {
 	}
 	categories := []TaskCategory{CategoryActive, CategoryBacklog, CategoryCompleted}
 	if hasSchedule {
-		categories = append(categories, CategoryScheduled)
+		categories = []TaskCategory{CategoryScheduled}
 	}
 	return append(categories, LocationArchive, LocationTrash)
 }

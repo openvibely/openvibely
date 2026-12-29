@@ -178,7 +178,7 @@ const BoardPromptPreviewCodePoints = models.BoardPromptPreviewCodePoints
 // for their link markup, 128-character IDs and a final label crossing the cutoff.
 const boardMentionReadLimit = BoardPromptPreviewCodePoints + (BoardPromptPreviewCodePoints/2)*(len("[](ov://task/)")+128) + 512
 
-const workerCapacityQueuedColumn = `(t.status = 'running' AND EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'queued' AND e.is_followup = 0 AND e.dispatch_id IS NULL)
+const workerCapacityQueuedColumn = `((t.status = 'running' OR (t.category='scheduled' AND t.status='pending' AND EXISTS(SELECT 1 FROM schedule_dispatch_admissions a WHERE a.task_id=t.id))) AND EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'queued' AND e.is_followup = 0 AND e.dispatch_id IS NULL)
 	AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'running')) AS worker_capacity_queued`
 
 var taskBoardSelectColumnsWithGoal = fmt.Sprintf(`t.id, t.project_id, t.title, t.category, t.priority, t.status,
@@ -548,15 +548,16 @@ func (r *TaskRepo) listBreadcrumbSelectorRows(ctx context.Context, query string,
 	return items, nil
 }
 
-// HasPendingAutomationDispatch reports whether a task has an unfinished,
-// execution-free Automation dispatch holding a durable run reservation.
+// HasPendingAutomationDispatch checks for an automation or calendar reservation
+// that must be cancelled before stopping a pending scheduled task.
 func (r *TaskRepo) HasPendingAutomationDispatch(ctx context.Context, taskID string) (bool, error) {
 	var queued bool
 	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM automation_dispatch_outbox d
 		JOIN automation_task_run_reservations r ON r.dispatch_id = d.id AND r.task_id = d.task_id
 		WHERE d.task_id = ? AND d.execution_id IS NULL AND d.status IN ('pending', 'processing', 'submitted')
-	)`, taskID).Scan(&queued)
+		UNION ALL SELECT 1 FROM schedule_dispatch_admissions WHERE task_id = ?
+	)`, taskID, taskID).Scan(&queued)
 	return queued, err
 }
 
@@ -1630,7 +1631,7 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 		if task == nil {
 			return nil, fmt.Errorf("task not found in project: %s", move.ID)
 		}
-		if task.Category != move.ExpectedCategory || task.Status != move.ExpectedStatus || !matchesVisibilitySelection(ctx, task) {
+		if task.Category == models.CategoryScheduled || task.Category != move.ExpectedCategory || task.Status != move.ExpectedStatus || !matchesVisibilitySelection(ctx, task) {
 			return nil, fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, move.ID)
 		}
 		if _, selected := persistence.TaskVisibilitySelection(ctx); selected {
@@ -1724,12 +1725,12 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 
 func updateCategoryTx(ctx context.Context, exec sqlExecutor, task *models.Task, category models.TaskCategory) error {
 	id := task.ID
-	if _, selected := persistence.TaskVisibilitySelection(ctx); selected && category == models.CategoryScheduled {
+	if _, selected := persistence.TaskVisibilitySelection(ctx); selected {
 		var exists bool
 		if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schedules WHERE task_id=?)`, id).Scan(&exists); err != nil {
 			return err
 		}
-		if !exists {
+		if exists != (category == models.CategoryScheduled) {
 			return persistence.ErrTaskEditConflict
 		}
 	}
@@ -1820,7 +1821,7 @@ func (r *TaskRepo) MoveCancelledToBacklogIfStillCancelled(ctx context.Context, i
 		if task == nil {
 			return fmt.Errorf("task not found: %s", id)
 		}
-		if task.Status != models.StatusCancelled {
+		if task.Status != models.StatusCancelled || task.Category == models.CategoryScheduled {
 			return nil
 		}
 		if task.Category == models.CategoryBacklog {

@@ -177,7 +177,7 @@ func (s *ScheduleActionService) CreateAbsoluteForTask(ctx context.Context, req C
 		return result, actionError(ScheduleActionPersistError, "", err)
 	}
 	s.applyScheduleTaskLifecycle(ctx, result, scheduleTaskLifecycleOptions{
-		ResetTerminal: schedule.RepeatType == models.RepeatOnce && schedule.NextRun != nil,
+		PromoteToScheduled: true, ResetTerminal: schedule.RepeatType == models.RepeatOnce && schedule.NextRun != nil,
 	})
 	return result, nil
 }

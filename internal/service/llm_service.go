@@ -2057,19 +2057,6 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			applog.Infof("[agent-svc] ExecuteTaskWithAgent moved task=%s to completed category", task.ID)
 		}
 	}
-	// Automatically move completed scheduled tasks with RepeatOnce to completed category
-	if task.Category == models.CategoryScheduled {
-		schedules, err := s.scheduleRepo.ListByTask(finalizeCtx, task.ID)
-		if err != nil {
-			applog.Infof("[agent-svc] ExecuteTaskWithAgent error getting schedules for task %s: %v", task.ID, err)
-		} else if len(schedules) > 0 && schedules[0].RepeatType == models.RepeatOnce {
-			if categoryErr := s.taskRepo.UpdateCategory(finalizeCtx, task.ID, models.CategoryCompleted); categoryErr != nil {
-				applog.Infof("[agent-svc] ExecuteTaskWithAgent error moving RepeatOnce task to completed category: %v", categoryErr)
-			} else {
-				applog.Infof("[agent-svc] ExecuteTaskWithAgent moved RepeatOnce task=%s to completed category", task.ID)
-			}
-		}
-	}
 	exec.Status = models.ExecCompleted
 	exec.Output = output
 	exec.TokensUsed = tokensUsed

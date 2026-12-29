@@ -1,0 +1,38 @@
+package database
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/persistence/sqlite/database/migrations"
+	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/require"
+)
+
+func TestMigration280ScheduleCategory(t *testing.T) {
+	db := openMigrationFixture(t, 250, filepath.Join(t.TempDir(), "schedule.db"))
+	goose.SetBaseFS(migrations.FS)
+	require.NoError(t, goose.SetDialect("sqlite3"))
+	require.NoError(t, goose.UpTo(db, ".", 279))
+	_, err := db.Exec(`INSERT INTO tasks(id,project_id,title,category,status) VALUES('saved','default','Saved','completed','failed');
+ INSERT INTO schedules(id,task_id,run_at,repeat_type,repeat_interval,enabled) VALUES('paused','saved',datetime('now'),'daily',1,0)`)
+	require.NoError(t, err)
+	require.NoError(t, goose.UpTo(db, ".", 280))
+	check := func(category string) {
+		t.Helper()
+		var count int
+		require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE id='saved' AND category=? AND status='failed' AND NOT EXISTS (SELECT 1 FROM executions WHERE task_id='saved')`, category).Scan(&count))
+		require.Equal(t, 1, count)
+	}
+	check("scheduled")
+	var paused bool
+	require.NoError(t, db.QueryRow(`SELECT enabled=0 AND last_run IS NULL AND next_run IS NULL FROM schedules WHERE id='paused'`).Scan(&paused))
+	require.True(t, paused)
+	_, err = db.Exec(`INSERT INTO schedules(id,task_id,run_at,repeat_type,repeat_interval,enabled) VALUES('once','saved',datetime('now'),'once',1,1); DELETE FROM schedules WHERE id='paused'`)
+	require.NoError(t, err)
+	check("scheduled")
+	_, err = db.Exec(`DELETE FROM schedules WHERE id='once'`)
+	require.NoError(t, err)
+	check("backlog")
+	require.NoError(t, goose.DownTo(db, ".", 279))
+}

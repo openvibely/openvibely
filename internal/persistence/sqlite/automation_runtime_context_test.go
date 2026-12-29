@@ -403,6 +403,10 @@ func TestAutomationScheduledCustomCategoryValidationPrecedesAdmissionSkip(t *tes
 			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 			repo := NewAutomationRepo(db)
+			// Simulate a legacy inconsistent row to exercise the admission guard.
+			if _, err := db.Exec(`DROP TRIGGER schedule_attached`); err != nil {
+				t.Fatal(err)
+			}
 			task := createRuntimeScheduledTask(t, ctx, NewTaskRepo(db, nil), fixture.ProjectID, "Invalid custom category")
 			if _, err := db.ExecContext(ctx, `UPDATE tasks SET status = ?, category = 'active' WHERE id = ?`, testCase.status, task.ID); err != nil {
 				t.Fatalf("set invalid custom task state: %v", err)
@@ -740,7 +744,7 @@ func TestAutomationRepoTerminalExecutionBearingDispatchFailureConvergesAndAllows
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM automation_task_run_reservations WHERE dispatch_id = ?`, dispatch.ID).Scan(&reservations); err != nil {
 		t.Fatalf("load terminal reservation count: %v", err)
 	}
-	if taskStatus != string(models.StatusFailed) || taskCategory != string(models.CategoryCompleted) || !taskCompletedAt.Valid ||
+	if taskStatus != string(models.StatusFailed) || taskCategory != string(models.CategoryScheduled) || taskCompletedAt.Valid ||
 		executionStatus != string(models.ExecFailed) || executionError != "prepared recovery exhausted" || !executionCompletedAt.Valid ||
 		dispatchStatus != "failed" || invocationStatus != string(models.AutomationInvocationFailed) || !invocationCompletedAt.Valid ||
 		activityStatus != string(models.AutomationActivityFailed) || !activityCompletedAt.Valid || reservations != 0 {
@@ -817,8 +821,8 @@ func TestAutomationRepoDispatchRetryAndAbandonQueued(t *testing.T) {
 		Scan(&failedStatus, &failedCategory, &failedCompletedAt); err != nil {
 		t.Fatalf("load terminal dispatch task: %v", err)
 	}
-	if failedStatus != string(models.StatusFailed) || failedCategory != string(models.CategoryCompleted) || !failedCompletedAt.Valid {
-		t.Fatalf("terminal dispatch task = %q/%q completed=%v, want failed/completed with completion time",
+	if failedStatus != string(models.StatusFailed) || failedCategory != string(models.CategoryScheduled) || failedCompletedAt.Valid {
+		t.Fatalf("terminal dispatch task = %q/%q completed=%v, want failed/scheduled without a category completion time",
 			failedStatus, failedCategory, failedCompletedAt.Valid)
 	}
 
@@ -835,8 +839,8 @@ func TestAutomationRepoDispatchRetryAndAbandonQueued(t *testing.T) {
 	if err := repo.MarkDispatchQueued(ctx, abandonLease.ID, "abandon-owner"); err != nil {
 		t.Fatalf("MarkDispatchQueued: %v", err)
 	}
-	if err := taskRepo.UpdateCategory(ctx, abandonTask.ID, models.CategoryBacklog); err != nil {
-		t.Fatalf("move task out of runnable category: %v", err)
+	if err := taskRepo.UpdateStatus(ctx, abandonTask.ID, models.StatusCancelled); err != nil {
+		t.Fatalf("cancel task waiting for capacity: %v", err)
 	}
 	abandoned, err := repo.ListAbandonedQueuedDispatches(ctx, 0)
 	if err != nil || len(abandoned) != 1 || abandoned[0].ID != abandonDispatch.ID {
@@ -988,7 +992,7 @@ func TestAutomationRepoCancelsQueuedDispatchAndPreparedExecution(t *testing.T) {
 			if asyncState == nil || asyncState.Status != models.OpenAIAsyncToolCallCancelled {
 				t.Fatalf("async state after CancelDispatchesForTask = %#v, want cancelled", asyncState)
 			}
-			if taskStatus != string(models.StatusCancelled) || taskCategory != string(models.CategoryBacklog) || executionStatus != string(models.ExecCancelled) ||
+			if taskStatus != string(models.StatusCancelled) || taskCategory != string(models.CategoryScheduled) || executionStatus != string(models.ExecCancelled) ||
 				dispatchStatus != "failed" || invocationStatus != string(models.AutomationInvocationCancelled) || activityStatus != string(models.AutomationActivityCancelled) || reservations != 0 {
 				t.Fatalf("prepared cancellation state task=%q/%q execution=%q dispatch=%q invocation=%q activity=%q reservations=%d",
 					taskStatus, taskCategory, executionStatus, dispatchStatus, invocationStatus, activityStatus, reservations)
@@ -1051,7 +1055,7 @@ func TestAutomationRepoTerminalDispatchFailurePreservesCancelledTask(t *testing.
 	if asyncState == nil || asyncState.Status != models.OpenAIAsyncToolCallCancelled {
 		t.Fatalf("async state after FailDispatch cancellation = %#v, want cancelled", asyncState)
 	}
-	if taskStatus != string(models.StatusCancelled) || taskCategory != string(models.CategoryBacklog) ||
+	if taskStatus != string(models.StatusCancelled) || taskCategory != string(models.CategoryScheduled) ||
 		executionStatus != string(models.ExecCancelled) || invocationStatus != string(models.AutomationInvocationCancelled) ||
 		activityStatus != string(models.AutomationActivityCancelled) {
 		t.Fatalf("cancel race state task=%q/%q execution=%q invocation=%q activity=%q",
@@ -1118,7 +1122,7 @@ func TestAutomationRepoCompleteDispatchCancelledCancelsCompletedAsyncToolCalls(t
 	}
 }
 
-func TestAutomationRepoTerminalAutomationFailureMovesScheduledTaskToCompleted(t *testing.T) {
+func TestAutomationRepoTerminalAutomationFailureKeepsScheduledCategory(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
@@ -1149,8 +1153,8 @@ func TestAutomationRepoTerminalAutomationFailureMovesScheduledTaskToCompleted(t 
 	if err != nil {
 		t.Fatalf("load terminal failure task: %v", err)
 	}
-	if stored == nil || stored.Status != models.StatusFailed || stored.Category != models.CategoryCompleted {
-		t.Fatalf("terminal Automation failure task = %#v, want failed/completed", stored)
+	if stored == nil || stored.Status != models.StatusFailed || stored.Category != models.CategoryScheduled {
+		t.Fatalf("terminal Automation failure task = %#v, want failed/scheduled", stored)
 	}
 }
 func TestAutomationRepoLifecyclePauseCancelsScheduledCapacityQueue(t *testing.T) {

@@ -164,7 +164,7 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 										<span class="label-text">Category</span>
 									</label>
 									<select name="category" class="select select-bordered">
-										for _, cat := range task.DetailCategories(len(schedules) > 0 || task.Location() == models.CategoryScheduled) {
+										for _, cat := range task.DetailCategories(len(schedules) > 0) {
 											<option
 												value={ string(cat) }
 												if cat == task.Location() {

@@ -336,7 +336,7 @@
         if (row && t.parent || !row && isSwarmChild(t)) return '';
         if (t.category === 'scheduled') {
             if (row) return t.capacity || t.worker_queued || ['running','queued'].includes(t.status) ? 'active' : 'scheduled';
-            if (t.status !== 'running' && !(t.capacity && ['queued','pending'].includes(t.status))) return '';
+            if (!['running','queued'].includes(t.status) && !(t.status === 'pending' && (t.capacity || t.worker_queued))) return '';
         } else if (t.category !== 'active' && t.category !== 'backlog') return t.category;
         const busy = children.some(([,child]) => ['running','pending','queued'].includes(child.status));
         if (t.category === 'backlog') {

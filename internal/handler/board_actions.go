@@ -86,6 +86,9 @@ type batchCategoryArgs struct {
 }
 
 func boardMoveError(err error) error {
+	if errors.Is(err, persistence.ErrTaskEditConflict) {
+		return statusErr(http.StatusConflict, err.Error())
+	}
 	if errors.Is(err, service.ErrTaskHidden) {
 		return statusErr(http.StatusConflict, "The task is in Archive or Trash. Restore it before moving it.")
 	}
@@ -107,15 +110,9 @@ var actBatchCategory = defineAction("board.batch_category", func(h *Handler, ctx
 		}
 		return struct{}{}, boardMoveError(err)
 	}
-	if a.Category == models.CategoryScheduled {
-		for _, id := range a.TaskIDs {
-			schedules, err := h.scheduleRepo.ListByTask(ctx, id)
-			if err != nil {
-				return struct{}{}, err
-			}
-			if len(schedules) == 0 {
-				return struct{}{}, statusErr(http.StatusBadRequest, "Cannot move tasks to Scheduled category: one or more tasks have no schedule")
-			}
+	for _, id := range a.TaskIDs {
+		if err := h.validateScheduleDestination(ctx, id, a.Category); err != nil {
+			return struct{}{}, err
 		}
 	}
 	if a.Category == models.CategoryActive {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
@@ -87,7 +88,11 @@ var actRunTask = defineAction("task.run", ownTaskRef[TaskRef], func(h *Handler, 
 			return struct{}{}, err
 		}
 	}
-	return struct{}{}, h.taskSvc.RunTask(ctx, a.TaskID)
+	err = h.taskSvc.RunTask(ctx, a.TaskID)
+	if err == nil && task.Category == models.CategoryScheduled && h.broadcaster != nil {
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, TaskID: task.ID, ProjectID: task.ProjectID, ActorUserID: models.ActorUserID(ctx)})
+	}
+	return struct{}{}, err
 })
 
 type cancelTaskArgs struct {
@@ -238,14 +243,8 @@ var actUpdateTaskCategory = defineAction("task.category", ownTaskRef[taskCategor
 	if task.Hidden() {
 		return "", boardMoveError(service.ErrTaskHidden)
 	}
-	if a.Category == models.CategoryScheduled {
-		schedules, err := h.scheduleRepo.ListByTask(ctx, a.TaskID)
-		if err != nil {
-			return "", err
-		}
-		if len(schedules) == 0 {
-			return "", statusErr(http.StatusBadRequest, "Cannot move task to Scheduled category: task has no schedule. Create a schedule first.")
-		}
+	if err := h.validateScheduleDestination(ctx, a.TaskID, a.Category); err != nil {
+		return "", err
 	}
 	if a.Category == models.CategoryActive {
 		hasModels, err := h.llmConfigRepo.HasAny(ctx)

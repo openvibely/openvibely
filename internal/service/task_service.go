@@ -289,6 +289,9 @@ func (s *TaskService) ListBoardByProjectWithCategorySorts(ctx context.Context, p
 			return nil, err
 		}
 	}
+	for i := range tasks {
+		s.markScheduledWorkerQueue(&tasks[i])
+	}
 	applog.Debugf("[task-svc] ListBoardByProjectWithCategorySorts returned %d tasks", len(tasks))
 	if models.IsAggregateProject(projectID) {
 		models.SortTasksWithCategorySorts(tasks, category, backlogSort, completedSort)
@@ -331,7 +334,23 @@ func (s *TaskService) BoardTask(ctx context.Context, projectID, id string) (*mod
 	} else if moved != 0 {
 		return s.repo.GetBoardTaskForProject(ctx, projectID, id)
 	}
+	s.markScheduledWorkerQueue(t)
 	return t, nil
+}
+
+// Run now goes directly to the worker pool without a calendar reservation.
+func (s *TaskService) markScheduledWorkerQueue(t *models.Task) {
+	if t.Category == models.CategoryScheduled && t.Status == models.StatusPending && !t.AutomationCapacityQueued && !t.WorkerCapacityQueued && s.workerSvc != nil {
+		t.WorkerCapacityQueued = s.workerSvc.hasPendingTask(t.ID)
+	}
+}
+
+func (s *TaskService) scheduledRunPending(ctx context.Context, t *models.Task) (bool, error) {
+	s.markScheduledWorkerQueue(t)
+	if t.WorkerCapacityQueued {
+		return true, nil
+	}
+	return s.repo.HasPendingAutomationDispatch(ctx, t.ID)
 }
 
 func (s *TaskService) normalizeActiveTerminalTasks(ctx context.Context, tasks []models.Task) (int, error) {
@@ -787,7 +806,12 @@ func (s *TaskService) UpdateCategory(ctx context.Context, id string, category mo
 		applog.Infof("[task-svc] UpdateCategory rolled back failed activation id=%s category=%s status=%s", id, previousTask.Category, previousTask.Status)
 		return activationErr
 	}
-	if err := s.repo.UpdateCategory(ctx, id, category); err != nil {
+	moveCtx := ctx
+	if _, selected := persistence.TaskVisibilitySelection(ctx); !selected && previousTask != nil && previousTask.Category != category {
+		// Recheck schedule ownership and visibility in the board write transaction.
+		moveCtx = persistence.WithTaskVisibilitySelection(ctx, previousTask)
+	}
+	if err := s.repo.UpdateCategory(moveCtx, id, category); err != nil {
 		applog.Infof("[task-svc] UpdateCategory error: %v", err)
 		return err
 	}
@@ -1208,7 +1232,7 @@ func (s *TaskService) RunTask(ctx context.Context, id string) error {
 	if task.Hidden() {
 		return ErrTaskHidden
 	}
-	if task.Category != models.CategoryActive {
+	if task.Category != models.CategoryActive && task.Category != models.CategoryScheduled {
 		if err := s.repo.UpdateCategory(ctx, id, models.CategoryActive); err != nil {
 			applog.Infof("[task-svc] RunTask error updating category: %v", err)
 			return fmt.Errorf("update category: %w", err)
@@ -1258,6 +1282,12 @@ func (s *TaskService) ObserveTaskCancellation(ctx context.Context, id string) (*
 	cutoff, err := s.repo.TaskExecutionHistoryCutoff(ctx, id)
 	if err != nil {
 		return nil, 0, err
+	}
+	if observed.Category == models.CategoryScheduled && observed.Status == models.StatusPending {
+		observed.WorkerCapacityQueued, err = s.scheduledRunPending(ctx, observed)
+		if err != nil {
+			return nil, 0, err
+		}
 	}
 	return observed, cutoff, nil
 }
@@ -1318,16 +1348,16 @@ func (s *TaskService) cancelTaskLocked(ctx context.Context, id string) error {
 		applog.Infof("[task-svc] CancelTask not found id=%s", id)
 		return fmt.Errorf("task not found: %s", id)
 	}
-	pendingAutomationDispatch := false
+	pendingDispatch := false
 	if task.Status == models.StatusPending && task.Category == models.CategoryScheduled {
-		pendingAutomationDispatch, err = s.repo.HasPendingAutomationDispatch(ctx, id)
+		pendingDispatch, err = s.scheduledRunPending(ctx, task)
 		if err != nil {
 			applog.Infof("[task-svc] CancelTask error checking Automation dispatch id=%s: %v", id, err)
 			return err
 		}
 	}
 	if task.Status != models.StatusRunning && task.Status != models.StatusQueued &&
-		!(task.Status == models.StatusPending && (task.Category == models.CategoryActive || pendingAutomationDispatch)) {
+		!(task.Status == models.StatusPending && (task.Category == models.CategoryActive || pendingDispatch)) {
 		applog.Infof("[task-svc] CancelTask task not cancellable id=%s status=%s category=%s", id, task.Status, task.Category)
 		return fmt.Errorf("task is not running, queued, or active pending")
 	}

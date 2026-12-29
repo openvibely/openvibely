@@ -153,7 +153,7 @@ func (s *TaskService) changeObservedVisibility(ctx context.Context, observed *mo
 		}
 		running := models.TaskIsUserCancellable(current)
 		if current.Category == models.CategoryScheduled && current.Status == models.StatusPending {
-			running, err = s.repo.HasPendingAutomationDispatch(ctx, id)
+			running, err = s.scheduledRunPending(ctx, current)
 			if err != nil {
 				return false, err
 			}
@@ -162,9 +162,9 @@ func (s *TaskService) changeObservedVisibility(ctx context.Context, observed *mo
 			if err := s.stopTaskBeforeHiding(ctx, current); err != nil {
 				return false, err
 			}
-			// Only hide the stopped task in Backlog, never an intervening run.
+			// A stopped schedule keeps its lane. Never hide an intervening run.
 			current, err = s.repo.GetByIDForProject(ctx, observed.ProjectID, id)
-			if err != nil || current == nil || current.Status != models.StatusCancelled || current.Category != models.CategoryBacklog || current.Hidden() {
+			if err != nil || current == nil || current.Status != models.StatusCancelled || (current.Category != models.CategoryBacklog && !(observed.Category == models.CategoryScheduled && current.Category == models.CategoryScheduled)) || current.Hidden() {
 				return false, err
 			}
 		}

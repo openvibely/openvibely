@@ -622,12 +622,15 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      var panel = root.querySelector('[data-task-schedule-panel]');
      var group = picker.querySelector('[data-options=category]');
      if (panel && group) {
-      var scheduled = group.querySelector('[data-value=scheduled]');
-      if (panel.querySelector('[data-schedule-empty]')) scheduled?.remove();
-      else if (!scheduled) {
-       scheduled = group.querySelector('[data-value=completed]').cloneNode(false);
-       scheduled.dataset.value = scheduled.textContent = 'scheduled';
-       group.querySelector('hr').before(scheduled);
+      var hasSchedule = !panel.querySelector('[data-schedule-empty]');
+      if (hasSchedule !== !!group.querySelector('[data-value=scheduled]')) {
+       group.querySelectorAll('[data-value=active],[data-value=backlog],[data-value=completed],[data-value=scheduled]').forEach(option => option.remove());
+       var choices = hasSchedule ? ['scheduled'] : ['active','backlog','completed'];
+       choices.forEach(function(value) {
+        var option = group.querySelector('[data-value=archive]').cloneNode(false);
+        option.dataset.value = option.textContent = value;
+        group.querySelector('hr').before(option);
+       });
       }
      }
     }

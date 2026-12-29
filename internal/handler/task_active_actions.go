@@ -50,7 +50,7 @@ func (h *Handler) applyActiveTaskAction(ctx context.Context, projectID string, d
 			if observed == nil || observed.ProjectID != projectID || observed.Category != task.Category {
 				continue
 			}
-			if task.AutomationCapacityQueued && observed.Category == models.CategoryScheduled && observed.Status == models.StatusPending {
+			if (task.AutomationCapacityQueued || task.WorkerCapacityQueued) && observed.Category == models.CategoryScheduled && observed.Status == models.StatusPending {
 				err = h.taskSvc.CancelTaskObservedWithPending(ctx, observed, cutoff, nil)
 				if err == nil {
 					h.cancelActiveExecutionsAndPublish(ctx, task.ID, "StopAllActiveTasks", cutoff)

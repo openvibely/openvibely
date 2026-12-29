@@ -1206,6 +1206,12 @@ func (w *WorkerService) capacityChanged() {
 	})
 }
 
+func (w *WorkerService) hasPendingTask(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.pending[id]
+}
+
 func (w *WorkerService) QueueSize() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()

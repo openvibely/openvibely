@@ -612,8 +612,8 @@ func TestSchedulerService_CheckDueTasks_StartsPlannerForSwarmParent(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if storedParent.Category != models.CategoryActive {
-		t.Fatalf("expected scheduled swarm parent to become active, got %s", storedParent.Category)
+	if storedParent.Category != models.CategoryScheduled {
+		t.Fatalf("expected scheduled swarm parent to remain scheduled, got %s", storedParent.Category)
 	}
 	select {
 	case submitted := <-workerSvc.Submitted():

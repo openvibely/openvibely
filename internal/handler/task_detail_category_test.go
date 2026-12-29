@@ -18,7 +18,7 @@ func TestTaskDetailCategoryTransitions(t *testing.T) {
 	locations := []models.TaskCategory{models.CategoryActive, models.CategoryBacklog, models.CategoryCompleted, models.CategoryScheduled, models.LocationArchive, models.LocationTrash}
 	for i, from := range locations {
 		for j, to := range locations {
-			if from == to {
+			if from == to || (to == models.CategoryScheduled && from != models.LocationArchive && from != models.LocationTrash) {
 				continue
 			}
 			t.Run(string(from)+"_to_"+string(to), func(t *testing.T) {
@@ -32,7 +32,10 @@ func TestTaskDetailCategoryTransitions(t *testing.T) {
 					}
 				})
 				enabled := (i+j)%2 == 0
-				createSchedule(t, h, task.ID, time.Now().Add(time.Hour), func(s *models.Schedule) { s.Enabled = enabled })
+				scheduled := from == models.CategoryScheduled || to == models.CategoryScheduled
+				if scheduled {
+					createSchedule(t, h, task.ID, time.Now().Add(time.Hour), func(s *models.Schedule) { s.Enabled = enabled })
+				}
 				if from == models.LocationArchive || from == models.LocationTrash {
 					if err := h.taskSvc.ArchiveTask(ctx, task.ID); err != nil {
 						t.Fatal(err)
@@ -45,7 +48,12 @@ func TestTaskDetailCategoryTransitions(t *testing.T) {
 				}
 				before := h.workerSvc.QueueSize()
 				rec := htmxPatch(e, "/tasks/"+task.ID+"/details/property?project_id=default", url.Values{"field": {"category"}, "value": {string(to)}, "original_category": {string(from)}})
-				assertCode(t, rec, 200)
+				if from == models.CategoryScheduled && to != models.LocationArchive && to != models.LocationTrash {
+					assertCode(t, rec, 409)
+					to = models.CategoryScheduled
+				} else {
+					assertCode(t, rec, 200)
+				}
 				got, err := h.taskRepo.GetByID(ctx, task.ID)
 				if err != nil {
 					t.Fatal(err)
@@ -67,7 +75,7 @@ func TestTaskDetailCategoryTransitions(t *testing.T) {
 					t.Fatal("active task was not stopped before hiding")
 				}
 				schedules, err := h.scheduleRepo.ListByTask(ctx, task.ID)
-				if err != nil || len(schedules) != 1 || schedules[0].Enabled != enabled {
+				if err != nil || (scheduled && (len(schedules) != 1 || schedules[0].Enabled != enabled)) || (!scheduled && len(schedules) != 0) {
 					t.Fatalf("schedule changed: %v %v", schedules, err)
 				}
 			})
@@ -229,4 +237,57 @@ func TestTaskDetailCategoryRetryRejectsChangedSelection(t *testing.T) {
 	execs, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, execs, 1)
+}
+
+func TestScheduledCategoryRunningRestore(t *testing.T) {
+	for _, dest := range []string{"archive", "trash"} {
+		t.Run(dest, func(t *testing.T) {
+			h, e, configs := setupTestHandler(t)
+			ctx := targetOwnerContext(t)
+			task := createTask(t, h, "default", t.Name(), func(task *models.Task) { task.Category = models.CategoryBacklog; task.Status = models.StatusRunning })
+			schedule := createSchedule(t, h, task.ID, time.Now().Add(time.Hour), func(s *models.Schedule) { s.RepeatType = models.RepeatDaily })
+			createExec(t, h, task.ID, createAgent(t, configs).ID)
+			patch := func(from, to string, status int) {
+				t.Helper()
+				assertCode(t, htmxPatch(e, "/tasks/"+task.ID+"/details/property?project_id=default", url.Values{"field": {"category"}, "original_category": {from}, "value": {to}}), status)
+			}
+			patch("scheduled", "active", 409)
+			patch("scheduled", dest, 200)
+			patch(dest, "backlog", 409)
+			require.NoError(t, h.taskSvc.RestoreTask(ctx, task.ID))
+			restored, err := h.taskRepo.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.CategoryScheduled, restored.Location())
+			require.Equal(t, models.StatusCancelled, restored.Status)
+			saved, err := h.scheduleRepo.GetByID(ctx, schedule.ID)
+			require.NoError(t, err)
+			require.True(t, saved.Enabled)
+			require.NoError(t, h.scheduleRepo.Delete(ctx, schedule.ID))
+			got, err := h.taskRepo.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.CategoryBacklog, got.Location())
+			require.Equal(t, models.StatusCancelled, got.Status)
+		})
+	}
+}
+
+func TestScheduledCategoryFullEditRejectsActivation(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	ctx := targetOwnerContext(t)
+	task := createTask(t, h, "default", t.Name(), func(task *models.Task) {
+		task.Category = models.CategoryCompleted
+		task.Status = models.StatusCompleted
+	})
+	form := url.Values{"title": {task.Title}, "prompt": {task.Prompt}, "category": {"active"}, "priority": {"2"}}
+	schedule := createSchedule(t, h, task.ID, time.Now().Add(time.Hour), func(s *models.Schedule) { s.Enabled = false })
+	assertCode(t, htmxPut(e, "/tasks/"+task.ID, form), 409)
+	stored, err := h.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.CategoryScheduled, stored.Category)
+	require.Equal(t, models.StatusCompleted, stored.Status)
+	require.Zero(t, h.workerSvc.QueueSize())
+	paused, err := h.scheduleRepo.GetByID(ctx, schedule.ID)
+	require.NoError(t, err)
+	require.False(t, paused.Enabled)
+	require.Nil(t, paused.LastRun)
 }
