@@ -192,14 +192,8 @@ func setProjectMember(ctx context.Context, tx sqlExecutor, actorID, projectID, u
 		return err
 	}
 	if role == "viewer" || role == "" {
-		effective, err := projectRole(ctx, tx, userID, projectID)
-		if err != nil {
+		if err := revokeInboundIfDenied(ctx, tx, projectID, userID); err != nil {
 			return err
-		}
-		if effective == "" || effective == "viewer" {
-			if _, err := tx.ExecContext(ctx, revokeInboundSQL+` AND origin->>'Principal'=?`, projectID, userID); err != nil {
-				return err
-			}
 		}
 	}
 	details, err := json.Marshal(map[string]string{"before": previous, "after": role})

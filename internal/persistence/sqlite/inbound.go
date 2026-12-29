@@ -199,3 +199,41 @@ func (s *ChannelStore) revokeInbound(ctx context.Context, q sqlExecutor, project
 }
 
 const revokeInboundSQL = `UPDATE channel_inbound_events SET status='failed',retryable=0,reason='original access revoked',claim='',lease='',updated=unixepoch(),version=version+1 WHERE project_id=? AND status IN ('pending','processing','failed') AND retryable`
+
+func revokeInboundIfDenied(ctx context.Context, q sqlExecutor, project, user string) error {
+	allowed, err := channelRoleAllows(ctx, q, project, user, false)
+	if err != nil || allowed {
+		return err
+	}
+	_, err = q.ExecContext(ctx, revokeInboundSQL+` AND origin->>'Principal'=?`, project, user)
+	return err
+}
+
+// Check only projects with outstanding work for this principal. An org
+// demotion can leave project ownership or explicit edit grants intact.
+func revokeOrgInbound(ctx context.Context, q sqlExecutor, user string) error {
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT i.project_id FROM channel_inbound_events i
+ JOIN project_organizations p ON p.project_id=i.project_id
+ WHERE p.org_id=? AND i.origin->>'Principal'=? AND i.retryable AND i.status IN ('pending','processing','failed')`, activeOrg(ctx), user)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var projects []string
+	for rows.Next() {
+		var project string
+		if err := rows.Scan(&project); err != nil {
+			return err
+		}
+		projects = append(projects, project)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, project := range projects {
+		if err := revokeInboundIfDenied(ctx, q, project, user); err != nil {
+			return err
+		}
+	}
+	return nil
+}

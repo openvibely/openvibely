@@ -258,31 +258,98 @@ func TestBotRetryAfterConnectionEdit(t *testing.T) {
 	}
 }
 
+func inboundAccessFixture(t *testing.T, provider string) (*teststores.Env, context.Context, string, channel.Connection, botMessage, *ChannelMessageRouter) {
+	t.Helper()
+	env := teststores.New(t)
+	db := env.ChannelConnections
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	actor := discordTestMember(t, env, "sender")
+	c := channel.Connection{ID: "original", Provider: provider, Scope: provider, Account: "42", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots", Revision: 1}
+	msg := botMessage{connection: c.ID, provider: provider, scope: c.Scope, account: c.Account, id: "first", sender: "71", conversation: "123", kind: "channel", lease: "before", payload: []byte("body")}
+	switch provider {
+	case "slack":
+		msg.sender, msg.conversation = "U1", "C1"
+	case "telegram":
+		msg.kind, msg.conversation = "chat", "-123"
+	}
+	msg.target = msg.conversation
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, "default", c.ID, true, false, 0))
+	require.NoError(t, db.Acquire(ctx, c, msg.lease))
+	allow := nativeMode("inbound.sender", "all")
+	allow.RunAs = actor
+	nativePolicy(t, ctx, db, "default", provider, allow, nativeMode("inbound."+msg.kind, "all"))
+	r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	r.ConfigureConnections(db, nil, db.Authorize)
+	return env, ctx, actor, c, msg, r
+}
+
+func TestChannelInboundOrgRoleChange(t *testing.T) {
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			env, ctx, actor, c, msg, r := inboundAccessFixture(t, provider)
+			change := func(role string, remove bool) {
+				t.Helper()
+				require.NoError(t, env.Organizations.ChangeMember(ctx, models.BootstrapUserID, actor, role, remove))
+			}
+			change("admin", false)
+			// The actor keeps an explicit editor grant on default. The other projects
+			// depend on organization admin rights for edit access.
+			var lost []string
+			for _, role := range []string{"", "viewer"} {
+				project := &models.Project{Name: "Other " + role + " project"}
+				require.NoError(t, env.Projects.Create(ctx, project))
+				lost = append(lost, project.ID)
+				if role != "" {
+					require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, actor, role))
+				}
+				require.NoError(t, env.ChannelConnections.Assign(ctx, project.ID, c.ID, true, false, 0))
+				allow := nativeMode("inbound.sender", "all")
+				allow.RunAs = actor
+				nativePolicy(t, ctx, env.ChannelConnections, project.ID, provider, allow, nativeMode("inbound."+msg.kind, "all"))
+			}
+			require.True(t, r.receiveInstallation(ctx, msg))
+			change("member", false)
+			change("admin", false)
+			assertRevoked := func(project string) {
+				t.Helper()
+				rows, err := r.InboundMessages(ctx, project)
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				require.Equal(t, "failed", rows[0].Status)
+				require.False(t, rows[0].Retryable)
+				require.Error(t, r.ChangeInbound(ctx, project, rows[0].ID, rows[0].Version, "retry"))
+			}
+			for _, project := range lost {
+				assertRevoked(project)
+			}
+			change("member", false)
+			r.inboundNow = func() time.Time { return time.Now().Add(time.Minute) }
+			accepted := false
+			require.True(t, r.processInbound(t.Context(), c.ID, msg.lease, func(ctx context.Context, e channel.Event, _ []byte) bool {
+				require.Equal(t, "default", e.Origin.Project)
+				_, err := r.acceptBot(ctx, e, "task", func(persistence.Tx) (string, error) { return "accepted", nil })
+				require.NoError(t, err)
+				accepted = true
+				return true
+			}))
+			require.True(t, accepted)
+			msg.id = "second"
+			require.True(t, r.receiveInstallation(ctx, msg))
+			change("", true)
+			assertRevoked("default")
+		})
+	}
+}
+
 func TestChannelInboundAccessBetweenAttempts(t *testing.T) {
 	for _, provider := range []string{"slack", "discord", "telegram"} {
 		t.Run(provider, func(t *testing.T) {
-			env := teststores.New(t)
+			env, ctx, actor, c, msg, r := inboundAccessFixture(t, provider)
 			db := env.ChannelConnections
-			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
-			actor := discordTestMember(t, env, "sender")
-			c := channel.Connection{ID: "original", Provider: provider, Scope: provider, Account: "42", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots", Revision: 1}
-			msg := botMessage{connection: c.ID, provider: provider, scope: c.Scope, account: c.Account, id: "first", sender: "71", conversation: "123", kind: "channel", lease: "before", payload: []byte("body")}
-			switch provider {
-			case "slack":
-				msg.sender, msg.conversation = "U1", "C1"
-			case "telegram":
-				msg.kind, msg.conversation = "chat", "-123"
-			}
-			msg.target = msg.conversation
-			require.NoError(t, db.Save(ctx, c, 0))
-			require.NoError(t, db.Assign(ctx, "default", c.ID, true, false, 0))
-			require.NoError(t, db.Acquire(ctx, c, msg.lease))
 			allow := nativeMode("inbound.sender", "all")
 			allow.RunAs = actor
-			nativePolicy(t, ctx, db, "default", provider, allow, nativeMode("inbound."+msg.kind, "all"))
-			r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
-			r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
-			r.ConfigureConnections(db, nil, db.Authorize)
 			now := time.Now().Add(time.Second)
 			r.inboundNow = func() time.Time { return now }
 			// An inconclusive permission lookup cannot freeze an empty admission.
