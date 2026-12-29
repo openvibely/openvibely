@@ -272,14 +272,14 @@ templ webhookEditorScript() {
     if(!response.ok) throw Error();
     const values=await response.json();
     if(request!==menuRequest || !ui.isOpen()) return;
-    for(const value of values || []) {
-     if(lookup(key,value)) continue;
-     const item=option(value,value);
-     item.dataset.loaded=''; item.setAttribute('aria-pressed',String(value===field(key).value));
-     group(key).append(item);
-    }
-    search.dispatchEvent(new Event('input'));
-    if(!isTag) ui.setOptionsState('ready');
+    ui.refresh(()=>{
+     for(const value of values || []) {
+      if(lookup(key,value)) continue;
+      const item=option(value,value);
+      item.dataset.loaded='';
+      group(key).append(item);
+     }
+    },{verifySaved:!isTag});
    } catch(e) {
     if(e.name==='AbortError' || request!==menuRequest || !ui.isOpen()) return;
     if(!isTag) ui.setOptionsState('failed');
@@ -394,10 +394,6 @@ templ webhookEditorScript() {
     }
     for(const key of ['agent_definition_id','agent_id']) set(key,field(key).value);
     catalogState='ready';
-    if(catalogPickerOpen()) {
-     for(const item of group(current).children) item.setAttribute('aria-pressed',String(item.dataset.value===field(current).value));
-     search.dispatchEvent(new Event('input'));
-    }
    } catch(e) {
     if(signal.aborted) return;
     catalogState='failed';
@@ -435,7 +431,7 @@ templ webhookEditorScript() {
    requests?.abort(); requests=new AbortController();
    resetCatalog(pid);
    field('project_id').value=pid;
-   gitTargets=window.ovGitTargets({project:()=>field('project_id').value,row,picker,saved:()=>savedUpstream,signal:requests.signal});
+   gitTargets=window.ovGitTargets({project:()=>field('project_id').value,row,picker,pickerUI:ui,saved:()=>savedUpstream,signal:requests.signal});
    const path='/channels/webhooks'+(id?'/'+encodeURIComponent(id):'')+'?project_id='+encodeURIComponent(pid);
    form.removeAttribute(id?'hx-post':'hx-put'); form.setAttribute(id?'hx-put':'hx-post',path);
    htmx.process(form);

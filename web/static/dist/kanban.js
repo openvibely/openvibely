@@ -57,59 +57,53 @@
         const col = column(panel.dataset.column);
         const input = panel.querySelector('[data-filter-search]');
         const list = panel.querySelector('[data-filter-options]');
-        const empty = panel.querySelector('[data-filter-empty]');
-        const options = new Map();
+        // Only the option group participates in search. Back, No tag and Clear all
+        // remain separate actions, even when there are no matches.
+        const ui = window.ovMenuController.searchable({
+            search: input, list, options: () => list.children,
+            empty: panel.querySelector('[data-filter-empty]'),
+        });
         const stateKey = filterKey(col);
         function addOption(label, value) {
-            if (!value || options.has(value)) return;
             const button = textElement('button', label);
             button.className = 'ov-menu-option ov-menu-choice w-full';
             button.type = 'button';
-            Object.assign(button.dataset, {column: panel.dataset.column, kanbanFilter: kind, value});
+            Object.assign(button.dataset, {column: panel.dataset.column, kanbanFilter: kind, value, label});
             button.setAttribute('aria-pressed', String(!!filters.get(stateKey)?.[kind]?.has(value)));
             button.onclick = () => window.kanbanSetFilter(button);
             list.appendChild(button);
-            options.set(value, {button, label: label.toLowerCase()});
             return button;
         }
         function search() {
-            const term = input.value.trim().toLowerCase();
-            let found = false;
-            for (const {button, label} of options.values()) {
-                button.hidden = !label.includes(term);
-                if (!button.hidden) found = true;
-            }
-            empty.hidden = found;
+            ui.filter(button => button.dataset.label);
             panel.dispatchEvent(new Event('ov-submenu-content-change'));
         }
+        panel.openSearch = () => { ui.open(); search(); };
         input.oninput = search;
-        input.onkeydown = e => {
-            if (e.isComposing) return;
-            const first = list.querySelector('button:not([hidden])');
-            if (e.key === 'ArrowDown') { e.preventDefault(); first?.focus(); }
-            if (e.key === 'Enter') { e.preventDefault(); first?.click(); }
-        };
+        input.onkeydown = list.onkeydown = event => { ui.keydown(event); };
         if (kind === 'server') {
             panel.refreshServers = () => {
                 const available = boardServers(col.dataset.projectId);
                 if (available.size < 2) return closeChoiceMenu(panel);
-                const focusedID = list.contains(document.activeElement) ? document.activeElement.dataset.value : null;
-                options.clear();
-                list.replaceChildren();
-                for (const [id, source] of available) {
-                    const button = addOption(source.dataset.serverName, id);
-                    button.prepend(source.firstElementChild.cloneNode(true));
-                }
-                search();
-                if (focusedID && document.activeElement === document.body) {
-                    const row = options.get(focusedID)?.button;
-                    (row && !row.hidden ? row : input).focus({preventScroll: true});
-                }
+                ui.refresh(() => {
+                    list.replaceChildren();
+                    for (const [id, source] of available) {
+                        const button = addOption(source.dataset.serverName, id);
+                        button.prepend(source.firstElementChild.cloneNode(true));
+                    }
+                    search();
+                });
             };
             panel.refreshServers();
             return;
         }
-        const addTag = label => addOption(label, label.toLowerCase());
+        const seen = new Set();
+        function addTag(label) {
+            const value = label.toLowerCase();
+            if (!value || seen.has(value)) return;
+            seen.add(value);
+            addOption(label, value);
+        }
         addTag('Bug');
         addTag('Feature');
         const tags = cards(col.closest('#kanban-board')).map(card => card.dataset.taskTag).filter(Boolean);
@@ -279,8 +273,7 @@
             const value = button.dataset.value;
             if (value === undefined) {
                 selected.clear();
-                const input = button.closest('[data-filter-panel]')?.querySelector('[data-filter-search]');
-                if (input) { input.value = ''; input.dispatchEvent(new Event('input')); input.focus(); }
+                button.closest('[data-filter-panel]')?.openSearch?.();
             } else if (!selected.delete(value)) selected.add(value);
             if (selected.size) filter[name] = selected;
             else delete filter[name];

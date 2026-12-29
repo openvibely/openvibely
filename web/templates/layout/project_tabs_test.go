@@ -88,7 +88,7 @@ func TestProjectTabsDoNotHighlightSelectedTabWithPrimaryFocusRing(t *testing.T) 
 		t.Fatal(err)
 	}
 	html := buf.String()
-	if !strings.Contains(html, `button:focus-visible:not([role="tab"]) { outline: 1px solid oklch(var(--bc) / .5);`) {
+	if !strings.Contains(html, `button:focus-visible:not([role="tab"], .ov-menu-option) { outline: 1px solid oklch(var(--bc) / .5);`) {
 		t.Error("non-tab controls must use a thin neutral focus outline")
 	}
 	if !strings.Contains(html, `#desktop-project-titlebar :is([data-project-tab],[data-workspace-tab]):focus-visible { outline: none; }`) {

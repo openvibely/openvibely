@@ -120,6 +120,15 @@
       else if (!menu.isOpen()) active.delete(menu);
     }
   }).observe(document.documentElement, {childList: true, subtree: true});
+  // Callers supply visible, enabled options in display order. Some pickers
+  // keep focus in the search field while moving a separate highlight.
+  function arrowOption(event, items, current) {
+    if (!items.length) return null;
+    event.preventDefault();
+    const index = items.indexOf(current);
+    if (event.key === 'ArrowDown') return items[(index + 1) % items.length];
+    return items[index <= 0 ? items.length - 1 : index - 1];
+  }
   function searchPattern(text, exact) {
     const literal = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(exact ? '^' + literal + '$' : literal, 'iu');
@@ -136,5 +145,78 @@
     }
     return null;
   }
-  window.ovMenuController = {create, searchPattern, exactOption, updatePickerLoading};
+  // Adapters supply rows in display order. Read them on demand because both
+  // local filtering and server responses can replace the available options.
+  function searchable({search, list, options, key = el => el.dataset.value ?? el.value ?? el.id, empty, fallback}) {
+    const visible = el => el && !el.closest('[hidden], .hidden, [inert]');
+    const enabled = el => !el.matches(':disabled, [aria-disabled="true"]');
+    const items = () => Array.from(options()).filter(el => visible(el) && enabled(el));
+    function focusSearch() {
+      const target = visible(search) && enabled(search) ? search : value(fallback);
+      target?.focus({preventScroll: true});
+    }
+    function open({reset = true} = {}) {
+      if (reset && search) search.value = '';
+      if (list) list.scrollTop = 0;
+      focusSearch();
+    }
+    function filter(text = el => el.textContent, available = () => true) {
+      const matches = searchPattern(search.value.trim());
+      const results = [];
+      for (const row of options()) {
+        const hidden = !available(row) || !matches.test(text(row));
+        if (row.hidden !== hidden) row.hidden = hidden;
+        if (!hidden && visible(row)) results.push(row);
+      }
+      if (empty) empty.hidden = results.length > 0;
+      return results.filter(enabled);
+    }
+    // A virtual highlight can move while focus stays in the search input.
+    // Tab and Shift+Tab retain the browser's normal focus order.
+    function keydown(event, config = {}) {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (!['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)) return;
+      const {items: rows = items(), current = event.target, move, activate} = config;
+      if (event.key === 'Enter') {
+        if (activate === false) return;
+        const row = rows.includes(current) ? current : event.target === search ? rows[0] : null;
+        if (!row && event.target !== search) return;
+        // Keep Enter in the search field from submitting the enclosing form.
+        event.preventDefault();
+        if (!row) return;
+        if (activate) activate(row); else row.click();
+      } else {
+        const next = arrowOption(event, rows, current);
+        if (!next) return;
+        if (move) move(next); else next.focus({preventScroll: true});
+        window.openVibelyScrollIntoPanel?.(next);
+      }
+    }
+    // Snapshot just before replacing results, never when a request starts.
+    // The user may have typed more or moved focus while waiting for a response.
+    function snapshot() {
+      const active = document.activeElement;
+      const row = Array.from(options()).find(el => el === active || el.contains(active));
+      return {query: search?.value, scrollTop: list?.scrollTop, searchFocused: active === search, key: row && key(row)};
+    }
+    function restore(state) {
+      if (search && state.query != null && search.value !== state.query) search.value = state.query;
+      if (list) list.scrollTop = state.scrollTop;
+      if (state.key != null) {
+        const row = items().find(el => key(el) === state.key);
+        if (row) {
+          row.focus({preventScroll: true});
+          return;
+        }
+      }
+      if (state.searchFocused || state.key != null) focusSearch();
+    }
+    function refresh(render) {
+      const state = snapshot();
+      render();
+      restore(state);
+    }
+    return {open, items, filter, keydown, snapshot, restore, refresh};
+  }
+  window.ovMenuController = {create, searchable, searchPattern, exactOption, updatePickerLoading};
 })();

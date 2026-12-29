@@ -228,18 +228,11 @@
                 panel.setAttribute('aria-label', btn.getAttribute('aria-label') || 'Choose destination');
                 picker.open(btn);
                 window._composerDestinationPicker = picker;
-                if (btn.dataset.serverState) btn._refreshDestinations = function () {
-                    if (!picker.isOpen()) return;
+                btn._refreshDestinations = function () {
+                    // The project picker can now own this same panel.
+                    if (!picker.isOpen() || btn.getAttribute('aria-expanded') !== 'true') return;
                     if (btn.disabled || btn.parentElement.hidden) return picker.close();
-                    const search = panel.querySelector('input');
-                    const focused = panel.contains(document.activeElement) && document.activeElement.dataset.value;
-                    renderDestinations(btn, picker, panel, source);
-                    picker.setOptionsState('ready');
-                    search.dispatchEvent(new Event('input'));
-                    if (focused) {
-                        const target = panel.querySelector('button[data-value="' + CSS.escape(focused) + '"]');
-                        (target && !target.hidden ? target : search).focus({preventScroll:true});
-                    }
+                    picker.refresh(() => renderDestinations(btn, picker, panel, source));
                 };
             }
             function renderDestinations(btn, picker, panel, source) {
@@ -251,7 +244,7 @@
                     item.type = 'button';
                     item.className = 'ov-menu-option w-full';
                     item.dataset.value = option.dataset.value;
-                    item.setAttribute('aria-pressed', String(option.dataset.value === btn.dataset.currentValue));
+                    item.disabled = option.getAttribute('aria-disabled') === 'true';
                     var label = document.createElement('span');
                     label.className = 'min-w-0 break-words text-left';
                     label.textContent = option.textContent.trim();
@@ -1987,7 +1980,7 @@
                     projectSelect.dataset.localEnabled = 'false';
                     projectSelect.dataset.defaultDestination = '';
                     var root = form.closest(':is(#task-detail-content,[id^=task-detail-content--])');
-                    root?.querySelector('[data-options="destination_project"]')?.replaceChildren();
+                    root?._taskDetailEditors?.refreshOptions('destination_project', () => root.querySelector('[data-options="destination_project"]').replaceChildren());
                     projectInput.value = '';
                     projectInput.dispatchEvent(new Event('change', {bubbles:true}));
                 }
@@ -2086,13 +2079,17 @@
                             if (caption) caption.textContent = sourceRow.querySelector('span').textContent;
                             var detailOptions = root.querySelector('[data-options="destination_project"]');
                             var previousDetail = Array.from(detailOptions.querySelectorAll('[data-value]')).find(function(item) { return item.dataset.value === projectInput.value; });
-                            detailOptions.innerHTML = doc.querySelector('[data-options="destination_project"]').innerHTML;
-                            if (offline && previousDetail) {
-                                var retainedDetail = previousDetail.cloneNode(true);
-                                retainedDetail.disabled = true;
-                                if (!wasOffline) retainedDetail.appendChild(document.createTextNode(' (Offline)'));
-                                detailOptions.appendChild(retainedDetail);
-                            }
+                            const renderProjects = () => {
+                                detailOptions.innerHTML = doc.querySelector('[data-options="destination_project"]').innerHTML;
+                                if (offline && previousDetail) {
+                                    var retainedDetail = previousDetail.cloneNode(true);
+                                    retainedDetail.disabled = true;
+                                    if (!wasOffline) retainedDetail.appendChild(document.createTextNode(' (Offline)'));
+                                    detailOptions.appendChild(retainedDetail);
+                                }
+                            };
+                            if (root._taskDetailEditors) root._taskDetailEditors.refreshOptions('destination_project', renderProjects);
+                            else renderProjects();
                             var endpoint = new URL(normalPostEndpoint, location.href);
                             endpoint.searchParams.set('project_id', scope);
                             endpoint.searchParams.delete('destination_project');
@@ -2136,6 +2133,9 @@
                                 root.querySelector('[data-detail-property="destination_project"] [data-property-label]').textContent = selected ? selected.textContent.trim() : source.dataset.placeholder;
                             }
                         }
+                        // Refresh the open picker after syncProjectLabel has applied server visibility.
+                        serverSelect?._refreshDestinations?.();
+                        projectSelect._refreshDestinations?.();
                         form.dataset.destinationOffline = String(destinationUnavailable());
                     } catch (_) {
                         // Preserve the draft during transient failures, but do not send to an

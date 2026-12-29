@@ -871,10 +871,15 @@ window.addEventListener('load',async()=>{try{
    btn.click();
    if(!form._destinationPicker.isOpen()||!panel.querySelector('[data-value=cloud]')||panel.querySelector('.loading-spinner'))throw Error('open menu stale');
    const search=panel.querySelector('input');search.value='cloud';search.dispatchEvent(new Event('input'));
+   const focusedServer=panel.querySelector('[data-value=cloud]');focusedServer.focus();
    push(cloud,{id:'other',name:'Other'});
    if(!panel.querySelector('[data-value=other]').hidden||search.value!=='cloud')throw Error('search reset');
+   if(focusedServer.isConnected||document.activeElement!==panel.querySelector('[data-value=cloud]'))throw Error('server refresh lost keyboard focus');
+   search.value='other';search.dispatchEvent(new Event('input'));
+   panel.querySelector('[data-value=other]').focus();
    push(cloud);
    if(panel.querySelector('[data-value=other]'))throw Error('offline server still listed');
+   if(document.activeElement!==search||search.value!=='other')throw Error('missing server did not return focus to search');
    form._destinationPicker.close();
   }
   if(id==='right'){

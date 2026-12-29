@@ -157,7 +157,9 @@ window.SpeechRecognition = class {
  pasteTitle('Tab expansion');
  await wait(()=>dialog.querySelectorAll('[data-searchable-selector-option]').length===2);
  check(dialog.open && document.activeElement===pastedTitle && dialog.querySelector('[data-selector-active]')?.dataset.searchableSelectorId==='t2','exact title should be highlighted');
- key(pastedTitle,'ArrowUp');key(pastedTitle,'Enter');
+ key(pastedTitle,'ArrowUp');
+ check(document.activeElement===pastedTitle && dialog.querySelector('[data-selector-active]')?.dataset.searchableSelectorId==='t1','arrow navigation moved focus out of mention search');
+ key(pastedTitle,'Enter');
  check(input.value==='Review\n[Debug JSON error in Tab expansion](ov://task/t1) ','could not choose partial match');
  set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  pasteTitle('One');await wait(()=>!dialog.open);

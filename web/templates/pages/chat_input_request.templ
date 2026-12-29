@@ -92,18 +92,18 @@ templ ChatInputRequestCard(req *events.ChatInputRequestEvent) {
 							</span>
 						</div>
 					}
-if q.Kind == "projects" {
- <div data-project-picker class="hidden rounded-lg border border-base-300 p-2 space-y-2">
-  <div data-project-chips class="flex flex-wrap gap-1"></div>
-  <input type="search" data-project-search class="input input-bordered input-sm w-full" placeholder="Search projects…" aria-label="Search projects"/>
-  <div data-project-results class="hidden max-h-48 overflow-auto pr-4" role="group" aria-label="Select projects">
-   for _, project := range q.Projects {
-    <button type="button" class="btn btn-ghost btn-sm w-full justify-start" data-project-choice={ project.ID } data-project-name={ project.Name } aria-pressed="false"><span data-project-check aria-hidden="true">□</span>{ project.Name }</button>
-   }
-   <p data-project-empty class="hidden text-sm p-2 opacity-70">No matching projects</p>
-  </div>
- </div>
-}
+					if q.Kind == "projects" {
+						<div data-project-picker class="hidden rounded-lg border border-base-300 p-2 space-y-2">
+							<div data-project-chips class="flex flex-wrap gap-1"></div>
+							<input type="search" data-project-search class="input input-bordered input-sm w-full" placeholder="Search projects…" aria-label="Search projects" autocomplete="off"/>
+							<div data-project-results class="hidden max-h-48 overflow-auto pr-4" role="group" aria-label="Select projects">
+								for _, project := range q.Projects {
+									<button type="button" class="btn btn-ghost btn-sm w-full justify-start" data-project-choice={ project.ID } data-project-name={ project.Name } aria-pressed="false"><span data-project-check aria-hidden="true">□</span>{ project.Name }</button>
+								}
+								<p data-project-empty hidden aria-live="polite" class="text-sm p-2 opacity-70">No matching projects</p>
+							</div>
+						</div>
+					}
 if len(req.Installation)==0 && q.Kind != "projects" {
                     <div class={ chatInputOptionClass } style="--btn-focus-scale: 1" role="button" tabindex="0" data-chat-input-option="true" data-chat-input-custom-option="true" data-question-id={ q.ID } aria-pressed="false">Something else</div>
 					<div class="hidden space-y-2 rounded-lg border border-base-300/70 p-3" data-chat-input-custom-wrap="true">
