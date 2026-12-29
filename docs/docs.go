@@ -4133,6 +4133,10 @@ const docTemplate = `{
                 "auto_merge_on_goal_achieved": {
                     "type": "boolean"
                 },
+                "auto_pr_target_url": {
+                    "description": "Nil inherits, empty selects the project repository.",
+                    "type": "string"
+                },
                 "base_branch": {
                     "description": "Git branch this task should base its worktree on (from parent lineage)",
                     "type": "string"
