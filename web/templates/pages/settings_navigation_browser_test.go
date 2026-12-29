@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -1115,7 +1116,8 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 			}
 			w.Write([]byte(`{"authenticated":true,"username":"alice","org_id":"default","org_name":"My Organization","org_menu":{"memberships":[{"id":"default","name":"My Organization","role":"owner"}` + extra + `]}}`))
 		case "/fixture/account":
-			if err := layout.Base("Account", nil, "").Render(templ.WithChildren(r.Context(), SkillsContent(nil, true)), w); err != nil {
+			projects := []models.Project{{ID: "p1", Name: "Alpha"}, {ID: "p2", Name: "Beta"}}
+			if err := layout.Base("Account", projects, "p1").Render(templ.WithChildren(r.Context(), SkillsContent(nil, true)), w); err != nil {
 				t.Error(err)
 			}
 		default:
@@ -1137,20 +1139,51 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();document.querySelector('#sidebar-user-menu-trigger').click();'reopened'`)
 		b.waitFor("search reset", `String(orgSearch.value==='' && document.querySelectorAll('#account-org-list .ov-menu-row:not([hidden])').length===2)`, "true")
 		b.evaluate(`document.querySelector('#sidebar-user-menu-trigger').click();'closed'`)
+		background := func(selector string) string {
+			return `getComputedStyle(document.querySelector('` + selector + `')).backgroundColor`
+		}
+		hover := func(selector string) {
+			t.Helper()
+			var x, y float64
+			point := b.evaluate(`(() => {
+				const r = document.querySelector('` + selector + `').getBoundingClientRect();
+				return [r.left+r.width/2, r.top+r.height/2].join(' ');
+			})()`)
+			if _, err := fmt.Sscan(point, &x, &y); err != nil {
+				t.Fatal(err)
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": y}, nil)
+			b.waitFor("hover "+selector, `String(document.querySelector('`+selector+`').matches(':hover'))`, "true")
+		}
 		for _, view := range []struct {
 			width int
 			theme string
-		}{{1280, "dark"}, {900, "light"}} {
+		}{{1280, "indigo"}, {1280, "dark"}, {900, "light"}} {
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": view.width, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
-			b.evaluate(`document.documentElement.dataset.theme='` + view.theme + `';document.getElementById('sidebar-toggle').checked=true;'ready'`)
+			b.evaluate(`window.openVibelyThemes.apply('openvibely-` + view.theme + `');document.getElementById('sidebar-toggle').checked=true;'ready'`)
 			b.waitFor("avatar menu layout", `String(document.documentElement.hasAttribute('data-shell-frame'))`, strconv.FormatBool(view.width > 1024))
+			b.evaluate(`document.getElementById('project-selector-trigger').click();'opened'`)
+			b.waitFor("project picker open", `String(document.getElementById('project-selector-dialog').open)`, "true")
+			const otherProject = `[data-project-selector-option][data-project-id="p2"]`
+			hover(otherProject)
+			selected := b.evaluate(background(`[data-project-selector-option][aria-selected="true"]`))
+			hovered := b.evaluate(background(otherProject))
+			b.evaluate(`document.getElementById('project-selector-dialog').close();'closed'`)
+
 			b.click("#sidebar-user-menu-trigger")
-			b.waitFor("current organization highlighted without a checkmark in "+view.theme, `(() => {
-				const current = document.querySelector('#account-org-list [aria-current="true"]');
-				const other = document.querySelector('#account-org-list [aria-current="false"]');
-				return String(current.dataset.orgId === 'default' && getComputedStyle(current, '::after').content === 'none' &&
-					getComputedStyle(current).backgroundColor !== getComputedStyle(other).backgroundColor);
-			})()`, "true")
+			const currentOrg = `#account-org-list [data-org-id="default"][aria-current="true"]`
+			const otherOrg = `#account-org-list [data-org-id="acme"][aria-current="false"]`
+			b.waitFor("no organization checkmark in "+view.theme, `getComputedStyle(document.querySelector('`+currentOrg+`'), '::after').content`, "none")
+			b.waitFor("selection matches project picker in "+view.theme, background(currentOrg), selected)
+			idle := b.evaluate(background(otherOrg))
+			if idle == hovered || selected == hovered || idle == selected {
+				t.Fatalf("%s needs distinct row colors, got idle %s, hover %s, selection %s", view.theme, idle, hovered, selected)
+			}
+			hover(otherOrg)
+			b.waitFor("hover matches project picker in "+view.theme, background(otherOrg), hovered)
+			hover(currentOrg)
+			b.waitFor("hover clears on exit in "+view.theme, background(otherOrg), idle)
+			b.waitFor("hover preserves selection in "+view.theme, background(currentOrg), selected)
 			b.waitFor("matching action icons in "+view.theme, `String(['[data-settings-entry]', '[data-nav-base="/organization"]'].every(selector=>{
 				const icon=document.querySelector('#sidebar-user-menu '+selector+' svg').getBoundingClientRect();
 				return icon.width===16 && icon.height===16;
