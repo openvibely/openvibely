@@ -904,15 +904,17 @@
                     suspended = false;
                     return true;
                 },
-                disconnectTask(id) {
+                reconnectTask(id) {
                     const pane = panes.get(id);
                     if (!pane) return;
-                    // Drop failed or pending loads so the next visit retries.
-                    // Keep mounted editors and drafts across disconnections.
-                    if (!pane.loaded) return discard(id);
-                    stopNotifications(pane);
-                    pane.request?.abort();
-                    pane.refreshPending = true;
+                    if (suspended || pane.element.hidden) {
+                        if (!pane.loaded) return discard(id);
+                        pane.refreshPending = true;
+                    } else if (!pane.loaded) {
+                        // A cold launch offline has no editor yet. Retry just that pane.
+                        load(pane);
+                        layoutLoadingPanel(pane);
+                    }
                 },
                 refreshVisible() {
                     for (const pane of panes.values()) {

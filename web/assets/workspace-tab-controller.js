@@ -98,8 +98,10 @@
             }
             return missing;
         }
-        function visibleTab(tab) {
-            if (!tab?.tasks || !offline.size) return tab;
+        // As with project tabs, only hide offline tasks once the user leaves
+        // the tab. A selected split keeps both editors, regardless of focus.
+        function visibleTab(tab, activeID) {
+            if (!tab?.tasks || !offline.size || tab.id === (activeID ?? selected().id)) return tab;
             const tasks = tab.tasks.filter(ref => !offline.has(ref.project_id));
             if (tasks.length === tab.tasks.length) return tab;
             if (!tasks.length) return null;
@@ -108,14 +110,15 @@
         function liveProjects() {
             return new Set(taskRefs().map(ref => ref.project_id).filter(id => !offline.has(id)));
         }
-        function tabStructure(tabs) {
-            return JSON.stringify(tabs.map(tab => [tab.id, tab.kind, tab.project_id, tab.tasks?.map(ref => ref.task_id)]));
+        function tabStructure(state) {
+            const tabs = state.tabs.map(tab => [tab.id, tab.kind, tab.project_id, tab.tasks?.map(ref => ref.task_id)]);
+            return JSON.stringify([offline.size ? state.selected : null, tabs]);
         }
         function changed(state) {
             if (parkedTabs) retainPanes(state);
             persist(state);
             queueMicrotask(() => window.dispatchEvent(new Event('openvibely-task-tab-selection')));
-            const nextStructure = tabStructure(state.tabs);
+            const nextStructure = tabStructure(state);
             if (nextStructure !== structure) { structure = nextStructure; if (!rendering) decorate(); }
             else sync();
         }
@@ -123,7 +126,7 @@
         if (!seed.tabs.some(tab => tab.id === seed.selected)) seed.selected = seed.tabs[0].id;
         model = window.openVibelyWorkspaceTabs.create(seed, changed);
         let offline = missingProjects(select.options, taskRefs());
-        structure = tabStructure(seed.tabs);
+        structure = tabStructure(seed);
         function label(ref) { return ref.title || 'Task'; }
         function decorate() {
             if (rendering || options.deferRender?.()) return;
@@ -133,7 +136,7 @@
             list.querySelectorAll('[data-workspace-wrapper]').forEach(node => node.remove());
             const state = model.snapshot();
             for (const tab of state.tabs) {
-                const entry = visibleTab(tab);
+                const entry = visibleTab(tab, state.selected);
                 if (!entry || entry.kind === 'project') continue;
                 const wrapper = document.createElement('div');
                 wrapper.className = 'desktop-project-tab'; wrapper.dataset.workspaceWrapper = entry.id;
@@ -212,7 +215,7 @@
             return true;
         }
         document.addEventListener('task-pane-history', event => {
-            const entry = visibleTab(selected()), root = event.detail.root;
+            const entry = selected(), root = event.detail.root;
             if (!hostElement?.contains(root) || !viewNames.has(event.detail.tab)) return;
             // Pinned tabs persist the return destination separately from the URL.
             const origin = host.origin(root.dataset.taskId);
@@ -220,14 +223,14 @@
                 origin.delete('from');
             }
             if (rememberSidebarView(root, event.detail.tab)) return;
-            if (!entry?.tasks?.some(ref => ref.task_id === root.dataset.taskId)) return;
+            if (!entry.tasks?.some(ref => ref.task_id === root.dataset.taskId)) return;
             event.preventDefault();
             if (restoring) return;
             const views = viewsFor(entry, false);
             views[root.dataset.taskId] = event.detail.tab;
             for (const ref of entry.tasks) rememberView(ref, views[ref.task_id]);
             model.select(entry.id, root.dataset.taskId);
-            writeTabHistory(visibleTab(selected()), views, true);
+            writeTabHistory(selected(), views, true);
         });
 
         window.parkWorkspaceTabs = (main, park) => {
@@ -241,10 +244,8 @@
         let pendingRefreshHost = null;
         function show(push, {restoreViews = false, followTask = false, sidebar = null, linkView = null, origin = null} = {}) {
             pendingRefreshHost = null;
-            const saved = sidebar || selected();
-            const entry = sidebar || visibleTab(saved);
-            if (!entry || entry.kind === 'project') return false;
-            if (entry !== saved) model.select(entry.id, entry.focused_task_id);
+            const entry = sidebar || selected();
+            if (entry.kind === 'project') return false;
             // Updating a hidden split must not interrupt navigation in Settings.
             if (!hostElement?.closest('#settings-retained-workspace')) {
                 rememberProject();
@@ -332,7 +333,7 @@
                 validatingProjects.get(id)?.abort();
             }
             for (const ref of refs) {
-                if (offline.has(ref.project_id) && !previous.has(ref.project_id)) host?.disconnectTask(ref.task_id);
+                if (previous.has(ref.project_id) && !offline.has(ref.project_id)) host?.reconnectTask(ref.task_id);
             }
             // New subscriptions check for missed deletions on open. The active
             // project keeps its subscription while offline, so check it here.
@@ -340,9 +341,6 @@
             const active = window._sidebarSSE?.command?.project_id;
             if (previous.has(active) && !offline.has(active)) revalidateProject(active);
             decorate();
-            if (!hostElement?.isConnected || sidebarID || !selected().tasks?.some(ref => changed(ref.project_id))) return;
-            if (window.openVibelyNavigationSelectionURL?.()) pendingRefreshHost = hostElement;
-            else showAfterTabChange();
         }
         window.addEventListener('openvibely-project-catalog-updated', event => {
             // The selector may retain a stale current option. Use the returned catalog.
@@ -361,7 +359,7 @@
             let scope = select.value;
             const owner = focused.project_id;
             const followOwner = entry.kind === 'split' ? entry.tasks.every(ref => ref.project_id === owner) : followTask;
-            if ((followOwner || offline.has(scope)) && !window.openVibelyProjectInScope(owner, scope)) {
+            if (followOwner && !window.openVibelyProjectInScope(owner, scope)) {
                 const project = window.openVibelyProjectPage(window.openVibelyProjectTab(owner));
                 if (Array.from(select.options).some(option => option.value === project)) scope = project;
             }
@@ -396,6 +394,7 @@
             if (offline.size) {
                 const tab = visibleTab(model.snapshot().tabs.find(tab => tab.id === id));
                 if (!tab || (taskID && !tab.tasks?.some(ref => ref.task_id === taskID))) return false;
+                taskID ||= tab.focused_task_id;
             }
             if (!model.select(id, taskID)) return false;
             // Settings keeps the pane host connected inside a hidden workspace.
@@ -425,6 +424,8 @@
         function closeTask(id, taskID) {
             const wasSelected = selected().id === id;
             if (!model.close(id, taskID)) return;
+            // The model's next neighbor can be a hidden offline tab.
+            if (wasSelected && offline.size && !visibleTab(selected(), id)) model.openProject(availableProject());
             if (!wasSelected || window.openVibelyNavigationSelectionURL?.()) {
                 retainPanes();
                 if (wasSelected) pendingRefreshHost = hostElement;
@@ -432,10 +433,13 @@
             }
             showAfterTabChange(!deletedTasks.has(taskID));
         }
-        function returnToAvailableProject() {
+        function availableProject() {
             const current = options.project();
             const shown = options.shown();
-            const project = shown.includes(current) ? current : shown[0] || '__all_projects__';
+            return shown.includes(current) ? current : shown[0] || '__all_projects__';
+        }
+        function returnToAvailableProject() {
+            const project = availableProject();
             model.openProject(project);
             const path = '/tasks?project_id=' + encodeURIComponent(window.openVibelyProjectPage(project));
             if (!window.workspaceNavigation?.updateRetainedURL?.(hostElement, path)) returnToPage(path);
@@ -722,7 +726,8 @@
         }
         function refreshTitles(getTitle, source) {
             const titles = new Map(), changedTabs = new Map();
-            for (const tab of model.snapshot().tabs) for (const ref of tab.tasks || []) {
+            const state = model.snapshot();
+            for (const tab of state.tabs) for (const ref of tab.tasks || []) {
                 const title = getTitle(ref);
                 if (typeof title !== 'string' || !title || ref.title === title) continue;
                 ref.title = title;
@@ -734,7 +739,7 @@
             if (!source) host?.applyTitles(titles);
             // Keep focus and pointer reordering intact while updating a whole batch.
             for (const button of list.querySelectorAll('[data-workspace-tab]')) {
-                const tab = visibleTab(changedTabs.get(button.dataset.workspaceTab));
+                const tab = visibleTab(changedTabs.get(button.dataset.workspaceTab), state.selected);
                 if (!tab) continue;
                 button.setAttribute('aria-label', tab.tasks.map(label).join(' / '));
                 tab.tasks.forEach((ref, index) => {
@@ -750,11 +755,11 @@
         }
         document.addEventListener('task-workspace-focus', event => {
             const root = event.detail.root;
-            const entry = visibleTab(selected());
-            if (!hostElement?.contains(root) || !entry?.tasks?.some(ref => ref.task_id === root.dataset.taskId) || entry.focused_task_id === root.dataset.taskId) return;
+            const entry = selected();
+            if (!hostElement?.contains(root) || !entry.tasks?.some(ref => ref.task_id === root.dataset.taskId) || entry.focused_task_id === root.dataset.taskId) return;
             model.select(entry.id, root.dataset.taskId);
             if (!restoring && new URLSearchParams(location.search).get('workspace_tab') === entry.id) {
-                writeTabHistory(visibleTab(selected()), viewsFor(entry, false), false);
+                writeTabHistory(selected(), viewsFor(entry, false), false);
             }
         });
         document.addEventListener('htmx:afterSwap', event => {
@@ -813,9 +818,8 @@
                 }
                 return returnToPage(url.pathname + url.search);
             }
-            if (!visibleTab(selected())) return returnToAvailableProject();
             window.openVibelyRestoreWorkspaceProject?.();
-            show(false, {restoreViews: true, origin: owner && !offline.has(projectID) ? origin : null});
+            show(false, {restoreViews: true, origin: owner ? origin : null});
             window.dispatchEvent(new CustomEvent('openvibely-task-tabs-restored'));
         }
         function restoreSidebarPage(path, push) {
