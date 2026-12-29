@@ -264,7 +264,7 @@ func (r *ChannelMessageRouter) ReloadConnections(ctx context.Context) error {
 	}
 	listeners := all[:0]
 	for _, c := range all {
-		if c.Provider == "webhook" || c.Provider == "github" && strings.HasPrefix(c.CredentialRef, "native:") {
+		if c.CredentialRef == "native:deleted" || c.Provider == "webhook" || c.Provider == "github" && strings.HasPrefix(c.CredentialRef, "native:") {
 			continue
 		}
 		if c.Provider == "email" && c.CredentialRef == "channel_mailboxes" || c.CredentialRef == "channel_bots" {
@@ -281,7 +281,18 @@ func (r *ChannelMessageRouter) ReloadConnections(ctx context.Context) error {
 		}
 		listeners = append(listeners, c)
 	}
-	return r.manager.Reload(listeners)
+	if err := r.manager.Reload(listeners); err != nil {
+		return err
+	}
+	if r.native != nil {
+		r.native.mailStarts.Range(func(id, _ any) bool {
+			if r.manager.Status(id.(string), 0).State == "stopped" {
+				r.native.mailStarts.Delete(id)
+			}
+			return true
+		})
+	}
+	return nil
 }
 
 // Receive is called after adapter authenticity checks. Verify must apply the

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/a-h/templ"
@@ -52,7 +53,7 @@ func ch7BrowserSettings(t *testing.T, handle ...http.HandlerFunc) string {
 			current := view
 			current.CurrentProjectID = id
 			content = SettingsContent(current)
-		case "/channels/inbound", "/channels/account":
+		case "/channels/inbound", "/channels/account", "/channels/bulk":
 			if len(handle) == 0 {
 				http.NotFound(w, r)
 				return
@@ -231,5 +232,59 @@ func TestCh7BrowserNavigationAndKeyboard(t *testing.T) {
 		b.waitFor("render", `document.readyState`, "complete")
 		require.Equal(t, "Choose a project", b.evaluate(`document.querySelector('[data-permissions] [data-table] p').textContent`))
 		require.Equal(t, ",first,second", b.evaluate(`Array.from(document.querySelector('[data-permissions] [data-project]').options,o=>o.value).join(',')`))
+	})
+}
+
+func TestNativeChannelBulkDeleteBrowser(t *testing.T) {
+	calls := make(chan []string, 2)
+	var attempts atomic.Int32
+	url := ch7BrowserSettings(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/channels/bulk", r.URL.Path)
+		assert.Equal(t, "DELETE", r.Method)
+		assert.Equal(t, "first", r.URL.Query().Get("project_id"))
+		var req struct {
+			IDs []string `json:"ids"`
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		calls <- req.IDs
+		w.Header().Set("Content-Type", "application/json")
+		if attempts.Add(1) > 1 {
+			_, _ = w.Write([]byte(`{"deleted":2}`))
+			return
+		}
+		w.WriteHeader(409)
+		_, _ = w.Write([]byte(`{"message":"Selection changed"}`))
+	})
+	runComposerFocusCDP(t, chatNavigationChromePath(t), url+"/channels?project_id=first", "bulk-connections", func(b *composerFocusCDP) {
+		b.waitFor("selection", `String(document.querySelectorAll('[data-channel-type=slack] [data-card-selection-gutter] input:not(:disabled)').length)`, "2")
+		require.Equal(t, "ok", b.evaluate(`(()=>{const q=s=>document.querySelector('#channels-container '+s);
+ for (const id of ['one','two']) q('[data-modal=account-'+id+'] [data-card-selection-gutter] input').click();
+ if(document.querySelector('dialog[open]'))return 'checkbox opened editor';
+ q('[data-card-delete-selected]').click();const confirm=q('[data-card-bulk-confirm]');
+ if(!confirm.open||!confirm.textContent.includes('all assigned projects'))return 'missing warning';
+ q('[data-card-bulk-confirm-cancel]').click();return confirm.open?'cancel failed':'ok';})()`))
+		require.Empty(t, calls)
+		b.evaluate(`document.querySelector('[data-card-delete-selected]').click();document.querySelector('[data-card-bulk-confirm-delete]').click();'ok'`)
+		b.waitFor("conflict", `document.querySelector('[data-card-bulk-error]').textContent`, "Selection changed")
+		require.Len(t, calls, 1)
+		want := []string{"channel:account:5:one", "channel:account:5:two"}
+		require.ElementsMatch(t, want, <-calls)
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 375, "height": 800, "deviceScaleFactor": 1, "mobile": true}, nil)
+		require.Equal(t, "ok", b.evaluate(`(()=>{
+    const q=s=>document.querySelector('#channels-container '+s);
+    q('[data-card-bulk-confirm-cancel]').click();q('[data-card-select-loaded]').click();
+    q('[data-card-select-mode]').click();
+    for(const id of ['one','two']){
+      const box=q('[data-modal=account-'+id+'] [data-card-selection-gutter] input');
+      if(!box.getClientRects().length || box.checked)return 'mobile selection unavailable';
+      box.click();
+    }
+    q('[data-card-mobile-delete]').click();
+    if(!q('[data-card-bulk-confirm]').open)return 'missing mobile confirmation';
+    q('[data-card-bulk-confirm-delete]').click();return 'ok';
+  })()`))
+		b.waitFor("success", `String(!document.querySelector('[data-card-bulk-confirm]').open && document.querySelector('[data-card-selected-count]').textContent==='0 selected')`, "true")
+		require.Len(t, calls, 1)
+		require.ElementsMatch(t, want, <-calls)
 	})
 }

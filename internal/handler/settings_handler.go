@@ -143,7 +143,17 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	settingResets := make(map[string]string)
 	webhookIDs := make([]string, 0, len(ids))
 	var xSelections []string
+	var native []channel.Connection
 	for _, id := range ids {
+		if key, ok := strings.CutPrefix(id, "channel:account:"); ok {
+			version, account, found := strings.Cut(key, ":")
+			rev, err := strconv.ParseInt(version, 10, 64)
+			if err != nil || rev < 1 || !found || account == "" {
+				return echo.NewHTTPError(400, "Invalid account selection")
+			}
+			native = append(native, channel.Connection{ID: account, Revision: rev})
+			continue
+		}
 		if strings.HasPrefix(id, "channel:x:") {
 			xSelections = append(xSelections, id)
 			continue
@@ -170,10 +180,10 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	if err != nil {
 		return err
 	}
-	if len(providers) == 0 && len(webhookIDs) == 0 {
+	if len(native) == 0 && len(providers) == 0 && len(webhookIDs) == 0 {
 		return h.disconnectXAccounts(ctx, projectID, xOps)
 	}
-	if len(providers) == 0 {
+	if len(native) == 0 && len(providers) == 0 {
 		if err := h.runCardBulk(ctx, "webhooks", "delete", projectID, webhookIDs); err != nil {
 			return err
 		}
@@ -194,7 +204,11 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	}
 	webhookIDs = localWebhooks
 
-	if err := h.settingsRepo.RemoveChannelsBulk(ctx, projectID, settingResets, webhookIDs, providers["discord"]); err != nil {
+	if len(native) > 0 {
+		if err := h.channelMessageRouter.DeleteNativeChannels(h.projectRuntimePrincipalContext(ctx), projectID, native, settingResets, webhookIDs, providers["discord"]); err != nil {
+			return echo.NewHTTPError(http.StatusConflict, "Could not delete the selection. Refresh Channels and check account ownership and project access.").SetInternal(err)
+		}
+	} else if err := h.settingsRepo.RemoveChannelsBulk(ctx, projectID, settingResets, webhookIDs, providers["discord"]); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "all selected channels must be removable from the current project").SetInternal(err)
 	}
 
@@ -398,8 +412,9 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		discordSendResponses = false
 	}
 
+	// A removed App can retain its auth mode to prevent fallback to a PAT.
 	hasGitHubChannel := githubStatus.Configured || githubStatus.Connected ||
-		strings.TrimSpace(githubModeSetting) != "" ||
+		(strings.TrimSpace(githubModeSetting) != "" && githubAuthMode != service.GitHubAuthModeApp) ||
 		githubHasPAT ||
 		strings.TrimSpace(githubAppID) != "" ||
 		strings.TrimSpace(githubAppSlug) != "" ||
