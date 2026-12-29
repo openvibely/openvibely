@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type XStatus struct {
+	CardProject                                           string `json:"-"`
 	AppRevision                                           string
 	Connection                                            channel.Connection
 	Assignment                                            channel.Assignment
@@ -37,7 +39,7 @@ func (x *XAccounts) ConfiguredAccounts(ctx context.Context, project string) ([]X
 	if x == nil {
 		return nil, nil
 	}
-	accounts, err := x.List(ctx, project)
+	accounts, err := x.list(ctx, project, project == models.AllProjectsID)
 	return slices.DeleteFunc(accounts, func(a XStatus) bool { return a.Problem == "disconnected" }), err
 }
 
@@ -67,9 +69,17 @@ func (x *XAccounts) ProjectStatus(ctx context.Context, project string) XConnecti
 }
 
 func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error) {
-	org, err := x.db.XAdmin(ctx, project, "")
-	if err != nil {
-		return nil, err
+	return x.list(ctx, project, false)
+}
+
+func (x *XAccounts) list(ctx context.Context, project string, allProjects bool) ([]XStatus, error) {
+	var org string
+	if !allProjects {
+		var err error
+		org, err = x.db.XAdmin(ctx, project, "")
+		if err != nil {
+			return nil, err
+		}
 	}
 	all, err := x.db.Desired(ctx)
 	if err != nil {
@@ -77,10 +87,29 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 	}
 	out := []XStatus{}
 	for _, c := range all {
-		if c.Provider != "x" || c.Legacy || c.OwnerID != org || c.CredentialRef != "x_grants" {
+		if c.Provider != "x" || c.Legacy || (!allProjects && c.OwnerID != org) || c.CredentialRef != "x_grants" {
 			continue
 		}
-		a, err := x.db.Assignment(ctx, project, c.ID)
+		// All Projects is a collection, never an assignment. Resolve one real
+		// grant per account and recheck it when the deletion commits.
+		source := project
+		if allProjects {
+			projects, err := x.db.XAssignedProjects(ctx, c.ID)
+			if err != nil {
+				return nil, err
+			}
+			source = ""
+			for _, p := range projects {
+				if _, err := x.db.XAdmin(ctx, p, c.ID); err == nil {
+					source = p
+					break
+				}
+			}
+			if source == "" {
+				continue
+			}
+		}
+		a, err := x.db.Assignment(ctx, source, c.ID)
 		if err != nil || !a.Active {
 			continue
 		}
@@ -88,7 +117,7 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 		if err != nil {
 			return nil, err
 		}
-		v := XStatus{AppRevision: xAppRevision(g), Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Problem: g.Problem}
+		v := XStatus{CardProject: source, AppRevision: xAppRevision(g), Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Problem: g.Problem}
 		v.RateLimits, err = x.db.XLimits(ctx, c.Scope, c.Account)
 		if err != nil {
 			return nil, err
@@ -402,18 +431,11 @@ func (x *XAccounts) afterSwitch(ctx context.Context, project string, g persisten
 			}
 			return map[string]bool{"disabled": true, "unsubscribed": cleaned}, err
 		}
-		x.reconnectAlert(context.WithoutCancel(ctx), g.C, false)
-		var t xToken
-		if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
-			return nil, channel.ErrTerminal
+		result, cleanupErr := x.finishDisconnect(ctx, project, g)
+		if cleanupErr != nil {
+			return nil, cleanupErr
 		}
-		// A failed refresh must not prevent local removal or best-effort revocation.
-		cleaned := g.Subscription == "" || (t.Until > time.Now().Unix() && x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil)
-		if cleaned && x.alerts != nil {
-			_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, false)
-		}
-		revoked := x.oauth(ctx, g, "revoke", map[string][]string{"token": {t.Refresh}, "token_type_hint": {"refresh_token"}}, nil) == nil
-		return map[string]bool{"disconnected": true, "revoked": revoked, "unsubscribed": cleaned}, err
+		return result, err
 	}
 	return nil, err
 }
@@ -428,4 +450,82 @@ func (x *XAccounts) reloadSettings(ctx context.Context, project string, g persis
 		return err
 	}
 	return x.router.ReloadConnections(ctx)
+}
+
+func (x *XAccounts) finishDisconnect(ctx context.Context, project string, g persistence.XGrant) (map[string]bool, error) {
+	x.reconnectAlert(context.WithoutCancel(ctx), g.C, false)
+	var t xToken
+	if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
+		return nil, channel.ErrTerminal
+	}
+	// A failed refresh must not prevent local removal or best-effort revocation.
+	cleaned := g.Subscription == "" || (t.Until > time.Now().Unix() && x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil)
+	if cleaned && x.alerts != nil {
+		_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, false)
+	}
+	revoked := x.oauth(ctx, g, "revoke", map[string][]string{"token": {t.Refresh}, "token_type_hint": {"refresh_token"}}, nil) == nil
+	return map[string]bool{"disconnected": true, "revoked": revoked, "unsubscribed": cleaned}, nil
+}
+
+// ErrXDisconnectCleanup signals a committed local deletion with incomplete provider cleanup.
+var ErrXDisconnectCleanup = errors.New("local deletion completed but X cleanup failed")
+
+// Disconnect grants in the same local transaction as the other selected cards.
+// Keep the latest tokens for revocation, but never call X inside the transaction.
+func (x *XAccounts) disconnectSelection(ctx context.Context, ops []XManage, commit func([]persistence.XDisconnect) error) error {
+	if x == nil || x.setupProblem != "" {
+		return channel.ErrUnavailable
+	}
+	// Overlapping selections must take account locks in the same order.
+	slices.SortFunc(ops, func(a, b XManage) int { return strings.Compare(a.Connection, b.Connection) })
+	grants := make([]persistence.XGrant, len(ops))
+	for i, op := range ops {
+		if op.Operation != "disconnect" || op.Connection == "" || (i > 0 && ops[i-1].Connection == op.Connection) {
+			return channel.ErrConflict
+		}
+		if _, err := x.db.XAdmin(ctx, op.Project, op.Connection); err != nil {
+			return err
+		}
+		g, err := x.db.XLoad(ctx, op.Connection)
+		if err != nil || g.C.Revision != op.Revision || len(g.Token) == 0 {
+			return channel.ErrConflict
+		}
+		if g.Subscription != "" {
+			if g.C.Enabled {
+				_, _, _ = x.token(ctx, g.C)
+			} else {
+				unlock := x.lock(op.Connection)
+				_, _ = x.refreshCredential(ctx, g.C, "", time.Minute, true)
+				unlock()
+			}
+		}
+	}
+	disconnects := make([]persistence.XDisconnect, len(ops))
+	for i, op := range ops {
+		defer x.lock(op.Connection)()
+		g, err := x.db.XLoad(ctx, op.Connection)
+		if err != nil || g.C.Revision != op.Revision {
+			return channel.ErrConflict
+		}
+		grants[i] = g
+		disconnects[i] = persistence.XDisconnect{Project: op.Project, Connection: op.Connection, Revision: op.Revision, Version: g.Version}
+	}
+	if err := commit(disconnects); err != nil {
+		return err
+	}
+	for _, op := range ops {
+		x.cleanupRetries.Delete(op.Connection)
+		x.router.manager.Stop(op.Connection)
+	}
+	var cleanupErr error
+	for i, g := range grants {
+		if x.alerts != nil {
+			_ = x.alerts.xAccountAlert(ctx, ops[i].Project, g.C, xStreamAuth, false)
+		}
+		result, err := x.finishDisconnect(ctx, ops[i].Project, g)
+		if err != nil || !result["unsubscribed"] || !result["revoked"] {
+			cleanupErr = ErrXDisconnectCleanup
+		}
+	}
+	return cleanupErr
 }

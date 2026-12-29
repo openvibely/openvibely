@@ -1,14 +1,19 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
@@ -82,4 +87,106 @@ func TestNativeChannelBulkRemovedAppCard(t *testing.T) {
 	require.False(t, hasApp(), "auth mode alone should not recreate a removed connection")
 	require.NoError(t, h.settingsRepo.Set(ctx, service.GitHubSettingAppID, "42"))
 	require.True(t, hasApp())
+}
+
+func TestAllProjectsChannelBulkDelete(t *testing.T) {
+	for _, scenario := range []string{"all projects deletion", "all projects cleanup failure"} {
+		t.Run(scenario, func(t *testing.T) { testXHTTP(t, "http://127.0.0.1:9111", scenario) })
+	}
+}
+
+// Reuse the OAuth fixture so the selected X grants are real encrypted test grants.
+func checkAllProjectsChannelBulkDelete(t *testing.T, h *Handler, e *echo.Echo, env *teststores.Env, projectID string, accounts []service.XStatus, revoked *sync.Map, failRevoke bool) {
+	ctx := targetOwnerContext(t)
+	h.SetAuthMode(auth.AuthModeLocal)
+	h.SetOrganizationService(service.NewOrganizationService(env.Organizations, "fixture"))
+	h.SetProjectAccessService(service.NewProjectAccessService(env.ProjectAccess))
+	router := h.channelMessageRouter
+	other := createProject(t, h, "Other")
+	store := env.ChannelConnections.(*sqlite.ChannelStore)
+	github := service.NewGitHubService(env.Settings, "", "", "", "")
+	github.SetPersonalConnections(env.GitHubConnections)
+	github.SetChannelMessageRouter(router)
+	router.OpenNative(nil, github, "")
+	router.SetProjectAuthorization(h.projectAccessSvc, false)
+	h.SetWebhookRepo(env.Webhooks)
+	mail := teststores.AssignMailbox(t, store, other.ID)
+	named := channel.Connection{ID: "work", OwnerKind: "user", OwnerID: models.BootstrapUserID, Scope: "git.example.org", Account: "pat:work", DisplayName: "Work", Config: `{"API":"https://git.example.org/api/v3","Named":1}`}
+	require.NoError(t, store.SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: named}))
+	keys := []string{"channel:account:1:work", "channel:account:1:" + mail}
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		bot := channel.Connection{ID: provider, Provider: provider, OwnerKind: "organization", OwnerID: models.DefaultOrgID, Scope: "T1", Account: "B1", CredentialRef: "channel_bots", Enabled: true}
+		require.NoError(t, store.Save(ctx, bot, 0))
+		require.NoError(t, store.Assign(ctx, projectID, bot.ID, true, false, 0))
+		require.NoError(t, store.Assign(ctx, other.ID, bot.ID, true, false, 0))
+		keys = append(keys, "channel:account:1:"+bot.ID)
+	}
+	require.NoError(t, store.Assign(ctx, other.ID, accounts[0].Connection.ID, true, false, 0))
+	firstX := len(keys)
+	for _, account := range accounts {
+		keys = append(keys, "channel:x:1:"+account.Connection.ID)
+	}
+	for _, project := range []string{projectID, other.ID} {
+		w := &models.WebhookEndpoint{ProjectID: project, Name: project}
+		require.NoError(t, env.Webhooks.Create(ctx, w))
+		keys = append(keys, w.ID)
+	}
+	page := "?project_id=" + models.AllProjectsID
+	cards := func() string {
+		req := httptest.NewRequest("GET", "/channels"+page, nil).WithContext(ctx)
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec.Body.String()
+	}
+	remove := func(ids []string, status int) string {
+		t.Helper()
+		body, err := json.Marshal(bulkIDsRequest{IDs: ids})
+		require.NoError(t, err)
+		req := httptest.NewRequest("DELETE", "/channels/bulk"+page, strings.NewReader(string(body))).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		return rec.Body.String()
+	}
+	unchanged := func() {
+		html := cards()
+		for _, key := range keys {
+			require.Equal(t, 1, strings.Count(html, `data-card-select-id="`+key+`"`), key)
+		}
+		for _, account := range accounts {
+			_, ok := revoked.Load("refresh-" + account.Connection.Account)
+			require.False(t, ok)
+		}
+	}
+	unchanged()
+	remove(append(keys, "missing-webhook"), 409)
+	stale := append([]string(nil), keys...)
+	stale[0] = "channel:account:2:work"
+	remove(stale, 409)
+	stale[0] = keys[0]
+	stale[firstX] = "channel:x:2:" + accounts[0].Connection.ID
+	remove(stale, 409)
+	unchanged()
+	if failRevoke {
+		body := remove(keys, http.StatusBadGateway)
+		require.Contains(t, body, `"local_deleted":true`)
+		require.Contains(t, body, "Local deletion completed")
+		require.Contains(t, body, "revoke app access on X")
+	} else {
+		require.JSONEq(t, `{"deleted":9}`, remove(keys, http.StatusOK))
+	}
+	html := cards()
+	for _, key := range keys {
+		require.Zero(t, strings.Count(html, `data-card-select-id="`+key+`"`), key)
+	}
+	for _, account := range accounts {
+		g, err := store.XLoad(ctx, account.Connection.ID)
+		require.NoError(t, err)
+		require.Empty(t, g.Token)
+		_, ok := revoked.Load("refresh-" + account.Connection.Account)
+		require.True(t, ok)
+	}
 }

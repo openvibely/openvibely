@@ -54,7 +54,12 @@ func serveChannelSettingsFixture(t *testing.T, handle ...http.HandlerFunc) strin
 			current.CurrentProjectID = id
 			if id == models.AllProjectsID {
 				current.NativeAvailable = false
-				current.NativeAccounts = nil
+				current.NativeAccounts = append([]service.NativeAccount(nil), view.NativeAccounts...)
+				for _, provider := range []string{"discord", "telegram", "email"} {
+					current.NativeAccounts = append(current.NativeAccounts, service.NativeAccount{Connection: channel.Connection{ID: provider, Provider: provider, DisplayName: provider, Revision: 4}})
+				}
+				current.XAccounts = []XAccountCard{{Selection: XAccountSelection("social", 2), Status: service.XConnectionStatus{Username: "studio", Configured: true}}}
+				current.Webhooks = []models.WebhookEndpoint{{ID: "hook", Name: "hook", ProjectID: "first"}}
 				for _, name := range []string{"work", "personal"} {
 					current.NativeAccounts = append(current.NativeAccounts, service.NativeAccount{
 						Connection: channel.Connection{ID: name, Provider: "github", DisplayName: name, Enabled: true, Revision: 3},
@@ -355,5 +360,56 @@ func TestBrowserFunctional_GitHubConnectionDelete(t *testing.T) {
 		b.waitFor("success", `document.querySelector('[data-card-selected-count]').textContent`, "0 selected")
 		require.Len(t, calls, 1)
 		require.ElementsMatch(t, []string{"channel:account:3:work", "channel:account:3:personal"}, <-calls)
+	})
+}
+
+func TestBrowserFunctional_AllProjectsChannelBulkDelete(t *testing.T) {
+	calls := make(chan []string, 2)
+	url := serveChannelSettingsFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/channels/bulk", r.URL.Path)
+		assert.Equal(t, http.MethodDelete, r.Method)
+		assert.Equal(t, models.AllProjectsID, r.URL.Query().Get("project_id"))
+		var req struct {
+			IDs []string `json:"ids"`
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		calls <- req.IDs
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"deleted":9}`))
+	})
+	runComposerFocusCDP(t, chatNavigationChromePath(t), url+"/channels?project_id="+models.AllProjectsID, "all-channels", func(b *composerFocusCDP) {
+		b.waitFor("mixed selection", `String(document.querySelectorAll('#channels-container [data-card-selection-gutter] input:not(:disabled)').length)`, "9")
+		require.Equal(t, "ok", b.evaluate(`(()=>{
+			const q=s=>document.querySelector('#channels-container '+s);
+			q('[data-card-select-loaded]').click();
+			q('[data-card-delete-selected]').click();
+			const dialog=q('[data-card-bulk-confirm]');
+			if(!dialog.open||!dialog.textContent.includes('9 selected')||!dialog.textContent.includes('all assigned projects')||!dialog.textContent.includes('X accounts'))return 'incomplete confirmation';
+			q('[data-card-bulk-confirm-delete]').click();return dialog.open?'still open':'ok';
+		})()`))
+		b.waitFor("selection cleared", `document.querySelector('[data-card-selected-count]').textContent`, "0 selected")
+		require.Len(t, calls, 1)
+		require.ElementsMatch(t, []string{"channel:account:5:one", "channel:account:5:two", "channel:account:4:discord", "channel:account:4:telegram", "channel:account:4:email", "channel:account:3:work", "channel:account:3:personal", "channel:x:2:social", "hook"}, <-calls)
+	})
+}
+
+func TestBrowserFunctional_ChannelBulkCleanupWarning(t *testing.T) {
+	url := serveChannelSettingsFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/channels/bulk", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"local_deleted":true,"message":"Local deletion completed. Verify access on X."}`))
+	})
+	runComposerFocusCDP(t, chatNavigationChromePath(t), url+"/channels?project_id="+models.AllProjectsID, "cleanup-warning", func(b *composerFocusCDP) {
+		b.waitFor("selection", `String(!!document.querySelector('#channels-container [data-card-selection-gutter] input'))`, "true")
+		b.evaluate(`(()=>{
+			const list=document.querySelector('#channels-container');
+			window.oldXCard=list.querySelector('[data-channel-type=x][data-card-select-id]');
+			list.querySelector('[data-card-select-loaded]').click();
+			list.querySelector('[data-card-delete-selected]').click();
+			list.querySelector('[data-card-bulk-confirm-delete]').click();return 'confirmed';
+		})()`)
+		b.waitFor("cleanup warning", `document.querySelector('.toast-notification.alert-error .toast-message-container .text-sm')?.textContent || ''`, "Local deletion completed. Verify access on X.")
+		b.waitFor("list refreshed", `String(window.oldXCard && !window.oldXCard.isConnected && document.querySelector('[data-card-selected-count]')?.textContent==='0 selected')`, "true")
 	})
 }

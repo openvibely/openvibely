@@ -8,8 +8,8 @@ import (
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
-// Resolve every selection before changing any account. Manage rechecks the
-// project administrator, active assignment and revision at disconnect time.
+// Resolve every selection before changing any account. Each disconnect rechecks
+// the project administrator, active assignment and revision at commit time.
 func (h *Handler) selectedXAccounts(ctx context.Context, project string, selections []string) ([]service.XManage, error) {
 	if len(selections) == 0 {
 		return nil, nil
@@ -24,7 +24,7 @@ func (h *Handler) selectedXAccounts(ctx context.Context, project string, selecti
 	available := make(map[string]service.XManage)
 	for _, a := range accounts {
 		c := a.Connection
-		available[pages.XAccountSelection(c.ID, c.Revision)] = service.XManage{Operation: "disconnect", Connection: c.ID, Revision: c.Revision}
+		available[pages.XAccountSelection(c.ID, c.Revision)] = service.XManage{Project: a.CardProject, Operation: "disconnect", Connection: c.ID, Revision: c.Revision}
 	}
 	var out []service.XManage
 	for _, key := range selections {
@@ -38,10 +38,10 @@ func (h *Handler) selectedXAccounts(ctx context.Context, project string, selecti
 	return out, nil
 }
 
-func (h *Handler) disconnectXAccounts(ctx context.Context, project string, ops []service.XManage) error {
+func (h *Handler) disconnectXAccounts(ctx context.Context, ops []service.XManage) error {
 	var incomplete bool
 	for _, op := range ops {
-		result, err := h.xAccounts.Manage(h.projectRuntimePrincipalContext(ctx), project, op)
+		result, err := h.xAccounts.Manage(h.projectRuntimePrincipalContext(ctx), op.Project, op)
 		if err != nil {
 			return echo.NewHTTPError(409, "Could not complete X account removal. Refresh Channels.").SetInternal(err)
 		}
@@ -65,7 +65,7 @@ func (h *Handler) handleXRemove(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if err = h.disconnectXAccounts(ctx, project, ops); err != nil {
+	if err = h.disconnectXAccounts(ctx, ops); err != nil {
 		return err
 	}
 	return returnToChannels(c)
