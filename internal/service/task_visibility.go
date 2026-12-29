@@ -153,7 +153,7 @@ func (s *TaskService) changeObservedVisibility(ctx context.Context, observed *mo
 		}
 		running := models.TaskIsUserCancellable(current)
 		if current.Category == models.CategoryScheduled && current.Status == models.StatusPending {
-			running, err = s.scheduledRunPending(ctx, current)
+			running, err = s.repo.HasPendingAutomationDispatch(ctx, id)
 			if err != nil {
 				return false, err
 			}

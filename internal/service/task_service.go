@@ -289,9 +289,6 @@ func (s *TaskService) ListBoardByProjectWithCategorySorts(ctx context.Context, p
 			return nil, err
 		}
 	}
-	for i := range tasks {
-		s.markScheduledWorkerQueue(&tasks[i])
-	}
 	applog.Debugf("[task-svc] ListBoardByProjectWithCategorySorts returned %d tasks", len(tasks))
 	if models.IsAggregateProject(projectID) {
 		models.SortTasksWithCategorySorts(tasks, category, backlogSort, completedSort)
@@ -334,23 +331,7 @@ func (s *TaskService) BoardTask(ctx context.Context, projectID, id string) (*mod
 	} else if moved != 0 {
 		return s.repo.GetBoardTaskForProject(ctx, projectID, id)
 	}
-	s.markScheduledWorkerQueue(t)
 	return t, nil
-}
-
-// Run now goes directly to the worker pool without a calendar reservation.
-func (s *TaskService) markScheduledWorkerQueue(t *models.Task) {
-	if t.Category == models.CategoryScheduled && t.Status == models.StatusPending && !t.AutomationCapacityQueued && !t.WorkerCapacityQueued && s.workerSvc != nil {
-		t.WorkerCapacityQueued = s.workerSvc.hasPendingTask(t.ID)
-	}
-}
-
-func (s *TaskService) scheduledRunPending(ctx context.Context, t *models.Task) (bool, error) {
-	s.markScheduledWorkerQueue(t)
-	if t.WorkerCapacityQueued {
-		return true, nil
-	}
-	return s.repo.HasPendingAutomationDispatch(ctx, t.ID)
 }
 
 func (s *TaskService) normalizeActiveTerminalTasks(ctx context.Context, tasks []models.Task) (int, error) {
@@ -1240,6 +1221,29 @@ func (s *TaskService) RunTask(ctx context.Context, id string) error {
 		task.Category = models.CategoryActive
 	}
 
+	if task.Category == models.CategoryScheduled && !task.LegacySwarmParent() {
+		if s.workerSvc == nil {
+			return errors.New("worker service unavailable")
+		}
+		if s.workerSvc.runIdentities != nil {
+			ctx, err = s.workerSvc.submissionContext(ctx)
+			if err != nil {
+				return err
+			}
+			if err := s.workerSvc.checkRunPermission(ctx, *task); err != nil {
+				return err
+			}
+		}
+		admission, err := s.repo.ReserveScheduledRun(ctx, id)
+		if err != nil || admission == nil {
+			return err
+		}
+		s.workerSvc.ClearCancellationRequested(id)
+		s.resumeGoalStoppedByUser(ctx, id, "user")
+		s.workerSvc.SubmitReserved(admission.Task, admission.ExecutionID)
+		return nil
+	}
+
 	updated, err := s.repo.SetPendingIfNotRunningOrQueued(ctx, id)
 	if err != nil {
 		applog.Infof("[task-svc] RunTask guarded pending update error: %v", err)
@@ -1284,7 +1288,7 @@ func (s *TaskService) ObserveTaskCancellation(ctx context.Context, id string) (*
 		return nil, 0, err
 	}
 	if observed.Category == models.CategoryScheduled && observed.Status == models.StatusPending {
-		observed.WorkerCapacityQueued, err = s.scheduledRunPending(ctx, observed)
+		observed.WorkerCapacityQueued, err = s.repo.HasPendingAutomationDispatch(ctx, id)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -1350,7 +1354,7 @@ func (s *TaskService) cancelTaskLocked(ctx context.Context, id string) error {
 	}
 	pendingDispatch := false
 	if task.Status == models.StatusPending && task.Category == models.CategoryScheduled {
-		pendingDispatch, err = s.scheduledRunPending(ctx, task)
+		pendingDispatch, err = s.repo.HasPendingAutomationDispatch(ctx, id)
 		if err != nil {
 			applog.Infof("[task-svc] CancelTask error checking Automation dispatch id=%s: %v", id, err)
 			return err
