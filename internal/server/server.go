@@ -1425,11 +1425,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	baseURL := fmt.Sprintf("http://%s:%s", host, port)
 
 	if db, ok := localStores.ChannelConnections.(persistence.XStore); ok {
-		if cfg.AuthMode == auth.AuthModeDisabled {
-			if err := db.XBindLocalSenders(srvCtx); err != nil {
-				applog.Infof("[X] warning: could not bind existing senders to the local user: %v", err)
-			}
-		}
 		accounts := service.OpenXAccounts(srvCtx, db, xSvc, xCallbackURL(cfg, baseURL), func(existing bool) (string, error) {
 			return xGrantKey(cfg.AppDataDir, existing)
 		}, nil)

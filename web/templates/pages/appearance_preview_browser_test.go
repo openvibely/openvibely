@@ -279,7 +279,7 @@ func TestBrowserFunctional_PromptRailPreference(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"#chat", "prompt-rail-pref", func(b *composerFocusCDP) {
 		b.waitFor("preference ready", `String(!!window.selectOpenVibelyDisplay && document.readyState==='complete')`, "true")
-		b.waitFor("default rail", `openVibelyDisplay.get('promptRail')`, "default")
+		b.waitFor("default rail", `openVibelyDisplay.get('promptRail')`, "accent-end")
 		b.evaluate(`var railProbe=document.createElement('div');railProbe.className='ov-prompt-navigation';railProbe.innerHTML='<button class="ov-prompt-marker" data-hovered></button><button class="ov-prompt-marker" style="--prompt-progress:.65"></button><button class="ov-prompt-marker"></button>';document.body.append(railProbe);'ready'`)
 		for _, theme := range []string{"openvibely-indigo", "openvibely-midnight", "openvibely-light", "vscode-default-high-contrast", "vscode-default-high-contrast-light"} {
 			b.evaluate(`applyOpenVibelyTheme('` + theme + `', false); 'applied'`)
@@ -309,8 +309,9 @@ func TestBrowserFunctional_PromptRailPreference(t *testing.T) {
                 return 'true';
             })()`, "true")
 		}
+		b.evaluate(`document.querySelector('[data-display-pref="promptRail"][data-display-option="default"]').click(); 'selected'`)
 		b.call("Page.navigate", map[string]any{"url": server.URL + "?reload=1#chat"}, nil)
-		b.waitFor("rail style survives reload", `String(location.search.includes('reload=1') && document.readyState==='complete' && openVibelyDisplay.get('promptRail')==='accent-end' && !!document.querySelector('[data-display-pref="promptRail"][data-display-option="accent-end"][aria-pressed=true]'))`, "true")
+		b.waitFor("rail style survives reload", `String(location.search.includes('reload=1') && document.readyState==='complete' && openVibelyDisplay.get('promptRail')==='default' && !!document.querySelector('[data-display-pref="promptRail"][data-display-option="default"][aria-pressed=true]'))`, "true")
 	})
 }
 

@@ -14,8 +14,8 @@ import (
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+func newTaskProjectServer(t *testing.T) *catalogFixture {
+	t.Helper()
 	agents := []models.LLMConfig{{ID: "draft-model", Name: "Draft model", Model: "test-model", Provider: models.ProviderTest}}
 	projects := []models.Project{
 		{ID: "title-project-a", Name: "Project A"},
@@ -82,11 +82,51 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 			}
 			fmt.Fprint(w, render(NewTask(projects, project, agents, nil)))
 		case "/chat":
-			fmt.Fprint(w, `<div id="project-b-chat">Project B chat</div>`)
+			fmt.Fprint(w, render(ChatContent(agents, nil, "title-project-b", nil, nil, nil, false, false, 30)))
+		case "/p/demo":
+			fmt.Fprint(w, render(PluginPageContent(PluginPageView{
+				InstanceID: "demo", Title: "Demo", OwningProjectID: "title-project-a", AssetURL: "about:blank",
+				ChatAgents: agents, ChatTask: &models.Task{ID: "demo", ProjectID: "title-project-a"},
+			})))
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
 	}))
+	return server
+}
+
+func TestBrowserFunctional_ProjectTabComposerFocus(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := newTaskProjectServer(t)
+	defer server.Close()
+	runDedicatedComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=title-project-a", "project-composer-focus", func(b *composerFocusCDP) {
+		const projectA = `[data-project-tab="title-project-a"]`
+		const projectB = `[data-project-tab="title-project-b"]`
+		check := func(label, selector string) {
+			b.waitFor(label+" focus", `String(document.activeElement === document.querySelector('`+selector+`'))`, "true")
+			b.typeText("hello")
+			b.waitFor(label+" typing", `document.querySelector('`+selector+`').value`, "hello")
+		}
+		b.waitFor("board ready", `document.readyState`, "complete")
+		b.click(`a[hx-get^="/tasks/new"]`)
+		b.waitFor("new task ready", `location.pathname`, "/tasks/new")
+		b.click(projectB)
+		check("Chat", "#message-input")
+		b.click(projectA)
+		check("New Task", "#task-message-input")
+		b.evaluateAwait(`window.openVibelyNavigate('/p/demo?project_id=title-project-a').then(()=>'ok')`)
+		b.waitFor("page chat ready", `String(!!window.openVibelyPageChat)`, "true")
+		b.click(`[data-page-chat-toggle]`)
+		b.click(projectB)
+		b.waitFor("back to Chat", `location.pathname`, "/chat")
+		b.click(projectA)
+		check("restored side chat", "#page-side-chat [name=message]")
+	})
+}
+
+func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := newTaskProjectServer(t)
 	defer server.Close()
 
 	// In a reused incognito browser Chrome intermittently collects the pending
@@ -123,7 +163,7 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		b.waitFor("persistent title history listener installed", `String(window.openVibelyNewTaskTitleDraftLifecycleInstalled===true)`, "true")
 
 		b.click(`[data-project-tab="title-project-b"]`)
-		b.waitFor("switch to Project B", `location.pathname+':'+new URLSearchParams(location.search).get('project_id')+':'+String(!!document.getElementById('project-b-chat'))`, "/chat:title-project-b:true")
+		b.waitFor("switch to Project B", `location.pathname+':'+new URLSearchParams(location.search).get('project_id')+':'+String(!!document.getElementById('message-input'))`, "/chat:title-project-b:true")
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/new?project_id=title-project-b').then(function(){return 'navigated';})`)
 		b.waitFor("Project B new task form", `(function(){var root=document.querySelector('#task-detail-content');return String(!!(root && root.dataset.projectId==='title-project-b' && root.querySelector('input[name="title"]')))})()`, "true")
 		b.waitFor("Project B inherits the model without copying the message", `document.getElementById('task-message-input').value+':'+document.getElementById('task-thread-form-agent-id').value`, ":draft-model")
