@@ -130,3 +130,62 @@ func checkStartedChainChild(t *testing.T, promoted bool) {
 	require.Equal(t, 1, childCount)
 	require.False(t, strings.Contains(summary, "Edited child"))
 }
+
+func TestRegularChainHiddenChild(t *testing.T) {
+	for _, tc := range []struct {
+		name, category string
+		archive, trash bool
+	}{
+		{"archive", "active", true, false},
+		{"trash", "active", false, true},
+		{"trash from archive", "", true, true},
+		{"backlog", "backlog", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stores := teststores.New(t).Stores
+			ctx := testOrgContext(t)
+			workers := NewWorkerService(nil, 0, nil)
+			tasks := NewTaskService(stores.Tasks, stores.Attachments, workers)
+			llm := &LLMService{taskRepo: stores.Tasks, taskSvc: tasks}
+			project := &models.Project{Name: "Chain"}
+			require.NoError(t, stores.Projects.Create(ctx, project))
+			config := &models.ChainConfiguration{Enabled: true, Trigger: "on_completion", ChildCategory: tc.category}
+			parent := &models.Task{ProjectID: project.ID, Title: "Plan", Prompt: "Plan", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+			require.NoError(t, parent.SetChainConfig(config))
+			require.NoError(t, stores.Tasks.Create(ctx, parent))
+			child := workflow.BuildBlockedChild(*parent, config)
+			require.NoError(t, stores.Tasks.Create(ctx, child))
+			if tc.archive {
+				require.NoError(t, tasks.ArchiveTask(ctx, child.ID))
+			}
+			if tc.trash {
+				require.NoError(t, tasks.TrashTask(ctx, child.ID))
+			}
+			require.NoError(t, llm.triggerTaskChain(ctx, *parent, "Plan output"))
+			saved, err := stores.Tasks.GetByID(ctx, child.ID)
+			require.NoError(t, err)
+			require.NotNil(t, saved)
+			if tc.category == "backlog" {
+				require.NotNil(t, saved.ArchivedAt)
+				require.NotNil(t, saved.TrashedAt)
+				require.Equal(t, models.StatusBlocked, saved.Status)
+				require.Empty(t, workers.Submitted())
+				return
+			}
+			require.False(t, saved.Hidden())
+			require.Equal(t, models.CategoryActive, saved.Category)
+			require.Equal(t, models.StatusPending, saved.Status)
+			require.Equal(t, "Plan output", saved.Prompt)
+			select {
+			case submitted := <-workers.Submitted():
+				require.Equal(t, child.ID, submitted.ID)
+				require.False(t, submitted.Hidden())
+				claimed, err := stores.Tasks.ClaimTask(ctx, submitted.ID)
+				require.NoError(t, err)
+				require.True(t, claimed)
+			default:
+				t.Fatal("child was not submitted")
+			}
+		})
+	}
+}

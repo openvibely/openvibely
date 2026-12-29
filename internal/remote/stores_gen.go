@@ -685,6 +685,7 @@ var paramNames = map[string]map[string][]string{
 		"AcknowledgeTaskMoveImport":                        {"taskID", "transferID"},
 		"ActivateAllBacklog":                               {"projectID"},
 		"ActivateAutomationChainedTask":                    {"parent", "child", "event"},
+		"ActivateBlockedChild":                             {"child"},
 		"ActiveMergeConflictOwner":                         {"projectID"},
 		"AdmitScheduledCalendarOccurrence":                 {"schedule", "now", "next"},
 		"ApplyModelEffort":                                 {"taskID", "agent"},
@@ -5107,6 +5108,13 @@ func (s *TaskStore) ActivateAutomationChainedTask(ctx context.Context, a1 models
 		return
 	}
 	return s.local.ActivateAutomationChainedTask(ctx, a1, a2, a3)
+}
+
+func (s *TaskStore) ActivateBlockedChild(ctx context.Context, a1 *models.Task) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "ActivateBlockedChild", []any{a1}, func() []any { r0 = s.local.ActivateBlockedChild(ctx, a1); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.ActivateBlockedChild(ctx, a1)
 }
 
 func (s *TaskStore) ActiveMergeConflictOwner(ctx context.Context, a1 string) (r0 string, r1 error) {

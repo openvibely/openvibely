@@ -1374,13 +1374,13 @@ func (r *TaskRepo) saveTaskSettings(ctx context.Context, t *models.Task, base st
 }
 
 func (r *TaskRepo) Update(ctx context.Context, t *models.Task) error {
-	return r.updateTask(ctx, t, true, nil)
+	return r.updateTask(ctx, t, true, nil, false)
 }
 
 // UpdatePreservingTitle saves non-title changes without writing a stale title
 // captured before background naming (or an explicit rename) completed.
 func (r *TaskRepo) UpdatePreservingTitle(ctx context.Context, t *models.Task) error {
-	return r.updateTask(ctx, t, false, nil)
+	return r.updateTask(ctx, t, false, nil, false)
 }
 
 // UpdateTaskSettings applies only the settings changed by edit_task. A concurrent
@@ -1389,7 +1389,7 @@ func (r *TaskRepo) UpdateTaskSettings(ctx context.Context, before, task *models.
 	if before == nil || task == nil || before.ID != task.ID || before.ProjectID != task.ProjectID {
 		return persistence.ErrTaskEditConflict
 	}
-	return r.updateTask(ctx, task, false, before)
+	return r.updateTask(ctx, task, false, before, false)
 }
 
 // Keep the column list local. Only values are supplied by the task tool.
@@ -1450,7 +1450,15 @@ func taskSettingsUpdate(before, t *models.Task) (string, []any) {
 	return "UPDATE tasks SET " + strings.Join(set, ",") + " WHERE id=? AND project_id=?", append(args, t.ID, t.ProjectID)
 }
 
-func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle bool, before *models.Task) (result error) {
+// ActivateBlockedChild commits the handoff and any restoration together.
+func (r *TaskRepo) ActivateBlockedChild(ctx context.Context, child *models.Task) error {
+	if child.ParentTaskID == nil || child.Status != models.StatusPending {
+		return persistence.ErrTaskEditConflict
+	}
+	return r.updateTask(ctx, child, true, nil, true)
+}
+
+func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle bool, before *models.Task, chain bool) (result error) {
 	// Legacy callers mutate the two booleans on a loaded task. Treat them
 	// as input only when the canonical selection did not change.
 	if t.GitAutoAction != "" && (t.AutoMerge != (t.GitAutoAction == models.GitMerge && t.GitAutoTrigger != models.GitGoal) || t.AutoMergeOnGoalAchieved != (t.GitAutoAction == models.GitMerge && t.GitAutoTrigger == models.GitGoal)) {
@@ -1472,12 +1480,38 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 	if err := t.NormalizeGitSettings(); err != nil {
 		return err
 	}
+	var restored bool
 	defer func() {
+		if result == nil && chain {
+			t.ArchivedAt, t.TrashedAt = nil, nil
+			if restored {
+				r.visibilityChanged(ctx, t.ProjectID, t.ID)
+			}
+		}
 		if result == nil {
 			r.invalidateBoard(ctx, t.ID)
 		}
 	}()
-	apply := func(exec func(context.Context, string, ...interface{}) (sql.Result, error)) error {
+	apply := func(tx sqlExecutor) error {
+		exec := tx.ExecContext
+		if chain {
+			// Don't overwrite a child already started or detached during lineage resolution.
+			var hidden bool
+			err := tx.QueryRowContext(ctx, `SELECT archived_at IS NOT NULL OR trashed_at IS NOT NULL
+				FROM tasks WHERE id=? AND project_id=? AND parent_task_id=? AND status='blocked'`, t.ID, t.ProjectID, *t.ParentTaskID).Scan(&hidden)
+			if errors.Is(err, sql.ErrNoRows) || (hidden && t.Category != models.CategoryActive) {
+				return persistence.ErrTaskEditConflict
+			}
+			if err != nil {
+				return err
+			}
+			if hidden {
+				restored, err = reactivateHiddenTask(ctx, tx, t.ID)
+				if err != nil {
+					return err
+				}
+			}
+		}
 		if before != nil {
 			query, args := taskSettingsUpdate(before, t)
 			_, err := exec(ctx, query, args...)
@@ -1512,14 +1546,14 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 	}
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
 	if !slack {
-		if base, guarded := persistence.TaskEditBase(ctx, t.ID); guarded {
+		if base, guarded := persistence.TaskEditBase(ctx, t.ID); guarded && !chain {
 			return r.saveTaskSettings(ctx, t, base)
 		}
 		write := func(tx sqlExecutor) error {
 			if err := authorizeTaskWrite(ctx, tx, t, true); err != nil {
 				return err
 			}
-			return apply(tx.ExecContext)
+			return apply(tx)
 		}
 		if (before == nil || strings.TrimSpace(before.Prompt) != t.Prompt) && strings.Contains(t.Prompt, "](ov://user/") {
 			return r.writeMentionedPrompt(ctx, t.ID, t.Prompt, func(tx sqlExecutor, _ string) error { return write(tx) })
@@ -1542,7 +1576,7 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 				return persistence.ErrProjectDenied
 			}
 		}
-		if err := apply(tx.ExecContext); err != nil {
+		if err := apply(tx); err != nil {
 			return err
 		}
 		return projectAudit(ctx, tx, identity.ProjectID, identity.UserID, "slack.task_updated", t.ID, `{}`)
