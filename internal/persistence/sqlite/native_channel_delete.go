@@ -86,7 +86,10 @@ func removeNativeAccount(ctx context.Context, q sqlExecutor, project string, c c
 	if _, err := q.ExecContext(ctx, `UPDATE channel_runtime SET lease='',expires=0 WHERE connection_id=?`, c.ID); err != nil {
 		return err
 	}
-	if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET active=0,is_default=0,revision=revision+1,grant_revision=revision+1 WHERE connection_id=? AND active`, c.ID); err != nil {
+	// Retain the inactive GitHub selection until replacement. Clearing it here
+	// would make deletion indistinguishable from choosing None on a local checkout.
+	keepSelection := c.Provider == "github" && c.CredentialRef == "native:named"
+	if _, err := q.ExecContext(ctx, `UPDATE channel_assignments SET active=0,is_default=(is_default AND ?),revision=revision+1,grant_revision=revision+1 WHERE connection_id=? AND active`, keepSelection, c.ID); err != nil {
 		return err
 	}
 	if channel.IsBot(c.Provider) {
