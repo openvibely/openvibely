@@ -573,6 +573,17 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if offline && r.URL.Path == "/tasks/presence" && r.URL.Query().Get("project_id") == remoteProject {
+			mu.Lock()
+			missing := retired
+			mu.Unlock()
+			if missing {
+				fmt.Fprint(w, `{"missing":["third"]}`)
+			} else {
+				fmt.Fprint(w, `{"missing":[]}`)
+			}
+			return
+		}
 		if (sidebarHandoff || offline) && r.URL.Path == "/ui/project-catalog" {
 			mu.Lock()
 			ready := catalogReady
@@ -896,8 +907,15 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			refresh(false)
 			b.waitFor("only active remote project remains", `strip()`, local+","+remoteProject)
 			require.Equal(t, "true", b.evaluate(edited))
+			// The active project's subscription stays open while a background task is deleted offline.
+			require.Equal(t, "true", b.evaluate(`String(openVibelyTaskTabs.hasTask('third'))`))
+			mu.Lock()
+			retired = true
+			mu.Unlock()
+			const afterDeletion = "p1,pair,both,p2,r-bbbbbbbbbbbbbbbb-p2"
 			refresh(true)
-			b.waitFor("remote tasks return", `strip()`, connected)
+			b.waitFor("only surviving remote tasks return", `strip()`, afterDeletion)
+			require.Equal(t, "false", b.evaluate(`String(openVibelyTaskTabs.hasTask('third'))`))
 			require.Equal(t, "true", b.evaluate(edited))
 			refresh(false)
 			b.waitFor("remote project still selected", `strip()`, local+","+remoteProject)
@@ -906,7 +924,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.click(`#app_confirm_modal [data-confirm-accept]`)
 			b.waitFor("offline project hidden once inactive", `String(strip()==='p1,pair,p2' && location.search==='?project_id=p1' && !!document.querySelector('[data-project-tab=p1][aria-selected=true]'))`, "true")
 			refresh(true)
-			b.waitFor("reconnected project stays in the background", `String(strip()==='`+connected+`' && openVibelyTaskTabs.snapshot().selected==='project:p1')`, "true")
+			b.waitFor("reconnected project stays in the background", `String(strip()==='`+afterDeletion+`' && openVibelyTaskTabs.snapshot().selected==='project:p1')`, "true")
 			b.click(`[data-workspace-tab=both]`)
 			b.waitFor("both remote conversations loaded", `panes()`, "four,five")
 			refresh(false)
@@ -3176,7 +3194,7 @@ document.querySelector('a[data-nav-base="/tasks"]').click();'leave'`)
 	}
 	if offline {
 		require.Equal(t, 2, strings.Count(saved, `"kind":"split"`))
-		require.Contains(t, saved, `"task_id":"third"`)
+		require.NotContains(t, saved, `"task_id":"third"`)
 		return
 	}
 	if deletedSide == "structure" || rapidSwitch || taskMenu || deletedSide == "swarm-diff-reload" || deletedSide == "evicted-pane" || deletedSide == "project-visit" || deletedSide == "single-sidebar" || sidebarHandoff || sidebarDeletion || deletedSide == "sidebar-edit" || deletedSide == "sidebar-hover" || deletedSide == "panel-retry" || shortcutDuringSwitch || strings.HasPrefix(deletedSide, "delayed-title") || deletedSide == "new-task-drop" || deletedSide == "last-visited" || deletedSide == "navigation" || strings.HasPrefix(deletedSide, "settings-") {

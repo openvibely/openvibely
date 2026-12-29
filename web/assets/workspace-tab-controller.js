@@ -334,8 +334,11 @@
             for (const ref of refs) {
                 if (offline.has(ref.project_id) && !previous.has(ref.project_id)) host?.disconnectTask(ref.task_id);
             }
-            // Opening the project subscription also checks for missed deletions.
+            // New subscriptions check for missed deletions on open. The active
+            // project keeps its subscription while offline, so check it here.
             window.openVibelySyncProjectLiveTabs?.();
+            const active = window._sidebarSSE?.command?.project_id;
+            if (previous.has(active) && !offline.has(active)) revalidateProject(active);
             decorate();
             if (!hostElement?.isConnected || sidebarID || !selected().tasks?.some(ref => changed(ref.project_id))) return;
             if (window.openVibelyNavigationSelectionURL?.()) pendingRefreshHost = hostElement;
