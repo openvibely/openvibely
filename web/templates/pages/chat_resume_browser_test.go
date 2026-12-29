@@ -19,11 +19,12 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "reconnect", "draft", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-evicted", "reconnect", "draft", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
 			var requests atomic.Int32
+			var restoredFromServer atomic.Bool
 			release := make(chan struct{}, 1)
 
 			const groupID = "__repo_1234567890abcdef"
@@ -90,6 +91,9 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				id := r.URL.Query().Get("project_id")
+				if id == groupID && r.Header.Get("HX-History-Restore-Request") == "true" {
+					restoredFromServer.Store(true)
+				}
 				if cold && id == groupID {
 					select {
 					case <-release:
@@ -287,10 +291,15 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("draft retained", `document.querySelector('#shared-chat-form ov-editor')?.value || ''`, "keep my unsent message")
 				} else {
 					b.waitFor("remote conversation resumed", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
-					if mode == "switch" {
+					if mode == "switch" || mode == "switch-evicted" {
 						require.Equal(t, "1", b.evaluate(`String(history.length - beforeSwitch)`))
+						if mode == "switch-evicted" {
+							// Saving Cloud on Back evicts the previous empty page.
+							b.evaluate(`htmx.config.historyCacheSize = 1; 'limited'`)
+						}
 						b.evaluate(`history.back(); 'back'`)
 						b.waitFor("back restores empty Local Chat", `String(document.querySelector('#shared-chat-project')?.value === 'local-one' && document.querySelector('#shared-chat-composer')?.inert === false && document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending === 'false')`, "true")
+						require.Equal(t, mode == "switch-evicted", restoredFromServer.Load())
 						require.Equal(t, "local-one", b.evaluate(`document.querySelector('#shared-chat-form-project-select').dataset.currentValue`))
 						require.Equal(t, remoteID, b.evaluate(`localStorage.getItem('ov.composer.destination.`+groupID+`')`))
 						b.evaluate(`history.forward(); 'forward'`)

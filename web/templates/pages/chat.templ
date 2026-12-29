@@ -1937,9 +1937,16 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                                 if (hasDraft()) { showComposer(); return false; }
                                 var doc = new DOMParser().parseFromString(html, 'text/html');
                                 if (doc.querySelector('#chat-page-root')) {
-                                    // HTMX snapshots the outgoing form after this callback. Back
-                                    // should restore the empty conversation we just left.
-                                    if (emptyProject && pickedProject === project) destination.value = emptyProject;
+                                    // Save the outgoing destination in both the form and its URL.
+                                    // Back can then restore it even after HTMX evicts the form.
+                                    if (emptyProject && pickedProject === project && !restored) {
+                                        destination.value = emptyProject;
+                                        var previous = new URL(location.href);
+                                        previous.searchParams.set('chat_project', emptyProject);
+                                        history.replaceState(history.state, '', previous);
+                                        // Keep HTMX's snapshot key aligned with the replaced entry.
+                                        try { sessionStorage.setItem('htmx-current-path-for-history', previous.pathname + previous.search); } catch (_) {}
+                                    }
                                     return true;
                                 }
                                 if (doc.querySelector('#shared-chat-root')) {

@@ -1918,6 +1918,10 @@
                     var savedDestination = '';
                     try { if (destinationStorageKey) savedDestination = localStorage.getItem(destinationStorageKey) || ''; } catch (_) {}
                     var destination = usableDestination(savedDestination) ? savedDestination : projectSelect.dataset.defaultDestination;
+                    if (form.id === 'shared-chat-form') {
+                        var previous = new URLSearchParams(location.search).get('chat_project');
+                        if (previous && usableDestination(previous)) destination = previous;
+                    }
                     if (newTask && projectSelect.dataset.preferredServer !== preferredServer) {
                         preferredServer = projectSelect.dataset.preferredServer;
                         if (serverSelect && serverSelect.parentElement.querySelector('li[data-value="' + CSS.escape(preferredServer) + '"]')) {
