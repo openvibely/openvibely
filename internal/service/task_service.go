@@ -346,6 +346,16 @@ func (s *TaskService) markScheduledQueueWait(t *models.Task) {
 	}
 }
 
+// A queued task can acquire a schedule after submission. In that case only
+// the worker pool knows about the immediate run. Calendar and automation
+// requests can also be waiting for submission in the database.
+func (s *TaskService) scheduledRunPending(ctx context.Context, id string) (bool, error) {
+	if s.workerSvc != nil && s.workerSvc.hasPendingTask(id) {
+		return true, nil
+	}
+	return s.repo.HasPendingAutomationDispatch(ctx, id)
+}
+
 func (s *TaskService) normalizeActiveTerminalTasks(ctx context.Context, tasks []models.Task) (int, error) {
 	moved := 0
 	for _, task := range tasks {
@@ -1300,7 +1310,7 @@ func (s *TaskService) ObserveTaskCancellation(ctx context.Context, id string) (*
 		return nil, 0, err
 	}
 	if observed.Category == models.CategoryScheduled && observed.Status == models.StatusPending {
-		observed.WorkerCapacityQueued, err = s.repo.HasPendingAutomationDispatch(ctx, id)
+		observed.WorkerCapacityQueued, err = s.scheduledRunPending(ctx, id)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -1366,7 +1376,7 @@ func (s *TaskService) cancelTaskLocked(ctx context.Context, id string) error {
 	}
 	pendingDispatch := false
 	if task.Status == models.StatusPending && task.Category == models.CategoryScheduled {
-		pendingDispatch, err = s.repo.HasPendingAutomationDispatch(ctx, id)
+		pendingDispatch, err = s.scheduledRunPending(ctx, id)
 		if err != nil {
 			applog.Infof("[task-svc] CancelTask error checking Automation dispatch id=%s: %v", id, err)
 			return err

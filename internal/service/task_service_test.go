@@ -1204,6 +1204,63 @@ func TestTaskService_AttachingScheduleKeepsWaitingTaskOnBoard(t *testing.T) {
 	checkBoard(models.StatusRunning, false)
 }
 
+func TestTaskService_CancelAfterAttachingSchedule(t *testing.T) {
+	for _, action := range []string{"stop", "archive", "trash", "idle"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := testOrgContext(t)
+			env := teststores.New(t)
+			worker := newTestWorkerService(t)
+			svc := NewTaskService(env.Tasks, env.Attachments, worker)
+			task := &models.Task{ProjectID: "default", Title: "Waiting", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "review"}
+			require.NoError(t, env.Tasks.Create(ctx, task))
+			if action != "idle" {
+				move := persistence.ActiveLaneTaskMove{ID: task.ID, ExpectedCategory: task.Category, ExpectedStatus: task.Status}
+				require.NoError(t, svc.MoveTasksToActiveLane(ctx, task.ProjectID, []persistence.ActiveLaneTaskMove{move}, models.StatusPending))
+				require.Equal(t, 1, worker.QueueSize())
+			}
+			schedules := NewScheduleActionService(env.Tasks, env.Schedules, worker)
+			_, err := schedules.CreateAbsoluteForTask(ctx, CreateAbsoluteScheduleForTaskRequest{ProjectID: task.ProjectID, TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1})
+			require.NoError(t, err)
+			before, err := env.Schedules.ListByTask(ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, before, 1)
+			observed, cutoff, err := svc.ObserveTaskCancellation(ctx, task.ID)
+			require.NoError(t, err)
+			assert.Equal(t, action != "idle", models.TaskIsUserCancellable(observed))
+			switch action {
+			case "stop":
+				require.NoError(t, svc.CancelTaskObserved(ctx, observed, cutoff))
+			case "archive":
+				require.NoError(t, svc.ArchiveTask(ctx, task.ID))
+			case "trash":
+				require.NoError(t, svc.TrashTask(ctx, task.ID))
+			case "idle":
+				require.Error(t, svc.CancelTask(ctx, task.ID))
+			}
+			require.Zero(t, worker.QueueSize())
+			if action == "archive" || action == "trash" {
+				require.NoError(t, svc.RestoreTask(ctx, task.ID))
+			}
+			current, err := env.Tasks.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.CategoryScheduled, current.Category)
+			if action == "idle" {
+				require.Equal(t, models.StatusPending, current.Status)
+			} else {
+				require.Equal(t, models.StatusCancelled, current.Status)
+			}
+			after, err := env.Schedules.ListByTask(ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, after, 1)
+			require.Equal(t, before[0].ID, after[0].ID)
+			require.True(t, after[0].Enabled)
+			require.Equal(t, models.RepeatDaily, after[0].RepeatType)
+			require.NotNil(t, after[0].NextRun)
+			require.True(t, before[0].NextRun.Equal(*after[0].NextRun), "next run changed from %v to %v", before[0].NextRun, after[0].NextRun)
+		})
+	}
+}
+
 func TestTaskService_RunTask_ScheduledReservationSurvivesRestart(t *testing.T) {
 	env := teststores.New(t)
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
