@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func ch7BrowserSettings(t *testing.T, handle ...http.HandlerFunc) string {
+func serveChannelSettingsFixture(t *testing.T, handle ...http.HandlerFunc) string {
 	t.Helper()
 	projects := []models.Project{models.AllProjectsOption(), {ID: "first", Name: "Studio"}, {ID: "second", Name: "Remote"}}
 	view := defaultChannelsSettingsView("first")
@@ -85,16 +85,16 @@ func ch7BrowserSettings(t *testing.T, handle ...http.HandlerFunc) string {
 	return s.URL
 }
 
-func ch7BrowserViewport(b *composerFocusCDP, width int) {
+func setChannelSettingsViewport(b *composerFocusCDP, width int) {
 	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 760, "deviceScaleFactor": 1, "mobile": width < 500}, nil)
 }
 
-func TestCh7BrowserBulkLayout(t *testing.T) {
-	runComposerFocusCDP(t, chatNavigationChromePath(t), ch7BrowserSettings(t)+"/channels/permissions?project_id=first", "bulk-layout", func(b *composerFocusCDP) {
+func TestBrowserFunctional_ChannelPermissionsBulkLayout(t *testing.T) {
+	runComposerFocusCDP(t, chatNavigationChromePath(t), serveChannelSettingsFixture(t)+"/channels/permissions?project_id=first", "bulk-layout", func(b *composerFocusCDP) {
 		b.waitFor("permissions", `String(!!document.querySelector('.cp-field'))`, "true")
 		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(2)').click(); 'inbound'`)
 		for _, width := range []int{1280, 768, 375, 320} {
-			ch7BrowserViewport(b, width)
+			setChannelSettingsViewport(b, width)
 			assert.Equal(t, "ok", b.evaluate(`(()=>{
 				const q=s=>document.querySelector('[data-permissions] '+s),box=()=>q('.cp-check').getBoundingClientRect(),initial=box();
 				q('.cp-check').click();
@@ -113,12 +113,12 @@ func TestCh7BrowserBulkLayout(t *testing.T) {
 	})
 }
 
-func TestCh7BrowserConnectionLayout(t *testing.T) {
-	runComposerFocusCDP(t, chatNavigationChromePath(t), ch7BrowserSettings(t)+"/channels?project_id=first", "connection-layout", func(b *composerFocusCDP) {
+func TestBrowserFunctional_ChannelConnectionLayout(t *testing.T) {
+	runComposerFocusCDP(t, chatNavigationChromePath(t), serveChannelSettingsFixture(t)+"/channels?project_id=first", "connection-layout", func(b *composerFocusCDP) {
 		b.waitFor("render", `document.readyState`, "complete")
 		require.Equal(t, "outbound-targets", b.evaluate(`document.querySelector('[data-channel-type]').dataset.channelType`))
 		for _, width := range []int{1280, 768, 375, 320} {
-			ch7BrowserViewport(b, width)
+			setChannelSettingsViewport(b, width)
 			assert.Equal(t, "ok", b.evaluate(`(()=>{
 				const container=document.querySelector('#channels-container'),issues=[];
 				for(const card of container.querySelectorAll('[data-channel-type=slack]')) {
@@ -135,8 +135,8 @@ func TestCh7BrowserConnectionLayout(t *testing.T) {
 	})
 }
 
-func TestCh7BrowserAssignmentAndQueue(t *testing.T) {
-	url := ch7BrowserSettings(t, func(w http.ResponseWriter, r *http.Request) {
+func TestBrowserFunctional_ChannelAssignmentAndQueue(t *testing.T) {
+	url := serveChannelSettingsFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "first", r.URL.Query().Get("project_id"))
 		if r.URL.Path == "/channels/account" {
 			assert.Equal(t, "POST", r.Method)
@@ -179,7 +179,7 @@ func TestCh7BrowserAssignmentAndQueue(t *testing.T) {
 		b.waitFor("account conflict", `document.querySelector('#account-two output').textContent`, "Connection changed. Refresh and try again.")
 		require.Equal(t, "true", b.evaluate(`String(document.querySelector('#account-two [name=default]').checked&&!document.querySelector('#account-one [name=default]').checked)`))
 		b.evaluate(`document.querySelector('#account-two').close();'closed'`)
-		ch7BrowserViewport(b, 375)
+		setChannelSettingsViewport(b, 375)
 		b.evaluate(`window.queueErrors=[];window.addEventListener('error',e=>queueErrors.push(e.message));'watch'`)
 		b.click(`#channel-inbound [value=retry]`)
 		b.waitFor("stale retry", `document.querySelector('#channel-inbound output').textContent`, "Message or access changed. Refresh to check the latest status.")
@@ -192,8 +192,8 @@ func TestCh7BrowserAssignmentAndQueue(t *testing.T) {
 	})
 }
 
-func TestCh7BrowserNavigationAndKeyboard(t *testing.T) {
-	url := ch7BrowserSettings(t)
+func TestBrowserFunctional_ChannelSettingsNavigationAndKeyboard(t *testing.T) {
+	url := serveChannelSettingsFixture(t)
 	runComposerFocusCDP(t, chatNavigationChromePath(t), url+"/channels?project_id=first", "permission-nav", func(b *composerFocusCDP) {
 		b.waitFor("connections active", `String(!!document.querySelector('#appearance-settings-nav [data-nav-base="/channels"][aria-current=page]'))`, "true")
 		b.click(`#appearance-settings-nav [data-nav-base="/channels/permissions"]`)
@@ -210,7 +210,7 @@ func TestCh7BrowserNavigationAndKeyboard(t *testing.T) {
 		}
 		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(2)').click();'inbound'`)
 		for _, width := range []int{1280, 768, 375, 320} {
-			ch7BrowserViewport(b, width)
+			setChannelSettingsViewport(b, width)
 			b.evaluate(`document.querySelector('.cp-row:nth-child(2) .cp-check').focus();'focus'`)
 			key("Tab", 9, "")
 			require.Equal(t, "true", b.evaluate(`String(document.activeElement.matches('.cp-field[data-source-focus]')&&document.activeElement.getAttribute('aria-description').includes('Default list'))`))
@@ -235,10 +235,10 @@ func TestCh7BrowserNavigationAndKeyboard(t *testing.T) {
 	})
 }
 
-func TestNativeChannelBulkDeleteBrowser(t *testing.T) {
+func TestBrowserFunctional_ChannelBulkDelete(t *testing.T) {
 	calls := make(chan []string, 2)
 	var attempts atomic.Int32
-	url := ch7BrowserSettings(t, func(w http.ResponseWriter, r *http.Request) {
+	url := serveChannelSettingsFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/channels/bulk", r.URL.Path)
 		assert.Equal(t, "DELETE", r.Method)
 		assert.Equal(t, "first", r.URL.Query().Get("project_id"))

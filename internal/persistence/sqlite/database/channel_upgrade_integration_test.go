@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func ch7Check(t *testing.T, db *sql.DB, queries ...string) {
+func checkChannelUpgradeRows(t *testing.T, db *sql.DB, queries ...string) {
 	t.Helper()
 	for _, query := range queries {
 		var ok bool
@@ -20,30 +20,30 @@ func ch7Check(t *testing.T, db *sql.DB, queries ...string) {
 	}
 }
 
-func ch7MigrateTwice(t *testing.T, db *sql.DB, check func()) {
+func migrateChannelsTwice(t *testing.T, db *sql.DB, check func()) {
 	t.Helper()
 	for range 2 {
 		require.NoError(t, goose.Up(db, "."))
 		version, err := goose.GetDBVersion(db)
 		require.NoError(t, err)
 		require.EqualValues(t, latestMigrationVersion, version)
-		ch7Check(t, db, `SELECT count(*)=0 FROM pragma_foreign_key_check`, `SELECT integrity_check='ok' FROM pragma_integrity_check`)
+		checkChannelUpgradeRows(t, db, `SELECT count(*)=0 FROM pragma_foreign_key_check`, `SELECT integrity_check='ok' FROM pragma_integrity_check`)
 		check()
 	}
 }
 
-func TestCh7UpgradeClean(t *testing.T) {
+func TestChannelUpgradeCleanInstall(t *testing.T) {
 	goose.SetBaseFS(migrations.FS)
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "clean.db"))
-	ch7MigrateTwice(t, db, func() {
-		ch7Check(t, db, `SELECT count(*)=0 FROM channel_connections`, `SELECT count(*)=0 FROM channel_assignments`,
+	migrateChannelsTwice(t, db, func() {
+		checkChannelUpgradeRows(t, db, `SELECT count(*)=0 FROM channel_connections`, `SELECT count(*)=0 FROM channel_assignments`,
 			`SELECT count(*)=0 FROM channel_permissions`, `SELECT count(*)=0 FROM channel_verified_members`,
 			`SELECT count(*)=0 FROM channel_runtime`, `SELECT count(*)=0 FROM channel_mailboxes`, `SELECT count(*)=0 FROM x_grants`)
 	})
 }
 
-func TestCh7UpgradeLegacyBackupRestore(t *testing.T) {
+func TestChannelUpgradeLegacyBackupRestore(t *testing.T) {
 	dir := t.TempDir()
 	db := openMigrationFixture(t, 250, filepath.Join(dir, "legacy.db"))
 	require.NoError(t, goose.UpTo(db, ".", 262))
@@ -86,7 +86,7 @@ func TestCh7UpgradeLegacyBackupRestore(t *testing.T) {
 			require.NoError(t, db.QueryRow(`SELECT value FROM app_settings WHERE key=?`, key).Scan(&got))
 			require.Equal(t, value, got, key)
 		}
-		ch7Check(t, db,
+		checkChannelUpgradeRows(t, db,
 			`SELECT mapping_review=1 AND application_user_id='' FROM slack_authorized_users WHERE id='pending'`,
 			`SELECT count(*)=1 FROM channel_sender_migration_review WHERE original_id='pending'`,
 			`SELECT application_user_id='local-owner' AND verified_by='local-owner' FROM discord_sender_identities WHERE allowlist_id='verified'`,
@@ -97,7 +97,7 @@ func TestCh7UpgradeLegacyBackupRestore(t *testing.T) {
 	}
 	checkHead := func() {
 		checkLegacy()
-		ch7Check(t, db,
+		checkChannelUpgradeRows(t, db,
 			`SELECT count(*)=0 FROM channel_connections WHERE provider IN ('email','x','telegram','slack','discord') AND (enabled OR NOT legacy)`,
 			`SELECT count(*)=0 FROM channel_mailboxes`, `SELECT count(*)=0 FROM x_grants`,
 			`SELECT count(*)=0 FROM channel_permissions WHERE provider<>'webhook'`,
@@ -119,7 +119,7 @@ func TestCh7UpgradeLegacyBackupRestore(t *testing.T) {
 	backup := filepath.Join(dir, "backup.db")
 	_, err = db.Exec(`VACUUM INTO ?`, backup)
 	require.NoError(t, err)
-	ch7MigrateTwice(t, db, checkHead)
+	migrateChannelsTwice(t, db, checkHead)
 	require.NoError(t, db.Close())
 	data, err := os.ReadFile(backup)
 	require.NoError(t, err)
@@ -129,7 +129,7 @@ func TestCh7UpgradeLegacyBackupRestore(t *testing.T) {
 	version, err := goose.GetDBVersion(db)
 	require.NoError(t, err)
 	require.EqualValues(t, 262, version)
-	ch7Check(t, db, `SELECT count(*)=0 FROM sqlite_master WHERE name='channel_connections'`, `SELECT pat='fixture-pat' FROM user_github_connections WHERE user_id='local-owner'`)
+	checkChannelUpgradeRows(t, db, `SELECT count(*)=0 FROM sqlite_master WHERE name='channel_connections'`, `SELECT pat='fixture-pat' FROM user_github_connections WHERE user_id='local-owner'`)
 	checkLegacy()
-	ch7MigrateTwice(t, db, checkHead)
+	migrateChannelsTwice(t, db, checkHead)
 }

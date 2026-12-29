@@ -13,13 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func ch7Exec(t *testing.T, db *sql.DB, query string, args ...any) {
+func execChannelUpgradeSQL(t *testing.T, db *sql.DB, query string, args ...any) {
 	t.Helper()
 	_, err := db.ExecContext(t.Context(), query, args...)
 	require.NoError(t, err)
 }
 
-func ch7Bot(provider string) channel.Connection {
+func channelUpgradeBot(provider string) channel.Connection {
 	c := channel.Connection{ID: "imported-" + provider, Provider: provider, Scope: provider, Account: "900", OwnerKind: "organization", OwnerID: models.DefaultOrgID, CredentialRef: "channel_bots", Enabled: true, Revision: 1}
 	if provider == "slack" {
 		c.Scope, c.Account = "T900", "UBOT"
@@ -27,35 +27,35 @@ func ch7Bot(provider string) channel.Connection {
 	return c
 }
 
-func ch7LegacySender(t *testing.T, db *sql.DB, provider string, selected bool) {
+func seedLegacyChannelSender(t *testing.T, db *sql.DB, provider string, selected bool) {
 	t.Helper()
 	var selectProject string
 	switch provider {
 	case "slack":
-		ch7Exec(t, db, `INSERT INTO slack_authorized_users(id,slack_user_id,team_id,application_user_id) VALUES('a','U17','T900','local-owner');
+		execChannelUpgradeSQL(t, db, `INSERT INTO slack_authorized_users(id,slack_user_id,team_id,application_user_id) VALUES('a','U17','T900','local-owner');
 					INSERT INTO slack_sender_identities VALUES('a','T900','local-owner','local-owner');`)
 		selectProject = `INSERT INTO slack_user_projects(slack_team_id,slack_user_id,project_id) VALUES('T900','U17','default')`
 	case "discord":
-		ch7Exec(t, db, `INSERT INTO discord_authorized_users(id,discord_user_id,application_user_id) VALUES('a','17','local-owner');
+		execChannelUpgradeSQL(t, db, `INSERT INTO discord_authorized_users(id,discord_user_id,application_user_id) VALUES('a','17','local-owner');
 					INSERT INTO discord_sender_identities VALUES('a','local-owner','local-owner');`)
 		selectProject = `INSERT INTO discord_user_projects(discord_user_id,project_id) VALUES('17','default')`
 	case "telegram":
-		ch7Exec(t, db, `INSERT INTO telegram_authorized_users(telegram_user_id,application_user_id) VALUES(17,'local-owner');`)
+		execChannelUpgradeSQL(t, db, `INSERT INTO telegram_authorized_users(telegram_user_id,application_user_id) VALUES(17,'local-owner');`)
 		selectProject = `INSERT INTO telegram_user_projects(telegram_user_id,project_id) VALUES('17','default')`
 	}
 	if selected {
-		ch7Exec(t, db, selectProject)
+		execChannelUpgradeSQL(t, db, selectProject)
 	}
 }
 
-func TestCh7UpgradeSingleProject(t *testing.T) {
+func TestChannelUpgradeSingleProject(t *testing.T) {
 	for _, provider := range []string{"slack", "discord", "telegram"} {
 		t.Run(provider, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ch7LegacySender(t, db, provider, false)
+			seedLegacyChannelSender(t, db, provider, false)
 			s := NewChannelStore(db)
 			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
-			c := ch7Bot(provider)
+			c := channelUpgradeBot(provider)
 			review, err := s.ImportBot(ctx, c, []byte("synthetic-sealed"), "")
 			require.NoError(t, err)
 			require.Zero(t, review, "the aggregate workspace is not another eligible project")
@@ -66,34 +66,34 @@ func TestCh7UpgradeSingleProject(t *testing.T) {
 	}
 }
 
-func TestCh7UpgradeReassignedSenderHistory(t *testing.T) {
+func TestChannelUpgradeReassignedSenderHistory(t *testing.T) {
 	for _, provider := range []string{"slack", "discord", "telegram"} {
 		t.Run(provider, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
-			ch7LegacySender(t, db, provider, true)
+			seedLegacyChannelSender(t, db, provider, true)
 			s := NewChannelStore(db)
 			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 			// A sender was reassigned after the previous author left. Keep their original
 			// context for review, but never bind that task to the new principal.
-			ch7Exec(t, db, `INSERT INTO users(id,username,disabled) VALUES('previous','former',1);
+			execChannelUpgradeSQL(t, db, `INSERT INTO users(id,username,disabled) VALUES('previous','former',1);
 				INSERT INTO tasks(id,project_id,title,author_user_id,created_via,telegram_chat_id)
 				VALUES('old','default','old','previous',?1,17),('current','default','current','local-owner',?1,17),
 				('former','default','author only','previous',?1,17),('conflict','default','conflicting evidence','local-owner',?1,17)`, provider)
 			switch provider {
 			case "slack":
-				ch7Exec(t, db, `INSERT INTO slack_task_context(task_id,slack_team_id,slack_channel_id,slack_thread_ts,slack_user_id)
+				execChannelUpgradeSQL(t, db, `INSERT INTO slack_task_context(task_id,slack_team_id,slack_channel_id,slack_thread_ts,slack_user_id)
 					VALUES('old','T900','C10','100.001','U17'),('current','T900','C10','100.002','U17'),
 					('former','T900','C10','100.003','U17'),('conflict','T900','C10','100.004','U17');
 					INSERT INTO slack_task_provenance SELECT id,project_id,'T900','U17',CASE id WHEN 'conflict' THEN 'previous' ELSE author_user_id END FROM tasks WHERE id IN ('old','current','conflict')`)
 			case "discord":
-				ch7Exec(t, db, `INSERT INTO discord_task_context(task_id,discord_channel_id,discord_thread_id,discord_message_id,discord_user_id)
+				execChannelUpgradeSQL(t, db, `INSERT INTO discord_task_context(task_id,discord_channel_id,discord_thread_id,discord_message_id,discord_user_id)
 					VALUES('old','10','11','100','17'),('current','10','12','101','17'),
 					('former','10','13','102','17'),('conflict','10','14','103','17');
 					INSERT INTO discord_task_provenance SELECT id,project_id,'17',CASE id WHEN 'conflict' THEN 'previous' ELSE author_user_id END FROM tasks WHERE id IN ('old','current','conflict')`)
 			case "telegram":
-				ch7Exec(t, db, `INSERT INTO telegram_task_provenance SELECT id,17,CASE id WHEN 'conflict' THEN 'previous' ELSE author_user_id END FROM tasks WHERE id IN ('old','current','conflict')`)
+				execChannelUpgradeSQL(t, db, `INSERT INTO telegram_task_provenance SELECT id,17,CASE id WHEN 'conflict' THEN 'previous' ELSE author_user_id END FROM tasks WHERE id IN ('old','current','conflict')`)
 			}
-			c := ch7Bot(provider)
+			c := channelUpgradeBot(provider)
 			review, err := s.ImportBot(ctx, c, []byte("synthetic-sealed"), "")
 			require.NoError(t, err)
 			current, err := s.Origin(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "task", "current")
@@ -112,7 +112,7 @@ func TestCh7UpgradeReassignedSenderHistory(t *testing.T) {
 	}
 }
 
-func TestCh7UpgradeSenderAssignments(t *testing.T) {
+func TestChannelUpgradeSenderAssignments(t *testing.T) {
 	for _, provider := range []string{"slack", "discord", "telegram"} {
 		for _, mode := range []string{"auth-on", "auth-off"} {
 			for _, scenario := range []string{"selected", "ambiguous", "pending-review"} {
@@ -121,14 +121,14 @@ func TestCh7UpgradeSenderAssignments(t *testing.T) {
 					ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 					s := NewChannelStore(db)
 					s.SetEmailAuthOff(mode == "auth-off")
-					c := ch7Bot(provider)
-					ch7Exec(t, db, `INSERT INTO projects(id,name) VALUES('other','Other')`)
-					ch7LegacySender(t, db, provider, scenario != "ambiguous")
+					c := channelUpgradeBot(provider)
+					execChannelUpgradeSQL(t, db, `INSERT INTO projects(id,name) VALUES('other','Other')`)
+					seedLegacyChannelSender(t, db, provider, scenario != "ambiguous")
 					actor := models.BootstrapUserID
 					if mode == "auth-off" || scenario == "pending-review" {
 						actor = ""
-						ch7Exec(t, db, `DELETE FROM slack_sender_identities; DELETE FROM discord_sender_identities`)
-						ch7Exec(t, db, `UPDATE `+provider+`_authorized_users SET application_user_id='',mapping_review=?`, scenario == "pending-review")
+						execChannelUpgradeSQL(t, db, `DELETE FROM slack_sender_identities; DELETE FROM discord_sender_identities`)
+						execChannelUpgradeSQL(t, db, `UPDATE `+provider+`_authorized_users SET application_user_id='',mapping_review=?`, scenario == "pending-review")
 					}
 					review, err := s.ImportBot(ctx, c, []byte("fixture-sealed"), "")
 					require.NoError(t, err)
@@ -168,13 +168,13 @@ func TestCh7UpgradeSenderAssignments(t *testing.T) {
 	}
 }
 
-func TestCh7UpgradeManagedRecovery(t *testing.T) {
+func TestChannelUpgradeManagedRecovery(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
-	c := ch7Bot("telegram")
-	ch7LegacySender(t, db, c.Provider, true)
-	ch7Exec(t, db, `INSERT OR REPLACE INTO app_settings(key,value) VALUES ('send_message_allow_explicit_targets','true'),('send_message_allow_explicit_targets:default','false');
+	c := channelUpgradeBot("telegram")
+	seedLegacyChannelSender(t, db, c.Provider, true)
+	execChannelUpgradeSQL(t, db, `INSERT OR REPLACE INTO app_settings(key,value) VALUES ('send_message_allow_explicit_targets','true'),('send_message_allow_explicit_targets:default','false');
 		INSERT INTO channel_targets(id,project_id,platform,target_kind,name,target_id,thread_id,is_home) VALUES ('home','default','telegram','chat','room','-20','7',1)`)
 	s := NewChannelStore(db)
 	review, err := s.ImportBot(ctx, c, []byte("fixture-sealed"), "82")
@@ -201,13 +201,13 @@ func TestCh7UpgradeManagedRecovery(t *testing.T) {
 	require.NoError(t, s.Queue(owner, "reply", reply, time.Unix(1, 0)))
 	// Restore a consistent snapshot with a live lease and two outstanding actions.
 	backup := filepath.Join(t.TempDir(), "managed.db")
-	ch7Exec(t, db, `VACUUM INTO ?`, backup)
+	execChannelUpgradeSQL(t, db, `VACUUM INTO ?`, backup)
 	require.NoError(t, db.Close())
 	restored, err := sql.Open("sqlite", backup)
 	require.NoError(t, err)
 	defer restored.Close()
 	restored.SetMaxOpenConns(1)
-	ch7Exec(t, restored, `PRAGMA foreign_keys=ON`)
+	execChannelUpgradeSQL(t, restored, `PRAGMA foreign_keys=ON`)
 	s = NewChannelStore(restored)
 	_, err = s.ImportBot(ctx, c, []byte("stale"), "82")
 	require.NoError(t, err)
@@ -218,7 +218,7 @@ func TestCh7UpgradeManagedRecovery(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "93", cursor)
 	require.ErrorIs(t, s.Acquire(ctx, c, "second"), channel.ErrConflict)
-	ch7Exec(t, restored, `UPDATE channel_runtime SET expires=0 WHERE connection_id=?`, c.ID)
+	execChannelUpgradeSQL(t, restored, `UPDATE channel_runtime SET expires=0 WHERE connection_id=?`, c.ID)
 	require.NoError(t, s.Acquire(ctx, c, "second"))
 	require.ErrorIs(t, s.BotCheckpoint(ctx, c, "original", "101"), channel.ErrConflict)
 	var pending bool
@@ -236,7 +236,7 @@ func TestCh7UpgradeManagedRecovery(t *testing.T) {
 	require.NoError(t, s.Authorize(owner, queued))
 	_, _, err = s.Claim(ctx, "reply")
 	require.ErrorIs(t, err, channel.ErrUnavailable)
-	ch7Exec(t, restored, `UPDATE channel_connections SET enabled=0,revision=revision+1 WHERE id=?`, c.ID)
+	execChannelUpgradeSQL(t, restored, `UPDATE channel_connections SET enabled=0,revision=revision+1 WHERE id=?`, c.ID)
 	_, err = s.ImportBot(ctx, c, []byte("stale"), "82")
 	require.NoError(t, err)
 	_, err = s.Resolve(owner, "default", c.Provider, "")

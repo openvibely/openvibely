@@ -1,3 +1,5 @@
+//go:build loadtest
+
 package service
 
 import (
@@ -6,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -24,14 +27,14 @@ import (
 
 // Calls reaching the simulated provider are counted separately from queue attempts.
 // Hold a subscription lookup outside xfixture.API's lock to simulate one slow grant.
-type ch7LoadTransport struct {
+type channelLoadTransport struct {
 	*xfixture.API
 	slow, release                       chan struct{}
 	stall, timeout, outage              atomic.Bool
 	calls, streams, polls, posts, wrong atomic.Int64
 }
 
-func (f *ch7LoadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (f *channelLoadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	f.calls.Add(1)
 	id := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer access-")
 	switch path := req.URL.Path; {
@@ -61,14 +64,17 @@ func (f *ch7LoadTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return f.API.RoundTrip(req)
 }
 
-func TestCh7LoadSharedApp(t *testing.T) {
+func TestLoadSharedXAppAndBotQueues(t *testing.T) {
+	if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" {
+		t.Skip("Channel load testing is manual and local only")
+	}
 	const count = 100
 	env := teststores.New(t)
 	ctx, base, _, auth, project, _ := setupXServiceTestWithStores(t, env)
 	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	db := env.ChannelConnections.(persistence.XStore)
 	require.NoError(t, env.LLMConfigs.Create(ctx, &models.LLMConfig{Name: "Load", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
-	api := &ch7LoadTransport{API: &xfixture.API{Streams: make(chan *io.PipeWriter, 8)}, slow: make(chan struct{}), release: make(chan struct{})}
+	api := &channelLoadTransport{API: &xfixture.API{Streams: make(chan *io.PipeWriter, 8)}, slow: make(chan struct{}), release: make(chan struct{})}
 	api.Hook = func(req *http.Request) (int, string) {
 		switch {
 		case strings.HasSuffix(req.URL.Path, "/mentions"):
@@ -173,7 +179,7 @@ func TestCh7LoadSharedApp(t *testing.T) {
 			return true
 		}, 45*time.Second, 30*time.Millisecond, "waiting for all 100 checkpoints at %s", want)
 	}
-	finishBots := ch7LoadBots(t, ctx, x.router, project.ID)
+	finishBots := startBotQueueLoad(t, ctx, x.router, project.ID)
 	begin = time.Now()
 	write("100", "88")
 	write("101", "77")
@@ -286,12 +292,12 @@ func TestCh7LoadSharedApp(t *testing.T) {
 	}
 	require.ElementsMatch(t, want, got)
 	t.Logf("X effects=%d tasks=%d queued=%d API calls=%d polls=%d writes=%d wrong lookups=%d, zero duplicate or unintended effects", len(got), len(tasks), len(inputs), api.calls.Load(), api.polls.Load(), len(api.Writes), api.wrong.Load())
-	ch7LoadBudget(t, ctx, x, api, origins)
+	checkSharedAppLoadBudget(t, ctx, x, api, origins)
 }
 
 // Take identical balance snapshots after stopping the listeners. Concurrent
 // requests must reserve against the live shared balance before reaching HTTP.
-func ch7LoadBudget(t *testing.T, ctx context.Context, x *XAccounts, api *ch7LoadTransport, origins []channel.Origin) {
+func checkSharedAppLoadBudget(t *testing.T, ctx context.Context, x *XAccounts, api *channelLoadTransport, origins []channel.Origin) {
 	t.Helper()
 	const remaining = 7
 	first, err := x.db.XLoad(ctx, origins[0].ConnectionID)
@@ -336,7 +342,7 @@ func ch7LoadBudget(t *testing.T, ctx context.Context, x *XAccounts, api *ch7Load
 
 // Exercise the shared gateway boundary under the same SQLite load as the X
 // receivers. Each installation sees identical native IDs and has its own lease.
-func ch7LoadBots(t *testing.T, ctx context.Context, r *ChannelMessageRouter, project string) func() {
+func startBotQueueLoad(t *testing.T, ctx context.Context, r *ChannelMessageRouter, project string) func() {
 	t.Helper()
 	const events = 16
 	db := r.connections

@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCh7PermissionsSenderEditor(t *testing.T) {
+func TestChannelPermissionsSenderEditor(t *testing.T) {
 	h, _, _, env := setupTestHandlerWithStores(t)
 	owner := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"}
 	ctx := models.WithPrincipal(t.Context(), owner)
