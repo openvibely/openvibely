@@ -44,6 +44,7 @@ const (
 	TelegramSettingRichMessagesV2 = "telegram_rich_messages_v2"
 )
 
+var errTelegramFileTooLarge = errors.New("file too large")
 var telegramUploadsDir = "uploads" // same as handler's uploadsDir
 var telegramStreamInterval = 2 * time.Second
 
@@ -851,6 +852,9 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 				return channelChatIngressDownloadResult{}, nil
 			}
 			attCtx, imgAtts, chatAtts, err := s.downloadAndSaveTelegramAttachment(ctx, fileID, fileName, fileSize, mimeType)
+			if errors.Is(err, errTelegramFileTooLarge) {
+				failInbound(ctx, "attachment too large", true)
+			}
 			telegramImageAttachments = imgAtts
 			return channelChatIngressDownloadResult{AttachmentContext: attCtx, ImageAttachments: imgAtts, ChatAttachments: chatAtts}, err
 		},
@@ -1022,7 +1026,7 @@ func (s *TelegramService) downloadAndSaveTelegramAttachment(
 ) (string, []models.Attachment, []models.ChatAttachment, error) {
 	// Check file size limit
 	if fileSize > telegramMaxFileSize {
-		return "", nil, nil, fmt.Errorf("file too large (%d bytes, max %d)", fileSize, telegramMaxFileSize)
+		return "", nil, nil, fmt.Errorf("%w (%d bytes, max %d)", errTelegramFileTooLarge, fileSize, telegramMaxFileSize)
 	}
 
 	// Get file info from Telegram
@@ -1030,7 +1034,14 @@ func (s *TelegramService) downloadAndSaveTelegramAttachment(
 	bot := s.telegramBotWithContext(ctx)
 	tgFile, err := bot.GetFile(fileConfig)
 	if err != nil {
+		var apiErr *tgbotapi.Error
+		if errors.As(err, &apiErr) && apiErr.Code == http.StatusBadRequest && strings.EqualFold(apiErr.Message, "Bad Request: file is too big") {
+			return "", nil, nil, errTelegramFileTooLarge
+		}
 		return "", nil, nil, fmt.Errorf("failed to get file from Telegram: %w", err)
+	}
+	if tgFile.FileSize > telegramMaxFileSize {
+		return "", nil, nil, errTelegramFileTooLarge
 	}
 
 	// Download file
@@ -1074,7 +1085,7 @@ func (s *TelegramService) downloadAndSaveTelegramAttachment(
 
 	written, err := io.Copy(destFile, io.LimitReader(resp.Body, telegramMaxFileSize+1))
 	if written > telegramMaxFileSize {
-		err = fmt.Errorf("file too large")
+		err = errTelegramFileTooLarge
 	}
 	destFile.Close()
 	if err != nil {

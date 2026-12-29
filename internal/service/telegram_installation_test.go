@@ -557,7 +557,8 @@ func TestTelegramPollMissingModelRecovery(t *testing.T) {
 	require.Empty(t, calls)
 }
 
-func TestTelegramAttachmentRetryAfterCheckpointFailure(t *testing.T) {
+func telegramAttachmentFixture(t *testing.T, client tgbotapi.HTTPClient) (*TelegramService, *botSettings, context.Context, <-chan ChannelChatRunRequest) {
+	t.Helper()
 	oldDir := telegramUploadsDir
 	telegramUploadsDir = t.TempDir()
 	t.Cleanup(func() { telegramUploadsDir = oldDir })
@@ -567,7 +568,7 @@ func TestTelegramAttachmentRetryAfterCheckpointFailure(t *testing.T) {
 	r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
 	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
 	r.ConfigureConnections(db, channel.NewManager(2, db), db.Authorize)
-	defer r.manager.Shutdown(ctx)
+	t.Cleanup(func() { r.manager.Shutdown(ctx) })
 	r.OpenNative(nil, nil, "")
 	worker := channelTestWorker(env)
 	proto := NewTelegramPrototype(NewTaskService(env.Tasks, env.Attachments, worker), env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, env.ChatAttachments, nil, worker)
@@ -575,8 +576,77 @@ func TestTelegramAttachmentRetryAfterCheckpointFailure(t *testing.T) {
 	proto.SetThreadInputRepo(env.ThreadInputs)
 	calls := make(chan ChannelChatRunRequest, 2)
 	proto.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { calls <- req })
+	proto.installationClient = client
+	settings := &botSettings{values: telegramSettingsForBot("41").values}
+	c := channel.Connection{ID: "bot-41", Provider: "telegram", Scope: "telegram", Account: "41", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots", Revision: 1}
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, "default", c.ID, true, false, 0))
+	lease := settings.values["lease"]
+	require.NoError(t, db.Acquire(ctx, c, lease))
+	nativePolicy(t, ctx, db, "default", "telegram", nativeMode("inbound.sender", "all"), nativeMode("inbound.user", "all"))
+	svc, err := proto.NewInstallation(ctx, settings)
+	require.NoError(t, err)
+	settings.checkpoint = func(ctx context.Context, v string) error { return db.(botStore).BotCheckpoint(ctx, c, lease, v) }
+	return svc, settings, ctx, calls
+}
+
+func TestTelegramOversizedAttachmentReleasesChat(t *testing.T) {
+	client := telegramTestPrototype(func(req *http.Request, id, method string) (*http.Response, error) {
+		if method == "getFile" {
+			switch req.Form.Get("file_id") {
+			case "metadata":
+				return telegramTestResponse(fmt.Sprintf(`{"ok":true,"result":{"file_size":%d}}`, telegramMaxFileSize+1)), nil
+			case "rejected":
+				return telegramTestResponse(`{"ok":false,"error_code":400,"description":"Bad Request: file is too big"}`), nil
+			case "stream":
+				return telegramTestResponse(`{"ok":true,"result":{"file_path":"docs/large"}}`), nil
+			}
+		}
+		if req.URL.Path == "/file/bot41:fixture/docs/large" {
+			return telegramTestResponse(strings.Repeat("x", telegramMaxFileSize+1)), nil
+		}
+		t.Errorf("unexpected request %s", method)
+		return telegramTestResponse(`{"ok":false,"error_code":409}`), nil
+	}).installationClient
+	svc, settings, ctx, calls := telegramAttachmentFixture(t, client)
+	r := svc.channelMessageRouter
+	msg := &tgbotapi.Message{From: &tgbotapi.User{ID: 71}, Chat: &tgbotapi.Chat{Type: "private", ID: 71}}
+	for i, id := range []string{"declared", "metadata", "rejected", "stream"} {
+		msg.Document = &tgbotapi.Document{FileID: id, FileName: "large.txt"}
+		if id == "declared" {
+			msg.Document.FileSize = telegramMaxFileSize + 1
+		}
+		require.True(t, svc.receiveInstallationUpdate(ctx, i+1, msg, 0))
+	}
+	msg.Document = nil
+	msg.Text = "next message"
+	require.True(t, svc.receiveInstallationUpdate(ctx, 5, msg, 0))
+	now := time.Now().Add(time.Minute)
+	r.inboundNow = func() time.Time { return now }
+	process := func() bool {
+		return r.processInbound(t.Context(), settings.values["connection_id"], settings.values["lease"], svc.resumeTelegram)
+	}
+	for i := 0; i < 4; i++ {
+		require.True(t, process())
+		rows, err := r.InboundMessages(ctx, "default")
+		require.NoError(t, err)
+		require.Len(t, rows, 5)
+		require.Equal(t, "failed", rows[i].Status)
+		require.False(t, rows[i].Retryable)
+		require.Equal(t, "attachment too large", rows[i].Reason)
+	}
+	require.True(t, process())
+	select {
+	case call := <-calls:
+		require.Equal(t, "next message", call.Message)
+	case <-time.After(2 * time.Second):
+		t.Fatal("next message blocked")
+	}
+}
+
+func TestTelegramAttachmentRetryAfterCheckpointFailure(t *testing.T) {
 	available := false
-	proto.installationClient = telegramTestPrototype(func(r *http.Request, id, method string) (*http.Response, error) {
+	client := telegramTestPrototype(func(r *http.Request, id, method string) (*http.Response, error) {
 		if method == "getUpdates" && r.Form.Get("offset") == "0" {
 			return telegramTestResponse(`{"ok":true,"result":[{"update_id":1,"message":{"from":{"id":71},"chat":{"type":"private","id":71},"caption":"review","document":{"file_id":"stored-id","file_name":"note.txt","mime_type":"text/plain","file_size":7}}}]}`), nil
 		}
@@ -588,27 +658,23 @@ func TestTelegramAttachmentRetryAfterCheckpointFailure(t *testing.T) {
 		}
 		return telegramTestResponse(`{"ok":false,"error_code":409}`), nil
 	}).installationClient
-	settings := &botSettings{values: telegramSettingsForBot("41").values}
-	c := channel.Connection{ID: "bot-41", Provider: "telegram", Scope: "telegram", Account: "41", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots", Revision: 1}
-	require.NoError(t, db.Save(ctx, c, 0))
-	require.NoError(t, db.Assign(ctx, "default", c.ID, true, false, 0))
-	lease := settings.values["lease"]
-	require.NoError(t, db.Acquire(ctx, c, lease))
-	nativePolicy(t, ctx, db, "default", "telegram", nativeMode("inbound.sender", "all"), nativeMode("inbound.user", "all"))
-	svc, err := proto.NewInstallation(ctx, settings)
-	require.NoError(t, err)
+	svc, settings, ctx, calls := telegramAttachmentFixture(t, client)
+	r := svc.channelMessageRouter
+	db := r.connections
+	connection, lease := settings.values["connection_id"], settings.values["lease"]
+	checkpoint := settings.checkpoint
 	settings.checkpoint = func(context.Context, string) error { return channel.ErrConflict }
 	require.ErrorIs(t, svc.pollTelegramUpdates(t.Context(), 0), channel.ErrConflict)
 	pending, err := r.InboundMessages(ctx, "default")
 	require.NoError(t, err)
 	require.Len(t, pending, 1, "intake survives checkpoint failure")
 	require.Equal(t, 0, pending[0].Attempts)
-	settings.checkpoint = func(ctx context.Context, v string) error { return db.(botStore).BotCheckpoint(ctx, c, lease, v) }
+	settings.checkpoint = checkpoint
 	require.ErrorIs(t, svc.pollTelegramUpdates(t.Context(), 0), channel.ErrUnavailable)
-	offset, _, err := db.Checkpoint(ctx, c.ID)
+	offset, _, err := db.Checkpoint(ctx, connection)
 	require.NoError(t, err)
 	require.Equal(t, "2", offset)
-	require.True(t, r.processInbound(t.Context(), c.ID, lease, svc.resumeTelegram))
+	require.True(t, r.processInbound(t.Context(), connection, lease, svc.resumeTelegram))
 	pending, err = r.InboundMessages(ctx, "default")
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
@@ -616,7 +682,7 @@ func TestTelegramAttachmentRetryAfterCheckpointFailure(t *testing.T) {
 	require.Empty(t, calls)
 	available = true
 	require.NoError(t, r.ChangeInbound(ctx, "default", pending[0].ID, pending[0].Version, "retry"))
-	require.True(t, r.processInbound(t.Context(), c.ID, lease, svc.resumeTelegram))
+	require.True(t, r.processInbound(t.Context(), connection, lease, svc.resumeTelegram))
 	select {
 	case call := <-calls:
 		require.Contains(t, call.AttachmentContext, "note.txt")
