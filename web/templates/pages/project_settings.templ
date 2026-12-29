@@ -153,26 +153,31 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
 					<label class="label"><span class="label-text">Description</span></label>
 					<textarea name="description" class="textarea textarea-bordered" rows="2">{ project.Description }</textarea>
 				</div>
-				<div class="form-control mb-3">
-					<label class="label"><span class="label-text">Repository Source</span></label>
-					if localRepoPathEnabled {
-						<select id="edit-project-repo-source" name="repo_source" class="select select-bordered">
-							<option value="local" if projectRepoSource(project) == "local" { selected }>Local Path</option>
-							<option value="github" if projectRepoSource(project) == "github" { selected }>GitHub URL</option>
-						</select>
-					} else if projectRepoSource(project) == "github" {
-						<input type="hidden" id="edit-project-repo-source" name="repo_source" value="github"/>
-						<div class="text-sm text-base-content/70 bg-base-200 rounded-lg px-3 py-2">GitHub URL</div>
-					} else {
-						<select id="edit-project-repo-source" name="repo_source" class="select select-bordered">
-							<option value="local" selected>Local Path (existing)</option>
-							<option value="github">GitHub URL</option>
-						</select>
-						<label class="label">
-							<span class="label-text-alt opacity-70">Switch to GitHub URL to configure a remote repository, or keep the existing local path.</span>
-						</label>
+				<div class="project-defaults-fields" data-repo-settings>
+					<div class="form-control mb-3">
+						<label class="label"><span class="label-text">Repository Source</span></label>
+						if localRepoPathEnabled {
+							<select id="edit-project-repo-source" name="repo_source" class="select select-bordered">
+								<option value="local" if projectRepoSource(project) == "local" { selected }>Local Path</option>
+								<option value="github" if projectRepoSource(project) == "github" { selected }>GitHub URL</option>
+							</select>
+						} else if projectRepoSource(project) == "github" {
+							<input type="hidden" id="edit-project-repo-source" name="repo_source" value="github"/>
+							<div class="text-sm text-base-content/70 bg-base-200 rounded-lg px-3 py-2">GitHub URL</div>
+						} else {
+							<select id="edit-project-repo-source" name="repo_source" class="select select-bordered">
+								<option value="local" selected>Local Path (existing)</option>
+								<option value="github">GitHub URL</option>
+							</select>
+							<label class="label">
+								<span class="label-text-alt opacity-70">Switch to GitHub URL to configure a remote repository, or keep the existing local path.</span>
+							</label>
 						}
 					</div>
+					if project.RepoPath != "" || project.RepoURL != "" {
+						@projectAutoPRTarget(project.ID, project.AutoPRTargetURL)
+					}
+				</div>
 					if localRepoPathEnabled {
 						<div id="edit-project-local-fields" class="form-control mb-3" data-project-repo-fields hidden?={ projectRepoSource(project) != "local" }>
 						<div class="label justify-start gap-3 flex-wrap"><span class="label-text">Repository Path</span>
@@ -473,6 +478,9 @@ templ EditProjectDialog(project *models.Project, agents []models.LLMConfig, loca
                 var syncChanged = m.syncSettings?.changed;
                 var settingsChanged = syncChanged || currentSettings !== savedSettings || currentComputer !== savedComputer;
                 var previous = new URLSearchParams(savedSettings);
+                if (settings.get('auto_pr_target') === previous.get('auto_pr_target')) {
+                    settings.delete('auto_pr_target');
+                }
                 if (settings.get('max_workers') === previous.get('max_workers')) {
                     settings.delete('max_workers');
                 }
@@ -869,6 +877,7 @@ templ ProjectSettingsTabs(prefix string, showSync ...bool) {
   [data-project-panel="general"] .form-control > :is(.input, .select, .textarea) { flex-shrink: 0; }
   [data-project-panel="general"] .flex > .btn { flex-shrink: 0; }
   [data-project-panel="general"] .project-defaults-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+  [data-repo-settings] > :only-child { grid-column: 1 / -1; }
   [data-project-panel="general"] .project-defaults-fields .form-control { min-width: 0; }
   [data-project-panel="general"] .project-defaults-fields :is(.input, .select) { width: 100%; min-width: 0; }
   [data-project-panel="general"] .project-defaults-fields .label { justify-content: flex-start; gap: 0.375rem; }
@@ -990,4 +999,29 @@ templ ProjectDefaultsFields(prefix string, project *models.Project, agents []mod
    </div>
    }
   </div>
+}
+
+templ projectAutoPRTarget(projectID, upstream string) {
+	@gitTargetsScript()
+	{{ help := "Choose the repository for new automatic PRs. When you select the upstream parent, task branches stay on your fork. Existing PRs stay in their original repository. Auto-merge runs locally." }}
+	{{ if upstream != "" { help += " The saved repository is " + upstream } }}
+	<div class="form-control mb-3">
+		<div class="label">
+			<label for="edit-project-auto-pr-target" class="label-text">Auto-PR repository</label>
+			@projectPermissionHelp("Auto-PR repository", help)
+		</div>
+		<select id="edit-project-auto-pr-target" data-project={ projectID } data-upstream={ upstream } name="auto_pr_target" class="select select-bordered">
+			<option value="project" selected?={ upstream == "" }>Project repository</option>
+			<option value="upstream" selected?={ upstream != "" }>Upstream parent</option>
+		</select>
+		<script>
+		(function(select){
+		 const refresh=window.ovGitTargets({project:()=>select.dataset.project, select, saved:()=>select.dataset.upstream});
+		 const dialog=select.closest('dialog');
+		 dialog.addEventListener('toggle',()=>{if(dialog.open)refresh()});
+		 select.addEventListener('focus',()=>refresh({reload:true}));
+		 if(dialog.open) refresh();
+		})(document.currentScript.previousElementSibling);
+		</script>
+	</div>
 }

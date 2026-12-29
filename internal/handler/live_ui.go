@@ -43,6 +43,7 @@ func (h *Handler) uiRoutes() map[string]liveUIRoute {
 		"server_preferences":  {"GET", "/ui/task-server", h.readTaskServerPreferences},
 		"server_preference":   {"POST", "/ui/task-server", h.saveTaskServerPreference},
 		"servers":             {"GET", "/servers", h.Servers},
+		"git_targets":         {"GET", "/api/tasks/git-targets", h.GetGitTargets},
 		"git_settings":        {"GET", "/tasks/:taskId/worktree/action-settings", h.GetChangesActionSettings},
 		"git_save":            {"POST", "/tasks/:taskId/worktree/action-settings", h.SaveChangesActionSettings},
 		"git_branches":        {"GET", "/tasks/:taskId/worktree/action-branches", h.GetChangesActionBranches},
@@ -87,7 +88,7 @@ func (h *Handler) runUICommand(ctx context.Context, e *echo.Echo, session *http.
 	}
 	if cmd.Mode == "property" {
 		switch cmd.Fields.Get("field") {
-		case "category", "priority", "tag", "agent_id", "agent_definition_id", "git_auto_action", "git_auto_trigger", "merge_target_branch":
+		case "category", "priority", "tag", "agent_id", "agent_definition_id", "git_auto_action", "git_auto_trigger", "auto_pr_target", "merge_target_branch":
 		default:
 			return bad
 		}

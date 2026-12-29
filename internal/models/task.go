@@ -252,6 +252,7 @@ type Task struct {
 	WorktreeBranch           string       `json:"worktree_branch"`
 	GitAutoAction            string       `json:"git_auto_action,omitempty" enums:"off,merge,create_pr"`
 	GitAutoTrigger           string       `json:"git_auto_trigger,omitempty" enums:"completion,goal_achieved"`
+	AutoPRTargetURL          *string      `json:"auto_pr_target_url,omitempty"` // Nil inherits, empty selects the project repository.
 	GitAutoRun               string       `json:"git_auto_run,omitempty" swaggerignore:"true"`
 	GitAutoError             string       `json:"git_auto_error,omitempty"`
 	AutoMerge                bool         `json:"auto_merge"`

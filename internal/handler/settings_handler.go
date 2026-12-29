@@ -14,6 +14,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/config"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -149,6 +150,9 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 		}
 		if strings.HasPrefix(id, "channel:") {
 			provider := strings.TrimPrefix(id, "channel:")
+			if h.channelMessageRouter.ManagedBots() && channel.IsBot(provider) {
+				return echo.NewHTTPError(http.StatusBadRequest, "Select an individual connection")
+			}
 			resets, ok := channelBulkProviderResets(provider)
 			if !ok {
 				return echo.NewHTTPError(http.StatusBadRequest, "unsupported channel selection")
@@ -452,6 +456,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		webhookBase = h.remoteServerURL(ctx, resolvedProjectID)
 	}
 	channelView := pages.ChannelsSettingsView{
+		ManagedBots:            h.channelMessageRouter.ManagedBots() && !remoteProject,
 		NativeAvailable:        h.channelMessageRouter.NativeAvailable() && resolvedProjectID != "" && !models.IsAggregateProject(resolvedProjectID) && !remoteProject,
 		NativeAccounts:         h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(ctx), resolvedProjectID),
 		Projects:               projects,
@@ -506,6 +511,20 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		WebhooksHasMore:            webhooksHasMore,
 		ChannelTargets:             channelTargets,
 		SendMessageExplicitTargets: sendMessageExplicitTargets,
+	}
+	if channelView.ManagedBots {
+		if !models.IsAggregateProject(resolvedProjectID) {
+			rows, err := h.channelMessageRouter.InboundMessages(h.projectRuntimePrincipalContext(ctx), resolvedProjectID)
+			if err == nil {
+				channelView.ManageInbound = true
+				channelView.Inbound = inboundFailures(rows)
+				c.Response().Header().Set("Cache-Control", "no-store")
+			}
+		}
+		channelView.HasTelegramChannel = false
+		channelView.HasDiscordChannel = false
+		channelView.HasSlackChannel = false
+		channelView.TelegramToken = ""
 	}
 	if models.IsAggregateProject(resolvedProjectID) {
 		servers, _ := h.loadSavedServers(ctx)
@@ -1018,6 +1037,19 @@ func (h *Handler) handleSlackCallback(c echo.Context) error {
 	redirectURI := h.buildAbsoluteURL(c, "/channels/slack/callback")
 	code := c.QueryParam("code")
 	state := c.QueryParam("state")
+	if h.channelMessageRouter.ManagedBots() {
+		flow, ok := c.Get("channelFlow").(channelOAuthFlow)
+		if !ok {
+			return echo.NewHTTPError(400, "Slack connection could not be verified")
+		}
+		if err := flow.slack.Finish(c.Request().Context(), code, state); err != nil {
+			if errors.Is(err, service.ErrSlackReadScopes) {
+				return echo.NewHTTPError(400, err.Error())
+			}
+			return echo.NewHTTPError(400, "Slack connection could not be verified")
+		}
+		return c.Redirect(http.StatusSeeOther, "/channels?project_id="+url.QueryEscape(flow.project))
+	}
 	if err := h.slackSvc.HandleOAuthCallback(c.Request().Context(), code, state, redirectURI); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}

@@ -29,6 +29,20 @@ func TestLiveWebSocketBrowserByteReplayAndNativeTicketRecovery(t *testing.T) {
 		native bool
 		script string
 	}{
+		{name: "git_targets_use_shared_socket", script: `
+const path='/api/tasks/git-targets?project_id=fork';
+let http=0;
+window.fetch=async url=>{assert(url===path,'wrong fallback URL');http++;return Response.json({})};
+const read=()=>openVibelyJSON('git_targets',path);
+frame(sockets[0],{event:'ready',data:{ui_commands:'1',git_actions:'1',git_targets:'1'}});
+const response=read(), cmd=sockets[0].sent.at(-1);
+assert(cmd.op==='ui'&&cmd.mode==='git_targets'&&cmd.project_id==='fork'&&!cmd.task_id,'wrong target scope');
+frame(sockets[0],{id:cmd.id,event:'ui_result',data:{status:200,value:{project_default:'https://github.com/team/repo'}}});
+assert((await(await response).json()).project_default==='https://github.com/team/repo'&&!http,'target metadata missing');
+sockets[0].close();fireTimer(delay=>delay<1000);
+frame(sockets[1],{event:'ready',data:{ui_commands:'1',git_actions:'1'}});
+await read();assert(http===1,'server with manual Git commands only needs HTTP for Auto-PR targets');
+`},
 		{name: "git_settings_use_shared_socket", script: `
 let http=0;
 window.fetch=async()=>{http++;return new Response(null,{status:204})};

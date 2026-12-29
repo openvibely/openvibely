@@ -967,7 +967,8 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 	if h.llmSvc != nil {
 		opts.GenerateDraft = h.llmSvc.GenerateManualPR
 	}
-	result, mutationErr := h.newTaskPullRequestService().OpenForTaskValidated(ctx, project, task, opts, func() (*models.Project, *models.Task, error) {
+	publisher := h.newTaskPullRequestService().SetAutomationGraphService(h.automationGraphSvc)
+	result, mutationErr := publisher.OpenForTaskValidated(ctx, project, task, opts, func() (*models.Project, *models.Task, error) {
 		currentTask, loadErr := h.taskSvc.GetByID(ctx, a.TaskID)
 		if loadErr != nil || currentTask == nil {
 			eligibilityReason = "Task not found."

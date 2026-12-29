@@ -574,7 +574,7 @@
           }),
         );
       }
-      if (emailActors && !listOp) bulk.append('Email · Run as for Allow all', defaultActor);
+      if (emailActors && !listOp) bulk.append('Run as for Allow all', defaultActor);
       return;
     }
     operation(f.list ? 'Use defaults' : `Use default (${label(base.mode)})`, custom, (t) =>
@@ -592,7 +592,7 @@
     }
     if (emailActors) {
       items.push(el('small', 'Run as for Allow all'), defaultActor,
-        el('small', 'Requires signed email (DKIM). Any verified sender can trigger work under this user with Allow all.', 'block'));
+        el('small', p.provider === 'email' ? 'Requires signed email (DKIM). Any verified sender can trigger work under this user with Allow all.' : 'Any eligible sender can trigger work under this user with Allow all.', 'block'));
     }
     if (f.list) {
       operation(`Reset list to default (${base.count})`, customLists, (t) => stage('reset_list', {}, t));
@@ -656,6 +656,9 @@
         members.forEach((m, i) => {
           const row = el('div', null, 'cp-line');
           row.append(el('span', m.id));
+          if (p.direct_members && !multi && !rebind.has(m.id) && v.unverified_ids?.includes(m.id)) {
+            row.append(el('span', a.id ? 'Unverified · inactive' : 'Unverified on some accounts', 'text-warning'));
+          }
           if (emailActors && op !== 'remove') {
             const actor = actorPicker('Run as for ' + m.id, m.run_as);
             actor.onchange = () => {
@@ -664,7 +667,7 @@
             };
             row.append('Run as', actor);
           }
-          if (p.provider !== 'email' && key === 'inbound.sender' && op !== 'remove') {
+          if (p.provider !== 'email' && !p.direct_members && key === 'inbound.sender' && op !== 'remove') {
             const unverified = !multi && !rebind.has(m.id) && v.unverified_ids?.includes(m.id);
             const binding = el('output', unverified ? 'Unverified' : m.run_as ? userLabel(m.run_as) : 'Checking…');
             binding.setAttribute('aria-label', 'Run as for ' + m.id);

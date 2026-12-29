@@ -17,3 +17,7 @@ func ValidRepository(host, target string) bool {
 	h, name, ok := strings.Cut(target, "/")
 	return ok && host != "" && h == host && repoName.MatchString(name) && !strings.HasSuffix(name, "/.") && !strings.HasSuffix(name, "/..")
 }
+
+func IsBot(provider string) bool {
+	return provider == "telegram" || provider == "discord" || provider == "slack"
+}

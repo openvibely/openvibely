@@ -131,13 +131,14 @@ type AutomationStore interface {
 	GitHubIssueResourceForTask(ctx context.Context, projectID string, taskID string) (string, error)
 	GitHubIssueTaskProvenance(ctx context.Context, projectID string, taskID string) (*AutomationGitHubIssueTaskProvenance, error)
 	HasAutomationConfirmationInput(ctx context.Context, marker AutomationConfirmationInputMarker) (bool, error)
+	HasPullRequestReview(ctx context.Context, projectID string, automationID string, taskID string, resourceID string) (bool, error)
 	IsCurrentActiveBinding(ctx context.Context, projectID string, binding models.AutomationBinding) (bool, error)
 	LeaseNextDispatch(ctx context.Context, claimant string, now time.Time, lease time.Duration) (*models.AutomationDispatch, error)
 	ListAbandonedQueuedDispatches(ctx context.Context, limit int) ([]models.AutomationDispatch, error)
 	ListAutomationActivities(ctx context.Context, projectID string, automationID string, invocationID string, workItemID string, limit int, cursorValue string) (models.AutomationActivityPage, error)
 	ListAutomationInvocationNodeIDs(ctx context.Context, projectID string, automationID string, invocationID string, limit int) ([]string, error)
 	ListAutomationInvocations(ctx context.Context, projectID string, automationID string, limit int, cursorValue string) (models.AutomationInvocationPage, error)
-	ListAutomationPullRequests(ctx context.Context, projectID string, automationID string, limit int) ([]models.TaskPullRequest, error)
+	ListAutomationPullRequests(ctx context.Context, projectID string, automationID string, limit int) ([]models.AutomationPullRequest, error)
 	ListAutomationTransitions(ctx context.Context, projectID string, automationID string, invocationID string, workItemID string, limit int, cursorValue string) (models.AutomationTransitionPage, error)
 	ListAutomationWorkItems(ctx context.Context, projectID string, automationID string, status string, limit int, cursorValue string) (models.AutomationWorkItemPage, error)
 	ListAutomationsWithStaleExternalPullRequests(ctx context.Context, staleBefore time.Time, limit int) ([][2]string, error)
@@ -630,6 +631,8 @@ type TaskGoalStore interface {
 
 // TaskPullRequestStore persists task pull request records.
 type TaskPullRequestStore interface {
+	MarkAutomationRefreshed(ctx context.Context, automationID string, pull models.AutomationPullRequest) error
+	RefreshStateIfCurrent(ctx context.Context, automationID string, pull models.AutomationPullRequest, state, liveURL string) (bool, error)
 	GetPendingHead(ctx context.Context, taskID, repoURL, branch string) (string, error)
 	SavePendingHead(ctx context.Context, taskID, repoURL, branch, sha string) error
 	GetByTaskID(ctx context.Context, taskID string) (*models.TaskPullRequest, error)

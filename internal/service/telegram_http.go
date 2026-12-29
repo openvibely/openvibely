@@ -27,8 +27,9 @@ func (c telegramPollClient) Do(req *http.Request) (*http.Response, error) {
 // Wrap the HTTP client, not its transport: http.Client adds the credential-bearing
 // URL to transport errors. Sanitize before the Telegram library or callers see it.
 type telegramHTTPClient struct {
-	client tgbotapi.HTTPClient
-	token  string
+	client  tgbotapi.HTTPClient
+	token   string
+	managed bool
 }
 
 func newSafeTelegramBot(token string) (*tgbotapi.BotAPI, error) {
@@ -45,7 +46,15 @@ func newSafeTelegramBotWithClient(token string, client tgbotapi.HTTPClient) (*tg
 }
 
 func (c telegramHTTPClient) Do(req *http.Request) (*http.Response, error) {
-	resp, err := httpretry.DoRequest(c.client, req)
+	// The channel manager owns retry and throttling decisions. In particular, a
+	// lost response to a send cannot be replayed at the transport layer.
+	var resp *http.Response
+	var err error
+	if c.managed {
+		resp, err = c.client.Do(req)
+	} else {
+		resp, err = httpretry.DoRequest(c.client, req)
+	}
 	if err == nil {
 		return resp, nil
 	}

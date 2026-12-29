@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
@@ -259,6 +260,23 @@ func (h *Handler) saveOutboundTargetsDraft(c echo.Context, projectID string) err
 			}
 			if existing != nil && existing.ProjectID != projectID {
 				return echo.NewHTTPError(http.StatusNotFound, "Outbound target not found")
+			}
+		}
+		if h.channelMessageRouter.ManagedBots() && channel.IsBot(target.Platform) {
+			if len(connections) > 0 {
+				target.ConnectionID = strings.TrimSpace(connections[i])
+			}
+			if existing == nil || existing.ConnectionID != target.ConnectionID || existing.Platform != target.Platform || existing.TargetID != target.TargetID || existing.ThreadID != target.ThreadID || existing.TargetKind != target.TargetKind {
+				valid := false
+				for _, account := range h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(c.Request().Context()), projectID) {
+					if account.Connection.ID == target.ConnectionID && account.Connection.Provider == target.Platform && account.Connection.Enabled && account.Assignment.Active {
+						valid = true
+						break
+					}
+				}
+				if !valid {
+					return echo.NewHTTPError(400, "Select an assigned bot")
+				}
 			}
 		}
 		if target.Platform == "email" {

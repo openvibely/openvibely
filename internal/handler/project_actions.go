@@ -113,6 +113,75 @@ type projectUpdateResult struct {
 	ComputerUpdateFailed bool
 }
 
+// Pin the parent reported by GitHub. Unrelated edits preserve that URL even
+// when GitHub is offline. Publication checks the relationship again.
+func (h *Handler) projectAutoPRTarget(ctx context.Context, p *models.Project, choice string, changingRepo bool) (string, error) {
+	switch choice {
+	case "":
+		return p.AutoPRTargetURL, nil
+	case "project":
+		return "", nil
+	case "upstream":
+		if p.AutoPRTargetURL != "" {
+			return p.AutoPRTargetURL, nil
+		}
+	default:
+		if !strings.HasPrefix(choice, "upstream:") {
+			return "", errors.New("Invalid Auto-PR repository.")
+		}
+	}
+	if changingRepo {
+		return "", errors.New("Save the repository change before selecting its upstream parent.")
+	}
+	return h.upstreamPRTarget(ctx, p, choice)
+}
+
+func (h *Handler) resolveAutoPRTarget(ctx context.Context, projectID, choice string, saved *string) (*string, error) {
+	switch choice {
+	case "": // Older editors omit this field.
+		return saved, nil
+	case "inherit":
+		return nil, nil
+	case "project":
+		target := ""
+		return &target, nil
+	case "upstream":
+		if saved != nil && *saved != "" {
+			return saved, nil
+		}
+	default:
+		if !strings.HasPrefix(choice, "upstream:") {
+			return nil, statusErr(http.StatusBadRequest, "Invalid Auto-PR repository.")
+		}
+	}
+	project, err := h.projectSvc.GetByID(ctx, projectID)
+	if err != nil || project == nil {
+		return nil, statusErr(http.StatusBadRequest, "Could not load the project.")
+	}
+	target, err := h.upstreamPRTarget(ctx, project, choice)
+	if err != nil {
+		return nil, statusErr(http.StatusBadRequest, err.Error())
+	}
+	return &target, nil
+}
+
+// A replacement names the parent shown in the picker. Only GitHub supplies the URL.
+func (h *Handler) upstreamPRTarget(ctx context.Context, p *models.Project, selected string) (string, error) {
+	choices, _, err := h.changesRepositories(ctx, p)
+	if err != nil {
+		return "", errors.New("Could not verify the upstream repository. Check your GitHub connection and access to the fork and its parent.")
+	}
+	for _, choice := range choices {
+		if choice.Upstream {
+			if selected != "upstream" && !strings.EqualFold(selected, "upstream:"+choice.Name) {
+				return "", errors.New("The upstream parent changed. Reopen the repository picker and select it again.")
+			}
+			return choice.URL, nil
+		}
+	}
+	return "", errors.New("GitHub did not report an upstream parent for this repository.")
+}
+
 var actUpdateProject = defineAction("project.update", func(h *Handler, ctx context.Context, a projectEditArgs) (string, authz.Permission, error) {
 	return a.ProjectID, authz.Manage, nil
 }, func(h *Handler, ctx context.Context, a projectEditArgs) (projectUpdateResult, error) {
@@ -185,9 +254,14 @@ var actUpdateProject = defineAction("project.update", func(h *Handler, ctx conte
 			return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error()}, nil
 		}
 	}
-	// A destructive policy must never carry over to a different checkout.
+	// Repository policies and publication destinations belong to this checkout.
 	if changingRepo {
 		p.RepositorySync = models.RepositorySync{}
+		p.AutoPRTargetURL = ""
+	}
+	p.AutoPRTargetURL, err = h.projectAutoPRTarget(ctx, p, a.value("auto_pr_target"), changingRepo)
+	if err != nil {
+		return projectUpdateResult{Code: http.StatusBadRequest, Message: err.Error()}, nil
 	}
 	if a.Sync != nil {
 		if changingRepo {

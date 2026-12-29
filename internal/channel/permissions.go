@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,6 +55,7 @@ type FilterCounts struct {
 	CustomList int            `json:"custom_list"`
 }
 type Snapshot struct {
+	DirectMembers   bool                    `json:"direct_members,omitempty"`
 	RequireRunAs    bool                    `json:"require_run_as,omitempty"`
 	CanEditDefaults bool                    `json:"can_edit_defaults"`
 	Operations      []Capability            `json:"operations"`
@@ -139,6 +141,9 @@ func Fields(provider string) map[string]Field {
 			}
 			f["outbound."+k] = Field{[]string{"list", "all"}, true}
 		}
+	}
+	if provider == "telegram" {
+		f["inbound.user"] = Field{[]string{"off", "list", "all"}, true}
 	}
 	return f
 }
@@ -241,8 +246,9 @@ func (d Document) Apply(id string, e Edit, f Field) error {
 	return nil
 }
 
-// EmailActor resolves only explicit delegations. Never substitute the mailbox owner.
-func (d Document) EmailActor(id, sender string) string {
+// SenderActor resolves only explicit delegations. Never substitute the installation owner.
+func (d Document) EmailActor(id, sender string) string { return d.SenderActor(id, sender) }
+func (d Document) SenderActor(id, sender string) string {
 	v := d.Resolve(id, "inbound.sender", Fields("email")["inbound.sender"])
 	switch v.Mode {
 	case "all":
@@ -312,6 +318,9 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 			kind, target = a.Kind, a.Target
 		}
 		kind = policyKind(policyKind(kind, o.Conversation), target)
+		if o.Provider == "telegram" && kind == "chat" && !strings.HasPrefix(target, "-") {
+			kind = "user"
+		}
 		if o.Sender == "" || o.Provider != "email" && !gate("inbound."+kind, target) || o.Provider != "webhook" && !gate("inbound.sender", o.Sender) {
 			return admissionErr
 		}
@@ -321,7 +330,7 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 		if a.discordThreadReply() {
 			destination = o.AdmissionTarget
 		}
-		if o.Provider == "telegram" && a.Thread != "" && a.Operation == "send" {
+		if o.Provider == "telegram" && a.Thread != "" {
 			destination += ":" + a.Thread
 		}
 		// Check the same immutable issue payload on initial dispatch and approval.
@@ -335,6 +344,9 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 			return ErrUnavailable
 		}
 		kind := policyKind(a.Kind, destination)
+		if kind == "user" && (o.Provider == "slack" || o.Provider == "discord") && (a.Operation == "reply" || a.Operation == "ack") {
+			destination = o.Sender
+		}
 		if o.Provider == "x" {
 			switch a.Operation {
 			case "reply":
@@ -359,4 +371,20 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 		return ErrReview
 	}
 	return nil
+}
+
+// BotProof binds a successful adapter lookup to a specific configuration.
+// Proofs are internal request context, never decoded from browser changes.
+type BotProof struct {
+	Connection, Field, ID string
+	Revision              int64
+}
+type proofKey struct{}
+
+func WithBotProofs(ctx context.Context, proofs map[BotProof]bool) context.Context {
+	return context.WithValue(ctx, proofKey{}, proofs)
+}
+func HasBotProof(ctx context.Context, p BotProof) bool {
+	v, _ := ctx.Value(proofKey{}).(map[BotProof]bool)
+	return v[p]
 }

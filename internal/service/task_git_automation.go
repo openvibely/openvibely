@@ -158,6 +158,8 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 				return errors.New("Task or publication settings changed.")
 			}
 			publication := *t // workflow resolution may override the base and worktree path
+			// A repository edit may have committed just before BeginGitAction locked it.
+			publication.AutoPRTargetURL = fresh.AutoPRTargetURL
 			return ws.publishTaskBranch(ctx, p, &publication, issue, &draft)
 		}
 		if err := WithRepositoryMutation(p.RepoPath, publish); err != nil || draft.base == "" {
@@ -268,6 +270,24 @@ func (ws *WorktreeService) RecoverGitActions(ctx context.Context) error {
 	return nil
 }
 
+// DefaultAutoPRBranch resolves the Default branch choice for both the Git
+// settings editors and publication when a task has no explicit target.
+func DefaultAutoPRBranch(ctx context.Context, settings persistence.SettingsStore, project *models.Project) (string, error) {
+	if settings != nil {
+		branch, err := settings.Get(ctx, "worktree_merge_target")
+		if err != nil || branch != "" {
+			return branch, err
+		}
+	}
+	if sync := project.RepositorySync; sync.Trigger == models.SyncBeforeTask && sync.Branch != "" {
+		return sync.Branch, nil
+	}
+	if project.RepoPath == "" {
+		return "", nil
+	}
+	return GetDefaultBranchContext(ctx, project.RepoPath), nil
+}
+
 func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Project, t *models.Task, issue *persistence.AutomationGitHubIssueTaskProvenance, draft *prDraft) error {
 	s := ws.llmSvc
 	if s == nil || s.taskPullRequestRepo == nil || (issue != nil && s.githubIssueRuntime == nil) {
@@ -301,7 +321,16 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	if err != nil {
 		return errors.New("Could not check the linked PR.")
 	}
-	opts := OpenTaskPullRequestOptions{Base: t.MergeTargetBranch, automatic: true}
+	// Unchanged follow-ups need no local base. Issue workflows may still need
+	// to recover review registration for an already published commit.
+	if issue == nil && taskHeadAlreadyPublished(ctx, dir, existing) {
+		return nil
+	}
+	// The latest linked PR can be a manual publication to another destination.
+	opts := OpenTaskPullRequestOptions{Base: t.MergeTargetBranch, TargetRepoURL: p.AutoPRTargetURL, automatic: true}
+	if t.AutoPRTargetURL != nil {
+		opts.TargetRepoURL = *t.AutoPRTargetURL
+	}
 	runtime := githubIssueRuntimeOptions{GitHub: s.githubIssueRuntime, WorkerSvc: ws.gitWorker, ProjectID: p.ID, TaskRepo: ws.taskRepo, TaskID: t.ID, ExecutionID: t.GitAutoRun, AutomationRepo: s.automationRepo, ProjectRepo: ws.projectRepo}
 	runtime.GitHub = guardGitHubRuntimeProvider(runtime)
 	var req GitHubIssueActionRequest
@@ -326,21 +355,14 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 		opts.Base, opts.Draft, opts.IssueNumber, opts.IssueURL = req.Base, req.Draft, &req.IssueNumber, req.IssueURL
 		t.MergeTargetBranch = req.Base
 	}
-	if existing != nil {
-		if existing.PRNumber <= 0 || (opts.Base != "" && existing.BaseBranch != "" && opts.Base != existing.BaseBranch) {
-			return errors.New("Check the linked PR state and target branch.")
-		}
-		opts.followupPR = existing.PRNumber
-		if opts.Base == "" {
-			opts.Base = existing.BaseBranch
-		}
-		head, e := defaultRunGit(ctx, dir, nil, "rev-parse", "HEAD")
-		if issue == nil && e == nil && strings.TrimSpace(string(head)) == existing.PublishedHeadSHA && !existing.NeedsRepublish {
-			return nil
-		}
-	}
 	if opts.Base == "" {
-		opts.Base = GetDefaultBranchContext(ctx, p.RepoPath)
+		opts.Base, err = DefaultAutoPRBranch(ctx, ws.settingsRepo, p)
+		if err != nil {
+			return errors.New("Could not read the default Auto-PR branch.")
+		}
+		if draft.base != "" && draft.base != opts.Base {
+			return errors.New("The default Auto-PR branch changed. Review the target branch and retry.")
+		}
 	}
 	if opts.Base == "" || models.IsSelfTarget(t.WorktreeBranch, opts.Base) || models.ValidateGitTarget(opts.Base) != nil {
 		return errors.New("Select a valid target branch.")
@@ -388,9 +410,23 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	if err != nil || current == nil || current.GitAutoRun != t.GitAutoRun || current.Status != models.StatusRunning {
 		return errors.New("Task or publication settings changed.")
 	}
+	// A project edit during draft generation must not publish to a stale destination.
+	freshProject, err := ws.projectRepo.GetByID(ctx, p.ID)
+	if err != nil || freshProject == nil || freshProject.RepoPath != p.RepoPath || freshProject.RepoURL != p.RepoURL || (t.AutoPRTargetURL == nil && freshProject.AutoPRTargetURL != p.AutoPRTargetURL) {
+		return errors.New("Project repository or Auto-PR repository changed. Review Project Settings before retrying.")
+	}
 	result, err := NewTaskPullRequestService(runtime.GitHub, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
 	if errors.Is(err, errPublicationUnchanged) {
-		return nil
+		if issue == nil || existing == nil {
+			return nil
+		}
+		// Recover the published PR for this issue even if the default branch changed.
+		// A reused workflow PR has its own identity because View PR can point elsewhere.
+		if existing.ReusedReviewID == "" && (existing.IssueNumber == nil || *existing.IssueNumber != req.IssueNumber ||
+			existing.IssueURL != req.IssueURL) {
+			return nil
+		}
+		return resumeGitHubPullRequestReview(ctx, runtime, p, t, issue.AutomationID, req, existing)
 	}
 	if errors.Is(err, errReplacementDraftNeeded) {
 		return prepareDraft()

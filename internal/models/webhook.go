@@ -41,6 +41,7 @@ type WebhookTaskDefaults struct {
 	Goal            string              `json:"goal,omitempty"`
 	Tag             TaskTag             `json:"tag,omitempty"`
 	AgentID         string              `json:"agent_id,omitempty"`
+	AutoPRTargetURL *string             `json:"auto_pr_target_url,omitempty"` // Nil inherits, empty selects the project repository.
 	GitAutoTrigger  string              `json:"git_auto_trigger,omitempty"`
 	Swarm           *SwarmCreateOptions `json:"swarm,omitempty"`
 }

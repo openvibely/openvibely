@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,7 @@ type DiscordConnectionStatus struct {
 }
 
 type DiscordService struct {
+	installation *discordInstallation
 	localServiceGate
 	session                              *discordgo.Session
 	settingsRepo                         persistence.SettingsStore
@@ -206,16 +208,30 @@ func (s *DiscordService) SetDiscordUserProjectRepo(repo persistence.DiscordUserP
 func (s *DiscordService) IsRunning() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.installation != nil {
+		if !s.running || s.ctx == nil || s.ctx.Err() != nil || s.session == nil {
+			return false
+		}
+		s.session.RLock()
+		defer s.session.RUnlock()
+		return time.Since(s.session.LastHeartbeatAck) < 2*time.Minute
+	}
 	return s.running
 }
 
 func (s *DiscordService) runtimeStatus() (bool, string) {
+	if s.installation != nil {
+		return s.IsRunning(), ""
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.running, s.lastStartError
 }
 
 func (s *DiscordService) Start() error {
+	if s.installation != nil {
+		return channel.ErrUnavailable
+	}
 	if !s.startAllowed() {
 		return nil
 	}
@@ -269,6 +285,10 @@ func (s *DiscordService) Start() error {
 }
 
 func (s *DiscordService) Stop() {
+	if s.installation != nil {
+		s.StopInstallation()
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.running && s.session == nil {
@@ -361,23 +381,34 @@ func (s *DiscordService) handleMessageCreate(ctx context.Context, sess *discordg
 	if msg == nil || msg.Message == nil || msg.Author == nil {
 		return
 	}
-	botID := s.botUserID(ctx, sess)
+	var botID string
+	if s.installation != nil {
+		if sess == nil || sess != s.discordSession() || !discordID(msg.Author.ID) || !discordID(msg.ID) || !discordID(msg.ChannelID) || msg.WebhookID != "" || msg.GuildID != "" && !discordID(msg.GuildID) {
+			return
+		}
+		botID = s.installation.account
+	} else {
+		botID = s.botUserID(ctx, sess)
+	}
 	if msg.Author.ID == botID || msg.Author.Bot {
 		return
 	}
 	incoming := discordIncomingMessage{
-		BotID:           botID,
-		ChannelID:       msg.ChannelID,
-		ThreadID:        discordThreadID(msg.Message),
-		ParentChannelID: discordParentChannelID(sess, msg.ChannelID),
-		MessageID:       msg.ID,
-		GuildID:         msg.GuildID,
-		UserID:          msg.Author.ID,
-		Username:        discordDisplayName(msg.Author),
-		Text:            strings.TrimSpace(msg.Content),
-		IsDM:            discordIsDM(sess, msg.ChannelID, msg.GuildID),
-		Source:          "discord",
-		Attachments:     discordIncomingAttachmentsFromMessage(msg.Attachments),
+		BotID:       botID,
+		ChannelID:   msg.ChannelID,
+		MessageID:   msg.ID,
+		GuildID:     msg.GuildID,
+		UserID:      msg.Author.ID,
+		Username:    discordDisplayName(msg.Author),
+		Text:        strings.TrimSpace(msg.Content),
+		IsDM:        msg.GuildID == "",
+		Source:      "discord",
+		Attachments: discordIncomingAttachmentsFromMessage(msg.Attachments),
+	}
+	if s.installation == nil {
+		incoming.ThreadID = discordThreadID(msg.Message)
+		incoming.ParentChannelID = discordParentChannelID(sess, msg.ChannelID)
+		incoming.IsDM = discordIsDM(sess, msg.ChannelID, msg.GuildID)
 	}
 	if strings.TrimSpace(incoming.Text) == "" && len(msg.Attachments) > 0 {
 		incoming.Text = discordAttachmentPrompt(msg.Attachments)
@@ -395,8 +426,27 @@ func (s *DiscordService) handleMessageCreate(ctx context.Context, sess *discordg
 	if strings.TrimSpace(incoming.Text) == "" {
 		return
 	}
+	if s.installation != nil {
+		kind, target, guild, err := s.verifyDiscordConversation(ctx, msg.ChannelID, msg.Author.ID)
+		if err != nil || guild != msg.GuildID || (kind == "user") != incoming.IsDM || ctx.Err() != nil {
+			if ctx.Err() == nil && (err == nil || errors.Is(err, channel.ErrUnavailable)) {
+				s.recordDiscordDenial(ctx, msg.ID)
+			} else {
+				reportDiscordIntakeFailure(msg.ID)
+			}
+			return
+		}
+		if kind == "channel" && target != msg.ChannelID {
+			incoming.ParentChannelID = target
+			incoming.ThreadID = msg.ChannelID
+		}
+	}
 	if s.processIncomingMessageFn != nil {
 		s.processIncomingMessageFn(incoming)
+		return
+	}
+	if s.installation != nil {
+		s.processDiscordEvent(ctx, incoming)
 		return
 	}
 	go s.processIncomingMessage(incoming)
@@ -422,19 +472,18 @@ type discordIncomingAttachment struct {
 	FileName    string
 	ContentType string
 	Size        int
-	URL         string
-	ProxyURL    string
+	URL         string `json:"-"`
+	ProxyURL    string `json:"-"`
 }
 
 func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
+	s.processDiscordEvent(context.Background(), msg)
+}
+func (s *DiscordService) processDiscordEvent(parent context.Context, msg discordIncomingMessage) {
 	if msg.ChannelID == "" || msg.UserID == "" || strings.TrimSpace(msg.Text) == "" {
 		return
 	}
-	if s.taskRepo == nil || s.execRepo == nil || s.llmConfigRepo == nil || s.llmSvc == nil || s.taskSvc == nil || s.projectRepo == nil {
-		applog.Infof("[discord] incoming message ignored: service dependencies are not fully configured")
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), discordProcessTimeout)
+	ctx, cancel := context.WithTimeout(parent, discordProcessTimeout)
 	defer cancel()
 
 	kind, target := "channel", msg.ChannelID
@@ -444,53 +493,71 @@ func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
 		target = msg.ParentChannelID
 	}
 	event := botMessage{provider: "discord", scope: msg.GuildID, account: msg.BotID, sender: msg.UserID, conversation: msg.replyChannelID(), parent: msg.MessageID, kind: kind, target: target, id: msg.MessageID}
-	// Discord gateway callbacks have no per-message negative acknowledgement.
-	for attempt := 0; attempt < 3; attempt++ {
-		managed, done := s.channelMessageRouter.receiveBot(ctx, event, func(ctx context.Context, project string) (context.Context, error) {
-			ctx, err := s.senderPrincipalContext(ctx, msg.UserID)
+	if s.installation != nil {
+		// Discord uses the thread channel itself as the conversation. Parent
+		// identifies the message being answered, never the ordering key.
+		event.connection, event.lease = s.installation.id, s.installation.lease
+		payload, err := json.Marshal(msg)
+		if err != nil || ctx.Err() != nil || msg.BotID != s.installation.account || event.connection == "" || event.lease == "" {
+			reportDiscordIntakeFailure(msg.MessageID)
+			return
+		}
+		event.payload = payload
+		if _, done := s.channelMessageRouter.receiveBot(ctx, event, nil, nil); !done {
+			reportDiscordIntakeFailure(msg.MessageID)
+		}
+		return
+	}
+	if !s.discordHandoffReady() {
+		applog.Infof("[discord] incoming message ignored: service dependencies are not fully configured")
+		return
+	}
+	managed, _ := s.channelMessageRouter.receiveBot(ctx, event, func(ctx context.Context, project string) (context.Context, error) {
+		ctx, err := s.senderPrincipalContext(ctx, msg.UserID)
+		if err != nil {
+			return ctx, err
+		}
+		if s.requiresVerifiedDiscordIdentity() {
+			return s.authorizeSenderAction(ctx, project, msg.UserID)
+		}
+		if s.discordAuthRepo != nil {
+			ok, err := s.discordAuthRepo.IsAuthorizedAnywhere(ctx, msg.UserID)
 			if err != nil {
 				return ctx, err
 			}
-			if s.requiresVerifiedDiscordIdentity() {
-				return s.authorizeSenderAction(ctx, project, msg.UserID)
+			if !ok {
+				return ctx, authz.ErrDenied
 			}
-			if s.discordAuthRepo != nil {
-				ok, err := s.discordAuthRepo.IsAuthorizedAnywhere(ctx, msg.UserID)
-				if err != nil {
-					return ctx, err
-				}
-				if !ok {
-					return ctx, authz.ErrDenied
-				}
-			}
-			return ctx, nil
-		}, func(ctx context.Context) bool {
-			handed := false
-			s.ingestDiscordMessage(ctx, msg, func() { handed = true })
-			return handed
-		})
-		if !managed {
-			if attempt == 0 {
-				s.ingestDiscordMessage(ctx, msg, nil)
-			}
-			return
 		}
-		if done || attempt == 2 {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Duration(attempt+1) * time.Second):
-		}
+		return ctx, nil
+	}, func(ctx context.Context) bool {
+		handed := false
+		s.ingestDiscordMessage(ctx, msg, func() { handed = true })
+		return handed
+	})
+	if !managed {
+		s.ingestDiscordMessage(ctx, msg, nil)
 	}
 }
+
+func (s *DiscordService) discordHandoffReady() bool {
+	return s.taskRepo != nil && s.execRepo != nil && s.llmConfigRepo != nil && s.llmSvc != nil && s.taskSvc != nil && s.projectRepo != nil
+}
+
 func (s *DiscordService) ingestDiscordMessage(ctx context.Context, msg discordIncomingMessage, handoff func()) {
 	start := time.Now()
-	ctx, identityErr := s.senderPrincipalContext(ctx, msg.UserID)
-	if identityErr != nil {
-		applog.Infof("[discord] sender identity denied: %v", identityErr)
-		return
+	event, _ := ctx.Value(botDeliveryKey{}).(channel.Event)
+	if s.installation != nil {
+		if handoff == nil || !s.matchesDiscordAccount(event.Origin) || event.Origin.Sender != msg.UserID || event.Origin.Project == "" || event.Origin.Project != ctx.Value(botProjectKey{}) {
+			return
+		}
+	} else {
+		var identityErr error
+		ctx, identityErr = s.senderPrincipalContext(ctx, msg.UserID)
+		if identityErr != nil {
+			applog.Infof("[discord] sender identity denied: %v", identityErr)
+			return
+		}
 	}
 	projectID := s.getActiveProject(ctx, msg.UserID)
 	if projectID == "" {
@@ -530,6 +597,10 @@ func (s *DiscordService) ingestDiscordMessage(ctx context.Context, msg discordIn
 				return channelChatIngressDownloadResult{}, nil
 			}
 			attCtx, imgAtts, chatAtts, err := s.downloadDiscordAttachments(ctx, msg.Attachments)
+			if err != nil && s.installation != nil {
+				// Transport errors may contain the signed CDN URL.
+				err = errors.New("Discord attachment download failed")
+			}
 			return channelChatIngressDownloadResult{AttachmentContext: attCtx, ImageAttachments: imgAtts, ChatAttachments: chatAtts}, err
 		},
 		IncomingAttachmentsNeedVision: func() bool { return discordIncomingAttachmentsRequireVision(msg.Attachments) },
@@ -568,6 +639,7 @@ func (s *DiscordService) ingestDiscordMessage(ctx context.Context, msg discordIn
 			ReplyContext:       ChannelReplyContext{Source: models.TaskOriginDiscord, DiscordChannelID: msg.replyChannelID(), DiscordThreadID: msg.ThreadID, DiscordMessageID: msg.MessageID, DiscordUserID: msg.UserID},
 			RuntimeToolsForTask: func(taskID string) *llmcontracts.RuntimeTools {
 				return s.buildDiscordActionToolRuntimeForTask(projectID, taskID, discordActionContext{
+					origin:    event.Origin,
 					ChannelID: msg.replyChannelID(),
 					ThreadID:  msg.ThreadID,
 					MessageID: msg.MessageID,
@@ -755,6 +827,9 @@ func (s *DiscordService) getActiveProject(ctx context.Context, userID string) st
 	if project, ok := ctx.Value(botProjectKey{}).(string); ok {
 		return project
 	}
+	if s.installation != nil {
+		return ""
+	}
 	key := strings.TrimSpace(userID)
 	for {
 		s.mu.RLock()
@@ -836,10 +911,15 @@ func (s *DiscordService) populateActiveProject(key, projectID string, expectedGe
 
 func (s *DiscordService) buildDiscordActionToolRuntimeForTask(projectID, callerTaskID string, actionCtx discordActionContext, collector *channelActionSummaryCollector) *llmcontracts.RuntimeTools {
 	handlers := s.discordActionHandlersForTask(projectID, callerTaskID, actionCtx, collector)
-	return buildFullChannelActionToolRuntime(chatcontrol.SurfaceDiscord, handlers)
+	runtime := buildFullChannelActionToolRuntime(chatcontrol.SurfaceDiscord, handlers)
+	if s.installation != nil {
+		runtime.Definitions = slices.DeleteFunc(slices.Clone(runtime.Definitions), func(def llmcontracts.RuntimeToolDefinition) bool { return def.Name == "switch_project" })
+	}
+	return runtime
 }
 
 type discordActionContext struct {
+	origin    channel.Origin
 	ChannelID string
 	ThreadID  string
 	MessageID string
@@ -877,6 +957,10 @@ func (s *DiscordService) discordActionHandlersForTask(projectID, callerTaskID st
 		},
 	})
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelGoalActionHandlers(channelGoalActionHandlerOptions{ProjectID: projectID, TaskRepo: s.taskRepo, TaskGoalSvc: s.taskGoalSvc}))
+	router := s.channelMessageRouter
+	if s.installation != nil {
+		router = router.ForWork(callerTaskID)
+	}
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelThreadActionHandlers(channelThreadActionHandlerOptions{
 		Platform:        "discord",
 		ProjectID:       projectID,
@@ -892,10 +976,10 @@ func (s *DiscordService) discordActionHandlersForTask(projectID, callerTaskID st
 		QueuedTaskThreadPromoter: s.queuedTaskThreadPromoter,
 		OnTaskInputQueued:        s.taskSvc.notifyTaskInputQueued,
 		CompleteExecution:        channelCompletionFunc("discord", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
-		ChannelMessageRouter:     s.channelMessageRouter,
-		ReplyContext:             ChannelReplyContext{Source: models.TaskOriginDiscord, DiscordChannelID: actionCtx.ChannelID, DiscordThreadID: actionCtx.ThreadID, DiscordMessageID: actionCtx.MessageID, DiscordUserID: actionCtx.UserID},
+		ChannelMessageRouter:     router,
+		ReplyContext:             ChannelReplyContext{ConnectionID: actionCtx.origin.ConnectionID, Source: models.TaskOriginDiscord, DiscordChannelID: actionCtx.ChannelID, DiscordThreadID: actionCtx.ThreadID, DiscordMessageID: actionCtx.MessageID, DiscordUserID: actionCtx.UserID},
 		NewQueuedInput: func(_ *models.Task, runExecutionID, agentID string) *models.ThreadInput {
-			return &models.ThreadInput{DiscordChannelID: actionCtx.ChannelID, DiscordThreadID: actionCtx.ThreadID, DiscordMessageID: actionCtx.MessageID, DiscordUserID: actionCtx.UserID}
+			return &models.ThreadInput{ConnectionID: actionCtx.origin.ConnectionID, DiscordChannelID: actionCtx.ChannelID, DiscordThreadID: actionCtx.ThreadID, DiscordMessageID: actionCtx.MessageID, DiscordUserID: actionCtx.UserID}
 		},
 		FilterHistory: filterDiscordChatHistory,
 	}))
@@ -948,9 +1032,26 @@ func (s *DiscordService) discordActionHandlersForTask(projectID, callerTaskID st
 		ProjectID:          projectID,
 		ProjectRepo:        s.projectRepo,
 	}))
+	if s.installation != nil {
+		delete(handlers, "switch_project")
+		handlers["list_capabilities"] = func(context.Context, json.RawMessage) (string, error) {
+			actions := chatcontrol.ListForContext(models.ChatModeOrchestrate, chatcontrol.SurfaceDiscord)
+			actions = slices.DeleteFunc(actions, func(a chatcontrol.ActionSummary) bool { return a.Name == "switch_project" })
+			return formatChannelCapabilities(actions), nil
+		}
+	}
 	for name, handler := range handlers {
 		handlers[name] = func(ctx context.Context, input json.RawMessage) (string, error) {
-			authorized, err := s.authorizeSenderAction(ctx, projectID, actionCtx.UserID)
+			var authorized context.Context
+			var err error
+			if s.installation != nil {
+				if s.channelMessageRouter == nil || projectID != actionCtx.origin.Project || actionCtx.UserID != actionCtx.origin.Sender || s.ValidateDiscordOrigin(ctx, actionCtx.origin) != nil {
+					return "", authz.ErrDenied
+				}
+				authorized, err = s.channelMessageRouter.authorizeBotAction(ctx, actionCtx.origin)
+			} else {
+				authorized, err = s.authorizeSenderAction(ctx, projectID, actionCtx.UserID)
+			}
 			if err != nil {
 				return "", err
 			}
@@ -1002,11 +1103,11 @@ func (l DiscordThreadLookup) DiscordDMRecipient(ctx context.Context, id string) 
 	}
 	switch ch.Type {
 	case discordgo.ChannelTypeDM:
-		if len(ch.Recipients) == 1 && ch.Recipients[0] != nil && discordSnowflakePattern.MatchString(ch.Recipients[0].ID) {
+		if len(ch.Recipients) == 1 && ch.Recipients[0] != nil && discordID(ch.Recipients[0].ID) && ch.GuildID == "" && !ch.Recipients[0].Bot {
 			return ch.Recipients[0].ID, nil
 		}
 	case discordgo.ChannelTypeGuildText, discordgo.ChannelTypeGuildNews, discordgo.ChannelTypeGuildVoice, discordgo.ChannelTypeGuildStageVoice:
-		if ch.GuildID != "" {
+		if discordID(ch.GuildID) {
 			return "", nil
 		}
 	}
@@ -1027,7 +1128,7 @@ func (l DiscordThreadLookup) DiscordThreadParent(ctx context.Context, id string)
 var errDiscordBotTokenMissing = errors.New("discord bot token is not configured")
 
 func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, threadID, text string) SendMessageResult {
-	if !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
+	if s.installation != nil || !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
 		return beforeSendError("channel authorization required")
 	}
 	channelID = strings.TrimSpace(channelID)
@@ -1046,7 +1147,7 @@ func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, thr
 }
 
 func (s *DiscordService) SendOutboundDirectMessage(ctx context.Context, userID, text string) SendMessageResult {
-	if !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
+	if s.installation != nil || !s.channelMessageRouter.permitsSingletonSend(ctx, "discord") {
 		return beforeSendError("channel authorization required")
 	}
 	userID = strings.TrimSpace(userID)
@@ -1110,6 +1211,9 @@ func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text str
 }
 
 func (s *DiscordService) sendDiscordMessageToTarget(ctx context.Context, channelID, threadID, messageID, text string) (string, error) {
+	if s.installation != nil {
+		return "", channel.ErrUnavailable
+	}
 	if strings.TrimSpace(channelID) == "" || strings.TrimSpace(text) == "" {
 		return "", nil
 	}
@@ -1168,6 +1272,9 @@ func (s *DiscordService) sendDiscordMessageToTarget(ctx context.Context, channel
 }
 
 func (s *DiscordService) editOrSendDiscordMessage(channelID, editMessageID, replyMessageID, text string) error {
+	if s.installation != nil {
+		return channel.ErrUnavailable
+	}
 	if strings.TrimSpace(channelID) == "" || strings.TrimSpace(text) == "" {
 		return nil
 	}

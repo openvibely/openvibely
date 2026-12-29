@@ -130,6 +130,11 @@ func (r *ProjectAccessRepo) Update(ctx context.Context, actor string, p models.P
 		if err != nil {
 			return err
 		}
+		if p.OwnerUserID != old.OwnerUserID {
+			if err := revokeInboundIfDenied(ctx, tx, p.ProjectID, old.OwnerUserID); err != nil {
+				return err
+			}
+		}
 		p.OrgID = old.OrgID
 		audit := map[string]any{"before": old, "after": p}
 		if p.OwnerUserID != old.OwnerUserID && actor != old.OwnerUserID {
@@ -190,6 +195,11 @@ func setProjectMember(ctx context.Context, tx sqlExecutor, actorID, projectID, u
 	}
 	if err != nil {
 		return err
+	}
+	if role == "viewer" || role == "" {
+		if err := revokeInboundIfDenied(ctx, tx, projectID, userID); err != nil {
+			return err
+		}
 	}
 	details, err := json.Marshal(map[string]string{"before": previous, "after": role})
 	if err != nil {

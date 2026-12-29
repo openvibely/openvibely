@@ -14,6 +14,17 @@ import (
 // consuming an instruction. External reviewer trust is independent of the
 // application user who forwarded it, including for legacy anonymous inputs.
 func requireInputProvenance(ctx context.Context, tx sqlExecutor, inputID string) error {
+	if o, err := readChannelOrigin(ctx, tx, "input", inputID); err != nil {
+		return err
+	} else if channel.IsBot(o.Provider) && o.Assignment != 0 && managedBotOrigin(ctx, tx, o) {
+		var valid bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE id=? AND project_id=? AND channel_connection_id=? AND (source=? OR retry_source_execution_id<>'') AND author_user_id=?)`, inputID, o.Project, o.ConnectionID, o.Provider, o.Principal).Scan(&valid); err != nil || !valid {
+			return persistence.ErrProjectDenied
+		}
+		if err := requireBotDelegation(ctx, tx, o); err != nil {
+			return err
+		}
+	}
 	if err := requireEmailInput(ctx, tx, inputID); err != nil {
 		return err
 	}

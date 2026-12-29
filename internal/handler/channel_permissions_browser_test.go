@@ -364,3 +364,43 @@ func TestChannelPermissionsBrowserFilteredBulk(t *testing.T) {
 		require.Equal(t, want, a.Values["inbound.sender"].Mode, a.ID)
 	}
 }
+
+func TestBotInstallationPermissionsBrowser(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" || testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			h, e, _, env := setupTestHandlerWithStores(t)
+			p := createProject(t, h, "Studio")
+			actor := models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID}
+			ctx := models.WithPrincipal(t.Context(), actor)
+			db := env.ChannelConnections
+			router := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+			router.ConfigureConnections(db, nil, db.Authorize)
+			h.SetChannelMessageRouter(router)
+			require.NoError(t, db.Save(ctx, channel.Connection{ID: "bot", DisplayName: "First", Provider: provider, Scope: "app", Account: "44", CredentialRef: "channel_bots", OwnerKind: "organization", OwnerID: actor.OrgID, Enabled: true}, 0))
+			require.NoError(t, db.Assign(ctx, p.ID, "bot", true, false, 0))
+			o, err := db.Resolve(ctx, p.ID, provider, "bot")
+			require.NoError(t, err)
+			id := "100"
+			if provider == "slack" {
+				id = "U100"
+			}
+			// Stand in for native lookup in this browser-only fixture. No global allowlist.
+			require.NoError(t, db.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: id, RunAs: actor.UserID}, false))
+			checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
+ const id='`+id+`';Array.from(root.querySelectorAll('.cp-field')).find(b=>b.textContent.includes('Senders')).click();q('.cp-popup input').value=id;click('Add');
+ pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
+ `)
+			rows, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: provider}}, false)
+			require.NoError(t, err)
+			v := rows[0].Accounts[0].Values["inbound.sender"]
+			require.Equal(t, "off", v.Mode)
+			require.True(t, v.InheritsMode)
+			require.False(t, v.InheritsList)
+			require.Equal(t, []channel.Member{{ID: id, RunAs: actor.UserID}}, v.Members)
+		})
+	}
+}

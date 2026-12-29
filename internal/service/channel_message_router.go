@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -82,6 +83,7 @@ type outboundTelegramAuthorizedUserStore interface {
 }
 
 type ChannelMessageRouter struct {
+	inboundNow      func() time.Time
 	issueStore      persistence.AutomationStore
 	native          *NativeAccounts
 	xAccounts       *XAccounts
@@ -771,6 +773,12 @@ func validateOutboundUserDMTarget(platform, targetID string) error {
 
 func (r *ChannelMessageRouter) resolveAuthorizedDirectUserTarget(ctx context.Context, projectID, platform, userID string) (resolvedMessageTarget, error) {
 	userID = strings.TrimSpace(userID)
+	if r.ManagedBots() && channel.IsBot(platform) {
+		if err := validateOutboundUserDMTarget(platform, userID); err != nil {
+			return resolvedMessageTarget{}, err
+		}
+		return resolvedMessageTarget{Platform: platform, TargetKind: "user", TargetID: userID, DirectUser: true}, nil
+	}
 	store := r.authorizedUserStore(platform)
 	if store == nil {
 		return resolvedMessageTarget{}, fmt.Errorf("%s authorized-user store is not configured", platform)

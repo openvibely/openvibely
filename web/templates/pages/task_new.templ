@@ -745,7 +745,7 @@ templ NewTaskAdvancedOptions() {
 templ NewTaskDetails(agents []models.LLMConfig, agentDefs []persistence.AgentTaskUIOption, projectRows ...templ.Component) {
  <div class="min-w-0">
   @TaskDetailMetrics(&models.Task{Category:models.CategoryActive, Priority:2, AgentID: new("default")}, models.TaskExecutionMetrics{}, agents, "", projectRows...)
-  for _, field := range []struct{ Name, Value string }{{"agent_definition_id",""},{"category","active"},{"priority","2"},{"tag",""},{"goal",""},{"git_auto_action","off"},{"git_auto_trigger","completion"},{"merge_target_branch",""}} {
+  for _, field := range []struct{ Name, Value string }{{"agent_definition_id",""},{"category","active"},{"priority","2"},{"tag",""},{"goal",""},{"git_auto_action","off"},{"git_auto_trigger","completion"},{"auto_pr_target","inherit"},{"merge_target_branch",""}} {
    <input type="hidden" name={ field.Name } value={ field.Value } data-draft-property={ field.Name } form="task-thread-form"/>
   }
   @TaskAutoMergePanel(&models.Task{})

@@ -59,7 +59,7 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
     <select hidden data-changes-repo></select>
     @changesPickerButton(prefix + "-target-branch", "Target branch", "Branch")
     <select hidden data-changes-branch></select>
-    <p class="text-xs opacity-60 mt-2" data-changes-linked-note hidden>The linked PR keeps its original destination.</p>
+    <p class="text-xs opacity-60 mt-2" data-changes-linked-note hidden>Choose a repository or branch to publish another PR.</p>
    </div>
    <div class="inspector-section" role="tabpanel" id={ prefix + "-local-fields" } aria-labelledby={ prefix + "-local-tab" } data-changes-local-fields hidden>
     @changesPickerButton(prefix + "-local-branch", "Target branch", "Branch")
@@ -86,9 +86,7 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
       @components.TaskWorktreeMergeActionItem(task, action)
     }
    }
-   if taskPR == nil {
-    <button type="button" data-changes-pr-transport hx-post={ fmt.Sprintf("/tasks/%s/worktree/pull-request", task.ID) } hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content") } hx-swap="innerHTML" hx-disabled-elt="[data-changes-split] button">Create PR</button>
-   }
+   <button type="button" data-changes-pr-transport hx-post={ fmt.Sprintf("/tasks/%s/worktree/pull-request", task.ID) } hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content") } hx-swap="innerHTML" hx-disabled-elt="[data-changes-split] button">Create PR</button>
   </div>
  </div>
  <style>
@@ -222,7 +220,7 @@ templ changesSplitActionScript() {
    const find=s=>root.querySelector(s),primary=find('[data-changes-primary]'),toggle=find('[data-changes-settings-toggle]'),panel=find('[data-changes-settings]');
    const repo=find('[data-changes-repo]'),branch=find('[data-changes-branch]'),localBranch=find('[data-changes-local-branch]'),method=find('[data-changes-method]'),error=find('[data-changes-error]'),retry=find('[data-changes-retry]');
    const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/worktree/';
-   let settingsLoading=true,prefs=null,linkedTarget=null,choices=[],saveFailed=false,busy=false,saving=false,page=0,branchVersion=0,githubError='',localError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;
+   let settingsLoading=true,prefs=null,choices=[],saveFailed=false,busy=false,saving=false,page=0,branchVersion=0,githubError='',localError='',localVersion=0,localChecked='',localLoading=false,mergeAllowed=false,rebaseAllowed=false;
    const linked=root.dataset.linkedPr==='true',canLocal=root.dataset.localAvailable==='true';
    const composer=root.dataset.composerAction==='true';
    // The settings half already tracks its open state with aria-expanded.
@@ -303,6 +301,7 @@ templ changesSplitActionScript() {
     }else render();
    }};states.set(root,state);
    const linkedAction=find('[data-linked-pr-action]');
+   let viewLatest=linked;
    if(linkedAction)linkedAction.addEventListener('click',event=>{if(linkedAction.getAttribute('aria-disabled')==='true')event.preventDefault();});
    function updateGroup(locked=false){
     window.ovMenuController.updatePickerLoading(toggle,{
@@ -336,8 +335,10 @@ templ changesSplitActionScript() {
     const pr=prefs.mode==='pr',choice=choices.find(c=>c.url===prefs.repository),localValid=Array.from(localBranch.options).some(o=>o.value===prefs.local_branch),methodValid=Array.from(method.options).some(o=>o.value===prefs.method&&!o.disabled);
     find('[data-changes-pr-fields]').hidden=!pr;find('[data-changes-local-fields]').hidden=pr;
     root.querySelectorAll('[data-changes-mode]').forEach(button=>{const selected=button.dataset.changesMode===prefs.mode;button.tabIndex=selected?0:-1;button.setAttribute('aria-selected',String(selected));});
-    repo.value=linkedTarget?.repository||prefs.repository;const selectedBranch=linkedTarget?linkedTarget.branch:prefs.branch;if(!Array.from(branch.options).some(o=>o.value===selectedBranch)){const option=document.createElement('option');option.value=selectedBranch;option.textContent=selectedBranch||(linkedTarget?'See linked PR':'Select a branch');branch.append(option);}branch.value=selectedBranch;localBranch.value=prefs.local_branch;method.value=prefs.method;
-    repo.disabled=linked;branch.disabled=linked;find('[data-changes-linked-note]').hidden=!linked;
+    repo.value=prefs.repository;
+    if(!Array.from(branch.options).some(o=>o.value===prefs.branch))branch.add(new Option(prefs.branch||'Select a branch',prefs.branch));
+    branch.value=prefs.branch;localBranch.value=prefs.local_branch;method.value=prefs.method;
+    find('[data-changes-linked-note]').hidden=!viewLatest;
     for(const select of selects){
      const button=select.previousElementSibling;
      const text=select.selectedOptions[0]?.textContent||'Select '+button.dataset.changesPicker.toLowerCase();
@@ -347,11 +348,12 @@ templ changesSplitActionScript() {
      button.disabled=select.disabled||!select.options.length;
     }
     if(active===method)renderOptions();
-    const view=find('[data-linked-pr-action]');if(view)view.hidden=!pr;primary.hidden=pr&&linked;
+    const showLink=pr&&viewLatest;
+    if(linkedAction)linkedAction.hidden=!showLink;primary.hidden=showLink;
     const destinations={merge:'Merge into ',ff:'Fast-forward ',rebase:'Rebase onto ',squash:'Squash merge into '};
     primary.textContent=actionName(prefs);
     if(composer&&root.isConnected&&root.dataset.taskMerged!=='true'&&!saveFailed&&!saving){
-     labels.set(root.dataset.taskId,pr&&linked?view.textContent:primary.textContent);
+     labels.set(root.dataset.taskId,showLink?linkedAction.textContent:primary.textContent);
      if(labels.size>100)labels.delete(labels.keys().next().value);
     }
     primary.title=pr?(choice?choice.name+':'+prefs.branch:'Select a PR destination'):(destinations[prefs.method]||'Merge into ')+prefs.local_branch;
@@ -359,7 +361,7 @@ templ changesSplitActionScript() {
     if(root.dataset.taskRunning==='true')primary.title='Wait for the task to finish before '+(pr?'creating a pull request.':'merging or rebasing.');
     const checkingLocal=!pr&&localLoading,waiting=saving||checkingLocal;
     primary.disabled=root.dataset.taskRunning==='true'||busy||merging||saveFailed||(pr?(!choice||!prefs.branch):(root.dataset.taskMerged==='true'||!canLocal||!localValid||(!checkingLocal&&(!methodValid||localChecked!==prefs.local_branch||!mergeAllowed))));
-    root.dataset.primaryDisabled=String(pr&&linked?(linkedAction?.getAttribute('aria-disabled')==='true'):primary.disabled);
+    root.dataset.primaryDisabled=String(showLink?(linkedAction?.getAttribute('aria-disabled')==='true'):primary.disabled);
     primary.setAttribute('aria-busy',String(waiting||busy||merging));
     primary.setAttribute('aria-disabled',String(primary.disabled||waiting));
     if(!checkingLocal)delete root.dataset.revalidating;
@@ -379,7 +381,7 @@ templ changesSplitActionScript() {
     }
     render();
    });
-   function save(){saves.change(cacheKey,{snapshot:{...prefs}});}
+   function save(){viewLatest=false;saves.change(cacheKey,{snapshot:{...prefs}});}
    // Keep the selects as the source of values and change events. The nested
    // popover shares the settings controller so Escape dismisses one level.
    const selects=[repo,branch,localBranch,method];
@@ -457,7 +459,10 @@ templ changesSplitActionScript() {
    list.addEventListener('click',event=>{
     const row=event.target.closest('button');if(!row||!active)return;
     const select=active;closeOptions(true);
-    if(row.value===select.value)return;
+    if(row.value===select.value){
+     if(viewLatest && (select===repo||select===branch)){viewLatest=false;render();}
+     return;
+    }
     select.value=row.value;select.dispatchEvent(new Event('change',{bubbles:true}));
    });
    search.addEventListener('input',()=>{list.scrollTop=0;renderOptions();});
@@ -486,7 +491,7 @@ templ changesSplitActionScript() {
    }
    branchRetry.addEventListener('click',loadBranches);
    async function loadBranches(){
-    if(!root.isConnected||active!==branch||!hasMore||loading||linked||!prefs?.repository)return;
+    if(!root.isConnected||active!==branch||!hasMore||loading||!prefs?.repository)return;
     const version=branchVersion,next=page+1,added=[];
     if(document.activeElement===branchRetry)search.focus({preventScroll:true});
     loading=true;branchError='';branchRetry.hidden=true;status.textContent='Loading branches…';
@@ -563,9 +568,8 @@ templ changesSplitActionScript() {
     settingsLoading=true;updateGroup();retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{
     const data=await request('git_settings',endpoint+'action-settings');
     if(version!==loadVersion||!root.isConnected)return;
-    saveFailed=false;prefs=data.preferences;choices=data.repositories||[];linkedTarget=data.linked_pr||null;githubError=data.github_error||'';
+    saveFailed=false;prefs=data.preferences;choices=data.repositories||[];githubError=data.github_error||'';
     if(linked)prefs.mode='pr';
-    if(linkedTarget&&!choices.some(c=>c.url===linkedTarget.repository))choices.push({url:linkedTarget.repository,name:linkedTarget.repository.replace(/^https:\/\//,''),default_branch:linkedTarget.branch});
     fill(repo,choices.map(c=>({value:c.url,label:c.name})));
     if(prefs.repository&&!choices.some(c=>c.url===prefs.repository)){const option=document.createElement('option');option.value=prefs.repository;option.textContent=prefs.repository.replace(/^https:\/\//,'')+' · Unavailable';option.disabled=true;repo.append(option);}
     fill(localBranch,data.local_branches.map(name=>({value:name,label:name})));
@@ -581,11 +585,12 @@ templ changesSplitActionScript() {
    state.update=next=>{
     if(preview){if(next&&!linked){preview=next;render();}return;}
     if(saving||saveFailed||busy)return;
-    if(!next||!prefs||settingsLoading||linked||
+    if(!next||!prefs||settingsLoading||
        (next.mode==='pr'&&!choices.some(c=>c.url===next.repository))||
        (next.mode==='local'&&!Array.from(localBranch.options).some(o=>o.value===next.local_branch)))return load();
     closeOptions();
     const previous=prefs;
+    viewLatest=false;
     prefs={...prefs,mode:next.mode,method:next.method};
     if(next.mode==='local')prefs.local_branch=next.local_branch;
     else {prefs.repository=next.repository;prefs.branch=next.branch;}

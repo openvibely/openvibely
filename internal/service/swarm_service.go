@@ -31,8 +31,9 @@ type CreateSwarmTaskRequest struct {
 	WorkerIsolation         string
 	ReviewerEnabled         bool
 	MergerEnabled           bool
-	GitAutoAction           string `json:"git_auto_action,omitempty"`
-	GitAutoTrigger          string `json:"git_auto_trigger,omitempty"`
+	GitAutoAction           string  `json:"git_auto_action,omitempty"`
+	GitAutoTrigger          string  `json:"git_auto_trigger,omitempty"`
+	AutoPRTargetURL         *string `json:"-"`
 	AutoMerge               bool
 	AutoMergeOnGoalAchieved bool
 	MergeTargetBranch       string
@@ -153,6 +154,7 @@ func (s *SwarmService) CreateSwarmTask(ctx context.Context, req CreateSwarmTaskR
 		Tag:                     req.Tag,
 		GitAutoAction:           req.GitAutoAction,
 		GitAutoTrigger:          req.GitAutoTrigger,
+		AutoPRTargetURL:         req.AutoPRTargetURL,
 		AutoMerge:               req.AutoMerge,
 		AutoMergeOnGoalAchieved: req.AutoMergeOnGoalAchieved,
 		MergeTargetBranch:       req.MergeTargetBranch,

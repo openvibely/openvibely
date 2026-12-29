@@ -301,6 +301,13 @@ templ settingsContent(view ChannelsSettingsView) {
 							</button>
 						</li>
 					}
+if view.ManagedBots {
+ if view.NativeAvailable {
+ for _,provider:=range []string{"slack","telegram","discord"}{
+ <li><button type="button" data-add-bot={provider} onclick="closeAllDropdownMenus();document.getElementById('add-'+this.dataset.addBot).showModal()">{nativeName(provider)}</button></li>
+ }
+ }
+ }else{
 					if !view.HasSlackChannel {
 						<li>
 							<button type="button" onclick="openSlackChannelFromMenu(event)">
@@ -322,6 +329,7 @@ templ settingsContent(view ChannelsSettingsView) {
 							</button>
 						</li>
 					}
+}
 					<li><button type="button" onclick="openXConfigModal()">X (formerly Twitter)</button></li>
 					<li>
 						<button type="button" onclick="openWebhookCreateModal(event)">
@@ -331,7 +339,10 @@ templ settingsContent(view ChannelsSettingsView) {
 				</ul>
 			</div>
 		</div>
-		@CardListToolbar(collectionToolbarConfigWithState("channels", channelCardListState(view)))
+		if view.ManageInbound {
+ @InboundMessages(view.CurrentProjectID,view.Inbound)
+ }
+ @CardListToolbar(collectionToolbarConfigWithState("channels", channelCardListState(view)))
 			<!-- Active Channels -->
 			<div id="channel-card-list" data-card-pagination-list>
 				<div class="grid gap-4">
@@ -749,6 +760,11 @@ templ settingsContent(view ChannelsSettingsView) {
 				}
 			if view.NativeAvailable {
 				@nativeDialog(view.CurrentProjectID,"email",service.NativeAccount{})
+ if view.ManagedBots {
+ for _,provider:=range []string{"slack","telegram","discord"}{
+ @nativeDialog(view.CurrentProjectID,provider,service.NativeAccount{})
+ }
+ }
 			}
 			for _, account := range view.NativeAccounts {
 				if account.GitHub==nil {
@@ -785,6 +801,7 @@ templ settingsContent(view ChannelsSettingsView) {
 			</dialog>
 			@templ.Raw("<script>" + xSettingsJS + "</script>")
 			<!-- Channel Configuration Modal -->
+if !view.ManagedBots {
 		<dialog id="channel_modal" class="modal">
 			<div class="modal-box max-w-2xl">
 				<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeChannelConfigModal('channel_modal')" aria-label="Close channel configuration">
@@ -906,6 +923,7 @@ templ settingsContent(view ChannelsSettingsView) {
 				<button>close</button>
 			</form>
 		</dialog>
+}
 		<dialog id="github_config_modal" class="modal">
 			<div class="modal-box max-w-2xl">
 				<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeChannelConfigModal('github_config_modal')" aria-label="Close GitHub configuration">
@@ -1055,6 +1073,7 @@ templ settingsContent(view ChannelsSettingsView) {
 				<button>close</button>
 			</form>
 		</dialog>
+if !view.ManagedBots {
 		<dialog id="slack_config_modal" class="modal">
 			<div class="modal-box max-w-2xl">
 				<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeChannelConfigModal('slack_config_modal')" aria-label="Close Slack configuration">
@@ -1235,6 +1254,7 @@ templ settingsContent(view ChannelsSettingsView) {
 			</div>
 			<form method="dialog" class="modal-backdrop"><button onclick="closeChannelConfigModal('discord_config_modal')">close</button></form>
 		</dialog>
+}
 		@webhookEditor(view)
 
 	<style>
@@ -1479,7 +1499,9 @@ templ settingsContent(view ChannelsSettingsView) {
 						const targetInput = form ? form.querySelector('input[name="target_id"]') : null;
 						const threadInput = form ? form.querySelector('input[name="thread_id"]') : null;
 						if (targetInput) {
-							const mailbox = form.elements.mailbox;
+							const bot=form.elements.bot_account;
+ if(bot){bot.disabled=!['slack','discord','telegram'].includes(platform);bot.required=!bot.disabled;bot.classList.toggle('hidden',bot.disabled);for(const option of bot.options){option.hidden=option.disabled=!!option.value && option.dataset.provider!==platform}if(bot.selectedOptions[0]?.disabled)bot.value='';}
+ const mailbox = form.elements.mailbox;
 							mailbox.disabled = platform !== 'email';
 							mailbox.required = !mailbox.disabled;
 							mailbox.classList.toggle('hidden',mailbox.disabled);
@@ -1662,7 +1684,8 @@ templ settingsContent(view ChannelsSettingsView) {
 						if (!rowKey || !group) return;
 						form.reset();
 						form.elements.platform.value = outboundTargetsDraftValue(group, 'target_platform');
-						if (form.elements.platform.value === 'email') form.elements.mailbox.value = outboundTargetsDraftValue(group,'target_connection_id');
+						if(form.elements.bot_account&&!form.elements.bot_account.disabled)form.elements.bot_account.value=outboundTargetsDraftValue(group,'target_connection_id');
+ if (form.elements.platform.value === 'email') form.elements.mailbox.value = outboundTargetsDraftValue(group,'target_connection_id');
 						if (form.elements.platform.value === 'x') {
 							const id = outboundTargetsDraftValue(group, 'target_connection_id');
 							if (id && id !== 'legacy:x') {
@@ -1699,9 +1722,9 @@ templ settingsContent(view ChannelsSettingsView) {
 						const threadID = (form.elements.thread_id.value || '').trim();
 						const isHome = !!form.elements.is_home.checked;
 						const defaultSubject = (form.elements.default_subject.value || '').trim();
-						const connectionID = platform === 'x' ? form.elements.x_account.value : platform === 'email' ? form.elements.mailbox.value : '';
+						const connectionID = platform === 'x' ? form.elements.x_account.value : platform === 'email' ? form.elements.mailbox.value : form.elements.bot_account?.value || '';
 						if (!platform || !targetID || ((platform === 'x' || platform === 'email') && !connectionID)) return false;
-						const targetLabel = platform === 'email' && connectionID ? targetID+' · '+form.elements.mailbox.selectedOptions[0].textContent : connectionID ? form.elements.x_account.selectedOptions[0].textContent : targetID;
+						const targetLabel = form.elements.bot_account && !form.elements.bot_account.disabled && connectionID ? targetID+' · '+form.elements.bot_account.selectedOptions[0].textContent : platform === 'email' && connectionID ? targetID+' · '+form.elements.mailbox.selectedOptions[0].textContent : connectionID ? form.elements.x_account.selectedOptions[0].textContent : targetID;
 						if (isHome) {
 							document.querySelectorAll('#outbound-targets-draft-tbody tr[data-platform="' + platform + '"] .outbound-target-home-cell').forEach(function(cell) {
 								cell.innerHTML = '';
@@ -1973,7 +1996,17 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 					<span id="outbound-target-kind-fixed-label" class="hidden select select-bordered select-sm w-full pointer-events-none opacity-60 flex items-center text-sm"></span>
 				</div>
 				<input name="name" class="input input-bordered input-sm" placeholder="name, e.g. ops"/>
-				<select name="mailbox" aria-label="Sending mailbox" class="select select-bordered select-sm hidden" disabled>
+				if service.HasBotAccounts(accounts){
+ <select name="bot_account" aria-label="Sending account" class="select select-bordered select-sm hidden" disabled>
+ <option value="">Select account</option>
+ for _,account:=range accounts{
+ if account.Bot!=nil&&account.Connection.Enabled&&account.Assignment.Active{
+ <option data-provider={account.Connection.Provider} value={account.Connection.ID}>{account.Connection.DisplayName}</option>
+ }
+ }
+ </select>
+ }
+ <select name="mailbox" aria-label="Sending mailbox" class="select select-bordered select-sm hidden" disabled>
 					<option value="">Select mailbox</option>
 					for _, mailbox := range mailboxes {
 						<option value={ mailbox.ID }>{ mailbox.DisplayName }</option>

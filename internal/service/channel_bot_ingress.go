@@ -14,6 +14,9 @@ import (
 // Socket and long-poll adapters authenticate the receiving bot before routing.
 // No active-project selection or sender-supplied ID chooses a connection.
 type botMessage struct {
+	payload                                                                  []byte
+	thread                                                                   string
+	connection, lease                                                        string
 	provider, scope, account, sender, conversation, parent, kind, target, id string
 }
 type botProjectKey struct{}
@@ -21,6 +24,12 @@ type botDeliveryKey struct{}
 type telegramBotKey struct{}
 
 func (r *ChannelMessageRouter) receiveBot(ctx context.Context, msg botMessage, verify func(context.Context, string) (context.Context, error), deliver func(context.Context) bool) (managed, complete bool) {
+	if msg.connection != "" {
+		return true, r != nil && r.receiveInstallation(ctx, msg)
+	}
+	if r.ManagedBots() {
+		return true, false
+	}
 	if r == nil || r.connections == nil || msg.account == "" {
 		return false, false
 	}
@@ -81,6 +90,11 @@ func (r *ChannelMessageRouter) receiveBot(ctx context.Context, msg botMessage, v
 var botCommit sync.Mutex
 
 func (r *ChannelMessageRouter) acceptBot(ctx context.Context, e channel.Event, kind string, work func(persistence.Tx) (string, error)) (bool, error) {
+	if e.Lease != "" {
+		e.WorkKind = kind
+		accepted, err := r.connections.Accept(ctx, e, work)
+		return !accepted && err == nil, err
+	}
 	botCommit.Lock()
 	defer botCommit.Unlock()
 	o := e.Origin
@@ -99,9 +113,21 @@ func prepareBotHandoff(opts *channelChatIngressOptions, e channel.Event) {
 	first.ReplyContext.ConnectionID = e.Origin.ConnectionID
 	// Singleton notification callbacks have no project or connection policy.
 	first.PrepareRunner, first.OnRunnerUnavailable = nil, nil
+	if e.Origin.Provider == "telegram" && e.Lease != "" {
+		first.PrepareRunner = func(ctx context.Context, _, exec string) int {
+			go opts.Router.previewTelegram(ctx, e.Origin, exec)
+			return 0
+		}
+	}
 	first.OnExecutionCreateFailure, first.OnTaskCreateFailure, first.OnAttachmentLinkFailure = nil, nil, nil
 	opts.OnQueued, opts.OnQueueFailure, opts.OnModelSelectionFailed, opts.OnActiveLookupFailed = nil, nil, nil, nil
 	opts.OnAttachmentDownloadFailed, opts.OnQueuedAttachmentDownloadFailed, opts.OnAttachmentStoreFailed, opts.RecordAttachmentFailure = nil, nil, nil, nil
+	if e.Claim != "" {
+		opts.OnModelSelectionFailed = func(ctx context.Context, _ error) { failInbound(ctx, "model selection failed", false) }
+		opts.OnAttachmentDownloadFailed = func(ctx context.Context, _ string) { failInbound(ctx, "attachment download failed", false) }
+		opts.OnQueuedAttachmentDownloadFailed = opts.OnAttachmentDownloadFailed
+		opts.OnAttachmentStoreFailed = func(ctx context.Context, _ string) { failInbound(ctx, "attachment storage failed", false) }
+	}
 	opts.CreateQueuedInput = func(ctx context.Context, in *models.ThreadInput) (bool, error) {
 		if opts.ThreadInputRepo == nil {
 			return false, channel.ErrUnavailable
@@ -138,4 +164,66 @@ func prepareBotHandoff(opts *channelChatIngressOptions, e channel.Event) {
 			return task.ID, opts.Router.connections.Remember(ctx, tx, "execution", exec.ID, e.Origin)
 		})
 	}
+}
+
+type botStore interface {
+	BotCheckpoint(context.Context, channel.Connection, string, string) error
+	BotActor(context.Context, channel.Origin) (models.Principal, error)
+	BotEvent(context.Context, string, string, string, []channel.Origin) ([]channel.Origin, error)
+}
+
+func (r *ChannelMessageRouter) authorizeBotAction(ctx context.Context, o channel.Origin) (context.Context, error) {
+	return r.authorizeBotOrigin(ctx, o, o.Principal != "")
+}
+
+// New intake already persists provenance through Accept. Follow-ups instead
+// ask the task and input stores to inherit the existing origin.
+func (r *ChannelMessageRouter) authorizeBotOrigin(ctx context.Context, o channel.Origin, followup bool) (context.Context, error) {
+	db, ok := r.connections.(botStore)
+	if !ok || r.policy == nil {
+		return ctx, channel.ErrUnavailable
+	}
+	p, err := db.BotActor(persistence.WithServerMaintenance(ctx), o)
+	if err != nil {
+		return ctx, err
+	}
+	ctx = models.WithUserAction(models.WithPrincipal(ctx, p))
+	o.Principal = p.UserID
+	if err := r.requireProject(ctx, o.Project, authz.Edit); err != nil {
+		return ctx, err
+	}
+	if followup && o.Conversation != "" {
+		ctx = persistence.WithFollowupOrigin(ctx, o)
+	}
+	return ctx, r.policy(ctx, channel.Action{Origin: o, Operation: "ingest", Kind: o.TargetKind, Target: o.AdmissionTarget})
+}
+func (r *ChannelMessageRouter) receiveInstallation(ctx context.Context, m botMessage) bool {
+	db, ok := r.connections.(inboundStore)
+	if !ok || len(m.payload) == 0 || m.lease == "" || m.id == "" || m.sender == "" || m.conversation == "" {
+		return false
+	}
+	inventory := persistence.WithServerMaintenance(ctx)
+	origins, err := r.connections.InboundAssignments(inventory, m.connection, m.conversation)
+	if err != nil {
+		return false
+	}
+	var eligible []channel.Origin
+	for _, o := range origins {
+		if o.Provider != m.provider || o.Account != m.account || o.Scope != m.scope && !(m.provider == "discord" && o.Scope == "discord") {
+			return false
+		}
+		o.Sender, o.Parent, o.TargetKind, o.AdmissionTarget = m.sender, m.parent, m.kind, m.target
+		actor, err := r.authorizeBotAction(ctx, o)
+		if err != nil {
+			if errors.Is(err, channel.ErrUnavailable) || errors.Is(err, authz.ErrDenied) || errors.Is(err, persistence.ErrProjectDenied) {
+				continue
+			}
+			return false
+		}
+		p, _ := models.PrincipalFromContext(actor)
+		o.Principal = p.UserID
+		eligible = append(eligible, o)
+	}
+	_, err = db.StoreInbound(inventory, m.connection, m.id, m.lease, eligible, m.payload, m.thread)
+	return err == nil
 }

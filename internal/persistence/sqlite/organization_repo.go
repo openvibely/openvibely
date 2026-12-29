@@ -309,6 +309,11 @@ func changeOrgMember(ctx context.Context, tx sqlExecutor, actor, actorRole, id, 
 	if err != nil {
 		return err
 	}
+	if remove || (old != "member" && role == "member") {
+		if err := revokeOrgInbound(ctx, tx, id); err != nil {
+			return err
+		}
+	}
 	// Outstanding invitations must not survive removal/demotion of their issuer.
 	if remove || (old == "owner" && role == "admin") || (old != "member" && role == "member") {
 		if _, err = tx.ExecContext(ctx, `UPDATE org_invitations SET revoked=1 WHERE org_id=? AND created_by=? AND used=0 AND (? OR role='admin')`, activeOrg(ctx), id, remove || role == "member"); err != nil {

@@ -108,8 +108,11 @@ templ webhookEditor(view ChannelsSettingsView) {
      <div class="inspector-section">
       @webhookProperty("Auto","git_auto_action","off","Off")
       @webhookProperty("Trigger","git_auto_trigger","completion","Successful completion")
-      @webhookProperty("Target","merge_target_branch","","Default branch")
+      @webhookProperty("Repository","auto_pr_target","inherit","Project default")
+      @webhookProperty("Branch","merge_target_branch","","Default branch")
+      <p class="text-xs opacity-60 mt-2 break-all" data-pr-target-note hidden></p>
      </div>
+     <p id="webhook-git-help" class="text-xs opacity-70 break-all" hidden></p>
     </div>
     <div class="modal-action mt-0 border-t border-base-300">
      <input id="webhook_enabled" name="enabled" type="checkbox" class="toggle toggle-sm toggle-primary mr-auto" checked aria-label="Webhook enabled" title="Enable or disable webhook"/>
@@ -163,6 +166,7 @@ templ webhookEditor(view ChannelsSettingsView) {
  #webhook_form .modal-action .btn {height:38px;min-height:0}
  @media(max-width:767px){#webhook_modal{--wh-pad:24px}#webhook_form .webhook-identity{grid-template-columns:1fr}#webhook_modal_title{padding-block:14px}#webhook_modal .ov-modal-close{top:16px;right:14px}}
  </style>
+ @gitTargetsScript()
  @webhookEditorScript()
 }
 
@@ -220,6 +224,17 @@ templ webhookEditorScript() {
   function lookup(key,value) {
    return Array.from(group(groups[key] || key).children).find(b=>b.dataset.value===value);
   }
+  let savedUpstream='', gitTargets;
+  function updateGitHelp() {
+   const help=form.querySelector('#webhook-git-help');
+   const action=field('git_auto_action').value;
+   const target=row('auto_pr_target').dataset.value;
+   help.hidden=action==='off';
+   if(action==='merge') help.textContent='Auto-merge merges into a local branch in this project.';
+   else if(target==='upstream') help.textContent=savedUpstream ? 'Task branches stay on the fork. PRs target '+savedUpstream : 'Push task branches to the fork and open PRs against its GitHub parent.';
+   else if(target==='project') help.textContent='Open PRs in the project repository, even if the project default is upstream.';
+   else help.textContent='Use the Auto-PR repository from Project Settings when each task publishes.';
+  }
   function set(key,value) {
    const trigger = row(key);
    field(key).value=value;
@@ -230,9 +245,13 @@ templ webhookEditorScript() {
    trigger.querySelector('[data-property-label]').textContent=key==='category' ? label.charAt(0).toUpperCase()+label.slice(1) : label;
    if(key==='git_auto_action') {
     if(value==='off') set('merge_target_branch','');
+    if(value!=='create_pr') set('auto_pr_target','inherit');
+    row('auto_pr_target').hidden=value!=='create_pr';
     row('git_auto_trigger').hidden=value==='off';
     row('merge_target_branch').hidden=value==='off';
    }
+   if(key==='git_auto_action'||key==='auto_pr_target') updateGitHelp();
+   if(key==='git_auto_action'||key==='auto_pr_target'||key==='merge_target_branch') gitTargets();
   }
   const ui = window.createInspectorPicker(modal,picker,null,b=>{
    if(b!==createTag) return true;
@@ -276,7 +295,8 @@ templ webhookEditorScript() {
    if(current==='tag' && !lookup('tag',button.dataset.value)) {
     const selected=option(button.dataset.value,button.dataset.value); selected.dataset.loaded=''; group('tag').append(selected);
    }
-   search.placeholder=current==='tag'?'Search or create tag':'Search…';
+   search.placeholder=current==='tag'?'Search or create tag':current==='merge_target_branch'?'Search local branches':'Search…';
+   if(current==='auto_pr_target' || current==='merge_target_branch') gitTargets({reload:true});
    ui.open(button);
    if(catalogPickerOpen()) ui.setOptionsState(catalogState);
    if(field('project_id').value && (current==='merge_target_branch'||current==='tag')) loadList(current,request);
@@ -284,7 +304,10 @@ templ webhookEditorScript() {
   picker.addEventListener('click',event=>{
    const choice=event.target.closest('button[data-value]');
    if(!choice || !current) return;
+   const replacement=choice.dataset.replacement;
+   if(replacement) savedUpstream=choice.dataset.url;
    set(current,choice.dataset.value);
+   if(replacement) field(current).value=replacement;
    ui.close(); ui.returnFocus(row(current));
   });
   form.querySelectorAll('[role=tabpanel]').forEach(panel=>panel.addEventListener('scroll',()=>ui.close()));
@@ -397,6 +420,8 @@ templ webhookEditorScript() {
    set('agent_id',defaults.agent_id||'default');
    set('agent_definition_id',detail.agent_definition_id||'');
    set('merge_target_branch',detail.merge_target_branch||'');
+   savedUpstream=defaults.auto_pr_target_url||'';
+   set('auto_pr_target',defaults.auto_pr_target_url==null?'inherit':savedUpstream?'upstream':'project');
    set('git_auto_action',detail.git_auto_action||'off');
    set('git_auto_trigger',defaults.git_auto_trigger||'completion');
    const swarm=defaults.delegate_workers || defaults.swarm;
@@ -410,6 +435,7 @@ templ webhookEditorScript() {
    requests?.abort(); requests=new AbortController();
    resetCatalog(pid);
    field('project_id').value=pid;
+   gitTargets=window.ovGitTargets({project:()=>field('project_id').value,row,picker,saved:()=>savedUpstream,signal:requests.signal});
    const path='/channels/webhooks'+(id?'/'+encodeURIComponent(id):'')+'?project_id='+encodeURIComponent(pid);
    form.removeAttribute(id?'hx-post':'hx-put'); form.setAttribute(id?'hx-put':'hx-post',path);
    htmx.process(form);
@@ -420,6 +446,7 @@ templ webhookEditorScript() {
    if(row('agent_definition_id').dataset.scope!=='global') set('agent_definition_id','');
    configure(owner.value,'');
    if(draft) showURL(draft.path_token);
+   savedUpstream=''; set('auto_pr_target','inherit');
    set('agent_id','default'); set('merge_target_branch','');
   };
   const rotate=form.querySelector('#webhook_rotate_secret');

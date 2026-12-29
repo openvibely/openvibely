@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/httpclient"
@@ -42,6 +44,7 @@ const (
 	TelegramSettingRichMessagesV2 = "telegram_rich_messages_v2"
 )
 
+var errTelegramFileTooLarge = errors.New("file too large")
 var telegramUploadsDir = "uploads" // same as handler's uploadsDir
 var telegramStreamInterval = 2 * time.Second
 
@@ -67,6 +70,8 @@ type telegramAuthorizationStore interface {
 // is forwarded to the same chat assistant that powers the /chat web UI.
 type TelegramService struct {
 	localServiceGate
+	installation                         *telegramInstallation
+	installationClient                   tgbotapi.HTTPClient
 	bot                                  *tgbotapi.BotAPI
 	taskSvc                              *TaskService
 	projectSvc                           *ProjectService
@@ -149,10 +154,25 @@ func NewTelegramService(
 	bot.Debug = false
 	applog.Infof("[telegram] authorized on account %s", bot.Self.UserName)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	svc := NewTelegramPrototype(taskSvc, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, chatAttachmentRepo, llmSvc, workerSvc)
+	svc.bot = bot
+	svc.ctx, svc.cancel = context.WithCancel(context.Background())
+	return svc, nil
+}
 
+// NewTelegramPrototype builds the dependencies shared by installations without opening a bot.
+func NewTelegramPrototype(
+	taskSvc *TaskService,
+	projectRepo persistence.ProjectStore,
+	llmConfigRepo persistence.LLMConfigStore,
+	taskRepo persistence.TaskStore,
+	execRepo persistence.ExecutionStore,
+	scheduleRepo persistence.ScheduleStore,
+	chatAttachmentRepo persistence.ChatAttachmentStore,
+	llmSvc *LLMService,
+	workerSvc *WorkerService,
+) *TelegramService {
 	return &TelegramService{
-		bot:                 bot,
 		taskSvc:             taskSvc,
 		projectRepo:         projectRepo,
 		llmConfigRepo:       llmConfigRepo,
@@ -165,9 +185,7 @@ func NewTelegramService(
 		newBotAPI:           newSafeTelegramBot,
 		userProjects:        make(map[int64]string),
 		userProjectVersions: make(map[int64]uint64),
-		ctx:                 ctx,
-		cancel:              cancel,
-	}, nil
+	}
 }
 
 // IsRunning returns whether the bot is currently running.
@@ -338,6 +356,9 @@ func (s *TelegramService) checkAuthorization(userID int64, username string, proj
 
 // UpdateToken stops the current bot, reinitializes with the new token, and starts again.
 func (s *TelegramService) UpdateToken(token string) error {
+	if s.installation != nil {
+		return channel.ErrConflict
+	}
 	s.lifecycleOpMu.Lock()
 	defer s.lifecycleOpMu.Unlock()
 
@@ -355,7 +376,7 @@ func (s *TelegramService) UpdateToken(token string) error {
 	s.lifecycleMu.Lock()
 	s.bot = bot
 	s.lifecycleMu.Unlock()
-	s.startLocked()
+	s.startLocked(context.Background())
 	return nil
 }
 
@@ -363,10 +384,10 @@ func (s *TelegramService) UpdateToken(token string) error {
 func (s *TelegramService) Start() {
 	s.lifecycleOpMu.Lock()
 	defer s.lifecycleOpMu.Unlock()
-	s.startLocked()
+	s.startLocked(context.Background())
 }
 
-func (s *TelegramService) startLocked() {
+func (s *TelegramService) startLocked(parent context.Context) {
 	if !s.startAllowed() {
 		return
 	}
@@ -375,7 +396,11 @@ func (s *TelegramService) startLocked() {
 	if s.bot == nil || s.running || s.runDone != nil {
 		return
 	}
-	s.ctx, s.cancel = context.WithCancel(context.Background())
+	if s.installation != nil {
+		s.installation.err = nil
+		s.installation.lastPoll = time.Time{}
+	}
+	s.ctx, s.cancel = context.WithCancel(parent)
 	s.runDone = make(chan struct{})
 	s.running = true
 	go s.run(s.ctx, s.bot, s.runDone)
@@ -438,6 +463,9 @@ func (s *TelegramService) run(ctx context.Context, bot *tgbotapi.BotAPI, done ch
 	defer func() {
 		s.lifecycleMu.Lock()
 		if s.runDone == done {
+			if s.cancel != nil {
+				s.cancel()
+			}
 			s.runDone = nil
 			s.cancel = nil
 			s.running = false
@@ -445,6 +473,13 @@ func (s *TelegramService) run(ctx context.Context, bot *tgbotapi.BotAPI, done ch
 		s.lifecycleMu.Unlock()
 		close(done)
 	}()
+	if s.installation != nil {
+		err := s.pollInstallation(ctx)
+		s.lifecycleMu.Lock()
+		s.installation.err = err
+		s.lifecycleMu.Unlock()
+		return
+	}
 	// Keep the shared bot untouched: only getUpdates uses this cancellable client.
 	pollBot := *bot
 	if bot.Self.ID > 0 {
@@ -517,6 +552,9 @@ func (s *TelegramService) handleTelegramUpdate(ctx context.Context, update tgbot
 	case <-ctx.Done():
 		return false
 	default:
+	}
+	if s.installation != nil {
+		return s.receiveInstallationUpdate(ctx, update.UpdateID, update.Message, 0)
 	}
 	if update.Message == nil {
 		return true
@@ -718,7 +756,7 @@ func (s *TelegramService) handleChatMessageUntilDurable(ctx context.Context, mes
 }
 
 func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.Context, message *tgbotapi.Message, onDurableHandoff func()) bool {
-	if message == nil || message.From == nil {
+	if message == nil || message.From == nil || message.Chat == nil {
 		return true
 	}
 	userID := message.From.ID
@@ -735,6 +773,9 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 
 	// Require either text or an attachment
 	if text == "" && fileID == "" {
+		if s.installation != nil {
+			return true
+		}
 		s.sendMessage(context.Background(), chatID, "Please send a text message or an attachment.")
 		return true
 	}
@@ -744,9 +785,14 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 		text = fmt.Sprintf("User sent an attachment: %s", fileName)
 	}
 
-	applog.Infof("[telegram] chat message from user=%d text=%q hasAttachment=%v", userID, text, fileID != "")
+	if s.installation == nil {
+		applog.Infof("[telegram] chat message from user=%d text=%q hasAttachment=%v", userID, text, fileID != "")
+	}
 
 	projectID, managed := parentCtx.Value(botProjectKey{}).(string)
+	if s.installation != nil && (!managed || projectID == "") {
+		return false
+	}
 	if !managed {
 		projectID = s.getActiveProject(userID)
 	}
@@ -755,10 +801,18 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 		return true
 	}
 
-	parentCtx, identityErr := s.senderProjectContext(parentCtx, userID, projectID, authz.Edit)
-	if identityErr != nil {
-		s.sendMessage(context.Background(), chatID, "Access denied. Check your OV user mapping and project permissions.")
-		return true
+	delivery, _ := parentCtx.Value(botDeliveryKey{}).(channel.Event)
+	if s.installation != nil {
+		if delivery.Origin.ConnectionID != s.installation.id || delivery.Origin.Project != projectID {
+			return false
+		}
+	} else {
+		var identityErr error
+		parentCtx, identityErr = s.senderProjectContext(parentCtx, userID, projectID, authz.Edit)
+		if identityErr != nil {
+			s.sendMessage(context.Background(), chatID, "Access denied. Check your OV user mapping and project permissions.")
+			return true
+		}
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, telegramProcessTimeout)
 	defer cancel()
@@ -798,10 +852,13 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 				return channelChatIngressDownloadResult{}, nil
 			}
 			attCtx, imgAtts, chatAtts, err := s.downloadAndSaveTelegramAttachment(ctx, fileID, fileName, fileSize, mimeType)
+			if errors.Is(err, errTelegramFileTooLarge) {
+				failInbound(ctx, "attachment too large", true)
+			}
 			telegramImageAttachments = imgAtts
 			return channelChatIngressDownloadResult{AttachmentContext: attCtx, ImageAttachments: imgAtts, ChatAttachments: chatAtts}, err
 		},
-		ContinueWithoutAttachmentsOnDownloadError: true,
+		ContinueWithoutAttachmentsOnDownloadError: s.installation == nil,
 		IncomingAttachmentsNeedVision:             func() bool { return isTelegramImageFile(mimeType) },
 		SavePendingAttachments:                    s.saveChatAttachmentsToPendingSession,
 		FindActiveExecution:                       s.execRepo.FindLatestActiveChatExecution,
@@ -826,7 +883,7 @@ func (s *TelegramService) handleChatMessageWithDurableHandoff(parentCtx context.
 			ReplyContext:       ChannelReplyContext{Source: models.TaskOriginTelegram, TelegramChatID: chatID, TelegramUserID: userID},
 			Task:               &models.Task{Title: fmt.Sprintf("Telegram %s: %s", start.Format("15:04:05.000"), util.Truncate(text, 47)), CreatedVia: models.TaskOriginTelegram, TelegramChatID: chatID},
 			RuntimeToolsForTask: func(taskID string) *llmcontracts.RuntimeTools {
-				return s.buildTelegramActionToolRuntimeForTask(projectID, taskID, chatID, userID, nil)
+				return s.buildTelegramActionToolRuntimeForTask(projectID, taskID, chatID, userID, nil, delivery.Origin)
 			},
 			ChannelChatRunner: s.channelChatRunner,
 			CompleteExecution: channelCompletionFunc("telegram", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
@@ -969,14 +1026,22 @@ func (s *TelegramService) downloadAndSaveTelegramAttachment(
 ) (string, []models.Attachment, []models.ChatAttachment, error) {
 	// Check file size limit
 	if fileSize > telegramMaxFileSize {
-		return "", nil, nil, fmt.Errorf("file too large (%d bytes, max %d)", fileSize, telegramMaxFileSize)
+		return "", nil, nil, fmt.Errorf("%w (%d bytes, max %d)", errTelegramFileTooLarge, fileSize, telegramMaxFileSize)
 	}
 
 	// Get file info from Telegram
 	fileConfig := tgbotapi.FileConfig{FileID: fileID}
-	tgFile, err := s.bot.GetFile(fileConfig)
+	bot := s.telegramBotWithContext(ctx)
+	tgFile, err := bot.GetFile(fileConfig)
 	if err != nil {
+		var apiErr *tgbotapi.Error
+		if errors.As(err, &apiErr) && apiErr.Code == http.StatusBadRequest && strings.EqualFold(apiErr.Message, "Bad Request: file is too big") {
+			return "", nil, nil, errTelegramFileTooLarge
+		}
 		return "", nil, nil, fmt.Errorf("failed to get file from Telegram: %w", err)
+	}
+	if tgFile.FileSize > telegramMaxFileSize {
+		return "", nil, nil, errTelegramFileTooLarge
 	}
 
 	// Download file
@@ -994,7 +1059,7 @@ func (s *TelegramService) downloadAndSaveTelegramAttachment(
 	if downloadClient == nil {
 		downloadClient = httpclient.New(httpclient.MessagingTimeout)
 	}
-	resp, err := (telegramHTTPClient{client: downloadClient, token: s.bot.Token}).Do(req)
+	resp, err := (telegramHTTPClient{client: downloadClient, token: s.bot.Token, managed: s.installation != nil}).Do(req)
 	if err != nil {
 		return "", nil, nil, fmt.Errorf("failed to download file: %w", err)
 	}
@@ -1018,7 +1083,10 @@ func (s *TelegramService) downloadAndSaveTelegramAttachment(
 		return "", nil, nil, fmt.Errorf("failed to create file: %w", err)
 	}
 
-	written, err := io.Copy(destFile, resp.Body)
+	written, err := io.Copy(destFile, io.LimitReader(resp.Body, telegramMaxFileSize+1))
+	if written > telegramMaxFileSize {
+		err = errTelegramFileTooLarge
+	}
 	destFile.Close()
 	if err != nil {
 		os.RemoveAll(tmpDir)
@@ -1382,12 +1450,20 @@ func telegramStreamingDisplay(cleaned string, terminal bool) string {
 	return cleaned + "\n\n⏳ _Generating..._"
 }
 
-func (s *TelegramService) buildTelegramActionToolRuntimeForTask(projectID, callerTaskID string, chatID int64, userID int64, collector *channelActionSummaryCollector) *llmcontracts.RuntimeTools {
-	handlers := s.telegramActionHandlersForTask(projectID, callerTaskID, chatID, userID, collector)
-	return buildFullChannelActionToolRuntime(chatcontrol.SurfaceTelegram, handlers)
+func (s *TelegramService) buildTelegramActionToolRuntimeForTask(projectID, callerTaskID string, chatID int64, userID int64, collector *channelActionSummaryCollector, origins ...channel.Origin) *llmcontracts.RuntimeTools {
+	handlers := s.telegramActionHandlersForTask(projectID, callerTaskID, chatID, userID, collector, origins...)
+	runtime := buildFullChannelActionToolRuntime(chatcontrol.SurfaceTelegram, handlers)
+	if s.installation != nil {
+		runtime.Definitions = slices.DeleteFunc(slices.Clone(runtime.Definitions), func(d llmcontracts.RuntimeToolDefinition) bool { return d.Name == "switch_project" })
+	}
+	return runtime
 }
 
-func (s *TelegramService) telegramActionHandlersForTask(projectID, callerTaskID string, chatID int64, userID int64, collector *channelActionSummaryCollector) map[string]chatcontrol.RuntimeActionHandler {
+func (s *TelegramService) telegramActionHandlersForTask(projectID, callerTaskID string, chatID int64, userID int64, collector *channelActionSummaryCollector, origins ...channel.Origin) map[string]chatcontrol.RuntimeActionHandler {
+	var origin channel.Origin
+	if s.installation != nil && len(origins) == 1 {
+		origin = origins[0]
+	}
 	var llmSvcForAutomation llmServiceForAutomation
 	if s.llmSvc != nil {
 		llmSvcForAutomation = s.llmSvc
@@ -1430,10 +1506,10 @@ func (s *TelegramService) telegramActionHandlersForTask(projectID, callerTaskID 
 		QueuedTaskThreadPromoter: s.queuedTaskThreadPromoter,
 		OnTaskInputQueued:        s.taskSvc.notifyTaskInputQueued,
 		CompleteExecution:        channelCompletionFunc("telegram", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
-		ChannelMessageRouter:     s.channelMessageRouter,
-		ReplyContext:             ChannelReplyContext{Source: models.TaskOriginTelegram, TelegramChatID: chatID, TelegramUserID: userID},
+		ChannelMessageRouter:     s.channelMessageRouter.ForWork(callerTaskID),
+		ReplyContext:             ChannelReplyContext{ConnectionID: origin.ConnectionID, Source: models.TaskOriginTelegram, TelegramChatID: chatID, TelegramUserID: userID},
 		NewQueuedInput: func(_ *models.Task, runExecutionID, agentID string) *models.ThreadInput {
-			return &models.ThreadInput{TelegramChatID: chatID}
+			return &models.ThreadInput{ConnectionID: origin.ConnectionID, TelegramChatID: chatID}
 		},
 		FilterHistory: filterTelegramChatHistory,
 		ConfigureSendOptions: func(opts *channelTaskThreadSendOptions) {
@@ -1485,6 +1561,15 @@ func (s *TelegramService) telegramActionHandlersForTask(projectID, callerTaskID 
 		WebhookRepo:       s.webhookRepo,
 		ChannelTargets:    channelTargetsFromRouter(s.channelMessageRouter),
 	}))
+	switchProject := func(ctx context.Context, project *models.Project) error {
+		if !s.checkAuthorization(userID, "", project.ID) {
+			return fmt.Errorf("Telegram user %d is not authorized to use project %q", userID, project.Name)
+		}
+		return s.setTelegramActiveProject(ctx, userID, project.ID)
+	}
+	if s.installation != nil {
+		switchProject = nil
+	}
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{
 		ProjectID:     projectID,
 		ProjectRepo:   s.projectRepo,
@@ -1498,26 +1583,31 @@ func (s *TelegramService) telegramActionHandlersForTask(projectID, callerTaskID 
 			MemorySvc:                  s.memorySvc,
 			AgentLibraryMaintenanceSvc: s.agentLibraryMaintenanceSvc,
 		},
-		SwitchProject: func(ctx context.Context, project *models.Project) error {
-			if !s.checkAuthorization(userID, "", project.ID) {
-				return fmt.Errorf("Telegram user %d is not authorized to use project %q", userID, project.Name)
-			}
-			return s.setTelegramActiveProject(ctx, userID, project.ID)
-		},
+		SwitchProject: switchProject,
 	}))
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelContextModeActionHandlers(channelContextModeActionHandlerOptions{
 		ChannelDisplayName: "Telegram",
 		ProjectID:          projectID,
 		ProjectRepo:        s.projectRepo,
 	}))
+	if s.installation != nil {
+		delete(handlers, "switch_project")
+	}
 	for name, handler := range handlers {
 		handlers[name] = func(ctx context.Context, input json.RawMessage) (string, error) {
 			original, identified := models.PrincipalFromContext(ctx)
 			var err error
-			ctx, err = s.senderProjectContext(ctx, userID, projectID, authz.Edit)
-			resolved, _ := models.PrincipalFromContext(ctx)
-			if s.requiresVerifiedSender() && (!identified || original.UserID != resolved.UserID) {
-				return "", authz.ErrDenied
+			if s.installation != nil {
+				if origin.ConnectionID != s.installation.id || origin.Project != projectID || s.channelMessageRouter == nil {
+					return "", authz.ErrDenied
+				}
+				ctx, err = s.channelMessageRouter.authorizeBotAction(ctx, origin)
+			} else {
+				ctx, err = s.senderProjectContext(ctx, userID, projectID, authz.Edit)
+				resolved, _ := models.PrincipalFromContext(ctx)
+				if s.requiresVerifiedSender() && (!identified || original.UserID != resolved.UserID) {
+					return "", authz.ErrDenied
+				}
 			}
 			if err != nil {
 				return "", err
@@ -1915,6 +2005,9 @@ func newTelegramRichDraftID() int {
 }
 
 func (s *TelegramService) makeTelegramRequest(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
+	if s.installation != nil {
+		return nil, channel.ErrUnavailable
+	}
 	if s.makeRequestFunc != nil {
 		return s.makeRequestFunc(endpoint, params)
 	}
@@ -1925,6 +2018,9 @@ func (s *TelegramService) makeTelegramRequest(endpoint string, params tgbotapi.P
 }
 
 func (s *TelegramService) sendConfig(config tgbotapi.Chattable) (tgbotapi.Message, error) {
+	if s.installation != nil {
+		return tgbotapi.Message{}, channel.ErrUnavailable
+	}
 	if s.sendConfigFunc != nil {
 		return s.sendConfigFunc(config)
 	}
@@ -1935,10 +2031,17 @@ func (s *TelegramService) sendConfig(config tgbotapi.Chattable) (tgbotapi.Messag
 }
 
 func (s *TelegramService) sendRichMessage(ctx context.Context, chatID int64, text string) (bool, error) {
+	return s.sendRichMessageToTarget(ctx, chatID, 0, text)
+}
+
+func (s *TelegramService) sendRichMessageToTarget(ctx context.Context, chatID int64, threadID int, text string) (bool, error) {
 	if !s.IsRichMessagesV2Enabled(ctx) {
 		return false, nil
 	}
 	params := tgbotapi.Params{"chat_id": strconv.FormatInt(chatID, 10)}
+	if threadID > 0 {
+		params["message_thread_id"] = strconv.Itoa(threadID)
+	}
 	if err := params.AddInterface("rich_message", telegramRichMarkdownPayload(text)); err != nil {
 		return false, err
 	}
@@ -2045,7 +2148,7 @@ func (s *TelegramService) sendMessageToTarget(ctx context.Context, chatID int64,
 }
 
 func (s *TelegramService) SendOutboundMessage(ctx context.Context, chatID int64, threadID int, text string) SendMessageResult {
-	if !s.channelMessageRouter.permitsSingletonSend(ctx, "telegram") {
+	if s.installation != nil || !s.channelMessageRouter.permitsSingletonSend(ctx, "telegram") {
 		return beforeSendError("channel authorization required")
 	}
 	if chatID == 0 {

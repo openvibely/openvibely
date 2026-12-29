@@ -28,6 +28,8 @@ type liveTask struct {
 	Target         string              `json:"merge_target_branch"`
 	GitAutoAction  string              `json:"git_auto_action"`
 	GitAutoTrigger string              `json:"git_auto_trigger"`
+	AutoPRTarget   string              `json:"auto_pr_target"`
+	AutoPRURL      string              `json:"auto_pr_target_url,omitempty"`
 	GitAutoError   string              `json:"git_auto_error"`
 	Branch         string              `json:"worktree_branch"`
 	AutoMerge      bool                `json:"auto_merge"`
@@ -199,6 +201,7 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 			Target:         t.MergeTargetBranch,
 			GitAutoAction:  t.GitAutoAction,
 			GitAutoTrigger: t.GitAutoTrigger,
+			AutoPRTarget:   t.AutoPRTarget(),
 			GitAutoError:   t.GitAutoError,
 			Branch:         t.WorktreeBranch,
 			Merge:          t.MergeStatus,
@@ -224,6 +227,9 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 			SwarmIndex:     t.SwarmSequence,
 			SharedWorker:   t.SharedWorker(),
 			ProjectName:    names[t.ProjectID],
+		}
+		if t.AutoPRTargetURL != nil {
+			v.AutoPRURL = *t.AutoPRTargetURL
 		}
 		if t.CompletedAt != nil {
 			v.Completed = t.CompletedAt.UnixMicro()
@@ -373,6 +379,7 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 					"tag_value": t.TagValue, "tag": t.Tag, "tag_class": t.TagClass,
 					"prompt": t.Prompt, "prompt_preview": t.PreviewOnly,
 					"git_auto_action": t.GitAutoAction, "git_auto_trigger": t.GitAutoTrigger,
+					"auto_pr_target": t.AutoPRTarget, "auto_pr_target_url": t.AutoPRURL,
 					"merge_target_branch": t.Target, "git_auto_error": t.GitAutoError,
 					"auto_merge": t.AutoMerge, "auto_merge_on_goal_achieved": t.GoalMerge,
 				}

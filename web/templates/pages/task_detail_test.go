@@ -543,7 +543,7 @@ func TestTaskDetailContent_DetailsTabRendersScrollablePlainSections(t *testing.T
 		t.Fatal("expected task detail view before edit form")
 	}
 	viewOnly := output[viewStart:editStart]
-	for _, field := range []string{"git_auto_action", "git_auto_trigger", "merge_target_branch"} {
+	for _, field := range []string{"git_auto_action", "git_auto_trigger", "auto_pr_target", "merge_target_branch"} {
 		if !strings.Contains(viewOnly, `data-detail-property="`+field+`"`) {
 			t.Fatalf("missing Git property %s", field)
 		}

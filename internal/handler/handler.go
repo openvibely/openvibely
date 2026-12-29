@@ -904,6 +904,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/tasks/new", h.NewTask)
 	e.GET("/api/tasks/tags", h.GetTaskTags)
 	e.GET("/api/tasks/git-branches", h.GetGitBranches)
+	e.GET("/api/tasks/git-targets", h.GetGitTargets)
 	e.GET("/tasks/presence", h.TaskTabPresence)
 	e.GET("/tasks/sidebar", h.workspacePage(h.TaskListPanel))
 	e.GET("/api/tasks/reference-catalog", h.GetTaskReferenceCatalog)
@@ -1103,25 +1104,29 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/channels", h.handleChannels)
 	e.DELETE("/channels/bulk", h.handleChannelsBulkDelete)
 	e.GET("/channels/github/runtime-settings", h.GitHubRuntimeSettingsFragment)
-	e.POST("/channels/telegram", h.handleTelegramSave)
-	e.POST("/channels/telegram/test", h.handleTelegramTest)
-	e.POST("/channels/telegram/remove", h.handleTelegramRemove)
-	e.POST("/channels/telegram/send-responses", h.handleTelegramSendResponses)
+	if !h.channelMessageRouter.ManagedBots() {
+		e.POST("/channels/telegram", h.handleTelegramSave)
+		e.POST("/channels/telegram/test", h.handleTelegramTest)
+		e.POST("/channels/telegram/remove", h.handleTelegramRemove)
+		e.POST("/channels/telegram/send-responses", h.handleTelegramSendResponses)
+	}
 	e.POST("/channels/github/configure", h.handleGitHubConfigure)
 	e.POST("/channels/github/identity", h.lookupPersonalGitHub)
 	e.GET("/channels/github/connect", h.handleGitHubConnect)
 	e.GET("/channels/github/callback", h.handleGitHubCallback)
 	e.POST("/channels/github/disconnect", h.handleGitHubDisconnect)
 	e.POST("/channels/github/remove", h.handleGitHubRemove)
-	e.POST("/channels/slack/configure", h.handleSlackConfigure)
-	e.GET("/channels/slack/connect", h.handleSlackConnect)
+	if !h.channelMessageRouter.ManagedBots() {
+		e.POST("/channels/slack/configure", h.handleSlackConfigure)
+		e.GET("/channels/slack/connect", h.handleSlackConnect)
+		e.POST("/channels/slack/disconnect", h.handleSlackDisconnect)
+		e.POST("/channels/slack/remove", h.handleSlackRemove)
+		e.POST("/channels/slack/test", h.handleSlackTest)
+		e.POST("/channels/discord/configure", h.handleDiscordConfigure)
+		e.POST("/channels/discord/remove", h.handleDiscordRemove)
+		e.POST("/channels/discord/test", h.handleDiscordTest)
+	}
 	e.GET("/channels/slack/callback", h.handleSlackCallback)
-	e.POST("/channels/slack/disconnect", h.handleSlackDisconnect)
-	e.POST("/channels/slack/remove", h.handleSlackRemove)
-	e.POST("/channels/slack/test", h.handleSlackTest)
-	e.POST("/channels/discord/configure", h.handleDiscordConfigure)
-	e.POST("/channels/discord/remove", h.handleDiscordRemove)
-	e.POST("/channels/discord/test", h.handleDiscordTest)
 	e.POST("/channels/x/oauth/start", h.xAccountsAPI)
 	e.POST("/channels/x/oauth/desktop", h.xAccountsAPI)
 	e.POST("/channels/x/oauth/status", h.xAccountsAPI)
@@ -1133,6 +1138,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/channels/x/remove", h.handleXRemove)
 	e.POST("/channels/x/authorized-users", h.AddXAuthorizedUser)
 	e.DELETE("/channels/x/authorized-users/:id", h.RemoveXAuthorizedUser)
+	e.GET("/channels/inbound", h.channelInbound)
+	e.POST("/channels/inbound", h.channelInbound)
 	e.GET("/channels/permissions", h.channelPermissions)
 	e.POST("/channels/permissions", h.channelPermissions)
 	e.POST("/channels/account", h.manageNativeChannel)
@@ -1154,15 +1161,19 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 
 	// Telegram authorized users
 	e.POST("/channels/:channel/senders/:id", h.BindChannelSender)
-	e.GET("/channels/telegram/authorized-users", h.ListTelegramAuthorizedUsers)
-	e.POST("/channels/telegram/authorized-users", h.AddTelegramAuthorizedUser)
-	e.DELETE("/channels/telegram/authorized-users/:id", h.RemoveTelegramAuthorizedUser)
+	if !h.channelMessageRouter.ManagedBots() {
+		e.GET("/channels/telegram/authorized-users", h.ListTelegramAuthorizedUsers)
+		e.POST("/channels/telegram/authorized-users", h.AddTelegramAuthorizedUser)
+		e.DELETE("/channels/telegram/authorized-users/:id", h.RemoveTelegramAuthorizedUser)
+	}
 
 	// Slack authorized users
-	e.GET("/channels/slack/authorized-users", h.ListSlackAuthorizedUsers)
-	e.POST("/channels/slack/authorized-users", h.AddSlackAuthorizedUser)
-	e.POST("/channels/slack/authorized-users/:id/identity", h.BindSlackApplicationUser)
-	e.DELETE("/channels/slack/authorized-users/:id", h.RemoveSlackAuthorizedUser)
+	if !h.channelMessageRouter.ManagedBots() {
+		e.GET("/channels/slack/authorized-users", h.ListSlackAuthorizedUsers)
+		e.POST("/channels/slack/authorized-users", h.AddSlackAuthorizedUser)
+		e.POST("/channels/slack/authorized-users/:id/identity", h.BindSlackApplicationUser)
+		e.DELETE("/channels/slack/authorized-users/:id", h.RemoveSlackAuthorizedUser)
+	}
 
 	// Email authorized senders
 	e.GET("/channels/email/authorized-senders", h.ListEmailAuthorizedSenders)
@@ -1170,10 +1181,12 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.DELETE("/channels/email/authorized-senders/:id", h.RemoveEmailAuthorizedSender)
 
 	// Discord authorized users
-	e.GET("/channels/discord/authorized-users", h.ListDiscordAuthorizedUsers)
-	e.POST("/channels/discord/authorized-users", h.AddDiscordAuthorizedUser)
-	e.POST("/channels/discord/authorized-users/:id/identity", h.BindDiscordApplicationUser)
-	e.DELETE("/channels/discord/authorized-users/:id", h.RemoveDiscordAuthorizedUser)
+	if !h.channelMessageRouter.ManagedBots() {
+		e.GET("/channels/discord/authorized-users", h.ListDiscordAuthorizedUsers)
+		e.POST("/channels/discord/authorized-users", h.AddDiscordAuthorizedUser)
+		e.POST("/channels/discord/authorized-users/:id/identity", h.BindDiscordApplicationUser)
+		e.DELETE("/channels/discord/authorized-users/:id", h.RemoveDiscordAuthorizedUser)
+	}
 
 	// Webhooks
 	e.POST("/channels/webhooks", h.HandleWebhookCreate)

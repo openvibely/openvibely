@@ -172,6 +172,26 @@ To update an existing project:
 2. Open the tab's context menu and choose `Project Settings`, or use the selector's settings control.
 3. Update fields and save.
 
+## Open automatic pull requests upstream
+
+If your project uses a GitHub fork, keep the fork as the project repository. For example, to contribute from `you/app` to `team/app`, follow these steps.
+
+1. Open **Project Settings → General → Auto-PR repository**.
+2. Choose **Upstream parent** and save. OpenVibely verifies the parent with GitHub and saves its URL. The default is **Project repository**.
+3. Enable **Auto-PR** on the task. In **Details → Git**, choose a target branch that exists both locally and in `team/app`.
+
+OpenVibely pushes the task branch to `you/app` and opens the PR against `team/app`. If GitHub cannot verify the saved parent or target branch, publication stops. You can change the next automatic destination in **Details → Git** without closing an existing PR. The manual PR picker and local **Auto-merge** action are independent of this setting.
+
+### Choose a repository for one webhook
+
+In **Channels**, edit the webhook, open **Git**, and set **Auto** to **Create PR**. Under **Repository**, choose one of these options and save.
+
+- **Project default** uses the project's Auto-PR repository when the task publishes. Existing webhooks use this option.
+- **Project repository** opens the PR in your fork even if the project default points upstream.
+- **Upstream parent** opens the PR in the verified parent while keeping the task branch on your fork.
+
+Changes to the webhook apply to future deliveries. The incoming payload cannot choose the repository. **Auto-merge** only needs a local branch. The webhook's **Test** button skips Git automation.
+
 ## Sync a repository
 
 Open **Project Settings → Repository Sync** (**Sync** on mobile). You need permission to manage the project. Choose a remote and an existing local branch. OpenVibely fetches the branch of the same name from that remote. The defaults are `origin` when available, the repository's default branch, **Fast-forward only**, and **Manual only**.

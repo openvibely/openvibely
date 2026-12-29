@@ -1,0 +1,50 @@
+package pages
+
+import (
+	"fmt"
+	"github.com/openvibely/openvibely/internal/channel"
+	"net/url"
+	"time"
+)
+
+func inboundDate(t int64) string {
+	return time.Unix(t, 0).UTC().Format("Jan 2, 2006 15:04:05 UTC")
+}
+
+templ InboundMessages(project string, rows []channel.InboundSummary) {
+	{{ endpoint := "/channels/inbound?project_id=" + url.QueryEscape(project) }}
+	<section id="channel-inbound" class="mb-4 border border-base-300 rounded-lg bg-base-100 p-3" hx-target="this" hx-swap="outerHTML" hx-on::response-error="this.querySelector('output').textContent='Message or access changed. Refresh to check the latest status.'">
+		<div class="flex items-center justify-between gap-2">
+			<h3 class="font-semibold text-sm">Failed Messages ({ fmt.Sprint(len(rows)) })</h3>
+			<button class="btn btn-ghost btn-xs" type="button" hx-get={ endpoint }>Refresh</button>
+		</div>
+		<output class="text-xs text-error" role="status"></output>
+		<div class="overflow-auto" style="max-height:20rem">
+			for _, m := range rows {
+				<div class="flex flex-wrap items-center gap-2 border-t border-base-300 py-2 text-xs">
+					<div class="flex-1 min-w-0" style="flex-basis:22rem;overflow-wrap:anywhere">
+						<strong>{ nativeName(m.Provider) } · { m.Connection } · { m.Project }</strong>
+						<span class="badge badge-sm ml-2">{ m.Status }</span>
+						<p>{ m.Reason } · Attempts { fmt.Sprint(m.Attempts) }</p>
+						<p class="opacity-70">
+							Received { inboundDate(m.Received) } · Updated { inboundDate(m.Updated) }
+							if m.Status=="pending" {
+								· Next attempt { inboundDate(m.Due) }
+							}
+						</p>
+					</div>
+					if m.Status!="processing" {
+						<form class="flex gap-2" hx-post={ endpoint } hx-disabled-elt="find button">
+							<input type="hidden" name="id" value={ m.ID }/>
+							<input type="hidden" name="version" value={ fmt.Sprint(m.Version) }/>
+							if m.Retryable {
+								<button class="btn btn-xs btn-outline" type="submit" name="action" value="retry">Retry</button>
+							}
+							<button class="btn btn-xs btn-ghost" type="submit" name="action" value="dismiss">Dismiss</button>
+						</form>
+					}
+				</div>
+			}
+		</div>
+	</section>
+}
