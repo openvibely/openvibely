@@ -154,7 +154,7 @@ func (r *TaskRepo) SetTaskVisibility(ctx context.Context, projectID, taskID, act
 					return err
 				}
 			}
-		case "restore", "reactivate":
+		case "restore":
 			if !task.Hidden() {
 				return nil
 			}
@@ -179,7 +179,7 @@ func (r *TaskRepo) SetTaskVisibility(ctx context.Context, projectID, taskID, act
 			}
 			return updateCategoryTx(ctx, tx, task, destination)
 		}
-		if action == "reactivate" || (action == "restore" && (task.TrashedAt == nil || task.ArchivedAt == nil)) {
+		if action == "restore" && (task.TrashedAt == nil || task.ArchivedAt == nil) {
 			changed, err = reactivateHiddenTask(ctx, tx, taskID)
 			return err
 		}

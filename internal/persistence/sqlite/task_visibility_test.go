@@ -80,7 +80,7 @@ func TestTaskVisibilityLifecycleAndUserPins(t *testing.T) {
 	require.False(t, get(ctx).Hidden())
 	change("archive")
 	change("trash")
-	change("reactivate")
+	change("move:backlog")
 	require.False(t, get(ctx).Hidden())
 }
 

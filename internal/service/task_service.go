@@ -1434,14 +1434,6 @@ func (s *TaskService) MoveCompletedActiveToCompleted(ctx context.Context, projec
 	return count, nil
 }
 
-func (s *TaskService) DeleteAllCompleted(ctx context.Context, projectID string) (int, error) {
-	return s.deleteAllByCategory(ctx, projectID, models.CategoryCompleted)
-}
-
-func (s *TaskService) DeleteAllBacklog(ctx context.Context, projectID string) (int, error) {
-	return s.deleteAllByCategory(ctx, projectID, models.CategoryBacklog)
-}
-
 func (s *TaskService) DeleteAllChat(ctx context.Context, projectID string) (int, error) {
 	return s.deleteAllByCategory(ctx, projectID, models.CategoryChat)
 }

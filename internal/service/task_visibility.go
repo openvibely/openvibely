@@ -62,16 +62,6 @@ func (s *TaskService) RestoreTask(ctx context.Context, id string) error {
 
 // MoveHiddenTask uses the explicit Details destination instead of the previous location.
 func (s *TaskService) MoveHiddenTask(ctx context.Context, id string, destination models.TaskCategory) error {
-	if destination == models.CategoryActive {
-		task, err := s.lifecycleTask(ctx, id)
-		if err != nil {
-			return err
-		}
-		if !task.Hidden() {
-			return ErrTaskVisibilityChanged
-		}
-		return s.QueueTaskFromDetails(ctx, task)
-	}
 	return s.changeVisibility(ctx, id, "move:"+string(destination))
 }
 

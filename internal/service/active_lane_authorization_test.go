@@ -78,6 +78,9 @@ func TestActiveLaneChecksEntireSelectionBeforeActivation(t *testing.T) {
 		require.Equal(t, before, after)
 	}
 	require.NoError(t, tasks.MoveTasksToActiveLane(actor, "default", moves[:1], models.StatusPending))
-	require.NoError(t, tasks.MoveHiddenTask(owner, id, models.CategoryActive))
+	hidden, err := env.Tasks.GetByID(owner, id)
+	require.NoError(t, err)
+	require.NotNil(t, hidden)
+	require.NoError(t, tasks.QueueTaskFromDetails(owner, hidden))
 	require.Equal(t, 2, worker.QueueSize())
 }

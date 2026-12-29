@@ -3151,21 +3151,12 @@ func TestTaskService_ActiveTaskWithCompletedStatusIsNotDeleted(t *testing.T) {
 	}
 }
 
-func TestTaskService_DeleteAll_CleansEveryUploadOwner(t *testing.T) {
+func TestTaskService_BulkDeletionCleansEveryUploadOwner(t *testing.T) {
 	tests := []struct {
 		name     string
 		category models.TaskCategory
-		delete   func(*TaskService, context.Context, string) (int, error)
 	}{
-		{name: "completed", category: models.CategoryCompleted, delete: func(s *TaskService, ctx context.Context, projectID string) (int, error) {
-			return s.DeleteAllCompleted(ctx, projectID)
-		}},
-		{name: "backlog", category: models.CategoryBacklog, delete: func(s *TaskService, ctx context.Context, projectID string) (int, error) {
-			return s.DeleteAllBacklog(ctx, projectID)
-		}},
-		{name: "chat", category: models.CategoryChat, delete: func(s *TaskService, ctx context.Context, projectID string) (int, error) {
-			return s.DeleteAllChat(ctx, projectID)
-		}},
+		{"completed", models.CategoryCompleted}, {"backlog", models.CategoryBacklog}, {"chat", models.CategoryChat},
 	}
 	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -3198,9 +3189,19 @@ func TestTaskService_DeleteAll_CleansEveryUploadOwner(t *testing.T) {
 				input = &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: execID, Content: "follow up", AttachmentSessionID: sessionID}
 			}
 			require.NoError(t, env.ThreadInputs.CreateQueued(ctx, input))
-			count, err := tt.delete(svc, ctx, "default")
-			require.NoError(t, err)
-			require.Equal(t, 1, count)
+			if tt.category == models.CategoryChat {
+				count, err := svc.DeleteAllChat(ctx, "default")
+				require.NoError(t, err)
+				require.Equal(t, 1, count)
+			} else {
+				count, err := svc.TrashByCategory(ctx, "default", tt.category)
+				require.NoError(t, err)
+				require.Equal(t, 1, count)
+				require.FileExists(t, taskPath)
+				require.FileExists(t, execPath)
+				require.DirExists(t, pendingDir)
+				require.NoError(t, svc.PurgeTask(ctx, task.ID))
+			}
 			require.NoFileExists(t, taskPath)
 			require.NoFileExists(t, execPath)
 			require.NoDirExists(t, pendingDir)
@@ -3251,7 +3252,7 @@ func TestTaskService_DeleteAll_SkipsWorkersDeletedWithLead(t *testing.T) {
 	}
 }
 
-func TestTaskService_DeleteAll_PreservesFilesWhenDurableDeleteFails(t *testing.T) {
+func TestTaskService_PurgePreservesFilesWhenDurableDeleteFails(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
@@ -3265,8 +3266,8 @@ func TestTaskService_DeleteAll_PreservesFilesWhenDurableDeleteFails(t *testing.T
 	err := env.Fixtures.FailTaskDeletion(ctx, task.ID, "injected bulk delete failure")
 	require.NoError(t, err)
 
-	count, err := svc.DeleteAllCompleted(ctx, "default")
-	require.Zero(t, count)
+	require.NoError(t, svc.TrashTask(ctx, task.ID))
+	err = svc.PurgeTask(ctx, task.ID)
 	require.ErrorContains(t, err, "injected bulk delete failure")
 	require.FileExists(t, path)
 	stored, getErr := taskRepo.GetByID(ctx, task.ID)
@@ -3274,7 +3275,7 @@ func TestTaskService_DeleteAll_PreservesFilesWhenDurableDeleteFails(t *testing.T
 	require.NotNil(t, stored)
 }
 
-func TestTaskService_DeleteAll_SurfacesCleanupFailureAfterDurableDelete(t *testing.T) {
+func TestTaskService_PurgeSurfacesCleanupFailureAfterDurableDelete(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	attachmentRepo := env.Attachments
@@ -3287,201 +3288,47 @@ func TestTaskService_DeleteAll_SurfacesCleanupFailureAfterDurableDelete(t *testi
 	require.NoError(t, os.WriteFile(filepath.Join(nonEmptyDirectory, "child"), []byte("content"), 0o600))
 	require.NoError(t, attachmentRepo.Create(ctx, &models.Attachment{TaskID: task.ID, FileName: "attachment.txt", FilePath: nonEmptyDirectory, MediaType: "text/plain", FileSize: 7}))
 
-	count, err := svc.DeleteAllBacklog(ctx, "default")
-	require.Equal(t, 1, count)
+	require.NoError(t, svc.TrashTask(ctx, task.ID))
+	err := svc.PurgeTask(ctx, task.ID)
+	require.ErrorIs(t, err, ErrTaskPurgeCleanup)
 	require.ErrorContains(t, err, "task deleted but removing attachment")
 	stored, getErr := taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, getErr)
 	require.Nil(t, stored)
 }
 
-func TestTaskService_DeleteAllCompleted(t *testing.T) {
-	env := teststores.New(t)
-	taskRepo := env.Tasks
-	projectRepo := env.Projects
-	workerSvc := newTestWorkerService(t)
-	attachmentRepo := env.Attachments
-	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-
-	// Create test projects
-	project1 := &models.Project{Name: "Test Project 1"}
-	project2 := &models.Project{Name: "Test Project 2"}
-	if err := projectRepo.Create(ctx, project1); err != nil {
-		t.Fatalf("failed to create project1: %v", err)
-	}
-	if err := projectRepo.Create(ctx, project2); err != nil {
-		t.Fatalf("failed to create project2: %v", err)
-	}
-
-	// Create tasks in various categories for project1
-	completedTask1 := &models.Task{
-		ProjectID: project1.ID,
-		Title:     "Completed Task 1",
-		Category:  models.CategoryCompleted,
-		Status:    models.StatusCompleted,
-		Prompt:    "p",
-	}
-	completedTask2 := &models.Task{
-		ProjectID: project1.ID,
-		Title:     "Completed Task 2",
-		Category:  models.CategoryCompleted,
-		Status:    models.StatusCompleted,
-		Prompt:    "p",
-	}
-	activeTask := &models.Task{
-		ProjectID: project1.ID,
-		Title:     "Active Task",
-		Category:  models.CategoryActive,
-		Status:    models.StatusPending,
-		Prompt:    "p",
-	}
-
-	// Create completed task in different project (should NOT be deleted)
-	completedTaskProject2 := &models.Task{
-		ProjectID: project2.ID,
-		Title:     "Completed Task Project 2",
-		Category:  models.CategoryCompleted,
-		Status:    models.StatusCompleted,
-		Prompt:    "p",
-	}
-
-	taskRepo.Create(ctx, completedTask1)
-	taskRepo.Create(ctx, completedTask2)
-	taskRepo.Create(ctx, completedTaskProject2)
-	svc.Create(ctx, activeTask)
-
-	// Drain any auto-submissions
-	select {
-	case <-workerSvc.Submitted():
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	// Delete all completed tasks for project1
-	count, err := svc.DeleteAllCompleted(ctx, project1.ID)
-	if err != nil {
-		t.Fatalf("DeleteAllCompleted: %v", err)
-	}
-	if count != 2 {
-		t.Errorf("expected 2 tasks deleted, got %d", count)
-	}
-
-	// Verify completed tasks from project1 were deleted
-	task1, _ := taskRepo.GetByID(ctx, completedTask1.ID)
-	if task1 != nil {
-		t.Error("expected completed task 1 to be deleted")
-	}
-
-	task2, _ := taskRepo.GetByID(ctx, completedTask2.ID)
-	if task2 != nil {
-		t.Error("expected completed task 2 to be deleted")
-	}
-
-	// Verify active task still exists
-	activeTaskResult, _ := taskRepo.GetByID(ctx, activeTask.ID)
-	if activeTaskResult == nil {
-		t.Error("expected active task to still exist")
-	}
-
-	// Verify completed task from project2 was NOT deleted
-	taskProject2, _ := taskRepo.GetByID(ctx, completedTaskProject2.ID)
-	if taskProject2 == nil {
-		t.Error("expected completed task from project2 to still exist")
-	}
-}
-
-func TestTaskService_DeleteAllBacklog(t *testing.T) {
-	env := teststores.New(t)
-	taskRepo := env.Tasks
-	projectRepo := env.Projects
-	workerSvc := newTestWorkerService(t)
-	attachmentRepo := env.Attachments
-	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
-	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-
-	// Create test projects
-	project1 := &models.Project{Name: "Test Project 1"}
-	project2 := &models.Project{Name: "Test Project 2"}
-	if err := projectRepo.Create(ctx, project1); err != nil {
-		t.Fatalf("failed to create project1: %v", err)
-	}
-	if err := projectRepo.Create(ctx, project2); err != nil {
-		t.Fatalf("failed to create project2: %v", err)
-	}
-
-	// Create tasks in various categories for project1
-	backlogTask1 := &models.Task{
-		ProjectID: project1.ID,
-		Title:     "Backlog Task 1",
-		Category:  models.CategoryBacklog,
-		Status:    models.StatusPending,
-		Prompt:    "p",
-	}
-	backlogTask2 := &models.Task{
-		ProjectID: project1.ID,
-		Title:     "Backlog Task 2",
-		Category:  models.CategoryBacklog,
-		Status:    models.StatusPending,
-		Prompt:    "p",
-	}
-	activeTask := &models.Task{
-		ProjectID: project1.ID,
-		Title:     "Active Task",
-		Category:  models.CategoryActive,
-		Status:    models.StatusPending,
-		Prompt:    "p",
-	}
-
-	// Create backlog task in different project (should NOT be deleted)
-	backlogTaskProject2 := &models.Task{
-		ProjectID: project2.ID,
-		Title:     "Backlog Task Project 2",
-		Category:  models.CategoryBacklog,
-		Status:    models.StatusPending,
-		Prompt:    "p",
-	}
-
-	taskRepo.Create(ctx, backlogTask1)
-	taskRepo.Create(ctx, backlogTask2)
-	taskRepo.Create(ctx, backlogTaskProject2)
-	svc.Create(ctx, activeTask)
-
-	// Drain any auto-submissions
-	select {
-	case <-workerSvc.Submitted():
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	// Delete all backlog tasks for project1
-	count, err := svc.DeleteAllBacklog(ctx, project1.ID)
-	if err != nil {
-		t.Fatalf("DeleteAllBacklog: %v", err)
-	}
-	if count != 2 {
-		t.Errorf("expected 2 tasks deleted, got %d", count)
-	}
-
-	// Verify backlog tasks from project1 were deleted
-	task1, _ := taskRepo.GetByID(ctx, backlogTask1.ID)
-	if task1 != nil {
-		t.Error("expected backlog task 1 to be deleted")
-	}
-
-	task2, _ := taskRepo.GetByID(ctx, backlogTask2.ID)
-	if task2 != nil {
-		t.Error("expected backlog task 2 to be deleted")
-	}
-
-	// Verify active task still exists
-	activeTaskResult, _ := taskRepo.GetByID(ctx, activeTask.ID)
-	if activeTaskResult == nil {
-		t.Error("expected active task to still exist")
-	}
-
-	// Verify backlog task from project2 was NOT deleted
-	taskProject2, _ := taskRepo.GetByID(ctx, backlogTaskProject2.ID)
-	if taskProject2 == nil {
-		t.Error("expected backlog task from project2 to still exist")
+func TestTaskService_TrashByCategory(t *testing.T) {
+	for _, category := range []models.TaskCategory{models.CategoryCompleted, models.CategoryBacklog} {
+		t.Run(string(category), func(t *testing.T) {
+			env := teststores.New(t)
+			ctx := testOrgContext(t)
+			svc := NewTaskService(env.Tasks, env.Attachments, newTestWorkerService(t))
+			other := &models.Project{Name: "Other"}
+			require.NoError(t, env.Projects.Create(ctx, other))
+			status := models.StatusPending
+			if category == models.CategoryCompleted {
+				status = models.StatusCompleted
+			}
+			tasks := []models.Task{
+				{ProjectID: "default", Title: "First", Category: category, Status: status},
+				{ProjectID: "default", Title: "Second", Category: category, Status: status},
+				{ProjectID: "default", Title: "Active", Category: models.CategoryActive, Status: models.StatusPending},
+				{ProjectID: other.ID, Title: "Other project", Category: category, Status: status},
+			}
+			for i := range tasks {
+				require.NoError(t, env.Tasks.Create(ctx, &tasks[i]))
+			}
+			count, err := svc.TrashByCategory(ctx, "default", category)
+			require.NoError(t, err)
+			require.Equal(t, 2, count)
+			for _, task := range tasks {
+				stored, err := env.Tasks.GetByID(ctx, task.ID)
+				require.NoError(t, err)
+				require.NotNil(t, stored)
+				require.Equal(t, task.ProjectID == "default" && task.Category == category, stored.TrashedAt != nil, task.Title)
+				require.Equal(t, task.Category, stored.Category)
+			}
+		})
 	}
 }
 
@@ -4884,7 +4731,7 @@ func TestTaskService_RunTask_StoppingRejectionKeepsGoalPaused(t *testing.T) {
 	require.Equal(t, models.TaskGoalStatusActive, goal.Status)
 }
 
-func TestTaskServiceBulkDeleteSkipsHandoff(t *testing.T) {
+func TestTaskServiceBulkTrashSkipsHandoff(t *testing.T) {
 	env := teststores.New(t)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	task := &models.Task{ProjectID: "default", Title: "In-flight handoff", Category: models.CategoryCompleted, Status: models.StatusCompleted}
@@ -4894,7 +4741,7 @@ func TestTaskServiceBulkDeleteSkipsHandoff(t *testing.T) {
 	ordinary := &models.Task{ProjectID: "default", Title: "Ordinary completed task", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	require.NoError(t, env.Tasks.Create(ctx, ordinary))
 	svc := NewTaskService(env.Tasks, env.Attachments, newTestWorkerService(t))
-	count, err := svc.DeleteAllCompleted(ctx, "default")
+	count, err := svc.TrashByCategory(ctx, "default", models.CategoryCompleted)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 	kept, err := env.Tasks.GetByID(ctx, task.ID)
