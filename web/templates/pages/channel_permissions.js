@@ -574,7 +574,11 @@
           }),
         );
       }
-      if (emailActors && !listOp) bulk.append('Run as for Allow all', defaultActor);
+      if (emailActors && !listOp) {
+        defaultActor.title = 'Run as for Allow all';
+        defaultActor.options[0].text = 'Run as';
+        bulk.append(el('span', defaultActor.title, 'cp-actor-label'), defaultActor);
+      }
       return;
     }
     operation(f.list ? 'Use defaults' : `Use default (${label(base.mode)})`, custom, (t) =>

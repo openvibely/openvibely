@@ -119,7 +119,12 @@ func TestLegacySenderListsStayInDefaultOrganization(t *testing.T) {
 			for _, path := range []string{provider.path, "/channels"} {
 				allowed := call(owner, http.MethodGet, path+"?project_id=default", nil)
 				require.Equal(t, http.StatusOK, allowed.Code)
-				require.Contains(t, allowed.Body.String(), provider.name)
+				if path == "/channels" && provider.path == "/channels/email/authorized-senders" {
+					// The legacy directory remains isolated. Managed mailboxes require new permissions.
+					require.NotContains(t, allowed.Body.String(), provider.name)
+				} else {
+					require.Contains(t, allowed.Body.String(), provider.name)
+				}
 				denied := call(otherOwner, http.MethodGet, path+"?project_id="+project.ID, nil)
 				require.Equal(t, http.StatusOK, denied.Code)
 				require.NotContains(t, denied.Body.String(), provider.name)

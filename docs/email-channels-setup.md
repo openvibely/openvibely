@@ -2,6 +2,8 @@
 
 OpenVibely can poll a dedicated email inbox with IMAP and reply by SMTP. Email messages from authorized senders are routed into the same Chat/task orchestration used by Slack and Telegram.
 
+Legacy Email settings are not imported. Before enabling polling, check unread messages and [configure a new mailbox and project permissions](channels-setup-and-recovery.md). Keep the original `mail-grant.key` with protected backups.
+
 ## Configure Email
 
 1. Open `Channels` and choose `+ Add Channel` then `Email`.

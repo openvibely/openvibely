@@ -378,6 +378,11 @@ func requestLoggerConfig(output io.Writer) middleware.RequestLoggerConfig {
 			if !failed && (values.Latency < time.Second || streaming) {
 				return nil
 			}
+			// The path token can authorize webhook delivery. Mask it even on a
+			// routing error, when Echo has no matched route template.
+			if strings.HasPrefix(values.URIPath, "/webhooks/inbound/") {
+				values.URIPath = "/webhooks/inbound/:pathToken"
+			}
 			_, err := fmt.Fprintf(output, "%s method=%s path=%s status=%d failed=%t latency=%s request_id=%s\n",
 				time.Now().Format(time.RFC3339), values.Method, values.URIPath, values.Status, failed, values.Latency, values.RequestID)
 			return err

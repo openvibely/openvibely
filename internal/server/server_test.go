@@ -330,6 +330,27 @@ func TestRequestLoggerMiddleware(t *testing.T) {
 	}
 }
 
+func TestRequestLoggerRedactsChannelCredentials(t *testing.T) {
+	var output bytes.Buffer
+	e := echo.New()
+	e.Use(middleware.RequestLoggerWithConfig(requestLoggerConfig(&output)))
+	deny := func(c echo.Context) error { return c.NoContent(http.StatusForbidden) }
+	e.POST("/webhooks/inbound/:pathToken", deny)
+	e.GET("/channels/x/oauth/callback", deny)
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodPost, "/webhooks/inbound/synthetic-path-token", strings.NewReader("synthetic-body")),
+		httptest.NewRequest(http.MethodPost, "/webhooks/inbound/synthetic-path-token/", nil),
+		httptest.NewRequest(http.MethodGet, "/channels/x/oauth/callback?code=synthetic-code&state=synthetic-state", nil),
+	} {
+		req.Header.Set("X-Webhook-Secret", "synthetic-secret")
+		e.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	logged := output.String()
+	if strings.Contains(logged, "synthetic-") || strings.Count(logged, "path=/webhooks/inbound/") != 2 || !strings.Contains(logged, "path=/channels/x/oauth/callback") {
+		t.Fatalf("expected only channel routes without credentials or payloads, got %q", logged)
+	}
+}
+
 func TestRequestLoggerOmitsSensitiveRequestData(t *testing.T) {
 
 	var output bytes.Buffer

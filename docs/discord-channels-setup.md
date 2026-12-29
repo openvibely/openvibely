@@ -49,38 +49,29 @@ You need **Manage Server** permission in the Discord server to invite the bot.
 
 ## Configure OpenVibely
 
-1. Start OpenVibely.
-2. Open **Channels** from the System section of the sidebar.
-3. Choose **Discord**.
-4. Paste the bot token.
-5. Click **Save Discord Settings**.
-6. Use **Test Connection** to verify the saved token is valid.
+1. In **Channels → Connections**, add Discord. Enter a name and the bot token.
+2. Check **Assign to current project** and choose **Save**. Open the saved card and choose **Test**. This checks REST authentication. Appearing online also requires the Discord Gateway connection.
+3. For a bot in several servers, check its membership and permissions in each server. Keep the connection, channel and thread parent together when choosing a destination.
 
-`Test Connection` verifies Discord REST authentication. The bot showing online also requires the Discord Gateway websocket to be running. If the token was wrong when OpenVibely started, save the corrected Discord settings again or restart OpenVibely so the gateway reconnects.
+## Authorize incoming messages
 
-## Add Authorized Users
-
-Discord inbound access is system-level and deny-by-default. Messages are rejected until at least one authorized Discord user is added; once added, that user can use the Discord channel across OpenVibely projects, subject to normal project switching and project existence rules.
-
-Use numeric Discord user IDs, not usernames or display names:
+Open **Channels → Permissions → Inbound** for each assigned project. Check sender and channel or DM rules, including the Run as binding when required. Use numeric Discord user IDs.
 
 1. In Discord, open **User Settings** -> **Advanced**.
 2. Enable **Developer Mode**.
 3. Right-click the user and choose **Copy User ID**.
-4. Paste that numeric ID into the OpenVibely Discord authorized-users list.
+4. Paste that numeric ID into the **Senders** access list for the intended bot. Choose **Access list** mode and save.
 
 A value like `jamesdubee_53308` is a username/display handle and will not authorize inbound Discord messages. The expected value looks like a long number, for example `123456789012345678`.
 
 ## Outbound Targets
 
-Chat can send outbound Discord messages through the `send_message` tool when you save Discord destinations in `Channels` -> `Outbound Message Targets`. Outbound Message Targets are project-scoped and separate from system-level inbound Authorized Users. There are two types of outbound targets:
+Chat can send outbound Discord messages through the `send_message` tool when you save Discord destinations in `Channels` -> `Outbound Message Targets`. Outbound Message Targets are project-scoped and separate from inbound permissions. There are two types of outbound targets:
 
 - **Channel** – paste the Discord channel ID (a long numeric snowflake) and optionally a thread ID, then give it a friendly name such as `ops` so Chat can target `discord:#ops`. For explicit channel references use `discord:channel:<channel_id>` or `discord:channel:<channel_id>:<thread_id>`.
-- **User DM** – paste a Discord user ID (the same long numeric snowflake) to allow agents to send direct messages to that user. User DM targets **do not** require the user to be in Authorized Users; Authorized Users control who can give instructions to OpenVibely, while Outbound Targets control where agents may send messages. To reference a saved user DM target explicitly, use `discord:user:<user_id>`.
+- **User DM** – enter the numeric user ID. To reference a saved DM target, use `discord:user:<user_id>`. Check DM action and destination permissions before sending.
 
-The bot must have the **Direct Messages** intent and `dm_channel` write permission to send DMs. These sends reuse the configured Discord bot token and permissions.
-
-**Important distinction:** Adding a Discord user ID as an Authorized User allows them to control OpenVibely by DMing the bot. Adding the same ID as a User DM Outbound Target allows agents to send proactive messages to them. These are independent settings.
+Review the [inbound and outbound rules](channels-setup-and-recovery.md) independently. Saving a destination gives no authority to issue commands.
 
 ## Test The Interaction
 
@@ -139,6 +130,6 @@ If the bot is online but does not respond:
 
 1. Verify `Message Content Intent` is enabled.
 2. Verify the bot has `View Channels`, `Send Messages`, and `Read Message History` in the target channel.
-3. Verify the Discord user is authorized with their numeric user ID in the system-level Discord Authorized Users list.
+3. Verify the Discord user is authorized with their numeric user ID under **Permissions → Inbound → Senders** for this project.
 4. In guild channels and threads, mention the bot explicitly.
 5. Confirm the OpenVibely Channels card shows the Discord Gateway as running, not only that a token is configured.

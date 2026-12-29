@@ -381,8 +381,19 @@ func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoUR
 		if err != nil {
 			return ctx, channel.ErrUnavailable
 		}
-		if _, err = s.publicationRepository(ctx, token, &repo); err != nil {
+		details, err := s.publicationRepository(ctx, token, &repo)
+		if err != nil {
 			return ctx, errors.New("The selected GitHub connection cannot access this repository")
+		}
+		// A successful lookup must not silently select a different repository.
+		if details.FullName != "" && !strings.EqualFold(details.FullName, repo.FullName) {
+			return ctx, errors.New("The GitHub repository name has changed. Check the project URL")
+		}
+		if details.URL != "" {
+			canonical, err := SameHostGitHubRepo(details.URL, &repo)
+			if err != nil || !strings.EqualFold(canonical.FullName, repo.FullName) {
+				return ctx, errors.New("The GitHub repository URL has changed. Check the project URL")
+			}
 		}
 	}
 	return ctx, nil

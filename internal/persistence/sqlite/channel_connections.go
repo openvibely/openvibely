@@ -178,12 +178,13 @@ func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id st
 	var enabled, active, def bool
 	var count int
 	// Keep disabled and revoked rows in the result so an empty eligible set
-	// cannot fall through to the legacy sender.
+	// cannot fall through to the legacy sender. Select an assigned default
+	// before checking availability. Pausing it must not switch identities.
 	err := q.QueryRowContext(ctx, `SELECT c.id,c.account,c.scope,c.revision,a.grant_revision,c.enabled,a.active,a.is_default,
 		count(*) FILTER (WHERE a.active=1 AND c.enabled=1) OVER ()
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		WHERE c.org_id=`+textLiteral(org)+` AND a.project_id=? AND a.provider=? AND c.legacy=0 AND (?='' OR c.id=?)
-		ORDER BY a.active DESC, CASE WHEN a.provider IN ('telegram','discord','slack') THEN a.is_default END DESC, c.enabled DESC, a.is_default DESC LIMIT 1`, project, provider, id, id).Scan(&o.ConnectionID, &o.Account, &o.Scope, &o.Revision, &o.Assignment, &enabled, &active, &def, &count)
+		ORDER BY a.active DESC, a.is_default DESC, c.enabled DESC LIMIT 1`, project, provider, id, id).Scan(&o.ConnectionID, &o.Account, &o.Scope, &o.Revision, &o.Assignment, &enabled, &active, &def, &count)
 	if err == nil {
 		if !enabled || !active || count > 1 && !def {
 			return channel.Origin{}, channel.ErrUnavailable

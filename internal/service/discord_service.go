@@ -1099,7 +1099,7 @@ func (l DiscordThreadLookup) DiscordDMRecipient(ctx context.Context, id string) 
 	}
 	ch, err := l.Session.Channel(id, discordgo.WithContext(ctx), discordgo.WithRestRetries(0))
 	if err != nil || ch == nil || ch.ID != id {
-		return "", channel.ErrUnavailable
+		return "", discordLookupError(err)
 	}
 	switch ch.Type {
 	case discordgo.ChannelTypeDM:

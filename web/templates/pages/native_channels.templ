@@ -29,6 +29,7 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 	{{ name := nativeName(c.Provider) + " " + c.DisplayName }}
 	<div
 		class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
+		style="overflow-wrap:anywhere"
 		data-channel-type={ c.Provider }
 		data-card-sort-name={ name }
 		data-search-card
@@ -110,10 +111,10 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 		{{ id = "add-" + provider }}
 	}
 	<dialog class="modal" id={ id } onclose="this.querySelector('form').reset();this.querySelector('select')?.dispatchEvent(new Event('change'));this.querySelector('output').textContent=''">
-		<div class="modal-box">
+		<div class="modal-box" style="overflow-wrap:anywhere">
 			<button type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" aria-label="Close" onclick="this.closest('dialog').close()">✕</button>
 			<h3 class="font-bold text-lg mb-4 pr-10">{ nativeName(provider) } { c.DisplayName }</h3>
-			<form class="grid gap-3" hx-post={ "/channels/account?project_id=" + url.QueryEscape(project) } onsubmit="if(event.submitter?.value==='disconnect' && !confirm('Disconnect this account for all assigned projects?')){event.preventDefault();event.stopImmediatePropagation()}" hx-target="find output" hx-swap="innerHTML" hx-on::response-error="this.querySelector('output').textContent=event.detail.xhr.status===422?event.detail.xhr.responseText:event.detail.xhr.status===409?'Connection changed. Refresh and try again.':'Check the account, project access and credentials.'">
+			<form class="grid gap-3" style="grid-template-columns:minmax(0,1fr)" hx-post={ "/channels/account?project_id=" + url.QueryEscape(project) } onsubmit="if(event.submitter?.value==='disconnect' && !confirm('Disconnect this account for all assigned projects?')){event.preventDefault();event.stopImmediatePropagation()}" hx-target="find output" hx-swap="innerHTML" hx-on::response-error="this.querySelector('output').textContent=event.detail.xhr.status===422?event.detail.xhr.responseText:event.detail.xhr.status===409?'Connection changed. Refresh and try again.':'Check the account, project access and credentials.'">
 				<input type="hidden" name="provider" value={ provider }/><input type="hidden" name="connection" value={ c.ID }/>
 				<input type="hidden" name="revision" value={ fmt.Sprint(c.Revision) }/><input type="hidden" name="assignment" value={ fmt.Sprint(a.Assignment.Revision) }/>
 				if provider=="slack"||provider=="discord"||provider=="telegram" {

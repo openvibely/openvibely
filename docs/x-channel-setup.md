@@ -6,7 +6,7 @@ You supply and fund an [X developer app](https://developer.x.com/). Check [curre
 
 1. As an organization administrator with project access, open **Settings → Channels → Connections → Add X** and select your project. Copy **Callback URL for X app registration**. A fresh local installation needs no X environment variables.
 2. Enable OAuth 2.0 user authentication in your X developer app. Register the displayed URL exactly, including the port and `/channels/x/oauth/callback`. Use the same browser and origin throughout sign-in. If a local port changes, update the registered URL or use a fixed port.
-3. Enter your app details and spending limits in Channels and complete sign-in. Manage authorized senders there afterward. Keep secrets out of chat, tasks and URLs.
+3. Enter your app details and spending limits in Channels and complete sign-in. Verify mention authors there and manage sender access under **Permissions**. Keep secrets out of chat, tasks and URLs.
 
 ### Desktop sign-in
 
@@ -32,7 +32,7 @@ Choose **Add Channel → X (formerly Twitter)**. Enter the client ID, optional a
 
 **Enabled** applies across all assigned projects. **Project default** applies to the current project. Under **Project assignments**, select another project and check or clear **Assigned**. You can edit several projects before choosing **Save**. **Cancel** discards pending edits. Changing these settings alone requires no OAuth. When a change also requires authorization, all edits take effect together after authorization succeeds.
 
-Mention intake requires exactly one active project assignment. To move a receiver, assign the new project and save. Open the account there, unassign the original project and save again. Review permissions and verify senders in the new project.
+An incoming mention can reach every eligible assigned project. Check each project's sender identity, Run as binding and Permissions. To move intake without overlap, disable the prior project's intake first, update assignments, then enable only the intended receiver. Legacy OAuth 1.0a accounts require new OAuth 2.0 authorization.
 
 For API clients, send JSON to `POST /channels/x/oauth/start?project_id=PROJECT` from the logged-in browser. This example requests mention intake and posting. The amounts illustrate the units only. Choose your own estimates and set consent only after the account holder agrees.
 
@@ -94,7 +94,7 @@ Saving checks the format locally. X checks the secret on the next OAuth exchange
 
 ## Enable mentions
 
-1. Assign one receiving project. In Channels, bind the allowed sender's numeric X ID to an active application user with project access under **Authorized mention authors**. Choose **Add**, then **Save** before verifying the author. **Delete** also takes effect on Save. **Cancel** discards pending author changes. When login is enabled, the application user ID is required. With login disabled, a blank ID selects the default local user.
+1. For each receiving project, check the assignment. In Channels, bind the allowed sender's numeric X ID to an active application user with project access under **Authorized mention authors**. Choose **Add**, then **Save** before verifying the author. **Delete** also takes effect on Save. **Cancel** discards pending author changes. When login is enabled, the application user ID is required. With login disabled, a blank ID selects the default local user.
 2. Choose **Mention author**, enter the handle and click **Verify** for each receiving account. API clients can use `POST /channels/x/accounts?project_id=PROJECT` with `{"Operation":"verify","Connection":"ID","Revision":1,"Field":"inbound.sender","Handle":"@jimbob"}`. Check that the returned numeric ID matches and the Run as user is present. If only the X profile is returned, complete the binding and verify again.
 3. In **Channels → Permissions → Inbound**, enable **Account** (`inbound.account`) for the receiver and set **Senders** (`inbound.sender`) to a list containing the verified ID. An inherited list requires verification on each applicable account. Recheck bindings after configuration changes. Authorizing a sender does not grant public posting rights.
 
