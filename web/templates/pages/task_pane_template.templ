@@ -47,6 +47,7 @@ templ TaskPaneTemplate() {
  if markup, err := genericTaskPane(); err == nil {
   @templ.Raw(markup)
   @components.TaskPaneControls()
+  <template id="ov-chat-loading-header">@ChatLoadingHeader()</template>
   <script>window.openVibelyTaskPaneHost?.prepare(document.getElementById('ov-task-pane-template'));</script>
  }
 }

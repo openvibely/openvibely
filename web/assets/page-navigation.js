@@ -2,6 +2,69 @@
     const chatVersion = document.currentScript?.dataset?.chatVersion;
     // One owner for full-page fragment navigation, including sidebar links.
     let currentPageRequest = null;
+    // Borrow only the unbound composer from the existing task template. No
+    // task owner, action, checklist or inspector should enter the live page.
+    let openingChat;
+    function showChatOpening(main) {
+        const header = document.getElementById('ov-chat-loading-header')?.content.firstElementChild;
+        const source = document.getElementById('ov-task-pane-template')?.content.querySelector('.chat-input-shadow-gutter');
+        if (!header || !source) return;
+        const frame = document.createElement('div');
+        frame.className = 'h-full w-full flex flex-col min-w-0';
+        frame.dataset.chatOpening = '';
+        frame.setAttribute('hx-disable', '');
+        const spinner = document.createElement('div');
+        spinner.className = 'task-pane-loading flex-1 min-h-0';
+        spinner.setAttribute('role', 'status');
+        spinner.setAttribute('aria-label', 'Loading conversation');
+        const gutter = source.cloneNode(true);
+        gutter.inert = true;
+        gutter.dataset.chatOpeningGutter = '';
+        gutter.querySelector('form').removeAttribute('data-composer-auto-focus');
+        gutter.setAttribute('hx-disable', '');
+        gutter.querySelector('[data-task-change-activity]')?.parentElement.remove();
+        gutter.querySelectorAll('ov-task-checklist, [data-task-server-picker], [data-composer-destination-picker], script').forEach(el => el.remove());
+        gutter.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+        gutter.querySelector('ov-editor').setAttribute('disabled', '');
+        gutter.querySelector('.chat-model-select')?.setAttribute('data-picker-skeleton', '');
+        frame.append(header.cloneNode(true), spinner, gutter);
+        main.append(frame);
+    }
+    // Remove the transient frame before HTMX snapshots or parks the old page.
+    // Rebind only uninitialized nodes, never a previous project's live form.
+    document.addEventListener('htmx:beforeSwap', function(event) {
+        const {target, xhr, shouldSwap} = event.detail;
+        if (target?.id !== 'main-content' || xhr !== currentPageRequest || !shouldSwap) return;
+        const frame = target.querySelector(':scope > [data-chat-opening]');
+        const shared = target.querySelector(':scope > #shared-chat-root');
+        if (frame || (shared && xhr._ovResolvingChat)) {
+            openingChat = {button: (frame || shared).querySelector('[aria-controls="chat-actions-menu"]'),
+                gutter: (frame || shared).querySelector('[data-chat-opening-gutter]')};
+            frame?.remove();
+        }
+    }, true);
+    window.ovTakeChatOpening = function(root) {
+        if (!openingChat || !root) return;
+        const {button, gutter} = openingChat;
+        openingChat = null;
+        if (button) root.querySelector('[aria-controls="chat-actions-menu"]').replaceWith(button);
+        return gutter;
+    };
+    window.ovBindChatOpening = function(incoming) {
+        const gutter = window.ovTakeChatOpening(incoming.closest('#chat-page-root'));
+        if (!gutter) return incoming;
+        const form = gutter.querySelector('form');
+        const editor = form.querySelector('ov-editor');
+        function bind(node, next) {
+            for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
+            for (const attr of next.attributes) node.setAttribute(attr.name, attr.value);
+            node.replaceChildren(...next.childNodes);
+            next.replaceWith(node);
+        }
+        bind(editor, incoming.querySelector('ov-editor'));
+        bind(form, incoming);
+        return form;
+    };
     let pageNavigationGeneration = 0;
     window.openVibelyNavigationGeneration = function() { return pageNavigationGeneration; };
     let pendingSelectionURL = null;
@@ -39,8 +102,13 @@
             syncNavigationSelection(new URL(detail.pathInfo?.finalRequestPath || detail.requestConfig.path, location.href).href);
         }
         if (previous && previous !== detail.xhr && previous.readyState !== 4) previous.abort();
+        clearPageLoading();
+        // The shared draft already displays its own loading state. Do not
+        // replace it with a cached conversation before checking for a draft.
+        if (detail.xhr._ovResolvingChat) return;
         const cached = window.showCachedThreadNavigation && window.showCachedThreadNavigation(detail);
         if (!cached && detail.requestConfig?.verb === 'get') {
+            if (new URL(pendingSelectionURL, location.href).pathname === '/chat') showChatOpening(detail.target);
             detail.target.setAttribute('data-page-loading', '');
         }
     });
@@ -137,6 +205,7 @@
     document.addEventListener('htmx:timeout', showTransportFailure);
     function clearPageLoading() {
         const main = document.getElementById('main-content');
+        main?.querySelector(':scope > [data-chat-opening]')?.remove();
         if (main) main.removeAttribute('data-page-loading');
     }
     document.addEventListener('htmx:beforeHistorySave', clearPageLoading);
@@ -147,6 +216,7 @@
     });
     document.addEventListener('htmx:afterRequest', function(event) {
         if (event.detail.xhr !== currentPageRequest) return;
+        openingChat = null;
         // The request no longer owns selection. Follow the displayed page
         // again, including later workspace/history changes. An aborted
         // older request must not clear a newer request's selection.
@@ -205,6 +275,10 @@
         // it swaps a waiting page or follows the reconnect redirect.
         source.addEventListener('htmx:beforeOnLoad', function(event) {
             const xhr = event.detail.xhr;
+            if (options?.resolveChat && (xhr.status < 200 || xhr.status >= 300 || !options.resolveChat(xhr.responseText))) {
+                event.preventDefault();
+                return;
+            }
             // Keep a visible thread on transport and server failures, but replace it on denied or deleted content.
             if (options?.refreshVisibleThread && xhr.status < 500) xhr._ovOwnsRecovery = ownsRecovery;
             // HTMX otherwise follows HX-Location outside this request's promise.
@@ -229,6 +303,7 @@
         }
         source.addEventListener('htmx:beforeRequest', function(event) {
             navigationXHR = event.detail.xhr;
+            if (options?.resolveChat) navigationXHR._ovResolvingChat = true;
             navigationXHR._ovOwnsRecovery = ownsRecovery || options?.refreshVisibleThread;
             if (signal?.aborted) event.preventDefault();
         });

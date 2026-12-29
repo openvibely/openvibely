@@ -19,22 +19,18 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "reconnect", "draft", "loading", "error", "disconnect", "empty-after-probe"} {
+	for _, mode := range []string{"cold-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "reconnect", "draft", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
+			cold := mode == "cold-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
-			var probes atomic.Int32
+			var requests atomic.Int32
 			release := make(chan struct{}, 1)
-			finishNavigation := make(chan struct{}, 1)
+
 			const groupID = "__repo_1234567890abcdef"
 			const remoteID = "r-1234567890abcdef-remote-one"
 			projects := []models.Project{{ID: "local-one", Name: "Project"}, {ID: remoteID, Name: "Project"}}
 			group := layout.SharedProject{ID: groupID, Name: "Project", Members: []layout.SharedMember{{ID: "local-one", Name: "Project", Machine: "Local"}, {ID: remoteID, Name: "Project", Machine: "Oldmac"}}}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/release-navigation" {
-					finishNavigation <- struct{}{}
-					w.WriteHeader(204)
-					return
-				}
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -50,6 +46,11 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				ctx := layout.WithSharedProjects(layout.WithUIPreferences(layout.WithDesktopMode(context.Background(), true), layout.UIPreferences{PinnedProjectIDs: []string{groupID}}), []layout.SharedProject{group})
 				// Match the handler context used when refreshing the composer catalog.
 				ctx = templateui.WithProjectNames(ctx, projects)
+				if r.URL.Path == "/start" {
+					ctx = context.WithValue(ctx, layout.TaskPaneTemplateKey{}, TaskPaneTemplate())
+					_ = layout.Base("Start", projects, groupID).Render(ctx, w)
+					return
+				}
 				if r.URL.Path == "/ui/project-catalog" {
 					_ = layout.ProjectCatalog(projects, groupID).Render(ctx, w)
 					return
@@ -75,12 +76,28 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					_ = components.BreadcrumbSelectorResults("Task", "", items, false, false, project).Render(ctx, w)
 					return
 				}
+				agents := []models.LLMConfig{{ID: "test", Name: "Test model", Model: "gpt-5.5", Provider: models.ProviderOpenAI, DiscoveryVisible: true}}
+				if r.URL.Path == "/conversation/model-settings" {
+					fmt.Fprint(w, `{"agent_id":"test","reasoning_effort":"medium","service_tier":""}`)
+					return
+				}
+				if r.URL.Path == "/conversation/model-options" {
+					_ = components.ComposerModelOptions(agents, "test").Render(ctx, w)
+					return
+				}
 				if r.URL.Path != "/chat" {
 					w.WriteHeader(204)
 					return
 				}
 				id := r.URL.Query().Get("project_id")
-				if id != groupID && ((mode == "loading" || mode == "disconnect") || mode == "error") && probes.Add(1) == 1 {
+				if cold && id == groupID {
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				if id != groupID && requests.Add(1) == 1 && (cold || mode == "loading" || mode == "disconnect" || mode == "error") {
 					if mode == "error" {
 						w.WriteHeader(http.StatusServiceUnavailable)
 						return
@@ -90,23 +107,8 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					case <-time.After(10 * time.Second):
 					}
 				}
-				if mode == "disconnect" && id != groupID && probes.Load() == 2 {
-					select {
-					case <-finishNavigation:
-					case <-time.After(10 * time.Second):
-					}
-				}
-				if mode == "empty-after-probe" && id != groupID {
-					if probes.Add(1)%2 == 1 {
-						fmt.Fprintf(w, `<div id="chat-page-root" data-project-id="%s">Existing conversation</div>`, id)
-						return
-					}
-					_ = SharedChatContent(nil, groupID, projects).Render(ctx, w)
-					return
-				}
-				hasHistory := (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || cached || id == remoteID
+				hasHistory := cold || (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || cached || id == remoteID
 				if cached && id != groupID && r.Header.Get("HX-Target") == "main-content" {
-					probes.Add(1)
 					select {
 					case <-r.Context().Done():
 						return
@@ -115,7 +117,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				}
 				if id != groupID && hasHistory {
 					history := []models.Execution{{ID: "exec-" + id, Status: models.ExecCompleted, PromptSent: "Hello", Output: "History for " + id}}
-					_ = ChatContent(nil, history, id, nil, nil, nil, false, false, 20).Render(ctx, w)
+					_ = ChatContent(agents, history, id, nil, nil, nil, false, false, 20, "test").Render(ctx, w)
 					return
 				}
 				if r.Header.Get("HX-Request") == "true" {
@@ -127,29 +129,59 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+"/seed", "chat-resume", func(b *composerFocusCDP) {
 				selected := "local-one"
-				if mode == "remote" || mode == "cached-remote" {
+				if mode == "cold-remote" || mode == "remote" || mode == "cached-remote" {
 					selected = remoteID
 				}
 				b.waitFor("seed page ready", `document.title`, "Seed conversation")
 				b.evaluate(fmt.Sprintf(`localStorage.setItem(%q, %q); 'seeded'`, "ov.composer.destination."+groupID, selected))
+				if cold {
+					b.call("Page.navigate", map[string]any{"url": server.URL + "/start"}, nil)
+					b.waitFor("loading template ready", `String(!!document.getElementById('ov-chat-loading-header') && document.readyState === 'complete')`, "true")
+					url := selected
+					if mode == "cold-remote" {
+						url = groupID
+					}
+					b.evaluate(`window.openVibelyNavigate('/chat?project_id=` + url + `');'started'`)
+					b.waitFor("loading frame", `String(!!document.querySelector('[data-chat-opening] ov-editor')?.offsetWidth)`, "true")
+					b.evaluate(`const frame=document.querySelector('[data-chat-opening]');window.editorBefore=frame.querySelector('ov-editor');window.formBefore=editorBefore.closest('form');window.triggerBefore=frame.querySelector('[aria-controls="chat-actions-menu"]');window.bounds=el=>[el.offsetWidth,el.getBoundingClientRect().left,el.getBoundingClientRect().top].join(',');window.originalBounds=bounds(formBefore)+' '+bounds(triggerBefore);'saved'`)
+					require.Equal(t, "true", b.evaluate(`String(!!triggerBefore && !!editorBefore.closest('[inert]') && !frame.querySelector('ov-task-checklist,[data-task-change-activity],[data-breadcrumb-title],[data-composer-changes-action]'))`))
+					if mode == "cold-remote" {
+						release <- struct{}{}
+					}
+					require.Eventually(t, func() bool { return requests.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+					require.Equal(t, b.evaluate(`originalBounds`), b.evaluate(`bounds(formBefore)+' '+bounds(triggerBefore)`))
+					release <- struct{}{}
+					b.waitFor("conversation loaded", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, selected)
+					b.waitFor("composer bound", `String(!!document.querySelector('#chat-form')?._chatInputInitialized)`, "true")
+					require.Equal(t, "true", b.evaluate(`String(formBefore===document.querySelector('#chat-form') && editorBefore===document.getElementById('message-input') && triggerBefore===document.querySelector('[aria-controls="chat-actions-menu"]') && !editorBefore.closest('[inert]'))`))
+					require.Equal(t, b.evaluate(`originalBounds`), b.evaluate(`bounds(formBefore)+' '+bounds(triggerBefore)`))
+					b.waitFor("ready to send", `String(!!formBefore['htmx-internal-data'] && !formBefore._composerSendBlocked() && !document.querySelector('.htmx-settling') && formBefore.elements.agent_id.value==='test')`, "true")
+					b.evaluate(`formBefore.addEventListener('htmx:configRequest', e => {
+                        e.preventDefault();
+                        window.sentChat = e.detail.path + ' ' + e.detail.parameters.message;
+                    }, {once:true});
+                    editorBefore.value='test handoff';
+                    editorBefore.dispatchEvent(new Event('input', {bubbles:true}));
+                    formBefore.requestSubmit(); 'submitted'`)
+					b.waitFor("message targets selected project", `window.sentChat || ''`, "/chat/send?project_id="+selected+" test handoff")
+					require.Equal(t, int32(1), requests.Load())
+					return
+				}
 				b.call("Page.navigate", map[string]any{"url": server.URL + "/chat?project_id=" + groupID}, nil)
 				if (mode == "loading" || mode == "disconnect") || mode == "error" {
 					if mode == "error" {
 						b.waitFor("retry visible", `String(document.querySelector('#shared-chat-retry')?.hidden === false)`, "true")
 					} else {
-						b.waitFor("probe started", `document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending || ''`, "false")
+						require.Eventually(t, func() bool { return requests.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
 					}
-					b.waitFor("composer unavailable during resolution", `String(document.querySelector('#shared-chat-composer')?.inert && document.querySelector('#shared-chat-form ov-editor')?.getClientRects().length === 0)`, "true")
-					b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) window.composerHiddenDuringNavigation=document.querySelector('#shared-chat-composer').inert;});'installed'`)
+					b.waitFor("composer visible and inert during resolution", `String(document.querySelector('#shared-chat-composer')?.inert && document.querySelector('#shared-chat-form ov-editor')?.getClientRects().length > 0)`, "true")
+					b.evaluate(`window.triggerBefore=document.querySelector('[aria-controls="chat-actions-menu"]');'ready'`)
 					if mode == "disconnect" {
-						b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) window.resumeNavigationStarted=true;});'installed'`)
-						release <- struct{}{}
-						// Disconnect only after navigation starts, while the server holds its response.
-						b.waitFor("navigation in flight", `String(window.resumeNavigationStarted)`, "true")
 						b.evaluate(`document.getElementById('shared-chat-form').dataset.destinationOffline='true';'disconnected'`)
 						b.waitFor("offline composer editable", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
 						b.evaluate(`document.querySelector('#shared-chat-form ov-editor').value='keep text after disconnect';'typed'`)
-						b.evaluate(`fetch('/release-navigation').then(function(){setTimeout(function(){window.lateNavigationSettled=true;},300);});'released'`)
+						release <- struct{}{}
+						b.evaluate(`setTimeout(function(){window.lateNavigationSettled=true;},300);'released'`)
 						b.waitFor("late response settled", `String(window.lateNavigationSettled)`, "true")
 						b.waitFor("late navigation discarded", `String(!document.querySelector('#chat-page-root') && document.querySelector('#shared-chat-form ov-editor')?.value === 'keep text after disconnect')`, "true")
 						return
@@ -160,16 +192,12 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						release <- struct{}{}
 					}
 					b.waitFor("conversation restored", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, "local-one")
-					b.waitFor("composer hidden through navigation", `String(window.composerHiddenDuringNavigation)`, "true")
-					return
-				}
-				if mode == "empty-after-probe" {
-					require.Eventually(t, func() bool { return probes.Load() >= 2 }, 10*time.Second, 20*time.Millisecond)
-					b.waitFor("empty response stops restoration", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
-					b.evaluate(`document.querySelector('#shared-chat-form ov-editor').value="keep text";'typed'`)
-					if probes.Load() != 2 {
-						t.Fatalf("expected probe and navigation, got %d", probes.Load())
+					b.waitFor("same menu button", `String(!!triggerBefore && triggerBefore === document.querySelector('#chat-page-root [aria-controls="chat-actions-menu"]'))`, "true")
+					want := int32(1)
+					if mode == "error" {
+						want++
 					}
+					require.Equal(t, want, requests.Load())
 					return
 				}
 				if mode == "local" || mode == "remote" || cached {
@@ -185,7 +213,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.evaluate(`setTimeout(()=>window.resumeSettled=true,700);'settle'`)
 						b.waitFor("restoration settled", `String(window.resumeSettled)`, "true")
 						b.waitFor("conversation remains mounted", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, expected)
-						if got := probes.Load(); got != 2 {
+						if got := requests.Load(); got != 2 {
 							t.Fatalf("expected two conversation navigations, got %d", got)
 						}
 					}
@@ -235,6 +263,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				if mode == "empty" {
+					require.Equal(t, int32(1), requests.Load())
 					return
 				}
 				if mode == "draft" {

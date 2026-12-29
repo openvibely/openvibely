@@ -425,6 +425,7 @@
 			// Bind once per DOM form so one drop cannot start multiple upload queues.
 			// Use a property, not an attribute: restored/cloned forms need fresh handlers.
 			if (form._chatInputInitialized) return;
+			if (form.id === 'chat-form' && window.ovBindChatOpening) form = window.ovBindChatOpening(form);
 			form._chatInputInitialized = true;
 			var formId = form.id;
 			var messageInput = form.querySelector('ov-editor[name="message"]');
