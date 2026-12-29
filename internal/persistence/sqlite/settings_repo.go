@@ -150,74 +150,73 @@ func (r *SettingsRepo) removeChannels(ctx context.Context, projectID string, val
 	if len(values) == 0 && len(webhookIDs) == 0 {
 		return fmt.Errorf("at least one channel is required")
 	}
-	return removeChannelsTx(ctx, r.db, projectID, values, webhookIDs, removeDiscordAuthorization, nil)
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		return removeChannelsTx(ctx, tx, projectID, values, webhookIDs, removeDiscordAuthorization)
+	})
 }
 
-func removeChannelsTx(ctx context.Context, db *sql.DB, projectID string, values map[string]string, webhookIDs []string, removeDiscordAuthorization bool, removeAccounts func(sqlExecutor) error) error {
-	return withImmediateTx(ctx, db, func(tx sqlExecutor) error {
-		if removeAccounts != nil {
-			if err := removeAccounts(tx); err != nil {
+func removeChannelsTx(ctx context.Context, tx sqlExecutor, projectID string, values map[string]string, webhookIDs []string, removeDiscordAuthorization bool) error {
+	actor, identified := models.PrincipalFromContext(ctx)
+	if identified {
+		if len(values) > 0 || removeDiscordAuthorization {
+			if _, err := orgActor(ctx, tx, actor.UserID); err != nil {
 				return err
 			}
 		}
-		actor, identified := models.PrincipalFromContext(ctx)
-		if identified {
-			if len(values) > 0 || removeDiscordAuthorization {
-				if _, err := orgActor(ctx, tx, actor.UserID); err != nil {
-					return err
-				}
-			}
-			if len(webhookIDs) > 0 {
-				role, err := projectRole(ctx, tx, actor.UserID, projectID)
-				if err != nil {
-					return err
-				}
-				if role != "maintainer" && role != "owner" {
-					return persistence.ErrProjectDenied
-				}
-			}
-		}
-
 		if len(webhookIDs) > 0 {
-			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(webhookIDs)), ",")
-			args := make([]any, 0, len(webhookIDs)+1)
-			args = append(args, projectID)
-			for _, id := range webhookIDs {
-				args = append(args, id)
-			}
-			var count int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM webhook_endpoints WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND id IN (`+placeholders+`)`, args...).Scan(&count); err != nil {
+			role, err := projectRole(ctx, tx, actor.UserID, projectID)
+			if err != nil {
 				return err
 			}
-			if count != len(webhookIDs) {
-				return persistence.ErrWebhookNotFound
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM webhook_endpoints WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND id IN (`+placeholders+`)`, args...); err != nil {
-				return err
+			if role != "maintainer" && role != "owner" {
+				return persistence.ErrProjectDenied
 			}
 		}
-		for key, value := range values {
-			if _, err := tx.ExecContext(ctx,
-				settingsUpsert(ctx),
-				key, value); err != nil {
-				return err
-			}
+	}
+
+	if len(webhookIDs) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(webhookIDs)), ",")
+		args := make([]any, 0, len(webhookIDs)+1)
+		args = append(args, projectID)
+		for _, id := range webhookIDs {
+			args = append(args, id)
 		}
-		if removeDiscordAuthorization && activeOrg(ctx) == models.DefaultOrgID {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM discord_authorized_users`); err != nil {
-				return err
-			}
+		scope := analyticsProjectPredicate(ctx, "project_id", projectID)
+		if models.IsAggregateProject(projectID) {
+			scope += " AND " + managedProjectPredicate(ctx, "project_id")
 		}
-		if identified {
-			details, _ := json.Marshal(struct {
-				Keys     []string `json:"credential_keys"`
-				Webhooks []string `json:"webhook_ids"`
-				Discord  bool     `json:"discord_authorization_removed"`
-			}{channelCredentialKeys(values), webhookIDs, removeDiscordAuthorization})
-			return projectAudit(ctx, tx, projectID, actor.UserID, "channels.removed", "", string(details))
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM webhook_endpoints WHERE `+scope+` AND id IN (`+placeholders+`)`, args...).Scan(&count); err != nil {
+			return err
 		}
-		return nil
-	})
+		if count != len(webhookIDs) {
+			return persistence.ErrWebhookNotFound
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM webhook_endpoints WHERE `+scope+` AND id IN (`+placeholders+`)`, args...); err != nil {
+			return err
+		}
+	}
+	for key, value := range values {
+		if _, err := tx.ExecContext(ctx,
+			settingsUpsert(ctx),
+			key, value); err != nil {
+			return err
+		}
+	}
+	if removeDiscordAuthorization && activeOrg(ctx) == models.DefaultOrgID {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM discord_authorized_users`); err != nil {
+			return err
+		}
+	}
+	if identified {
+		details, _ := json.Marshal(struct {
+			Keys     []string `json:"credential_keys"`
+			Webhooks []string `json:"webhook_ids"`
+			Discord  bool     `json:"discord_authorization_removed"`
+		}{channelCredentialKeys(values), webhookIDs, removeDiscordAuthorization})
+		return projectAudit(ctx, tx, projectID, actor.UserID, "channels.removed", "", string(details))
+	}
+	return nil
 }
 
 // CompareAndSet updates one setting only when its current value and every guard

@@ -37,6 +37,12 @@ type XGrant struct {
 	Problem, Subscription                                  string
 }
 
+// XDisconnect pins the authorized assignment and the grant prepared for provider cleanup.
+type XDisconnect struct {
+	Project, Connection string
+	Revision, Version   int64
+}
+
 // XWrite identifies one outbound attempt.
 type XWrite struct {
 	ID, Fingerprint, Project, Operation string

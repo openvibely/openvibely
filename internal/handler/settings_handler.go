@@ -191,14 +191,15 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	if err != nil {
 		return err
 	}
-	if len(native) == 0 && len(providers) == 0 && len(webhookIDs) == 0 {
-		return h.disconnectXAccounts(ctx, projectID, xOps)
-	}
-	if len(native) == 0 && len(providers) == 0 {
+	managed := len(native) > 0 || len(xOps) > 0 && h.channelMessageRouter.NativeAvailable()
+	if !managed && len(providers) == 0 {
+		if len(webhookIDs) == 0 {
+			return h.disconnectXAccounts(ctx, xOps)
+		}
 		if err := h.runCardBulk(ctx, "webhooks", "delete", projectID, webhookIDs); err != nil {
 			return err
 		}
-		return h.disconnectXAccounts(ctx, projectID, xOps)
+		return h.disconnectXAccounts(ctx, xOps)
 	}
 	var localWebhooks, remoteWebhooks []string
 	for _, id := range webhookIDs {
@@ -215,8 +216,12 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	}
 	webhookIDs = localWebhooks
 
-	if len(native) > 0 {
-		if err := h.channelMessageRouter.DeleteNativeChannels(h.projectRuntimePrincipalContext(ctx), projectID, native, settingResets, webhookIDs, providers["discord"]); err != nil {
+	var cleanupWarning string
+	if managed {
+		err := h.channelMessageRouter.DeleteNativeChannels(h.projectRuntimePrincipalContext(ctx), projectID, native, settingResets, webhookIDs, providers["discord"], xOps...)
+		if errors.Is(err, service.ErrXDisconnectCleanup) {
+			cleanupWarning = "Verify subscription removal and revoke app access on X."
+		} else if err != nil {
 			return echo.NewHTTPError(http.StatusConflict, "Could not delete the selection. Refresh Channels and check account ownership and project access.").SetInternal(err)
 		}
 	} else if err := h.settingsRepo.RemoveChannelsBulk(ctx, projectID, settingResets, webhookIDs, providers["discord"]); err != nil {
@@ -235,11 +240,20 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 
 	if len(remoteWebhooks) > 0 {
 		if err := h.runCardBulk(ctx, "webhooks", "delete", projectID, remoteWebhooks); err != nil {
-			return echo.NewHTTPError(http.StatusBadGateway, "Local channel changes succeeded, but some remote webhook deletions failed: "+err.Error())
+			cleanupWarning = strings.TrimSpace(cleanupWarning + " Some remote webhook deletions failed: " + err.Error())
 		}
 	}
 
-	return h.disconnectXAccounts(ctx, projectID, xOps)
+	if cleanupWarning != "" {
+		return echo.NewHTTPError(http.StatusBadGateway, map[string]any{
+			"message":       "Local deletion completed. " + cleanupWarning,
+			"local_deleted": true,
+		})
+	}
+	if managed {
+		return nil
+	}
+	return h.disconnectXAccounts(ctx, xOps)
 }
 
 // handleChannels renders the channels (integrations) page

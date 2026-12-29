@@ -745,7 +745,7 @@ if view.ManagedBots {
  }
 			}
 			for _, account := range view.NativeAccounts {
-				if account.GitHub==nil {
+				if account.GitHub==nil && view.CurrentProjectID != models.AllProjectsID {
      @nativeDialog(view.CurrentProjectID,account.Connection.Provider,account)
     }
 			}
