@@ -2049,12 +2049,13 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		}
 	}
 
-	// Automatically move completed tasks from active category to completed category
-	if task.Category == models.CategoryActive {
-		if categoryErr := s.taskRepo.UpdateCategory(finalizeCtx, task.ID, models.CategoryCompleted); categoryErr != nil {
-			applog.Infof("[agent-svc] ExecuteTaskWithAgent error moving task to completed category: %v", categoryErr)
-		} else {
-			applog.Infof("[agent-svc] ExecuteTaskWithAgent moved task=%s to completed category", task.ID)
+	// The last schedule may have been removed during this run. Check the
+	// current lane and status inside the category write, not the start snapshot.
+	if statusErr == nil && (task.Category == models.CategoryActive || task.Category == models.CategoryScheduled) {
+		expected := models.Task{ID: task.ID, Category: models.CategoryActive, Status: models.StatusCompleted}
+		moveCtx := persistence.WithTaskVisibilitySelection(finalizeCtx, &expected)
+		if err := s.taskRepo.UpdateCategory(moveCtx, task.ID, models.CategoryCompleted); err != nil && !errors.Is(err, persistence.ErrTaskEditConflict) {
+			applog.Infof("[agent-svc] ExecuteTaskWithAgent error moving task to completed category: %v", err)
 		}
 	}
 	exec.Status = models.ExecCompleted

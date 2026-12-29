@@ -1784,7 +1784,8 @@ func (r *TaskRepo) UpdateCategory(ctx context.Context, id string, category model
 		if task == nil {
 			return fmt.Errorf("task not found: %s", id)
 		}
-		if observed, ok := persistence.TaskVisibilitySelection(ctx); ok && (task.Hidden() || observed.Category != task.Category) {
+		if observed, ok := persistence.TaskVisibilitySelection(ctx); ok && (task.Hidden() || observed.Category != task.Category ||
+			(category == models.CategoryCompleted && observed.Status == models.StatusCompleted && task.Status != models.StatusCompleted)) {
 			return persistence.ErrTaskEditConflict
 		}
 		return updateCategoryTx(ctx, exec, task, category)

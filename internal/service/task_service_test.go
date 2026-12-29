@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1153,6 +1154,11 @@ func TestTaskService_RunTask_DoesNotRerunOriginalPromptWhenQueuedFollowupPromoti
 }
 
 func TestTaskService_AttachingScheduleKeepsWaitingTaskOnBoard(t *testing.T) {
+	t.Run("keep schedule", func(t *testing.T) { checkScheduledRunCompletion(t, false) })
+	t.Run("remove last schedule during execution", func(t *testing.T) { checkScheduledRunCompletion(t, true) })
+}
+
+func checkScheduledRunCompletion(t *testing.T, removeSchedule bool) {
 	ctx := testOrgContext(t)
 	env := teststores.New(t)
 	limit := 1
@@ -1172,12 +1178,13 @@ func TestTaskService_AttachingScheduleKeepsWaitingTaskOnBoard(t *testing.T) {
 	worker.SetExecutionRepo(env.Executions)
 	worker.Start(ctx)
 	defer worker.Stop()
-	defer close(release)
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
 	svc := NewTaskService(env.Tasks, env.Attachments, worker)
 	move := persistence.ActiveLaneTaskMove{ID: task.ID, ExpectedCategory: task.Category, ExpectedStatus: task.Status}
 	require.NoError(t, svc.MoveTasksToActiveLane(ctx, project.ID, []persistence.ActiveLaneTaskMove{move}, models.StatusPending))
 	schedules := NewScheduleActionService(env.Tasks, env.Schedules, worker)
-	_, err := schedules.CreateAbsoluteForTask(ctx, CreateAbsoluteScheduleForTaskRequest{ProjectID: project.ID, TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1})
+	result, err := schedules.CreateAbsoluteForTask(ctx, CreateAbsoluteScheduleForTaskRequest{ProjectID: project.ID, TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1})
 	require.NoError(t, err)
 	require.Equal(t, 1, worker.QueueSize())
 	checkBoard := func(status models.TaskStatus, waiting bool) {
@@ -1202,6 +1209,17 @@ func TestTaskService_AttachingScheduleKeepsWaitingTaskOnBoard(t *testing.T) {
 		t.Fatal("queued task was not claimed")
 	}
 	checkBoard(models.StatusRunning, false)
+	want := models.CategoryScheduled
+	if removeSchedule {
+		require.NoError(t, env.Schedules.Delete(ctx, result.Schedule.ID))
+		want = models.CategoryCompleted
+	}
+	finish()
+	require.Eventually(t, func() bool { return worker.TotalRunning() == 0 }, 5*time.Second, 20*time.Millisecond)
+	card, err := svc.BoardTask(ctx, project.ID, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.StatusCompleted, card.Status)
+	require.Equal(t, want, card.Category)
 }
 
 func TestTaskService_CancelAfterAttachingSchedule(t *testing.T) {
