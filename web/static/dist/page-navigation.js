@@ -23,8 +23,7 @@
         gutter.querySelector('form').removeAttribute('data-composer-auto-focus');
         gutter.setAttribute('hx-disable', '');
         gutter.querySelector('[data-task-change-activity]')?.parentElement.remove();
-        gutter.querySelectorAll('ov-task-checklist, [data-task-server-picker], [data-composer-destination-picker], script').forEach(el => el.remove());
-        gutter.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+        gutter.querySelectorAll('ov-task-checklist, [data-task-server-picker], [data-composer-destination-picker]').forEach(el => el.remove());
         gutter.querySelector('ov-editor').setAttribute('disabled', '');
         gutter.querySelector('.chat-model-select')?.setAttribute('data-picker-skeleton', '');
         frame.append(header.cloneNode(true), spinner, gutter);

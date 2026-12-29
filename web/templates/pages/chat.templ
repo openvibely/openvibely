@@ -1978,7 +1978,6 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 destination.addEventListener('change', resumeConversation);
                 var observer = new MutationObserver(function() {
                     if (!form.isConnected) {
-                        if (!navigating) request?.abort();
                         observer.disconnect();
                         return;
                     }
@@ -1987,7 +1986,6 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 observer.observe(form, {attributes: true, attributeFilter: ['data-destination-catalog-pending', 'data-destination-offline']});
                 var cleanup = new MutationObserver(function() {
                     if (form.isConnected) return;
-                    if (!navigating) request?.abort();
                     document.removeEventListener('openvibely:workspace-restored', resumeConversation);
                     observer.disconnect();
                     cleanup.disconnect();
