@@ -131,14 +131,38 @@ func TestNativeChannelBulkMigratedGitHub(t *testing.T) {
 	require.NoError(t, store.SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: migrated, Secret: "synthetic"}))
 	_, err = db.Exec(`UPDATE github_channel_credentials SET original_pat=1,secret='' WHERE connection_id='migrated'`)
 	require.NoError(t, err)
-	migrated.Revision = 1
-	require.NoError(t, store.RemoveNativeChannels(ctx, p, []channel.Connection{migrated}, nil, nil, false))
+	other.Revision, migrated.Revision = 1, 1
+	ok, err = personal.SaveOwn(ctx, models.GitHubConnection{PAT: "rotated", Login: "owner"}, 1)
+	require.NoError(t, err)
+	require.True(t, ok)
+	// Process the unchanged card first to verify that a stale second card rolls back both.
+	err = store.RemoveNativeChannels(ctx, p, []channel.Connection{other, migrated}, nil, nil, false)
+	require.ErrorIs(t, err, channel.ErrConflict)
+	current, err := personal.GetOwn(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "rotated", current.PAT)
+	fresh, err := store.GitHubCredential(ctx, migrated.ID)
+	require.NoError(t, err)
+	require.Equal(t, migrated.Revision+1, fresh.Connection.Revision)
+
+	ok, err = personal.DeleteOwn(ctx, current.Revision)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.ErrorIs(t, store.RemoveNativeChannels(ctx, p, []channel.Connection{fresh.Connection}, nil, nil, false), channel.ErrConflict)
+	ok, err = personal.SaveOwn(ctx, *current, current.Revision+1)
+	require.NoError(t, err)
+	require.True(t, ok)
+	reconnected, err := store.GitHubCredential(ctx, migrated.ID)
+	require.NoError(t, err)
+	require.Equal(t, "rotated", reconnected.Secret)
+	require.NoError(t, store.RemoveNativeChannels(ctx, p, []channel.Connection{reconnected.Connection}, nil, nil, false))
 	old, err := personal.GetOwn(ctx)
 	require.NoError(t, err)
 	require.Empty(t, old.PAT)
 	kept, err := store.GitHubCredential(ctx, other.ID)
 	require.NoError(t, err)
 	require.Equal(t, "other-synthetic", kept.Secret)
+	require.Equal(t, other.Revision, kept.Connection.Revision)
 }
 
 func TestNativeChannelBulkMigratedApp(t *testing.T) {
