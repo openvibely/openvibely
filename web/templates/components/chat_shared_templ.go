@@ -3967,7 +3967,7 @@ func ChatInputForm(config ChatInputFormConfig) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		}
-		if config.ShowModeSelector {
+		if config.ShowModeSelector || config.ChatMode != "" {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 258, "<input type=\"hidden\" id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

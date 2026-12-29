@@ -209,7 +209,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 			TargetID:               "chat-messages",
 			Agents:                 agents,
 			ShowModelSelector:      true,
-			ShowModeSelector:       true,
 			ChatMode:               models.ChatModeOrchestrate,
 			ProjectID:              currentProjectID,
 			DefaultAgentID:         chatDefaultAgentID(defaultAgentID),
@@ -454,6 +453,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 				// Support both native <select> (legacy) and custom select button
 				var modeSelect = form.querySelector('[id$="-mode-select"]');
 				var modeInput = form.querySelector('input[name="chat_mode"]');
+				if (!modeSelect && modeInput) return modeInput.value;
 
 				var persistedMode = '';
 				var chatRoot = document.getElementById('chat-page-root');
@@ -1823,7 +1823,6 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
 			TargetID:          "shared-chat-messages",
 			Agents:            agents,
 			ShowModelSelector: true,
-			ShowModeSelector:  true,
 			ChatMode:          models.ChatModeOrchestrate,
 			ProjectChoices:    choices,
             ProjectServerOnly: models.IsSharedProjectID(sharedID),

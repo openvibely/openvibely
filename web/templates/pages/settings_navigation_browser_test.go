@@ -680,7 +680,11 @@ func TestBrowserFunctional_ChatProjectPickerConsumesOutsideClick(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/chat", "chat-project-dismissal", func(b *composerFocusCDP) {
+		b.waitFor("initial chat loaded", `document.readyState`, "complete")
+		b.evaluate(`localStorage.setItem('chat-mode-project', 'plan'); 'ready'`)
+		b.reload()
 		b.waitFor("chat initialized", `String(!!window._chatInputRequestClickBound && !!document.querySelector('[data-project-picker]') && !document.querySelector('#chat-messages[data-transcript-hydrating]'))`, "true")
+		b.waitFor("fixed Orchestrate mode", `String(!document.querySelector('#chat-form [id$="-mode-select"]') && window.currentChatModeValue() === 'orchestrate' && new FormData(document.getElementById('chat-form')).get('chat_mode') === 'orchestrate')`, "true")
 		b.click(`[data-option-label="Specific projects"]`)
 		b.click(`[data-project-search]`)
 		b.waitFor("project results visible", `String(document.querySelector('[data-project-results]').checkVisibility())`, "true")

@@ -1774,7 +1774,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
  <input type="hidden" name="service_tier" value=""/>
 				<input type="hidden" id={ config.FormID + "-agent-id" } name="agent_id" value={ selectedAgentOrAuto(config.SelectedAgentID) }/>
 			}
-			if config.ShowModeSelector {
+			if config.ShowModeSelector || config.ChatMode != "" {
 				<input type="hidden" id={ config.FormID + "-chat-mode" } name="chat_mode" value={ chatModeOrDefault(config.ChatMode) }/>
 			}
 			if config.ProjectID != "" {

@@ -61,6 +61,7 @@ func TestSharedProjectChatPickerInChrome(t *testing.T) {
  await wait(()=>document.getElementById('shared-chat-project').value==='` + localProject.ID + `' && document.getElementById('shared-chat-form').dataset.destinationModelsPending==='false');
  assert(picker.textContent.trim()==='Local','initial destination should be Local');
  const form=document.getElementById('shared-chat-form');
+ assert(!form.querySelector('[id$="-mode-select"]') && new FormData(form).get('chat_mode')==='orchestrate','shared chat must use fixed Orchestrate mode');
  const message=document.getElementById('shared-chat-input');
  const stage=document.querySelector('#shared-chat-root [data-thread-empty-stage]');
  assert(stage,'shared chat has no particle backdrop');
