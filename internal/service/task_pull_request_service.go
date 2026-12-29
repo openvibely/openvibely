@@ -74,7 +74,6 @@ type OpenTaskPullRequestOptions struct {
 	DiffSummary             string
 	IssueNumber             *int
 	IssueURL                string
-	followupPR              int // Allow replacement only after GitHub confirms closure.
 	// An automatic retry can discover a published PR before its local record was saved.
 	automatic bool
 }
@@ -468,8 +467,8 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	// Keep the shared source branch's push guard even when the selected
 	// destination doesn't match the most recently created PR.
 	previousPR := existingPR
-	manualTarget := !opts.automatic && opts.followupPR == 0 && opts.TargetRepoURL != "" && opts.Base != ""
-	if opts.TargetRepoURL != "" && opts.followupPR == 0 {
+	manualTarget := !opts.automatic && opts.TargetRepoURL != "" && opts.Base != ""
+	if opts.TargetRepoURL != "" {
 		repoRef, err = SameHostGitHubRepo(opts.TargetRepoURL, headRepo)
 		if err != nil {
 			return nil, publicationError("Could not verify the source or target repository for the PR.", err)
@@ -478,7 +477,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if existingPR != nil {
 		// The published commit belongs to the shared source branch, even when
 		// View PR points to a different destination.
-		if opts.automatic && opts.followupPR == 0 {
+		if opts.automatic {
 			if existingPR.PRNumber <= 0 {
 				return nil, errors.New("Check the linked PR number.")
 			}
@@ -490,8 +489,8 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		if err != nil {
 			return nil, publicationError("Could not verify the source or target repository for the PR.", err)
 		}
-		// Explicit follow-ups and manual callers without a selection use the linked PR.
-		if opts.followupPR != 0 || (!opts.automatic && opts.TargetRepoURL == "") {
+		// Manual callers without a selection use the linked PR.
+		if !opts.automatic && opts.TargetRepoURL == "" {
 			repoRef = linked
 		} else if !strings.EqualFold(repoRef.FullName, linked.FullName) || (opts.Base != "" && existingPR.BaseBranch != "" && opts.Base != existingPR.BaseBranch) {
 			existingPR = nil
@@ -500,17 +499,13 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			}
 		}
 	}
+	// A composer selection needs the live base even for a same-repository PR.
+	verifyLinked := existingPR != nil && (opts.automatic || manualTarget || !strings.EqualFold(repoRef.FullName, headRepo.FullName))
 	if existingPR != nil {
-		if opts.automatic && opts.followupPR == 0 {
-			opts.followupPR = existingPR.PRNumber
-		}
 		if existingPR.BaseBranch != "" {
 			opts.Base = existingPR.BaseBranch
 		}
-		// A composer selection needs the live base even for a same-repository PR.
-		if manualTarget || (!opts.automatic && !strings.EqualFold(repoRef.FullName, headRepo.FullName)) {
-			opts.followupPR = existingPR.PRNumber
-		} else if needsDraft {
+		if needsDraft && !verifyLinked {
 			live, err := s.github.GetPullRequest(ctx, repoRef, existingPR.PRNumber)
 			if err != nil {
 				return nil, fmt.Errorf("checking linked pull request #%d: %w", existingPR.PRNumber, err)
@@ -534,10 +529,8 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	}
 	var validatedExistingPR *GitHubPullRequest
 	replacing := false
-	if number := opts.followupPR; number > 0 {
-		if existingPR == nil || existingPR.PRNumber != number {
-			return nil, publicationError("The linked PR record changed before publication.", fmt.Errorf("linked pull request #%d is no longer the recorded pull request", number))
-		}
+	if verifyLinked && existingPR.PRNumber > 0 {
+		number := existingPR.PRNumber
 		livePR, err := s.github.GetPullRequest(ctx, repoRef, number)
 		if err != nil {
 			return nil, publicationError("Could not fetch the linked PR from GitHub.", fmt.Errorf("checking linked pull request #%d: %w", number, err))
@@ -586,9 +579,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		}
 	}
 
-	// An explicit follow-up can replace a linked upstream PR without a target URL.
-	linkedUpstream := opts.automatic && replacing && !strings.EqualFold(repoRef.FullName, projectSource.FullName)
-	validateTarget := linkedUpstream || (opts.TargetRepoURL != "" && (existingPR == nil || replacing))
+	validateTarget := opts.TargetRepoURL != "" && (existingPR == nil || replacing)
 	if validateTarget {
 		// An explicit automatic target pins a parent. A changed local origin
 		// must not turn that into a direct push to the upstream repository.

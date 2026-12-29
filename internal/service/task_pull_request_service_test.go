@@ -1010,7 +1010,7 @@ func TestTaskPullRequestServiceGuardedUpdateTrustsSuccessfulPublication(t *testi
 		},
 	}, prRepo)
 
-	result, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{automatic: true, followupPR: 1196})
+	result, err := svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{automatic: true})
 	if err != nil {
 		t.Fatalf("OpenForTask: %v", err)
 	}
@@ -1630,7 +1630,7 @@ func TestAutomaticPRInterruptedExistingUpdate(t *testing.T) {
 		},
 	}
 	publish := func(run context.Context) error {
-		_, err := NewTaskPullRequestService(provider, db.TaskPullRequests).OpenForAutomationTask(run, project, task, OpenTaskPullRequestOptions{automatic: true, followupPR: 42})
+		_, err := NewTaskPullRequestService(provider, db.TaskPullRequests).OpenForAutomationTask(run, project, task, OpenTaskPullRequestOptions{automatic: true})
 		return err
 	}
 	require.ErrorIs(t, publish(interrupted), context.Canceled)
@@ -1697,7 +1697,7 @@ func TestManualPullRequestRetryAfterSuccessfulPush(t *testing.T) {
 			}, db.TaskPullRequests)
 			open := func() (*OpenTaskPullRequestResult, error) {
 				if (fail && step == "auto-to-manual") || (!fail && step == "manual-to-auto") {
-					return svc.OpenForAutomationTask(ctx, project, task, OpenTaskPullRequestOptions{automatic: true, followupPR: 22, Body: "Replacement draft"})
+					return svc.OpenForAutomationTask(ctx, project, task, OpenTaskPullRequestOptions{automatic: true, Body: "Replacement draft"})
 				}
 				return svc.OpenForTask(ctx, project, task, OpenTaskPullRequestOptions{})
 			}

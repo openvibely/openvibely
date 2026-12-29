@@ -776,7 +776,7 @@ func (p *upstreamAutoPRProvider) FindPullRequestForTarget(_ context.Context, tar
 	return nil, nil
 }
 
-func TestAutoPRExplicitFollowupValidatesLinkedUpstream(t *testing.T) {
+func TestAutoPRReplacementValidatesConfiguredUpstream(t *testing.T) {
 	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	project := &models.Project{Name: "Fork", RepoPath: t.TempDir(), RepoURL: "https://github.com/contributor/fork"}
@@ -791,8 +791,12 @@ func TestAutoPRExplicitFollowupValidatesLinkedUpstream(t *testing.T) {
 	require.NoError(t, db.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: closed.Number, PRURL: closed.URL, HeadRepoURL: fork.HTMLURL, PublishedHeadSHA: closed.HeadSHA, BaseBranch: closed.BaseRef}))
 	pushes := 0
 	github := &upstreamAutoPRProvider{fakeGitHubIssueRuntimeProvider: &fakeGitHubIssueRuntimeProvider{
-		resolveRepoFn:    func(context.Context, string, string) (*GitHubRepoRef, error) { return &fork, nil },
-		getPullRequestFn: func(context.Context, *GitHubRepoRef, int) (*GitHubPullRequest, error) { return &closed, nil },
+		resolveRepoFn: func(context.Context, string, string) (*GitHubRepoRef, error) { return &fork, nil },
+		getPullRequestFn: func(_ context.Context, repo *GitHubRepoRef, number int) (*GitHubPullRequest, error) {
+			require.Equal(t, parent.FullName, repo.FullName)
+			require.Equal(t, closed.Number, number)
+			return &closed, nil
+		},
 		publishBranchFn: func(_ context.Context, repo *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
 			pushes++
 			require.Equal(t, fork.FullName, repo.FullName)
@@ -807,7 +811,7 @@ func TestAutoPRExplicitFollowupValidatesLinkedUpstream(t *testing.T) {
 	}}
 	svc := NewTaskPullRequestService(github, db.TaskPullRequests)
 	replace := func() error {
-		_, err := svc.OpenForAutomationTask(ctx, project, task, OpenTaskPullRequestOptions{automatic: true, followupPR: closed.Number, Base: closed.BaseRef, Body: "Replacement draft"})
+		_, err := svc.OpenForAutomationTask(ctx, project, task, OpenTaskPullRequestOptions{automatic: true, TargetRepoURL: parent.HTMLURL, Base: closed.BaseRef, Body: "Replacement draft"})
 		return err
 	}
 	require.ErrorContains(t, replace(), "upstream parent")
