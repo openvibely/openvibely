@@ -81,7 +81,9 @@ For the visible scheduled-task pattern, see the [GitHub Autonomous SDLC User Gui
 
 For a named connection, choose **Edit** to rotate credentials for the same identity or **Disconnect** to stop using it. Check affected projects first.
 
-To delete a named connection, use **Select** in **Channels → Connections**, choose the account and confirm **Delete**. This affects every project using the connection. Select a replacement in **Edit Project** for each affected project. A global status card for an older installation has no edit or delete action.
+In **Channels → Connections**, choose **Delete** from a named GitHub connection’s three-dot menu, or use **Select** to delete several together. You can remove your own personal connections. Only organization admins can remove shared GitHub App connections. If any selected GitHub connection has changed or you lack permission to remove it, the entire GitHub deletion is canceled.
+
+Deletion removes the connection from OpenVibely across all assigned projects. It does not revoke the token or uninstall the App on GitHub. Select a replacement in **Edit Project** for each affected project. A global status card for an older installation has no edit or delete action.
 
 ## Status Badges
 

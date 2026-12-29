@@ -14,7 +14,12 @@ import (
 // and startup cannot import a deleted legacy installation a second time.
 func (s *ChannelStore) RemoveNativeChannels(ctx context.Context, project string, accounts []channel.Connection, resets map[string]string, webhooks []string, discord bool) error {
 	actor, ok := models.PrincipalFromContext(ctx)
-	if !ok || !hasOrganizationScope(ctx) || len(accounts) == 0 || project == "" || models.IsAggregateProject(project) {
+	if !ok || !hasOrganizationScope(ctx) || len(accounts) == 0 || models.IsAggregateProject(project) {
+		return persistence.ErrProjectDenied
+	}
+	// Only named GitHub accounts can be managed without a project. Verify each
+	// stored provider and credential type under the same lock as the deletion.
+	if project == "" && (len(resets) != 0 || len(webhooks) != 0 || discord) {
 		return persistence.ErrProjectDenied
 	}
 	return removeChannelsTx(ctx, s.db, project, resets, webhooks, discord, func(q sqlExecutor) error {
@@ -36,6 +41,9 @@ func removeNativeAccount(ctx context.Context, q sqlExecutor, project string, c c
 			return err
 		}
 		return channel.ErrConflict
+	}
+	if project == "" && (c.Provider != "github" || c.CredentialRef != "native:named") {
+		return persistence.ErrProjectDenied
 	}
 	if err := authorizeChannelOwner(ctx, q, c.OwnerKind, c.OwnerID, project); err != nil {
 		return err

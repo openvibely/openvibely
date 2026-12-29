@@ -63,7 +63,7 @@ func TestEveryCollectionBulkRouteRejectsMalformedPayload(t *testing.T) {
 
 	malformedBodies := []string{`{}`, `{`, `{"ids":["a"],"extra":true}`, `{"ids":["a"]} {}`, `{"ids":[]}`, `{"skills":[]}`}
 	for _, path := range []string{
-		"/alerts/bulk", "/automations/bulk", "/agents/bulk", "/skills/bulk", "/models/bulk", "/channels/bulk", "/channels/webhooks/bulk",
+		"/alerts/bulk", "/automations/bulk", "/agents/bulk", "/skills/bulk", "/models/bulk", "/channels/bulk", "/channels/github/bulk", "/channels/webhooks/bulk",
 	} {
 		t.Run(path, func(t *testing.T) {
 			for _, body := range malformedBodies {
