@@ -54,6 +54,10 @@ In Slack modal, `Bot Token Source` has two options:
    - Paste an `xoxb-...` token directly in `Bot Token Override`.
    - Useful when OAuth callback cannot be completed locally.
 
+## Assign the installation
+
+Choose a connection name, check **Assign to current project** and save. Review **Channels → Permissions → Inbound** in each assigned project. Verify sender and channel IDs in the intended Slack workspace and check the Run as binding where required. Review reply and DM permissions separately. See [Channels setup and recovery](channels-setup-and-recovery.md) for inheritance and bulk changes.
+
 ## Updating an existing installation
 
 If Channels reports missing read scopes, add the listed scopes under **OAuth & Permissions → Bot Token Scopes** in the Slack app. Edit the existing connection in OpenVibely and choose **Reconnect Slack** to approve the expanded access. For a manual token, reinstall the app in the workspace and update the bot token in the existing connection. Keep the connection in place to preserve its assignments and permission lists.

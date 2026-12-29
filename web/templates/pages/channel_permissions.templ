@@ -46,6 +46,8 @@ templ ChannelPermissionsContent(projects []models.Project, project string) {
  @container (max-width:680px){
  [data-permissions] .cp-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:36px 36px;height:84px;gap:6px}
  [data-permissions] .cp-tools>:first-child{grid-column:span 2}
+ [data-permissions] [data-bulk]:has(.cp-actor-label)>:first-child{grid-column:span 1;font-size:11px}
+ [data-permissions] [data-bulk] .cp-actor-label{display:none}
  [data-permissions] [data-bulk] .btn{padding:0 4px}
  [data-permissions] .cp-tools .join{max-width:100%}
  [data-permissions] .cp-tools .input{padding:0 6px}

@@ -375,6 +375,14 @@ func (m *Manager) Send(ctx context.Context, a Action, authorize Policy) Result {
 	return m.prepareDelivery(ctx, a, authorize, nil)
 }
 
+func discordLookupFailure(err error) Result {
+	var retry RetryAfter
+	if errors.As(err, &retry) {
+		return Result{SafeToRetry: true, RetryAfter: retry.Delay}
+	}
+	return Result{Blocked: true}
+}
+
 func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Policy, lookupOnly *string) Result {
 	fail := Result{SafeToRetry: true}
 	o := a.Origin
@@ -431,7 +439,10 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 			return Result{Blocked: true}
 		}
 		parent, err := resolver.DiscordThreadParent(ctx, thread)
-		if err != nil || parent != expectedParent {
+		if err != nil {
+			return discordLookupFailure(err)
+		}
+		if parent != expectedParent {
 			return Result{Blocked: true}
 		}
 	} else if o.Provider == "discord" && a.Kind == "channel" {
@@ -441,7 +452,7 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 		}
 		recipient, err := resolver.DiscordDMRecipient(ctx, a.Target)
 		if err != nil {
-			return Result{Blocked: true}
+			return discordLookupFailure(err)
 		}
 		if recipient != "" {
 			// Replies and acknowledgements must match their immutable origin.

@@ -57,7 +57,9 @@ func (s *ChannelStore) ImportBot(ctx context.Context, c channel.Connection, seal
 				rows.Close()
 				return err
 			}
-			projects = append(projects, id)
+			if !models.IsAggregateProject(id) {
+				projects = append(projects, id)
+			}
 		}
 		if err := rows.Close(); err != nil {
 			return err
@@ -103,13 +105,15 @@ func (s *ChannelStore) ImportBot(ctx context.Context, c channel.Connection, seal
 				unresolved++
 				continue
 			}
+			// Disabling login does not approve a pending legacy mapping.
+			if u.review || !s.emailAuthOff && u.actor == "" {
+				unresolved++
+				continue
+			}
 			actor := u.actor
 			if s.emailAuthOff {
 				actor = models.BootstrapUserID
 				u.actor = ""
-			} else if actor == "" || u.review {
-				unresolved++
-				continue
 			}
 			var candidates []string
 			for _, pid := range projects {
@@ -256,12 +260,23 @@ func importBotOrigins(ctx context.Context, q sqlExecutor, c channel.Connection, 
 	}
 	// Project, workspace and sender are checked independently. Old Discord
 	// context lacks a DM flag, so a live lookup must still confirm channel type.
+	// Reassignment must not transfer historical work. Where recorded, both
+	// the task author and verified provenance must agree with today's binding.
 	tasks := map[string]string{
-		"slack":    `SELECT t.id,s.slack_user_id,s.slack_channel_id,s.slack_thread_ts,'',s.slack_team_id,'' FROM tasks t JOIN slack_task_context s ON s.task_id=t.id`,
-		"discord":  `SELECT t.id,s.discord_user_id,s.discord_channel_id,s.discord_message_id,s.discord_thread_id,'','' FROM tasks t JOIN discord_task_context s ON s.task_id=t.id`,
-		"telegram": `SELECT t.id,CAST(coalesce(s.external_user_id,CASE WHEN t.telegram_chat_id>0 THEN t.telegram_chat_id ELSE 0 END) AS TEXT),CAST(t.telegram_chat_id AS TEXT),'','','',coalesce(s.user_id,'') FROM tasks t LEFT JOIN telegram_task_provenance s ON s.task_id=t.id`,
+		"slack": `SELECT t.id,s.slack_user_id,s.slack_channel_id,s.slack_thread_ts,'',s.slack_team_id,
+			coalesce(t.author_user_id,''),coalesce(p.user_id,''),
+			p.task_id IS NULL OR (p.project_id=t.project_id AND p.team_id=s.slack_team_id AND p.external_user_id=s.slack_user_id)
+			FROM tasks t JOIN slack_task_context s ON s.task_id=t.id LEFT JOIN slack_task_provenance p ON p.task_id=t.id`,
+		"discord": `SELECT t.id,s.discord_user_id,s.discord_channel_id,s.discord_message_id,s.discord_thread_id,'',
+			coalesce(t.author_user_id,''),coalesce(p.user_id,''),
+			p.task_id IS NULL OR (p.project_id=t.project_id AND p.external_user_id=s.discord_user_id)
+			FROM tasks t JOIN discord_task_context s ON s.task_id=t.id LEFT JOIN discord_task_provenance p ON p.task_id=t.id`,
+		"telegram": `SELECT t.id,CAST(coalesce(s.external_user_id,CASE WHEN t.telegram_chat_id>0 THEN t.telegram_chat_id ELSE 0 END) AS TEXT),
+			CAST(t.telegram_chat_id AS TEXT),'','','',coalesce(t.author_user_id,''),coalesce(s.user_id,''),
+			s.task_id IS NULL OR t.telegram_chat_id<0 OR s.external_user_id=t.telegram_chat_id
+			FROM tasks t LEFT JOIN telegram_task_provenance s ON s.task_id=t.id`,
 	}[c.Provider] + ` WHERE t.project_id=? AND t.created_via=? AND NOT EXISTS(SELECT 1 FROM channel_origins WHERE kind='task' AND resource_id=t.id)`
-	inputs := `SELECT id,` + map[string]string{"slack": `slack_user_id,slack_channel_id,slack_thread_ts,'',slack_team_id`, "discord": `discord_user_id,discord_channel_id,discord_message_id,discord_thread_id,''`, "telegram": `CAST(CASE WHEN telegram_user_id>0 THEN telegram_user_id ELSE telegram_chat_id END AS TEXT),CAST(telegram_chat_id AS TEXT),'','',''`}[c.Provider] + `,author_user_id FROM thread_inputs i WHERE project_id=? AND source=? AND channel_connection_id IN ('','legacy:'||source) AND NOT EXISTS(SELECT 1 FROM channel_origins WHERE kind='input' AND resource_id=i.id)`
+	inputs := `SELECT id,` + map[string]string{"slack": `slack_user_id,slack_channel_id,slack_thread_ts,'',slack_team_id`, "discord": `discord_user_id,discord_channel_id,discord_message_id,discord_thread_id,''`, "telegram": `CAST(CASE WHEN telegram_user_id>0 THEN telegram_user_id ELSE telegram_chat_id END AS TEXT),CAST(telegram_chat_id AS TEXT),'','',''`}[c.Provider] + `,author_user_id,'',1 FROM thread_inputs i WHERE project_id=? AND source=? AND channel_connection_id IN ('','legacy:'||source) AND NOT EXISTS(SELECT 1 FROM channel_origins WHERE kind='input' AND resource_id=i.id)`
 	unresolved := 0
 	for _, kind := range []string{"task", "input"} {
 		query := tasks
@@ -274,13 +289,15 @@ func importBotOrigins(ctx context.Context, q sqlExecutor, c channel.Connection, 
 		}
 		pending := map[string]channel.Origin{}
 		for rows.Next() {
-			var id, sender, conversation, parent, thread, team, author string
-			if err := rows.Scan(&id, &sender, &conversation, &parent, &thread, &team, &author); err != nil {
+			var id, sender, conversation, parent, thread, team, author, verified string
+			var consistent bool
+			if err := rows.Scan(&id, &sender, &conversation, &parent, &thread, &team, &author, &verified, &consistent); err != nil {
 				rows.Close()
 				return 0, err
 			}
 			actor := actors[sender]
-			if actor == "" || author != "" && author != actor || conversation == "" || conversation == "0" || c.Provider == "slack" && (team != c.Scope || parent == "") || c.Provider == "discord" && parent == "" {
+			identityMismatch := !consistent || author != "" && author != actor || verified != "" && verified != actor
+			if actor == "" || identityMismatch || conversation == "" || conversation == "0" || c.Provider == "slack" && (team != c.Scope || parent == "") || c.Provider == "discord" && parent == "" {
 				unresolved++
 				continue
 			}

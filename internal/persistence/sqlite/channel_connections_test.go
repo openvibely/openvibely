@@ -150,12 +150,17 @@ func TestChannelSenderSelectionIgnoresDisabledAccounts(t *testing.T) {
 	add("personal", false, true)
 	check("", "")
 	add("company", true, false)
+	// A paused project default still pins the identity of implicit sends.
+	check("", "")
+	check("company", "company")
+	check("personal", "")
+	// Clearing the default restores sole-enabled-account selection.
+	require.NoError(t, store.Assign(ctx, project.ID, "personal", true, false, 1))
 	check("", "company")
 	check("personal", "")
 	add("marketing", true, false)
 	check("", "")
 	check("marketing", "marketing")
-	require.NoError(t, store.Assign(ctx, project.ID, "personal", true, false, 1))
 	require.NoError(t, store.Assign(ctx, project.ID, "company", true, true, 1))
 	check("", "company")
 	check("personal", "")

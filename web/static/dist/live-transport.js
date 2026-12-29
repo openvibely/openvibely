@@ -511,7 +511,7 @@
     }
     document.addEventListener('htmx:configRequest', event => {
         const cfg = event.detail;
-        if (cfg?.verb === 'post' && cfg.elt?.id?.startsWith('task-thread-form')) {
+        if (cfg?.verb === 'post' && typeof cfg.elt?.id === 'string' && cfg.elt.id.startsWith('task-thread-form')) {
             const view = cfg.elt.closest('#task-thread-view, [data-task-thread-view]');
             const suffix = view?.dataset.threadIdSuffix || '';
             if (cfg.elt.id !== 'task-thread-form' + suffix || cfg.target?.id !== 'task-thread-messages' + suffix) return;

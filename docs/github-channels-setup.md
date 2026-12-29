@@ -15,6 +15,12 @@ Why this matters:
 
 GitHub URL project creation can still clone through your local `git` CLI when no PAT or GitHub App token is configured. That fallback supports public repositories and private repositories your local Git environment can already access. Configure this channel when you want OpenVibely-managed credentials or PR workflows.
 
+## Choose a connection for a project
+
+Give each PAT or App installation a distinct connection name, even for two PATs with the same owner. Check the API endpoint, token owner or installation and repository access. **Default for new projects** only preselects a connection for future projects. It leaves existing projects unchanged.
+
+In **Create Project** or **Edit Project**, check **GitHub Connection** and select the intended name explicitly. For a GitHub URL, verify access to the exact host and repository. If the canonical repository differs, confirm its current location before updating the URL. Check the same selection for Git, issues, PRs and automations. Review project **Channels → Permissions** for each supported action. A disabled selection needs attention before work can resume.
+
 ## Choose an Auth Mode
 
 OpenVibely supports two GitHub auth modes in `/channels`:
@@ -48,8 +54,8 @@ Why choose PAT:
    - `GitHub App ID`
    - `GitHub App Slug`
    - `GitHub App Private Key (PEM)`
-4. Click `Save GitHub Settings`.
-5. Back on the GitHub card, click `Connect` to complete installation callback flow.
+4. For a named App connection, enter the **Installation ID** of the installation that has repository access. Click **Save GitHub Settings**.
+5. If using the deployment-wide App flow, choose **Connect** to complete its installation callback.
 
 Why choose GitHub App:
 
@@ -60,7 +66,7 @@ Why choose GitHub App:
 
 After configuring GitHub credentials, open the GitHub settings modal and use `GitHub Runtime Settings` for prompt-driven task workflows.
 
-- `Authorized Users` works like the Authorized Users list in other channels: GitHub users allowed for this channel.
+- `Authorized Users` identifies GitHub logins for issue assignment and review workflows. Edit channel action permissions separately.
 - Scheduled GitHub tasks can scan issues assigned to Authorized Users.
 - With PAT auth, scheduled tasks can also find open issues assigned to the PAT owner directly.
 - With GitHub App auth, add the real GitHub user or bot that should receive OpenVibely work to `Authorized Users`, then assign issues to that account.
@@ -72,7 +78,9 @@ For the visible scheduled-task pattern, see the [GitHub Autonomous SDLC User Gui
 
 ## Card Actions
 
-From the GitHub card menu:
+For a named connection, choose **Edit** to rotate credentials for the same identity or **Disconnect** to stop using it. Check affected projects first.
+
+From the legacy GitHub card menu:
 
 - `Edit`
 - `Remove`
