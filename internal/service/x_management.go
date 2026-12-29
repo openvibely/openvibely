@@ -429,10 +429,10 @@ func (x *XAccounts) afterSwitch(ctx context.Context, project string, g persisten
 		_ = x.alerts.xAccountAlert(save, project, g.C, xStreamBudget, false)
 	}
 	if op != "enable" {
-		if x.alerts != nil {
-			_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamAuth, false)
-		}
 		if op == "disable" {
+			if x.alerts != nil {
+				_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamAuth, false)
+			}
 			cleaned := true
 			// A combined OAuth save may have replaced the token and subscription state.
 			saved, loadErr := x.db.XLoad(ctx, id)
@@ -451,7 +451,7 @@ func (x *XAccounts) afterSwitch(ctx context.Context, project string, g persisten
 			}
 			return map[string]bool{"disabled": true, "unsubscribed": cleaned}, err
 		}
-		result, cleanupErr := x.finishDisconnect(ctx, project, g)
+		result, cleanupErr := x.finishDisconnect(ctx, g)
 		if cleanupErr != nil {
 			return nil, cleanupErr
 		}
@@ -472,20 +472,20 @@ func (x *XAccounts) reloadSettings(ctx context.Context, project string, g persis
 	return x.router.ReloadConnections(ctx)
 }
 
-func (x *XAccounts) finishDisconnect(ctx context.Context, project string, g persistence.XGrant) (map[string]bool, error) {
+func (x *XAccounts) finishDisconnect(ctx context.Context, g persistence.XGrant) (map[string]bool, error) {
 	// The local grant is already gone. Give each account its own cleanup
 	// deadline so closing the browser cannot interrupt revocation.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	x.reconnectAlert(ctx, g.C, false)
+	x.assignedAlerts(ctx, g.C, false, xReconnect, xStreamAuth)
 	var t xToken
 	if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
 		return nil, channel.ErrTerminal
 	}
 	// A failed refresh must not prevent local removal or best-effort revocation.
 	cleaned := g.Subscription == "" || (t.Until > time.Now().Unix() && x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil)
-	if cleaned && x.alerts != nil {
-		_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, false)
+	if cleaned {
+		x.assignedAlerts(ctx, g.C, false, xStreamBudget)
 	}
 	revoked := x.oauth(ctx, g, "revoke", map[string][]string{"token": {t.Refresh}, "token_type_hint": {"refresh_token"}}, nil) == nil
 	return map[string]bool{"disconnected": true, "revoked": revoked, "unsubscribed": cleaned}, nil
@@ -545,11 +545,8 @@ func (x *XAccounts) disconnectSelection(ctx context.Context, ops []XManage, comm
 		x.router.manager.Stop(op.Connection)
 	}
 	var cleanupErr error
-	for i, g := range grants {
-		if x.alerts != nil {
-			_ = x.alerts.xAccountAlert(ctx, ops[i].Project, g.C, xStreamAuth, false)
-		}
-		result, err := x.finishDisconnect(ctx, ops[i].Project, g)
+	for _, g := range grants {
+		result, err := x.finishDisconnect(ctx, g)
 		if err != nil || !result["unsubscribed"] || !result["revoked"] {
 			cleanupErr = ErrXDisconnectCleanup
 		}
