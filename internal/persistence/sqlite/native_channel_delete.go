@@ -93,7 +93,11 @@ func removeNativeAccount(ctx context.Context, q sqlExecutor, project string, c c
 		return err
 	}
 	if channel.IsBot(c.Provider) {
-		if _, err := q.ExecContext(ctx, revokeInboundByConnectionSQL, c.ID); err != nil {
+		// Deleted bots no longer have a queue UI. Dismiss even permanent failures
+		// across all assigned projects, retaining event IDs for deduplication.
+		if _, err := q.ExecContext(ctx, `UPDATE channel_inbound_events
+			SET status='dismissed',payload=NULL,retryable=0,claim='',lease='',updated=unixepoch(),version=version+1
+			WHERE connection_id=? AND status IN ('pending','processing','failed')`, c.ID); err != nil {
 			return err
 		}
 	}
