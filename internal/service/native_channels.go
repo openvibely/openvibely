@@ -28,7 +28,7 @@ type nativeStore interface {
 	GitHubTaskProject(context.Context, string) (string, error)
 	persistence.ChannelStore
 	CheckNativeOwner(context.Context, string, channel.Connection) error
-	RemoveNativeChannels(context.Context, string, []channel.Connection, map[string]string, []string, bool) error
+	RemoveNativeChannels(context.Context, string, []channel.Connection, map[string]string, []string, bool, ...persistence.XDisconnect) error
 	MarkBotDisconnected(context.Context, channel.Connection) error
 	ReconnectBot(context.Context, string, channel.Connection, channel.Assignment, []byte, func(context.Context, string, string) error) error
 	SaveNative(context.Context, string, channel.Connection, channel.Assignment, []byte, bool) error
@@ -98,7 +98,8 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		if c.Legacy || c.Provider != "email" && c.Provider != "github" && !channel.IsBot(c.Provider) {
 			continue
 		}
-		if !canManage && c.CredentialRef != "native:named" {
+		collection := project == models.AllProjectsID && (c.Provider == "email" || channel.IsBot(c.Provider))
+		if !canManage && !collection && c.CredentialRef != "native:named" {
 			continue
 		}
 		var a channel.Assignment
@@ -108,7 +109,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		}
 		if err == channel.ErrUnavailable {
 			ownerProject := project
-			if c.CredentialRef == "native:named" {
+			if collection || c.CredentialRef == "native:named" {
 				ownerProject = ""
 			}
 			err = r.native.db.CheckNativeOwner(ctx, ownerProject, c)
@@ -116,7 +117,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		if err != nil {
 			continue
 		}
-		running := c.Enabled && a.Active
+		running := c.Enabled && (a.Active || collection && r.manager != nil)
 		var status string
 		if channel.IsBot(c.Provider) {
 			var review struct{ Review int }
@@ -182,7 +183,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		}
 		var warning string
 		var mailbox *MailboxSettings
-		if c.Provider == "email" && r.native.vault != nil {
+		if !collection && c.Provider == "email" && r.native.vault != nil {
 			if data, err := r.native.db.Mailbox(ctx, c); err == nil {
 				if cfg, err := r.native.decrypt(c, data); err == nil {
 					mailbox = &MailboxSettings{Provider: NormalizeEmailProvider(cfg.Provider), IMAPHost: cfg.IMAPHost, IMAPPort: cfg.IMAPPort, SMTPHost: cfg.SMTPHost, SMTPPort: cfg.SMTPPort, PollSeconds: int64(cfg.PollInterval / time.Second), SendResponses: cfg.SendResponses, SkipAttachments: cfg.SkipAttachments, MarkExistingSeenOnStart: cfg.MarkExistingSeenOnStart}
@@ -489,18 +490,24 @@ func (n *NativeAccounts) personalGitHubStatus(ctx context.Context, c channel.Con
 
 // DeleteNativeChannels removes credentials and fences delivery before stopping
 // the listeners. Reloading the entire inventory could start unrelated accounts.
-func (r *ChannelMessageRouter) DeleteNativeChannels(ctx context.Context, project string, accounts []channel.Connection, resets map[string]string, webhooks []string, discord bool) error {
+func (r *ChannelMessageRouter) DeleteNativeChannels(ctx context.Context, project string, accounts []channel.Connection, resets map[string]string, webhooks []string, discord bool, xOps ...XManage) error {
 	if !r.NativeAvailable() || r.requireProject(ctx, project, authz.Manage) != nil {
 		return channel.ErrUnavailable
 	}
-	if err := r.native.db.RemoveNativeChannels(ctx, project, accounts, resets, webhooks, discord); err != nil {
-		return err
-	}
-	for _, c := range accounts {
-		if r.manager != nil {
-			r.manager.Stop(c.ID)
+	commit := func(disconnects []persistence.XDisconnect) error {
+		if err := r.native.db.RemoveNativeChannels(ctx, project, accounts, resets, webhooks, discord, disconnects...); err != nil {
+			return err
 		}
-		r.native.mailStarts.Delete(c.ID)
+		for _, c := range accounts {
+			if r.manager != nil {
+				r.manager.Stop(c.ID)
+			}
+			r.native.mailStarts.Delete(c.ID)
+		}
+		return nil
 	}
-	return nil
+	if len(xOps) == 0 {
+		return commit(nil)
+	}
+	return r.xAccounts.disconnectSelection(ctx, xOps, commit)
 }

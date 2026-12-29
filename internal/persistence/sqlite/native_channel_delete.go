@@ -12,17 +12,22 @@ import (
 // RemoveNativeChannels commits the local selection together. Preserve disabled
 // identities and revoked grants so old work cannot fall back to a singleton,
 // and startup cannot import a deleted legacy installation a second time.
-func (s *ChannelStore) RemoveNativeChannels(ctx context.Context, project string, accounts []channel.Connection, resets map[string]string, webhooks []string, discord bool) error {
+func (s *ChannelStore) RemoveNativeChannels(ctx context.Context, project string, accounts []channel.Connection, resets map[string]string, webhooks []string, discord bool, disconnects ...persistence.XDisconnect) error {
 	actor, ok := models.PrincipalFromContext(ctx)
-	if !ok || !hasOrganizationScope(ctx) || len(accounts) == 0 || models.IsAggregateProject(project) {
+	if !ok || !hasOrganizationScope(ctx) || len(accounts)+len(disconnects) == 0 || models.IsSharedProjectID(project) {
 		return persistence.ErrProjectDenied
 	}
 	// Only named GitHub accounts can be managed without a project. Verify each
 	// stored provider and credential type under the same lock as the deletion.
-	if project == "" && (len(resets) != 0 || len(webhooks) != 0 || discord) {
+	if project == "" && (len(disconnects) != 0 || len(resets) != 0 || len(webhooks) != 0 || discord) {
 		return persistence.ErrProjectDenied
 	}
-	return removeChannelsTx(ctx, s.db, project, resets, webhooks, discord, func(q sqlExecutor) error {
+	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
+		if project == models.AllProjectsID {
+			if _, err := orgActor(ctx, q, actor.UserID); err != nil {
+				return err
+			}
+		}
 		for _, c := range accounts {
 			if err := removeNativeAccount(ctx, q, project, c); err != nil {
 				return err
@@ -31,7 +36,25 @@ func (s *ChannelStore) RemoveNativeChannels(ctx context.Context, project string,
 				return err
 			}
 		}
-		return nil
+		for _, d := range disconnects {
+			if models.IsAggregateProject(d.Project) || (project != models.AllProjectsID && project != d.Project) {
+				return persistence.ErrProjectDenied
+			}
+			if _, err := xAdmin(ctx, q, d.Project, d.Connection); err != nil {
+				return err
+			}
+			var version int64
+			if err := q.QueryRowContext(ctx, `SELECT version FROM x_grants WHERE connection=?`, d.Connection).Scan(&version); err != nil || version != d.Version {
+				return channel.ErrConflict
+			}
+			if err := switchX(ctx, q, files, d.Connection, d.Revision, "disconnect"); err != nil {
+				return err
+			}
+			if err := projectAudit(ctx, q, d.Project, actor.UserID, "channel.removed", d.Connection, `{}`); err != nil {
+				return err
+			}
+		}
+		return removeChannelsTx(ctx, q, project, resets, webhooks, discord)
 	})
 }
 
@@ -44,6 +67,10 @@ func removeNativeAccount(ctx context.Context, q sqlExecutor, project string, c c
 	}
 	if project == "" && (c.Provider != "github" || c.CredentialRef != "native:named") {
 		return persistence.ErrProjectDenied
+	}
+	// All Projects is a collection. Check the actual connection owner in the active organization.
+	if project == models.AllProjectsID {
+		project = ""
 	}
 	if err := authorizeChannelOwner(ctx, q, c.OwnerKind, c.OwnerID, project); err != nil {
 		return err

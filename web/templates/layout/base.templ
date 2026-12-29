@@ -6976,7 +6976,11 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									if (key === 'channels' && selected.every(function(card) { return card.hasAttribute('data-github'); })) endpoint.pathname = '/channels/github/bulk';
 									var response = await fetch(endpoint.toString(), {method: 'DELETE', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'Accept': 'application/json'}, body: JSON.stringify(body)});
 									if (await window.openVibelyPermissionErrors?.fetch(response)) return;
-									if (!response.ok) { var payload = await response.json().catch(function() { return {}; }); throw new Error(payload.message || 'Bulk deletion failed'); }
+									if (!response.ok) {
+										var payload = await response.json().catch(function() { return {}; });
+										if (key !== 'channels' || !payload.local_deleted) throw new Error(payload.message || 'Bulk deletion failed');
+										window.showToast(payload.message, 'error');
+									}
 									if (dialog.open) dialog.close();
 									clearSelection(); await refreshCollection();
 								} catch (err) {

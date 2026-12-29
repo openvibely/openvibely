@@ -125,15 +125,19 @@ func TestPersonalGitHubModalAndHandlersIsolateMembers(t *testing.T) {
 		create(owner, "shared", "organization", models.DefaultOrgID)
 		bot := channel.Connection{ID: "bot", Provider: "slack", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Scope: "T1", Account: "B1", CredentialRef: "channel_bots", Enabled: true}
 		require.NoError(t, db.Save(owner, bot, 0))
-		remove := func(ctx context.Context, want int, ids ...string) {
+		removeFrom := func(endpoint string, ctx context.Context, want int, ids ...string) {
 			t.Helper()
 			body, err := json.Marshal(bulkIDsRequest{IDs: ids})
 			require.NoError(t, err)
-			req := httptest.NewRequest("DELETE", "/channels/github/bulk?project_id=__all_projects__", bytes.NewReader(body)).WithContext(ctx)
+			req := httptest.NewRequest("DELETE", endpoint+"?project_id="+models.AllProjectsID, bytes.NewReader(body)).WithContext(ctx)
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			e.ServeHTTP(rec, req)
 			require.Equal(t, want, rec.Code, rec.Body.String())
+		}
+		remove := func(ctx context.Context, want int, ids ...string) {
+			t.Helper()
+			removeFrom("/channels/github/bulk", ctx, want, ids...)
 		}
 		const first, second, shared, private = "channel:account:1:first", "channel:account:1:second", "channel:account:1:shared", "channel:account:1:private"
 		remove(aliceCtx, 409, first, shared)
@@ -142,11 +146,19 @@ func TestPersonalGitHubModalAndHandlersIsolateMembers(t *testing.T) {
 		remove(aliceCtx, 400, first, "webhook")
 		remove(owner, 409, shared, "channel:account:1:bot")
 		remove(owner, 409, shared, private)
+		// The All Projects collection still requires an administrator and must
+		// recheck the actual owner of each personal token in a mixed batch.
+		removeFrom("/channels/bulk", aliceCtx, 404, "channel:account:1:bot", first) // Non-admin routes are hidden.
+		removeFrom("/channels/bulk", owner, 404, "channel:account:1:bot", private)  // The access boundary masks ErrProjectDenied.
+		admin, _ := models.PrincipalFromContext(owner)
+		require.Contains(t, call(admin, "GET", "/channels?project_id="+models.AllProjectsID, nil).Body.String(), `data-card-select-id="channel:account:1:bot"`)
+		require.NotContains(t, call(alice, "GET", "/channels?project_id="+models.AllProjectsID, nil).Body.String(), `data-card-select-id="channel:account:1:bot"`)
 		for id, ctx := range map[string]context.Context{"first": aliceCtx, "second": aliceCtx, "shared": owner, "private": bobCtx} {
 			v, err := db.GitHubCredential(ctx, id)
 			require.NoError(t, err)
 			require.Equal(t, "synthetic-"+id, v.Secret)
 		}
+		removeFrom("/channels/bulk", owner, 200, "channel:account:1:bot")
 		remove(aliceCtx, 200, "channel:account:2:work")
 		remove(aliceCtx, 200, first, second)
 		remove(owner, 200, shared)

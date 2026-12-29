@@ -241,6 +241,11 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	var accounts []service.XStatus
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	require.Len(t, accounts, 2)
+	if failure == "all projects deletion" || failure == "all projects cleanup failure" {
+		failRevoke.Store(failure == "all projects cleanup failure")
+		checkAllProjectsChannelBulkDelete(t, h, e, env, p.ID, accounts, &revoked, failRevoke.Load())
+		return
+	}
 	if failure == "settings" {
 		other := createProject(t, h, "Assigned project")
 		// No accounts are assigned here yet. Only the organization app limit is shared.

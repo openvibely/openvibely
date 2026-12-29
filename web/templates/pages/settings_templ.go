@@ -1743,7 +1743,7 @@ func settingsContent(view ChannelsSettingsView) templ.Component {
 			}
 		}
 		for _, account := range view.NativeAccounts {
-			if account.GitHub == nil {
+			if account.GitHub == nil && view.CurrentProjectID != models.AllProjectsID {
 				templ_7745c5c3_Err = nativeDialog(view.CurrentProjectID, account.Connection.Provider, account).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
