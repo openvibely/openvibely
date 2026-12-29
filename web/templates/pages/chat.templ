@@ -1887,6 +1887,12 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 var navigating = false;
                 var generation = 0;
                 var checked = '';
+                // The shared page already owns the Chat click's history entry.
+                // Only a deliberate picker change starts a separate navigation.
+                var pickedProject = '';
+                form.querySelector('#shared-chat-form-project-select')?.addEventListener('chat-select-change', function(event) {
+                    pickedProject = event.detail.value;
+                }, true);
                 function hasDraft() {
                     return !!form.querySelector('ov-editor')?.value.trim() ||
                         !!form.querySelector('[data-pending-attachment]') ||
@@ -1923,7 +1929,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         navigating = true;
                         var invalid = false;
                         await window.openVibelyNavigate(url, undefined, request.signal, undefined, {
-                            replaceHistory: restored, preserveOnError: true,
+                            replaceHistory: restored || pickedProject !== project, preserveOnError: true,
                             resolveChat: function(html) {
                                 if (token !== generation || !form.isConnected || destination.value !== project ||
                                     !root.getClientRects().length) return false;

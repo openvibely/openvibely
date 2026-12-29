@@ -19,9 +19,9 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "reconnect", "draft", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "reconnect", "draft", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
-			cold := mode == "cold-local" || mode == "cold-remote"
+			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
 			var requests atomic.Int32
 			release := make(chan struct{}, 1)
@@ -137,15 +137,16 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				if cold {
 					b.call("Page.navigate", map[string]any{"url": server.URL + "/start"}, nil)
 					b.waitFor("loading template ready", `String(!!document.getElementById('ov-chat-loading-header') && document.readyState === 'complete')`, "true")
-					url := selected
-					if mode == "cold-remote" {
-						url = groupID
+					b.evaluate(`window.beforeChat = history.length; 'ready'`)
+					if mode == "cold-local" {
+						b.evaluate(`window.openVibelyNavigate('/chat?project_id=local-one');'started'`)
+					} else {
+						b.click(`a[data-nav-base="/chat"]`)
 					}
-					b.evaluate(`window.openVibelyNavigate('/chat?project_id=` + url + `');'started'`)
 					b.waitFor("loading frame", `String(!!document.querySelector('[data-chat-opening] ov-editor')?.offsetWidth)`, "true")
 					b.evaluate(`const frame=document.querySelector('[data-chat-opening]');window.editorBefore=frame.querySelector('ov-editor');window.formBefore=editorBefore.closest('form');window.triggerBefore=frame.querySelector('[aria-controls="chat-actions-menu"]');window.bounds=el=>[el.offsetWidth,el.getBoundingClientRect().left,el.getBoundingClientRect().top].join(',');window.originalBounds=bounds(formBefore)+' '+bounds(triggerBefore);'saved'`)
 					require.Equal(t, "true", b.evaluate(`String(!!triggerBefore && !!editorBefore.closest('[inert]') && !frame.querySelector('ov-task-checklist,[data-task-change-activity],[data-breadcrumb-title],[data-composer-changes-action]'))`))
-					if mode == "cold-remote" {
+					if mode != "cold-local" {
 						release <- struct{}{}
 					}
 					require.Eventually(t, func() bool { return requests.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
@@ -165,6 +166,11 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
                     formBefore.requestSubmit(); 'submitted'`)
 					b.waitFor("message targets selected project", `window.sentChat || ''`, "/chat/send?project_id="+selected+" test handoff")
 					require.Equal(t, int32(1), requests.Load())
+					require.Equal(t, "1", b.evaluate(`String(history.length - beforeChat)`))
+					b.evaluate(`history.back(); 'back'`)
+					b.waitFor("Back returns to previous page", `String(location.pathname === "/start" && !document.getElementById("chat-page-root"))`, "true")
+					b.evaluate(`history.forward(); 'forward'`)
+					b.waitFor("Forward restores selected conversation", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, selected)
 					return
 				}
 				b.call("Page.navigate", map[string]any{"url": server.URL + "/chat?project_id=" + groupID}, nil)
@@ -266,6 +272,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					require.Equal(t, int32(1), requests.Load())
 					return
 				}
+				b.evaluate(`window.beforeSwitch = history.length; 'ready'`)
 				if mode == "draft" {
 					b.evaluate(`document.querySelector('#shared-chat-form ov-editor').value='keep my unsent message';'set'`)
 				}
@@ -280,6 +287,9 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("draft retained", `document.querySelector('#shared-chat-form ov-editor')?.value || ''`, "keep my unsent message")
 				} else {
 					b.waitFor("remote conversation resumed", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
+					if mode == "switch" {
+						require.Equal(t, "1", b.evaluate(`String(history.length - beforeSwitch)`))
+					}
 				}
 			})
 		})
@@ -333,7 +343,7 @@ func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id=local-one", "existing-chat-server-picker", func(b *composerFocusCDP) {
 		b.waitFor("local picker initialized", `document.querySelector('#chat-form-project-select')?.dataset.currentValue || ''`, "local-one")
 		b.waitFor("catalog ready", `document.querySelector('#chat-form')?.dataset.destinationCatalogPending || ''`, "false")
-		b.evaluate(`document.querySelector('#message-input').value='Keep this local draft';document.querySelector('#message-input').dispatchEvent(new Event('input',{bubbles:true}));'typed'`)
+		b.evaluate(`window.initialHistoryLength = history.length; document.querySelector('#message-input').value='Keep this local draft';document.querySelector('#message-input').dispatchEvent(new Event('input',{bubbles:true}));'typed'`)
 		b.waitFor("catalog ready before failed switch", `document.querySelector('#chat-form')?.dataset.destinationCatalogPending || ''`, "false")
 		b.evaluate(`fetch('/fail-next').then(()=>{document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'},bubbles:true}));window.failedSwitchStarted=true;});'started'`)
 		b.waitFor("failed switch attempted", `String(window.failedSwitchStarted === true)`, "true")
@@ -343,6 +353,7 @@ func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
 		b.evaluate(`document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'},bubbles:true}));'selected'`)
 		b.waitFor("remote conversation", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
 		b.waitFor("remote picker initialized", `document.querySelector('#chat-form-project-select')?.dataset.currentValue || ''`, remoteID)
+		require.Equal(t, "1", b.evaluate(`String(history.length - initialHistoryLength)`))
 		b.waitFor("remote picker visible", `String(document.querySelector('#chat-form-project-select').getClientRects().length > 0)`, "true")
 		b.waitFor("remote send owner", `document.querySelector('#chat-form').getAttribute('hx-post')`, "/chat/send?project_id="+remoteID)
 		b.waitFor("remote composer does not inherit local text", `document.querySelector('#message-input').value`, "")
