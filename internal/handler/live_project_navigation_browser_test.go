@@ -17,6 +17,7 @@ import (
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
@@ -442,6 +443,19 @@ func TestLiveWebSocketBrowserDynamicSwarmBoard(t *testing.T) {
 	h, app := env.Handler, env.Echo
 	h.SetDesktopMode(true)
 	project := createProject(t, h, "Swarm")
+	completed := createTask(t, h, project.ID, "Completed swarm", func(task *models.Task) {
+		task.Status = models.StatusRunning
+		task.SwarmRole, task.SwarmStatus = models.SwarmRoleParent, models.DynamicSwarm
+	})
+	createTask(t, h, project.ID, "Completed worker", func(task *models.Task) {
+		task.Status, task.Category = models.StatusCompleted, models.CategoryCompleted
+		task.ParentTaskID, task.SwarmRole, task.SwarmStatus = &completed.ID, models.SwarmRoleWorker, models.DynamicSwarm
+	})
+	completed.Status, completed.Category = models.StatusCompleted, models.CategoryCompleted
+	require.NoError(t, h.taskRepo.Update(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), completed))
+	createTask(t, h, project.ID, "Another completed task", func(task *models.Task) {
+		task.Status, task.Category = models.StatusCompleted, models.CategoryCompleted
+	})
 	parent := createTask(t, h, project.ID, "Lead", func(task *models.Task) {
 		task.Status, task.SwarmRole, task.SwarmStatus = models.StatusRunning, models.SwarmRoleParent, models.DynamicSwarm
 	})
@@ -471,7 +485,8 @@ func TestLiveWebSocketBrowserDynamicSwarmBoard(t *testing.T) {
  await fetch('/test/done',{method:'POST'});
  await wait('1 worker · 1/1 done · 0 running');
  if(!details('` + followup.ID + `')?.textContent.includes('1 worker · 0/1 done · 1 running'))throw Error('wrong chained swarm progress');
- if(!details().open || document.querySelectorAll('#kanban-board .card').length!==2)throw Error('lost grouping');
+ if(!details().open || document.querySelectorAll('#kanban-board .card').length!==4)throw Error('lost grouping');
+ if(document.querySelectorAll('[data-kanban-category="completed"] .card[data-task-id]').length!==2 || !details('` + completed.ID + `')?.querySelector('[role="img"][aria-label="completed"]'))throw Error('missing completed cards or worker status');
  const links=details().querySelectorAll('a');
  if(links.length!==1 || !links[0].href.includes('/tasks/` + child.ID + `?'))throw Error('expected only the worker conversation link');
  const worker='` + child.ID + `', lead='` + parent.ID + `';
