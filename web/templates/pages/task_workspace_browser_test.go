@@ -170,7 +170,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		assertTabGutters := func() {
 			for _, tab := range []string{"details", "schedules", "chaining", "attachments", "lifecycle", "details"} {
 				b.click("#inspector-tab-" + tab)
-				check := fmt.Sprintf(`(function(){var panel=document.getElementById('task-details-panel'),tab=document.getElementById('tab-%s'),content=tab.id==='tab-details'?tab.querySelector('[data-detail-property="priority"]').firstElementChild:tab.firstElementChild;return String(content.checkVisibility() && Math.abs(content.getBoundingClientRect().left-panel.getBoundingClientRect().left-25)<1)})()`, tab)
+				check := fmt.Sprintf(`(function(){var panel=document.getElementById('task-details-panel'),tab=document.getElementById('tab-%s'),content=tab.id==='tab-details'?tab.querySelector('[data-detail-property="priority"]').firstElementChild:tab.id==='tab-chaining'?tab.querySelector('[data-workspace-role="task-chain-panel"]'):tab.firstElementChild;return String(content.checkVisibility() && Math.abs(content.getBoundingClientRect().left-panel.getBoundingClientRect().left-25)<1)})()`, tab)
 				b.waitFor("aligned "+tab+" content", check, "true")
 				b.evaluate(`document.activeElement.blur(); window.dispatchEvent(new Event('blur')); 'blurred'`)
 				b.waitFor("aligned "+tab+" after blur", check, "true")
