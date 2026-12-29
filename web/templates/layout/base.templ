@@ -6735,7 +6735,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								cards().forEach(function(card, index) {
 									if (card.querySelector(':scope > [data-card-selection-gutter]')) return;
 									if (key === 'channels') {
-										var remove = card.querySelector('[data-github-delete]');
+										var remove = card.querySelector('[data-github-delete], [data-x-delete]');
 										if (remove) remove.addEventListener('click', function() { openConfirm(card); });
 									}
 									card.classList.add('relative');
@@ -6767,8 +6767,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									var includesAccount = selected.some(function(card) { return card.dataset.cardSelectId.startsWith('channel:account:'); });
 									var includesX = selected.some(function(card) { return card.dataset.channelType === 'x'; });
 									var warning = includesAccount ? 'Selected connections will be deleted from all assigned projects. To remove a connection from this project only, edit its assignment instead. ' : '';
-									if (single) warning = 'This connection will be deleted from all assigned projects. To change it for one project, use Edit Project instead. ';
-									if (includesX) warning += 'Selected X accounts will be disconnected from all assigned projects. ';
+									if (single && includesAccount) warning = 'This connection will be deleted from all assigned projects. To change it for one project, use Edit Project instead. ';
+									if (includesX) warning += single ? 'This X account will be disconnected from all assigned projects. ' : 'Selected X accounts will be disconnected from all assigned projects. ';
 									dialog.querySelector('#channels-bulk-description').textContent = warning + 'This action cannot be undone.';
 								}
 								dialog.showModal();

@@ -413,3 +413,47 @@ func TestBrowserFunctional_ChannelBulkCleanupWarning(t *testing.T) {
 		b.waitFor("list refreshed", `String(window.oldXCard && !window.oldXCard.isConnected && document.querySelector('[data-card-selected-count]')?.textContent==='0 selected')`, "true")
 	})
 }
+
+func TestBrowserFunctional_XConnectionDelete(t *testing.T) {
+	var requests atomic.Int32
+	url := serveChannelSettingsFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodDelete, r.Method)
+		assert.Equal(t, "/channels/bulk", r.URL.Path)
+		assert.Equal(t, models.AllProjectsID, r.URL.Query().Get("project_id"))
+		var body struct{ IDs []string }
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		assert.Equal(t, []string{"channel:x:2:social:scope"}, body.IDs)
+		w.Header().Set("Content-Type", "application/json")
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"message":"X account changed or unavailable. Refresh Channels."}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"local_deleted":true,"message":"Local deletion completed. Verify subscription removal and revoke app access on X."}`))
+	})
+	runComposerFocusCDP(t, chatNavigationChromePath(t), url+"/channels?project_id="+models.AllProjectsID, "x-delete", func(b *composerFocusCDP) {
+		b.waitFor("X menu", `String(!!document.querySelector('[data-channel-type=x] [data-card-selection-gutter]'))`, "true")
+		b.evaluate(`window.oldXCard=document.querySelector('[data-channel-type=x][data-card-select-id]');
+			window.checkedCard=document.querySelector('[data-modal=account-personal] [data-card-selection-gutter] input');
+			checkedCard.click(); 'ready'`)
+		remove := `(()=>{
+			const menu=oldXCard.querySelector('[data-menu-dropdown]');
+			menu.querySelector('button').click();
+			menu.querySelector('button.text-error').click();
+			const dialog=document.querySelector('#channels-container [data-card-bulk-confirm]');
+			if(!dialog.open)return 'missing shared confirmation';
+			if(!dialog.querySelector('[data-card-bulk-confirm-title]').textContent.includes('@studio'))return 'missing account';
+			if(!dialog.textContent.includes('disconnected from all assigned projects')||dialog.textContent.includes('Edit Project'))return 'incorrect scope';
+			dialog.querySelector('[data-card-bulk-confirm-delete]').click();
+			return dialog.open?'still open':'ok';
+		})()`
+		require.Equal(t, "ok", b.evaluate(remove))
+		b.waitFor("stale selection", `String(document.querySelector('.toast-notification.alert-error')?.textContent.includes('Refresh Channels'))`, "true")
+		require.Equal(t, "true", b.evaluate(`String(oldXCard.isConnected && checkedCard.isConnected && checkedCard.checked)`))
+		require.Equal(t, "ok", b.evaluate(remove))
+		b.waitFor("revocation warning", `String(Array.from(document.querySelectorAll('.toast-notification.alert-error')).some(t=>t.textContent.includes('revoke app access on X')))`, "true")
+		b.waitFor("list refresh", `String(!oldXCard.isConnected && document.querySelector('[data-card-selected-count]')?.textContent==='0 selected')`, "true")
+		require.Equal(t, int32(2), requests.Load())
+	})
+}

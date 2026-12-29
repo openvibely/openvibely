@@ -2,7 +2,6 @@ package pages
 
 import (
 	"fmt"
-	"net/url"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"sort"
 	"strings"
@@ -353,13 +352,13 @@ if view.ManagedBots {
 							@nativeCard(view, card.Native)
 						}
 						if card.Kind == "x" {
-					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name={ card.Name } data-card-select-id={ card.X.Selection } data-card-select-eligible="true" data-search-card data-search-text={ "X formerly Twitter mentions posts " + card.X.Status.Username } onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal(this.dataset.cardSelectId)" hidden?={ !channelCardMatchesFilters(view, "x", card.X.Status.Configured, card.X.Status.Connected, "X formerly Twitter mentions posts " + card.X.Status.Username) }>
+					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name={ card.Name } data-card-select-id={ card.X.Selection } data-card-select-label={ "@" + card.X.Status.Username } data-card-select-eligible="true" data-search-card data-search-text={ "X formerly Twitter mentions posts " + card.X.Status.Username } onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal(this.dataset.cardSelectId)" hidden?={ !channelCardMatchesFilters(view, "x", card.X.Status.Configured, card.X.Status.Connected, "X formerly Twitter mentions posts " + card.X.Status.Username) }>
 						<div class="card-body p-5">
 							<div class="flex items-start justify-between gap-3">
 								<div><h3 class="card-title">X (formerly Twitter)</h3><p class="text-sm opacity-60">Receive authorized mentions and post replies using X API v2.</p></div>
 								@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for X (formerly Twitter)", WrapperClass: "dropdown dropdown-end", MenuClass: "z-10 w-32", StopPropagation: true}) {
 										<li><button type="button" data-selection={ card.X.Selection } onclick="openXConfigModal(this.dataset.selection)">Configure</button></li>
-										<li><button type="button" class="text-error" data-channel-delete-name={ "@" + card.X.Status.Username } data-channel-delete-method="POST" data-channel-delete-url={ "/channels/x/remove?project_id=" + url.QueryEscape(view.CurrentProjectID) + "&selection=" + url.QueryEscape(card.X.Selection) } onclick="openDeleteChannelConfirmFromButton(this)">Delete</button></li>
+										<li><button type="button" class="text-error" data-x-delete aria-label={ "Delete X account @" + card.X.Status.Username }>Delete</button></li>
 									}
 							</div>
 							<div class="mt-3 flex flex-wrap gap-2">
@@ -757,7 +756,7 @@ if view.ManagedBots {
 					</button>
 					<h3 class="font-bold text-lg text-error pr-10">Delete Channel</h3>
 					<p class="py-4">
-						<span id="delete_channel_prompt">Are you sure you want to delete</span> <span id="delete_channel_name" class="font-semibold">this channel</span><span id="delete_channel_scope"></span>? This action cannot be undone.
+						Are you sure you want to delete <span id="delete_channel_name" class="font-semibold">this channel</span>? This action cannot be undone.
 					</p>
 					<div class="modal-action">
 						<button type="button" class="btn" onclick="closeDeleteChannelConfirm()">Cancel</button>
@@ -1245,9 +1244,6 @@ if !view.ManagedBots {
                     }
                     pendingDeleteChannelURL = target.pathname + target.search;
 					pendingDeleteChannelMethod = method || 'POST';
-					var isX = target.pathname === '/channels/x/remove';
-					document.getElementById('delete_channel_prompt').textContent = isX ? 'Are you sure you want to disconnect' : 'Are you sure you want to delete';
-					document.getElementById('delete_channel_scope').textContent = isX ? ' from all assigned projects' : '';
 					var nameEl = document.getElementById('delete_channel_name');
 					if (nameEl) nameEl.textContent = name || 'this channel';
 					document.getElementById('delete_channel_confirm_modal')?.showModal();
