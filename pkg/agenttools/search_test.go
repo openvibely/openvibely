@@ -107,7 +107,7 @@ func TestSearchFilesRejectsInvalidIncludeBeforeWalking(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, root := range []string{file, dir, t.TempDir()} {
-		for _, glob := range []string{"[", "*.go["} {
+		for _, glob := range []string{"[", "*.go[", "sample*[", "*_test*.["} {
 			for _, ignore := range []bool{false, true} {
 				opts := SearchOptions{Include: glob, IgnoreWalkErrors: ignore}
 				got, err := SearchFiles(context.Background(), root, "needle", opts)

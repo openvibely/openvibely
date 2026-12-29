@@ -335,6 +335,8 @@ func TestGrepSearchIncludeDiagnostics(t *testing.T) {
 	}
 	for _, tc := range []struct{ include, want, problem string }{
 		{"*.go[", "", "invalid include"},
+		{"sample*[", "", "invalid include"},
+		{"sample*.[gh]o", "sample.go:1: type Sample struct{}\n", ""},
 		{"*.go", "sample.go:1: type Sample struct{}\n", ""},
 		{"", "sample.go:1: type Sample struct{}\n", ""},
 		{"*.txt", `No matches found for pattern "type Sample"`, ""},

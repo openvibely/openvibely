@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -50,10 +51,11 @@ func SearchFiles(ctx context.Context, root, pattern string, opts SearchOptions) 
 	if err != nil {
 		return nil, fmt.Errorf("invalid pattern %q: %w", pattern, err)
 	}
-	// Validate once before walking, even if the directory has no files.
 	if opts.Include != "" {
-		if _, err := filepath.Match(opts.Include, ""); err != nil {
-			return nil, fmt.Errorf("invalid include glob %q: %w", opts.Include, err)
+		// path.Match checks the entire pattern even after a prefix mismatch.
+		// Normalize Windows separators so backslashes aren't treated as escapes.
+		if _, err := path.Match(filepath.ToSlash(opts.Include), ""); err != nil {
+			return nil, fmt.Errorf("invalid include glob %q: %w", opts.Include, filepath.ErrBadPattern)
 		}
 	}
 	if opts.FileSystem == nil {
