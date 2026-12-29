@@ -180,6 +180,35 @@ func TestChannelInboundLifecycle(t *testing.T) {
 			store("3", o)
 			require.Empty(t, list())
 			claim("")
+
+			t.Run("permanent deletion", func(t *testing.T) {
+				store("4", o)
+				require.NoError(t, s.FailInbound(ctx, claim("4"), now, "attachment deleted", true))
+				store("5", o)
+				processing := claim("5")
+				store("6", o)
+				payloads := func() int {
+					t.Helper()
+					var n int
+					require.NoError(t, db.QueryRow(`SELECT count(payload) FROM channel_inbound_events WHERE connection_id=?`, c.ID).Scan(&n))
+					return n
+				}
+				c.Enabled = false
+				require.NoError(t, s.Save(ctx, c, c.Revision))
+				c.Revision++
+				require.Equal(t, 3, payloads(), "pause preserves the queue")
+				require.Len(t, list(), 3)
+				require.ErrorIs(t, s.RemoveNativeChannels(ctx, o.Project, []channel.Connection{c, {ID: "missing"}}, nil, nil, false), channel.ErrConflict)
+				require.Equal(t, 3, payloads(), "a failed batch must roll back cleanup")
+				require.NoError(t, s.RemoveNativeChannels(ctx, o.Project, []channel.Connection{c}, nil, nil, false))
+				require.NoError(t, s.FailInbound(ctx, processing, now, "provider unavailable", false))
+				require.Zero(t, payloads())
+				var dismissed int
+				require.NoError(t, db.QueryRow(`SELECT count(*) FROM channel_inbound_events
+					WHERE connection_id=? AND event_id IN ('4','5','6') AND status='dismissed'
+					AND NOT retryable AND claim='' AND lease=''`, c.ID).Scan(&dismissed))
+				require.Equal(t, 3, dismissed, "retain the event IDs for deduplication")
+			})
 		})
 	}
 }

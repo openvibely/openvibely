@@ -42,6 +42,8 @@ In a specific project, open **Channels → Connections**. On a small screen, tap
 
 **Deleting a shared connection affects all assigned projects.** To stop using it in just one project, edit the connection, clear **Assign to current project** and save. Use **Disable** to pause a connection you intend to resume. Check repository selections, saved destinations, pending work and schedules before deleting an account. Select a replacement explicitly where needed.
 
+Deleting a Slack, Discord or Telegram connection dismisses pending, in-progress and failed incoming messages across all assigned projects. It clears their contents from the queue and keeps event IDs to prevent duplicates. Review **Failed Messages** before deleting the connection.
+
 If a selected connection changed, refresh and check the selection again. Local managed accounts and local webhooks are removed together. X disconnection and remote webhook removal can complete separately. After a partial failure, check what remains before retrying. Removing a local connection does not guarantee that the provider revoked its token.
 
 ## Recover a connection or message
