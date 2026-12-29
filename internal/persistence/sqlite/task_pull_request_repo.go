@@ -23,7 +23,7 @@ func (r *TaskPullRequestRepo) SetBroadcaster(b *events.Broadcaster) { r.broadcas
 
 func (r *TaskPullRequestRepo) GetByTaskID(ctx context.Context, taskID string) (*models.TaskPullRequest, error) {
 	return r.getOne(ctx,
-		`SELECT id, task_id, pr_number, pr_url, pr_state, published_head_sha, needs_republish, issue_number, issue_url, head_repo_url, base_branch, created_at, updated_at
+		`SELECT id, task_id, pr_number, pr_url, pr_state, published_head_sha, reused_review_id, needs_republish, issue_number, issue_url, head_repo_url, base_branch, created_at, updated_at
 			 FROM task_pull_requests WHERE task_id = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", false), taskID)
 }
 
@@ -32,13 +32,13 @@ func (r *TaskPullRequestRepo) GetByIssueNumber(ctx context.Context, issueNumber 
 		return nil, nil
 	}
 	return r.getOne(ctx,
-		`SELECT id, task_id, pr_number, pr_url, pr_state, published_head_sha, needs_republish, issue_number, issue_url, head_repo_url, base_branch, created_at, updated_at
+		`SELECT id, task_id, pr_number, pr_url, pr_state, published_head_sha, reused_review_id, needs_republish, issue_number, issue_url, head_repo_url, base_branch, created_at, updated_at
 			 FROM task_pull_requests WHERE issue_number = ? AND `+taskResourcePredicate(ctx, "task_pull_requests.task_id", false)+` ORDER BY updated_at DESC, created_at DESC LIMIT 1`, issueNumber)
 }
 
 func (r *TaskPullRequestRepo) ListOpenByProjectID(ctx context.Context, projectID string) ([]models.TaskPullRequest, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT pr.id, pr.task_id, pr.pr_number, pr.pr_url, pr.pr_state, pr.published_head_sha, pr.needs_republish, pr.issue_number, pr.issue_url, pr.head_repo_url, pr.base_branch, pr.created_at, pr.updated_at
+		`SELECT pr.id, pr.task_id, pr.pr_number, pr.pr_url, pr.pr_state, pr.published_head_sha, pr.reused_review_id, pr.needs_republish, pr.issue_number, pr.issue_url, pr.head_repo_url, pr.base_branch, pr.created_at, pr.updated_at
 			 FROM task_pull_requests pr
 			 JOIN tasks t ON t.id = pr.task_id
 			 WHERE t.project_id = ? AND lower(pr.pr_state) = 'open' AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")+`
@@ -51,7 +51,7 @@ func (r *TaskPullRequestRepo) ListOpenByProjectID(ctx context.Context, projectID
 	var prs []models.TaskPullRequest
 	for rows.Next() {
 		var pr models.TaskPullRequest
-		if err := rows.Scan(&pr.ID, &pr.TaskID, &pr.PRNumber, &pr.PRURL, &pr.PRState, &pr.PublishedHeadSHA, &pr.NeedsRepublish, &pr.IssueNumber, &pr.IssueURL, &pr.HeadRepoURL, &pr.BaseBranch, &pr.CreatedAt, &pr.UpdatedAt); err != nil {
+		if err := rows.Scan(&pr.ID, &pr.TaskID, &pr.PRNumber, &pr.PRURL, &pr.PRState, &pr.PublishedHeadSHA, &pr.ReusedReviewID, &pr.NeedsRepublish, &pr.IssueNumber, &pr.IssueURL, &pr.HeadRepoURL, &pr.BaseBranch, &pr.CreatedAt, &pr.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scanning task pull request: %w", err)
 		}
 		prs = append(prs, pr)
@@ -62,7 +62,7 @@ func (r *TaskPullRequestRepo) ListOpenByProjectID(ctx context.Context, projectID
 func (r *TaskPullRequestRepo) getOne(ctx context.Context, query string, args ...any) (*models.TaskPullRequest, error) {
 	var pr models.TaskPullRequest
 	err := r.db.QueryRowContext(ctx, query, args...).
-		Scan(&pr.ID, &pr.TaskID, &pr.PRNumber, &pr.PRURL, &pr.PRState, &pr.PublishedHeadSHA, &pr.NeedsRepublish, &pr.IssueNumber, &pr.IssueURL, &pr.HeadRepoURL, &pr.BaseBranch, &pr.CreatedAt, &pr.UpdatedAt)
+		Scan(&pr.ID, &pr.TaskID, &pr.PRNumber, &pr.PRURL, &pr.PRState, &pr.PublishedHeadSHA, &pr.ReusedReviewID, &pr.NeedsRepublish, &pr.IssueNumber, &pr.IssueURL, &pr.HeadRepoURL, &pr.BaseBranch, &pr.CreatedAt, &pr.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -77,21 +77,22 @@ func (r *TaskPullRequestRepo) Upsert(ctx context.Context, pr *models.TaskPullReq
 		return fmt.Errorf("task pull request is nil")
 	}
 	err := queryRowBoundSQLite(ctx, r.db,
-		`INSERT INTO task_pull_requests (id, task_id, pr_number, pr_url, pr_state, published_head_sha, needs_republish, issue_number, issue_url, head_repo_url, base_branch)
-				 SELECT lower(hex(randomblob(16))), t.id, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		`INSERT INTO task_pull_requests (id, task_id, pr_number, pr_url, pr_state, published_head_sha, reused_review_id, needs_republish, issue_number, issue_url, head_repo_url, base_branch)
+				 SELECT lower(hex(randomblob(16))), t.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 				 FROM tasks t WHERE t.id=? AND `+scopedChatTaskPredicate(ctx, "t.project_id", "t.chat_owner_user_id", true)+`
 				 ON CONFLICT(task_id) DO UPDATE SET
 					pr_number = excluded.pr_number,
 					pr_url = excluded.pr_url,
 					pr_state = excluded.pr_state,
 					published_head_sha = excluded.published_head_sha,
+					reused_review_id = excluded.reused_review_id,
 					issue_number = excluded.issue_number,
 					issue_url = excluded.issue_url,
  head_repo_url = CASE WHEN excluded.head_repo_url != '' THEN excluded.head_repo_url ELSE task_pull_requests.head_repo_url END,
  base_branch = CASE WHEN excluded.base_branch != '' THEN excluded.base_branch ELSE task_pull_requests.base_branch END,
 					updated_at = datetime('now')
 				 RETURNING id, created_at, updated_at, needs_republish`,
-		pr.PRNumber, pr.PRURL, pr.PRState, pr.PublishedHeadSHA, pr.NeedsRepublish, pr.IssueNumber, pr.IssueURL, pr.HeadRepoURL, pr.BaseBranch, pr.TaskID).Scan(&pr.ID, &pr.CreatedAt, &pr.UpdatedAt, &pr.NeedsRepublish)
+		pr.PRNumber, pr.PRURL, pr.PRState, pr.PublishedHeadSHA, pr.ReusedReviewID, pr.NeedsRepublish, pr.IssueNumber, pr.IssueURL, pr.HeadRepoURL, pr.BaseBranch, pr.TaskID).Scan(&pr.ID, &pr.CreatedAt, &pr.UpdatedAt, &pr.NeedsRepublish)
 	if err == sql.ErrNoRows {
 		return persistence.ErrProjectDenied
 	}

@@ -412,10 +412,13 @@ func (ws *WorktreeService) publishTaskBranch(ctx context.Context, p *models.Proj
 	}
 	result, err := NewTaskPullRequestService(runtime.GitHub, s.taskPullRequestRepo).SetTaskCommitStatRepo(s.taskCommitStatRepo).openForTask(ctx, p, t, opts)
 	if errors.Is(err, errPublicationUnchanged) {
-		// The push and PR can be durable even if recording the workflow failed.
-		// Only recover a publication tied to this issue and automatic destination.
-		if issue == nil || existing == nil || existing.IssueNumber == nil || *existing.IssueNumber != req.IssueNumber ||
-			existing.IssueURL != req.IssueURL || existing.BaseBranch != opts.Base {
+		if issue == nil || existing == nil {
+			return nil
+		}
+		// A reused workflow PR has its own identity. Issue and branch fields
+		// on the latest link belong to View PR and can describe a manual PR.
+		if existing.ReusedReviewID == "" && (existing.IssueNumber == nil || *existing.IssueNumber != req.IssueNumber ||
+			existing.IssueURL != req.IssueURL || existing.BaseBranch != opts.Base) {
 			return nil
 		}
 		return resumeGitHubPullRequestReview(ctx, runtime, p, t, issue.AutomationID, req, opts.TargetRepoURL, existing)

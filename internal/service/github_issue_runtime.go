@@ -1339,29 +1339,31 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 }
 
 func resumeGitHubPullRequestReview(ctx context.Context, opts githubIssueRuntimeOptions, project *models.Project, task *models.Task, automationID string, req GitHubIssueActionRequest, targetURL string, record *models.TaskPullRequest) error {
-	// An unchanged run must never put a closed or merged PR back into review.
-	if !IsOpenPullRequestState(record.PRState) {
+	resourceID := record.ReusedReviewID
+	if resourceID == "" && !IsOpenPullRequestState(record.PRState) {
 		return nil
 	}
 	repo, err := resolveAutomationProjectGitHubRepository(ctx, opts.GitHub, project)
 	if err != nil {
 		return errors.New("Could not verify the workflow repository.")
 	}
-	target, err := TaskPullRequestTarget(record.PRURL, record.PRNumber, repo)
-	if err != nil {
-		return errors.New("Could not verify the linked PR repository.")
-	}
-	expected := repo
-	if targetURL != "" {
-		expected, err = SameHostGitHubRepo(targetURL, repo)
+	if resourceID == "" {
+		target, err := TaskPullRequestTarget(record.PRURL, record.PRNumber, repo)
 		if err != nil {
-			return errors.New("Could not verify the Auto-PR repository.")
+			return errors.New("Could not verify the linked PR repository.")
 		}
+		expected := repo
+		if targetURL != "" {
+			expected, err = SameHostGitHubRepo(targetURL, repo)
+			if err != nil {
+				return errors.New("Could not verify the Auto-PR repository.")
+			}
+		}
+		if !strings.EqualFold(target.FullName, expected.FullName) {
+			return nil
+		}
+		resourceID = githubPullRequestResourceID(target, record.PRNumber)
 	}
-	if !strings.EqualFold(target.FullName, expected.FullName) {
-		return nil
-	}
-	resourceID := githubPullRequestResourceID(target, record.PRNumber)
 	tracked, err := opts.AutomationRepo.HasPullRequestReview(ctx, project.ID, automationID, task.ID, resourceID)
 	if err != nil {
 		return errors.New("Could not check workflow PR tracking.")

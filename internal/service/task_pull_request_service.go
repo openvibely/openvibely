@@ -295,6 +295,7 @@ func (s *TaskPullRequestService) replaceBranchHeadForTask(ctx context.Context, p
 		return nil, fmt.Errorf("replacement pull request branch head is unavailable")
 	}
 	existingPR.PublishedHeadSHA = replacementHead
+	existingPR.ReusedReviewID = ""
 	if err := s.repo.Upsert(ctx, existingPR); err != nil {
 		return nil, fmt.Errorf("recording replacement pull request branch head: %w", err)
 	}
@@ -751,7 +752,8 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			}
 			liveURL := strings.TrimSpace(livePR.URL)
 			liveState := strings.TrimSpace(livePR.State)
-			changed := existingPR.HeadRepoURL != headRepo.HTMLURL || pendingHead != ""
+			changed := existingPR.HeadRepoURL != headRepo.HTMLURL || pendingHead != "" || existingPR.ReusedReviewID != ""
+			existingPR.ReusedReviewID = ""
 			existingPR.HeadRepoURL = headRepo.HTMLURL
 			if livePR.BaseRef != "" && existingPR.BaseBranch != livePR.BaseRef {
 				existingPR.BaseBranch = livePR.BaseRef
@@ -856,6 +858,12 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	tracked := record
 	if !created && previousPR != nil && existingPR == nil {
 		previousPR.PublishedHeadSHA = publishedHeadSHA
+		// Save the verified workflow destination with the push, before review
+		// registration can fail. A later manual publication supersedes it.
+		previousPR.ReusedReviewID = ""
+		if opts.automatic && opts.IssueNumber != nil {
+			previousPR.ReusedReviewID = githubPullRequestResourceID(repoRef, pr.Number)
+		}
 		tracked = previousPR
 	}
 	if err := s.repo.Upsert(ctx, tracked); err != nil {

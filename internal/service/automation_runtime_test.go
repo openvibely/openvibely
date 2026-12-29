@@ -2959,13 +2959,16 @@ func newAutomationGitHubIssueCausalContext(t *testing.T, fixture automationRunti
 }
 
 func TestAutomaticGitPublicationForGitHubSDLC(t *testing.T) {
-	t.Run("remote change", func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, "", "") })
+	t.Run("remote change", func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, "", "", false) })
 	for _, base := range []string{"main", "release"} {
-		t.Run("manual fork PR against "+base, func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, base, "") })
+		t.Run("manual fork PR against "+base, func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, base, "", false) })
+		t.Run("recover reused PR after manual fork PR against "+base, func(t *testing.T) {
+			testAutomaticGitPublicationForGitHubSDLC(t, base, "", true)
+		})
 	}
 	for _, step := range []models.AutomationTransitionState{models.AutomationTransitionEntered, models.AutomationTransitionWaiting} {
-		t.Run("retry before "+string(step), func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, "", step) })
-		t.Run("manual PR after failed registration before "+string(step), func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, "main", step) })
+		t.Run("retry before "+string(step), func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, "", step, false) })
+		t.Run("manual PR after failed registration before "+string(step), func(t *testing.T) { testAutomaticGitPublicationForGitHubSDLC(t, "main", step, false) })
 	}
 }
 
@@ -2981,7 +2984,7 @@ func (s failingPRRegistrationStore) RecordProjectionEvent(ctx context.Context, i
 	return s.AutomationStore.RecordProjectionEvent(ctx, in)
 }
 
-func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, failAt models.AutomationTransitionState) {
+func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, failAt models.AutomationTransitionState, retryReuse bool) {
 	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterGitHubSDLC)
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	projectRepo := fixture.stores.Projects
@@ -3122,6 +3125,40 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, f
 			publish("example/runtime", manualBase, 87, false)
 		}
 	}
+	retryRegistration := func(wantResource string) {
+		t.Helper()
+		provider.publishBranchFn = func(context.Context, *GitHubRepoRef, GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
+			t.Fatal("retry pushed again")
+			return nil, nil
+		}
+		provider.createPRFn = func(context.Context, *GitHubRepoRef, GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
+			t.Fatal("retry opened a duplicate PR")
+			return nil, nil
+		}
+		provider.getPullRequestFn = func(context.Context, *GitHubRepoRef, int) (*GitHubPullRequest, error) {
+			t.Fatal("the verified publication is already saved")
+			return nil, nil
+		}
+		var reviewKey string
+		for range 2 {
+			require.NoError(t, fixture.taskRepo.UpdateStatus(ctx, implementationTask.ID, models.StatusRunning))
+			retry := &models.Execution{TaskID: implementationTask.ID, Status: models.ExecRunning, PromptSent: "retry"}
+			require.NoError(t, fixture.stores.Executions.Create(ctx, retry))
+			require.NoError(t, ws.FinalizeGit(ctx, implementationTask.ID, retry, nil))
+			_, err = fixture.taskRepo.CompleteExecutionSuccess(ctx, retry.ID, "done", 0, 1)
+			require.NoError(t, err)
+			tracked, err := fixture.repo.ListAutomationPullRequests(ctx, fixture.project.ID, fixture.definition.Automation.ID, 20)
+			require.NoError(t, err)
+			require.Len(t, tracked, 1)
+			require.Equal(t, wantResource, tracked[0].ResourceID)
+			if reviewKey == "" {
+				reviewKey = tracked[0].ReviewKey
+			}
+			require.NotEmpty(t, reviewKey)
+			require.Equal(t, reviewKey, tracked[0].ReviewKey)
+			require.Equal(t, 1, fixture.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: fixture.definition.Automation.ID, Status: "waiting"}))
+		}
+	}
 	if failAt != "" {
 		llmSvc.automationRepo = failingPRRegistrationStore{fixture.repo, failAt}
 		require.ErrorContains(t, ws.FinalizeGit(ctx, implementationTask.ID, e, nil), "Could not record the PR")
@@ -3137,31 +3174,7 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, f
 			wantRepo, wantNumber = "example/runtime", 87
 		}
 		wantResource := fmt.Sprintf("github:%s:pull:%d", wantRepo, wantNumber)
-		provider.publishBranchFn = func(context.Context, *GitHubRepoRef, GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
-			t.Fatal("retry pushed again")
-			return nil, nil
-		}
-		provider.createPRFn = func(context.Context, *GitHubRepoRef, GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
-			t.Fatal("retry opened a duplicate PR")
-			return nil, nil
-		}
-		provider.getPullRequestFn = func(context.Context, *GitHubRepoRef, int) (*GitHubPullRequest, error) {
-			t.Fatal("the verified publication is already saved")
-			return nil, nil
-		}
-		for range 2 {
-			require.NoError(t, fixture.taskRepo.UpdateStatus(ctx, implementationTask.ID, models.StatusRunning))
-			retry := &models.Execution{TaskID: implementationTask.ID, Status: models.ExecRunning, PromptSent: "retry"}
-			require.NoError(t, fixture.stores.Executions.Create(ctx, retry))
-			require.NoError(t, ws.FinalizeGit(ctx, implementationTask.ID, retry, nil))
-			_, err = fixture.taskRepo.CompleteExecutionSuccess(ctx, retry.ID, "done", 0, 1)
-			require.NoError(t, err)
-			tracked, err := fixture.repo.ListAutomationPullRequests(ctx, fixture.project.ID, fixture.definition.Automation.ID, 20)
-			require.NoError(t, err)
-			require.Len(t, tracked, 1)
-			require.Equal(t, wantResource, tracked[0].ResourceID)
-			require.Equal(t, 1, fixture.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: fixture.definition.Automation.ID, Status: "waiting"}))
-		}
+		retryRegistration(wantResource)
 		history, err := fixture.repo.ListAutomationTransitions(ctx, fixture.project.ID, fixture.definition.Automation.ID, "", "", 50, "")
 		require.NoError(t, err)
 		reviews := 0
@@ -3207,13 +3220,23 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, f
 	fresh, err := fixture.taskRepo.GetByID(ctx, implementationTask.ID)
 	require.NoError(t, err)
 	if manualBase != "" {
+		newHead := gitRevParseTest(t, dir, "HEAD")
 		provider.publishBranchFn = func(_ context.Context, repo *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
 			require.Equal(t, "example/runtime", repo.FullName)
 			require.Equal(t, record.PublishedHeadSHA, req.ExpectedHeadSHA)
 			require.Equal(t, "release", req.BaseBranch)
-			return &GitHubPublishBranchResult{HeadSHA: strings.Repeat("c", 40)}, nil
+			return &GitHubPublishBranchResult{HeadSHA: newHead}, nil
 		}
-		require.NoError(t, ws.FinalizeGit(ctx, implementationTask.ID, followup, nil))
+		if retryReuse {
+			llmSvc.automationRepo = failingPRRegistrationStore{fixture.repo, models.AutomationTransitionWaiting}
+			require.ErrorContains(t, ws.FinalizeGit(ctx, implementationTask.ID, followup, nil), "Could not record the PR")
+			require.NoError(t, fixture.stores.Executions.Complete(ctx, followup.ID, models.ExecFailed, "", "registration failed", 0, 1))
+			require.NoError(t, fixture.taskRepo.UpdateStatus(ctx, implementationTask.ID, models.StatusFailed))
+			llmSvc.automationRepo = fixture.repo
+			retryRegistration("github:team/runtime:pull:77")
+		} else {
+			require.NoError(t, ws.FinalizeGit(ctx, implementationTask.ID, followup, nil))
+		}
 		require.Equal(t, "team/runtime example:"+fresh.WorktreeBranch+" example/runtime release", provider.lookup)
 		require.Equal(t, 1, mock.CallCount())
 		latest, err := fixture.stores.TaskPullRequests.GetByTaskID(ctx, implementationTask.ID)
@@ -3221,7 +3244,7 @@ func testAutomaticGitPublicationForGitHubSDLC(t *testing.T, manualBase string, f
 		require.Equal(t, 87, latest.PRNumber)
 		require.Nil(t, latest.IssueNumber)
 		require.Empty(t, latest.IssueURL)
-		require.Equal(t, strings.Repeat("c", 40), latest.PublishedHeadSHA)
+		require.Equal(t, newHead, latest.PublishedHeadSHA)
 		for id, want := range map[string]int{"github:team/runtime:pull:77": 1, "github:example/runtime:pull:87": 1} {
 			count, err := fixture.stores.Fixtures.CountAutomationResourceLinks(ctx, "pull_request", id)
 			require.NoError(t, err)
