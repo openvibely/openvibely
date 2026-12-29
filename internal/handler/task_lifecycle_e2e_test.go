@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"os"
@@ -368,9 +369,30 @@ func TestTaskLifecycleStopBeforeHiding(t *testing.T) {
 	}
 }
 
+// Inject a follow-up after schedule creation reads the task, before it writes.
+type followupAfterTaskRead struct {
+	persistence.TaskStore
+	submit func()
+}
+
+func (r *followupAfterTaskRead) GetByID(ctx context.Context, id string) (*models.Task, error) {
+	task, err := r.TaskStore.GetByID(ctx, id)
+	if err == nil && r.submit != nil {
+		submit := r.submit
+		r.submit = nil
+		submit()
+	}
+	return task, err
+}
+
 func TestTaskLifecycleScheduleQueuedFollowup(t *testing.T) {
+	testScheduleQueuedFollowup(t, "before")
+	testScheduleQueuedFollowup(t, "during")
+}
+
+func testScheduleQueuedFollowup(t *testing.T, timing string) {
 	for _, action := range []string{"stop", "archive", "trash"} {
-		t.Run(action, func(t *testing.T) {
+		t.Run(timing+"/"+action, func(t *testing.T) {
 			h, e, _ := setupTestHandler(t)
 			ctx := targetOwnerContext(t)
 			task := createTask(t, h, "default", "Queued follow-up", func(task *models.Task) {
@@ -378,10 +400,18 @@ func TestTaskLifecycleScheduleQueuedFollowup(t *testing.T) {
 				task.Status = models.StatusCompleted
 			})
 			run := &models.Execution{TaskID: task.ID, PromptSent: "follow up", IsFollowup: true}
-			started, err := h.execRepo.CreateDirectTaskFollowupOrQueue(ctx, run, &models.ThreadInput{Content: run.PromptSent})
-			require.NoError(t, err)
-			require.True(t, started)
-			schedules := service.NewScheduleActionService(h.taskRepo, h.scheduleRepo, h.workerSvc)
+			submit := func() {
+				started, err := h.execRepo.CreateDirectTaskFollowupOrQueue(ctx, run, &models.ThreadInput{Content: run.PromptSent})
+				require.NoError(t, err)
+				require.True(t, started)
+			}
+			repo := h.taskRepo
+			if timing == "before" {
+				submit()
+			} else {
+				repo = &followupAfterTaskRead{TaskStore: repo, submit: submit}
+			}
+			schedules := service.NewScheduleActionService(repo, h.scheduleRepo, h.workerSvc)
 			result, err := schedules.CreateAbsoluteForTask(ctx, service.CreateAbsoluteScheduleForTaskRequest{TaskID: task.ID, ProjectID: task.ProjectID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1})
 			require.NoError(t, err)
 			require.Empty(t, result.Warnings)

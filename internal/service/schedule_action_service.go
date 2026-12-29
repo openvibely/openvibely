@@ -657,9 +657,11 @@ func (s *ScheduleActionService) applyScheduleTaskLifecycle(ctx context.Context, 
 			}
 		}
 	} else if shouldResetStatus {
-		if err := s.taskRepo.UpdateStatus(ctx, task.ID, models.StatusPending); err != nil {
+		// A follow-up may have queued since the initial task read.
+		updated, err := s.taskRepo.SetPendingIfNotRunningOrQueued(ctx, task.ID)
+		if err != nil {
 			result.Warnings = append(result.Warnings, err)
-		} else {
+		} else if updated {
 			task.Status = models.StatusPending
 		}
 	}
