@@ -285,6 +285,22 @@ func TestAutomationRepoLifecyclePauseResumeArchiveAndDelete(t *testing.T) {
 		t.Fatalf("stored admitted task = %#v, err=%v", storedTask, err)
 	}
 
+	tasks := NewTaskRepo(db, nil)
+	for _, actions := range [][]string{{"archive"}, {"trash"}, {"archive", "trash"}} {
+		require.NoError(t, repo.SetAutomationLifecycle(ctx, projectID, definition.Automation.ID, models.AutomationPaused))
+		for _, action := range actions {
+			changed, err := tasks.SetTaskVisibility(ctx, projectID, task.ID, action)
+			require.NoError(t, err)
+			require.True(t, changed)
+		}
+		resumed, err := repo.ResumeAutomation(ctx, projectID, definition.Automation.ID)
+		require.NoError(t, err)
+		require.Len(t, resumed, 1)
+		require.Equal(t, task.ID, resumed[0].ID)
+		require.Equal(t, models.CategoryActive, resumed[0].Category)
+		require.False(t, resumed[0].Hidden(), "activation after %v", actions)
+	}
+
 	if err := repo.SetAutomationLifecycle(ctx, projectID, definition.Automation.ID, models.AutomationArchived); err != nil {
 		t.Fatalf("archive automation: %v", err)
 	}
