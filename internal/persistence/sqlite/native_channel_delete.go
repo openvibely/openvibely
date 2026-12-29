@@ -47,7 +47,17 @@ func removeNativeAccount(ctx context.Context, q sqlExecutor, project string, c c
 			return err
 		}
 		v.Secret, v.AppSlug = "", ""
-		if err := syncOriginalGitHub(ctx, q, &v); err != nil {
+		if v.OriginalPAT && v.OriginalRevision == 0 {
+			// Legacy disconnect cleared the Enterprise endpoint. Only detach an
+			// already empty credential, never overwrite a different server's token.
+			var disconnected bool
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM organization_github_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND user_id=? AND pat='' AND api_endpoint='')`, c.OwnerID).Scan(&disconnected); err != nil {
+				return err
+			}
+			if !disconnected {
+				return channel.ErrConflict
+			}
+		} else if err := syncOriginalGitHub(ctx, q, &v); err != nil {
 			return err
 		}
 		if v.OriginalApp {

@@ -161,21 +161,6 @@ func TestChannelCoreHTMXMutationsTriggerInPlaceChannelsRefresh(t *testing.T) {
 			form: base,
 		},
 		{
-			name: "github configure",
-			path: "/channels/github/configure",
-			form: func() url.Values {
-				form := base()
-				form.Set("github_auth_mode", service.GitHubAuthModePAT)
-				form.Set("github_pat", "ghp_test_token")
-				return form
-			},
-		},
-		{
-			name: "github remove",
-			path: "/channels/github/remove",
-			form: base,
-		},
-		{
 			name: "slack configure",
 			path: "/channels/slack/configure",
 			form: func() url.Values {
@@ -404,18 +389,6 @@ func TestChannelRemovalResetsAllSettings(t *testing.T) {
 			},
 		},
 		{
-			name: "github",
-			path: "/channels/github/remove",
-			resets: map[string]string{
-				service.GitHubSettingAppID:         "",
-				service.GitHubSettingAppSlug:       "",
-				service.GitHubSettingAppPrivateKey: "",
-				service.GitHubSettingPAT:           "",
-				service.GitHubSettingPATUserLogin:  "",
-				service.GitHubSettingAuthMode:      "",
-			},
-		},
-		{
 			name: "slack",
 			path: "/channels/slack/remove",
 			resets: map[string]string{
@@ -485,18 +458,6 @@ func TestChannelRemovalPreservesServiceLifecycleBehavior(t *testing.T) {
 		setup func(h *Handler) func() bool
 	}{
 		{
-			name: "github uses atomic reset without a second disconnect",
-			path: "/channels/github/remove",
-			setup: func(h *Handler) func() bool {
-				called := false
-				h.SetGitHubService(&fakeGitHubService{disconnectFn: func(context.Context) error {
-					called = true
-					return nil
-				}})
-				return func() bool { return !called }
-			},
-		},
-		{
 			name: "slack disconnect",
 			path: "/channels/slack/remove",
 			setup: func(h *Handler) func() bool {
@@ -542,7 +503,6 @@ func TestChannelRemovalSettingFailureDoesNotReportSuccess(t *testing.T) {
 		configureHandler func(*Handler)
 	}{
 		{name: "telegram", path: "/channels/telegram/remove", firstKey: service.TelegramSettingBotToken, failKey: service.TelegramSettingSendResponses},
-		{name: "github", path: "/channels/github/remove", firstKey: service.GitHubSettingAppID, failKey: service.GitHubSettingAppSlug},
 		{name: "slack", path: "/channels/slack/remove", firstKey: service.SlackSettingClientID, failKey: service.SlackSettingClientSecret},
 		{
 			name:     "discord",

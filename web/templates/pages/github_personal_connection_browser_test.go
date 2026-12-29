@@ -9,8 +9,6 @@ import (
 
 func TestBrowserFunctional_PersonalGitHubIdentityLookup(t *testing.T) {
 	view := defaultChannelsSettingsView("project-1")
-	view.GitHubPersonal = true
-	view.GitHubRevision = "3"
 	view.GitHubAuthMode = "pat"
 	var content bytes.Buffer
 	if err := SettingsContent(view).Render(t.Context(), &content); err != nil {
@@ -20,7 +18,8 @@ func TestBrowserFunctional_PersonalGitHubIdentityLookup(t *testing.T) {
  const result=document.getElementById('result');
  const assert=(ok,msg)=>{if(!ok)throw Error(msg)};
  try {
- toggleGitHubAuthMode('pat');
+ openGitHubConfigModal({ID:'example',Name:'Work',Mode:'pat',Revision:3,Enabled:true});
+ assert(document.querySelector('[name=github_named]').value==='1','expected named connection');
  document.getElementById('github_pat').value='entered-token';
  await lookupGitHubCommitIdentity();
  const name=document.getElementById('github_author_name'),email=document.getElementById('github_author_email');

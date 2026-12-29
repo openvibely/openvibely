@@ -124,7 +124,6 @@ func wireTestHandler(t testing.TB, stores persistence.Stores, o testHandlerOptio
 	h.oauthIdentityResolver = nil
 	h.SetGitHubAuthRepo(stores.GitHubAuth)
 	h.SetSlackAuthRepo(stores.SlackAuth)
-	h.SetEmailAuthRepo(stores.EmailAuth)
 	h.SetEmailTaskContextRepo(stores.EmailTaskContexts)
 	h.SetDiscordAuthRepo(stores.DiscordAuth)
 	h.SetDiscordTaskContextRepo(stores.DiscordTaskContexts)

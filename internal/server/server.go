@@ -1360,7 +1360,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetTelegramAuthRepo(telegramAuthRepo)
 	h.SetTelegramUserProjectRepo(telegramUserProjectRepo)
 	h.SetSlackAuthRepo(slackAuthRepo)
-	h.SetEmailAuthRepo(emailAuthRepo)
 	h.SetEmailTaskContextRepo(emailTaskContextRepo)
 	h.SetSlackTaskContextRepo(slackTaskContextRepo)
 	h.SetDiscordAuthRepo(discordAuthRepo)

@@ -38,7 +38,6 @@ func TestRemoteOwnerOperationsPreserveLocalState(t *testing.T) {
 	owner.slackAuthRepo = owner.remoteExecutor.Stores.SlackAuth
 	owner.telegramAuthRepo = owner.remoteExecutor.Stores.TelegramAuth
 	owner.discordAuthRepo = owner.remoteExecutor.Stores.DiscordAuth
-	owner.emailAuthRepo = owner.remoteExecutor.Stores.EmailAuth
 	project := &models.Project{Name: "Project 1", RepoPath: t.TempDir()}
 	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(ctx, project))
 	localRoot, remoteRoot := t.TempDir(), t.TempDir()
@@ -138,10 +137,12 @@ func TestRemoteOwnerOperationsPreserveLocalState(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "Local unchanged", got)
 		}
-		for _, item := range []struct{ provider, key, value string }{{"slack", "slack_user_id", "U123"}, {"telegram", "user_id_or_username", "123"}, {"discord", "discord_user_id", "123"}, {"email", "authorized_email_address", "remote@example.com"}} {
+		for _, item := range []struct{ provider, key, value string }{{"slack", "slack_user_id", "U123"}, {"telegram", "user_id_or_username", "123"}, {"discord", "discord_user_id", "123"}} {
 			_, err := actChannelSender(h, caller, channelSenderArgs{ProjectID: projectID, Provider: item.provider, Operation: "create", Values: url.Values{item.key: {item.value}}})
 			require.NoError(t, err)
 		}
+		_, err := actChannelSender(h, caller, channelSenderArgs{ProjectID: projectID, Provider: "email", Operation: "create", Values: url.Values{"authorized_email_address": {"remote@example.com"}}})
+		require.Error(t, err)
 		users, err := local.Stores.SlackAuth.ListByProject(ctx, projectID)
 		require.NoError(t, err)
 		require.Empty(t, users)

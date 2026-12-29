@@ -34,7 +34,7 @@ PAT is the fastest setup for local/self-hosted usage.
 
 1. Open `/channels`.
 2. Click `+ Add Channel` -> `GitHub`.
-3. Set auth mode to `Personal Access Token (Recommended)`.
+3. Enter a connection name and select `Personal Access Token (Recommended)`.
 4. Paste your token in `GitHub Personal Access Token`.
 5. Click `Save GitHub Settings`.
 
@@ -49,13 +49,14 @@ Why choose PAT:
 ## Option B: GitHub App (Advanced)
 
 1. Open `/channels` and add/open `GitHub`.
-2. Set auth mode to `GitHub App (Advanced)`.
-3. Fill:
+2. Enter a connection name and select `GitHub App (Advanced)`.
+3. Fill in these fields.
    - `GitHub App ID`
    - `GitHub App Slug`
    - `GitHub App Private Key (PEM)`
-4. For a named App connection, enter the **Installation ID** of the installation that has repository access. Click **Save GitHub Settings**.
-5. If using the deployment-wide App flow, choose **Connect** to complete its installation callback.
+4. Enter the **Installation ID** of the installation that has repository access. Click **Save GitHub Settings**.
+
+An existing deployment-wide App awaiting installation can still use **Connect** to complete its callback.
 
 Why choose GitHub App:
 
@@ -80,12 +81,7 @@ For the visible scheduled-task pattern, see the [GitHub Autonomous SDLC User Gui
 
 For a named connection, choose **Edit** to rotate credentials for the same identity or **Disconnect** to stop using it. Check affected projects first.
 
-From the legacy GitHub card menu:
-
-- `Edit`
-- `Remove`
-
-In App mode, card actions also include connect/disconnect state handling.
+To delete a named connection, use **Select** in **Channels → Connections**, choose the account and confirm **Delete**. This affects every project using the connection. Select a replacement in **Edit Project** for each affected project. A global status card for an older installation has no edit or delete action.
 
 ## Status Badges
 
@@ -106,7 +102,7 @@ The card shows one of:
 
 - Save fails in PAT mode: token is required.
 - Save fails in App mode: App ID, slug, and private key are required.
-- App mode stays not connected: run `Connect` from the card and complete install callback.
+- For a disconnected App, open **Edit** and check the API endpoint, App ID, installation and private key. An older deployment-wide App awaiting installation can finish setup with **Connect**.
 
 ## Personal credentials and fork pull requests
 

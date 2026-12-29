@@ -21,14 +21,6 @@ func (h *Handler) authorizeSharedDefinitionResource(c echo.Context) error {
 			if c.FormValue("github_auth_mode") != "app" {
 				return nil
 			}
-		case "/channels/github/remove", "/channels/github/disconnect":
-			personal, err := h.personalGitHub.UsesPersonalPAT(c.Request().Context())
-			if err != nil {
-				return err
-			}
-			if personal {
-				return nil
-			}
 		}
 	}
 	// OAuth callbacks authenticate using their single-use state, not a browser
@@ -39,9 +31,9 @@ func (h *Handler) authorizeSharedDefinitionResource(c echo.Context) error {
 	// Provider credentials and connection lifecycle affect every project. Keep
 	// project-scoped webhooks, outbound targets, and trust lists separate.
 	switch path {
-	case "/channels/bulk", "/channels/x/authorized-users", "/channels/x/authorized-users/:id",
+	case "/channels/bulk",
 		"/channels/telegram", "/channels/telegram/test", "/channels/telegram/remove", "/channels/telegram/send-responses",
-		"/channels/github/configure", "/channels/github/connect", "/channels/github/disconnect", "/channels/github/remove",
+		"/channels/github/configure", "/channels/github/connect",
 		"/channels/slack/configure", "/channels/slack/connect", "/channels/slack/disconnect", "/channels/slack/remove", "/channels/slack/test",
 		"/channels/discord/configure", "/channels/discord/remove", "/channels/discord/test",
 		"/channels/x/oauth/desktop", "/channels/x/oauth/status", "/channels/x/oauth/continue",
