@@ -168,8 +168,8 @@ func requireBotDelegation(ctx context.Context, q sqlExecutor, o channel.Origin) 
 
 func managedBotOrigin(ctx context.Context, q sqlExecutor, o channel.Origin) bool {
 	var ref string
-	// Missing records must fail revalidation. Older registered adapters keep their own checks.
-	return q.QueryRowContext(ctx, `SELECT credential_ref FROM channel_connections WHERE id=?`, o.ConnectionID).Scan(&ref) != nil || ref == "channel_bots"
+	// Missing and deleted bots must still revalidate their grants. Older adapters keep their own checks.
+	return q.QueryRowContext(ctx, `SELECT credential_ref FROM channel_connections WHERE id=?`, o.ConnectionID).Scan(&ref) != nil || ref == "channel_bots" || ref == "native:deleted"
 }
 
 // QueueBotNotice records a command response in the same transaction as its
