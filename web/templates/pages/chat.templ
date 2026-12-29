@@ -1935,12 +1935,23 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         !!form.querySelector('[data-pasted-text-cards]')?.children.length ||
                         form.dataset.destinationAttachmentsPending === 'true';
                 }
+                function rememberDestination(project) {
+                    // Key empty history entries by copy just like the retained form.
+                    var current = new URL(location.href);
+                    if (current.pathname === '/chat' && current.searchParams.get('project_id') === root.dataset.projectId) {
+                        current.searchParams.set('chat_project', project);
+                        history.replaceState(history.state, '', current);
+                        try { sessionStorage.setItem('htmx-current-path-for-history', current.pathname + current.search); } catch (_) {}
+                    }
+                }
                 async function resumeConversation(event) {
                     if (!form.isConnected || !root.getClientRects().length) return;
                     // Recheck a restored empty Chat without hiding the live composer.
                     var restored = event?.type === 'openvibely:workspace-restored';
                     if (restored && (composer.inert || navigating || hasDraft() || !form.getClientRects().length)) return;
                     if (form.closest('[data-retained-thread]')) return;
+                    // Moving a draft skips the conversation lookup, so update this entry here.
+                    if (event?.type === 'change' && destination.value && hasDraft()) rememberDestination(destination.value);
                     var project = pickedProject || destination.value;
                     var offline = pickedProject ? !canOpen(project) : form.dataset.destinationOffline === 'true';
                     // Refreshing the destination catalog can briefly mark the same
@@ -1994,13 +2005,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                                     destination.value = project;
                                     destination.dispatchEvent(new Event('change', {bubbles:true}));
                                 }
-                                // Key empty history entries by copy just like the retained form.
-                                var current = new URL(location.href);
-                                if (current.pathname === '/chat' && current.searchParams.get('project_id') === root.dataset.projectId) {
-                                    current.searchParams.set('chat_project', project);
-                                    history.replaceState(history.state, '', current);
-                                    try { sessionStorage.setItem('htmx-current-path-for-history', current.pathname + current.search); } catch (_) {}
-                                }
+                                rememberDestination(project);
                                 showComposer();
                                 if (!restored && !window.restoreEmptyChat?.(root)) restoreDraft();
                                 return false;

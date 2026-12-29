@@ -19,10 +19,11 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
+			movingDraft := mode == "draft-reload" || mode == "draft-back"
 			var requests atomic.Int32
 			var restoredFromServer atomic.Bool
 			release := make(chan struct{}, 1)
@@ -118,7 +119,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					case <-time.After(10 * time.Second):
 					}
 				}
-				hasHistory := cold || (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || cached || (id == remoteID && mode != "reopen-empty-cloud")
+				hasHistory := cold || (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || cached || (id == remoteID && mode != "reopen-empty-cloud" && !movingDraft)
 				if cached && id != groupID && r.Header.Get("HX-Target") == "main-content" {
 					select {
 					case <-r.Context().Done():
@@ -284,6 +285,25 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				b.evaluate(`window.localForm=document.getElementById('shared-chat-form');window.beforeSwitch = history.length; 'ready'`)
+				if movingDraft {
+					b.evaluate(`document.getElementById('shared-chat-input').focus();'ready'`)
+					b.typeText("Move my draft")
+					b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'}}));'selected'`)
+					b.waitFor("draft moved to Cloud", `document.getElementById('shared-chat-project').value`, remoteID)
+					require.Equal(t, "0", b.evaluate(`String(history.length-beforeSwitch)`))
+					if mode == "draft-reload" {
+						b.reload()
+					} else {
+						b.evaluate(`window.openVibelyNavigate('/tasks/new?project_id=` + groupID + `');'leaving'`)
+						b.waitFor("new task", `String(!!document.getElementById('task-thread-form'))`, "true")
+						b.evaluate(`window.openVibelyThreadCache.clear();htmx.config.historyCacheSize=1;history.back();'back'`)
+					}
+					b.waitFor("restored composer ready", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
+					require.Equal(t, remoteID, b.evaluate(`document.getElementById('shared-chat-project').value`))
+					require.Equal(t, "Move my draft", b.evaluate(`document.getElementById('shared-chat-input').value`))
+					require.Equal(t, mode == "draft-back", restoredFromServer.Load())
+					return
+				}
 				if mode == "reopen" || mode == "reopen-evicted" || mode == "reopen-cloud" || mode == "reopen-empty-cloud" {
 					b.evaluate(`document.getElementById('shared-chat-input').focus();'ready'`)
 					b.typeText("Unsent local message")
