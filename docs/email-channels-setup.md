@@ -11,13 +11,23 @@ Legacy Email settings are not imported. Before enabling polling, check unread me
 3. Enter the dedicated inbox address and app password.
 4. Choose **Custom IMAP/SMTP** to edit hosts and ports. When editing, leave the password blank to keep it or enter it again if either host changes. Saving server changes verifies both logins without sending a message.
 5. Set the polling interval (15 seconds by default, minimum 5). Automatic task replies are on by default. Turning them off leaves explicit sends available under the existing outbound permissions.
-6. Assign the mailbox to a project. In **Channels → Permissions → Inbound → Senders**, enter addresses for the mailbox or the Email provider default. Choose **Access list** to admit those senders. Editing the list alone leaves the mode unchanged.
+6. Review the [incoming mail options](#incoming-mail-options) before saving.
+7. Assign the mailbox to a project. In **Channels → Permissions → Inbound → Senders**, enter addresses for the mailbox or the Email provider default. Choose **Access list** to admit those senders. Editing the list alone leaves the mode unchanged.
 
 **Off** blocks inbound triggers. **Allow all** admits any valid sender subject to project and identity checks. Previously globally restricted Allow all policies become Access lists on upgrade. Select Allow all again only if you intend to expand access.
 
 When OpenVibely requires login, select **Run as** for each Access list address or choose a default **Run as for Allow all**. Each assigned project checks its own rules. The selected user must have edit access. Missing or revoked mappings block execution. Allow all lets any sender who passes verification trigger work with the selected user’s privileges, so use a user with limited access.
 
 OpenVibely checks the message’s DKIM signature using DNS. The signing domain must match the From domain exactly and sign the body, From, Message-ID and any Subject, Content-Type and Content-Transfer-Encoding headers. A signed To or Cc must include the mailbox address, so Bcc-only messages cannot trigger work. Some providers and forwarding services omit required signatures. Those messages stay unread and do not trigger work. DKIM verifies the signing domain, not the individual behind an address. Only delegate to senders whose domain you trust to enforce sender addresses.
+
+## Incoming mail options
+
+Open **Channels → Connections**, edit a mailbox and choose **Save** after changing its settings. Both options start off and apply to every project sharing that mailbox.
+
+- **Skip incoming attachments** keeps the message text and ignores attached files. Leave it off if tasks need those files.
+- **Mark existing unread messages as seen on start** marks all unread messages in the inbox as read before processing new mail. This changes the mailbox for everyone who uses it, including messages from senders outside the access list. Those messages do not start tasks. Use it when connecting a mailbox with a backlog you want to skip.
+
+The second option takes effect when you enable it on a running mailbox, start or resume polling, restart OpenVibely or move to another IMAP server. A routine poll or automatic retry does not repeat the initial sweep. **Test** only checks the connection. If you want to skip the backlog just once, clear the option and save after the first successful poll.
 
 ## Outbound Targets
 

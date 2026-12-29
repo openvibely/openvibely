@@ -32,6 +32,11 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 		style="overflow-wrap:anywhere"
 		data-channel-type={ c.Provider }
 		data-card-sort-name={ name }
+		if view.NativeAvailable {
+			data-card-select-id={ fmt.Sprintf("channel:account:%d:%s", c.Revision, c.ID) }
+			data-card-select-eligible="true"
+			data-card-select-label={ name }
+		}
 		data-search-card
 		if a.GitHub!=nil {
 			data-github={ string(data) }
@@ -39,7 +44,7 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 		data-search-text={ name }
 		hidden?={ !channelCardMatchesFilters(view,c.Provider,true,a.Running,name) }
 		data-modal={ "account-" + c.ID }
-		onclick="if (!event.target.closest('button, a, summary, details')) openNativeCard(this)"
+		onclick="if (!event.target.closest('button, a, summary, details, input, label, [data-card-selection-gutter]')) openNativeCard(this)"
 	>
 		<div class="card-body relative">
 			<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
@@ -148,6 +153,10 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 							<p class="text-xs opacity-70">Leave blank to keep the password. Re-enter it if either server host changes.</p>
 						}
 						<label class="form-control">Poll interval (seconds)<input class="input input-bordered" type="number" name="poll_seconds" min="5" step="1" value={ fmt.Sprint(mail.PollSeconds) } required/></label>
+						<input type="hidden" name="intake_present" value="1"/>
+						<label class="flex items-center gap-2"><input class="checkbox checkbox-sm" type="checkbox" name="skip_attachments" checked?={ mail.SkipAttachments }/>Skip incoming attachments</label>
+						<label class="flex items-center gap-2"><input class="checkbox checkbox-sm" type="checkbox" name="mark_existing_seen_on_start" checked?={ mail.MarkExistingSeenOnStart } aria-describedby={ id+"-seen-hint" }/>Mark existing unread messages as seen on start</label>
+						<p class="text-xs opacity-70" id={ id+"-seen-hint" }>When polling starts, all unread inbox messages will be marked as read for everyone using this mailbox. No project will process those messages.</p>
 						<input type="hidden" name="responses_present" value="1"/>
 						<label class="flex items-center gap-2"><input class="checkbox checkbox-sm" type="checkbox" name="send_responses" checked?={ mail.SendResponses }/>Send task completion/failure replies by email</label>
 					} else {

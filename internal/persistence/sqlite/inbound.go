@@ -198,7 +198,9 @@ func (s *ChannelStore) revokeInbound(ctx context.Context, q sqlExecutor, project
 	return nil
 }
 
-const revokeInboundSQL = `UPDATE channel_inbound_events SET status='failed',retryable=0,reason='original access revoked',claim='',lease='',updated=unixepoch(),version=version+1 WHERE project_id=? AND status IN ('pending','processing','failed') AND retryable`
+const revokeInboundUpdate = `UPDATE channel_inbound_events SET status='failed',retryable=0,reason='original access revoked',claim='',lease='',updated=unixepoch(),version=version+1 WHERE status IN ('pending','processing','failed') AND retryable`
+const revokeInboundSQL = revokeInboundUpdate + ` AND project_id=?`
+const revokeInboundByConnectionSQL = revokeInboundUpdate + ` AND connection_id=?`
 
 func revokeInboundIfDenied(ctx context.Context, q sqlExecutor, project, user string) error {
 	allowed, err := channelRoleAllows(ctx, q, project, user, false)

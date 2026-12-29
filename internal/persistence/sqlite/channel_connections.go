@@ -52,7 +52,7 @@ func (s *ChannelStore) Save(ctx context.Context, c channel.Connection, expected 
 		if expected == 0 {
 			return channelChange(q.ExecContext(ctx, `INSERT INTO channel_connections(org_id,id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled) VALUES(`+memberOrgSQL(ctx)+`,?,?,?,?,?,?,?,?,?,?)`, c.ID, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef, c.Config, c.DisplayName, c.Enabled))
 		}
-		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET credential_ref=?,config=?,display_name=?,enabled=?,revision=revision+1 WHERE id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND org_id=`+memberOrgSQL(ctx)+` AND legacy=0`, c.CredentialRef, c.Config, c.DisplayName, c.Enabled, c.ID, expected, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID)); err != nil {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET credential_ref=?,config=?,display_name=?,enabled=?,revision=revision+1 WHERE credential_ref<>'native:deleted' AND id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND org_id=`+memberOrgSQL(ctx)+` AND legacy=0`, c.CredentialRef, c.Config, c.DisplayName, c.Enabled, c.ID, expected, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID)); err != nil {
 			return err
 		}
 		// Fence the old generation in the same transaction as credential rotation.
@@ -112,7 +112,7 @@ func (s *ChannelStore) Assign(ctx context.Context, project, id string, active, d
 
 func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, project, id string, active, def bool, expected int64) error {
 	var ownerKind, ownerID, provider string
-	if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id,provider FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID, &provider); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id,provider FROM channel_connections WHERE credential_ref<>'native:deleted' AND org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID, &provider); err != nil {
 		return err
 	}
 	if err := authorizeChannelOwner(ctx, q, ownerKind, ownerID, project); err != nil {
@@ -647,7 +647,7 @@ func channelVisibility(ctx context.Context) string {
 	if persistence.ServerMaintenance(ctx) {
 		return "1=1"
 	}
-	scope := `org_id=` + readOrgSQL(ctx)
+	scope := `credential_ref<>'native:deleted' AND org_id=` + readOrgSQL(ctx)
 	if p, ok := models.PrincipalFromContext(ctx); ok {
 		scope += ` AND (owner_kind!='user' OR owner_id=` + textLiteral(p.UserID) + `)`
 	}

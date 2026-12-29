@@ -10,13 +10,17 @@ import (
 )
 
 func (s *ChannelStore) GitHubCredential(ctx context.Context, id string) (persistence.GitHubCredential, error) {
+	return githubCredential(ctx, s.db, id)
+}
+
+func githubCredential(ctx context.Context, q sqlExecutor, id string) (persistence.GitHubCredential, error) {
 	var v persistence.GitHubCredential
 	p, ok := models.PrincipalFromContext(ctx)
 	if !ok || p.UserID == "" {
 		return v, persistence.ErrProjectDenied
 	}
 	c := &v.Connection
-	err := s.db.QueryRowContext(ctx, `SELECT c.id,c.provider,c.owner_kind,c.owner_id,c.scope,c.account,c.config,c.display_name,c.revision,c.enabled,c.credential_ref,
+	err := q.QueryRowContext(ctx, `SELECT c.id,c.provider,c.owner_kind,c.owner_id,c.scope,c.account,c.config,c.display_name,c.revision,c.enabled,c.credential_ref,
  CASE WHEN k.original_pat THEN coalesce(g.pat,'') WHEN k.original_app THEN coalesce((SELECT value FROM `+settingsSource(ctx)+` WHERE key='github_app_private_key'
  AND (SELECT value FROM `+settingsSource(ctx)+` WHERE key='github_app_id')=json_extract(c.config,'$.AppID')
  AND (SELECT value FROM `+settingsSource(ctx)+` WHERE key='github_app_installation_id')=json_extract(c.config,'$.Installation')
@@ -46,24 +50,8 @@ func (s *ChannelStore) SaveGitHubCredential(ctx context.Context, v persistence.G
 				return err
 			}
 		}
-		if v.OriginalApp {
-			var matches bool
-			if err := q.QueryRowContext(ctx, `SELECT (SELECT value FROM `+settingsSource(ctx)+` WHERE key='github_app_id')=json_extract(?,'$.AppID') AND (SELECT value FROM `+settingsSource(ctx)+` WHERE key='github_app_installation_id')=json_extract(?,'$.Installation') AND coalesce(nullif(rtrim((SELECT value FROM `+settingsSource(ctx)+` WHERE key='github_api_endpoint'),'/'),''),'https://api.github.com')=json_extract(?,'$.API')`, c.Config, c.Config, c.Config).Scan(&matches); err != nil || !matches {
-				return channel.ErrConflict
-			}
-			if _, err := q.ExecContext(ctx, settingsUpsert(ctx), "github_app_private_key", v.Secret); err != nil {
-				return err
-			}
-			if _, err := q.ExecContext(ctx, settingsUpsert(ctx), "github_app_slug", v.AppSlug); err != nil {
-				return err
-			}
-			v.Secret = ""
-		}
-		if v.OriginalPAT {
-			if err := channelChange(q.ExecContext(ctx, `UPDATE organization_github_connections SET pat=?,author_name=?,author_email=?,login=json_extract(?,'$.Login'),revision=revision+1 WHERE org_id=`+memberOrgSQL(ctx)+` AND user_id=? AND revision=?`, v.Secret, v.AuthorName, v.AuthorEmail, c.Config, p.UserID, v.OriginalRevision)); err != nil {
-				return err
-			}
-			v.Secret = ""
+		if err := syncOriginalGitHub(ctx, q, &v); err != nil {
+			return err
 		}
 		if _, err := q.ExecContext(ctx, `INSERT INTO github_channel_credentials(connection_id,secret,author_name,author_email,app_slug) VALUES(?,?,?,?,?) ON CONFLICT(connection_id) DO UPDATE SET secret=excluded.secret,author_name=excluded.author_name,author_email=excluded.author_email,app_slug=excluded.app_slug`, c.ID, v.Secret, v.AuthorName, v.AuthorEmail, v.AppSlug); err != nil {
 			return err
@@ -85,6 +73,31 @@ func (s *ChannelStore) SaveGitHubCredential(ctx context.Context, v persistence.G
 	})
 }
 
+func syncOriginalGitHub(ctx context.Context, q sqlExecutor, v *persistence.GitHubCredential) error {
+	c := v.Connection
+	p, _ := models.PrincipalFromContext(ctx)
+	if v.OriginalApp {
+		var matches bool
+		if err := q.QueryRowContext(ctx, `SELECT (SELECT value FROM `+settingsSource(ctx)+` WHERE key='github_app_id')=json_extract(?,'$.AppID') AND (SELECT value FROM `+settingsSource(ctx)+` WHERE key='github_app_installation_id')=json_extract(?,'$.Installation') AND coalesce(nullif(rtrim((SELECT value FROM `+settingsSource(ctx)+` WHERE key='github_api_endpoint'),'/'),''),'https://api.github.com')=json_extract(?,'$.API')`, c.Config, c.Config, c.Config).Scan(&matches); err != nil || !matches {
+			return channel.ErrConflict
+		}
+		if _, err := q.ExecContext(ctx, settingsUpsert(ctx), "github_app_private_key", v.Secret); err != nil {
+			return err
+		}
+		if _, err := q.ExecContext(ctx, settingsUpsert(ctx), "github_app_slug", v.AppSlug); err != nil {
+			return err
+		}
+		v.Secret = ""
+	}
+	if v.OriginalPAT {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE organization_github_connections SET pat=?,author_name=?,author_email=?,login=json_extract(?,'$.Login'),revision=revision+1 WHERE org_id=`+memberOrgSQL(ctx)+` AND user_id=? AND revision=?`, v.Secret, v.AuthorName, v.AuthorEmail, c.Config, p.UserID, v.OriginalRevision)); err != nil {
+			return err
+		}
+		v.Secret = ""
+	}
+	return nil
+}
+
 func (s *ChannelStore) SelectedGitHub(ctx context.Context, project string) (string, error) {
 	if project == "" {
 		return "", nil
@@ -95,7 +108,7 @@ func (s *ChannelStore) SelectedGitHub(ctx context.Context, project string) (stri
 	// accidentally re-enable the user's old singleton credential.
 	err := s.db.QueryRowContext(ctx, `SELECT c.id,coalesce(c.org_id=`+memberOrgSQL(ctx)+`,0) AND a.active AND a.is_default AND `+accessibleProjectPredicate(ctx, "a.project_id", false)+`
  FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
- WHERE a.project_id=? AND c.credential_ref='native:named'
+ WHERE a.project_id=? AND c.provider='github' AND c.credential_ref IN ('native:named','native:deleted')
  AND (a.active OR EXISTS (SELECT 1 FROM projects p WHERE p.id=a.project_id AND p.repo_url<>''))
  ORDER BY a.active DESC,a.is_default DESC LIMIT 1`, project).Scan(&id, &allowed)
 	if err == sql.ErrNoRows {

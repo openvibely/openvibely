@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -26,6 +27,7 @@ type nativeStore interface {
 	GitHubTaskProject(context.Context, string) (string, error)
 	persistence.ChannelStore
 	CheckNativeOwner(context.Context, string, channel.Connection) error
+	RemoveNativeChannels(context.Context, string, []channel.Connection, map[string]string, []string, bool) error
 	MarkBotDisconnected(context.Context, channel.Connection) error
 	ReconnectBot(context.Context, string, channel.Connection, channel.Assignment, []byte, func(context.Context, string, string) error) error
 	SaveNative(context.Context, string, channel.Connection, channel.Assignment, []byte, bool) error
@@ -38,19 +40,21 @@ type nativeStore interface {
 	GitHubCurrent(context.Context, channel.Action) error
 }
 type NativeAccounts struct {
-	bots   map[string]botFactory
-	db     nativeStore
-	mail   *EmailService
-	github *GitHubService
-	vault  cipher.AEAD
+	bots       map[string]botFactory
+	db         nativeStore
+	mail       *EmailService
+	github     *GitHubService
+	vault      cipher.AEAD
+	mailStarts sync.Map // connection ID -> mailboxStartup, across transient reconnects
 }
 
 // MailboxSettings is the non-secret subset used by the account editor.
 type MailboxSettings struct {
-	Provider, IMAPHost, SMTPHost string
-	IMAPPort, SMTPPort           int
-	PollSeconds                  int64
-	SendResponses                bool
+	Provider, IMAPHost, SMTPHost             string
+	IMAPPort, SMTPPort                       int
+	PollSeconds                              int64
+	SendResponses                            bool
+	SkipAttachments, MarkExistingSeenOnStart bool
 }
 
 type NativeAccount struct {
@@ -180,7 +184,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		if c.Provider == "email" && r.native.vault != nil {
 			if data, err := r.native.db.Mailbox(ctx, c); err == nil {
 				if cfg, err := r.native.decrypt(c, data); err == nil {
-					mailbox = &MailboxSettings{Provider: NormalizeEmailProvider(cfg.Provider), IMAPHost: cfg.IMAPHost, IMAPPort: cfg.IMAPPort, SMTPHost: cfg.SMTPHost, SMTPPort: cfg.SMTPPort, PollSeconds: int64(cfg.PollInterval / time.Second), SendResponses: cfg.SendResponses}
+					mailbox = &MailboxSettings{Provider: NormalizeEmailProvider(cfg.Provider), IMAPHost: cfg.IMAPHost, IMAPPort: cfg.IMAPPort, SMTPHost: cfg.SMTPHost, SMTPPort: cfg.SMTPPort, PollSeconds: int64(cfg.PollInterval / time.Second), SendResponses: cfg.SendResponses, SkipAttachments: cfg.SkipAttachments, MarkExistingSeenOnStart: cfg.MarkExistingSeenOnStart}
 				}
 			}
 		}
@@ -232,6 +236,7 @@ type NativeChange struct {
 	Assignment                            channel.Assignment
 	Email                                 EmailRuntimeConfig
 	EmailSendResponses                    *bool
+	EmailIntakePresent                    bool
 }
 
 func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string, op NativeChange) error {
@@ -479,4 +484,22 @@ func (n *NativeAccounts) personalGitHubStatus(ctx context.Context, c channel.Con
 		return "Unverified"
 	}
 	return status
+}
+
+// DeleteNativeChannels removes credentials and fences delivery before stopping
+// the listeners. Reloading the entire inventory could start unrelated accounts.
+func (r *ChannelMessageRouter) DeleteNativeChannels(ctx context.Context, project string, accounts []channel.Connection, resets map[string]string, webhooks []string, discord bool) error {
+	if !r.NativeAvailable() || r.requireProject(ctx, project, authz.Manage) != nil {
+		return channel.ErrUnavailable
+	}
+	if err := r.native.db.RemoveNativeChannels(ctx, project, accounts, resets, webhooks, discord); err != nil {
+		return err
+	}
+	for _, c := range accounts {
+		if r.manager != nil {
+			r.manager.Stop(c.ID)
+		}
+		r.native.mailStarts.Delete(c.ID)
+	}
+	return nil
 }

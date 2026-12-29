@@ -247,17 +247,18 @@ type EmailService struct {
 }
 
 type EmailRuntimeConfig struct {
-	InboxGeneration string `json:",omitempty"`
-	Provider        string
-	Address         string
-	Password        string
-	IMAPHost        string
-	IMAPPort        int
-	SMTPHost        string
-	SMTPPort        int
-	PollInterval    time.Duration
-	SendResponses   bool
-	SkipAttachments bool
+	InboxGeneration         string `json:",omitempty"`
+	Provider                string
+	Address                 string
+	Password                string
+	IMAPHost                string
+	IMAPPort                int
+	SMTPHost                string
+	SMTPPort                int
+	PollInterval            time.Duration
+	SendResponses           bool
+	SkipAttachments         bool
+	MarkExistingSeenOnStart bool
 }
 
 type EmailInboundMessage struct {
@@ -348,6 +349,55 @@ func (cfg EmailRuntimeConfig) Configured() bool {
 	return strings.TrimSpace(cfg.Address) != "" && strings.TrimSpace(cfg.Password) != "" && strings.TrimSpace(cfg.IMAPHost) != "" && strings.TrimSpace(cfg.SMTPHost) != ""
 }
 
+// Remember the first unread snapshot across automatic reconnects. A failed
+// STORE must never extend the snapshot to mail that arrived during a retry.
+type mailboxStartup struct {
+	generation string
+	validity   uint32
+	pending    []uint32
+}
+
+// The manager serializes attempts for each connection. Drop the snapshot on
+// success, retaining only the generation until polling stops.
+func (n *NativeAccounts) markStartupMail(ctx context.Context, p mailboxPoll, generation string, client emailIMAPClient, validity uint32, unread []uint32) (bool, error) {
+	if p.lease == "" || ctx.Err() != nil {
+		return true, channel.ErrConflict
+	}
+	v, _ := n.mailStarts.Load(p.c.ID)
+	if old, found := v.(mailboxStartup); found && old.generation == generation {
+		if len(old.pending) == 0 {
+			return false, nil
+		}
+		if old.validity != validity {
+			return true, channel.ErrTerminal
+		}
+		unread = old.pending
+	}
+	state := mailboxStartup{generation: generation, validity: validity, pending: unread}
+	if len(unread) > 0 {
+		for _, uid := range unread {
+			if uid == 0 {
+				return true, channel.ErrTerminal
+			}
+		}
+		// Bound the command size even when the unread UIDs are sparse.
+		for len(state.pending) > 0 {
+			n.mailStarts.Store(p.c.ID, state)
+			if err := n.db.Renew(ctx, p.c, p.lease); err != nil {
+				return true, err
+			}
+			batch := min(len(state.pending), 500)
+			if err := storeSeen(client, state.pending[:batch]); err != nil {
+				return true, err
+			}
+			state.pending = state.pending[batch:]
+		}
+	}
+	state.pending = nil
+	n.mailStarts.Store(p.c.ID, state)
+	return true, nil
+}
+
 type emailPollStatus struct{ verificationDelayed bool }
 
 func (s *EmailService) pollOnce(ctx context.Context, cfg EmailRuntimeConfig) error {
@@ -387,6 +437,11 @@ func (s *EmailService) pollInbox(ctx context.Context, cfg EmailRuntimeConfig, st
 	if err != nil {
 		applog.Infof("[email] search unread failed: %v", err)
 		return err
+	}
+	if p, managed := ctx.Value(mailboxKey{}).(mailboxPoll); managed && cfg.MarkExistingSeenOnStart {
+		if startup, err := s.channelMessageRouter.native.markStartupMail(ctx, p, cfg.InboxGeneration, client, mailbox.UidValidity, uids); startup {
+			return err
+		}
 	}
 	if len(uids) == 0 {
 		return ctx.Err()

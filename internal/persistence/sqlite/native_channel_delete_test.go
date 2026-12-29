@@ -1,0 +1,128 @@
+package sqlite
+
+import (
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
+)
+
+func TestNativeChannelBulkRevocation(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	s := NewChannelStore(db)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	p := createThreadInputProject(t, t.Context(), db).ID
+	var selected []channel.Connection
+	for _, provider := range []string{"slack", "discord", "telegram", "email"} {
+		c := channel.Connection{ID: "imported-" + provider, Provider: provider, Account: "fixture", Scope: "service", OwnerID: models.DefaultOrgID, OwnerKind: "organization", Enabled: true, CredentialRef: "channel_bots", Config: `{}`}
+		if provider == "email" {
+			c.CredentialRef = "channel_mailboxes"
+		}
+		require.NoError(t, s.SaveNative(ctx, p, c, channel.Assignment{Active: true, Default: true}, []byte("sealed"), false))
+		c.Revision = 1
+		require.NoError(t, s.Acquire(ctx, c, "lease"))
+		selected = append(selected, c)
+	}
+	c := channel.Connection{ID: "named", OwnerKind: "user", OwnerID: models.BootstrapUserID, Provider: "github", Account: "pat:1", Scope: "github.com", Config: `{"API":"https://api.github.com","Named":1}`, Enabled: true}
+	require.NoError(t, s.SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: c, Default: true, Secret: "synthetic"}))
+	c.Revision = 1
+	require.NoError(t, s.Assign(ctx, p, c.ID, true, true, 0))
+	_, err := db.Exec(`UPDATE projects SET repo_url='https://github.com/example/tools' WHERE id=?`, p)
+	require.NoError(t, err)
+	selected = append(selected, c)
+	remove := func(items []channel.Connection) error { return s.RemoveNativeChannels(ctx, p, items, nil, nil, false) }
+	require.Error(t, s.RemoveNativeChannels(models.WithPrincipal(t.Context(), models.Principal{UserID: "unrelated", OrgID: models.DefaultOrgID}), p, selected, nil, nil, false))
+	require.Error(t, remove(append(selected, channel.Connection{ID: "missing", Revision: 1})))
+	cred, err := s.GitHubCredential(ctx, c.ID)
+	require.NoError(t, err)
+	require.True(t, cred.Default)
+	require.Equal(t, "synthetic", cred.Secret)
+	for _, x := range selected[:4] {
+		require.NoError(t, s.Renew(ctx, x, "lease"))
+	}
+	require.NoError(t, remove(selected))
+	for _, table := range []string{"github_channel_defaults", "github_channel_credentials", "channel_mailboxes"} {
+		var count int
+		require.NoError(t, db.QueryRow(`SELECT count(*) FROM `+table).Scan(&count))
+		require.Zero(t, count)
+	}
+	_, err = s.SelectedGitHub(ctx, p)
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+	for _, x := range selected {
+		require.Error(t, s.Renew(ctx, x, "lease"))
+		require.Error(t, s.Assign(ctx, p, x.ID, true, true, 2))
+		require.Error(t, s.Save(ctx, x, 2))
+		_, err := s.Resolve(ctx, p, x.Provider, x.ID)
+		require.Error(t, err)
+	}
+	_, err = s.ImportBot(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), selected[0], []byte("previous"), "")
+	require.NoError(t, err)
+	all, err := s.Desired(ctx)
+	require.NoError(t, err)
+	for _, x := range all {
+		require.True(t, x.Legacy)
+	}
+}
+
+func TestNativeChannelBulkMigratedGitHub(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	p := createThreadInputProject(t, t.Context(), db).ID
+	personal := NewGitHubConnectionRepo(db)
+	ok, err := personal.SaveOwn(ctx, models.GitHubConnection{PAT: "synthetic", Login: "owner"}, 0)
+	require.NoError(t, err)
+	require.True(t, ok)
+	store := NewChannelStore(db)
+	other := channel.Connection{ID: "same-owner", OwnerKind: "user", OwnerID: models.BootstrapUserID, Provider: "github", Account: "pat:other", Scope: "github.com", Config: `{"API":"https://api.github.com","Named":1,"Login":"owner"}`, Enabled: true}
+	require.NoError(t, store.SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: other, Secret: "other-synthetic"}))
+	migrated := other
+	migrated.ID = "migrated"
+	migrated.Account = "personal:owner"
+	require.NoError(t, store.SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: migrated, Secret: "synthetic"}))
+	_, err = db.Exec(`UPDATE github_channel_credentials SET original_pat=1,secret='' WHERE connection_id='migrated'`)
+	require.NoError(t, err)
+	migrated.Revision = 1
+	require.NoError(t, store.RemoveNativeChannels(ctx, p, []channel.Connection{migrated}, nil, nil, false))
+	old, err := personal.GetOwn(ctx)
+	require.NoError(t, err)
+	require.Empty(t, old.PAT)
+	kept, err := store.GitHubCredential(ctx, other.ID)
+	require.NoError(t, err)
+	require.Equal(t, "other-synthetic", kept.Secret)
+}
+
+func TestNativeChannelBulkMigratedApp(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	project := createThreadInputProject(t, t.Context(), db).ID
+	settings := NewSettingsRepo(db)
+	app := map[string]string{"github_app_id": "42", "github_app_installation_id": "12", "github_app_private_key": "synthetic", "github_app_slug": "team", "github_app_account_login": "team", "github_app_account_type": "Organization", "github_app_connected_at": "2026-01-01"}
+	require.NoError(t, settings.SetMany(ctx, app))
+	store := NewChannelStore(db)
+	c := channel.Connection{ID: "installed", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Provider: "github", Account: "app:12", Scope: "github.com", Config: `{"API":"https://api.github.com","AppID":"42","Installation":"12","Named":1}`, Enabled: true}
+	require.NoError(t, store.SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: c, AppSlug: "team"}))
+	_, err := db.Exec(`UPDATE github_channel_credentials SET original_app=1 WHERE connection_id='installed'`)
+	require.NoError(t, err)
+	c.Revision = 1
+	remove := func() error {
+		return store.RemoveNativeChannels(ctx, project, []channel.Connection{c}, nil, nil, false)
+	}
+	require.NoError(t, settings.Set(ctx, "github_app_installation_id", "13"))
+	require.ErrorIs(t, remove(), channel.ErrConflict)
+	key, err := settings.Get(ctx, "github_app_private_key")
+	require.NoError(t, err)
+	require.Equal(t, "synthetic", key)
+	require.NoError(t, settings.Set(ctx, "github_app_installation_id", "12"))
+	require.NoError(t, remove())
+	for k := range app {
+		v, err := settings.Get(ctx, k)
+		require.NoError(t, err)
+		require.Empty(t, v, k)
+	}
+	mode, err := settings.Get(ctx, "github_auth_mode")
+	require.NoError(t, err)
+	require.Equal(t, "app", mode, "deleting the inferred App must not enable fallback to a personal token")
+}

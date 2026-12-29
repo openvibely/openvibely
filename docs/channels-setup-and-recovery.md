@@ -36,6 +36,14 @@ Search and filter before selecting. The header checkbox selects matching account
 - **[GitHub](github-channels-setup.md)** — Choose a named PAT or App installation explicitly in Create Project or Edit Project. A new default affects new projects only. Check the repository host and owner/name, token ownership and automation identity. If the repository has moved, verify its current URL and update the project explicitly.
 - **Webhooks** — Choose the receiving project and review the generated URL, secret, Run as user and task defaults, including any automatic Git actions. Check endpoint status and **Inbound** permission separately. Send the secret in `X-Webhook-Secret` or sign the exact request body with HMAC-SHA256 and send `X-Hub-Signature-256` with `sha256=` followed by the hexadecimal digest. Use HTTPS. Update the caller after rotating the secret. Keep URLs and secrets out of logs, including reverse proxy logs. Each accepted POST creates a task, even when the payload matches an earlier one. Check for the first task before retrying a timed-out request.
 
+## Delete multiple connections
+
+In a specific project, open **Channels → Connections**. On a small screen, tap **Select** first. Check the cards you want to remove, choose **Delete selected**, read the confirmation and confirm. The header checkbox selects all eligible loaded cards. Review the count before confirming.
+
+**Deleting a shared connection affects all assigned projects.** To stop using it in just one project, edit the connection, clear **Assign to current project** and save. Use **Disable** to pause a connection you intend to resume. Check repository selections, saved destinations, pending work and schedules before deleting an account. Select a replacement explicitly where needed.
+
+If a selected connection changed, refresh and check the selection again. Local managed accounts and local webhooks are removed together. X disconnection and remote webhook removal can complete separately. After a partial failure, check what remains before retrying. Removing a local connection does not guarantee that the provider revoked its token.
+
 ## Recover a connection or message
 
 - **Pause first** if the identity, destination or permissions look wrong. Check all projects sharing the connection before disabling or disconnecting it. Edit or reconnect the original card with the same account. Recheck identities, Run as, assignments, grants, default and queue before resuming. Use a new connection for a different provider identity.

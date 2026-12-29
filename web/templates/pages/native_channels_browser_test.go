@@ -37,7 +37,7 @@ func TestBrowserFunctional_NativeChannels(t *testing.T) {
 	require.NoError(t, OutboundTargetsSection("p", nil, nil, false, "", service.NativeAccount{Connection: channel.Connection{Provider: "email", Enabled: true}}, service.NativeAccount{Connection: channel.Connection{Provider: "email"}, Assignment: channel.Assignment{Active: true}}).Render(context.Background(), &empty))
 	require.Contains(t, empty.String(), `<option value="email" disabled>Email</option>`)
 	for i, id := range []string{"one", "two"} {
-		v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Mailbox: &service.MailboxSettings{Provider: "custom", IMAPHost: "imap.example.org", IMAPPort: 999, SMTPHost: "smtp.example.org", SMTPPort: 587, PollSeconds: 27}, Status: []string{"Authentication failed", "Reconnecting"}[i], Connection: channel.Connection{ID: id, DisplayName: id + "@example.org", Provider: "email", Enabled: true}, Assignment: channel.Assignment{Active: true}})
+		v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Mailbox: &service.MailboxSettings{Provider: "custom", IMAPHost: "imap.example.org", IMAPPort: 999, SMTPHost: "smtp.example.org", SMTPPort: 587, PollSeconds: 27, SkipAttachments: i == 0, MarkExistingSeenOnStart: i == 0}, Status: []string{"Authentication failed", "Reconnecting"}[i], Connection: channel.Connection{ID: id, DisplayName: id + "@example.org", Provider: "email", Enabled: true}, Assignment: channel.Assignment{Active: true}})
 	}
 	var buf bytes.Buffer
 	require.NoError(t, SettingsContent(v).Render(context.Background(), &buf))
@@ -88,11 +88,16 @@ func TestBrowserFunctional_NativeChannels(t *testing.T) {
 			require.Equal(t, "ok", b.evaluate(`(()=>{
                 if(document.getElementById('email_senders_modal')||document.querySelector('[onclick*=email_senders_modal]'))return 'global sender editor';
                 const add=document.querySelector('#add-email form').elements;
+                if(add.skip_attachments.checked||add.mark_existing_seen_on_start.checked)return 'unsafe intake defaults';
                 if(add.poll_seconds.value!=='15'||!add.send_responses.checked)return 'add defaults';
                 add.poll_seconds.value=4;if(add.poll_seconds.checkValidity())return 'minimum';add.poll_seconds.value=15;
                 const d=document.getElementById('account-one'),f=d.querySelector('form'),e=f.elements;
                 d.showModal();if(d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'clipped';
                 if(e.address||e.password.value||e.imap.value!=='imap.example.org'||e.imap_port.value!=='999'||e.smtp.value!=='smtp.example.org'||e.poll_seconds.value!=='27'||e.send_responses.checked)return 'edit settings';
+                if(!e.skip_attachments.checked || !e.mark_existing_seen_on_start.checked)return 'saved intake settings';
+                e.skip_attachments.click();e.mark_existing_seen_on_start.click();
+                const edit=new FormData(f);
+                if(!edit.has('intake_present')||edit.has('skip_attachments')||edit.has('mark_existing_seen_on_start'))return 'clear intake';
                 e.preset.value='gmail';e.preset.dispatchEvent(new Event('change'));const values=new FormData(f);
                 if(values.has('imap')||!values.has('responses_present')||values.has('send_responses'))return 'edit submission';
                 d.close();return 'ok'})()`))

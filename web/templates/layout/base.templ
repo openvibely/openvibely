@@ -6736,7 +6736,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									if (card.querySelector(':scope > [data-card-selection-gutter]')) return;
 									card.classList.add('relative');
 									var gutter = document.createElement('div'); gutter.className = 'absolute left-5 top-8 z-20 hidden md:block'; gutter.setAttribute('data-card-selection-gutter', '');
-									var checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.className = 'checkbox checkbox-sm'; checkbox.setAttribute('aria-label', 'Select ' + (card.getAttribute('data-card-select-id') || card.getAttribute('data-channel-type') || 'card'));
+									var checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.className = 'checkbox checkbox-sm'; checkbox.setAttribute('aria-label', 'Select ' + (card.getAttribute('data-card-select-label') || card.getAttribute('data-card-select-id') || card.getAttribute('data-channel-type') || 'card'));
 									if (!eligible(card)) {
 										var reason = card.getAttribute('data-card-select-disabled-reason');
 										if (!reason && key === 'channels') reason = 'This channel cannot be selected';
@@ -6758,10 +6758,11 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								var entity = toolbar.getAttribute('data-card-entity-type') || 'items';
 								dialog.querySelector('[data-card-bulk-confirm-title]').textContent = 'Delete ' + selected.length + ' selected ' + entity + '?';
 								if (key === 'channels') {
+									var includesAccount = selected.some(function(card) { return card.dataset.cardSelectId.startsWith('channel:account:'); });
 									var includesX = selected.some(function(card) { return card.dataset.channelType === 'x'; });
-									dialog.querySelector('#channels-bulk-description').textContent = includesX
-										? 'Selected X accounts will be disconnected from all assigned projects. This action cannot be undone.'
-										: 'This action cannot be undone.';
+									var warning = includesAccount ? 'Selected connections will be deleted from all assigned projects. To remove a connection from this project only, edit its assignment instead. ' : '';
+									if (includesX) warning += 'Selected X accounts will be disconnected from all assigned projects. ';
+									dialog.querySelector('#channels-bulk-description').textContent = warning + 'This action cannot be undone.';
 								}
 								dialog.showModal();
 							}
