@@ -290,3 +290,37 @@ func TestTaskLifecycleStaleBoardMovesPreserveRestoreCategory(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskLifecycleBulkPurgePartialToast(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	first := createTask(t, h, "default", "First")
+	middle := createTask(t, h, "default", "Busy")
+	last := createTask(t, h, "default", "Last")
+	for _, task := range []*models.Task{first, middle, last} {
+		postTaskLifecycle(t, e, task, "trash")
+	}
+	release, ok := h.reserveTaskDeletion(middle.ID)
+	require.True(t, ok)
+	defer release()
+	rec := htmxPost(e, "/tasks/archive/purge", taskPurgeForm(t, h, first, middle, last))
+	assertCode(t, rec, http.StatusOK)
+	require.JSONEq(t, `{"taskUpdated":{},"openvibelyToast":{"status":"failed","message":"2 tasks permanently deleted. 1 task could not be deleted."}}`, rec.Header().Get("HX-Trigger"))
+	require.Contains(t, rec.Body.String(), `data-id="`+middle.ID+`"`)
+	checkTaskLocation(t, e, first, "purged")
+	checkTaskLocation(t, e, middle, "trash")
+	checkTaskLocation(t, e, last, "purged")
+}
+
+func TestTaskLifecycleBulkPurgeCleanupToast(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	task := createTask(t, h, "default", "Cleanup failure")
+	// A nonempty directory cannot be removed as an attachment file.
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "keep"), []byte("data"), 0600))
+	require.NoError(t, h.attachmentRepo.Create(targetOwnerContext(t), &models.Attachment{TaskID: task.ID, FileName: "a.txt", FilePath: dir, MediaType: "text/plain"}))
+	postTaskLifecycle(t, e, task, "trash")
+	rec := htmxPost(e, "/tasks/archive/purge", taskPurgeForm(t, h, task))
+	assertCode(t, rec, http.StatusOK)
+	require.Contains(t, rec.Header().Get("HX-Trigger"), "1 task permanently deleted. Cleanup failed for 1 task.")
+	checkTaskLocation(t, e, task, "purged")
+}

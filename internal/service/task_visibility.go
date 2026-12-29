@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
+var ErrTaskPurgeCleanup = errors.New("permanent deletion committed with cleanup errors")
 var ErrTaskHidden = errors.New("restore the task before running it")
 var ErrTaskVisibilityChanged = errors.New("task state changed, refresh and try again")
 
@@ -201,6 +202,9 @@ func (s *TaskService) PurgeTask(ctx context.Context, id string) error {
 		return ErrTaskVisibilityChanged
 	}
 	deleted, err := s.PurgeTrashedTask(ctx, task.ProjectID, id, *task.TrashedAt)
+	if deleted && err != nil {
+		return fmt.Errorf("%w: %w", ErrTaskPurgeCleanup, err)
+	}
 	if err == nil && !deleted {
 		return ErrTaskVisibilityChanged
 	}

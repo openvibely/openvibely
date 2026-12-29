@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
@@ -96,15 +98,19 @@ func (a taskLifecycleArgs) check(t *models.Task) error {
 	return nil
 }
 
+type taskLifecycleResult struct {
+	CleanupFailed bool `json:"cleanup_failed,omitempty"`
+}
+
 var actTaskLifecycle = defineAction("task.lifecycle", func(h *Handler, ctx context.Context, a taskLifecycleArgs) (string, authz.Permission, error) {
 	return a.owner(h, ctx)
-}, func(h *Handler, ctx context.Context, a taskLifecycleArgs) (struct{}, error) {
+}, func(h *Handler, ctx context.Context, a taskLifecycleArgs) (taskLifecycleResult, error) {
 	t, err := h.loadTask(ctx, a.TaskID)
 	if err != nil {
-		return struct{}{}, err
+		return taskLifecycleResult{}, err
 	}
 	if err = a.check(t); err != nil {
-		return struct{}{}, err
+		return taskLifecycleResult{}, err
 	}
 	ctx = persistence.WithTaskVisibilitySelection(ctx, t)
 	switch a.Action {
@@ -118,8 +124,12 @@ var actTaskLifecycle = defineAction("task.lifecycle", func(h *Handler, ctx conte
 		err = h.taskSvc.TrashTask(ctx, t.ID)
 	case "purge":
 		err = h.taskSvc.PurgeTask(ctx, t.ID)
+		if a.View == "trash" && errors.Is(err, service.ErrTaskPurgeCleanup) {
+			applog.Infof("[task-archive] task %s cleanup failed: %v", t.ID, err)
+			return taskLifecycleResult{CleanupFailed: true}, nil
+		}
 	default:
-		return struct{}{}, statusErr(http.StatusBadRequest, "invalid task action")
+		return taskLifecycleResult{}, statusErr(http.StatusBadRequest, "invalid task action")
 	}
 	if errors.Is(err, service.ErrTaskVisibilityChanged) {
 		err = statusErr(http.StatusConflict, err.Error())
@@ -127,7 +137,7 @@ var actTaskLifecycle = defineAction("task.lifecycle", func(h *Handler, ctx conte
 	if errors.Is(err, service.ErrTaskNotFoundInProject) {
 		err = statusErr(http.StatusNotFound, "task not found")
 	}
-	return struct{}{}, err
+	return taskLifecycleResult{}, err
 })
 
 func (h *Handler) taskLifecycle(action string, bulk bool) echo.HandlerFunc {
@@ -191,10 +201,23 @@ func (h *Handler) taskLifecycle(action string, bulk bool) echo.HandlerFunc {
 			}
 			actions = append(actions, a)
 		}
+		failed, cleanupFailed := 0, 0
 		for _, a := range actions {
-			if _, err := actTaskLifecycle(h, ctx, a); err != nil {
-				return actionHTTPError(err)
+			result, err := actTaskLifecycle(h, ctx, a)
+			if err != nil {
+				if !bulk || action != "purge" {
+					return actionHTTPError(err)
+				}
+				applog.Infof("[task-archive] task %s purge failed: %v", a.TaskID, err)
+				failed++
+			} else if result.CleanupFailed {
+				cleanupFailed++
 			}
+		}
+		if failed+cleanupFailed > 0 {
+			message := purgeOutcome(len(actions)-failed, failed, cleanupFailed)
+			setHTMXToastWithOptionsAndTriggers(c, message, "failed", "", "", "", "", "", map[string]any{"taskUpdated": map[string]any{}})
+			return h.TaskArchive(c)
 		}
 		if bulk {
 			c.Response().Header().Set("HX-Trigger", "taskUpdated")
@@ -204,4 +227,21 @@ func (h *Handler) taskLifecycle(action string, bulk bool) echo.HandlerFunc {
 		c.Response().Header().Set("HX-Trigger", string(trigger))
 		return c.NoContent(http.StatusNoContent)
 	}
+}
+
+func purgeOutcome(deleted, failed, cleanupFailed int) string {
+	tasks := func(n int) string {
+		if n == 1 {
+			return "1 task"
+		}
+		return fmt.Sprintf("%d tasks", n)
+	}
+	message := tasks(deleted) + " permanently deleted."
+	if failed > 0 {
+		message += " " + tasks(failed) + " could not be deleted."
+	}
+	if cleanupFailed > 0 {
+		message += " Cleanup failed for " + tasks(cleanupFailed) + "."
+	}
+	return message
 }
