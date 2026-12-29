@@ -289,6 +289,9 @@ func (s *TaskService) ListBoardByProjectWithCategorySorts(ctx context.Context, p
 			return nil, err
 		}
 	}
+	for i := range tasks {
+		s.markScheduledQueueWait(&tasks[i])
+	}
 	applog.Debugf("[task-svc] ListBoardByProjectWithCategorySorts returned %d tasks", len(tasks))
 	if models.IsAggregateProject(projectID) {
 		models.SortTasksWithCategorySorts(tasks, category, backlogSort, completedSort)
@@ -331,7 +334,16 @@ func (s *TaskService) BoardTask(ctx context.Context, projectID, id string) (*mod
 	} else if moved != 0 {
 		return s.repo.GetBoardTaskForProject(ctx, projectID, id)
 	}
+	s.markScheduledQueueWait(t)
 	return t, nil
+}
+
+// A task queued before its schedule was added has no calendar reservation.
+// Pending alone also describes an idle timer, so check the worker pool.
+func (s *TaskService) markScheduledQueueWait(t *models.Task) {
+	if t.Category == models.CategoryScheduled && t.Status == models.StatusPending && !t.WorkerCapacityQueued && !t.AutomationCapacityQueued && s.workerSvc != nil {
+		t.WorkerCapacityQueued = s.workerSvc.hasPendingTask(t.ID)
+	}
 }
 
 func (s *TaskService) normalizeActiveTerminalTasks(ctx context.Context, tasks []models.Task) (int, error) {

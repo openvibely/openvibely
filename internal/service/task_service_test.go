@@ -12,6 +12,7 @@ import (
 	"github.com/openvibely/openvibely/internal/attachmentsession"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1151,6 +1152,58 @@ func TestTaskService_RunTask_DoesNotRerunOriginalPromptWhenQueuedFollowupPromoti
 	}
 }
 
+func TestTaskService_AttachingScheduleKeepsWaitingTaskOnBoard(t *testing.T) {
+	ctx := testOrgContext(t)
+	env := teststores.New(t)
+	limit := 1
+	project := &models.Project{Name: "Queued schedule", MaxWorkers: &limit}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	agent := &models.LLMConfig{Name: "Test", Provider: models.ProviderTest, Model: "test-model"}
+	require.NoError(t, env.LLMConfigs.Create(ctx, agent))
+	task := &models.Task{ProjectID: project.ID, Title: "Waiting", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "review", AgentID: &agent.ID}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	llm := NewLLMService(env.LLMConfigs, env.Executions, env.Tasks, env.Projects, nil, env.Attachments)
+	llm.SetLLMCaller(&testutil.MockLLMCaller{Response: "done", TextOnly: "done"})
+	worker := NewWorkerService(llm, 2, env.Projects)
+	worker.SetTaskRepo(env.Tasks)
+	worker.SetLLMConfigRepo(env.LLMConfigs)
+	require.True(t, worker.TryAcquireProjectSlot(project.ID))
+	claimed, release := make(chan struct{}), make(chan struct{})
+	worker.afterOrdinaryTaskClaim = func(models.Task) { close(claimed); <-release }
+	worker.Start(ctx)
+	defer worker.Stop()
+	defer close(release)
+	svc := NewTaskService(env.Tasks, env.Attachments, worker)
+	move := persistence.ActiveLaneTaskMove{ID: task.ID, ExpectedCategory: task.Category, ExpectedStatus: task.Status}
+	require.NoError(t, svc.MoveTasksToActiveLane(ctx, project.ID, []persistence.ActiveLaneTaskMove{move}, models.StatusPending))
+	schedules := NewScheduleActionService(env.Tasks, env.Schedules)
+	_, err := schedules.CreateAbsoluteForTask(ctx, CreateAbsoluteScheduleForTaskRequest{ProjectID: project.ID, TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatDaily, RepeatInterval: 1})
+	require.NoError(t, err)
+	require.Equal(t, 1, worker.QueueSize())
+	checkBoard := func(status models.TaskStatus, waiting bool) {
+		t.Helper()
+		cards, err := svc.ListBoardByProjectWithCategorySorts(ctx, project.ID, "", "", "")
+		require.NoError(t, err)
+		require.Len(t, cards, 1)
+		card, err := svc.BoardTask(ctx, project.ID, task.ID)
+		require.NoError(t, err)
+		for _, row := range []models.Task{cards[0], *card} {
+			require.Equal(t, models.CategoryScheduled, row.Category)
+			require.Equal(t, status, row.Status)
+			require.Equal(t, waiting, row.WorkerCapacityQueued)
+		}
+	}
+	checkBoard(models.StatusPending, true)
+	worker.ReleaseProjectSlot(project.ID)
+	worker.DispatchNext()
+	select {
+	case <-claimed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("queued task was not claimed")
+	}
+	checkBoard(models.StatusRunning, false)
+}
+
 func TestTaskService_RunTask_ScheduledReservationSurvivesRestart(t *testing.T) {
 	env := teststores.New(t)
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
@@ -1162,6 +1215,9 @@ func TestTaskService_RunTask_ScheduledReservationSurvivesRestart(t *testing.T) {
 	require.Len(t, before, 1)
 	worker := newTestWorkerService(t)
 	svc := NewTaskService(env.Tasks, env.Attachments, worker)
+	idle, err := svc.BoardTask(ctx, task.ProjectID, task.ID)
+	require.NoError(t, err)
+	require.False(t, idle.WorkerCapacityQueued)
 	require.NoError(t, svc.RunTask(ctx, task.ID))
 	require.NoError(t, svc.RunTask(ctx, task.ID))
 	id := worker.reserved[task.ID]
