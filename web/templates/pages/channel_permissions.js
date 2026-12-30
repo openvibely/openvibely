@@ -497,13 +497,17 @@
     const customLists = targets.filter((r) => r.a.id && f.list && !r.a.values[key].inherits_list);
     const senderActors = key === 'inbound.sender' && targets.some((r) => r.p.require_run_as);
     const githubSenders = p.provider === 'github' && key === 'inbound.sender';
-    // GitHub feedback requires an individual identity even under Allow all.
-    const sharedActor = senderActors && targets.some((r) => r.p.require_run_as && r.p.provider !== 'github');
+    const managedX = p.provider === 'x' && p.direct_members;
+    const xAccount = managedX && (key === 'inbound.account' || key === 'outbound.account');
+    // X and GitHub require individual identities even under Allow all.
+    const usesSharedActor = (r) => r.p.require_run_as && !['github', 'x'].includes(r.p.provider);
+    const sharedActor = senderActors && targets.some(usesSharedActor);
     function actorPicker(name, current) {
       const select = el('select', null, 'select select-bordered select-sm');
       select.setAttribute('aria-label', name);
       select.add(new Option('Choose user', ''));
-      for (const user of $('[data-users]').content.querySelectorAll('[data-user]')) {
+      const directory = managedX && !sharedActor ? $('[data-x-users]') : $('[data-users]');
+      for (const user of directory.content.querySelectorAll('[data-user]')) {
         select.add(new Option(user.textContent, user.dataset.user));
       }
       if (current) select.value = current;
@@ -514,6 +518,13 @@
     const original = multi ? [] : v.members || [];
     const members = original.map((m) => ({ ...m }));
     const rebind = new Set();
+    function validXActors() {
+      if (!managedX || !senderActors) return true;
+      for (const select of popup.querySelectorAll('select[aria-label^="Run as for "]')) {
+        if (!select.reportValidity()) return false;
+      }
+      return true;
+    }
     function listEdits() {
       // Leave unchanged members and their verified assignments untouched.
       const before = new Set(original.map((m) => m.id));
@@ -572,7 +583,7 @@
               if (!defaultActor.reportValidity()) return;
               const groups = allowed(m);
               update(groups.map((r) => ({ p:r.p, edit:{ ids:[r.a.id], field:key, op:'mode', mode:m,
-                ...(r.p.require_run_as && r.p.provider !== 'github' ? {run_as:defaultActor.value} : {}) } })));
+                ...(usesSharedActor(r) ? {run_as:defaultActor.value} : {}) } })));
             } else if (m) stage('mode', { mode: m }, allowed(m));
           }),
         );
@@ -589,6 +600,7 @@
     );
     for (const mode of f.modes) {
       const b = operation(label(mode), targets, () => {
+        if (!validXActors()) return;
         const edits = listEdits();
         if (sharedActor && mode === 'all' && !defaultActor.reportValidity()) return;
         edits.push({ p, edit: { ids: [a.id], field: key, op: 'mode', mode,
@@ -609,6 +621,11 @@
       const input = el('input', null, 'input input-sm input-bordered');
       input.placeholder = p.provider === 'email' ? 'name@example.com' : key === 'outbound.repository' ? 'host/owner/repository' : 'External ID';
       input.setAttribute('aria-label', 'External ID');
+      const receivers = a.id ? subset.map((r) => r.a) : p.accounts;
+      if (xAccount) {
+        input.readOnly = true;
+        input.value = key === 'outbound.account' ? 'me' : receivers.map((r) => r.x_account).join(', ');
+      }
       const line = el('div', null, 'cp-line'),
         entries = el('div');
       const heading = el(
@@ -673,8 +690,9 @@
           }
           if (senderActors && op !== 'remove') {
             const actor = actorPicker('Run as for ' + m.id, m.run_as);
-            if (githubSenders) actor.required = false;
+            if (githubSenders || (managedX && !multi && original.some((old) => old.id === m.id) && !rebind.has(m.id))) actor.required = false;
             actor.onchange = () => {
+              if (managedX) actor.required = true;
               m.run_as = actor.value;
               if (!multi && original.some((old) => old.id === m.id)) rebind.add(m.id);
             };
@@ -698,22 +716,53 @@
         });
         filterEntries();
       }
+      async function lookupX(id) {
+        const account = receivers.find((r) => r.enabled);
+        if (!account) throw Error('Enable the X connection before verifying users.');
+        const response = await fetch('/channels/x/accounts?project_id=' + encodeURIComponent(project.value), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ Operation: 'lookup_member', Connection: account.id, Revision: account.revision, Field: key, Handle: id }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.id) throw Error(result.message || 'Could not verify this X user.');
+        return result;
+      }
       async function add() {
         if (input.disabled) return;
         let id = input.value.trim();
         if (githubSenders && id) id = '@' + id.replace(/^@/, '').trim().toLowerCase();
         if (p.provider === 'email' && key === 'inbound.sender') id = id.toLowerCase();
         if (!id) return;
+        if (xAccount) {
+          const ids = key === 'outbound.account' ? ['me'] : receivers.map((r) => r.x_account);
+          for (const account of ids) {
+            if (!multi && v.unverified_ids?.includes(account)) rebind.add(account);
+            if (!members.some((m) => m.id === account)) members.push({ id: account });
+          }
+          draw();
+          return;
+        }
         if (!members.some((m) => m.id === id)) {
           // Re-adding a stale sender must resolve the current binding, even if the ID is unchanged.
           if (!multi && v.unverified_ids?.includes(id)) rebind.add(id);
           const entry = { id };
-          if (githubSenders && op !== 'remove') {
+          if ((githubSenders && op !== 'remove') || (managedX && (op !== 'remove' || !/^\d+$/.test(id)))) {
             popup.querySelector('[role=alert]')?.remove();
             const controls = popup.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)');
             controls.forEach((control) => control.disabled = true);
             try {
-              entry.github_id = await resolveBinding(id);
+              if (managedX) {
+                const result = await lookupX(id);
+                if (!input.isConnected || !popup.matches(':popover-open')) return;
+                entry.id = result.id;
+                if (members.some((m) => m.id === entry.id)) {
+                  input.value = '';
+                  filterEntries();
+                  return;
+                }
+                if (senderActors && op !== 'remove' && result.run_as) entry.run_as = result.run_as;
+                if (!multi && original.some((m) => m.id === entry.id)) rebind.add(entry.id);
+              } else entry.github_id = await resolveBinding(id);
               if (!input.isConnected || !popup.matches(':popover-open')) return;
             } catch (e) {
               if (!input.isConnected) return;
@@ -733,7 +782,7 @@
         input.focus();
       }
       function filterEntries() {
-        const term = input.value.trim().toLowerCase();
+        const term = xAccount ? '' : input.value.trim().toLowerCase();
         Array.from(entries.children).forEach((row, i) => {
           row.hidden = !members[i].id.toLowerCase().includes(term);
         });
@@ -750,6 +799,7 @@
       const done = button(
         'Done',
         async () => {
+          if (!validXActors()) return;
           if (!multi) {
             const edits = listEdits();
             if (sharedActor && v.mode === 'all' && defaultActor.value && defaultActor.value !== v.run_as) {
@@ -771,6 +821,10 @@
             if (!root.isConnected) return;
             show(anchor, ...header, line, entries, done);
             if (!confirmed) return;
+          }
+          if (xAccount && key === 'inbound.account') {
+            return update(subset.map(({a}) => ({p, edit: {ids: [a.id], field:key, op,
+              members: members.filter((m) => m.id === a.x_account), confirm:confirmReplace}})));
           }
           stage(op, { members, confirm: confirmReplace }, subset);
         },

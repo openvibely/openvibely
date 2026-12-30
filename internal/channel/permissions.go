@@ -45,7 +45,8 @@ type Effective struct {
 	UnverifiedIDs []string `json:"unverified_ids,omitempty"`
 }
 type AccountPolicy struct {
-	Scope      string               `json:"-"` // Server-owned identity namespace of the connection.
+	XAccount   string               `json:"x_account,omitempty"` // Numeric OAuth subject for managed X connections.
+	Scope      string               `json:"-"`                   // Server-owned identity namespace of the connection.
 	ID         string               `json:"id"`
 	Name       string               `json:"name"`
 	Enabled    bool                 `json:"enabled"`

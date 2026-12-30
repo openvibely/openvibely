@@ -27,6 +27,9 @@ func TestXOAuthAccountsHTTP(t *testing.T) {
 		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin, "GET /2/activity/stream") })
 	}
 }
+func TestXPermissionSenderBrowser(t *testing.T) {
+	testXHTTP(t, "http://127.0.0.1:9111", "permissions browser")
+}
 func TestXSettingsAssignments(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "settings")
 }
@@ -225,6 +228,50 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}
 	requested := []string{"tweet.write", "media"}
 	connect("11", "", requested)
+	if failure == "permissions browser" {
+		chrome := findChromeForBrowserTest(t)
+		if chrome == "" || testing.Short() {
+			t.Skip("requires Chrome")
+		}
+		access := service.NewProjectAccessService(env.ProjectAccess)
+		h.SetOrganizationService(service.NewOrganizationService(env.Organizations, "test"))
+		h.SetProjectAccessService(access)
+		router.SetProjectAuthorization(access, false)
+		actor, _ := models.PrincipalFromContext(ctx)
+		checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
+   const field=key=>Array.from(root.querySelectorAll('.cp-field')).find(f=>JSON.parse(f.dataset.fieldId)[2]===key);
+   const send=async()=>{
+    field('inbound.sender').click();
+    assert(!q('[aria-label="Run as for Allow all"]'),'shared user');
+    q('.cp-popup input').value='@jimbob';click('Add');
+    await wait(()=>q('[aria-label="Run as for 77"]'));
+    assert(!q('[aria-label="Run as for 77"]').value,'unexpected mapping');
+    pick('Run as for 77','local-owner');click('Access list');
+    await wait(()=>!q('[data-save]').hidden);
+   };
+   await send(); q('[data-cancel]').click();
+   await wait(()=>q('[data-save]').hidden);
+   await send(); click('Save changes');await wait(()=>q('[data-save]').hidden);
+   field('inbound.sender').click();assert(q('[aria-label="Run as for 77"]').value==='local-owner','lost mapping');click('Done');
+   for(const [key,id] of [['inbound.account','11'],['outbound.account','me'],['outbound.user','77'],['outbound.public','77']]){
+    if(key==='outbound.account')click('Outbound');
+    field(key).click(); const input=q('.cp-popup input');
+    if(key.endsWith('account'))assert(input.value===id && input.readOnly,'OAuth subject');
+    else input.value=key==='outbound.user'?'77':'@jimbob';
+    click('Add');await wait(()=>q('[aria-label="Remove '+id+'"]'));
+    click('Access list');await wait(()=>!q('[data-save]').hidden);
+    click('Save changes');await wait(()=>q('[data-save]').hidden);
+   }
+  `)
+		snap, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x"}}, false)
+		require.NoError(t, err)
+		for _, key := range []string{"inbound.sender", "inbound.account", "outbound.account", "outbound.user", "outbound.public"} {
+			v := snap[0].Accounts[0].Values[key]
+			require.Equal(t, "list", v.Mode, key)
+			require.Len(t, v.Members, 1, key)
+		}
+		return
+	}
 	if failure == "reload failed" {
 		return
 	}
@@ -274,14 +321,18 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		rec := httptest.NewRecorder()
 		require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
 		body := rec.Body.String()
-		_, authorHTML, found := strings.Cut(body, `data-x-authors`)
+		require.NotContains(t, body, "data-x-authors")
+		require.NotContains(t, body, "data-x-verify")
+		rec = httptest.NewRecorder()
+		require.NoError(t, h.channelPermissions(e.NewContext(httptest.NewRequest("GET", "/channels/permissions"+query, nil).WithContext(ctx), rec)))
+		_, authorHTML, found := strings.Cut(rec.Body.String(), `<template data-x-users>`)
 		require.True(t, found)
-		options, _, _ := strings.Cut(authorHTML, "</select>")
+		options, _, _ := strings.Cut(authorHTML, "</template>")
 		for _, id := range []string{models.BootstrapUserID, "admin", "maintainer", "editor"} {
-			require.Contains(t, options, `value="`+id+`"`)
+			require.Contains(t, options, `data-user="`+id+`"`)
 		}
-		require.NotContains(t, options, `value="viewer"`)
-		require.NotContains(t, options, `value="outside"`)
+		require.NotContains(t, options, `data-user="viewer"`)
+		require.NotContains(t, options, `data-user="outside"`)
 		require.Contains(t, body, `value="viewer"`, "other channels retain organization options")
 		disabled := models.ChannelSenderOptions{Actor: models.Principal{Role: "owner"}, Users: []models.OrgUser{
 			{Principal: models.Principal{UserID: "editor"}, Disabled: true},
