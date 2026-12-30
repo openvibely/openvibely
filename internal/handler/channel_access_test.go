@@ -175,6 +175,49 @@ func TestChannelAccessRoutingBrowser(t *testing.T) {
 	require.Equal(t, "develop", specific.Branch)
 }
 
+func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" || testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	tc := newWebhookTestContext(t)
+	ctx := targetOwnerContext(t)
+	actor, _ := models.PrincipalFromContext(ctx)
+	project := tc.CreateProject().WithName("Studio").Build().ID
+	agent := tc.createProjectAgent(t, project, "Developer")
+	tc.createProjectAgent(t, project, "Reviewer")
+	db := tc.stores.ChannelConnections
+	r := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.stores.Settings)
+	r.ConfigureConnections(db, nil, db.Authorize)
+	tc.handler.SetChannelMessageRouter(r)
+	require.NoError(t, db.Save(ctx, channel.Connection{ID: "first", DisplayName: "first", Provider: "slack", Scope: "app", Account: "first", CredentialRef: "ref", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}, 0))
+	require.NoError(t, db.Assign(ctx, project, "first", true, false, 0))
+	rows, _, err := r.ProjectChannels(ctx, project, nil, true)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	rows[0].Routes = []models.ChannelRule{{Destination: "task", Agent: agent.ID, Priority: 3, Auto: models.GitOff}}
+	_, _, err = r.ProjectChannels(ctx, project, rows, true)
+	require.NoError(t, err)
+	require.NoError(t, tc.agentRepo.Delete(ctx, agent.ID))
+
+	base := strings.Split(permissionBrowserCommon, "click('Inbound');")[0]
+	checkChannelEditorBrowser(t, chrome, tc.echo, actor, project, "/channels/routing", base+`
+ const task=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.querySelector('small').textContent==='Task');
+ const editor=()=>{task().click();return Array.from(root.querySelectorAll('.cp-popup label')).find(l=>l.querySelector('span').textContent==='Agent').querySelector('select')};
+ assert(task().textContent.includes('Unavailable · High'),'missing agent shown as '+task().textContent);
+ const missing=editor().selectedOptions[0];
+ assert(missing.value && missing.text==='Unavailable' && missing.disabled,'missing agent must be shown but unavailable');
+ click('Done');assert(q('[data-save]').hidden,'opening the editor changed the saved agent');
+ for(const name of ['Reviewer','Default']){
+   const s=editor();s.value=Array.from(s.options).find(o=>o.text===name).value;s.dispatchEvent(new Event('change'));
+   click('Done');click('Save changes');await wait(()=>q('[data-save]').hidden);
+   assert(task().textContent.includes(name+' · High'),'wrong saved agent');
+ }`)
+	rows, _, err = r.ProjectChannels(ctx, project, nil, true)
+	require.NoError(t, err)
+	require.Empty(t, rows[0].Routes[0].Agent)
+}
+
 func TestChannelAccessWebhookBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if testing.Short() || chrome == "" {
