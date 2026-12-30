@@ -627,12 +627,13 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 		})()`); got != "First task" {
 			t.Fatalf("preview immediately on entering the list = %q", got)
 		}
-		b.waitFor("interactive preview meets panel edge and bridges the gutter", `(()=>{
+		b.waitFor("interactive preview meets panel edge without covering the divider", `(()=>{
 			const card=document.querySelector('.task-list-hovercard');
 			const edge=document.querySelector('#task-list-panel').getBoundingClientRect().right;
 			const row=document.querySelector('[data-task-list-row="drag-a"]').getBoundingClientRect();
+			const divider=document.querySelector('#task-list-divider'), rect=divider.getBoundingClientRect();
 			return String(Math.abs(card.getBoundingClientRect().left-edge)<1 &&
-				document.elementFromPoint((row.right+edge)/2,row.top+row.height/2)===card &&
+				document.elementFromPoint(rect.left+rect.width/2,row.top+row.height/2)===divider &&
 				!!card.querySelector('button.ov-mp-star[aria-label="Pin task"][aria-pressed="false"]') &&
 				!document.querySelector('#task-list-groups .ov-mp-star'));
 		})()`, "true")
@@ -879,6 +880,15 @@ func TestBrowserFunctional_TaskListAdaptivePreviews(t *testing.T) {
 		b.waitFor("four open categories share space", `String(previewCount('Active')<window.threeCount && previewCount('Scheduled')>=3 && document.getElementById('task-list-groups').scrollHeight<=document.getElementById('task-list-groups').clientHeight+1)`, "true")
 		b.evaluate(`window.previewHeight=groupFor('Active').getBoundingClientRect().height;groupFor('Active').querySelector('.task-list-more').click();'browse'`)
 		b.waitFor("browse preserves allocation", `String(groupFor('Active').hasAttribute('data-browsing') && Math.abs(groupFor('Active').getBoundingClientRect().height-window.previewHeight)<2)`, "true")
+		b.waitFor("scroll thumb remains clickable beside an open preview", `(()=>{
+			const group=groupFor('Active'), row=group.querySelector('[data-task-list-row]');
+			row.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+			const thumb=group.querySelector('.task-list-scroll-thumb'), rect=thumb.getBoundingClientRect();
+			const y=row.getBoundingClientRect().top+12;
+			return String(!document.querySelector('.task-list-hovercard').hidden &&
+				document.elementFromPoint(rect.left+rect.width/2,y)===thumb);
+		})()`, "true")
+		b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));'closed'`)
 		b.evaluate(`groupFor('Scheduled').querySelector('summary').click();groupFor('Backlog').querySelector('summary').click();'close other categories'`)
 		b.waitFor("space returns while browsing", `String(previewCount('Active')===window.initialCount && groupFor('Active').hasAttribute('data-browsing'))`, "true")
 		b.evaluate(`groupFor('Completed').querySelector('summary').click();'give active all available space'`)
@@ -1057,13 +1067,24 @@ func TestBrowserFunctional_TaskListPreviewPinning(t *testing.T) {
 		b.waitFor("initial sidebar", `String(group('Archive')?.open===false && !group('Pinned') && group('Completed')?.open)`, "true")
 		b.click(`[data-task-list-group="Archive"] summary`)
 		for _, pressed := range []string{"false", "true"} {
-			var row [2]float64
-			if err := json.Unmarshal([]byte(b.evaluate(`(()=>{const r=document.querySelector('[data-task-list-row="star"]').getBoundingClientRect();return JSON.stringify([r.left+20,r.top+r.height/2])})()`)), &row); err != nil {
+			var row struct{ X, Y, Gap, Divider float64 }
+			if err := json.Unmarshal([]byte(b.evaluate(`(()=>{
+				const r=document.querySelector('[data-task-list-row="star"]').getBoundingClientRect();
+				const d=document.querySelector('#task-list-divider').getBoundingClientRect();
+				return JSON.stringify({X:r.left+20,Y:r.top+r.height/2,Gap:r.right+5,Divider:d.left+d.width/2});
+			})()`)), &row); err != nil {
 				t.Fatal(err)
 			}
-			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": row[0], "y": row[1]}, nil)
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": row.X, "y": row.Y}, nil)
 			button := `.task-list-hovercard:not([hidden]) [data-toggle-pin="star"][aria-pressed="` + pressed + `"]`
 			b.waitFor("hover star", `String(!!document.querySelector('`+button+`'))`, "true")
+			// Pause past the dismissal delay both in the gutter and on the resize handle.
+			for _, x := range []float64{row.Gap, row.Divider} {
+				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": row.Y}, nil)
+				if b.evaluateAwait(`new Promise(resolve=>setTimeout(()=>resolve(String(!!document.querySelector('`+button+`'))),180))`) != "true" {
+					t.Fatalf("preview closed while crossing to the star at x=%v", x)
+				}
+			}
 			b.click(button)
 			if pressed == "false" {
 				b.waitFor("pinned and Archive expansion preserved", `String(group('Pinned')?.open && !group('Completed') && group('Archive').open)`, "true")
