@@ -8467,7 +8467,15 @@ func TestHandler_GetTaskThread_DraftClearLogic_DoesNotTreatPollingGetAsSend(t *t
 	assert.Contains(t, body, "messageInput && (messageInput.value === submittedText || messageInput.value === submittedMessage)")
 	assert.Contains(t, body, "var composerEditor = event.target;")
 	assert.Contains(t, body, "var view = composerEditor && composerEditor.closest(':is(#task-thread-view,[data-task-thread-view])');")
-	assert.NotContains(t, body, "delete window._taskThreadDrafts[")
+	// A server move can retire the source draft only if it still matches.
+	// Rendering the thread must never delete drafts outside that helper.
+	before, rest, found := strings.Cut(body, "removeIfUnchanged(key, ...expected) {")
+	require.True(t, found)
+	helper, after, found := strings.Cut(rest, "\n};")
+	require.True(t, found)
+	assert.Contains(t, helper, "if (!key || !expected.includes(this.read(key))) return;")
+	assert.Contains(t, helper, "delete window._taskThreadDrafts[key];")
+	assert.NotContains(t, before+after, "delete window._taskThreadDrafts[")
 }
 
 func TestHandler_GetTaskThread_RunningPlaceholder_NoLiteralThinkingText(t *testing.T) {

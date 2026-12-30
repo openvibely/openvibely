@@ -2410,8 +2410,10 @@ func TestChatInputForm_PersistsPendingAttachmentsAcrossNavigation(t *testing.T) 
 		"document.body.addEventListener('htmx:beforeHistorySave'",
 		"document.querySelectorAll('form[data-attachment-state-key]').forEach(function(restoredForm)",
 		"window.saveChatPendingAttachmentState(form);",
-		"delete window._chatPendingAttachmentStates[attachmentStateKey];",
-		"sessionStorage.removeItem(workspacePrefix + attachmentStateKey);",
+		"if (attachmentStateKey) forgetAttachments(attachmentStateKey);",
+		"function forgetAttachments(key)",
+		"delete window._chatPendingAttachmentStates[key];",
+		"sessionStorage.removeItem(workspacePrefix + key);",
 	} {
 		if !strings.Contains(content, required) {
 			t.Fatalf("pending attachment navigation persistence is missing %q", required)
