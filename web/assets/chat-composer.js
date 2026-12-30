@@ -2250,7 +2250,7 @@
                     }
                     finally {
                         if (token === catalogRequest && form.isConnected) {
-                            if (conversationNavigation && projectSelect.hasAttribute('data-picker-skeleton')) {
+                            if (conversationNavigation && projectSelect.getAttribute('aria-busy') === 'true') {
                                 window.ovMenuController.updatePickerLoading(projectSelect, {loading:false});
                                 syncProjectLabel();
                             }
@@ -2278,7 +2278,7 @@
                     if (owner?.Machine && copies.length > 1) {
                         projectSelect.parentElement.hidden = false;
                         projectSelect.querySelector('.chat-custom-select-label').textContent = owner.Machine;
-                        window.ovMenuController.updatePickerLoading(projectSelect, {loading:true, known:false});
+                        window.ovMenuController.updatePickerLoading(projectSelect, {loading:true, known:true});
                     }
                 }
                 setTimeout(updateDraftDestinations);

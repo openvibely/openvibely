@@ -9,12 +9,14 @@
         const project = url.searchParams.get('project_id');
         const scope = window.openVibelyProjectTab(project);
         const copies = window.openVibelySharedProjectMachines?.[scope];
-        if (!copies || copies.length < 2) return '';
+        if (!copies || copies.length < 2) return;
         let selected = url.searchParams.get('chat_project') || project;
         if (selected === scope) {
             try { selected = localStorage.getItem('ov.composer.destination.' + scope); } catch (_) {}
         }
-        return (copies.find(copy => copy.ID === selected) || copies.find(copy => !copy.ID.startsWith('r-')))?.Machine || 'Select a server';
+        const match = copies.find(copy => copy.ID === selected);
+        if (match?.Machine) return {name:match.Machine, known:true};
+        return {name:copies.find(copy => !copy.ID.startsWith('r-'))?.Machine || 'Select a server'};
     }
     function showChatOpening(main, url) {
         const header = document.getElementById('ov-chat-loading-header')?.content.firstElementChild;
