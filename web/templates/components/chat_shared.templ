@@ -158,6 +158,8 @@ func chatMessageHistoryStorageKey(config ChatInputFormConfig) string {
 	return "openvibely-chat-message-history"
 }
 func chatAttachmentStateKey(config ChatInputFormConfig) string {
+ // The shared Chat picker binds this key once it knows the project copy.
+ if config.FormID == "shared-chat-form" { return "" }
  if config.DraftScope != "" { return "openvibely-page-attachments-" + config.DraftScope }
 	if config.DiscardDraftOnLeave {
 		return ""

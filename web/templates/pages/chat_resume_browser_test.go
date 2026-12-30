@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
@@ -354,15 +354,51 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("Forward restores Cloud", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
 					return
 				}
-				if mode == "attachment-reload" {
+				if mode == "attachment-reload" || mode == "attachment-conflict" || mode == "attachment-only" {
 					b.evaluate(`document.querySelector('#shared-chat-input').focus();'ready'`)
 					b.typeText("Review the attached notes")
+					if mode == "attachment-conflict" {
+						b.evaluate(`sessionStorage.setItem('openvibely-chat-draft-` + remoteID + `','Independent Cloud reply');
+                            const originalFetch=window.fetch;
+                            window.fetch=(url,options)=>String(url).startsWith('/chat/attachments?') ? new Promise(resolve=>window.finishFile=()=>resolve(originalFetch(url,options))) : originalFetch(url,options);'paused'`)
+					}
 					b.evaluate(`const files = new DataTransfer();
                         files.items.add(new File(['hello'], 'notes.txt', {type:'text/plain'}));
                         const input = document.querySelector('#shared-chat-form input[type=file]');
                         input.files = files.files;
                         input.dispatchEvent(new Event('change', {bubbles:true}));'attached'`)
+					if mode == "attachment-conflict" {
+						b.waitFor("upload pending", `typeof window.finishFile`, "function")
+						b.evaluate(`window.pickCloud=()=>document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'}}));pickCloud();'selected'`)
+						require.Equal(t, "local-one", b.evaluate(`document.querySelector('#shared-chat-project').value`))
+						b.evaluate(`finishFile();window.fetch=originalFetch;'resumed'`)
+					}
 					b.waitFor("upload complete", `document.querySelector('#shared-chat-form').elements.attachment_session_id.value`, "ready")
+					if mode == "attachment-only" {
+						b.evaluate(`const cloud = '` + remoteID + `';
+                            sessionStorage.setItem('openvibely-chat-attachments-'+cloud, JSON.stringify({projectID:cloud,sessionID:'cloud-file',attachments:[{filename:'cloud.txt',size:10}]}));
+                            document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:cloud}}));'selected'`)
+						b.waitFor("Cloud file", `document.querySelector('#shared-chat-form [data-pending-attachment]')?.dataset.pendingAttachmentFilename || ''`, "cloud.txt")
+						require.Equal(t, "", b.evaluate(`document.querySelector('#shared-chat-input').value`))
+						b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'local-one'}}));'selected'`)
+						b.waitFor("Local file restored", `document.querySelector('#shared-chat-form [data-pending-attachment]')?.dataset.pendingAttachmentFilename || ''`, "notes.txt")
+						b.waitFor("Local text restored", `document.querySelector('#shared-chat-input')?.value || ''`, "Review the attached notes")
+						require.Equal(t, int32(1), uploads.Load())
+						return
+					}
+					if mode == "attachment-conflict" {
+						b.evaluate(`pickCloud();'selected'`)
+						b.waitFor("independent Cloud reply", `document.querySelector('#shared-chat-input')?.value || ''`, "Independent Cloud reply")
+						require.Equal(t, "0", b.evaluate(`String(document.querySelectorAll('#shared-chat-form [data-pending-attachment]').length)`))
+						b.reload()
+						b.waitFor("Cloud after reload", `document.querySelector('#message-input')?.value || ''`, "Independent Cloud reply")
+						require.Equal(t, "0", b.evaluate(`String(document.querySelectorAll('#chat-form [data-pending-attachment]').length)`))
+						b.evaluate(`document.getElementById('chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'local-one'}}));'selected'`)
+						b.waitFor("Local text restored", `document.querySelector('#shared-chat-input')?.value || ''`, "Review the attached notes")
+						b.waitFor("Local file restored", `document.querySelector('#shared-chat-form [data-pending-attachment]')?.dataset.pendingAttachmentFilename || ''`, "notes.txt")
+						require.Equal(t, int32(1), uploads.Load())
+						return
+					}
 					b.reload()
 					b.waitFor("attachment restored", `document.querySelector('#shared-chat-form [data-pending-attachment]')?.dataset.pendingAttachmentFilename || ''`, "notes.txt")
 					b.waitFor("catalog pending", `document.querySelector('#shared-chat-form').dataset.destinationCatalogPending`, "true")
@@ -383,6 +419,8 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'}}));'selected'`)
 					b.waitFor("file transferred to Cloud", session, "cloud-ready")
 					b.waitFor("transferred file can be sent", sendEnabled, "true")
+					require.Equal(t, "null", b.evaluate(`String(sessionStorage.getItem('openvibely-chat-attachments-local-one'))`))
+					require.Equal(t, "cloud-ready", b.evaluate(`JSON.parse(sessionStorage.getItem('openvibely-chat-attachments-`+remoteID+`')).sessionID`))
 					require.Equal(t, int32(2), uploads.Load())
 					return
 				}

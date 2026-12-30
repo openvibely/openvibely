@@ -445,16 +445,25 @@
 			}
 			// Pasted text is draft content, kept separate from uploaded files.
 			var workspacePrefix = window.openVibelyWorkspacePrefix || '';
+            var projectSelect = form.querySelector('[id$="-project-select"]');
+            var projectInput = projectSelect ? document.getElementById(projectSelect.getAttribute('data-project-input')) : null;
+            const sharedChat = formId === 'shared-chat-form';
+            function chatAttachmentKey(project) {
+                return project ? 'openvibely-chat-attachments-' + project : '';
+            }
+            if (sharedChat) form.dataset.attachmentStateKey = chatAttachmentKey(projectInput?.value);
             var pasteScope = form.getAttribute('data-attachment-state-key');
-			var pasteKey = pasteScope ? pasteScope + '-pasted-text' : '';
-			window._ovPasteDrafts = window._ovPasteDrafts || {};
-			var pastedTexts = pasteKey ? window._ovPasteDrafts[pasteKey] : [];
-			if (!pastedTexts) {
-				try { pastedTexts = JSON.parse(sessionStorage.getItem(workspacePrefix + pasteKey) || '[]'); } catch (_) {}
-				if (!Array.isArray(pastedTexts)) pastedTexts = [];
-				pastedTexts = pastedTexts.filter(function(item) { return item && typeof item.text === 'string' && typeof item.id === 'string'; });
-			}
-			if (pasteKey) window._ovPasteDrafts[pasteKey] = pastedTexts;
+            var pasteKey = pasteScope ? pasteScope + '-pasted-text' : '';
+            window._ovPasteDrafts = window._ovPasteDrafts || {};
+            function readPastes(key) {
+                if (!key) return [];
+                if (window._ovPasteDrafts[key]) return window._ovPasteDrafts[key];
+                var items;
+                try { items = JSON.parse(sessionStorage.getItem(workspacePrefix + key)); } catch (_) {}
+                return Array.isArray(items) ? items.filter(item => item && typeof item.text === 'string' && typeof item.id === 'string') : [];
+            }
+            var pastedTexts = readPastes(pasteKey);
+            if (pasteKey) window._ovPasteDrafts[pasteKey] = pastedTexts;
 			var pasteCards = form.querySelector('[data-pasted-text-cards]');
 			function composerMessage() {
 				return [messageInput.value].concat(pastedTexts.map(function(item) { return item.text; })).filter(function(text) { return text !== ''; }).join('\n\n');
@@ -1235,7 +1244,6 @@
 					return true;
 				}
 
-			var projectSelect = form.querySelector('[id$="-project-select"]');
 			var conversationNavigation = projectSelect?.dataset.projectNavigateUrl || "";
             var retargetableDraft = projectSelect && !conversationNavigation;
             // A conversation may outlive its current form. Only keep files in memory
@@ -1337,6 +1345,15 @@
 					return state;
 				};
 
+                function savedAttachments(key) {
+                    if (!key) return null;
+                    if (window._chatPendingAttachmentStates[key]) return window._chatPendingAttachmentStates[key];
+                    try { return JSON.parse(sessionStorage.getItem(workspacePrefix + key)); } catch (_) { return null; }
+                }
+                function forgetAttachments(key) {
+                    delete window._chatPendingAttachmentStates[key];
+                    try { sessionStorage.removeItem(workspacePrefix + key); } catch (_) {}
+                }
 				window.restoreChatPendingAttachmentState = function(formOrID) {
 					var targetForm = typeof formOrID === 'string' ? document.getElementById(formOrID) : formOrID;
 					if (!targetForm) return false;
@@ -1346,14 +1363,8 @@
                         targetForm._renderConversationUpload(uploads.get(key));
                         return true;
                     }
-                    var state = window._chatPendingAttachmentStates[key] || null;
-					if (!state) {
-						try {
-							var stored = sessionStorage.getItem(workspacePrefix + key);
-							state = stored ? JSON.parse(stored) : null;
-						} catch (_) { state = null; }
-					}
-					if (!state || !state.sessionID) return false;
+                    var state = savedAttachments(key);
+                    if (!state || !state.sessionID) return false;
 					var targetSession = targetForm.querySelector('input[name="attachment_session_id"]');
 					var targetPreview = targetForm.querySelector('[id$="-attachments-preview"]');
 					var targetList = targetForm.querySelector('[id$="-attachments-list"]');
@@ -1369,7 +1380,7 @@
 				};
 
 				// Retained Chat forms can share an ID. Clear only this composer's session.
-				function clearAttachments() {
+				function resetAttachments() {
 					attachmentUploadGeneration++;
                     uploadJobs.get(uploadKey)?.controller?.abort();
                     uploadJobs.delete(uploadKey);
@@ -1384,12 +1395,13 @@
 						sessionInput.setAttribute('value', '');
 					}
 					if (fileInput) fileInput.value = '';
-					if (attachmentStateKey) {
-						delete window._chatPendingAttachmentStates[attachmentStateKey];
-						try { sessionStorage.removeItem(workspacePrefix + attachmentStateKey); } catch (_) {}
-					}
-				}
-				// New Task also resets attachments from outside the composer.
+                    delete form.dataset.attachmentProject;
+                }
+                function clearAttachments() {
+                    resetAttachments();
+                    if (attachmentStateKey) forgetAttachments(attachmentStateKey);
+                }
+                // New Task also resets attachments from outside the composer.
 				if (formId === 'task-thread-form') window[clearFuncName] = clearAttachments;
 				window.restoreChatPendingAttachmentState(form);
                 function newUploadID() {
@@ -1397,10 +1409,13 @@
                 }
                 var destinationAttachmentController = null;
                 var destinationUploadID;
-                var destinationAttachments = Array.from(listContainer ? listContainer.querySelectorAll('[data-pending-attachment]') : []).map(function(row) {
-                    return {filename: row.dataset.pendingAttachmentFilename, size: Number(row.dataset.pendingAttachmentSize), media_type: row.dataset.pendingAttachmentMediaType,
-                        session_id: row.dataset.pendingAttachmentSession || sessionInput.value};
-                });
+                function attachmentRows() {
+                    return Array.from(listContainer?.querySelectorAll('[data-pending-attachment]') || [], row => ({
+                        filename: row.dataset.pendingAttachmentFilename, size: Number(row.dataset.pendingAttachmentSize),
+                        media_type: row.dataset.pendingAttachmentMediaType, session_id: row.dataset.pendingAttachmentSession || sessionInput.value
+                    }));
+                }
+                var destinationAttachments = attachmentRows();
                 // History snapshots may contain an inert copy of the old retry button.
                 preview?.querySelector('[data-attachment-retry]')?.remove();
                 var attachmentRetry = document.createElement('button');
@@ -1503,6 +1518,8 @@
                     if (!retry) destinationUploadID = newUploadID();
                     var entries = destinationAttachments.slice();
                     var destination = chosenProject();
+                    const sourceKey = sharedChat && chatAttachmentKey(form.dataset.attachmentProject);
+                    const sourceSession = sessionInput.value || entries[0]?.session_id;
                     attachmentRetry.hidden = true;
                     setAttachmentsPending(true);
                     // Never submit the previous server's session, even while a transfer fails.
@@ -1535,6 +1552,10 @@
                         listContainer.innerHTML = '';
                         destinationAttachments.forEach(function(attachment) { appendPendingAttachmentRow(listContainer, attachment); });
                         window.saveChatPendingAttachmentState(form);
+                        if (sourceKey && sourceKey !== attachmentStateKey && sourceSession &&
+                            savedAttachments(sourceKey)?.sessionID === sourceSession) {
+                            forgetAttachments(sourceKey);
+                        }
                         setAttachmentsPending(false);
                     } catch (error) {
                         if (generation !== attachmentUploadGeneration || !form.isConnected) return;
@@ -1696,7 +1717,6 @@
 				}
 
 			// Aggregate workspaces send to one chosen project; Send opens the picker until then.
-			var projectInput = projectSelect ? document.getElementById(projectSelect.getAttribute('data-project-input')) : null;
 			var serverSelect = form.querySelector('[data-composer-server]');
             if (serverSelect && form.querySelector('[data-task-server-switch]')) window._initChatCustomSelect(serverSelect);
             var newTask = projectInput?.id === 'new-task-project';
@@ -1836,6 +1856,40 @@
                         }
                     }
                 }
+                function chatDraftAt(project) {
+                    const key = chatAttachmentKey(project);
+                    const text = window.ovThreadDrafts.read(window.ovThreadDrafts.chat(project));
+                    const pastes = readPastes(key + '-pasted-text');
+                    if (text || pastes.length || savedAttachments(key)?.sessionID || uploads.has(key)) return {text, pastes};
+                }
+                // Empty and established Chat share one attachment key per project copy.
+                // Bind before the draft listener decides whether to open a conversation.
+                if (sharedChat) projectInput.addEventListener('change', function() {
+                    const project = projectInput.value;
+                    const key = chatAttachmentKey(project);
+                    if (!key || key === attachmentStateKey) return;
+                    const oldPasteKey = pasteKey;
+                    const independent = chatDraftAt(project);
+                    // Reset only the outgoing view, never the destination's pending upload.
+                    if (independent) resetAttachments();
+                    attachmentStateKey = uploadKey = pasteScope = form.dataset.attachmentStateKey = key;
+                    pasteKey = key + '-pasted-text';
+                    if (independent) {
+                        window.restoreChatPendingAttachmentState(form);
+                        destinationAttachments = attachmentRows();
+                        uploadedForProject = project;
+                        window._ovPasteDrafts[pasteKey] = pastedTexts = independent.pastes;
+                        if (messageInput.value && !independent.text) {
+                            messageInput.value = '';
+                            messageInput.dispatchEvent(new Event('input', {bubbles:true}));
+                        }
+                    } else if (oldPasteKey && pastedTexts.length) {
+                        savePastes();
+                        delete window._ovPasteDrafts[oldPasteKey];
+                        try { sessionStorage.removeItem(workspacePrefix + oldPasteKey); } catch (_) {}
+                    }
+                    renderPastes();
+                }, true);
 				var uploadedForProject = form.dataset.attachmentProject || projectInput.value;
                 // An unresolved picker is not a move. Keep the restored session until a destination is selected.
                 if (projectInput.value && uploadedForProject !== projectInput.value) transferDestinationAttachments();
@@ -1881,6 +1935,14 @@
                             switchingConversation = false;
                             form._refreshComposerSend();
                         }
+                        return;
+                    }
+                    // An unfinished upload has no session to restore if the picker
+                    // opens an independent draft instead of transferring this one.
+                    if (sharedChat && form.dataset.destinationAttachmentsPending === 'true' &&
+                        e.detail.value !== projectInput.value && chatDraftAt(e.detail.value)) {
+                        syncProjectLabel();
+                        window.showToast?.('Finish or clear the attachment upload before switching drafts.', 'warning');
                         return;
                     }
                     // Keep the outgoing empty conversation intact while resolving a picker change.
@@ -2041,39 +2103,6 @@
                         // available. Keep an offline owner visible for recovery.
                         projectSelect.parentElement.hidden = !offline && (conversationNavigation ? options.querySelectorAll('li[data-value]').length <= 1 : source.parentElement.hidden);
                         ['placeholder','defaultDestination','localEnabled'].forEach(function(key) { projectSelect.dataset[key] = source.dataset[key]; });
-                        // A blank Chat draft follows the grouped workspace across reopening.
-                        // Update both the DOM key and the keys captured by save/clear handlers.
-                        if (form.id === 'shared-chat-form' && scope !== currentScope) {
-                            var oldAttachmentKey = attachmentStateKey;
-                            var oldPasteKey = pasteKey;
-                            attachmentStateKey = 'openvibely-page-attachments-shared-chat-' + scope;
-                            form.setAttribute('data-attachment-state-key', attachmentStateKey);
-                            // An in-flight upload clears the form's submit session. Keep the
-                            // last completed upload as the recoverable draft until it finishes.
-                            var savedAttachments = readPendingAttachmentState(form) || window._chatPendingAttachmentStates[oldAttachmentKey];
-                            if (!savedAttachments) {
-                                try { savedAttachments = JSON.parse(sessionStorage.getItem(workspacePrefix + oldAttachmentKey) || 'null'); } catch (_) {}
-                            }
-                            var attachmentsStored = false;
-                            if (savedAttachments && savedAttachments.sessionID) {
-                                window._chatPendingAttachmentStates[attachmentStateKey] = savedAttachments;
-                                try {
-                                    sessionStorage.setItem(workspacePrefix + attachmentStateKey, JSON.stringify(savedAttachments));
-                                    attachmentsStored = true;
-                                } catch (_) {}
-                            }
-                            pasteScope = attachmentStateKey;
-                            pasteKey = pasteScope + '-pasted-text';
-                            savePastes();
-                            if (oldAttachmentKey && oldAttachmentKey !== attachmentStateKey) {
-                                if (attachmentsStored) {
-                                    delete window._chatPendingAttachmentStates[oldAttachmentKey];
-                                    try { sessionStorage.removeItem(workspacePrefix + oldAttachmentKey); } catch (_) {}
-                                }
-                                delete window._ovPasteDrafts[oldPasteKey];
-                                try { sessionStorage.removeItem(workspacePrefix + oldPasteKey); } catch (_) {}
-                            }
-                        }
                         projectSelect.dataset.destinationScope = scope;
                         destinationStorageKey = 'ov.composer.destination.' + scope;
                         projectSelect.setAttribute('aria-label', source.getAttribute('aria-label'));
