@@ -19,11 +19,12 @@ import (
 )
 
 func TestBrowserFunctional_GitHubSenderPermissions(t *testing.T) {
-	t.Run("organization admin", func(t *testing.T) { testGitHubSenderPermissions(t, false) })
-	t.Run("personal token of project owner", func(t *testing.T) { testGitHubSenderPermissions(t, true) })
+	t.Run("organization admin", func(t *testing.T) { testGitHubSenderPermissions(t, false, false) })
+	t.Run("personal token of project owner", func(t *testing.T) { testGitHubSenderPermissions(t, true, false) })
+	t.Run("refresh legacy senders", func(t *testing.T) { testGitHubSenderPermissions(t, false, true) })
 }
 
-func testGitHubSenderPermissions(t *testing.T, member bool) {
+func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 	db := testutil.NewTestDB(t)
 	store := sqlite.NewChannelStore(db)
 	actor := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Username: "james", DisplayName: "James", IsServerAdmin: true}
@@ -46,6 +47,12 @@ func testGitHubSenderPermissions(t *testing.T, member bool) {
 	account := channel.Connection{ID: "named", OwnerKind: "user", OwnerID: actor.UserID, Provider: "github", DisplayName: "Engineering", Account: "pat:1", Scope: "github.com", Config: `{"API":"https://api.github.com","Named":1}`, Enabled: true}
 	require.NoError(t, store.SaveGitHubCredential(owner, persistence.GitHubCredential{Connection: account, Default: true, Secret: "synthetic"}))
 	require.NoError(t, store.Assign(owner, "default", account.ID, true, true, 0))
+	auth := sqlite.NewGitHubAuthRepo(db)
+	if legacy {
+		for _, login := range []string{"jim", "missing"} {
+			require.NoError(t, auth.UpsertAuthorizedActor(owner, &models.GitHubAuthorizedActor{GitHubLogin: login}))
+		}
+	}
 	projects := []models.Project{{ID: "default", Name: "Studio"}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -90,6 +97,30 @@ func testGitHubSenderPermissions(t *testing.T, member bool) {
 	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+"/channels/permissions?project_id=default", "github-senders", func(b *composerFocusCDP) {
 		b.waitFor("permissions", `String(!!document.querySelector('.cp-field'))`, "true")
 		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(2)').click(); window.senderMenu = () => document.querySelector('.cp-field').click(); window.senderClick = text => Array.from(document.querySelectorAll('.cp-popup button')).find(b=>b.textContent===text).click(); window.senderAdd = id => {document.querySelector('.cp-popup input[placeholder="External ID"]').value=id; senderClick('Add')}; 'ok'`)
+		if legacy {
+			checkID := func(login string, want int64) {
+				t.Helper()
+				id, _, allowed, err := auth.ResolveInboxAssignee(owner, "default", login)
+				require.NoError(t, err)
+				require.True(t, allowed)
+				require.Equal(t, want, id)
+			}
+			checkID("jim", 0)
+			b.evaluate(`senderMenu(); document.querySelector('[aria-label="Remove @jim"]').click(); senderAdd('Jim'); 'ok'`)
+			b.waitFor("refresh finished", `String(!document.querySelector('.cp-popup input').disabled)`, "true")
+			require.Equal(t, "true", b.evaluate(`String(!!document.querySelector('[aria-label="Remove @jim"]'))`))
+			b.evaluate(`document.querySelector('[aria-label="Remove @missing"]').click(); senderAdd('@missing'); 'ok'`)
+			b.waitFor("failed refresh", `String(!!document.querySelector('.cp-popup [role=alert]'))`, "true")
+			require.Equal(t, "true", b.evaluate(`String(!!document.querySelector('[aria-label="Remove @missing"]'))`))
+			b.evaluate(`senderClick('Done'); 'ok'`)
+			b.waitFor("refresh staged", `String(!document.querySelector('[data-permissions] [data-save]').hidden)`, "true")
+			checkID("jim", 0)
+			b.evaluate(`document.querySelector('[data-permissions] [data-save]').click(); 'ok'`)
+			b.waitFor("refresh saved", `String(document.querySelector('[data-permissions] [data-save]').hidden)`, "true")
+			checkID("jim", 234)
+			checkID("missing", 0)
+			return
+		}
 		require.Equal(t, "SendersOff", b.evaluate(`document.querySelector('.cp-field').textContent`))
 		setPermissionsViewport(b, 375)
 		b.evaluate(`senderMenu();senderAdd('missing');'ok'`)
@@ -103,7 +134,6 @@ func testGitHubSenderPermissions(t *testing.T, member bool) {
 		b.waitFor("new lookup", `String(!!document.querySelector('[aria-label="Run as for @jim"]'))`, "true")
 		b.evaluate(`(()=>{const picker=document.querySelector('[aria-label="Run as for @jim"]');picker.selectedIndex=1;picker.dispatchEvent(new Event('change'));senderClick('Access list');return 'ok'})()`)
 		b.waitFor("staged", `document.querySelector('.cp-field').textContent`, "SendersAccess list (1)")
-		auth := sqlite.NewGitHubAuthRepo(db)
 		allowed, err := auth.IsProjectActorAuthorized(owner, "default", "jim")
 		require.NoError(t, err)
 		require.False(t, allowed)
