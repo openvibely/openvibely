@@ -111,6 +111,75 @@ func TestGitHubSenderUpgradeAndFeedback(t *testing.T) {
 	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
 }
 
+// Until the first Senders edit, feedback must honor the same saved identities
+// as assigned-issue scans even when login is disabled.
+func TestGitHubFeedbackBeforeFirstSenderEdit(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	auth := NewGitHubAuthRepo(db)
+	actorID := int64(456)
+	for _, actor := range []models.GitHubAuthorizedActor{
+		{GitHubLogin: "reviewer"},
+		{GitHubLogin: "actor", GitHubUserID: &actorID},
+		{GitHubLogin: "username"},
+	} {
+		require.NoError(t, auth.UpsertAuthorizedActor(ctx, &actor))
+	}
+	binding := bindTestGitHubReviewer(t, db, "default", "reviewer", models.BootstrapUserID)
+	task := createThreadInputTask(t, ctx, db, "default")
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	pr := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 42, PRURL: "https://github.com/example/repo/pull/42"}
+	require.NoError(t, NewTaskPullRequestRepo(db).Upsert(ctx, pr))
+	repo := NewGitHubPRFeedbackRepo(db)
+	queue := func(event, login, host string, id int64, wantErr error) string {
+		t.Helper()
+		f := &models.GitHubPRFeedbackForwarded{
+			TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42,
+			FeedbackKind: "review", GitHubID: event, CreatedAt: time.Now(),
+			AuthorLogin: login, AuthorUserID: id, ProviderHost: host,
+		}
+		input := &models.ThreadInput{
+			Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID,
+			Content: "revise", AgentConfigID: agent.ID,
+		}
+		recorded, err := repo.RecordForwardedAndQueue(ctx, f, input)
+		require.ErrorIs(t, err, wantErr, event)
+		require.Equal(t, wantErr == nil, recorded, event)
+		return input.ID
+	}
+	queue("wrong-id", "reviewer", "github.com", 124, persistence.ErrGitHubReviewerMismatch)
+	queue("missing-id", "reviewer", "github.com", 0, persistence.ErrGitHubReviewerMismatch)
+	queue("wrong-host", "reviewer", "other.example", 123, persistence.ErrGitHubReviewerMismatch)
+	queue("wrong-actor", "actor", "github.com", 457, persistence.ErrGitHubReviewerMismatch)
+	queue("matching-actor", "actor", "github.com", 456, nil)
+	queue("login-only", "username", "github.com", 789, nil)
+	inputID := queue("matching-reviewer", "Reviewer", "GitHub.com", 123, nil)
+
+	// Only pre-migration feedback has a NULL author ID. A new comment with
+	// a missing ID must fail once the sender has a saved identity.
+	missing := queue("no-author-id", "username", "github.com", 0, nil)
+	id := int64(789)
+	require.NoError(t, auth.UpsertAuthorizedActor(ctx, &models.GitHubAuthorizedActor{GitHubLogin: "username", GitHubUserID: &id}))
+	require.ErrorIs(t, requireGitHubSenders(ctx, db, missing, false), persistence.ErrProjectDenied)
+	_, err := db.Exec(`UPDATE github_reviewer_input_provenance SET external_user_id=NULL,host='' WHERE input_id=?`, missing)
+	require.NoError(t, err)
+	require.NoError(t, requireGitHubSenders(ctx, db, missing, false))
+
+	require.NoError(t, NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusCompleted))
+	inputs := NewThreadInputRepo(db)
+	execution := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true}
+	binding.ExternalUserID = 124
+	require.NoError(t, auth.BindReviewerIdentity(ctx, binding))
+	require.ErrorIs(t, inputs.ClaimQueuedForTaskExecution(ctx, inputID, execution), persistence.ErrProjectDenied)
+	binding.ExternalUserID = 123
+	require.NoError(t, auth.BindReviewerIdentity(ctx, binding))
+	execution.ID = ""
+	require.NoError(t, inputs.ClaimQueuedForTaskExecution(ctx, inputID, execution))
+	binding.Host = "other.example"
+	require.NoError(t, auth.BindReviewerIdentity(ctx, binding))
+	require.ErrorIs(t, NewRunIdentityRepo(db).CheckExecutionGoal(ctx, execution.ID, task.ID), persistence.ErrProjectDenied)
+}
+
 // With login disabled there is no Run as binding to recheck. The GitHub
 // account that authored the comment must still match the current sender.
 func TestQueuedGitHubFeedbackRechecksAccountWithoutRunAs(t *testing.T) {
