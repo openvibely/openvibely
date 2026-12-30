@@ -1911,6 +1911,10 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     // Moving a draft skips the conversation lookup, so update this entry here.
                     if (event?.type === 'change' && destination.value && hasDraft()) rememberDestination(destination.value);
                     var project = pickedProject || destination.value;
+                    if (project && root.hasAttribute('data-chat-resolving') && window.restoreEmptyChat?.(root, project)) {
+                        rememberDestination(project);
+                        return;
+                    }
                     var offline = pickedProject ? !canOpen(project) : form.dataset.destinationOffline === 'true';
                     // Refreshing the destination catalog can briefly mark the same
                     // selection pending. Only a changed or unavailable owner cancels its read.

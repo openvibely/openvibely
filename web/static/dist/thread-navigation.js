@@ -214,7 +214,7 @@
     // workspace URL. Fresh workspace visits must still follow the latest preference.
     function chatKey(main, destination) {
         const view = main.querySelector(':scope > #chat-page-root, :scope > #shared-chat-root');
-        if (!view || view.hasAttribute('data-chat-resolving')) return null;
+        if (!view || (!destination && view.hasAttribute('data-chat-resolving'))) return null;
         const url = new URL('/chat', location.origin);
         url.searchParams.set('project_id', view.dataset.projectId);
         if (view.id === 'shared-chat-root') {
@@ -232,9 +232,11 @@
         trimRendered();
         const page = rendered.get(id);
         if (!page) return false;
+        // During initial resolution only the live form knows about a pending transfer.
+        const resolving = root.hasAttribute('data-chat-resolving');
+        if (resolving && page.sharedForm?.dataset.destinationAttachmentsPending !== 'true') return false;
         rendered.delete(id);
-        // A picker switch leaves a usable outgoing form. A fresh visit only has a loading shell.
-        if (destination) parkOutgoing(main);
+        if (destination && !resolving) parkOutgoing(main);
         htmx.swap(main, '', {swapStyle:'innerHTML', settleDelay:0});
         page.restore();
         window.openVibelyRequestComposerFocus?.({root:main, reason:'history-restore', force:true});
@@ -260,7 +262,8 @@
         drop(id);
         const project = view.querySelector('#shared-chat-project')?.value || view.dataset.projectId;
         const threadKey = cache?.threadKey(project, chat ? 'chat' : view.dataset.taskId) || id;
-        rendered.set(id, {...park(main), threadKey, time:Date.now()});
+        const sharedForm = view.querySelector('#shared-chat-form');
+        rendered.set(id, {...park(main), sharedForm, threadKey, time:Date.now()});
         trimRendered();
     }
     setInterval(trimRendered, 60000);

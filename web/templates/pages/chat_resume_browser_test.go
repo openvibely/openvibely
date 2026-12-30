@@ -20,7 +20,7 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
@@ -431,6 +431,30 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						require.Eventually(t, func() bool { return uploads.Load() == 2 }, 5*time.Second, 10*time.Millisecond)
 						b.evaluate(`window.openVibelyNavigate('/tasks/new?project_id=` + groupID + `').then(()=>window.left=true);'leaving'`)
 						b.waitFor("left Chat", `String(!!window.left)`, "true")
+						if strings.HasPrefix(mode, "attachment-background-reopen") {
+							defer close(release)
+							b.click(`a[data-nav-base="/chat"]`)
+							b.waitFor("shared composer visible", `String(!!document.querySelector('#shared-chat-form') && !document.querySelector('#shared-chat-composer').inert)`, "true")
+							require.Equal(t, "true", b.evaluate(`String(transferRetry.closest('form')===document.querySelector('#shared-chat-form'))`), "reopen must reuse the transferring form")
+							require.Equal(t, "true", b.evaluate(`String(document.querySelector('#shared-chat-form .chat-send-button').disabled)`))
+							b.evaluate(`document.querySelector('#shared-chat-form').requestSubmit();'attempted'`)
+							require.Empty(t, b.evaluate(`window.sent`))
+							if mode == "attachment-background-reopen-clear" {
+								b.click(`#shared-chat-form [data-clear-func]`)
+								release <- struct{}{}
+								b.waitFor("Cloud ready without file", `String(!document.querySelector('#shared-chat-form .chat-send-button').disabled)`, "true")
+								require.Empty(t, b.evaluate(`window.sent`))
+								b.click(`#shared-chat-form .chat-send-button`)
+								b.waitFor("Cloud submit without cancelled file", `window.sent`, "/chat/send?project_id="+remoteID+"|")
+								require.Equal(t, int32(2), uploads.Load())
+								return
+							}
+							release <- struct{}{}
+							b.waitFor("Cloud submit", `window.sent`, "/chat/send?project_id="+remoteID+"|cloud-ready")
+							require.Equal(t, remoteID, b.evaluate(`new URL(location.href).searchParams.get('chat_project')`))
+							require.Equal(t, int32(2), uploads.Load())
+							return
+						}
 						close(release)
 						owner, session := remoteID, "cloud-ready"
 						if rejectUpload {
