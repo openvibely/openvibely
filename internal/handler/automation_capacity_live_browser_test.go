@@ -102,7 +102,7 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				w.WriteHeader(http.StatusNoContent)
 			}
 			browserResult := make(chan string, 4)
-			runner := automationLiveBoardBrowserRunner(automationTask.ID, decoy.ID, ordinary.ID, failed.ID, cancelled.ID)
+			runner := automationLiveBoardBrowserRunner(automationTask.ID, decoy.ID, ordinary.ID, failed.ID, cancelled.ID, trigger == "manual")
 			e := echo.New()
 			// Another tab can change the startup project before the menu action.
 			if err := tc.handler.settingsRepo.Set(preferenceOwnerContext(t), uiPreferenceSelectedProjectIDKey, "default"); err != nil {
@@ -137,7 +137,7 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			}
 			e.POST("/tasks/:taskId/cancel", tc.handler.CancelTask)
 			mux.Handle("/tasks/"+failed.ID+"/cancel", e)
-			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask)
+			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask, tc.handler.taskProjectBoundary)
 			mux.Handle("/tasks/"+cancelled.ID, e)
 			mux.Handle("/tasks/"+sidebarTask.ID, e)
 			var optionLoads atomic.Int32
@@ -513,7 +513,7 @@ func createAutomationLiveBoardTask(t *testing.T, ctx context.Context, repo persi
 	return task
 }
 
-func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, failedID, cancelledID string) string {
+func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, failedID, cancelledID string, useCardMenu bool) string {
 	return fmt.Sprintf(`<script>
 (function() {
   var NativeWebSocket = window.WebSocket;
@@ -640,7 +640,15 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       const chained = () => document.getElementById('task-'+child)?.textContent.includes('Chained');
       if (!child || childRow() || !chained()) fail('expected a chained child hidden from the sidebar');
       const boardBeforeDelete = document.getElementById('kanban-board');
-      const deleteButton = document.getElementById('task-'+removed).querySelector('button[aria-label="Delete task"]');
+      // Exercise both menu surfaces across the two browser runs.
+      const useCardMenu = %t;
+      const openCardMenu = taskID => {
+        const card = document.getElementById('task-'+taskID);
+        card.querySelector('[data-task-card-menu-trigger]').click();
+        return card.querySelector('[data-kanban-menu-content]');
+      };
+      const deleteButton = useCardMenu ? openCardMenu(removed).querySelector('button[hx-delete]') :
+        document.getElementById('task-'+removed).querySelector('button[aria-label="Delete task"]');
       let deleteStatus;
       deleteButton.addEventListener('htmx:afterRequest', event => { deleteStatus = event.detail.xhr.status; }, {once:true});
       deleteButton.click();
@@ -703,15 +711,17 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
       await waitFor(() => menu.dataset.kanbanMenuOpen === 'true' && menu.querySelector('[hx-post$="/cancel"]'), 'sidebar cancel action');
       await cancel(menu, 'sidebar');
-      for (const action of ['pin', 'unpin', 'archive']) {
-        row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
-        const button = menu.querySelector('[hx-post^="/tasks/'+id+'/'+action+'?"]');
-        if (!button) fail('missing sidebar '+action+' with explicit project');
+      for (const label of ['Pin', 'Unpin', 'Archive']) {
+        const action = label.toLowerCase();
+        if (!useCardMenu) row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
+        const popup = useCardMenu ? openCardMenu(id) : menu;
+        const button = popup.querySelector('[hx-post^="/tasks/'+id+'/'+action+'?"]');
+        if (button?.textContent.trim() !== label) fail('expected '+label+' with explicit project');
         let status;
         button.addEventListener('htmx:afterRequest', event => { status = event.detail.xhr.status; }, {once:true});
         button.click();
-        await waitFor(() => status, 'sidebar '+action+' response');
-        if (status !== 204) fail('sidebar '+action+' returned '+status);
+        await waitFor(() => status, 'menu '+action+' response');
+        if (status !== 204) fail('menu '+action+' returned '+status);
         if (action !== 'archive') {
           await waitFor(() => row() && !!row().closest('[data-task-list-group="Pinned"]') === (action === 'pin'), 'sidebar row after '+action);
         }
@@ -721,5 +731,5 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
     })().catch(function(error) { report('fail', String(error && error.stack || error)); });
   });
 })();
-	</script>`, automationTaskID, decoyID, ordinaryID, failedID, cancelledID, decoyID, automationTaskID, decoyID, automationTaskID, cancelledID)
+	</script>`, automationTaskID, decoyID, ordinaryID, failedID, cancelledID, decoyID, automationTaskID, decoyID, automationTaskID, cancelledID, useCardMenu)
 }

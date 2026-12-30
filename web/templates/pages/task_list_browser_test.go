@@ -397,7 +397,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		key("ArrowUp")
 		b.waitFor("Archive reachable", `document.activeElement.textContent.trim()`, "Archive")
 		key("ArrowUp")
-		b.waitFor("Pin task reachable", `document.activeElement.textContent.trim()`, "Pin task")
+		b.waitFor("Pin reachable", `document.activeElement.textContent.trim()`, "Pin")
 		key("ArrowUp")
 		b.waitFor("GitHub reachable", `document.activeElement.textContent.trim().slice(0,100)`, "GitHub")
 		key("ArrowRight")
@@ -469,7 +469,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		}
 		key("Escape")
 		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
-		b.waitFor("card groups", `Array.from(document.querySelectorAll('#task-menu-task [data-kanban-menu-content] > li'),li=>li.role==='separator'?'|':li.firstElementChild.textContent.trim()).join(',')`, "Open in new tab,Open in background tab,|,Run,Edit,Local merge,GitHub,|,Pin task,Archive,|,Delete")
+		b.waitFor("card groups", `Array.from(document.querySelectorAll('#task-menu-task [data-kanban-menu-content] > li'),li=>li.role==='separator'?'|':li.firstElementChild.textContent.trim()).join(',')`, "Open in new tab,Open in background tab,|,Run,Edit,Local merge,GitHub,|,Pin,Archive,|,Delete")
 		b.click(`#task-menu-task [data-tab-action=background]`)
 		b.waitFor("background tab preserves board and uses actual owner", `String(window.openVibelyTaskTabs.task('task:menu-task')?.project_id==='owner' && document.querySelector('[data-project-tab][aria-selected=true]') && !!document.getElementById('task-menu-task'))`, "true")
 		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
