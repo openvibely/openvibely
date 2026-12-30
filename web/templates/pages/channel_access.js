@@ -436,9 +436,7 @@
   function reset(rows) {
     selected.clear();
     original.clear();
-    accounts = rows.filter(
-      (a) => !routing || (a.Active && a.Provider !== "github"),
-    );
+    accounts = rows;
     for (const a of accounts) {
       a.Routes ??= [];
       if (routing && !a.Routes.some((x) => !x.Source))
@@ -450,7 +448,9 @@
   function accessMenu(b, list) {
     menu(
       b,
-      { yes: "Enabled", no: "Disabled" },
+      list.every((a) => a.Enabled)
+        ? { yes: "Enabled", no: "Disabled" }
+        : { no: "Disabled" },
       list.length === 1 ? (list[0].Active ? "yes" : "no") : "",
       (v) => {
         for (const a of list) {
@@ -473,6 +473,9 @@
       }
     });
   }
+  function canEditAccess(a) {
+    return a.Provider !== "github" && (a.Enabled || a.Active);
+  }
   function draw() {
     const rows = accounts
       .flatMap((a) =>
@@ -493,7 +496,7 @@
           (sort.selectedIndex === 1 ? -1 : 1) *
             x.a.Name.localeCompare(y.a.Name),
       );
-    const editable = rows.filter((x) => x.a.Provider !== "github"),
+    const editable = rows.filter(({ a }) => canEditAccess(a)),
       picked = editable.filter((x) => selected.has(x.key));
     table.replaceChildren();
     const header = el("div", null, "cp-row");
@@ -523,7 +526,7 @@
         ),
       );
       row.append(
-        locked
+        !canEditAccess(a)
           ? el("span")
           : check(
               selected.has(key),
@@ -539,7 +542,7 @@
           field(
             "Project access",
             a.Active ? "Enabled" : "Disabled",
-            locked ? null : (b) => accessMenu(b, [a]),
+            canEditAccess(a) ? (b) => accessMenu(b, [a]) : null,
           ),
         );
         if (locked) {
@@ -560,7 +563,7 @@
             },
             a.Name + " project default",
           );
-          box.disabled = !a.Active;
+          box.disabled = !a.Active || !a.Enabled;
           const block = field("Project default", "");
           block.append(box);
           cells.append(block);

@@ -132,14 +132,26 @@ func TestChannelAccessRoutingBrowser(t *testing.T) {
 	for _, id := range []string{"first", "second"} {
 		require.NoError(t, db.Save(ctx, channel.Connection{ID: id, DisplayName: id, Provider: "slack", Scope: "app", Account: id, CredentialRef: "ref", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}, 0))
 	}
+	paused := channel.Connection{ID: "third", DisplayName: "third", Provider: "slack", Scope: "app", Account: "third", CredentialRef: "ref", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}
+	require.NoError(t, db.Save(ctx, paused, 0))
+	require.NoError(t, db.Assign(ctx, p.ID, paused.ID, true, false, 0))
+	paused.Enabled = false
+	require.NoError(t, db.Save(ctx, paused, 1))
 	base := strings.Split(permissionBrowserCommon, "click('Inbound');")[0]
 	checkChannelEditorBrowser(t, chrome, e, actor, p.ID+"&view=access", "/channels/permissions", base+`
+ const third=()=>q('input[aria-label="third"]').closest('.cp-row');
+ assert(third().textContent.includes('Disabled globally'),'missing status');
+ assert(third().querySelector('.cp-fields input').disabled,'paused default editable');
+ q('input[aria-label="Select all"]').click(); click('Project access');
+ assert(q('.cp-popup').textContent==='Disabled','bulk enable allowed');click('Disabled');click('Cancel');
+ third().querySelector('.cp-field').click();assert(q('.cp-popup').textContent==='Disabled','single enable allowed');click('Disabled');click('Cancel');
  const enable=()=>{q('.cp-field').click();click('Enabled')};enable();click('Cancel');assert(q('.cp-field').textContent.includes('Disabled'),'cancel');enable();q('.cp-fields input').click();click('Save changes');await wait(()=>q('[data-save]').hidden);`)
 	rows, _, err := r.ProjectChannels(ctx, p.ID, nil, false)
 	require.NoError(t, err)
 	require.True(t, rows[0].Active && rows[0].Default)
 	require.False(t, rows[1].Active)
 	checkChannelEditorBrowser(t, chrome, e, actor, p.ID, "/channels/routing", base+`
+ assert(!root.querySelector('input[aria-label="third"]'),'disabled rule');
  click('Add rule');click('first');
  const input=(selector,value)=>{const node=q('.cp-popup '+selector);node.value=value;node.dispatchEvent(new Event('input'))};
  input('input','C123');click('Done');
@@ -242,4 +254,51 @@ func TestChannelAccessBulkAndDefault(t *testing.T) {
 	two.Active, two.Default = false, false
 	require.NoError(t, save(two))
 	require.False(t, load()["two"].Default)
+}
+
+func TestChannelAccessDisabledConnection(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := targetOwnerContext(t)
+	db := tc.stores.ChannelConnections
+	r := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.stores.Settings)
+	r.ConfigureConnections(db, nil, db.Authorize)
+	project := tc.CreateProject().WithName("Studio").Build().ID
+	c := channel.Connection{ID: "one", Provider: "email", Scope: "acct", Account: "a@example.com", OwnerKind: "organization", OwnerID: models.DefaultOrgID, CredentialRef: "ref", Enabled: true}
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, project, c.ID, true, true, 0))
+	read := func(routing bool) []models.ChannelAccess {
+		rows, _, err := r.ProjectChannels(ctx, project, nil, routing)
+		require.NoError(t, err)
+		return rows
+	}
+	save := func(a models.ChannelAccess, routing bool) error {
+		_, _, err := r.ProjectChannels(ctx, project, []models.ChannelAccess{a}, routing)
+		return err
+	}
+	a := read(true)[0]
+	a.Routes = []models.ChannelRule{{Destination: "task", Title: "Preserved"}}
+	require.NoError(t, save(a, true))
+	c.Enabled = false
+	require.NoError(t, db.Save(ctx, c, 1))
+	require.Empty(t, read(true))
+	_, err := r.Permissions(ctx, project, []channel.Changes{{Provider: c.Provider}}, false)
+	require.ErrorIs(t, err, channel.ErrUnavailable)
+	a = read(false)[0]
+	require.True(t, a.Active && a.Default && !a.Enabled)
+	a.Routes = nil
+	a.Enabled = true
+	require.ErrorIs(t, save(a, true), channel.ErrConflict)
+	c.Enabled = true
+	require.NoError(t, db.Save(ctx, c, 2))
+	require.Equal(t, "Preserved", read(true)[0].Routes[0].Title)
+	c.Enabled = false
+	require.NoError(t, db.Save(ctx, c, 3))
+	a = read(false)[0]
+	a.Active, a.Default = false, false
+	require.NoError(t, save(a, false))
+	a = read(false)[0]
+	a.Enabled, a.Active = true, true
+	require.ErrorIs(t, save(a, false), channel.ErrConflict)
+	require.ErrorIs(t, db.Assign(ctx, project, c.ID, true, false, a.Revision), channel.ErrConflict)
+	require.False(t, read(false)[0].Active)
 }

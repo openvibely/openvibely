@@ -219,8 +219,8 @@ func TestBrowserFunctional_XDesktopOAuth(t *testing.T) {
  window.fetch=async (url,options)=>{
    if (!options?.body) return Response.json([account],{headers:{'X-OV-X-Callback':'http://127.0.0.1:9111/channels/x/oauth/callback'}});
    const body=JSON.parse(options.body);
-   if(url==='/channels/x/oauth/desktop?project_id=project-1' && body.Connection==='one') return Response.json({state:'desktop-flow'});
-   if(url==='/channels/x/oauth/status?project_id=project-1' && body.State==='desktop-flow') return Response.json({status:'connected',id:'one'});
+   if(url==='/channels/x/oauth/desktop?global=1&project_id=project-1' && body.Connection==='one') return Response.json({state:'desktop-flow'});
+   if(url==='/channels/x/oauth/status?global=1&project_id=project-1' && body.State==='desktop-flow') return Response.json({status:'connected',id:'one'});
    throw Error('Unexpected request '+url);
  };
  </script>` + buf.String() + `<script>

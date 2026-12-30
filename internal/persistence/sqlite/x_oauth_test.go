@@ -379,8 +379,8 @@ func TestXToggleAndReauthorizationPreserveRestrictedOutboundTargets(t *testing.T
 		return err
 	}
 	require.ErrorIs(t, check(o, "send", "user", "78"), channel.ErrReview)
-	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision, "disable"))
 	edit([]channel.Edit{{IDs: ids, Field: "outbound.user", Op: "remove", Members: []channel.Member{removed}}})
+	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision, "disable"))
 	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision+1, "enable"))
 	checkTargets := func(stale channel.Origin) {
 		t.Helper()
@@ -570,12 +570,12 @@ func TestXPermissionsDisconnectedGrant(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.XSwitch(ctx, project, "22", g.C.Revision, "disable"))
 	paused := read()
-	require.Equal(t, 2, paused.Total)
-	require.False(t, paused.Accounts[1].Enabled)
-	require.Equal(t, 1, paused.Custom)
+	require.Equal(t, 1, paused.Total)
+	require.Equal(t, "11", paused.Accounts[0].ID)
+	require.Zero(t, paused.Custom)
 	preview(paused)
 
-	require.NoError(t, s.XSwitch(ctx, project, "22", paused.Accounts[1].Revision, "disconnect"))
+	require.NoError(t, s.XSwitch(ctx, project, "22", g.C.Revision+1, "disconnect"))
 	active := read()
 	preview(active)
 	require.Equal(t, 1, active.Total)

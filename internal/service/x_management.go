@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -208,7 +209,8 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if in.Settings == nil || len(g.Token) == 0 || (in.Settings.Enabled == nil && len(in.Settings.Assignments) == 0 && len(in.Settings.AddAuthors) == 0 && len(in.Settings.RemoveAuthors) == 0) {
 			return nil, channel.ErrInvalidPolicy
 		}
-		defer x.lock(id)()
+		unlock := sync.OnceFunc(x.lock(id))
+		defer unlock()
 		g.Settings = in.Settings
 		if in.AppRevision != "" || in.AppCap != 0 {
 			if in.AppRevision != xAppRevision(g) || in.AppCap < 1 {
@@ -219,7 +221,13 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if err := x.db.XSaveSettings(ctx, project, g); err != nil {
 			return nil, err
 		}
-		return map[string]bool{"ReloadFailed": x.reloadSettings(ctx, project, g) != nil}, nil
+		result := map[string]bool{"ReloadFailed": x.reloadSettings(ctx, project, g) != nil}
+		if enabled := in.Settings.Enabled; enabled != nil && *enabled && !g.C.Enabled {
+			// Verification can refresh the token and must not hold the account lock.
+			unlock()
+			result["VerificationFailed"] = x.router.verifyEnabledConnection(ctx, "x", id) != nil
+		}
+		return result, nil
 	case "assignment":
 		// A visible source grant and authority over the destination are both required.
 		owner, err := x.db.XAdmin(ctx, in.Project, "")
@@ -281,7 +289,8 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if in.Operation == "disconnect" && g.C.Enabled && g.Subscription != "" {
 			_, _, _ = x.token(ctx, g.C)
 		}
-		defer x.lock(id)()
+		unlock := sync.OnceFunc(x.lock(id))
+		defer unlock()
 		if in.Operation == "disconnect" && !g.C.Enabled && g.Subscription != "" {
 			_, _ = x.refreshCredential(ctx, g.C, "", time.Minute, true)
 		}
@@ -303,7 +312,14 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if in.Operation == "enable" && g.C.Enabled {
 			return nil, nil // XSwitch validated the revision and kept the current listener.
 		}
-		return x.afterSwitch(ctx, project, g, in.Operation)
+		result, err := x.afterSwitch(ctx, project, g, in.Operation)
+		if in.Operation == "enable" && err == nil {
+			unlock()
+			if x.router.verifyEnabledConnection(ctx, "x", id) != nil {
+				result = map[string]bool{"VerificationFailed": true}
+			}
+		}
+		return result, err
 	case "test", "verify", "lookup_member":
 		g, t, err := x.token(ctx, g.C)
 		if err != nil {

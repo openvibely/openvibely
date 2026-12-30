@@ -8,6 +8,10 @@
 4. Open **Channels → Permissions** for the same project. Review **Actions**, **Inbound** and **Outbound**. Newly assigned accounts inherit the project’s provider defaults unless they have their own settings. Check the unsaved count and choose **Save**. **Cancel** discards drafts. If another editor saves first, reload and review the current rules before reapplying your changes.
 5. Test with a separate low-privilege account and a private destination. Check both an allowed and a denied sender. A successful credential test alone cannot establish that incoming events, task creation or replies work. A live test message can start work, cause a send or incur charges.
 
+A globally disabled connection stays visible in **Connections** and **Permissions → Access**. You can revoke project access while it’s disabled. Enable it in Connections before granting new access or editing its permissions and routing. GitHub links remain managed in **Project Settings**.
+
+Re-enabling restores saved rules for assigned projects. Slack, Discord, Telegram and X verify new entries inherited while the connection was disabled. This includes entries in lists set to **Off**. Those lists stay off. X lookups count toward your spending limits. If verification fails, review inactive entries under **Inbound** and **Outbound**.
+
 ## Decide who can do what
 
 | Tab | What to check |
