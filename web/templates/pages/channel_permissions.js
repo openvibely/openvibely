@@ -743,8 +743,9 @@
           return;
         }
         if (!members.some((m) => m.id === id)) {
-          // Re-adding a stale sender must resolve the current binding, even if the ID is unchanged.
-          if (!multi && v.unverified_ids?.includes(id)) rebind.add(id);
+          // A legacy GitHub login may lack a numeric ID without being marked unverified.
+          const previous = githubSenders && original.find((m) => m.id === id);
+          if (previous || (!multi && v.unverified_ids?.includes(id))) rebind.add(id);
           const entry = { id };
           if ((githubSenders && op !== 'remove') || (managedX && (op !== 'remove' || !/^\d+$/.test(id)))) {
             popup.querySelector('[role=alert]')?.remove();
@@ -766,6 +767,13 @@
               if (!input.isConnected || !popup.matches(':popover-open')) return;
             } catch (e) {
               if (!input.isConnected) return;
+              if (previous) {
+                // A failed refresh must not turn into a removal when Done is clicked.
+                rebind.delete(id);
+                members.splice(original.indexOf(previous), 0, { ...previous });
+                input.value = '';
+                draw();
+              }
               const msg = el('div', e.message, 'text-error');
               msg.role = 'alert';
               line.after(msg);
