@@ -45,7 +45,7 @@ func (r *ChannelMessageRouter) validateGitHubSenders(ctx context.Context, projec
 			}
 		}
 		for _, id := range e.IDs {
-			if id == "" && !snap.CanEditDefaults {
+			if id == "" && (!snap.CanEditDefaults || snap.OwnSendersOnly) {
 				return ctx, persistence.ErrProjectDenied
 			}
 			for _, a := range snap.Accounts {

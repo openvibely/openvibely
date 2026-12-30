@@ -135,6 +135,28 @@ func (r *GitHubAuthRepo) ListAuthorizedInboxAssignees(ctx context.Context, proje
 	return actors, nil
 }
 
+// An account override can enable a dormant Run as mapping without naming a
+// user in the edit. Members may retain active grants and inherit active defaults.
+func checkPersonalGitHubSenders(actor string, before, defaults, after channel.Effective) error {
+	if after.Mode == "off" {
+		return nil
+	}
+	granted := map[channel.Member]bool{}
+	for _, rule := range []channel.Effective{before, defaults} {
+		if rule.Mode != "off" {
+			for _, m := range rule.Members {
+				granted[m] = true
+			}
+		}
+	}
+	for _, m := range after.Members {
+		if m.RunAs != "" && m.RunAs != actor && !granted[m] {
+			return persistence.ErrProjectDenied
+		}
+	}
+	return nil
+}
+
 // The client may echo a previewed ID as a precondition. Only the adapter's
 // current lookup, tied to a server-owned connection revision, can attest it.
 func applyGitHubSender(ctx context.Context, q sqlExecutor, project string, s channel.Snapshot, d channel.Document, id string, e channel.Edit) error {

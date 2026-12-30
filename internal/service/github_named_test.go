@@ -13,6 +13,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/pkg/gitidentity"
 	"github.com/stretchr/testify/require"
 )
@@ -280,6 +281,9 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 			body = `{"login":"sarah"}`
 		case "/api/v3/user/emails":
 			body = `[]`
+		case "/api/v3/users/sarah":
+			require.Equal(t, "Bearer sarah-token", req.Header.Get("Authorization"))
+			body = `{"login":"sarah","id":678}`
 		case "/api/v3/users/lee":
 			require.Equal(t, "Bearer installation-55", req.Header.Get("Authorization"))
 			body = `{"login":"lee","id":345}`
@@ -354,6 +358,17 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 		require.True(t, admin[0].Enabled && admin[0].Selected)
 		_, err := g.SelectGitHubChannel(other, p.ID, p.RepoURL, original, original)
 		require.Error(t, err)
+		_, err = r.Permissions(other, p.ID, []channel.Changes{{Provider: "github"}}, false)
+		require.Error(t, err, "maintainers cannot manage the organization App")
+		// A default list can retain verified identities even while its mode is Off.
+		const field = "inbound.sender"
+		defaults, err := r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github"}}, false)
+		require.NoError(t, err)
+		_, err = r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github", Version: defaults[0].Version, Edits: []channel.Edit{
+			{Field: field, IDs: []string{""}, Op: "add", Members: []channel.Member{{ID: "lee", RunAs: models.BootstrapUserID}}},
+			{Field: field, IDs: []string{""}, Op: "mode", Mode: "off"},
+		}}}, true)
+		require.NoError(t, err)
 		change, err := g.SelectGitHubChannel(other, p.ID, p.RepoURL, own, original)
 		require.NoError(t, err)
 		require.NoError(t, env.Projects.UpdateSettings(change, p))
@@ -362,9 +377,43 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 		require.Equal(t, own, selected)
 		read, err := r.Permissions(other, p.ID, []channel.Changes{{Provider: "github"}}, false)
 		require.NoError(t, err)
-		require.NotContains(t, read[0].Fields, "inbound.sender")
-		_, err = r.Permissions(other, p.ID, []channel.Changes{{Provider: "github", Version: read[0].Version, Edits: []channel.Edit{{Field: "inbound.sender", IDs: []string{own}, Op: "mode", Mode: "all"}}}}, true)
-		require.Error(t, err)
+		require.Contains(t, read[0].Fields, field)
+		apply := func(save bool, edits ...channel.Edit) ([]channel.Snapshot, error) {
+			return r.Permissions(other, p.ID, []channel.Changes{{Provider: "github", Version: read[0].Version, Edits: edits}}, save)
+		}
+		add := channel.Edit{Field: field, IDs: []string{own}, Op: "add", Members: []channel.Member{{ID: "@sarah", RunAs: uid}}}
+		mode := channel.Edit{Field: field, IDs: add.IDs, Op: "mode", Mode: "list"}
+		_, err = apply(true, mode)
+		require.ErrorIs(t, err, persistence.ErrProjectDenied, "cannot enable a disabled delegation to someone else")
+		remove := channel.Edit{Field: field, IDs: add.IDs, Op: "remove", Members: []channel.Member{{ID: "lee"}}}
+		preview, err := apply(false, remove, add, mode)
+		require.NoError(t, err)
+		require.Contains(t, preview[0].Accounts[0].Values[field].Members, channel.Member{ID: "@sarah", GitHubID: 678, GitHubScope: "git.example.org", RunAs: uid})
+		for _, target := range []string{"", all[0].ID} {
+			_, err = apply(true, add, channel.Edit{Field: field, IDs: []string{target}, Op: "mode", Mode: "all"})
+			require.Error(t, err, "private edits cannot change project defaults or the App")
+		}
+		for _, op := range []string{"add", "replace"} {
+			_, err = apply(true, channel.Edit{Field: field, IDs: add.IDs, Op: op, Members: []channel.Member{{ID: "sarah", RunAs: models.BootstrapUserID}}})
+			require.ErrorIs(t, err, persistence.ErrProjectDenied, "maintainers cannot delegate to another user")
+		}
+		allowed, err := env.GitHubAuth.IsProjectActorAuthorized(other, p.ID, "sarah")
+		require.NoError(t, err)
+		require.False(t, allowed)
+		saved, err := apply(true, remove, add, mode)
+		require.NoError(t, err)
+		require.Equal(t, read[0].Defaults[field], saved[0].Defaults[field])
+		user, err := env.GitHubAuth.ResolveReviewerIdentity(other, p.ID, "git.example.org", 678, "sarah")
+		require.NoError(t, err)
+		require.Equal(t, uid, user)
+		read = saved
+		_, err = apply(false, channel.Edit{Field: field, IDs: add.IDs, Op: "reset_list"})
+		require.ErrorIs(t, err, persistence.ErrProjectDenied, "reset must not activate the dormant default mapping")
+		mode.Mode = "off"
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "editor"))
+		_, err = apply(true, mode)
+		require.Error(t, err, "losing project management access must block pending saves")
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "maintainer"))
 		_, err = g.SelectGitHubChannel(other, p.ID, p.RepoURL, own, original)
 		require.ErrorContains(t, err, "Reopen Project Settings")
 	})

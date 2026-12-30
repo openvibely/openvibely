@@ -61,6 +61,7 @@ type FilterCounts struct {
 	CustomList int            `json:"custom_list"`
 }
 type Snapshot struct {
+	OwnSendersOnly  bool                    `json:"own_senders_only,omitempty"`
 	DirectMembers   bool                    `json:"direct_members,omitempty"`
 	RequireRunAs    bool                    `json:"require_run_as,omitempty"`
 	CanEditDefaults bool                    `json:"can_edit_defaults"`
