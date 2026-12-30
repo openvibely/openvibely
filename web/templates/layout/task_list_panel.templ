@@ -1159,7 +1159,7 @@ templ TaskListPanel(currentProjectID string) {
             function leavePreview() {
                 if (hoverCard.hidden) return;
                 clearTimeout(hoverDismissTimer);
-                hoverDismissTimer = setTimeout(hideHoverCard, 120);
+                hoverDismissTimer = setTimeout(hideHoverCard, 100);
             }
             hoverCard.addEventListener('mouseenter', function() { clearTimeout(hoverDismissTimer); });
             hoverCard.addEventListener('mouseleave', leavePreview);
