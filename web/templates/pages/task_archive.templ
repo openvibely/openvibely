@@ -392,6 +392,10 @@ templ archiveScript() {
 			window.addEventListener('openvibely-project-catalog-updated',resolveProjects);
 		}
 		init(page);
+		const dateTimer = setInterval(() => {
+			if (!shell.isConnected) return clearInterval(dateTimer);
+			page.archiveControls.filter({keepSelection:true});
+		}, 60000);
 
 		// Refresh both views together without interrupting a selection or confirmation.
 		function scheduleRefresh() {
@@ -429,6 +433,7 @@ templ archiveScript() {
 		shell.addEventListener('htmx:beforeCleanupElement',event => {
 			if (event.detail.elt !== shell) return;
 			clearTimeout(refreshTimer);
+			clearInterval(dateTimer);
 			window.removeEventListener('openvibely-project-catalog-updated',resolveProjects);
 			window.removeEventListener('sse-task-event',invalidate);
 			document.body.removeEventListener('taskUpdated',invalidate);
@@ -445,13 +450,10 @@ templ archiveScript() {
 			const filtered = () => search.value.trim() || fields.some(field => field.value);
 			const day = 86400000;
 			const localDay = d => Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());
-			const today = localDay(new Date());
 			const body = find('tbody'), all = find('[data-check=all]');
 			const rows = Array.from(body.rows, row => {
 				const date = new Date(Number(row.dataset.date));
-				const age = (today-localDay(date))/day;
 				const cell = row.querySelector('[data-col=date]');
-				cell.textContent = age <= 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`;
 				cell.title = date.toLocaleString();
 				const expiry = row.querySelector('[data-expires]');
 				const expires = Number(expiry?.dataset.expires);
@@ -460,7 +462,7 @@ templ archiveScript() {
 				const projectCell = row.querySelector('[data-col=project]');
 				return {row, check:row.querySelector('input'), task:row.querySelector('a').textContent,
 					projectCell, projectID:projectCell?.dataset.archiveProjectId, project:projectCell?.textContent,
-					server:server?.textContent, serverID:server?.dataset.serverId, date:+date, expires};
+					server:server?.textContent, serverID:server?.dataset.serverId, date:+date, dateCell:cell, dateDay:localDay(date), expiry, expires};
 			});
 			const filterValue = (item,key) => item[key+'ID'] ?? item[key];
 			function projectLabels() {
@@ -559,19 +561,30 @@ templ archiveScript() {
 					find('[data-act=trash]').hidden = !n;
 				}
 			}
+			function updateDates(item, today, now) {
+				const age = (today-item.dateDay)/day;
+				const label = age <= 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`;
+				if (item.dateCell.textContent !== label) item.dateCell.textContent = label;
+				if (!item.expiry) return;
+				const days = Math.ceil((item.expires-now)/day);
+				const left = days <= 0 ? 'Due now' : days === 1 ? '1 day' : `${days} days`;
+				if (item.expiry.textContent !== left) item.expiry.textContent = left;
+				item.expiry.classList.toggle('text-error',days <= 1);
+			}
 			function filter({keepSelection = false} = {}) {
 				const term = search.value.trim().toLowerCase();
-				const now = Date.now(), start = new Date(now).setHours(0,0,0,0);
+				const now = Date.now(), today = localDay(new Date(now));
 				const active = fields.filter(field => field.value);
 				visible = rows.filter(item => {
-					if (!keepSelection) item.check.checked = false;
+					updateDates(item,today,now);
 					item.row.hidden = !item.task.toLowerCase().includes(term) || !active.every(({dataset,value}) => {
 						if (dataset.filter === 'expires') return item.expires-now <= Number(value)*day;
 						if (dataset.filter !== 'date') return filterValue(item,dataset.filter) === value;
-						if (value === 'today') return item.date >= start;
+						if (value === 'today') return item.dateDay === today;
 						const days = Number(value);
 						return days < 0 ? now-item.date > -days*day : now-item.date <= days*day;
 					});
+					if (!keepSelection || item.row.hidden) item.check.checked = false;
 					return !item.row.hidden;
 				});
 				find('[data-empty]').hidden = !!visible.length;

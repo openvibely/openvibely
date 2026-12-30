@@ -153,3 +153,55 @@ func TestBrowserFunctional_TaskArchiveDuplicateProjectNames(t *testing.T) {
 		}
 	})
 }
+
+func TestBrowserFunctional_TaskArchiveDateRefresh(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now().Truncate(time.Second)
+		soon := now.Add(-13*24*time.Hour + 30*time.Second)
+		due := now.Add(-14*24*time.Hour + 30*time.Second)
+		tasks := []models.Task{
+			{ID: "soon", Title: "Alpha", TrashedAt: &soon},
+			{ID: "due", Title: "Beta", TrashedAt: &due},
+			{ID: "archive", Title: "Archived", ArchivedAt: &now},
+		}
+		fmt.Fprintf(w, `<!doctype html><html><body><script>
+		let clock = %d, tick;
+		Date.now = () => clock;
+		window.setInterval = (callback,ms) => { if (ms === 60000) tick = callback; return 42; };
+		window.clearInterval = id => { if (id === 42) tick = null; };
+		</script>`, now.UnixMilli())
+		_ = templateui.MenuStyles().Render(r.Context(), w)
+		_ = TaskArchiveContent(&models.Project{ID: "p"}, tasks, true).Render(r.Context(), w)
+		fmt.Fprint(w, `</body></html>`)
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "archive-date-refresh", func(b *composerFocusCDP) {
+		b.waitFor("filters ready", `String(!!document.querySelector('[data-task-archive]')?.archiveControls)`, "true")
+		got := b.evaluate(`(() => {
+			const q = s => document.querySelector(s), shell = q('[data-archive-shell]');
+			const soon = q('[data-id=soon]'), expiry = soon.querySelector('[data-expires]');
+			const field = q('#archive-expires');
+			field.value = '1';
+			field.dispatchEvent(new Event('change',{bubbles:true}));
+			q('[data-sort=task]').click();
+			q('[data-check=all]').click();
+			if (!soon.hidden || expiry.textContent !== '2 days') return 'initial deadline';
+			clock += 60000;
+			tick();
+			if (soon.hidden || expiry.textContent !== '1 day' || !expiry.classList.contains('text-error')) return 'last day';
+			if (q('[data-id=due] [data-expires]').textContent !== 'Due now') return 'due';
+			if (!q('[data-check=due]').checked || q('[data-check=soon]').checked || !q('[data-check=all]').indeterminate) return 'selection changed';
+			if (q('tbody tr') !== soon || q('[data-act=purge]').title !== 'Delete 1 selected task forever') return 'sort or bulk target';
+			shell.showArchive(new URL('/tasks/archive?project_id=p',location.href));
+			clock = new Date(clock-60000).setHours(24,0,0,0);
+			tick();
+			if (q('td[data-col=date]').textContent !== 'Yesterday') return 'midnight';
+			shell.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement',{detail:{elt:shell}}));
+			return tick === null ? 'ok' : 'timer left active';
+		})()`)
+		if got != "ok" {
+			t.Fatal(got)
+		}
+	})
+}
