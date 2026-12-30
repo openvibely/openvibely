@@ -321,7 +321,8 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	}
 	g := p.grant
 	c := &g.C
-	defer x.lock(c.ID)()
+	unlock := sync.OnceFunc(x.lock(c.ID))
+	defer unlock()
 	id := ""
 	if c.Revision != 0 {
 		id = c.ID
@@ -386,6 +387,7 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	if c.Revision == 0 && !p.migrate {
 		config.ConnectedAt = time.Now().UTC().Truncate(time.Second)
 	}
+	enablingIntake := p.options.Intake && !config.Intake
 	config.XOptions = p.options
 	raw, _ := json.Marshal(config)
 	c.Config = string(raw)
@@ -410,9 +412,18 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 		x.reconnectAlert(context.WithoutCancel(ctx), *c, false)
 	}
 	if g.Settings != nil {
-		return c.ID, x.reloadSettings(ctx, p.project, g)
+		err = x.reloadSettings(ctx, p.project, g)
+	} else {
+		err = x.router.ReloadConnections(ctx)
 	}
-	return c.ID, x.router.ReloadConnections(ctx)
+	if err == nil && enablingIntake {
+		// Verification uses the committed account and may need the token refresh lock.
+		unlock()
+		if err = x.verifyInheritedSenders(ctx, p.project, c.ID); err != nil {
+			err = errors.Join(ErrXSenderVerification, err)
+		}
+	}
+	return c.ID, err
 }
 func (t xToken) valid(scopes []string) bool {
 	if t.Access == "" || t.Refresh == "" || t.Until <= time.Now().Unix() {

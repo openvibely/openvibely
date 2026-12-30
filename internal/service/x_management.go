@@ -375,6 +375,20 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 	return nil, channel.ErrUnavailable
 }
 
+func (x *XAccounts) verifyPermissionMember(ctx context.Context, project string, a channel.AccountPolicy, proof channel.BotProof, save bool, proofs map[channel.BotProof]bool) error {
+	if a.XAccount == "" || proofs[proof] {
+		return nil
+	}
+	// Account fields are verified against the OAuth subject in the transaction.
+	if proof.Field != "inbound.account" && proof.Field != "outbound.account" {
+		if err := x.validatePermissionUser(ctx, project, a, proof.Field, proof.ID, save); err != nil {
+			return err
+		}
+	}
+	proofs[proof] = true
+	return nil
+}
+
 func (x *XAccounts) validatePermissionUser(ctx context.Context, project string, a channel.AccountPolicy, field, id string, save bool) error {
 	if !xNumeric.MatchString(id) {
 		return channel.ErrInvalidPolicy
@@ -587,4 +601,55 @@ func (x *XAccounts) disconnectSelection(ctx context.Context, ops []XManage, comm
 		}
 	}
 	return cleanupErr
+}
+
+// Only activate missing verifications for the final, effective inbound policy.
+// Account overrides and senders already verified on this grant stay untouched.
+func inheritedXChecks(a channel.AccountPolicy, receiver, senders channel.Effective) []channel.Edit {
+	if !a.Enabled || a.XAccount == "" || !senders.InheritsList || senders.Mode == "off" {
+		return nil
+	}
+	if receiver.Mode != "all" && (receiver.Mode != "list" || !slices.Contains(receiver.Members, channel.Member{ID: a.XAccount})) {
+		return nil
+	}
+	var pending []channel.Member
+	for _, m := range senders.Members {
+		if m.ID != a.XAccount && slices.Contains(a.Values["inbound.sender"].UnverifiedIDs, m.ID) {
+			pending = append(pending, m)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	edits := []channel.Edit{{IDs: []string{a.ID}, Field: "inbound.sender", Op: "add", Members: pending}}
+	if receiver.Mode == "list" && slices.Contains(a.Values["inbound.account"].UnverifiedIDs, a.XAccount) {
+		edits = append(edits, channel.Edit{IDs: []string{a.ID}, Field: "inbound.account", Op: "add", Members: []channel.Member{{ID: a.XAccount}}})
+	}
+	return edits
+}
+
+var ErrXSenderVerification = errors.New("X connected but inherited senders could not be verified")
+
+// Both inbound fields may already be enabled by project defaults at OAuth time.
+// Adding existing IDs reuses the normal verification transaction without creating
+// an account override. The snapshot version fences concurrent permission changes.
+func (x *XAccounts) verifyInheritedSenders(ctx context.Context, project, id string) error {
+	change := channel.Changes{Provider: "x"}
+	rows, err := x.db.Permissions(ctx, project, []channel.Changes{change}, false)
+	if err != nil {
+		return err
+	}
+	for _, a := range rows[0].Accounts {
+		if a.ID != id {
+			continue
+		}
+		change.Edits = inheritedXChecks(a, a.Values["inbound.account"], a.Values["inbound.sender"])
+		if len(change.Edits) == 0 {
+			return nil
+		}
+		change.Version = rows[0].Version
+		_, err = x.router.Permissions(ctx, project, []channel.Changes{change}, true)
+		return err
+	}
+	return nil
 }
