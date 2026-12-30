@@ -733,8 +733,19 @@
                 // An existing transcript has already been positioned. Skip fresh-open pinning.
                 swap._ovThreadRefresh = true;
                 htmx.trigger(main, 'htmx:afterSwap', swap);
-                const input = main.querySelector('#task-thread-form [name=message]');
-                input?.focus({preventScroll:true});
+                const chat = main.querySelector('#chat-page-root');
+                const editor = chat?.querySelector('#chat-form [name=message]');
+                if (editor) {
+                    // A fast refresh can cancel this request and preserve the editor.
+                    // Let afterSettle retry until focus or a user action consumes it.
+                    delete editor.dataset.composerFocusInitialized;
+                    window.openVibelyRequestComposerFocus?.({
+                        root: chat, reason: 'cached-chat',
+                        trigger: document.activeElement?.closest('[data-nav-base="/chat"]')
+                    });
+                } else {
+                    main.querySelector('#task-thread-form [name=message]')?.focus({preventScroll:true});
+                }
             } else {
                 htmx.swap(main, entry.html, {swapStyle:'innerHTML', settleDelay:0}, {eventInfo:swap});
             }
