@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -554,7 +555,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 
 func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	var moved, reordered, reject atomic.Bool
+	var moved, reordered, reject, pinnedA, pinnedB atomic.Bool
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -563,8 +564,8 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 		switch r.URL.Path {
 		case "/tasks/sidebar":
 			tasks := []models.Task{
-				{ID: "drag-a", ProjectID: "owner", Title: "First task", Category: models.CategoryBacklog, Status: models.StatusPending},
-				{ID: "drag-b", ProjectID: "other", Title: "Second task", Category: models.CategoryBacklog, Status: models.StatusPending},
+				{ID: "drag-a", ProjectID: "owner", Title: "First task", Category: models.CategoryBacklog, Status: models.StatusPending, Pinned: pinnedA.Load()},
+				{ID: "drag-b", ProjectID: "other", Title: "Second task", Category: models.CategoryBacklog, Status: models.StatusPending, Pinned: pinnedB.Load()},
 			}
 			if reordered.Load() {
 				tasks[0], tasks[1] = tasks[1], tasks[0]
@@ -583,6 +584,15 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 			if err := layout.TaskListPanelContent(models.AllProjectsID, layout.TaskListGroups(tasks), menus).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
+		case "/tasks/drag-a/pin", "/tasks/drag-b/pin":
+			owner, pinned := "owner", &pinnedA
+			if r.URL.Path == "/tasks/drag-b/pin" {
+				owner, pinned = "other", &pinnedB
+			}
+			if r.Method != http.MethodPost || r.URL.Query().Get("project_id") != owner || pinned.Swap(true) {
+				t.Errorf("unexpected pin request: %s %s", r.Method, r.URL)
+			}
+			w.WriteHeader(http.StatusNoContent)
 		case "/tasks/drag-a/reorder", "/tasks/drag-a/category":
 			requests.Add(1)
 			if r.Method != http.MethodPatch || r.URL.Query().Get("project_id") != models.AllProjectsID {
@@ -684,12 +694,12 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 		}
 		// Position the source lower down to exercise an upward panel without covering the reorder target.
-		b.evaluate(`document.getElementById('task-list-groups').style.paddingTop='260px';window.dragRowTop=document.querySelector('[data-task-list-row="drag-b"]').getBoundingClientRect().top; 'positioned'`)
+		b.evaluate(`document.getElementById('task-list-groups').style.paddingTop='315px';window.dragRowTop=document.querySelector('[data-task-list-row="drag-b"]').getBoundingClientRect().top; 'positioned'`)
 		mouse("mousePressed", `[data-task-list-row="drag-a"]`, false)
 		mouse("mouseMoved", `[data-task-list-row="drag-b"]`, false)
 		b.waitFor("drag exposes empty category targets", `String(!document.querySelector('.task-list-drop-targets').hidden && window.isDragging)`, "true")
 		b.waitFor("panel floats above original entry without shifting rows", `(()=>{var panel=document.querySelector('.task-list-drop-targets'),slot=document.querySelector('[data-pointer-drag-placeholder]');return String(panel.parentElement===document.body && panel.getBoundingClientRect().bottom < slot.getBoundingClientRect().top && Math.abs(document.querySelector('[data-task-list-row="drag-b"]').getBoundingClientRect().top-window.dragRowTop)<2)})()`, "true")
-		b.waitFor("stacked targets match dragged entry width", `(()=>{var targets=Array.from(document.querySelectorAll('[data-task-list-drop-category]')),row=document.querySelector('.task-list-dragging').getBoundingClientRect();return String(targets.every((t,i)=>t.getBoundingClientRect().width>=row.width-1 && (!i || t.getBoundingClientRect().top>=targets[i-1].getBoundingClientRect().bottom)) && targets.length===4 && document.querySelector('.task-list-drop-targets > .drop-heading').textContent==='Move to')})()`, "true")
+		b.waitFor("stacked targets match dragged entry width", `(()=>{var targets=Array.from(document.querySelectorAll('[data-task-list-drop-category]')),row=document.querySelector('.task-list-dragging').getBoundingClientRect();return String(targets.every((t,i)=>t.getBoundingClientRect().width>=row.width-1 && (!i || t.getBoundingClientRect().top>=targets[i-1].getBoundingClientRect().bottom)) && targets.length===5 && targets[0].textContent==='Pinned' && document.querySelector('.task-list-drop-targets > .drop-heading').textContent==='Move to')})()`, "true")
 		b.waitFor("actual row follows pointer", `String(document.querySelector('[data-task-list-row="drag-a"]').parentElement===document.body && document.querySelector('[data-task-list-row="drag-a"]').style.transform.includes('translate3d') && !!document.querySelector('#task-list-groups [data-pointer-drag-placeholder]'))`, "true")
 		b.evaluate(`document.querySelector('[data-task-list-row="drag-b"]').dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));window.openVibelyTooltip.show(document.querySelector('[data-task-list-row="drag-b"]'),'Task tooltip',false); 'hover during drag'`)
 		b.evaluateAwait(`new Promise(resolve=>setTimeout(()=>resolve('waited for hover delay'),550))`)
@@ -727,6 +737,20 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 		b.waitFor("move to previously empty category persisted", `document.querySelector('[data-task-list-row="drag-a"]').closest('[data-task-list-group]').dataset.taskListGroup`, "Completed")
 		if !moved.Load() {
 			t.Fatal("category move was not sent")
+		}
+		b.evaluate(start)
+		b.evaluate(strings.Replace(drop, `"completed"`, `"pinned"`, 1))
+		b.waitFor("popup pins without changing category", `String(!!document.querySelector('[data-task-list-group="Pinned"] [data-task-list-row="drag-a"][data-task-category="completed"]'))`, "true")
+		b.evaluate(start)
+		b.waitFor("already pinned target disabled", `document.querySelector('[data-task-list-drop-category="pinned"]').getAttribute('aria-disabled')`, "true")
+		b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'cancelled'`)
+		mouse("mousePressed", `[data-task-list-row="drag-b"]`, false)
+		mouse("mouseMoved", `[data-task-list-group="Pinned"] summary`, false)
+		b.waitFor("pinned group highlighted", `String(!!document.querySelector('[data-task-list-group="Pinned"].drop-hover'))`, "true")
+		mouse("mouseReleased", `[data-task-list-group="Pinned"] summary`, false)
+		b.waitFor("direct drop pins second task", `String(!!document.querySelector('[data-task-list-group="Pinned"] [data-task-list-row="drag-b"][data-task-category="backlog"]'))`, "true")
+		if requests.Load() != 3 {
+			t.Fatal("pinning sent an extra category or reorder request")
 		}
 		b.waitFor("drag did not navigate", `location.pathname`, "/")
 	})
