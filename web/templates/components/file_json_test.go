@@ -1,6 +1,9 @@
 package components
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestFileJSONPreviewSurrogates(t *testing.T) {
 	for _, src := range []string{
@@ -26,6 +29,23 @@ func TestFileJSONPreviewSurrogates(t *testing.T) {
 		node, ok := fileJSONPreview(tc.src)
 		if !ok || node.Value != tc.want {
 			t.Errorf("preview of %s = %q, %v; want %q, true", tc.src, node.Value, ok, tc.want)
+		}
+	}
+}
+
+func TestFileJSONPreviewDepth(t *testing.T) {
+	for _, tc := range []struct{ open, close string }{
+		{"[", "]"},
+		{`{"child":`, "}"},
+	} {
+		wrap := func(content string) string {
+			return strings.Repeat(tc.open, maxJSONPreviewDepth) + content + strings.Repeat(tc.close, maxJSONPreviewDepth)
+		}
+		if _, ok := fileJSONPreview(wrap("54")); !ok {
+			t.Errorf("expected a tree at the depth limit for %q", tc.open)
+		}
+		if _, ok := fileJSONPreview(wrap(tc.open + "54" + tc.close)); ok {
+			t.Errorf("expected source fallback beyond the depth limit for %q", tc.open)
 		}
 	}
 }
