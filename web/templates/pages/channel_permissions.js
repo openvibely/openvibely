@@ -689,14 +689,21 @@
             row.append(el('span', a.id ? 'Unverified · inactive' : 'Unverified on some accounts', 'text-warning'));
           }
           if (senderActors && op !== 'remove') {
-            const actor = actorPicker('Run as for ' + m.id, m.run_as);
-            if (githubSenders || (managedX && !multi && original.some((old) => old.id === m.id) && !rebind.has(m.id))) actor.required = false;
-            actor.onchange = () => {
-              if (managedX) actor.required = true;
-              m.run_as = actor.value;
-              if (!multi && original.some((old) => old.id === m.id)) rebind.add(m.id);
-            };
-            row.append('Run as', actor);
+            const name = 'Run as for ' + m.id;
+            const actor = actorPicker(name, m.run_as);
+            if (githubSenders && p.own_senders_only && m.run_as && !actor.value) {
+              const binding = el('output', p.read_only_run_as?.[m.run_as] || 'Unavailable user');
+              binding.setAttribute('aria-label', name);
+              row.append('Run as', binding);
+            } else {
+              if (githubSenders || (managedX && !multi && original.some((old) => old.id === m.id) && !rebind.has(m.id))) actor.required = false;
+              actor.onchange = () => {
+                if (managedX) actor.required = true;
+                m.run_as = actor.value;
+                if (!multi && original.some((old) => old.id === m.id)) rebind.add(m.id);
+              };
+              row.append('Run as', actor);
+            }
           }
           if (p.provider !== 'email' && !p.direct_members && key === 'inbound.sender' && op !== 'remove') {
             const unverified = !multi && !rebind.has(m.id) && v.unverified_ids?.includes(m.id);
