@@ -338,7 +338,7 @@ func TestGitHubRuntimeSettingsRoutesPreflightErrors(t *testing.T) {
 	})
 }
 
-func TestChannelsPageRendersGitHubRuntimeSettingsLazyHook(t *testing.T) {
+func TestChannelsPageKeepsGitHubSenderSettingsOutOfConnectionModal(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	h.SetGitHubService(&fakeGitHubService{
 		statusFn: func(ctx context.Context) (service.GitHubConnectionStatus, error) {
@@ -353,20 +353,11 @@ func TestChannelsPageRendersGitHubRuntimeSettingsLazyHook(t *testing.T) {
 		t.Fatalf("expected status 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "/channels/github/runtime-settings?project_id=default") {
-		t.Fatalf("expected github runtime settings lazy endpoint in page")
+	if strings.Contains(body, "/channels/github/runtime-settings") || strings.Contains(body, "github-runtime-settings") || strings.Contains(body, "github-reviewer-binding-") {
+		t.Fatal("sender permissions belong in Inbound, outside the connection modal")
 	}
-	if !strings.Contains(body, "Loading GitHub runtime settings") {
-		t.Fatalf("expected github runtime settings loading placeholder")
-	}
-	runtimeIdx := strings.Index(body, `id="github-runtime-settings"`)
-	saveIdx := strings.Index(body, "Save GitHub Settings")
-	cancelIdx := strings.Index(body, `onclick="closeChannelConfigModal('github_config_modal')">Cancel`)
-	if runtimeIdx == -1 || saveIdx == -1 || cancelIdx == -1 {
-		t.Fatalf("expected github modal runtime settings plus cancel/save actions")
-	}
-	if runtimeIdx > saveIdx || runtimeIdx > cancelIdx {
-		t.Fatalf("expected github runtime settings to render before modal Cancel/Save actions so the footer stays last")
+	if !strings.Contains(body, "Save GitHub Settings") || !strings.Contains(body, `onclick="closeChannelConfigModal('github_config_modal')">Cancel`) {
+		t.Fatal("expected GitHub modal Cancel/Save actions")
 	}
 	if !strings.Contains(body, `modal-action sticky bottom-0`) {
 		t.Fatalf("expected github modal Cancel/Save actions to use the sticky modal footer placement")

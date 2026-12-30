@@ -11,7 +11,7 @@ Why this matters:
 - Lets OpenVibely use app-managed credentials for private repositories.
 - Enables authenticated Git operations and PR-related actions.
 - Keeps credentials centralized in one place.
-- Provides the generic GitHub runtime settings used by prompt-driven scheduled tasks.
+- Supports scheduled issue scans and forwarding PR feedback to tasks.
 
 GitHub URL project creation can still clone through your local `git` CLI when no PAT or GitHub App token is configured. That fallback supports public repositories and private repositories your local Git environment can already access. Configure this channel when you want OpenVibely-managed credentials or PR workflows.
 
@@ -63,15 +63,24 @@ Why choose GitHub App:
 - Better for centralized/cloud-style multi-user deployments.
 - Uses installation-based auth model instead of user PATs.
 
-## GitHub Runtime Settings
+## GitHub senders
 
-After configuring GitHub credentials, open the GitHub settings modal and use `GitHub Runtime Settings` for prompt-driven task workflows.
+Select a GitHub connection for the project. In **Channels → Permissions**, select the project and open **Inbound → GitHub → Senders**. Organization administrators can edit sender trust for connections they manage.
 
-- `Authorized Users` identifies GitHub logins for issue assignment and review workflows. Edit channel action permissions separately.
-- Scheduled GitHub tasks can scan issues assigned to Authorized Users.
-- With PAT auth, scheduled tasks can also find open issues assigned to the PAT owner directly.
-- With GitHub App auth, add the real GitHub user or bot that should receive OpenVibely work to `Authorized Users`, then assign issues to that account.
-- User-facing GitHub logins can be entered as `alice` or `@alice`; OpenVibely stores the normalized plain login.
+1. Choose **Access list**. Enter `alice` or `@alice` in **External ID** and click **Add**. OpenVibely looks up the account using the connection’s configured GitHub server and credentials.
+2. To forward PR feedback with authentication enabled, choose the corresponding OpenVibely user under **Run as**. Check that the account belongs to that person before saving. The user needs permission to instruct the target task. Issue scanning alone needs no Run as selection.
+3. Click **Done**, then **Save changes**. **Cancel** discards pending edits.
+
+**Defaults** apply to GitHub connections in the selected project. **Accounts** lets you override the mode or list for a connection. **Use defaults** restores both. **Reset list to default** keeps the mode override. If you switch GitHub servers, verify senders on the new server by removing and re-adding them. Numeric user IDs belong to the server that issued them.
+
+- **Off** blocks sender-based scans and incoming PR feedback.
+- **Access list** permits only listed logins.
+- **Allow all** accepts other logins for explicit assignee queries. Scheduled discovery still enumerates the configured list. With authentication enabled, PR feedback still requires an individual Run as mapping. With authentication disabled, any eligible PR commenter can submit feedback when forwarding is enabled.
+
+Existing Authorized Users become the initial list. Existing verified mappings apply only in their original project. The first saved sender change gives the project its own policy. Saving unrelated actions leaves the original list in effect. Upgrading never enables Allow all.
+
+GitHub Actions and Outbound repository permissions apply separately. PAT owners can still scan their own assigned issues directly. For an App, add the actual user or bot that receives assigned issues.
+
 - Ordinary non-Automation GitHub issue tools may accept `repo_url` for an explicitly named repository. Automation-bound GitHub tools ignore model-supplied `repo_url` overrides and use only the selected project's configured GitHub repository URL, falling back to a GitHub remote in that project's local checkout when the URL is blank.
 - Pull request tools remain tied to the current OpenVibely task/project because they publish task worktree branches through the configured GitHub token/API and persist task PR records.
 

@@ -450,8 +450,9 @@ var paramNames = map[string]map[string][]string{
 		"GetEnabledProjectInbox":       {"projectID"},
 		"GetProjectInbox":              {"projectID"},
 		"IsActorAuthorized":            {"githubLogin"},
+		"IsProjectActorAuthorized":     {"projectID", "githubLogin"},
 		"ListAuthorizedActors":         {},
-		"ListAuthorizedInboxAssignees": {},
+		"ListAuthorizedInboxAssignees": {"projectID"},
 		"ListReviewerIdentities":       {"projectID"},
 		"ResolveReviewerIdentity":      {"projectID", "host", "externalID", "login"},
 		"UpsertAuthorizedActor":        {"actor"},
@@ -3539,6 +3540,13 @@ func (s *GitHubAuthStore) IsActorAuthorized(ctx context.Context, a1 string) (r0 
 	return s.local.IsActorAuthorized(ctx, a1)
 }
 
+func (s *GitHubAuthStore) IsProjectActorAuthorized(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "GitHubAuth", "IsProjectActorAuthorized", []any{a1, a2}, func() []any { r0, r1 = s.local.IsProjectActorAuthorized(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.IsProjectActorAuthorized(ctx, a1, a2)
+}
+
 func (s *GitHubAuthStore) ListAuthorizedActors(ctx context.Context) (r0 []models.GitHubAuthorizedActor, r1 error) {
 	if s.r.Remote(ctx, "GitHubAuth", "ListAuthorizedActors", []any{}, func() []any { r0, r1 = s.local.ListAuthorizedActors(ctx); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -3546,11 +3554,11 @@ func (s *GitHubAuthStore) ListAuthorizedActors(ctx context.Context) (r0 []models
 	return s.local.ListAuthorizedActors(ctx)
 }
 
-func (s *GitHubAuthStore) ListAuthorizedInboxAssignees(ctx context.Context) (r0 []models.GitHubAuthorizedActor, r1 error) {
-	if s.r.Remote(ctx, "GitHubAuth", "ListAuthorizedInboxAssignees", []any{}, func() []any { r0, r1 = s.local.ListAuthorizedInboxAssignees(ctx); return []any{r0, r1} }, &r0, &r1) {
+func (s *GitHubAuthStore) ListAuthorizedInboxAssignees(ctx context.Context, a1 string) (r0 []models.GitHubAuthorizedActor, r1 error) {
+	if s.r.Remote(ctx, "GitHubAuth", "ListAuthorizedInboxAssignees", []any{a1}, func() []any { r0, r1 = s.local.ListAuthorizedInboxAssignees(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
-	return s.local.ListAuthorizedInboxAssignees(ctx)
+	return s.local.ListAuthorizedInboxAssignees(ctx, a1)
 }
 
 func (s *GitHubAuthStore) ListReviewerIdentities(ctx context.Context, a1 string) (r0 []models.GitHubReviewerIdentity, r1 error) {
