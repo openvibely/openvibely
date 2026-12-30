@@ -40,6 +40,9 @@ var genericTaskPane = sync.OnceValues(func() (string, error) {
  b.WriteString(`<template id="ov-task-pane-template">`)
  b.WriteString(strings.ReplaceAll(strings.Join(parts, ""), components.TaskPaneDOMID(ctx, task.ID, ""), "OV_SUFFIX"))
  b.WriteString("</template>")
+ if err := taskInspectorTemplates().Render(ctx, &b); err != nil {
+  return "", err
+ }
  return b.String(), nil
 })
 
@@ -49,5 +52,56 @@ templ TaskPaneTemplate() {
   @components.TaskPaneControls()
   <template id="ov-chat-loading-header">@ChatLoadingHeader()</template>
   <script>window.openVibelyTaskPaneHost?.prepare(document.getElementById('ov-task-pane-template'));</script>
+ }
+}
+
+// These fragments sit beside the pane template. Keep live selectors, IDs,
+// forms and action bindings exclusively in the authorized inspector response.
+templ taskInspectorTemplates() {
+ <template id="ov-inspector-details">
+  <span role="status" class="sr-only">Loading task details…</span>
+  <div inert class="text-sm">
+   @pendingDetailSection("Execution", "Model", "Agent", "Prompt", "Goal")
+   @pendingDetailSection("Task", "Category", "Priority", "Tag")
+   @pendingDetailSection("Git", "Auto")
+  </div>
+ </template>
+ <template id="ov-inspector-computer">
+  <span role="status" class="sr-only">Loading computer…</span>
+  <div inert class="flex flex-col gap-2 text-sm">
+   <h3 class="text-sm font-semibold">Computer</h3>
+   <label class="flex items-center gap-3 text-sm"><input type="checkbox" disabled class="toggle toggle-sm toggle-primary shrink-0"/>Use computer for this task</label>
+   <div class="inspector-section">@pendingProperties("Chrome permissions", "Run tools in")</div>
+  </div>
+ </template>
+ <template id="ov-inspector-schedules">@pendingInspectorList("Schedule", "Add schedule", "Loading schedule…", "mb-1.5")</template>
+ <template id="ov-inspector-chaining">@pendingInspectorList("Follow-up task", "Add follow-up task", "Loading workflow…", "mb-3")</template>
+ <template id="ov-inspector-attachments">@pendingInspectorList("Attachments", "Add attachments", "Loading files…", "mb-3")</template>
+ <template id="ov-inspector-lifecycle">
+  @lifecycleHeader(nil)
+  <p role="status" class="text-sm opacity-50">Loading lifecycle activity…</p>
+ </template>
+}
+
+templ pendingInspectorList(title, action, status, spacing string) {
+ <div inert class={ "flex items-center justify-between", spacing } style="height:20px">
+  <h3 class="text-sm font-semibold">{ title }</h3>
+  <span class="inspector-header-actions"><button type="button" disabled class="inspector-header-icon-btn" aria-label={ action }>@components.InspectorPlusIcon()</button></span>
+ </div>
+ <p role="status" class="text-sm opacity-60">{ status }</p>
+}
+
+templ pendingDetailSection(title string, labels ...string) {
+ <section class="inspector-section">
+  <div class="inspector-section-header"><h3 class="text-sm font-semibold">{ title }</h3></div>
+  @pendingProperties(labels...)
+ </section>
+}
+
+templ pendingProperties(labels ...string) {
+ for _, label := range labels {
+  <button type="button" disabled class="inspector-property-row">
+   @components.InspectorPropertyContent(label, "…")
+  </button>
  }
 }

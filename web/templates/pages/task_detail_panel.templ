@@ -55,7 +55,9 @@ templ TaskDetailPanel(taskIDs ...string) {
 		:is(#task-inspector-body,[id^=task-inspector-body--]) > .task-tab-panel { min-height:0; padding-inline:24px; }
 		:is(#task-inspector-body,[id^=task-inspector-body--]) > .task-details-scroll-panel { padding-inline:0; }
 		:is(#task-detail-view,[id^=task-detail-view--]), :is(#task-detail-edit,[id^=task-detail-edit--]) { min-width:0; padding-inline:24px; padding-bottom:16px; overflow-x:hidden; overflow-wrap:anywhere; }
-		:is(#tab-details,[id^=tab-details--]) { min-width:0; --inspector-label-width:5.25rem; --inspector-col-gap:8px; }
+		:is(#tab-lifecycle,[id^=tab-lifecycle--],[data-deferred-panel="lifecycle"]) .lifecycle-refresh { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; min-height:28px; padding:0; flex-shrink:0; }
+		:is(#tab-lifecycle,[id^=tab-lifecycle--],[data-deferred-panel="lifecycle"]) .lifecycle-refresh svg { width:16px; height:16px; flex-shrink:0; }
+		:is(#tab-details,[id^=tab-details--],[data-deferred-panel="details"]) { min-width:0; --inspector-label-width:5.25rem; --inspector-col-gap:8px; }
 		:is(#tab-details,[id^=tab-details--]) [data-tag-remove-error]:empty { display:none; }
 		:is(#tab-details,[id^=tab-details--]) :is(#task-auto-merge-panel,[data-workspace-role="task-auto-merge-panel"]) { margin-top:18px; }
 		:is(#tab-details,[id^=tab-details--]) .task-git-group { position:relative; margin-top:18px; }

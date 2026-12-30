@@ -136,6 +136,9 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
   return reply;
  };
  window.taskWorkspaceFor(taskPane()).openPanel('details');
+ const pendingDetails=taskPane().querySelector('[data-deferred-panel=details]');
+ const pendingRow=pendingDetails.querySelector('[inert] button:disabled').getBoundingClientRect();
+ assert(pendingRow.width&&pendingRow.left>=0&&pendingRow.right<=innerWidth&&!pendingDetails.textContent.includes('` + project.Name + `'),'Details layout before reply');
  await wait(()=>taskPane().querySelector('[data-workspace-role=task-detail-metrics]'));
  live.paneSnapshot=snapshot;
  assert(detailsTransport===(fallback?'http':'ws'),'unexpected Details transport');

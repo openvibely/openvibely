@@ -88,9 +88,17 @@ templ TaskWorkspaceScript() {
 			if (section) window.openVibelyTasks?.renderSwarmWorkflow(section, taskID);
 		}
         async function loadSection(name, section) {
-            if (section.hasAttribute('aria-busy') || paneHidden()) return;
+            if (section.hasAttribute('aria-busy') || paneHidden() || panel.hidden || selected !== name) return;
+            window.openVibelyTaskPaneHost.showInspectorLayout(section);
+            if (name === 'computer' && !computerAllowed) return;
             section.setAttribute('aria-busy', 'true');
-            section.textContent = 'Loading…';
+            // Replacing the placeholder (including on permission denial) retires
+            // this read. A different visible tab can still keep its own result.
+            const placeholder = section.firstChild;
+            function current() {
+                return !signal.aborted && section.isConnected && root.contains(section) &&
+                    section.firstChild === placeholder && !paneHidden() && (name !== 'computer' || computerAllowed);
+            }
             const project = root.dataset.projectId;
             const ref = {task_id: taskID, project_id: project};
             const options = {panel:name};
@@ -107,7 +115,7 @@ templ TaskWorkspaceScript() {
                     const reply = await window.openVibelyLive?.paneSnapshot?.(ref, 'inspector', options, signal);
                     html = reply?.html;
                 } catch (_) { /* A reconnect can interrupt a first read. */ }
-                if (!html && !signal.aborted) {
+                if (!html && current()) {
                     const params = new URLSearchParams({project_id:project});
                     if (options.workspace_id) params.set('workspace_id', options.workspace_id);
                     const response = await fetch('/tasks/' + encodeURIComponent(taskID) + '?' + params, {
@@ -116,9 +124,7 @@ templ TaskWorkspaceScript() {
                     if (!response.ok || response.headers.has('X-Task-Location')) throw Error('Panel unavailable');
                     html = await response.text();
                 }
-                if (signal.aborted || !section.isConnected || !root.contains(section)) return;
-                if (paneHidden()) return;
-                if (name === 'computer' && !computerAllowed) return;
+                if (!current()) return;
                 if (!html?.includes('id="' + section.id + '"')) throw Error('Invalid panel');
                 htmx.swap(section, html, {swapStyle:'outerHTML', settleDelay:0});
                 if (name === 'details') {
@@ -128,15 +134,27 @@ templ TaskWorkspaceScript() {
                         syncExecutionStatus(previousTask);
                     }
                 }
-                selectTab(selected, false);
+                // A late reply must not reselect or reload the current tab.
+                const replacement = window.taskPaneElement(root, 'tab-' + name);
+                syncSection(replacement, panel.querySelector('[data-tab="' + name + '"]'), !panel.hidden && selected === name);
+                if (name === 'chaining') syncSwarmWorkflow();
                 flushPanels();
             } catch (error) {
-                if (signal.aborted || !section.isConnected) return;
+                if (!current()) return;
                 const retry = document.createElement('button');
+                retry.type = 'button';
                 retry.textContent = 'Could not load panel. Retry';
                 retry.onclick = () => loadSection(name, section);
+                section.removeAttribute('aria-busy');
                 section.replaceChildren(retry);
-            } finally { section.removeAttribute('aria-busy'); }
+            } finally {
+                if (section.firstChild === placeholder) section.removeAttribute('aria-busy');
+            }
+        }
+        function syncSection(section, tab, active) {
+            section.classList.toggle('hidden', !active);
+            section.setAttribute('role', 'tabpanel');
+            section.setAttribute('aria-labelledby', tab.id);
         }
 		function selectTab(name, push) {
 			if (tabNames.indexOf(name) < 0) name = tabNames.includes(selected) ? selected : 'details';
@@ -149,10 +167,8 @@ templ TaskWorkspaceScript() {
 				tab.classList.toggle('tab-active', active);
 				tab.setAttribute('aria-selected', String(active));
 				var section = window.taskPaneElement(root, 'tab-' + tab.dataset.tab);
-				section.classList.toggle('hidden', !active);
-                if (active && section.dataset.deferredPanel && (name !== 'computer' || computerAllowed)) loadSection(name, section);
-				section.setAttribute('role', 'tabpanel');
-				section.setAttribute('aria-labelledby', tab.id);
+                syncSection(section, tab, active);
+                if (active && section.dataset.deferredPanel) loadSection(name, section);
 			});
 			syncTabStop();
 			syncSwarmWorkflow();
@@ -956,6 +972,10 @@ templ TaskWorkspaceScript() {
                 root.removeAttribute('data-computer-permission-pending');
                 section = window.taskPaneElement(root, 'tab-computer');
                 section.inert = !allowed;
+                if (!allowed && section.dataset.deferredPanel) {
+                    section.replaceChildren();
+                    section.removeAttribute('aria-busy');
+                }
                 button.removeAttribute('data-computer-pending');
                 button.toggleAttribute('data-computer-allowed', allowed);
                 button.hidden = !allowed;
