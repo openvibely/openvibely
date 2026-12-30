@@ -110,3 +110,50 @@ func TestGitHubSenderUpgradeAndFeedback(t *testing.T) {
 	_, err = s.Permissions(owner, "default", []channel.Changes{{Provider: "github", Version: version, Edits: []channel.Edit{forged}}}, true)
 	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
 }
+
+// With login disabled there is no Run as binding to recheck. The GitHub
+// account that authored the comment must still match the current sender.
+func TestQueuedGitHubFeedbackRechecksAccountWithoutRunAs(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	s := NewChannelStore(db)
+	c := channel.Connection{ID: "named", OwnerKind: "user", OwnerID: models.BootstrapUserID, Provider: "github", Account: "pat:1", Scope: "github.com", Config: `{"API":"https://api.github.com","Named":1}`, Enabled: true}
+	require.NoError(t, s.SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: c, Default: true, Secret: "synthetic"}))
+	require.NoError(t, s.Assign(ctx, "default", c.ID, true, true, 0))
+	setReviewer := func(uid int64) {
+		t.Helper()
+		rows, err := s.Permissions(ctx, "default", []channel.Changes{{Provider: "github"}}, false)
+		require.NoError(t, err)
+		lookup := channel.GitHubLookup{Connection: c.ID, Revision: rows[0].Accounts[0].Revision, Login: "reviewer"}
+		verified := channel.WithGitHubLookups(ctx, map[channel.GitHubLookup]int64{lookup: uid})
+		_, err = s.Permissions(verified, "default", []channel.Changes{{Provider: "github", Version: rows[0].Version, Edits: []channel.Edit{
+			{Field: githubSenderField, IDs: []string{c.ID}, Op: "replace", Members: []channel.Member{{ID: "@reviewer"}}, Confirm: true},
+			{Field: githubSenderField, IDs: []string{c.ID}, Op: "mode", Mode: "list"},
+		}}}, true)
+		require.NoError(t, err)
+	}
+	setReviewer(123)
+	task := createThreadInputTask(t, ctx, db, "default")
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	pr := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 42, PRURL: "https://github.com/example/repo/pull/42"}
+	require.NoError(t, NewTaskPullRequestRepo(db).Upsert(ctx, pr))
+	feedback := &models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42, FeedbackKind: "review", GitHubID: "review", AuthorLogin: "Reviewer", AuthorUserID: 123, ProviderHost: "GitHub.com", CreatedAt: time.Now()}
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "revise", AgentConfigID: agent.ID}
+	recorded, err := NewGitHubPRFeedbackRepo(db).RecordForwardedAndQueue(ctx, feedback, input)
+	require.NoError(t, err)
+	require.True(t, recorded)
+	require.NoError(t, NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusCompleted))
+	_, err = db.Exec(`DELETE FROM task_pull_requests WHERE id=?`, pr.ID)
+	require.NoError(t, err)
+	inputs := NewThreadInputRepo(db)
+	execution := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true}
+	setReviewer(456)
+	require.ErrorIs(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, execution), persistence.ErrProjectDenied)
+	setReviewer(123)
+	execution.ID = ""
+	require.NoError(t, inputs.ClaimQueuedForTaskExecution(ctx, input.ID, execution))
+	checks := NewRunIdentityRepo(db)
+	require.NoError(t, checks.CheckExecutionGoal(ctx, execution.ID, task.ID))
+	setReviewer(456)
+	require.ErrorIs(t, checks.CheckExecutionGoal(ctx, execution.ID, task.ID), persistence.ErrProjectDenied)
+}
