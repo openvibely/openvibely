@@ -11,6 +11,9 @@
   color: transparent;
   background: linear-gradient(103deg, var(--shimmer-base) 25%, var(--shimmer-peak) 49%, var(--shimmer-base) 73%) 100% 0 / 240% 100%;
 }
+[data-composer-server][data-picker-skeleton] .chat-custom-select-label:not(:empty) {
+  width: auto;
+}
 [data-theme="light"] [data-picker-skeleton],
 [data-theme="light"] .composer-action-skeleton {
   --shimmer-low: 20%;

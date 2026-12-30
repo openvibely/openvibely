@@ -77,17 +77,37 @@
         if (m.cards) pair.insertAdjacentHTML('beforeend', m.cards);
         messages.append(pair);
     }
-    function clonePane() {
+    function clonePane(serverName) {
         const root = paneTemplate.cloneNode(true);
-        // The inert shell can paint before the model picker script loads.
-        root.querySelector('.chat-model-select').setAttribute('data-picker-skeleton', '');
+        // Even a memory hit can paint before the model picker script loads.
+        showOpeningPickers(root, serverName);
         return {root, nodes:[root, ...root.querySelectorAll('*')]};
     }
     function blockSubmit(event) {
         event.preventDefault();
         event.stopImmediatePropagation();
     }
-    function showLoading(pane, title) {
+    // Both opening shells use the same controls. Size the shimmer with the
+    // actual label, without binding a destination to the inert form.
+    function showOpeningPickers(root, serverName) {
+        root.querySelector('.chat-model-select').setAttribute('data-picker-skeleton', '');
+        const server = root.querySelector('[data-composer-server]');
+        server.parentElement.hidden = !serverName;
+        if (serverName) {
+            server.setAttribute('data-picker-skeleton', '');
+            server.querySelector('.chat-custom-select-label').textContent = serverName;
+        }
+    }
+    function openingTaskServer(ref, row, task) {
+        // A direct link can precede its sidebar metadata. Leave the generic
+        // placeholder in that case until the owner confirms move eligibility.
+        if ((!row && !task) || row?.hasAttribute('data-task-fixed-server') || task?.swarm || task?.parent) return '';
+        const server = window.pendingTaskServer?.(ref.task_id) || /^r-([0-9a-f]{16})-/.exec(ref.project_id)?.[1];
+        const machines = document.querySelectorAll('[data-project-catalog-servers] option');
+        if (server && server !== 'local') return Array.from(machines).find(el => el.value === server)?.textContent || task?.machine;
+        return (window._taskHasRemoteServers ?? machines.length) ? 'Local' : '';
+    }
+    function showLoading(pane, task) {
         const spinner = document.createElement('div');
         spinner.className = 'task-pane-loading';
         // The opening shell is inert, so announce loading from its slot.
@@ -98,14 +118,15 @@
             pane.element.replaceChildren(spinner);
             return;
         }
-        const shell = clonePane();
+        const row = document.querySelector('[data-task-list-row="' + CSS.escape(pane.ref.task_id) + '"]');
+        const shell = clonePane(openingTaskServer(pane.ref, row, task));
         const {root} = shell;
         // Document handlers must not treat the opening pane as a live thread.
         root.removeAttribute('data-task-pane');
         root.inert = true;
         root.setAttribute('hx-disable', '');
         root.addEventListener('submit', blockSubmit, true);
-        root.querySelector('[data-breadcrumb-title]').textContent = title || 'Task';
+        root.querySelector('[data-breadcrumb-title]').textContent = task?.title || pane.ref.title || row?.querySelector('.task-list-title')?.textContent || 'Task';
         const view = root.querySelector('[data-task-thread-view]');
         view.removeAttribute('data-task-thread-view');
         const messages = view.querySelector('[data-chat-transcript]');
@@ -219,7 +240,7 @@
         return !!exec && !!pane.element.querySelector('[data-execution-pair][data-exec-id="' + CSS.escape(exec) + '"]');
     }
     window.openVibelyTaskPaneHost = {
-        prepare,
+        prepare, showOpeningPickers,
         handlesLiveEvent(data, type) {
             if (executionQuestion(data, type)) return Array.from(notifications.values()).some(pane => matches(pane, data, type));
             const pane = notifications.get(data.task_id);
@@ -543,8 +564,7 @@
                     }
                     let shell;
                     const showPending = () => {
-                        if (!pane.loaded && !shell) shell = showLoading(pane, initialTask?.title || pane.ref.title ||
-                            document.querySelector('[data-task-list-row="' + CSS.escape(pane.ref.task_id) + '"] .task-list-title')?.textContent);
+                        if (!pane.loaded && !shell) shell = showLoading(pane, initialTask);
                     };
                     const preview = pane.element.querySelector('[data-task-thread-view]');
                     const previewModel = cached || memory

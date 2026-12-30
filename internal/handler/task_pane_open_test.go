@@ -206,6 +206,7 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  };
  localStorage.setItem('task-inspector-width','460');
  click(a);const firstEditor=opening(a,'First OV_TASK <b>'),loadingBox=firstEditor.form.getBoundingClientRect();await wait(()=>input(a)?.closest('form')._chatInputInitialized);
+ assert(!firstEditor.form.querySelector('[data-composer-server]').offsetWidth,'unexpected local-only picker');
  assert(firstEditor===input(a)&&!firstEditor.disabled&&!firstEditor.closest('[inert]')&&!root(a).querySelector('.task-pane-loading'),'first composer replaced');
  assert(Math.abs(firstEditor.form.getBoundingClientRect().bottom-loadingBox.bottom)<2,'composer moved after loading');
  assert(root(a).querySelector('ov-task-checklist').dataset.task===a,'checklist owner');
@@ -737,13 +738,22 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
  const opened=async(id,label)=>{
   const input=editor(id);
   assert(input?.form.offsetHeight&&!pages&&!document.querySelector('[data-page-loading]'),label+' hid composer');
+  const modelLeft=()=>input.form.querySelector('.chat-model-select').getBoundingClientRect().left-input.form.getBoundingClientRect().left;
+  const initial=modelLeft();
   await wait(()=>input.form._chatInputInitialized);
+  assert(Math.abs(initial-modelLeft())<1,label+' shifted model '+initial+' to '+modelLeft());
   assert(editor(id)===input && input.form.getAttribute('hx-post')==='/tasks/'+id+'/thread?project_id='+owner,label+' wrong owner');
   assert(new URL(location.href).searchParams.get('project_id')===scope,label+' lost workspace');
   assert(new URL(location.href).searchParams.get('task_project')===owner,label+' lost saved owner');
   return input;
  };
- row(a).click();await wait(()=>editor(a)?.form._chatInputInitialized);
+ row(a).click();
+ const localForm=editor(a).form, server=localForm.querySelector('[data-composer-server]');
+ const left=()=>localForm.querySelector('.chat-model-select').getBoundingClientRect().left-localForm.getBoundingClientRect().left;
+ const loadingLeft=left();
+ assert(server.offsetWidth && server.hasAttribute('data-picker-skeleton'),'missing Local server placeholder');
+ await wait(()=>localForm._chatInputInitialized && server.dataset.currentValue==='local');
+ assert(Math.abs(loadingLeft-left())<1,'Local task model moved '+loadingLeft+' to '+left());
  arrow('ArrowRight');const first=await opened(lead,'cold project');
  await wait(()=>openVibelyTasks.scope===scope&&openVibelyTasks.tasks.has(worker));
  window.taskWorkspaceFor(slot(lead).querySelector('[data-task-pane]')).openPanel('chaining');
