@@ -55,13 +55,12 @@ func (h *Handler) globalWebhook(c echo.Context) error {
 		if err != nil {
 			return echo.NewHTTPError(500)
 		}
-		count := 0
-		for _, w := range targets {
-			if _, err = h.createWebhookTaskFromEndpoint(ctx, w, "test", "Webhook test", `{"event_type":"test"}`); err == nil {
-				count++
-			}
+		_, count, _ := h.deliverWebhookTasks(ctx, targets, "test", "Webhook test", `{"event_type":"test"}`)
+		message := "Test tasks created: " + strconv.Itoa(count)
+		if len(targets) > 1 {
+			message += ". Failed: " + strconv.Itoa(len(targets)-count) + "."
 		}
-		return c.String(200, "Test tasks created: "+strconv.Itoa(count))
+		return c.String(http.StatusOK, message)
 	}
 	return triggerChannelsRefresh(c)
 }
