@@ -32,7 +32,7 @@ func checkTaskLocation(t *testing.T, e *echo.Echo, task *models.Task, location s
 		visible      bool
 	}{
 		{"/tasks?", `id="task-` + task.ID + `"`, location == "board"},
-		{"/tasks/sidebar?", `data-task-list-row="` + task.ID + `"`, location == "board" || location == "archive"},
+		{"/tasks/sidebar?", `data-task-list-row="` + task.ID + `"`, location == "board"},
 		{"/tasks/archive?", `data-id="` + task.ID + `"`, location == "archive"},
 		{"/tasks/archive?view=trash&", `data-id="` + task.ID + `"`, location == "trash"},
 	} {
@@ -202,21 +202,26 @@ func TestTaskLifecyclePersonalPinsAndPermissions(t *testing.T) {
 	for _, action := range []string{"pin", "unpin", "archive", "trash", "restore", "purge"} {
 		post(viewer, secret.ID, action, http.StatusNotFound)
 	}
+	checkAllProjects := func(page string, visible bool) {
+		t.Helper()
+		path := page + "?project_id=" + models.AllProjectsID
+		ownerView := orgRequest(e, http.MethodGet, path, nil, owner)
+		assertCode(t, ownerView, http.StatusOK)
+		require.Equal(t, visible, strings.Contains(ownerView.Body.String(), secret.Title), page)
+		require.Equal(t, visible, strings.Contains(ownerView.Body.String(), task.Title), page)
+		viewerView := orgRequest(e, http.MethodGet, path, nil, viewer)
+		assertCode(t, viewerView, http.StatusOK)
+		require.Equal(t, visible, strings.Contains(viewerView.Body.String(), task.Title), page)
+		assertNotContains(t, viewerView, secret.Title)
+	}
+	checkAllProjects("/tasks/sidebar", true)
 	assertCode(t, orgRequest(e, http.MethodPost, "/tasks/"+secret.ID+"/archive", url.Values{"project_id": {private.ID}}, owner), http.StatusNoContent)
 	archive := orgRequest(e, http.MethodGet, "/tasks/archive?project_id="+private.ID, nil, viewer)
 	assertCode(t, archive, http.StatusNotFound)
 	assertNotContains(t, archive, secret.Title)
 	post(owner, task.ID, "archive", http.StatusNoContent)
-	for _, page := range []string{"/tasks/archive", "/tasks/sidebar"} {
-		path := page + "?project_id=" + models.AllProjectsID
-		ownerView := orgRequest(e, http.MethodGet, path, nil, owner)
-		assertCode(t, ownerView, http.StatusOK)
-		assertContains(t, ownerView, secret.Title)
-		viewerView := orgRequest(e, http.MethodGet, path, nil, viewer)
-		assertCode(t, viewerView, http.StatusOK)
-		assertContains(t, viewerView, task.Title)
-		assertNotContains(t, viewerView, secret.Title)
-	}
+	checkAllProjects("/tasks/archive", true)
+	checkAllProjects("/tasks/sidebar", false)
 	form := url.Values{"project_id": {models.AllProjectsID}, "task_id": {task.ID}, "view": {"archive"}}
 	assertCode(t, orgRequest(e, http.MethodPost, "/tasks/archive/trash", form, viewer), http.StatusForbidden)
 }
