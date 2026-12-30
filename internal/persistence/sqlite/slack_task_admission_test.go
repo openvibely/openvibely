@@ -31,10 +31,6 @@ func TestSlackTaskAdmissionRechecksSender(t *testing.T) {
 		require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_run_identities`).Scan(&count))
 		require.Zero(t, count)
 	}
-	privileged := fresh()
-	privileged.AutoMerge = true
-	require.Error(t, repo.Create(admitted, privileged))
-	noWrites()
 	foreign := fresh()
 	foreign.ProjectID = "foreign"
 	require.Error(t, repo.Create(admitted, foreign))
@@ -45,6 +41,9 @@ func TestSlackTaskAdmissionRechecksSender(t *testing.T) {
 	require.NoError(t, auth.BindApplicationUser(owner, "default", entry.ID, "T123", "sender"))
 	_, err = db.Exec(`UPDATE project_members SET role='viewer' WHERE project_id='default' AND user_id='sender'`)
 	require.NoError(t, err)
+	mergeTask := fresh()
+	mergeTask.AutoMerge = true
+	require.Error(t, repo.Create(admitted, mergeTask))
 	require.Error(t, repo.Create(admitted, fresh()))
 	noWrites()
 	_, err = db.Exec(`UPDATE project_members SET role='editor' WHERE project_id='default' AND user_id='sender'`)
@@ -59,6 +58,7 @@ func TestSlackTaskAdmissionRechecksSender(t *testing.T) {
 	_, err = db.Exec(`DROP TRIGGER fail_task_audit`)
 	require.NoError(t, err)
 	task := fresh()
+	task.AutoMerge = true
 	require.NoError(t, repo.CreateWithGoal(admitted, task, goal))
 	var userID string
 	require.NoError(t, db.QueryRow(`SELECT user_id FROM task_run_identities WHERE task_id=?`, task.ID).Scan(&userID))
@@ -67,7 +67,7 @@ func TestSlackTaskAdmissionRechecksSender(t *testing.T) {
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM project_audit_events WHERE action='slack.task_created' AND target_id=?`, task.ID).Scan(&count))
 	require.Equal(t, 1, count)
 	require.NoError(t, NewProjectAccessRepo(db).SetMember(ctx, models.BootstrapUserID, "default", "sender", "maintainer"))
-	privileged = fresh()
+	privileged := fresh()
 	privileged.Title = "Privileged Slack task"
 	privileged.AutoMerge = true
 	require.NoError(t, repo.Create(admitted, privileged))

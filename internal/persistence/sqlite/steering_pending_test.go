@@ -147,11 +147,11 @@ func TestPrivilegedSteeringRechecksRequiredRole(t *testing.T) {
 					require.NoError(t, err)
 					require.Len(t, prepared, 1)
 				}
-				// Downgrading to editor permits ordinary work but blocks privileged work.
+				canSteer := kind == "ordinary" || kind == "merge" || kind == "goal-merge"
 				require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, "default", "steerer", "editor"))
 				if boundary == "commit" {
 					err = repo.CommitLocalSteering(ctx, persistence.LocalSteeringCommit{ExecutionID: execution.ID, InputIDs: []string{input.ID}, ResponsesHistory: []any{map[string]any{"role": "user", "content": "instruction"}}})
-					if kind == "ordinary" {
+					if canSteer {
 						require.NoError(t, err)
 					} else {
 						require.ErrorIs(t, err, persistence.ErrProjectDenied)
@@ -170,7 +170,7 @@ func TestPrivilegedSteeringRechecksRequiredRole(t *testing.T) {
 						prepared, err = repo.PreparePendingSteering(ctx, execution.ID, execution.ID)
 					}
 					require.NoError(t, err)
-					if kind == "ordinary" {
+					if canSteer {
 						require.Len(t, prepared, 1)
 					} else {
 						require.Empty(t, prepared)

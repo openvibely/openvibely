@@ -102,11 +102,11 @@ func TestGitHubMappedReviewerSurvivesCleanupAndRejectsRebinding(t *testing.T) {
 	_, err = repo.RecordForwardedAndQueue(admission, f, input)
 	require.ErrorIs(t, err, persistence.ErrProjectDenied, "unbound reviewer cannot borrow owner permissions")
 	b := bindTestGitHubReviewer(t, db, "default", "reviewer", "reviewer")
-	_, err = db.Exec(`UPDATE tasks SET auto_merge=1 WHERE id=?`, task.ID)
+	_, err = db.Exec(`UPDATE tasks SET created_via=? WHERE id=?`, models.TaskOriginWebhook, task.ID)
 	require.NoError(t, err)
 	_, err = repo.RecordForwardedAndQueue(admission, f, input)
 	require.ErrorIs(t, err, persistence.ErrProjectDenied, "an editor reviewer cannot instruct a maintainer-only task through the owner forwarder")
-	_, err = db.Exec(`UPDATE tasks SET auto_merge=0 WHERE id=?`, task.ID)
+	_, err = db.Exec(`UPDATE tasks SET created_via=?,auto_merge=1 WHERE id=?`, task.CreatedVia, task.ID)
 	require.NoError(t, err)
 
 	f.AuthorUserID = 124

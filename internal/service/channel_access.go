@@ -110,12 +110,21 @@ func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channe
 		e.WorkKind = "skip"
 		_, err = r.connections.Accept(ctx, e, func(persistence.Tx) (string, error) { return "ignored", nil })
 	} else {
-		if rule.Destination != "task" || opts.TaskSvc == nil || r.requireProject(ctx, opts.ProjectID, authz.Edit) != nil {
+		if rule.Destination != "task" || opts.TaskSvc == nil {
 			return true, false
+		}
+		failed := func(err error) (bool, bool) {
+			if opts.OnTaskRouteError != nil {
+				opts.OnTaskRouteError(err)
+			}
+			return true, false
+		}
+		if err := r.requireProject(ctx, opts.ProjectID, authz.Edit); err != nil {
+			return failed(err)
 		}
 		text := strings.TrimSpace(opts.Message)
 		if text == "" {
-			return true, false
+			return failed(ErrTaskPromptRequired)
 		}
 		title := strings.ReplaceAll(rule.Title, "{{message}}", text)
 		if title == "" {
@@ -143,7 +152,7 @@ func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channe
 			task.ModelSelection = models.TaskModelExplicit
 		}
 		if task.NormalizeGitSettings() != nil {
-			return true, false
+			return failed(channel.ErrInvalidPolicy)
 		}
 		e.WorkKind = "task"
 		for i := 0; i < 2; i++ {
@@ -160,6 +169,9 @@ func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channe
 				break
 			}
 			task.Title = title + " (" + persistence.NewID()[:8] + ")"
+		}
+		if err != nil && !errors.Is(err, channel.ErrAlreadyReceived) {
+			return failed(err)
 		}
 	}
 	if errors.Is(err, channel.ErrAlreadyReceived) {

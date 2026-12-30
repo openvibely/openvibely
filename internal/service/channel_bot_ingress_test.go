@@ -134,17 +134,9 @@ func TestChannelSharedBots(t *testing.T) {
 				_, _, err = r.ProjectChannels(ctx, b.ID, rows, true)
 				require.NoError(t, err)
 				if !authOff {
-					// An editor may create ordinary tasks, but not configure Git automation.
-					send(5)
-					blocked, err := env.Tasks.ListByProject(ctx, b.ID, string(models.CategoryBacklog))
-					require.NoError(t, err)
-					require.Empty(t, blocked)
-					rows, _, err = r.ProjectChannels(ctx, b.ID, nil, true)
-					require.NoError(t, err)
-					rows[0].Routes[1].Auto = models.GitOff
-					rows[0].Routes[1].Branch = ""
-					_, _, err = r.ProjectChannels(ctx, b.ID, rows, true)
-					require.NoError(t, err)
+					editor := models.WithPrincipal(ctx, models.Principal{UserID: actor, OrgID: models.DefaultOrgID})
+					_, _, err = r.ProjectChannels(editor, b.ID, rows, true)
+					require.ErrorIs(t, err, persistence.ErrProjectDenied)
 				}
 				require.True(t, send(4))
 				require.True(t, send(4))
@@ -153,11 +145,8 @@ func TestChannelSharedBots(t *testing.T) {
 				require.Len(t, created, 1)
 				require.Equal(t, "Bug hello", created[0].Title)
 				require.Equal(t, "Fix hello", created[0].Prompt)
-				if authOff {
-					require.Equal(t, "develop", created[0].MergeTargetBranch)
-				} else {
-					require.False(t, created[0].HasGitAutomation())
-				}
+				require.Equal(t, "develop", created[0].MergeTargetBranch)
+				require.Equal(t, models.GitCreatePR, created[0].GitAutoAction)
 				user, err := env.RunIdentities.TaskUser(ctx, created[0].ID)
 				require.NoError(t, err)
 				require.Equal(t, actor, user)
@@ -177,11 +166,7 @@ func TestChannelSharedBots(t *testing.T) {
 					if pid == b.ID {
 						require.Empty(t, pending)
 					} else {
-						expected := 2
-						if !authOff {
-							expected++
-						}
-						require.Len(t, pending, expected)
+						require.Len(t, pending, 2)
 						require.Equal(t, c.ID, pending[0].ConnectionID)
 					}
 				}

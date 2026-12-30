@@ -364,7 +364,7 @@ func (r *WebhookRepo) SetTaskAgentAssignmentsInTx(ctx context.Context, tx persis
 	if err != nil {
 		return err
 	}
-	if err := requireTaskEdit(ctx, exec, taskID, false); err != nil {
+	if err := requireTaskEdit(ctx, exec, taskID); err != nil {
 		return err
 	}
 	if _, err := exec.ExecContext(ctx, `DELETE FROM task_agent_assignments WHERE task_id = ?`, taskID); err != nil {

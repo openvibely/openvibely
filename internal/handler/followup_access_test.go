@@ -63,7 +63,7 @@ func TestFollowupRevocationDeniesNextStartOnly(t *testing.T) {
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
 	task.AutoMergeOnGoalAchieved = true
 	require.NoError(t, tc.stores.Tasks.Update(ctx, task))
-	require.ErrorIs(t, h.requireFollowupAccess(restored, params), authz.ErrDenied)
+	require.NoError(t, h.requireFollowupAccess(restored, params))
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "maintainer"))
 	require.NoError(t, h.requireFollowupAccess(restored, params))
 	params.ProjectID = "foreign"

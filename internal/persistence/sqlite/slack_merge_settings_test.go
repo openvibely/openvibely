@@ -37,8 +37,9 @@ func TestSlackMergeSettingsRecheckSender(t *testing.T) {
 		require.NoError(t, db.QueryRow(`SELECT count(*) FROM project_audit_events WHERE action='slack.task_merge_settings_updated'`).Scan(&count))
 		require.Zero(t, count)
 	}
-	rejected() // An ordinary editor cannot enable either merge setting.
-	require.NoError(t, NewProjectAccessRepo(db).SetMember(ctx, models.BootstrapUserID, "default", "sender", "maintainer"))
+	require.NoError(t, NewProjectAccessRepo(db).SetMember(ctx, models.BootstrapUserID, "default", "sender", "viewer"))
+	rejected()
+	require.NoError(t, NewProjectAccessRepo(db).SetMember(ctx, models.BootstrapUserID, "default", "sender", "editor"))
 	require.NoError(t, auth.BindApplicationUser(owner, "default", entry.ID, "T123", models.BootstrapUserID))
 	rejected()
 	require.NoError(t, auth.BindApplicationUser(owner, "default", entry.ID, "T123", "sender"))

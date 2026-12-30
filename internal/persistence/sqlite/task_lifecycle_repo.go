@@ -14,7 +14,7 @@ func (r *TaskRepo) UpdateAgentDefinition(ctx context.Context, taskID string, age
 		return fmt.Errorf("updating task agent definition: missing task id")
 	}
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if err := requireTaskEdit(ctx, tx, taskID, false); err != nil {
+		if err := requireTaskEdit(ctx, tx, taskID); err != nil {
 			return err
 		}
 		if agentDefinitionID != nil && *agentDefinitionID != "" {

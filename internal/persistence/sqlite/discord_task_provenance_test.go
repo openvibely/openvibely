@@ -29,9 +29,13 @@ func TestDiscordTaskAdmissionAndRecovery(t *testing.T) {
 	foreign := fresh()
 	foreign.ProjectID = "foreign"
 	require.Error(t, repo.Create(admitted, foreign))
-	privileged := fresh()
-	privileged.AutoMerge = true
-	require.Error(t, repo.Create(admitted, privileged))
+	_, err = db.Exec(`UPDATE project_members SET role='viewer' WHERE project_id='default' AND user_id='sender'`)
+	require.NoError(t, err)
+	mergeTask := fresh()
+	mergeTask.AutoMerge = true
+	require.Error(t, repo.Create(admitted, mergeTask))
+	_, err = db.Exec(`UPDATE project_members SET role='editor' WHERE project_id='default' AND user_id='sender'`)
+	require.NoError(t, err)
 	_, err = db.Exec(`CREATE TRIGGER fail_discord_task_audit BEFORE INSERT ON project_audit_events WHEN NEW.action='discord.task_created' BEGIN SELECT RAISE(ABORT,'audit failed'); END`)
 	require.NoError(t, err)
 	require.Error(t, repo.Create(admitted, fresh()))
@@ -43,6 +47,7 @@ func TestDiscordTaskAdmissionAndRecovery(t *testing.T) {
 	_, err = db.Exec(`DROP TRIGGER fail_discord_task_audit`)
 	require.NoError(t, err)
 	task := fresh()
+	task.AutoMerge = true
 	require.NoError(t, repo.Create(admitted, task))
 	runs := NewRunIdentityRepo(db)
 	user, err := runs.TaskUser(ctx, task.ID)

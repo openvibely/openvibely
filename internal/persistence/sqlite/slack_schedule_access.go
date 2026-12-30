@@ -13,8 +13,7 @@ func authorizeSlackTaskMutation(ctx context.Context, tx sqlExecutor, taskID stri
 		return nil
 	}
 	var projectID, origin string
-	var merge, mergeGoal bool
-	if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via,(auto_merge OR git_auto_action='create_pr'),auto_merge_on_goal_achieved FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin, &merge, &mergeGoal); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin); err != nil {
 		return err
 	}
 	if projectID != identity.ProjectID {
@@ -23,7 +22,7 @@ func authorizeSlackTaskMutation(ctx context.Context, tx sqlExecutor, taskID stri
 	if err := authorizeSlackHandoff(ctx, tx, identity.EventKey); err != nil {
 		return err
 	}
-	if merge || mergeGoal || origin == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(origin) {
+	if persistence.TaskRunRequiresManage(origin) {
 		role, err := projectRole(ctx, tx, identity.UserID, projectID)
 		if err != nil {
 			return err

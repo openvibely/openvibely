@@ -142,7 +142,7 @@ func authorizeTaskWrite(ctx context.Context, db sqlExecutor, t *models.Task, exi
 		if err != nil {
 			return err
 		}
-		if role != "owner" && role != "maintainer" && (role != "editor" || t.HasGitAutomation() || t.CreatedVia == models.TaskOriginWebhook) {
+		if role != "owner" && role != "maintainer" && (role != "editor" || t.CreatedVia == models.TaskOriginWebhook) {
 			return persistence.ErrProjectDenied
 		}
 	}
@@ -199,7 +199,7 @@ func (r *LLMConfigRepo) OAuthOrganizations(ctx context.Context) ([]string, error
 }
 
 // Authorize against the stored parent, never a submitted project hint.
-func requireTaskEdit(ctx context.Context, tx sqlExecutor, id string, manage bool) error {
+func requireTaskEdit(ctx context.Context, tx sqlExecutor, id string) error {
 	if persistence.ServerMaintenance(ctx) {
 		return nil
 	}
@@ -224,7 +224,7 @@ func requireTaskEdit(ctx context.Context, tx sqlExecutor, id string, manage bool
 	if err != nil {
 		return err
 	}
-	if role == "owner" || role == "maintainer" || (!manage && role == "editor") {
+	if role == "owner" || role == "maintainer" || role == "editor" {
 		return nil
 	}
 	return persistence.ErrProjectDenied
@@ -249,7 +249,7 @@ func (r *RunIdentityRepo) RequireGitTask(ctx context.Context, task, execution st
 			return err
 		}
 	}
-	if err := requireTaskEdit(ctx, r.db, task, false); err != nil {
+	if err := requireTaskEdit(ctx, r.db, task); err != nil {
 		return err
 	}
 	_, err := authorizeExecutionActor(ctx, r.db, task, actor.UserID)

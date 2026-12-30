@@ -102,7 +102,7 @@ func TestTaskGitCredentialsRecheckProjectGrant(t *testing.T) {
 			setRole := func(role string) {
 				require.NoError(t, stores.ProjectAccess.SetMember(testOrgContext(t), models.BootstrapUserID, project.ID, "alice", role))
 			}
-			setRole("maintainer")
+			setRole("editor")
 			require.NoError(t, stores.Settings.Set(testOrgContext(t), GitHubSettingAuthMode, mode))
 			s := personalServiceForTest(t)
 			s.settingsRepo = stores.Settings
@@ -123,7 +123,7 @@ func TestTaskGitCredentialsRecheckProjectGrant(t *testing.T) {
 				return s.doGitHubJSON(req, nil)
 			}
 			require.NoError(t, request())
-			setRole("editor")
+			setRole("viewer")
 			_, err = s.createOperationAccessToken(ctx, "https://api.github.com")
 			require.ErrorIs(t, err, persistence.ErrProjectDenied)
 			require.ErrorIs(t, request(), persistence.ErrProjectDenied)

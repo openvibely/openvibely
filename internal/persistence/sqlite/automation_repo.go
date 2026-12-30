@@ -380,7 +380,7 @@ func (r *AutomationRepo) PublishRegistered(ctx context.Context, in models.Automa
 			return nil, false, err
 		}
 	}
-	if err := authorizeDiscordTask(ctx, conn, models.Task{ProjectID: in.ProjectID, AutoMerge: true}); err != nil {
+	if err := authorizeDiscordProject(ctx, conn, in.ProjectID, true); err != nil {
 		return nil, false, err
 	}
 

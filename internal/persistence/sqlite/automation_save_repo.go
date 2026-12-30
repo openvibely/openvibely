@@ -152,7 +152,7 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 		return nil, nil, err
 	}
 	defer finishImmediate()
-	if err := authorizeDiscordTask(ctx, conn, models.Task{ProjectID: in.ProjectID, AutoMerge: true}); err != nil {
+	if err := authorizeDiscordProject(ctx, conn, in.ProjectID, true); err != nil {
 		return nil, nil, err
 	}
 	actor, identified := models.PrincipalFromContext(ctx)
