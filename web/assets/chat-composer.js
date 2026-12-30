@@ -11,6 +11,12 @@ window.ovChatDrafts = {
             return true;
         } catch (_) { return false; }
     },
+    removeIfUnchanged(key, transferredText) {
+        // Another tab may have edited the source while this composer was open.
+        try {
+            if (localStorage.getItem(key) === transferredText) localStorage.removeItem(key);
+        } catch (_) { /* Keep the source if storage is unavailable. */ }
+    },
     read(project, scope) {
         const key = this.key(project);
         if (!key) return '';

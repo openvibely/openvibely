@@ -292,9 +292,18 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					}
 					b.evaluate(`document.getElementById('shared-chat-input').focus();'ready'`)
 					b.typeText("Move my draft")
+					if mode == "existing-reload" {
+						// Simulate a second tab editing Local while this editor still shows the older text.
+						b.evaluate(`localStorage.setItem('chat-draft-local-one','Newer Local edit');'updated'`)
+					}
 					b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'}}));'selected'`)
 					b.waitFor("draft moved to Cloud", `document.getElementById('shared-chat-project').value`, remoteID)
 					require.Equal(t, "0", b.evaluate(`String(history.length-beforeSwitch)`))
+					if mode == "existing-reload" {
+						require.Equal(t, "Newer Local edit", b.evaluate(`String(localStorage.getItem('chat-draft-local-one'))`))
+					} else if mode == "draft-reload" {
+						require.Equal(t, "null", b.evaluate(`String(localStorage.getItem('chat-draft-local-one'))`))
+					}
 					if mode == "existing-conflict" {
 						require.Equal(t, "Independent Cloud reply", b.evaluate(`document.getElementById('shared-chat-input').value`))
 						require.Equal(t, "Move my draft", b.evaluate(`localStorage.getItem('chat-draft-local-one')`))

@@ -1865,9 +1865,9 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 var savedKey;
                 function saveDraft() {
                     var key = drafts.key(destination.value);
-                    if (!drafts.save(key, editor.value)) return;
-                    // Retire the source only after successfully transferring its text.
-                    if (savedKey && savedKey !== key) drafts.save(savedKey, '');
+                    var text = editor.value;
+                    if (!drafts.save(key, text)) return;
+                    if (savedKey && savedKey !== key) drafts.removeIfUnchanged(savedKey, text);
                     savedKey = key;
                 }
                 editor.addEventListener('input', saveDraft);
