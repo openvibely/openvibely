@@ -981,6 +981,144 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                 .task-card-title-link:hover [data-task-title] {
                     text-decoration-line: underline;
                 }
+                /* Full-width prompt/badges under desktop top-right actions; vertically align header icons with the title. */
+                @media (min-width: 640px) and (max-width: 1023px) {
+                    .task-card-content .task-card-title-link { max-width: calc(100% - 6rem); }
+                    .task-card-content [data-task-prompt],
+                    .task-card-content .task-card-title-link + .flex.flex-wrap { padding-right: 6rem; }
+                }
+                @media (min-width: 1024px) {
+                    .task-card-content .task-card-title-link { max-width: calc(100% - 3.25rem); }
+                    .card > .task-card-checkbox,
+                    .card > .task-card-delete-btn { top: 15px; right: 12px; }
+                    .card > .task-card-menu-dropdown { top: 15px; right: 36px; }
+                }
+                /* Swarm disclosure on task cards: borderless whitespace tree on the same card surface. */
+                .task-card-swarm {
+                    margin-top: -3px;
+                    margin-bottom: -5px;
+                }
+                .task-card-swarm-summary {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 8px;
+                    list-style: none;
+                    cursor: pointer;
+                    user-select: none;
+                    margin-inline: -8px;
+                    padding: 5px 8px;
+                    border-radius: 7px;
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: oklch(var(--bc) / .65);
+                    transition: background-color .12s ease, color .12s ease;
+                }
+                .task-card-swarm-summary::-webkit-details-marker { display: none; }
+                .task-card-swarm-summary:hover {
+                    background: var(--ov-shell-row-hover, var(--ov-hover-subtle, oklch(var(--bc) / .06)));
+                    color: oklch(var(--bc) / .92);
+                }
+                [data-ov-theme-layer="custom"] .task-card-swarm-summary { color: var(--ov-text-muted); }
+                [data-ov-theme-layer="custom"] .task-card-swarm-summary:hover { color: var(--ov-text); }
+                .task-card-swarm-summary:focus-visible,
+                .task-card-swarm-title:focus-visible {
+                    outline: 2px solid var(--ov-focus, oklch(var(--p)));
+                    outline-offset: -2px;
+                    border-radius: 7px;
+                }
+                .task-card-swarm-summary-text {
+                    display: inline-flex;
+                    align-items: center;
+                    flex-wrap: wrap;
+                    min-width: 0;
+                }
+                .task-card-swarm-sep {
+                    white-space: pre;
+                    opacity: .45;
+                }
+                .task-card-swarm-running {
+                    color: var(--ov-primary-action-color, oklch(var(--p)));
+                    font-weight: 500;
+                }
+                [data-ov-theme-layer="custom"] .task-card-swarm-running { color: var(--ov-link); }
+                .task-card-swarm-failed {
+                    color: oklch(var(--er));
+                    font-weight: 500;
+                }
+                [data-ov-theme-layer="custom"] .task-card-swarm-failed { color: var(--ov-error); }
+                .task-card-swarm-chevron {
+                    width: 14px;
+                    height: 14px;
+                    flex-shrink: 0;
+                    opacity: .5;
+                    transition: transform .15s ease, opacity .15s ease;
+                }
+                .task-card-swarm:not([open]) > .task-card-swarm-summary .task-card-swarm-chevron {
+                    transform: rotate(-90deg);
+                }
+                .task-card-swarm[open] > .task-card-swarm-summary .task-card-swarm-chevron,
+                .task-card-swarm-summary:hover .task-card-swarm-chevron {
+                    opacity: .85;
+                }
+                .task-card-swarm-list {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 1px;
+                    margin-top: 4px;
+                    margin-left: 4px;
+                    margin-right: -8px;
+                }
+                .task-card-swarm-row {
+                    display: flex;
+                    align-items: center;
+                    gap: 7px;
+                    min-height: 28px;
+                    padding: 4px 8px;
+                    border-radius: 7px;
+                    transition: background-color .12s ease;
+                }
+                .task-card-swarm-row:hover {
+                    background: var(--ov-shell-row-hover, var(--ov-hover-subtle, oklch(var(--bc) / .06)));
+                }
+                .task-card-swarm-row [data-task-state-icon] {
+                    width: 16px;
+                    height: 16px;
+                    flex-shrink: 0;
+                }
+                .task-card-swarm-row [data-task-state-icon] svg {
+                    width: 14px;
+                    height: 14px;
+                }
+                .task-card-swarm-title {
+                    flex: 1 1 0%;
+                    min-width: 0;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                    font-size: 13px;
+                    font-weight: 400;
+                    line-height: 1.35;
+                    color: oklch(var(--bc) / .88);
+                    text-decoration: none;
+                }
+                .task-card-swarm-row:hover .task-card-swarm-title {
+                    color: oklch(var(--bc));
+                }
+                [data-ov-theme-layer="custom"] .task-card-swarm-title { color: var(--ov-text); opacity: .88; }
+                [data-ov-theme-layer="custom"] .task-card-swarm-row:hover .task-card-swarm-title { opacity: 1; }
+                .task-card-swarm-actions {
+                    display: flex;
+                    align-items: center;
+                    gap: 12px;
+                    flex-shrink: 0;
+                }
+                .task-card-swarm-diff {
+                    font-size: 12px;
+                    font-weight: 500;
+                    text-decoration: none;
+                }
+                .task-card-swarm-diff:hover { text-decoration: underline; }
 				.drag-cursor-surface {
 					cursor: grab;
 				}

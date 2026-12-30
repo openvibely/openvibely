@@ -166,50 +166,68 @@
     function isSwarmChild(task) {
         return task.swarm && task.swarm !== 'swarm_parent';
     }
-    function swarmProgress(children) {
-        const count = status => children.filter(([,t]) => t.icon === status).length;
+    function swarmSummaryParts(children, dynamic) {
+        const countIcon = status => children.filter(([,t]) => t.icon === status).length;
+        const countStatus = status => children.filter(([,t]) => t.status === status).length;
         const workers = children.filter(([,t]) => t.swarm === 'worker').length;
-        const done = children.filter(([,t]) => t.status === 'completed').length;
-        const failed = children.filter(([,t]) => t.status === 'failed').length;
-        const waiting = count('blocked') + count('queued') + count('pending');
-        return `${workers} worker${workers === 1 ? '' : 's'} · ${done}/${children.length} done · ${count('running')} running · ${waiting} waiting` + (failed ? ` · ${failed} failed` : '');
+        const done = countStatus('completed');
+        const running = dynamic ? countIcon('running') : countStatus('running');
+        const waiting = dynamic ? countIcon('blocked') + countIcon('queued') + countIcon('pending') : 0;
+        const failed = dynamic ? countStatus('failed') : 0;
+        const blocked = dynamic ? 0 : countStatus('blocked') + countStatus('failed');
+        const parts = [
+            {text: `${workers} worker${workers === 1 ? '' : 's'}`},
+            {text: `${done}/${children.length} done`},
+        ];
+        if (running) parts.push({text: `${running} running`, cls: 'task-card-swarm-running'});
+        if (waiting) parts.push({text: `${waiting} waiting`});
+        if (failed) parts.push({text: `${failed} failed`, cls: 'task-card-swarm-failed'});
+        if (blocked) parts.push({text: `${blocked} blocked`, cls: 'task-card-swarm-failed'});
+        return parts;
+    }
+    function swarmProgress(children) {
+        return swarmSummaryParts(children, true).map(p => p.text).join(' · ');
     }
     function swarmDetails(card, children) {
         if (!children.length) return;
         const details = document.getElementById('live-swarm').content.firstElementChild.cloneNode(true);
-        const count = status => children.filter(([,t]) => t.status === status).length;
-        const workers = children.filter(([,t]) => t.swarm === 'worker').length;
-        details.querySelector('summary span').textContent = children.some(([, t]) => t.shared_worker) ? swarmProgress(children) : `${workers} workers · ${count('completed')}/${children.length} done · ${count('running')} running · ${count('blocked')+count('failed')} blocked`;
+        const dynamic = children.some(([, t]) => t.shared_worker);
+        const summaryText = details.querySelector('.task-card-swarm-summary-text');
+        summaryText.replaceChildren();
+        for (const [i, part] of swarmSummaryParts(children, dynamic).entries()) {
+            if (i) {
+                const sep = document.createElement('span');
+                sep.className = 'task-card-swarm-sep';
+                sep.setAttribute('aria-hidden', 'true');
+                sep.textContent = ' · ';
+                summaryText.append(sep);
+            }
+            const span = document.createElement('span');
+            if (part.cls) span.className = part.cls;
+            span.textContent = part.text;
+            summaryText.append(span);
+        }
+        const icons = document.getElementById('live-task-icons').content;
         const list = details.lastElementChild;
-        const [done, pending] = list.children;
+        const template = list.firstElementChild;
         list.replaceChildren();
-        for (const [index, [id,t]] of children.entries()) {
-            const item = (t.status === 'completed' ? done : pending).cloneNode(true);
-            const indicator = item.firstElementChild.lastElementChild;
-            const markers = item.firstElementChild;
-            markers.title = (t.status_label || 'pending').toLowerCase();
-            markers.setAttribute('aria-label', markers.title);
-            markers.replaceChildren(indicator);
-            if (index) markers.prepend(pending.firstElementChild.firstElementChild.cloneNode(true));
-            if (index < children.length-1) markers.prepend(done.firstElementChild.firstElementChild.cloneNode(true));
-            if (t.status !== 'completed') {
-                const color = {running:'text-primary',blocked:'text-error',failed:'text-error',cancelled:'text-warning'}[t.status];
-                if (color) indicator.classList.replace('text-base-content/35', color);
-                indicator.classList.toggle('bg-current', t.status === 'running');
+        for (const [id, t] of children) {
+            const item = template.cloneNode(true);
+            const iconKey = t.icon || 'pending';
+            const sourceIcon = icons.querySelector('[data-task-state="' + CSS.escape(iconKey) + '"]') || icons.querySelector('[data-task-state="pending"]');
+            if (sourceIcon) {
+                const icon = sourceIcon.cloneNode(true);
+                if (iconKey === 'queued' && t.status === 'pending' && t.icon === 'queued') icon.setAttribute('aria-label', 'Task state: ' + t.status_label);
+                item.querySelector('[data-task-state-icon]').replaceWith(icon);
             }
             const role = t.swarm === 'integrator' ? 'merger' : t.swarm;
-            item.querySelector('a').textContent = role === 'worker' ? t.title : role[0].toUpperCase()+role.slice(1);
-            // Only the completed sample includes a Diff control. Keep the title link in both rows.
-            const showDiff = !t.shared_worker && t.worktree_branch && ['running','completed','failed','blocked'].includes(t.status);
-            if (t.status === 'completed') {
-                if (!showDiff) item.lastElementChild.remove();
-            } else if (showDiff) {
-                item.append(done.lastElementChild.cloneNode(true));
-            }
+            item.querySelector('a.task-card-swarm-title').textContent = role === 'worker' ? t.title : role[0].toUpperCase() + role.slice(1);
+            const showDiff = !t.shared_worker && t.worktree_branch && ['running', 'completed', 'failed', 'blocked'].includes(t.status);
+            if (!showDiff) item.querySelector('.task-card-swarm-actions')?.remove();
             for (const link of item.querySelectorAll('a')) {
                 const path = link.getAttribute('href').replace('__task__', encodeURIComponent(id));
-                link.setAttribute('href',path);
-                link.setAttribute('hx-get',path);
+                link.setAttribute('href', path);
+                link.setAttribute('hx-get', path);
             }
             list.append(item);
         }
