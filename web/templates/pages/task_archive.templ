@@ -523,6 +523,7 @@ templ archiveScript() {
 			}
 			function grouped() { return key === 'server' || key === 'project'; }
 			function sort() {
+				if (menu.matches(':popover-open')) menu.hidePopover();
 				if (key === 'date' || key === 'expires') dateDesc = desc;
 				mobile.value = key+(desc ? '-desc' : '');
 				for (const button of headings) {
@@ -575,19 +576,24 @@ templ archiveScript() {
 				const term = search.value.trim().toLowerCase();
 				const now = Date.now(), today = localDay(new Date(now));
 				const active = fields.filter(field => field.value);
+				let visibilityChanged = false;
 				visible = rows.filter(item => {
 					updateDates(item,today,now);
-					item.row.hidden = !item.task.toLowerCase().includes(term) || !active.every(({dataset,value}) => {
+					const hidden = !item.task.toLowerCase().includes(term) || !active.every(({dataset,value}) => {
 						if (dataset.filter === 'expires') return item.expires-now <= Number(value)*day;
 						if (dataset.filter !== 'date') return filterValue(item,dataset.filter) === value;
 						if (value === 'today') return item.dateDay === today;
 						const days = Number(value);
 						return days < 0 ? now-item.date > -days*day : now-item.date <= days*day;
 					});
-					if (!keepSelection || item.row.hidden) item.check.checked = false;
-					return !item.row.hidden;
+					if (hidden !== item.row.hidden) {
+						visibilityChanged = true;
+						item.row.hidden = hidden;
+					}
+					if (!keepSelection || hidden) item.check.checked = false;
+					return !hidden;
 				});
-				if (menuRow?.hidden && menu.matches(':popover-open')) menu.hidePopover();
+				if (visibilityChanged && menu.matches(':popover-open')) menu.hidePopover();
 				find('[data-empty]').hidden = !!visible.length;
 				find('nav [aria-current] span').textContent = visible.length === rows.length ? rows.length : `${visible.length} of ${rows.length}`;
 				find('[data-kanban-search-status]').textContent = `${visible.length} matching tasks`;

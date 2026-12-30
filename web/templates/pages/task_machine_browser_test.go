@@ -193,7 +193,20 @@ func TestBrowserFunctional_TaskArchiveDateRefresh(t *testing.T) {
 			clock += 60000;
 			tick();
 			if (!q('[data-id=leaving]').hidden || menu.matches(':popover-open') || trigger.getAttribute('aria-expanded') !== 'false') return 'stale row menu';
-			q('[data-id=remaining] [data-more]').click();
+			// Oldest first puts the expiring row above the menu's task.
+			clock -= 60000;
+			tick();
+			q('[data-sort=date]').click();
+			const remaining = q('[data-id=remaining] [data-more]');
+			remaining.click();
+			tick();
+			if (!menu.matches(':popover-open')) return 'unchanged rows closed menu';
+			const top = remaining.getBoundingClientRect().top;
+			clock += 60000;
+			tick();
+			if (remaining.getBoundingClientRect().top >= top) return 'row did not move up';
+			if (menu.matches(':popover-open') || remaining.getAttribute('aria-expanded') !== 'false') return 'misaligned row menu';
+			remaining.click();
 			q('[data-row-action=purge]').click();
 			q('[data-confirm-purge]').click();
 			if (q('[data-archive-request] input[name=task_id]')?.value !== 'remaining') return 'wrong purge target';
