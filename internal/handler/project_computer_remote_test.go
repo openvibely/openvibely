@@ -15,7 +15,6 @@ import (
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
-	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
@@ -292,7 +291,11 @@ func TestRemoteProjectGitHubSelection(t *testing.T) {
 	hub, app := setupHubHandler(t)
 	srv, _, host := fakeRemoteOV(t, "secret")
 	stores := host.remoteExecutor.Stores
-	db := stores.ChannelConnections.(*sqlite.ChannelStore)
+	db := stores.ChannelConnections.(interface {
+		persistence.ChannelStore
+		SaveGitHubCredential(context.Context, persistence.GitHubCredential) error
+		SelectedGitHub(context.Context, string) (string, error)
+	})
 	github := service.NewGitHubService(stores.Settings, "", "", "", "")
 	router := service.NewChannelMessageRouter(stores.ChannelTargets, stores.Settings)
 	router.ConfigureConnections(db, nil, db.Authorize)

@@ -145,7 +145,9 @@ func TestOrganizationResourceIsolation(t *testing.T) {
 	git, err := github.GetOwn(a)
 	require.NoError(t, err)
 	require.Empty(t, git.PAT)
-	schedule := &models.Schedule{TaskID: task.ID, RunAt: time.Now(), Enabled: true, RepeatType: "once", RepeatInterval: 1}
+	scheduled := &models.Task{ProjectID: task.ProjectID, Title: "Scheduled", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+	require.NoError(t, tasks.Create(shared, scheduled))
+	schedule := &models.Schedule{TaskID: scheduled.ID, RunAt: time.Now(), Enabled: true, RepeatType: "once", RepeatInterval: 1}
 	require.NoError(t, NewScheduleRepo(db).Create(shared, schedule))
 	hook := &models.WebhookEndpoint{ProjectID: "p2", Name: "hook", Enabled: true, DefaultPriority: 2}
 	hooks := NewWebhookRepo(db)
@@ -195,7 +197,7 @@ func TestOrganizationResourceIsolation(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, results)
 		require.Zero(t, total)
-		changed, err := NewScheduleRepo(db).UpdateNextRunIfCurrent(ctx, schedule.ID, task.ID, schedule.NextRun, nil)
+		changed, err := NewScheduleRepo(db).UpdateNextRunIfCurrent(ctx, schedule.ID, scheduled.ID, schedule.NextRun, nil)
 		require.NoError(t, err)
 		require.False(t, changed)
 		value, err := settings.Get(ctx, "github_auth_mode")
@@ -255,6 +257,7 @@ func TestOrganizationResourceIsolation(t *testing.T) {
 	rows, err := NewUpcomingRepo(db).ListWaitingActiveTasks(shared, models.AllProjectsID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
+	require.Equal(t, task.ID, rows[0].Task.ID)
 	require.ErrorIs(t, tasks.Create(a, &models.Task{Title: "foreign", Category: models.CategoryActive, ProjectID: "default", AgentID: &second.ID}), persistence.ErrProjectDenied)
 	_, err = db.Exec(`UPDATE tasks SET agent_id=? WHERE id=?`, first.ID, task.ID)
 	require.NoError(t, err)
