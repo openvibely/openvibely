@@ -19,6 +19,16 @@ type jsonPreviewNode struct {
 	Branch             bool
 }
 
+// fileJSONObjectKeyLabel formats an object member name for display. Quoted JSON
+// preserves leading, trailing, and repeated spaces that HTML would collapse.
+func fileJSONObjectKeyLabel(key string) string {
+	quoted, err := json.Marshal(key)
+	if err != nil {
+		return key
+	}
+	return string(quoted)
+}
+
 // encoding/json replaces unpaired UTF-16 escapes with U+FFFD, making them
 // indistinguishable from a real replacement character. Keep the source view
 // in that case, including when the escape occurs in an object key.
@@ -101,6 +111,7 @@ func fileJSONPreview(content string) (jsonPreviewNode, bool) {
 				if !ok {
 					return n, false
 				}
+				key = fileJSONObjectKeyLabel(key)
 			}
 			child, ok := read(key, depth+1)
 			if !ok {
