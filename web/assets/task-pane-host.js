@@ -98,13 +98,21 @@
             server.querySelector('.chat-custom-select-label').textContent = serverName;
         }
     }
+    function taskRow(id) {
+        return document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]');
+    }
     function openingTaskServer(ref, row, task) {
         // A direct link can precede its sidebar metadata. Leave the generic
         // placeholder in that case until the owner confirms move eligibility.
         if ((!row && !task) || row?.hasAttribute('data-task-fixed-server') || task?.swarm || task?.parent) return '';
-        const server = window.pendingTaskServer?.(ref.task_id) || /^r-([0-9a-f]{16})-/.exec(ref.project_id)?.[1];
-        const machines = document.querySelectorAll('[data-project-catalog-servers] option');
-        if (server && server !== 'local') return Array.from(machines).find(el => el.value === server)?.textContent || task?.machine;
+        const owner = /^r-([0-9a-f]{16})-/.exec(ref.project_id)?.[1];
+        const server = window.pendingTaskServer?.(ref.task_id) || row?._ovTaskServerHint;
+        const machines = Array.from(document.querySelectorAll('[data-project-catalog-servers] option'));
+        const name = id => machines.find(el => el.value === id)?.textContent;
+        if (server === 'local' && owner) return 'Local';
+        const selectedName = server && name(server);
+        if (selectedName) return selectedName;
+        if (owner) return name(owner) || task?.machine;
         return (window._taskHasRemoteServers ?? machines.length) ? 'Local' : '';
     }
     function showLoading(pane, task) {
@@ -118,7 +126,7 @@
             pane.element.replaceChildren(spinner);
             return;
         }
-        const row = document.querySelector('[data-task-list-row="' + CSS.escape(pane.ref.task_id) + '"]');
+        const row = taskRow(pane.ref.task_id);
         const shell = clonePane(openingTaskServer(pane.ref, row, task));
         const {root} = shell;
         // Document handlers must not treat the opening pane as a live thread.
@@ -832,6 +840,11 @@
                     for (const pane of panes.values()) {
                         if (!pane.element.hidden && !visibleIDs.has(pane.ref.task_id)) {
                             window.openVibelyThreadPositions?.remember(pane.element);
+                            // Keep a sizing hint only for the lifetime of the sidebar row.
+                            // The next pane response still owns the actual destination.
+                            const selected = pane.element.querySelector('[data-composer-server]')?.dataset.currentValue;
+                            const row = selected && taskRow(pane.ref.task_id);
+                            if (row) row._ovTaskServerHint = selected;
                         }
                     }
                     if (changedSelection || restoreViews) {
