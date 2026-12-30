@@ -24,6 +24,20 @@ func TestGitHubSenderUpgradeAndFeedback(t *testing.T) {
 		require.NoError(t, auth.UpsertAuthorizedActor(owner, &models.GitHubAuthorizedActor{GitHubLogin: login}))
 	}
 	bindTestGitHubReviewer(t, db, "default", "reviewer", models.BootstrapUserID)
+	checkAssignee := func(login string, wantID int64, wantHost string, wantOK bool) {
+		t.Helper()
+		id, host, ok, err := auth.ResolveInboxAssignee(owner, "default", login)
+		require.NoError(t, err)
+		require.Equal(t, wantOK, ok)
+		require.Equal(t, wantID, id)
+		require.Equal(t, wantHost, host)
+	}
+	checkAssignee("@Reviewer", 123, "github.com", true)
+	checkAssignee("unmapped", 0, "", true)
+	checkAssignee("another", 0, "", false)
+	legacyID := int64(456)
+	require.NoError(t, auth.UpsertAuthorizedActor(owner, &models.GitHubAuthorizedActor{GitHubLogin: "unmapped", GitHubUserID: &legacyID}))
+	checkAssignee("unmapped", legacyID, "", true)
 	version := ""
 	save := func(edits ...channel.Edit) channel.Snapshot {
 		t.Helper()
@@ -49,6 +63,9 @@ func TestGitHubSenderUpgradeAndFeedback(t *testing.T) {
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "revise", AgentConfigID: agent.ID}
 	repo := NewGitHubPRFeedbackRepo(db)
 	mode("all")
+	checkAssignee("unmapped", legacyID, "", true)
+	checkAssignee("reviewer", 123, "github.com", true)
+	checkAssignee("another", 0, "", true)
 	for _, login := range []string{"unmapped", "another"} {
 		f.AuthorLogin = login
 		_, err := repo.RecordForwardedAndQueue(admission, f, input)
@@ -70,6 +87,7 @@ func TestGitHubSenderUpgradeAndFeedback(t *testing.T) {
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true}
 	inputs := NewThreadInputRepo(db)
 	mode("off")
+	checkAssignee("reviewer", 0, "", false)
 	require.ErrorIs(t, inputs.ClaimQueuedForTaskExecution(owner, input.ID, execution), persistence.ErrProjectDenied)
 	mode("list")
 	execution.ID = ""
