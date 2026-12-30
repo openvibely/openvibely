@@ -28,15 +28,18 @@ onmessage = event => {
     // Requests are {buffer, tsv, csv}; a bare ArrayBuffer is still accepted and parsed with SheetJS's guessed delimiter.
     const request = event.data && event.data.buffer ? event.data : {buffer: event.data};
     const bytes = new Uint8Array(request.buffer);
-    // Binary workbooks (ZIP/OLE containers, UTF-16 text) contain NUL bytes or fail strict UTF-8
-    // decoding. Other input is plain-text CSV/TSV, which must be decoded as UTF-8 explicitly
-    // because SheetJS otherwise treats the bytes as a legacy single-byte codepage.
+    // SheetJS handles UTF-16LE on the array path, but treats UTF-16BE as a legacy codepage.
+    const utf16be = bytes[0] === 0xfe && bytes[1] === 0xff;
     let text = null;
-    if (bytes.length && !bytes.includes(0)) {
-      try { text = new TextDecoder('utf-8', {fatal: true}).decode(bytes); } catch (_) { text = null; }
+    if (utf16be || (bytes.length && !bytes.includes(0))) {
+      try {
+        text = new TextDecoder(utf16be ? 'utf-16be' : 'utf-8', {fatal: true}).decode(bytes);
+      } catch (_) {
+        if (utf16be) throw new Error('The file appears to be damaged or incomplete.');
+      }
     }
     // Without an explicit separator SheetJS guesses one, so commas inside TSV values create extra columns.
-    // FS applies to every text path, including UTF-16 and NUL-containing TSV that falls through to the array path.
+    // FS applies to every text path, including UTF-16LE and NUL-containing TSV that falls through to the array path.
     const options = {bookVBA: false, cellHTML: false};
     if (request.tsv) options.FS = '\t';
     else if (request.csv && text && !/^sep=.[\r\n]/i.test(text) && consistentColumns(text, ',') &&
