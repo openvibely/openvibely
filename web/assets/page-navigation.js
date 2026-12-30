@@ -36,6 +36,8 @@
         gutter.querySelector('[data-task-change-activity]')?.parentElement.remove();
         gutter.querySelectorAll('ov-task-checklist, [data-composer-destination-picker]').forEach(el => el.remove());
         gutter.querySelector('ov-editor').setAttribute('disabled', '');
+        // Match the responsive width limits of Chat's project selector on the borrowed task button.
+        gutter.querySelector('[data-composer-server]').classList.add('min-w-0', 'max-w-[8rem]', 'sm:max-w-[200px]');
         window.openVibelyTaskPaneHost.showOpeningPickers(gutter, openingChatServer(url));
         gutter.querySelector('[data-task-server-picker]').removeAttribute('data-task-server-picker');
         frame.append(header.cloneNode(true), spinner, gutter);
