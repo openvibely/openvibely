@@ -409,9 +409,20 @@ func TestTaskChecklistBrowser(t *testing.T) {
  selectLines();sendQuote();
  check(/^> Quoted context\n> Old value: 10\n> New value: 20\n(> \n)?> End\n\ncompare$/.test(quoted),'partial quote '+quoted);
  form._submitQuotedMessage=submitQuote;
- selectLines();$('.ov-spark').click();choose('Add to checklist');$('.ov-mini [aria-label="Send message"]').click();
+ selectLines();$('.ov-spark').click();choose('Add to checklist');
+ const resizeDraft=$('.ov-mini ov-editor');
+ resizeDraft.value='Verify totals\nSecond line';
+ const beforeResizeRequests=requests;
+ // The headless fixture cannot reliably resize its own outer window.
+ // Dispatch the resize event to exercise the same popup handler.
+ window.dispatchEvent(new Event('resize'));
+ window.dispatchEvent(new Event('resize'));
+ check($('.ov-mini ov-editor')===resizeDraft && resizeDraft.value==='Verify totals\nSecond line' && $('.ov-mini .join button').textContent==='Add to checklist','resize discarded checklist draft');
+ check(requests===beforeResizeRequests && !s.edits.length,'resize submitted checklist draft');
+ $('.ov-mini [aria-label="Send message"]').click();
  await wait(()=>!s.busy && s.base.items.length===1,'save multiline selection');
  check(/^Old value: 10\nNew value: 20\n\n?End$/.test(s.base.items[0].content),'saved breaks');
+ check(s.base.items[0].note==='Verify totals\nSecond line','resize changed saved note');
  fixture.remove();$('.ov-list-row .btn').click();await wait(()=>!s.busy && !host.firstChild,'cleanup multiline');
  // A manual selection quotes just those words.
  const text=$('.chat-markdown li strong').firstChild;
@@ -468,8 +479,13 @@ func TestTaskChecklistBrowser(t *testing.T) {
  window.showToast=savedToast;
  form.dataset.handoffDestination='true';
  input.value='unrelated main draft';input.dispatchEvent(new Event('input',{bubbles:true}));
+ choose('Custom');
  pickFiles(transfer.files);
  check(uploads.length===1 && miniSend.disabled && action.disabled && !send().disabled,'upload not isolated');
+ window.dispatchEvent(new Event('resize'));
+ check($('.ov-mini ov-editor')===draft && draft.value==='Keep this draft' && action.textContent==='Custom','resize lost custom draft');
+ check(uploads.length===1 && miniSend.disabled && action.disabled,'resize restarted or unlocked pending upload');
+ choose('Explain');
  draft.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
  settleUpload(null);
  const retry=$('.ov-mini [data-attachment-retry]');
