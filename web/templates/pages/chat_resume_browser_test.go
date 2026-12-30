@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-failure", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
@@ -113,6 +113,10 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				if r.URL.Path == "/chat/attachments" {
 					uploads.Add(1)
 					if r.URL.Query().Get("project_id") == remoteID {
+						if mode == "attachment-failure" && uploads.Load() <= 3 {
+							http.Error(w, "Upload rejected", http.StatusServiceUnavailable)
+							return
+						}
 						fmt.Fprint(w, `{"session_id":"cloud-ready","attachments":[{"filename":"notes.txt","size":5}]}`)
 						return
 					}
@@ -354,7 +358,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("Forward restores Cloud", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
 					return
 				}
-				if mode == "attachment-reload" || mode == "attachment-conflict" || mode == "attachment-only" {
+				if mode == "attachment-failure" || mode == "attachment-reload" || mode == "attachment-conflict" || mode == "attachment-only" {
 					b.evaluate(`document.querySelector('#shared-chat-input').focus();'ready'`)
 					b.typeText("Review the attached notes")
 					if mode == "attachment-conflict" {
@@ -397,6 +401,29 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.waitFor("Local text restored", `document.querySelector('#shared-chat-input')?.value || ''`, "Review the attached notes")
 						b.waitFor("Local file restored", `document.querySelector('#shared-chat-form [data-pending-attachment]')?.dataset.pendingAttachmentFilename || ''`, "notes.txt")
 						require.Equal(t, int32(1), uploads.Load())
+						return
+					}
+					if mode == "attachment-failure" {
+						const pick = `document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'}}));'selected'`
+						const failed = `String(!!document.querySelector('#shared-chat-form [data-attachment-retry]:not([hidden])'))`
+						b.evaluate(pick)
+						b.waitFor("upload rejected", failed, "true")
+						b.reload()
+						b.waitFor("Local draft after failed move", `document.querySelector('#shared-chat-input,#message-input')?.value || ''`, "Review the attached notes")
+						require.Equal(t, "local-one", b.evaluate(`document.querySelector('#shared-chat-project')?.value || ''`))
+						require.Equal(t, "ready", b.evaluate(`document.querySelector('#shared-chat-form').elements.attachment_session_id.value`))
+						b.waitFor("picker ready", `String(!document.querySelector('#shared-chat-composer').inert)`, "true")
+						b.evaluate(pick)
+						b.waitFor("second rejection", failed, "true")
+						b.evaluate(`document.querySelector('#shared-chat-form [data-attachment-retry]').click();'retry'`)
+						b.waitFor("Cloud session", `document.querySelector('#shared-chat-form').elements.attachment_session_id.value`, "cloud-ready")
+						require.Equal(t, "Review the attached notes", b.evaluate(`sessionStorage.getItem('openvibely-chat-draft-`+remoteID+`')`))
+						require.Equal(t, "true", b.evaluate(`String(!sessionStorage.getItem('openvibely-chat-draft-local-one') && !sessionStorage.getItem('openvibely-chat-attachments-local-one'))`))
+						b.reload()
+						b.waitFor("Cloud reply after retry", `document.querySelector('#shared-chat-input')?.value || ''`, "Review the attached notes")
+						b.waitFor("Cloud file after retry", `document.querySelector('#shared-chat-form [data-pending-attachment]')?.dataset.pendingAttachmentFilename || ''`, "notes.txt")
+						require.Equal(t, remoteID, b.evaluate(`document.querySelector('#shared-chat-project').value`))
+						require.Equal(t, int32(4), uploads.Load())
 						return
 					}
 					b.reload()

@@ -1386,6 +1386,7 @@
                     uploadJobs.delete(uploadKey);
                     if (destinationAttachmentController) destinationAttachmentController.abort();
                     destinationAttachments = [];
+                    pendingChatMove = null;
                     attachmentRetry.hidden = true;
                     setAttachmentsPending(false);
 					if (preview) preview.classList.add('hidden');
@@ -1409,6 +1410,7 @@
                 }
                 var destinationAttachmentController = null;
                 var destinationUploadID;
+                var pendingChatMove = null;
                 function attachmentRows() {
                     return Array.from(listContainer?.querySelectorAll('[data-pending-attachment]') || [], row => ({
                         filename: row.dataset.pendingAttachmentFilename, size: Number(row.dataset.pendingAttachmentSize),
@@ -1517,9 +1519,10 @@
                     var controller = destinationAttachmentController = new AbortController();
                     if (!retry) destinationUploadID = newUploadID();
                     var entries = destinationAttachments.slice();
-                    var destination = chosenProject();
+                    const move = pendingChatMove;
+                    var destination = move?.project || chosenProject();
                     const sourceKey = sharedChat && chatAttachmentKey(form.dataset.attachmentProject);
-                    const sourceSession = sessionInput.value || entries[0]?.session_id;
+                    const sourceSession = move?.session || sessionInput.value || entries[0]?.session_id;
                     attachmentRetry.hidden = true;
                     setAttachmentsPending(true);
                     // Never submit the previous server's session, even while a transfer fails.
@@ -1543,6 +1546,14 @@
                         if (!response.ok) throw new Error('Could not upload attachments');
                         var result = await response.json();
                         if (generation !== attachmentUploadGeneration || !form.isConnected) return;
+                        if (move) {
+                            if (!result.session_id || result.attachments?.length !== entries.length || !move.ready()) {
+                                throw new Error('Attachment move could not be confirmed');
+                            }
+                            pendingChatMove = null;
+                            uploadedForProject = destination;
+                            move.commit();
+                        }
                         destinationAttachments = result.attachments.map(function(attachment, index) {
                             attachment.file = files[index];
                             return attachment;
@@ -1559,6 +1570,7 @@
                         setAttachmentsPending(false);
                     } catch (error) {
                         if (generation !== attachmentUploadGeneration || !form.isConnected) return;
+                        attachmentRetry.textContent = move ? 'Attachment transfer failed — Retry' : 'Attachments unavailable — Retry';
                         attachmentRetry.hidden = false;
                         setAttachmentsPending(true);
                     }
@@ -1950,12 +1962,38 @@
                         syncProjectLabel();
                         return;
                     }
-                    if (newTask && !serverSelect) rememberProjectServer(e.detail.value);
-                    if (destinationStorageKey && usableDestination(e.detail.value)) {
-                        try { localStorage.setItem(destinationStorageKey, e.detail.value); } catch (_) {}
+                    const project = e.detail.value;
+                    const source = projectInput.value;
+                    if (sharedChat && source && destinationAttachments.length) {
+                        if (!usableDestination(project) || project === source) {
+                            syncProjectLabel();
+                            if (pendingChatMove && project === source) {
+                                pendingChatMove = null;
+                                transferDestinationAttachments();
+                            }
+                            return;
+                        }
+                        if (!chatDraftAt(project)) {
+                            // Keep the editor, URL and saved draft on the source until the
+                            // destination acknowledges every file. Retry uses the same target.
+                            pendingChatMove = {
+                                project, session: pendingChatMove?.session || sessionInput.value,
+                                ready: () => projectInput.value === source && usableDestination(project) && !chatDraftAt(project),
+                                commit: () => selectDestination(project)
+                            };
+                            transferDestinationAttachments();
+                            return;
+                        }
+                    }
+                    selectDestination(project);
+                });
+                function selectDestination(project) {
+                    if (newTask && !serverSelect) rememberProjectServer(project);
+                    if (destinationStorageKey && usableDestination(project)) {
+                        try { localStorage.setItem(destinationStorageKey, project); } catch (_) {}
                     }
                     recoveringDestination = false;
-                    projectInput.value = e.detail.value;
+                    projectInput.value = project;
 					projectInput.dispatchEvent(new Event('change', {bubbles: true}));
 					if (!projectSendPending) return;
 					projectSendPending = false;
@@ -1969,7 +2007,7 @@
                     }
                     readyObserver.observe(form, {attributes:true, attributeFilter:['data-destination-catalog-pending', 'data-destination-models-pending', 'data-destination-attachments-pending']});
                     resumeDestinationSend();
-				});
+                }
                 function rememberProjectServer(value) {
                     var server = projectSelect.parentElement.querySelector('li[data-value="' + CSS.escape(value) + '"]')?.dataset.destinationServer;
                     if (server && usableDestination(value)) window.saveTaskServer?.('', server);
