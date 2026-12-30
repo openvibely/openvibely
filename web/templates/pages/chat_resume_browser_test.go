@@ -20,7 +20,7 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-solo", "cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "sidebar-local", "sidebar-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-reopen-clear", "attachment-picker-clear", "attachment-initial-retry", "attachment-initial-evicted", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-remote-only", "cold-solo", "cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "sidebar-local", "sidebar-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-reopen-clear", "attachment-picker-clear", "attachment-initial-retry", "attachment-initial-evicted", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := strings.HasPrefix(mode, "cold-")
 			direct := mode == "cold-local" || mode == "cold-solo"
@@ -40,6 +40,11 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 			const remoteID = "r-1234567890abcdef-remote-one"
 			projects := []models.Project{{ID: "local-one", Name: "Project"}, {ID: remoteID, Name: "Project"}}
 			group := layout.SharedProject{ID: groupID, Name: "Project", Members: []layout.SharedMember{{ID: "local-one", Name: "Project", Machine: "Local"}, {ID: remoteID, Name: "Project", Machine: "Oldmac"}}}
+			if mode == "cold-remote-only" {
+				projects[0].ID = "r-abcdefabcdefabcd-first"
+				group.Members[0].ID = projects[0].ID
+				group.Members[0].Machine = "Studio"
+			}
 			if mode == "cold-solo" {
 				projects = projects[:1]
 				group.Members = group.Members[:1]
@@ -214,7 +219,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					selected = remoteID
 				}
 				b.waitFor("seed page ready", `document.title`, "Seed conversation")
-				if mode != "sidebar-local" {
+				if mode != "sidebar-local" && mode != "cold-remote-only" {
 					b.evaluate(fmt.Sprintf(`localStorage.setItem(%q, %q); 'seeded'`, "ov.composer.destination."+groupID, selected))
 				}
 				if mode == "independent-tabs" {
@@ -230,10 +235,16 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.click(`a[data-nav-base="/chat"]`)
 					}
 					b.waitFor("loading frame", `String(!!document.querySelector('[data-chat-opening] ov-editor')?.offsetWidth)`, "true")
-					b.evaluate(`const frame=document.querySelector('[data-chat-opening]');window.editorBefore=frame.querySelector('ov-editor');window.formBefore=editorBefore.closest('form');window.triggerBefore=frame.querySelector('[aria-controls="chat-actions-menu"]');window.bounds=el=>[el.offsetWidth,el.getBoundingClientRect().left,el.getBoundingClientRect().top].join(',');window.modelLeft=()=>formBefore.querySelector('.chat-model-select').getBoundingClientRect().left-formBefore.getBoundingClientRect().left;window.loadingLeft=modelLeft();window.originalBounds=bounds(formBefore)+' '+bounds(triggerBefore);'saved'`)
+					b.evaluate(`const frame=document.querySelector('[data-chat-opening]');window.editorBefore=frame.querySelector('ov-editor');window.formBefore=editorBefore.closest('form');window.triggerBefore=frame.querySelector('[aria-controls="chat-actions-menu"]');window.bounds=el=>[el.offsetWidth,el.getBoundingClientRect().left,el.getBoundingClientRect().top].join(',');window.modelLeft=(form=formBefore)=>form.querySelector('.chat-model-select').getBoundingClientRect().left-form.getBoundingClientRect().left;window.loadingLeft=modelLeft();window.originalBounds=bounds(formBefore)+' '+bounds(triggerBefore);'saved'`)
 					require.Equal(t, "true", b.evaluate(`String(!!triggerBefore && !!editorBefore.closest('[inert]') && !frame.querySelector('ov-task-checklist,[data-task-change-activity],[data-breadcrumb-title],[data-composer-changes-action]'))`))
 					if !direct {
 						release <- struct{}{}
+					}
+					if mode == "cold-remote-only" {
+						b.waitFor("server choice required", `document.querySelector('#shared-chat-form .chat-model-select')?.offsetWidth ? document.querySelector('#shared-chat-form .chat-project-select').innerText.trim() : ''`, "Select a server")
+						b.evaluate(`window.loadedLeft=modelLeft(document.querySelector('#shared-chat-form')); 'measured'`)
+						require.Equal(t, "true", b.evaluate(`String(Math.abs(loadingLeft-loadedLeft)<1)`), b.evaluate(`JSON.stringify([loadingLeft,loadedLeft])`))
+						return
 					}
 					require.Eventually(t, func() bool { return requests.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
 					require.Equal(t, b.evaluate(`originalBounds`), b.evaluate(`bounds(formBefore)+' '+bounds(triggerBefore)`))

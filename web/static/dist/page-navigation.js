@@ -14,7 +14,7 @@
         if (selected === scope) {
             try { selected = localStorage.getItem('ov.composer.destination.' + scope); } catch (_) {}
         }
-        return (copies.find(copy => copy.ID === selected) || copies.find(copy => !copy.ID.startsWith('r-')))?.Machine;
+        return (copies.find(copy => copy.ID === selected) || copies.find(copy => !copy.ID.startsWith('r-')))?.Machine || 'Select a server';
     }
     function showChatOpening(main, url) {
         const header = document.getElementById('ov-chat-loading-header')?.content.firstElementChild;
