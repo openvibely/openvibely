@@ -801,9 +801,10 @@ func TestTaskCard_HasMobileSafeActionsAndReadableText(t *testing.T) {
 		"w-11",
 		"pt-14",
 		"sm:pt-4",
-		"pr-0",
-		"sm:pr-24",
-		"lg:pr-12",
+		"task-card-content",
+		"task-card-menu-dropdown",
+		"task-card-delete-btn",
+		"mt-2",
 		"break-words",
 		"sm:truncate",
 		"line-clamp-3",
@@ -849,17 +850,20 @@ func TestTaskCard_SwarmAccordionIsFullWidthAndCollapsedByDefault(t *testing.T) {
 		t.Fatalf("render task card: %v", err)
 	}
 	body := buf.String()
-	if !strings.Contains(body, `<details class="group mt-3 w-full`) {
+	if !strings.Contains(body, `<details class="task-card-swarm w-full">`) {
 		t.Fatalf("expected swarm accordion to render full-width details container, got %s", body)
 	}
-	if strings.Contains(body, `<details class="group mt-3 w-full rounded-xl border border-base-300 bg-base-200/45 text-xs shadow-inner overflow-hidden" open`) {
+	if strings.Contains(body, `<details class="task-card-swarm w-full" open`) {
 		t.Fatalf("expected swarm accordion to be collapsed by default, got %s", body)
 	}
 	if !strings.Contains(body, "1 worker") || !strings.Contains(body, "1/1 done") {
 		t.Fatalf("expected existing swarm summary labels in accordion header, got %s", body)
 	}
-	if !strings.Contains(body, `role="img" aria-label="completed" title="completed"`) || strings.Contains(body, `>completed<`) {
-		t.Fatal("expected completed status only on the worker icon")
+	if strings.Contains(body, "0 running") || strings.Contains(body, "0 waiting") || strings.Contains(body, "0 blocked") {
+		t.Fatalf("expected zero counts to be omitted from swarm summary, got %s", body)
+	}
+	if !strings.Contains(body, `data-task-state-icon data-task-state="completed"`) || strings.Contains(body, `>completed<`) {
+		t.Fatal("expected completed status icon only on the worker row")
 	}
 }
 
