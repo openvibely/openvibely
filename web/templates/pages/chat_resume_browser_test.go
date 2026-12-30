@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "existing-legacy", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "existing-legacy", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
@@ -120,7 +120,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					case <-time.After(10 * time.Second):
 					}
 				}
-				hasHistory := cold || (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || cached || (id == remoteID && mode != "reopen-empty-cloud" && !movingDraft)
+				hasHistory := cold || (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || cached || (id == remoteID && mode != "reopen-empty-cloud" && mode != "reopen-cleared" && !movingDraft)
 				if cached && id != groupID && r.Header.Get("HX-Target") == "main-content" {
 					select {
 					case <-r.Context().Done():
@@ -337,7 +337,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					require.Equal(t, mode == "draft-back", restoredFromServer.Load())
 					return
 				}
-				if mode == "reopen" || mode == "reopen-evicted" || mode == "reopen-cloud" || mode == "reopen-empty-cloud" {
+				if mode == "reopen" || mode == "reopen-evicted" || mode == "reopen-cloud" || mode == "reopen-empty-cloud" || mode == "reopen-cleared" {
 					b.evaluate(`document.getElementById('shared-chat-input').focus();'ready'`)
 					b.typeText("Unsent local message")
 					b.waitFor("local draft typed", `document.getElementById('shared-chat-input').value`, "Unsent local message")
@@ -346,7 +346,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					if mode == "reopen-evicted" {
 						b.evaluate(`window.openVibelyThreadCache.clear();'cleared'`)
 					}
-					if mode == "reopen-cloud" || mode == "reopen-empty-cloud" {
+					if mode == "reopen-cloud" || mode == "reopen-empty-cloud" || mode == "reopen-cleared" {
 						b.evaluate(`localStorage.setItem('ov.composer.destination.` + groupID + `','` + remoteID + `');'cloud'`)
 					}
 					b.evaluate(`window.openVibelyNavigate('/chat?project_id=` + groupID + `');'reopening'`)
@@ -356,11 +356,31 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						return
 					}
 					b.waitFor("empty Chat ready", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
-					if mode == "reopen-empty-cloud" {
+					if mode == "reopen-empty-cloud" || mode == "reopen-cleared" {
 						require.Equal(t, remoteID, b.evaluate(`document.getElementById('shared-chat-project').value`))
 						require.Empty(t, b.evaluate(`document.getElementById('shared-chat-input').value`))
 						b.evaluate(`document.getElementById('shared-chat-input').focus();'ready'`)
 						b.typeText("Unsent Cloud message")
+						if mode == "reopen-cleared" {
+							b.evaluate(`window.cloudForm=document.getElementById('shared-chat-form');
+                                window.pickServer=id=>document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:id}}));
+                                pickServer('local-one');'selected'`)
+							b.waitFor("Local draft", `document.getElementById('shared-chat-input').value`, "Unsent local message")
+							b.evaluate(`const input=document.getElementById('shared-chat-input');input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));pickServer('` + remoteID + `');'selected'`)
+							b.waitFor("Cloud draft", `document.getElementById('shared-chat-input').value`, "Unsent Cloud message")
+							b.evaluate(`window.openVibelyNavigate('/tasks/new?project_id=` + groupID + `');'leaving'`)
+							b.waitFor("new task", `String(!!document.getElementById('task-thread-form'))`, "true")
+							b.evaluate(`localStorage.setItem('ov.composer.destination.` + groupID + `','local-one');window.openVibelyNavigate('/chat?project_id=` + groupID + `');'opening'`)
+							b.waitFor("Local ready", `String(document.querySelector('#shared-chat-composer')?.inert === false && document.getElementById('shared-chat-project').value==='local-one')`, "true")
+							require.Empty(t, b.evaluate(`document.getElementById('shared-chat-input').value`))
+							require.Equal(t, "true", b.evaluate(`String(document.getElementById('shared-chat-form')===localForm)`))
+							require.Equal(t, "Unsent Cloud message", b.evaluate(`cloudForm.querySelector('ov-editor').value`))
+							// A clear in another view must also survive live restoration.
+							b.evaluate(`localStorage.removeItem('chat-draft-` + remoteID + `');pickServer('` + remoteID + `');'selected'`)
+							b.waitFor("Cloud restored", `String(document.getElementById('shared-chat-form')===cloudForm)`, "true")
+							require.Empty(t, b.evaluate(`document.getElementById('shared-chat-input').value`))
+							return
+						}
 						for _, draft := range []struct{ project, text string }{{"local-one", "Unsent local message"}, {remoteID, "Unsent Cloud message"}} {
 							b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + draft.project + `'}}));'selected'`)
 							b.waitFor("selected destination", `document.getElementById('shared-chat-project').value`, draft.project)

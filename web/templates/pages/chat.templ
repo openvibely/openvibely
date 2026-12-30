@@ -1863,13 +1863,28 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 var editor = form.querySelector('#shared-chat-input');
                 var drafts = window.ovChatDrafts;
                 var savedKey;
+                var savedText = '';
                 function saveDraft() {
                     var key = drafts.key(destination.value);
                     var text = editor.value;
+                    if (key === savedKey && text === savedText) return;
                     if (!drafts.save(key, text)) return;
                     if (savedKey && savedKey !== key) drafts.removeIfUnchanged(savedKey, text);
                     savedKey = key;
+                    savedText = text;
                 }
+                // Another view can edit or clear the reply while this form is parked.
+                // Leave unsaved edits alone if storage failed or is unavailable.
+                root._resumeChat = function() {
+                    if (editor.value !== savedText) return;
+                    var key = drafts.key(destination.value);
+                    if (!key) return;
+                    try { var text = localStorage.getItem(key) || ''; } catch (_) { return; }
+                    if (text === editor.value) return;
+                    savedKey = key;
+                    savedText = editor.value = text;
+                    editor.dispatchEvent(new Event('input', {bubbles:true}));
+                };
                 editor.addEventListener('input', saveDraft);
                 destination.addEventListener('change', function() {
                     if (editor.value && destination.value && savedKey !== drafts.key(destination.value)) {
@@ -1918,15 +1933,26 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 var pickedProject = '';
                 var canOpen;
                 form._openChatDestination = function(project, usableDestination) {
-                    if (!emptyProject || hasDraft() || project === destination.value) return false;
+                    if (!emptyProject || project === destination.value) return false;
+                    if (hasDraft()) {
+                        // Independent replies keep their own editors. A transferable draft
+                        // or pending uploads still follow the normal destination change.
+                        if (hasAttachments() || !drafts.read(project, root.dataset.projectId) ||
+                            !window.restoreEmptyChat?.(root, project)) return false;
+                        try { localStorage.setItem('ov.composer.destination.' + root.dataset.projectId, project); } catch (_) {}
+                        rememberDestination(project);
+                        return true;
+                    }
                     pickedProject = project;
                     canOpen = usableDestination;
                     resumeConversation();
                     return true;
                 };
                 function hasDraft() {
-                    return !!form.querySelector('ov-editor')?.value.trim() ||
-                        !!form.querySelector('[data-pending-attachment]') ||
+                    return !!editor.value.trim() || hasAttachments();
+                }
+                function hasAttachments() {
+                    return !!form.querySelector('[data-pending-attachment]') ||
                         !!form.querySelector('[data-pasted-text-cards]')?.children.length ||
                         form.dataset.destinationAttachmentsPending === 'true';
                 }
@@ -1984,22 +2010,20 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                                 if (!existing && !doc.querySelector('#shared-chat-root')) { invalid = true; return false; }
                                 if (pickedProject) {
                                     try { localStorage.setItem('ov.composer.destination.' + root.dataset.projectId, project); } catch (_) {}
-                                }
-                                if (existing) {
                                     // Park the outgoing form with its original models and controls.
-                                    if (pickedProject) {
-                                        pickedProject = '';
-                                        checked = emptyProject;
-                                        showComposer();
-                                    }
-                                    return true;
-                                }
-                                emptyProject = project;
-                                if (pickedProject) {
                                     pickedProject = '';
+                                    checked = destination.value;
+                                    showComposer();
+                                    if (existing) return true;
+                                    if (window.restoreEmptyChat?.(root, project)) {
+                                        rememberDestination(project);
+                                        return false;
+                                    }
+                                    checked = project;
                                     destination.value = project;
                                     destination.dispatchEvent(new Event('change', {bubbles:true}));
-                                }
+                                } else if (existing) return true;
+                                emptyProject = project;
                                 rememberDestination(project);
                                 showComposer();
                                 if (!restored && !window.restoreEmptyChat?.(root)) restoreDraft();

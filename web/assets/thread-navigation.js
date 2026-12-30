@@ -183,7 +183,7 @@
             restore() {
                 main.append(...slot.childNodes);
                 host.remove();
-                main.querySelector('#chat-page-root')?._resumeChat?.();
+                main.querySelector('#chat-page-root, #shared-chat-root')?._resumeChat?.();
                 restorePositions(main);
                 if (!main.querySelector('#chat-page-root')) window._initThreadStreaming?.();
                 main.querySelectorAll('[data-task-workspace-root]').forEach(root => root.dispatchEvent(new Event('task-pane-visibility')));
@@ -212,27 +212,29 @@
     }
     // A shared empty draft belongs to a specific copy, never the unresolved
     // workspace URL. Fresh workspace visits must still follow the latest preference.
-    function chatKey(main) {
+    function chatKey(main, destination) {
         const view = main.querySelector(':scope > #chat-page-root, :scope > #shared-chat-root');
         if (!view || view.hasAttribute('data-chat-resolving')) return null;
         const url = new URL('/chat', location.origin);
         url.searchParams.set('project_id', view.dataset.projectId);
         if (view.id === 'shared-chat-root') {
-            const project = view.querySelector('#shared-chat-project')?.value;
+            const project = destination || view.querySelector('#shared-chat-project')?.value;
             if (!project) return null;
             url.searchParams.set('chat_project', project);
         }
         return key(url);
     }
     // The generic Chat URL has no owner until the destination check finishes.
-    window.restoreEmptyChat = function(root) {
+    window.restoreEmptyChat = function(root, destination) {
         const main = root.parentElement;
         if (main?.id !== 'main-content') return false;
-        const id = chatKey(main);
+        const id = chatKey(main, destination);
         trimRendered();
         const page = rendered.get(id);
         if (!page) return false;
         rendered.delete(id);
+        // A picker switch leaves a usable outgoing form. A fresh visit only has a loading shell.
+        if (destination) parkOutgoing(main);
         htmx.swap(main, '', {swapStyle:'innerHTML', settleDelay:0});
         page.restore();
         window.openVibelyRequestComposerFocus?.({root:main, reason:'history-restore', force:true});
