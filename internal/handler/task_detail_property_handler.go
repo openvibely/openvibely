@@ -266,6 +266,13 @@ var actGitTargets = defineAction("task.git-targets", func(h *Handler, ctx contex
 })
 
 // GetGitTargets resolves repository names for task, schedule and webhook editors.
+// @Summary List repository and branch defaults for task Git automation
+// @Tags tasks
+// @Produce json
+// @Param project_id query string true "Project ID"
+// @Param task_id query string false "Task ID"
+// @Success 200 {object} gitTargets
+// @Router /api/tasks/git-targets [get]
 func (h *Handler) GetGitTargets(c echo.Context) error {
 	id, err := h.getCurrentProjectID(c)
 	if err != nil {

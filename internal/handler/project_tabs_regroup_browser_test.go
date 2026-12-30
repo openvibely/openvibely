@@ -307,7 +307,8 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 			require.NotNil(t, remaining)
 			require.Equal(t, models.StatusCancelled, remaining.Status)
 		} else {
-			require.Nil(t, remaining, "bulk delete missed the local task")
+			require.NotNil(t, remaining)
+			require.NotNil(t, remaining.TrashedAt, "bulk delete missed the local task")
 		}
 		remaining, err = owner.taskRepo.GetByID(testOrgContext(t), remoteTask.ID)
 		require.NoError(t, err)
@@ -318,7 +319,8 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 			require.NotNil(t, remaining)
 			require.Equal(t, models.StatusCancelled, remaining.Status)
 		} else {
-			require.Nil(t, remaining, "bulk delete missed the remote task")
+			require.NotNil(t, remaining)
+			require.NotNil(t, remaining.TrashedAt, "bulk delete missed the remote task")
 		}
 	case <-time.After(50 * time.Second):
 		t.Fatal("browser timed out")

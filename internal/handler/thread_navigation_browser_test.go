@@ -167,11 +167,13 @@ window.addEventListener('DOMContentLoaded',function(){
    await checkToggle();
    assert(document.querySelectorAll('.stream-tool').length<40,'initial task page rendered offscreen tools');
    await window.materializeVirtualChatRows(view(),{renderLazy:false});
+   const initialURL=location.pathname+location.search;
    const originalPrompt=document.querySelector('.chat-bubble-user-msg').textContent;
    await openVibelyNavigateProject(%q);
    await until(()=>view()?.dataset.taskId===%q,'other thread');
    await fetch('/advance');
-   let warmURL=%q;
+   // Reuse the actual standalone URL, including any restored project and tab.
+   let warmURL=initialURL;
    for(let round=0;round<2;round++){
      document.documentElement.dataset.threadWidth=round===0?'focused':'full';
      // Hold the cached page's delayed initializer until the user has scrolled.
@@ -188,7 +190,7 @@ window.addEventListener('DOMContentLoaded',function(){
      if(round===1) window.releaseStandaloneThread(new URL(warmURL,location.href).pathname.split("/").pop());
      const beforeWarmParses=parsedSources;
      let done=false;
-     const warm=openVibelyNavigateProject(warmURL).then(()=>{done=true});
+     const warm=openVibelyNavigate(warmURL,warmURL).then(()=>{done=true});
      await until(()=>view()?.dataset.taskId===%q,'cached preview');
      assert(!done,'preview waited for network');
      await checkToggle();
@@ -257,7 +259,7 @@ window.addEventListener('DOMContentLoaded',function(){
    assert(document.querySelectorAll('.stream-tool').length<40,'history restoration rendered offscreen tools');
    await fetch('/browser-result?status=pass');
  })().catch(e=>fetch('/browser-result?status='+encodeURIComponent(e.stack||String(e))));
-});</script>`, "/tasks/"+other.ID, other.ID, path, large, task.ID, "/tasks/"+other.ID, other.ID)
+});</script>`, "/tasks/"+other.ID, other.ID, large, task.ID, "/tasks/"+other.ID, other.ID)
 	var threadRequests atomic.Int32
 	var warmRequests atomic.Int32
 	results := make(chan string, 1)
