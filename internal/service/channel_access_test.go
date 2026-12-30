@@ -28,6 +28,38 @@ func setTestMessageRule(t *testing.T, ctx context.Context, store any, project, i
 	t.Fatal("missing account")
 }
 
+func TestChannelAccessEmailTaskTitles(t *testing.T) {
+	h, ctx, p, cfg := newMailboxPollFixture(t)
+	db := h.env.ChannelConnections
+	nativePolicy(t, ctx, db, h.project.ID, "email", nativeMode("inbound.sender", "all"))
+	routes := db.(projectChannels)
+	rows, err := routes.ProjectChannels(ctx, h.project.ID, nil, true)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	rows[0].Routes = []models.ChannelRule{{Destination: "task", Priority: 2, Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}}}
+	_, err = routes.ProjectChannels(ctx, h.project.ID, rows, true)
+	require.NoError(t, err)
+
+	const sender = "newmail@example.com"
+	client := newFakeEmailIMAPClient(
+		testIMAPMessageWithBody(1, "Login broken", sender, "Cannot sign in"),
+		testIMAPMessageWithBody(2, "Checkout failed", sender, "Cannot pay"),
+		testIMAPMessageWithBody(3, "", sender, "No subject"),
+	)
+	h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
+	require.NoError(t, h.svc.pollOnce(context.WithValue(ctx, mailboxKey{}, p), cfg))
+	tasks, err := h.taskRepo.ListByProject(ctx, h.project.ID, "")
+	require.NoError(t, err)
+	require.Len(t, tasks, 3)
+	prompts := map[string]string{}
+	for _, task := range tasks {
+		prompts[task.Title] = task.Prompt
+	}
+	require.Equal(t, "[Email from: newmail@example.com]\n[Subject: Login broken]\n\nCannot sign in", prompts["Login broken"])
+	require.Contains(t, prompts["Checkout failed"], "Cannot pay")
+	require.Contains(t, prompts["[Email from: newmail@example.com]"], "No subject")
+}
+
 func TestChannelAccessMessageRules(t *testing.T) {
 	t.Run("mailbox", func(t *testing.T) {
 		h, ctx, p, cfg := newMailboxPollFixture(t)
@@ -42,6 +74,7 @@ func TestChannelAccessMessageRules(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, tasks, 1)
 		require.Equal(t, models.CategoryBacklog, tasks[0].Category)
+		require.Equal(t, "From [Email from: newmail@example.com]\n[Subject: shared]\n\nreceived request", tasks[0].Title)
 		require.Contains(t, tasks[0].Prompt, "received request")
 	})
 	t.Run("mentions", func(t *testing.T) {

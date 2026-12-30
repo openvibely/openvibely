@@ -169,6 +169,9 @@ func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channe
 			return failed(ErrTaskPromptRequired)
 		}
 		title := strings.ReplaceAll(rule.Title, "{{message}}", text)
+		if title == "" && e.Origin.Provider == "email" {
+			title = strings.TrimSpace(e.Origin.EmailSubject)
+		}
 		if title == "" {
 			title = strings.SplitN(text, "\n", 2)[0]
 		}
