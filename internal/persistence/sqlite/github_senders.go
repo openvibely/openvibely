@@ -73,6 +73,8 @@ func githubSenderPolicy(ctx context.Context, q sqlExecutor, project string) (cha
 	return rule, true, nil
 }
 
+// Resolve the same saved identity for issue scans, feedback admission and
+// queue rechecks, using the caller's transaction when one is already open.
 func githubSender(ctx context.Context, q sqlExecutor, project, login string) (channel.Member, bool, error) {
 	login = persistence.NormalizeGitHubLogin(login)
 	if login == "" {
@@ -82,18 +84,28 @@ func githubSender(ctx context.Context, q sqlExecutor, project, login string) (ch
 	if err != nil {
 		return channel.Member{}, false, err
 	}
-	if !scoped {
-		var allowed bool
-		err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM github_authorized_actors WHERE lower(github_login)=?)`, login).Scan(&allowed)
-		return channel.Member{}, allowed, err
+	if scoped {
+		m, ok := matchGitHubSender(rule, login)
+		if !ok || m.ID == "" || m.GitHubID != 0 {
+			return m, ok, nil
+		}
+		// A copied legacy login may have an ID only on its original actor record.
+		err = q.QueryRowContext(ctx, `SELECT coalesce(max(github_user_id),0) FROM github_authorized_actors WHERE lower(github_login)=?`, login).Scan(&m.GitHubID)
+		return m, err == nil, err
 	}
-	m, allowed := matchGitHubSender(rule, login)
-	return m, allowed, nil
+	m := channel.Member{ID: "@" + login}
+	err = q.QueryRowContext(ctx, `SELECT coalesce(b.external_user_id,a.github_user_id,0),coalesce(b.host,'')
+ FROM github_authorized_actors a LEFT JOIN github_reviewer_identities b ON b.actor_id=a.id AND b.project_id=? AND b.verified_by<>''
+ WHERE lower(a.github_login)=?`, project, login).Scan(&m.GitHubID, &m.GitHubScope)
+	if err == sql.ErrNoRows {
+		return channel.Member{}, false, nil
+	}
+	return m, err == nil, err
 }
 
-// Only senders with a pinned account require more than a login match.
+// Older actor records can have a numeric ID without a recorded host.
 func matchesGitHubAccount(sender channel.Member, host string, userID int64) bool {
-	return sender.GitHubID == 0 || sender.GitHubID == userID && strings.EqualFold(sender.GitHubScope, host)
+	return sender.GitHubID == 0 || sender.GitHubID == userID && (sender.GitHubScope == "" || strings.EqualFold(sender.GitHubScope, host))
 }
 
 func matchGitHubSender(rule channel.Rule, login string) (channel.Member, bool) {
@@ -110,31 +122,8 @@ func matchGitHubSender(rule channel.Rule, login string) (channel.Member, bool) {
 // ResolveInboxAssignee reads authorization and the saved identity from the same
 // effective rule. A zero ID is valid for legacy logins and unlisted Allow all queries.
 func (r *GitHubAuthRepo) ResolveInboxAssignee(ctx context.Context, projectID, githubLogin string) (userID int64, host string, allowed bool, err error) {
-	login := persistence.NormalizeGitHubLogin(githubLogin)
-	if login == "" {
-		return 0, "", false, nil
-	}
-	rule, scoped, err := githubSenderPolicy(ctx, r.db, projectID)
-	if err != nil {
-		return 0, "", false, err
-	}
-	if scoped {
-		m, ok := matchGitHubSender(rule, login)
-		if !ok || m.ID == "" || m.GitHubID != 0 {
-			return m.GitHubID, m.GitHubScope, ok, nil
-		}
-		// Copied legacy logins can still have an ID in the original actor
-		// record, just as in ListAuthorizedInboxAssignees.
-		err = r.db.QueryRowContext(ctx, `SELECT coalesce(max(github_user_id),0) FROM github_authorized_actors WHERE lower(github_login)=?`, login).Scan(&userID)
-		return userID, "", err == nil, err
-	}
-	err = r.db.QueryRowContext(ctx, `SELECT coalesce(b.external_user_id,a.github_user_id,0),coalesce(b.host,'')
- FROM github_authorized_actors a LEFT JOIN github_reviewer_identities b ON b.actor_id=a.id AND b.project_id=? AND b.verified_by<>''
- WHERE lower(a.github_login)=?`, projectID, login).Scan(&userID, &host)
-	if err == sql.ErrNoRows {
-		return 0, "", false, nil
-	}
-	return userID, host, err == nil, err
+	sender, allowed, err := githubSender(ctx, r.db, projectID, githubLogin)
+	return sender.GitHubID, sender.GitHubScope, allowed, err
 }
 
 func (r *GitHubAuthRepo) IsProjectActorAuthorized(ctx context.Context, projectID, githubLogin string) (bool, error) {

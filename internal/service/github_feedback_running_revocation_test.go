@@ -91,7 +91,8 @@ func TestHistoricalReviewerRecoveryRequiresCapturedIdentityWhenAuthenticated(t *
 	require.NoError(t, env.GitHubAuth.UpsertAuthorizedActor(owner, reviewer))
 	pr := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 42, PRURL: "https://github.com/example/repo/pull/42"}
 	require.NoError(t, env.TaskPullRequests.Upsert(owner, pr))
-	f := &models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42, FeedbackKind: "review", GitHubID: "historical", AuthorLogin: "reviewer", Body: "revise", CreatedAt: time.Now()}
+	// GitHub supplied the author's ID, but no Run as mapping existed at admission.
+	f := &models.GitHubPRFeedbackForwarded{TaskPullRequestID: pr.ID, TaskID: task.ID, RepoFullName: "example/repo", PRNumber: 42, FeedbackKind: "review", GitHubID: "historical", AuthorLogin: "reviewer", AuthorUserID: 123, ProviderHost: "github.com", Body: "revise", CreatedAt: time.Now()}
 	model := models.LLMConfig{Name: "Historical model", Provider: "test", Model: "test"}
 	require.NoError(t, env.LLMConfigs.Create(testOrgContext(t), &model))
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, AgentConfigID: model.ID, Content: "revise"}
