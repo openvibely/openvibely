@@ -3672,12 +3672,17 @@ func TestAutomationGitHubIssueRuntimeAssignedIssuesWithPRsRecordsTaskCreationPro
 	fixture.project.RepoURL = "https://github.com/example/runtime.git"
 	require.NoError(t, projectRepo.Update(ctx, &fixture.project))
 	authRepo := fixture.stores.GitHubAuth
-	require.NoError(t, authRepo.UpsertAuthorizedActor(ctx, &models.GitHubAuthorizedActor{GitHubLogin: "dev"}))
+	userID := int64(54)
+	require.NoError(t, authRepo.UpsertAuthorizedActor(ctx, &models.GitHubAuthorizedActor{GitHubLogin: "dev", GitHubUserID: &userID}))
 
-	issue := GitHubIssue{Number: 91, URL: "https://github.com/example/runtime/issues/91", Title: "Review linked implementation", State: "open"}
+	issue := GitHubIssue{Number: 91, URL: "https://github.com/example/runtime/issues/91", Title: "Review linked implementation", State: "open",
+		Assignees: []string{"dev"}, assigneeIDs: map[string]int64{"dev": 55}}
 	provider := &fakeGitHubIssueRuntimeProvider{
 		resolveRepoFn: func(context.Context, string, string) (*GitHubRepoRef, error) {
 			return &GitHubRepoRef{Owner: "example", Name: "runtime", FullName: "example/runtime", HTMLURL: "https://github.com/example/runtime"}, nil
+		},
+		listAssignedIssuesFn: func(context.Context, *GitHubRepoRef, string) ([]GitHubIssue, error) {
+			return []GitHubIssue{issue}, nil
 		},
 		listIssuesPRFn: func(_ context.Context, repo *GitHubRepoRef, assignee string) ([]GitHubIssueWithPullRequest, error) {
 			require.Equal(t, "example/runtime", repo.FullName)
@@ -3710,6 +3715,15 @@ func TestAutomationGitHubIssueRuntimeAssignedIssuesWithPRsRecordsTaskCreationPro
 		require.Nil(t, task, "rejected provenance must not persist a task")
 	}
 	assertRejected(inboxCtx)
+
+	// A reused login must not authorize task creation through either scan.
+	for _, tool := range []string{"github_list_assigned_issues", "github_list_assigned_issues_with_prs"} {
+		out, err := handlers[tool](inboxCtx, json.RawMessage(`{"assignee":"dev"}`))
+		require.NoError(t, err)
+		require.Contains(t, out, `"total":0`)
+		assertRejected(inboxCtx)
+	}
+	issue.assigneeIDs["dev"] = userID
 
 	// Discovery must go through the public handler, not a direct call to the recording helper.
 	output, err := handlers["github_list_assigned_issues_with_prs"](inboxCtx, json.RawMessage(`{"assignee":"dev"}`))

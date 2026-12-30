@@ -1,8 +1,11 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -93,6 +96,54 @@ func TestGitHubSenderPreviewSaveAndInheritance(t *testing.T) {
 		require.Equal(t, want, ok)
 	}
 	check("@JIM", true)
+	t.Run("assigned issue scans require the saved sender ID", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case req.URL.Path == "/repos/acme/app/issues" && req.URL.Query().Get("assignee") == "Jim":
+				_, _ = io.WriteString(w, `[
+					{"number":1,"assignees":[{"login":"jim","id":257},{"login":"other","id":256}]},
+					{"number":2,"assignees":[{"login":"jim"}]},
+					{"number":3,"assignees":[]},
+					{"number":4,"assignees":[{"login":"alice","id":7},{"login":"JiM","id":256}]}
+				]`)
+			case strings.HasSuffix(req.URL.Path, "/timeline"):
+				_, _ = io.WriteString(w, `[{"source":{"issue":{"number":42,"html_url":"https://github.com/acme/app/pull/42","pull_request":{}}}}]`)
+			default:
+				t.Errorf("unexpected GitHub request %s", req.URL)
+				http.NotFound(w, req)
+			}
+		}))
+		defer server.Close()
+		handlers := buildGitHubIssueRuntimeHandlers(githubIssueRuntimeOptions{
+			ProjectID: p.ID, ProjectRepo: env.Projects, GitHubAuthRepo: env.GitHubAuth, GitHub: newPATGitHubService(t, server.URL),
+		})
+		core := NewGitHubIssueActionCore(nil, env.GitHubAuth, p.ID, nil, func(context.Context, string) (*GitHubRepoRef, error) {
+			return &GitHubRepoRef{HTMLURL: "https://git.example.org/acme/app"}, nil
+		})
+		_, _, err := core.listAssignedIssues(ctx, GitHubIssueActionRequest{Assignee: "jim"})
+		require.ErrorContains(t, err, "not authorized for this server")
+		for _, tool := range []string{"github_list_assigned_issues", "github_list_assigned_issues_with_prs"} {
+			t.Run(tool, func(t *testing.T) {
+				out, err := handlers[tool](ctx, json.RawMessage(`{"assignee":"@Jim","repo_url":"https://github.com/acme/app","limit":1}`))
+				require.NoError(t, err)
+				var result struct {
+					Total  int
+					Issues []GitHubIssue
+					Items  []GitHubIssueWithPullRequest
+				}
+				require.NoError(t, json.Unmarshal([]byte(out), &result))
+				require.Equal(t, 1, result.Total, out)
+				if tool == "github_list_assigned_issues" {
+					require.Len(t, result.Issues, 1)
+					require.Equal(t, 4, result.Issues[0].Number)
+				} else {
+					require.Len(t, result.Items, 1)
+					require.Equal(t, 4, result.Items[0].Issue.Number)
+				}
+			})
+		}
+	})
 	check("other", false)
 	change := channel.Edit{Field: key, Op: "mode", IDs: []string{c.ID}, Mode: "off"}
 	apply(true, change)
