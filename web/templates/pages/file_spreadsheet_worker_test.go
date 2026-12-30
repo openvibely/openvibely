@@ -78,6 +78,7 @@ const cases = [
  {name:'ascii csv', bytes:Buffer.from('Name,Value\nAlpha,42\n,\nBeta,84\n', 'utf8'), rows:[['Name','Value'],['Alpha','42'],['',''],['Beta','84']]},
  {name:'ascii tsv', bytes:Buffer.from('Name\tValue\nAlpha\t42\n', 'utf8'), rows:[['Name','Value'],['Alpha','42']]},
  {name:'xlsx', bytes:Buffer.from(xlsx), rows:[['Name','Count'],['Alpha','42']]},
+ {name:'utf-16be bom', bytes:Buffer.from('\uFEFFName,City\nAda,東京\n', 'utf16le').swap16(), rows:[['Name','City'],['Ada','東京']]},
  {name:'utf-16le bom', bytes:utf16, rows:[['Name','City'],['José','Zürich']]},
 ];
 for (const {name, bytes, rows: expected} of cases) {
@@ -115,6 +116,7 @@ const utf16 = (text) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(te
 const cases = [
  {name:'comma-rich tsv', bytes:Buffer.from('Name\tNote\nAda\ta,b,c,d\n', 'utf8'), rows:[['Name','Note'],['Ada','a,b,c,d']]},
  {name:'semicolon-rich tsv', bytes:Buffer.from('Name\tNote\nBo\tx;y;z\n', 'utf8'), rows:[['Name','Note'],['Bo','x;y;z']]},
+ {name:'utf16be tsv', bytes:utf16('Name\tNote\nAda\t東京,a,b,c\n').swap16(), rows:[['Name','Note'],['Ada','東京,a,b,c']]},
  {name:'utf16 tsv', bytes:utf16('Name\tNote\nAda\ta,b,c,d\n'), rows:[['Name','Note'],['Ada','a,b,c,d']]},
  {name:'nul-containing tsv', bytes:Buffer.concat([Buffer.from('Name\tNote\nAda\ta,b,c,d\n', 'utf8'), Buffer.from([0])]), rows:[['Name','Note'],['Ada','a,b,c,d'],['\u0000','']]},
 ];
