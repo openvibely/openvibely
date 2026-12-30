@@ -344,18 +344,7 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 			if err != nil {
 				return "", err
 			}
-			assignee := strings.TrimSpace(req.Assignee)
-			if assignee == "" {
-				return "", fmt.Errorf("assignee is required")
-			}
-			if err := core.requireAuthorizedAssignee(ctx, assignee); err != nil {
-				return "", err
-			}
-			repo, err := resolveGitHubRepoForRuntimeToolURL(ctx, opts, req.RepoURL)
-			if err != nil {
-				return "", err
-			}
-			issues, err := opts.GitHub.ListAssignedIssues(ctx, repo, assignee)
+			repo, issues, err := core.listAssignedIssues(ctx, req)
 			if err != nil {
 				return "", err
 			}
@@ -364,7 +353,7 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 				return "", err
 			}
 			summaries, nextOffset := compactAssignedGitHubIssues(issues, limit, offset)
-			return githubIssueJSON(map[string]any{"ok": true, "assignee": persistence.NormalizeGitHubLogin(assignee), "issues": summaries, "returned": len(summaries), "total": len(issues), "offset": offset, "next_offset": nextOffset, "truncated": nextOffset > 0})
+			return githubIssueJSON(map[string]any{"ok": true, "assignee": persistence.NormalizeGitHubLogin(req.Assignee), "issues": summaries, "returned": len(summaries), "total": len(issues), "offset": offset, "next_offset": nextOffset, "truncated": nextOffset > 0})
 		},
 		"github_list_assigned_issues_with_prs": func(ctx context.Context, input json.RawMessage) (string, error) {
 			req, err := core.request(input)
@@ -375,18 +364,7 @@ func buildGitHubIssueRuntimeHandlers(opts githubIssueRuntimeOptions) map[string]
 			if err != nil {
 				return "", err
 			}
-			assignee := strings.TrimSpace(req.Assignee)
-			if assignee == "" {
-				return "", fmt.Errorf("assignee is required")
-			}
-			if err := core.requireAuthorizedAssignee(ctx, assignee); err != nil {
-				return "", err
-			}
-			repo, err := resolveGitHubRepoForRuntimeToolURL(ctx, opts, req.RepoURL)
-			if err != nil {
-				return "", err
-			}
-			items, err := opts.GitHub.ListAssignedIssuesWithPullRequests(ctx, repo, assignee)
+			repo, items, err := core.listAssignedIssuesWithPRs(ctx, req)
 			if err != nil {
 				return "", err
 			}

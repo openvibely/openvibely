@@ -87,14 +87,49 @@ func githubSender(ctx context.Context, q sqlExecutor, project, login string) (ch
 		err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM github_authorized_actors WHERE lower(github_login)=?)`, login).Scan(&allowed)
 		return channel.Member{}, allowed, err
 	}
+	m, allowed := matchGitHubSender(rule, login)
+	return m, allowed, nil
+}
+
+func matchGitHubSender(rule channel.Rule, login string) (channel.Member, bool) {
 	if rule.Mode == "list" || rule.Mode == "all" {
 		for _, m := range rule.Members {
 			if m.ID == "@"+login {
-				return m, true, nil
+				return m, true
 			}
 		}
 	}
-	return channel.Member{}, rule.Mode == "all", nil
+	return channel.Member{}, rule.Mode == "all"
+}
+
+// ResolveInboxAssignee reads authorization and the saved identity from the same
+// effective rule. A zero ID is valid for legacy logins and unlisted Allow all queries.
+func (r *GitHubAuthRepo) ResolveInboxAssignee(ctx context.Context, projectID, githubLogin string) (userID int64, host string, allowed bool, err error) {
+	login := persistence.NormalizeGitHubLogin(githubLogin)
+	if login == "" {
+		return 0, "", false, nil
+	}
+	rule, scoped, err := githubSenderPolicy(ctx, r.db, projectID)
+	if err != nil {
+		return 0, "", false, err
+	}
+	if scoped {
+		m, ok := matchGitHubSender(rule, login)
+		if !ok || m.ID == "" || m.GitHubID != 0 {
+			return m.GitHubID, m.GitHubScope, ok, nil
+		}
+		// Copied legacy logins can still have an ID in the original actor
+		// record, just as in ListAuthorizedInboxAssignees.
+		err = r.db.QueryRowContext(ctx, `SELECT coalesce(max(github_user_id),0) FROM github_authorized_actors WHERE lower(github_login)=?`, login).Scan(&userID)
+		return userID, "", err == nil, err
+	}
+	err = r.db.QueryRowContext(ctx, `SELECT coalesce(b.external_user_id,a.github_user_id,0),coalesce(b.host,'')
+ FROM github_authorized_actors a LEFT JOIN github_reviewer_identities b ON b.actor_id=a.id AND b.project_id=? AND b.verified_by<>''
+ WHERE lower(a.github_login)=?`, projectID, login).Scan(&userID, &host)
+	if err == sql.ErrNoRows {
+		return 0, "", false, nil
+	}
+	return userID, host, err == nil, err
 }
 
 func (r *GitHubAuthRepo) IsProjectActorAuthorized(ctx context.Context, projectID, githubLogin string) (bool, error) {

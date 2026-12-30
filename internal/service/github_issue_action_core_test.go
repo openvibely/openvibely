@@ -84,6 +84,10 @@ func (fakeGitHubIssueAuthorizationStore) ListAuthorizedInboxAssignees(context.Co
 func (fakeGitHubIssueAuthorizationStore) GetEnabledProjectInbox(context.Context, string) (*models.GitHubProjectInbox, error) {
 	return &models.GitHubProjectInbox{GitHubLogin: "legacy", Enabled: true}, nil
 }
+func (f fakeGitHubIssueAuthorizationStore) ResolveInboxAssignee(ctx context.Context, project, login string) (int64, string, bool, error) {
+	ok, err := f.IsProjectActorAuthorized(ctx, project, login)
+	return 0, "", ok, err
+}
 func (f fakeGitHubIssueAuthorizationStore) IsProjectActorAuthorized(_ context.Context, _ string, login string) (bool, error) {
 	if f.authorized == nil {
 		return true, nil

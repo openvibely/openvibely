@@ -372,6 +372,7 @@ type GitHubAuthStore interface {
 	GetProjectInbox(ctx context.Context, projectID string) (*models.GitHubProjectInbox, error)
 	IsActorAuthorized(ctx context.Context, githubLogin string) (bool, error)
 	ListAuthorizedActors(ctx context.Context) ([]models.GitHubAuthorizedActor, error)
+	ResolveInboxAssignee(ctx context.Context, projectID, githubLogin string) (userID int64, host string, allowed bool, err error)
 	IsProjectActorAuthorized(ctx context.Context, projectID, githubLogin string) (bool, error)
 	ListAuthorizedInboxAssignees(ctx context.Context, projectID string) ([]models.GitHubAuthorizedActor, error)
 	UpsertAuthorizedActor(ctx context.Context, actor *models.GitHubAuthorizedActor) error

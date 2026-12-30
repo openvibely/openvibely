@@ -453,6 +453,7 @@ var paramNames = map[string]map[string][]string{
 		"ListAuthorizedActors":         {},
 		"ListAuthorizedInboxAssignees": {"projectID"},
 		"ListReviewerIdentities":       {"projectID"},
+		"ResolveInboxAssignee":         {"projectID", "githubLogin"},
 		"ResolveReviewerIdentity":      {"projectID", "host", "externalID", "login"},
 		"UpsertAuthorizedActor":        {"actor"},
 		"UpsertProjectInbox":           {"inbox"},
@@ -3547,6 +3548,13 @@ func (s *GitHubAuthStore) ListReviewerIdentities(ctx context.Context, a1 string)
 		return
 	}
 	return s.local.ListReviewerIdentities(ctx, a1)
+}
+
+func (s *GitHubAuthStore) ResolveInboxAssignee(ctx context.Context, a1 string, a2 string) (r0 int64, r1 string, r2 bool, r3 error) {
+	if s.r.Remote(ctx, "GitHubAuth", "ResolveInboxAssignee", []any{a1, a2}, func() []any { r0, r1, r2, r3 = s.local.ResolveInboxAssignee(ctx, a1, a2); return []any{r0, r1, r2, r3} }, &r0, &r1, &r2, &r3) {
+		return
+	}
+	return s.local.ResolveInboxAssignee(ctx, a1, a2)
 }
 
 func (s *GitHubAuthStore) ResolveReviewerIdentity(ctx context.Context, a1 string, a2 string, a3 int64, a4 string) (r0 string, r1 error) {

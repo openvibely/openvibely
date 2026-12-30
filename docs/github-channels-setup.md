@@ -77,6 +77,8 @@ Select a GitHub connection for the project. In **Channels → Permissions**, sel
 - **Access list** permits only listed logins.
 - **Allow all** accepts other logins for explicit assignee queries. Scheduled discovery still enumerates the configured list. With authentication enabled, PR feedback still requires an individual Run as mapping. With authentication disabled, any eligible PR commenter can submit feedback when forwarding is enabled.
 
+Assigned-issue scans check the saved username and numeric ID together. If GitHub returns a different ID or omits it, the scan skips that issue. Older entries without a saved ID still use the username. Remove and re-add those senders to save their IDs.
+
 Existing Authorized Users become the initial list. Existing verified mappings apply only in their original project. The first saved sender change gives the project its own policy. Saving unrelated actions leaves the original list in effect. Upgrading never enables Allow all.
 
 GitHub Actions and Outbound repository permissions apply separately. PAT owners can still scan their own assigned issues directly. For an App, add the actual user or bot that receives assigned issues.
