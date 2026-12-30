@@ -91,7 +91,9 @@ func (s *ChannelStore) FailInbound(ctx context.Context, e channel.Event, now int
 
 func safeInboundReason(s string) string {
 	switch s {
-	case "model selection failed", "attachment download failed", "attachment deleted", "attachment too large", "attachment storage failed", "command handoff failed", "chat handoff failed", "original access revoked", "invalid original admission", "invalid payload", "handoff outcome unknown", "provider unavailable":
+	case "model selection failed", "attachment download failed", "attachment deleted", "attachment too large", "attachment storage failed", "command handoff failed", "chat handoff failed",
+		"access denied for the project or a configured resource", "invalid task settings", "task creation failed",
+		"original access revoked", "invalid original admission", "invalid payload", "handoff outcome unknown", "provider unavailable":
 		return s
 	default:
 		return "message processing failed"

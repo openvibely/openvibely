@@ -444,14 +444,8 @@ func (r *xRuntime) acceptProjectMention(ctx context.Context, lease string, t XTw
 	// lets acceptMention discard just this project's row. Leave unknown
 	// failures and stale claims pending for retry.
 	if err != nil {
-		var reason string
-		switch {
-		case errors.Is(err, persistence.ErrProjectDenied):
-			reason = "access denied for the project or a configured resource"
-		case errors.Is(err, ErrTaskTitleRequired), errors.Is(err, ErrTaskPromptRequired), errors.Is(err, ErrInvalidTaskPriority),
-			errors.Is(err, ErrTaskGoalTooLong), errors.Is(err, models.ErrInvalidTaskTag), errors.Is(err, channel.ErrInvalidPolicy):
-			reason = "invalid task settings"
-		default:
+		reason := taskRouteRejection(err)
+		if reason == "" {
 			return err
 		}
 		applog.Infof("[x] skipped mention %s for project %s: %s", t.ID, o.Project, reason)
