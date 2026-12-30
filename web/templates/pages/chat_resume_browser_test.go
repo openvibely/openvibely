@@ -20,12 +20,13 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-reopen-clear", "attachment-initial-retry", "attachment-initial-evicted", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-reopen-clear", "attachment-picker-clear", "attachment-initial-retry", "attachment-initial-evicted", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
 			movingDraft := mode == "draft-reload" || mode == "draft-back"
 			existingDraft := mode == "existing-reload" || mode == "existing-back" || mode == "existing-conflict"
+			pickerClear := mode == "attachment-picker-clear"
 			initialFailure := strings.HasPrefix(mode, "attachment-initial-")
 			background := strings.HasPrefix(mode, "attachment-background")
 			rejectUpload := mode == "attachment-background-rejected" || mode == "attachment-failure" || mode == "attachment-failure-evicted" || mode == "attachment-clear" || mode == "attachment-cancel"
@@ -162,7 +163,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					case <-time.After(10 * time.Second):
 					}
 				}
-				hasHistory := cold || (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || cached || (id == remoteID && mode != "reopen-empty-cloud" && mode != "reopen-cleared" && !movingDraft)
+				hasHistory := cold || (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || cached || (id == remoteID && !pickerClear && mode != "reopen-empty-cloud" && mode != "reopen-cleared" && !movingDraft)
 				if cached && id != groupID && r.Header.Get("HX-Target") == "main-content" {
 					select {
 					case <-r.Context().Done():
@@ -372,7 +373,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("Forward restores Cloud", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
 					return
 				}
-				if initialFailure || rejectUpload || background || mode == "attachment-reload" || mode == "attachment-conflict" || mode == "attachment-only" || mode == "attachment-reopen-clear" {
+				if initialFailure || rejectUpload || background || mode == "attachment-reload" || mode == "attachment-conflict" || mode == "attachment-only" || mode == "attachment-reopen-clear" || pickerClear {
 					b.evaluate(`document.querySelector('#shared-chat-input').focus();'ready'`)
 					b.typeText("Review the attached notes")
 					if mode == "attachment-conflict" {
@@ -415,16 +416,33 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.evaluate(`finishFile();window.fetch=originalFetch;'resumed'`)
 					}
 					b.waitFor("upload complete", `document.querySelector('#shared-chat-form').elements.attachment_session_id.value`, "ready")
-					if mode == "attachment-reopen-clear" {
+					if mode == "attachment-reopen-clear" || pickerClear {
 						b.evaluate(`window.originalForm=document.querySelector('#shared-chat-form');window.openVibelyNavigate('/tasks/new?project_id=` + groupID + `').then(()=>window.left=true);'leaving'`)
 						b.waitFor("left Chat", `String(!!window.left)`, "true")
+						if pickerClear {
+							b.click(`#task-thread-form-project-select`)
+							b.click(`.ov-menu-option[data-value="` + remoteID + `"]`)
+						}
 						b.click(`a[data-nav-base="/chat"]`)
+						if pickerClear {
+							b.waitFor("Cloud ready", `String(document.querySelector('#shared-chat-project')?.value==='`+remoteID+`' && !document.querySelector('#shared-chat-composer').inert)`, "true")
+							b.evaluate(`window.cloudForm=document.querySelector('#shared-chat-form');'captured'`)
+							b.evaluate(attachFile)
+							b.waitFor("Cloud upload complete", `cloudForm.elements.attachment_session_id.value`, "cloud-ready")
+							b.click(`#shared-chat-form-project-select`)
+							b.click(`.ov-menu-option[data-value="local-one"]`)
+						}
 						b.waitFor("uploaded file restored", `String(document.querySelector('#shared-chat-form')?.elements.attachment_session_id.value==='ready' && !document.querySelector('#shared-chat-composer').inert)`, "true")
-						require.Equal(t, "true", b.evaluate(`String(originalForm===document.querySelector('#shared-chat-form'))`), "sidebar should reuse the uploaded draft")
+						require.Equal(t, "true", b.evaluate(`String(originalForm===document.querySelector('#shared-chat-form'))`), "reopening should reuse the uploaded draft")
 						b.click(`#shared-chat-form [data-clear-func]`)
 						b.click(`#shared-chat-form-project-select`)
 						b.click(`.ov-menu-option[data-value="` + remoteID + `"]`)
 						b.waitFor("Cloud selected", `document.querySelector('#shared-chat-project')?.value`, remoteID)
+						if pickerClear {
+							require.Equal(t, "true", b.evaluate(`String(cloudForm===document.querySelector('#shared-chat-form'))`))
+							require.Equal(t, "cloud-ready", b.evaluate(`cloudForm.elements.attachment_session_id.value`))
+							require.Equal(t, int32(2), uploads.Load())
+						}
 						b.evaluate(`history.back();'back'`)
 						b.waitFor("New Task restored", `String(location.pathname==='/tasks/new' && !document.querySelector('#shared-chat-form'))`, "true")
 						b.evaluate(`history.back();'back'`)

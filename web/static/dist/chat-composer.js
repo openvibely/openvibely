@@ -1981,7 +1981,7 @@
                         return;
                     }
                     // Keep the outgoing empty conversation intact while resolving a picker change.
-                    if (!projectSendPending && usableDestination(e.detail.value) && form._openChatDestination?.(e.detail.value, usableDestination)) {
+                    if (!projectSendPending && usableDestination(e.detail.value) && form._openChatDestination?.(e.detail.value, usableDestination, chatDraftAt)) {
                         syncProjectLabel();
                         return;
                     }

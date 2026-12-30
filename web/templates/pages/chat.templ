@@ -1867,13 +1867,11 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 // Only a deliberate picker change starts a separate navigation.
                 var pickedProject = '';
                 var canOpen;
-                form._openChatDestination = function(project, usableDestination) {
+                form._openChatDestination = function(project, usableDestination, chatDraftAt) {
                     if (!destination.value || project === destination.value) return false;
                     if (hasDraft()) {
-                        // Independent replies keep their own editors. A transferable draft
-                        // or pending uploads still follow the normal destination change.
-                        if (hasAttachments() || !drafts.read(drafts.chat(project)) ||
-                            !window.restoreEmptyChat?.(root, project)) return false;
+                        // Reuse independent drafts even when their only content is a file.
+                        if (!chatDraftAt(project) || !window.restoreEmptyChat?.(root, project)) return false;
                         try { localStorage.setItem('ov.composer.destination.' + root.dataset.projectId, project); } catch (_) {}
                         rememberDestination(project);
                         return true;
