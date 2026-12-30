@@ -20,7 +20,7 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-failure", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-failure", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
@@ -438,7 +438,15 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						} else {
 							b.waitFor("background transfer complete", `JSON.parse(sessionStorage.getItem('openvibely-chat-attachments-`+remoteID+`'))?.sessionID || ''`, "cloud-ready")
 						}
-						if mode == "attachment-background-expired" {
+						if mode == "attachment-background-cleared" {
+							require.Equal(t, "false", b.evaluate(`String(transferRetry.isConnected)`), "old composer was retained")
+							b.evaluate(`window.openVibelyNavigate('/chat?project_id=` + groupID + `').then(()=>window.revisited=true);'reopen'`)
+							b.waitFor("Cloud reopened", `String(!!window.revisited && document.querySelector('#shared-chat-form')?.elements.attachment_session_id.value==='cloud-ready' && !document.querySelector('#shared-chat-composer').inert)`, "true")
+							b.click(`#shared-chat-form [data-clear-func]`)
+							require.Empty(t, b.evaluate(`document.querySelector('#shared-chat-form').elements.attachment_session_id.value`))
+							b.evaluate(`history.back();'back'`)
+							b.waitFor("returned to New Task", `String(location.pathname==='/tasks/new' && !document.querySelector('#shared-chat-form'))`, "true")
+						} else if mode == "attachment-background-expired" {
 							b.evaluate(`const now=Date.now;Date.now=()=>now()+31*60*1000;htmx.config.historyCacheSize=1;'expired'`)
 						} else if mode != "attachment-background" {
 							b.evaluate(`window.clearRenderedThreads();'evicted'`)
@@ -448,6 +456,15 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.evaluate(`window.beforeBack=history.length;history.back();'back'`)
 						b.waitFor("draft owner restored", `document.querySelector('#shared-chat-project')?.value || ''`, owner)
 						b.waitFor("restored upload ready", `String(document.querySelector('#shared-chat-form')?.dataset.destinationAttachmentsPending !== 'true' && document.querySelector('#shared-chat-form .chat-send-button')?.disabled === false)`, "true")
+						if mode == "attachment-background-cleared" {
+							b.evaluate(`document.querySelector('#shared-chat-form').elements.agent_id.value='test';'ready'`)
+							b.click(`#shared-chat-form .chat-send-button`)
+							b.waitFor("intercepted submit", `String(!!window.sent)`, "true")
+							require.Equal(t, "/chat/send?project_id="+remoteID+"|", b.evaluate(`window.sent`))
+							require.Equal(t, "0", b.evaluate(`String(document.querySelectorAll('#shared-chat-form [data-pending-attachment]').length)`))
+							require.Equal(t, int32(2), uploads.Load())
+							return
+						}
 						require.Equal(t, session, b.evaluate(`document.querySelector('#shared-chat-form').elements.attachment_session_id.value`))
 						require.Equal(t, owner, b.evaluate(`new URL(location.href).searchParams.get('chat_project')`))
 						require.Equal(t, "true", b.evaluate(`String(history.length===beforeBack && sessionStorage.getItem('htmx-current-path-for-history')===location.pathname+location.search)`))
