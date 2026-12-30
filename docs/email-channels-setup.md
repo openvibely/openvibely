@@ -12,7 +12,7 @@ Legacy Email settings are not imported. Before enabling polling, check unread me
 4. Choose **Custom IMAP/SMTP** to edit hosts and ports. When editing, leave the password blank to keep it or enter it again if either host changes. Saving server changes verifies both logins without sending a message.
 5. Set the polling interval (15 seconds by default, minimum 5). Automatic task replies are on by default. Turning them off leaves explicit sends available under the existing outbound permissions.
 6. Review the [incoming mail options](#incoming-mail-options) before saving.
-7. Assign the mailbox to a project. In **Channels → Permissions → Inbound → Senders**, enter addresses for the mailbox or the Email provider default. Choose **Access list** to admit those senders. Editing the list alone leaves the mode unchanged.
+7. In **Channels → Permissions → Access**, select the project, enable the mailbox and save. In **Channels → Permissions → Inbound → Senders**, enter addresses for the mailbox or the Email provider default. Choose **Access list** to admit those senders. Editing the list alone leaves the mode unchanged.
 
 **Off** blocks inbound triggers. **Allow all** admits any valid sender subject to project and identity checks. Previously globally restricted Allow all policies become Access lists on upgrade. Select Allow all again only if you intend to expand access.
 

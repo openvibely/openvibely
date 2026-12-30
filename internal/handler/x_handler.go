@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 
+	"github.com/openvibely/openvibely/internal/models"
+
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/pages"
@@ -64,8 +66,8 @@ func (h *Handler) handleXRemove(c echo.Context) error {
 	if !c.QueryParams().Has("selection") {
 		return echo.NewHTTPError(400, "Select an X account to disconnect")
 	}
-	ctx, project := c.Request().Context(), c.QueryParam("project_id")
-	ops, err := h.selectedXAccounts(ctx, project, []string{c.QueryParam("selection")})
+	ctx := c.Request().Context()
+	ops, err := h.selectedXAccounts(ctx, models.AllProjectsID, []string{c.QueryParam("selection")})
 	if err != nil {
 		return err
 	}

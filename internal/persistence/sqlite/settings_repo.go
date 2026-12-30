@@ -182,7 +182,10 @@ func removeChannelsTx(ctx context.Context, tx sqlExecutor, projectID string, val
 			args = append(args, id)
 		}
 		scope := analyticsProjectPredicate(ctx, "project_id", projectID)
-		if models.IsAggregateProject(projectID) {
+		if projectID == models.AllProjectsID && identified {
+			scope = `id IN (SELECT account FROM channel_connections WHERE provider='webhook' AND org_id=? AND legacy=0)`
+			args[0] = activeOrg(ctx)
+		} else if models.IsAggregateProject(projectID) {
 			scope += " AND " + managedProjectPredicate(ctx, "project_id")
 		}
 		var count int

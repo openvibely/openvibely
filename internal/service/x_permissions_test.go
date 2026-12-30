@@ -346,3 +346,62 @@ func TestXPermissionsActivateInheritedSenders(t *testing.T) {
 		})
 	}
 }
+
+func TestChannelAccessGlobalX(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, p, _ := setupXServiceTestWithStores(t, env)
+	ctx, x, api, _, _ := setupXGrant(t, env, base, p.ID, time.Hour)
+	r := x.router
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	snap := func() channel.Snapshot {
+		rows, e := r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x"}}, false)
+		require.NoError(t, e)
+		return rows[0]
+	}
+	edits := []channel.Edit{nativeMode("inbound.account", "all"), nativeMode("outbound.account", "list"), {IDs: []string{""}, Field: "outbound.account", Op: "add", Members: []channel.Member{{ID: "me"}}}}
+	for _, key := range []string{"inbound.sender", "outbound.user", "outbound.public"} {
+		m := channel.Member{ID: "77"}
+		if key == "inbound.sender" {
+			m.RunAs = models.BootstrapUserID
+		}
+		edits = append(edits, nativeMode(key, "list"), channel.Edit{IDs: []string{""}, Field: key, Op: "add", Members: []channel.Member{m}})
+	}
+	_, err := r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x", Version: snap().Version, Edits: edits}}, true)
+	require.NoError(t, err)
+	link, err := x.Begin(ctx, models.AllProjectsID, "browser", XConnect{Client: "app", AppCap: 500, Cap: 100, Estimate: 1, XOptions: XOptions{Intake: true, AutomationConsent: true}})
+	require.NoError(t, err)
+	u, err := url.Parse(link)
+	require.NoError(t, err)
+	api.Bind("22", u.Query().Get("code_challenge"))
+	id, err := x.Callback(ctx, "browser", "127.0.0.1:9111", u.Query().Get("state"), "22")
+	require.NoError(t, err)
+	require.Len(t, snap().Accounts, 1)
+	rows, _, err := r.ProjectChannels(ctx, p.ID, nil, false)
+	require.NoError(t, err)
+	var access models.ChannelAccess
+	for _, a := range rows {
+		if a.ID == id {
+			access = a
+		}
+	}
+	require.Equal(t, id, access.ID)
+	require.False(t, access.Active)
+	access.Active = true
+	_, warning, err := r.ProjectChannels(ctx, p.ID, []models.ChannelAccess{access}, false)
+	require.NoError(t, err)
+	require.Empty(t, warning)
+	s := snap()
+	require.Len(t, s.Accounts, 2)
+	for _, a := range s.Accounts {
+		require.Empty(t, a.Values["outbound.account"].UnverifiedIDs)
+		for _, key := range []string{"inbound.sender", "outbound.user", "outbound.public"} {
+			v := a.Values[key]
+			require.True(t, v.InheritsList)
+			require.Len(t, v.Members, 1)
+			require.Empty(t, v.UnverifiedIDs, key)
+		}
+	}
+	on, err := x.db.XListening(ctx, id)
+	require.NoError(t, err)
+	require.True(t, on)
+}

@@ -1,25 +1,11 @@
 package pages
 
-import "github.com/openvibely/openvibely/internal/models"
 
-templ xConsentForm(project string, projects []models.Project) {
+
+templ xConsentForm(project string) {
 	<div class="text-sm mb-3" aria-live="polite" data-x-message></div>
 	<form id="x-consent" data-x-form class="space-y-3 text-sm" autocomplete="off" method="post">
-		<label>
-			Project
-			<select class="select select-bordered select-sm w-full" name="project" required disabled?={ !models.IsAggregateProject(project) && project!="" }>
-				if models.IsAggregateProject(project)||project=="" {
-					<option value="">Choose project</option>
-					for _,p:=range projects {
-						if !models.IsAggregateProject(p.ID) {
-							<option value={ p.ID }>{ p.Name }</option>
-						}
-					}
-				} else {
-					<option value={ project }>{ projectNameForX(project,projects) }</option>
-				}
-			</select>
-		</label>
+        <input type="hidden" name="project" value={ project }/>
 		<p class="text-error text-sm" role="alert" data-x-setup-error hidden></p>
 		<fieldset disabled class="space-y-3 min-w-0" data-x-fields>
 			<label data-x-account>Account<select class="select select-bordered select-sm w-full" name="account"><option value="">New account</option></select></label>
@@ -27,17 +13,6 @@ templ xConsentForm(project string, projects []models.Project) {
 				<button type="button" class="btn btn-sm" data-op="test">Test</button>
 				<label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" name="Enabled"/> Enabled</label>
 				<a class="btn btn-sm" data-x-permissions>Permissions</a>
-			</div>
-			<div data-x-assignment class="flex flex-wrap gap-2">
-				<select class="select select-bordered select-sm" name="destination" aria-label="Project assignment">
-					<option value="">Project assignments</option>
-					for _,p:=range projects {
-						if !models.IsAggregateProject(p.ID) {
-							<option value={ p.ID }>{ p.Name }</option>
-						}
-					}
-				</select>
-				<label class="flex items-center gap-2" hidden><input type="checkbox" name="Assigned" class="checkbox checkbox-sm"/> Assigned</label>
 			</div>
 			<div class="divider">OAuth 2.0 with PKCE</div>
 			<label class="block" data-x-callback hidden>
@@ -57,7 +32,7 @@ templ xConsentForm(project string, projects []models.Project) {
 			}
 			<div class="divider">Consent</div>
 			<div class="flex flex-wrap gap-3">
-				for _,field:=range []struct{Name,Label string}{{"AutomationConsent","Automation consent"},{"Intake","Mentions"},{"Responses","Send responses"},{"WrittenApproval","Written X approval"},{"Default","Project default"}} {
+				for _,field:=range []struct{Name,Label string}{{"AutomationConsent","Automation consent"},{"Intake","Mentions"},{"Responses","Send responses"},{"WrittenApproval","Written X approval"}} {
 					<label><input type="checkbox" class="checkbox checkbox-sm" name={ field.Name }/> { field.Label }</label>
 				}
 			</div>
@@ -74,13 +49,4 @@ templ xConsentForm(project string, projects []models.Project) {
 		<button class="btn btn-ghost" type="button" onclick="closeXConfigModal()">Cancel</button>
 		<button type="submit" form="x-consent" class="btn btn-primary" disabled>Save</button>
 	</div>
-}
-
-func projectNameForX(id string, projects []models.Project) string {
-	for _, p := range projects {
-		if p.ID == id {
-			return p.Name
-		}
-	}
-	return id
 }

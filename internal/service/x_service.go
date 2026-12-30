@@ -171,7 +171,12 @@ func (s *XService) ingestMention(ctx context.Context, text string) (bool, error)
 	}
 	ctx = models.WithXIngressIdentity(ctx, models.XIngressIdentity{UserID: origin.Principal, ExternalUserID: origin.Sender, ProjectID: projectID})
 	runChannelChatIngress(ctx, channelChatIngressOptions{
-		Router:        s.channelMessageRouter,
+		Router: s.channelMessageRouter, Event: *s.managed, RouteContext: func(ctx context.Context, tx persistence.Tx, id string) error {
+			if s.taskContextRepo == nil {
+				return channel.ErrUnavailable
+			}
+			return s.taskContextRepo.UpsertInTx(ctx, tx, &models.XTaskContext{ConnectionID: connection, TaskID: id, ProjectID: projectID, AccountID: s.me.ID, ConversationID: conversationID, ReplyToTweetID: origin.Parent, XUserID: origin.Sender, Username: origin.Sender})
+		},
 		PromoteQueued: s.queuedTurnPromoter,
 		Platform:      "x", ProjectID: projectID, Message: text, Source: models.TaskOriginX, Surface: chatcontrol.SurfaceX, Start: s.now(),
 		TaskRepo: s.taskRepo, ExecRepo: s.execRepo, ThreadInputRepo: s.threadInputRepo, LLMConfigRepo: s.llmConfigRepo,

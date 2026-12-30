@@ -183,7 +183,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		}
 		var warning string
 		var mailbox *MailboxSettings
-		if !collection && c.Provider == "email" && r.native.vault != nil {
+		if c.Provider == "email" && r.native.vault != nil {
 			if data, err := r.native.db.Mailbox(ctx, c); err == nil {
 				if cfg, err := r.native.decrypt(c, data); err == nil {
 					mailbox = &MailboxSettings{Provider: NormalizeEmailProvider(cfg.Provider), IMAPHost: cfg.IMAPHost, IMAPPort: cfg.IMAPPort, SMTPHost: cfg.SMTPHost, SMTPPort: cfg.SMTPPort, PollSeconds: int64(cfg.PollInterval / time.Second), SendResponses: cfg.SendResponses, SkipAttachments: cfg.SkipAttachments, MarkExistingSeenOnStart: cfg.MarkExistingSeenOnStart}
@@ -229,6 +229,7 @@ func SendingMailboxes(accounts []NativeAccount) []channel.Connection {
 var ErrMailboxSettingsUnreadable = errors.New("Cannot decrypt mailbox settings. Restore the original mail-grant.key and restart OpenVibely before disconnecting. You can still disable this mailbox.")
 
 type NativeChange struct {
+	Global                                bool
 	consent                               *SlackConsent
 	slackCallback                         bool
 	redirect                              string
@@ -242,7 +243,11 @@ type NativeChange struct {
 }
 
 func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string, op NativeChange) error {
-	if r == nil || r.native == nil || project == "" || models.IsAggregateProject(project) || r.requireProject(ctx, project, authz.Manage) != nil {
+	if op.Global {
+		project = ""
+		op.Assignment = channel.Assignment{}
+	}
+	if r == nil || r.native == nil || !op.Global && (project == "" || models.IsAggregateProject(project) || r.requireProject(ctx, project, authz.Manage) != nil) {
 		return channel.ErrUnavailable
 	}
 	n := r.native

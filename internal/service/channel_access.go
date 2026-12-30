@@ -1,0 +1,187 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service/authz"
+)
+
+type projectChannels interface {
+	ProjectChannels(context.Context, string, []models.ChannelAccess, bool) ([]models.ChannelAccess, error)
+	IncomingRule(context.Context, channel.Origin) (models.ChannelRule, error)
+	AcceptRoute(context.Context, persistence.Tx, channel.Event, models.ChannelRule, string) error
+}
+
+func (r *ChannelMessageRouter) ProjectChannels(ctx context.Context, project string, changes []models.ChannelAccess, routing bool) ([]models.ChannelAccess, string, error) {
+	if r == nil || r.requireProject(ctx, project, authz.Manage) != nil {
+		return nil, "", authz.ErrDenied
+	}
+	store, ok := r.connections.(projectChannels)
+	if !ok {
+		return nil, "", channel.ErrUnavailable
+	}
+	accounts, err := store.ProjectChannels(ctx, project, changes, routing)
+	if err != nil || len(changes) == 0 || routing {
+		return accounts, "", err
+	}
+	warning := ""
+	for _, a := range changes {
+		if a.Active && (a.Provider == "x" || channel.IsBot(a.Provider)) {
+			if err := r.verifyAssignedLists(ctx, project, a.Provider, a.ID); err != nil {
+				warning = "Access saved. Some inherited entries could not be verified. Review Inbound and Outbound."
+			}
+		}
+	}
+	if r.manager != nil && r.ReloadConnections(ctx) != nil {
+		warning = "Access saved. Could not reload all connections."
+	}
+	return accounts, warning, nil
+}
+
+// Only verify inherited entries for this account. Adding an existing member
+// uses the permission store's proof path and leaves inheritance intact.
+func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project, provider, id string) error {
+	change := channel.Changes{Provider: provider}
+	rows, err := r.connections.Permissions(ctx, project, []channel.Changes{change}, false)
+	if err != nil {
+		return err
+	}
+	if len(rows) != 1 {
+		return channel.ErrUnavailable
+	}
+	change.Version = rows[0].Version
+	for _, a := range rows[0].Accounts {
+		if a.ID != id || !a.Enabled {
+			continue
+		}
+		for field, value := range a.Values {
+			if !value.InheritsList || value.Mode == "off" {
+				continue
+			}
+			var missing []channel.Member
+			for _, m := range value.Members {
+				for _, key := range value.UnverifiedIDs {
+					if key == m.ID && !(provider == "x" && field == "inbound.account" && m.ID != a.XAccount) {
+						missing = append(missing, m)
+						break
+					}
+				}
+			}
+			if len(missing) > 0 {
+				change.Edits = append(change.Edits, channel.Edit{Field: field, IDs: []string{id}, Op: "add", Members: missing})
+			}
+		}
+	}
+	if len(change.Edits) == 0 {
+		return nil
+	}
+	_, err = r.Permissions(ctx, project, []channel.Changes{change}, true)
+	return err
+}
+
+// Return handled separately from successful handoff. A refused Task route
+// must never fall through to Chat.
+func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channel.Event) (bool, bool) {
+	r := opts.Router
+	store, ok := r.connections.(projectChannels)
+	if !ok || e.Origin.Assignment == 0 {
+		return false, false
+	}
+	rule, err := store.IncomingRule(ctx, e.Origin)
+	if err != nil {
+		return true, false
+	}
+	if rule.Destination == "" || rule.Destination == "chat" {
+		return false, false
+	}
+	if channel.IsBot(e.Origin.Provider) {
+		release, err := r.leaseBotEvent(ctx, &e)
+		if err != nil {
+			return true, false
+		}
+		defer release()
+	}
+	if rule.Destination == "off" {
+		e.WorkKind = "skip"
+		_, err = r.connections.Accept(ctx, e, func(persistence.Tx) (string, error) { return "ignored", nil })
+	} else {
+		if rule.Destination != "task" || opts.TaskSvc == nil || r.requireProject(ctx, opts.ProjectID, authz.Edit) != nil {
+			return true, false
+		}
+		text := strings.TrimSpace(opts.Message)
+		if text == "" {
+			return true, false
+		}
+		title := strings.ReplaceAll(rule.Title, "{{message}}", text)
+		if title == "" {
+			title = strings.SplitN(text, "\n", 2)[0]
+		}
+		if chars := []rune(title); len(chars) > 120 {
+			title = string(chars[:120])
+		}
+		prompt := strings.ReplaceAll(rule.Prompt, "{{message}}", text)
+		if prompt == "" {
+			prompt = text
+		}
+		d := rule.Defaults
+		task := &models.Task{Title: title, Prompt: prompt, ProjectID: opts.ProjectID, Priority: rule.Priority, Category: d.Category, Tag: d.Tag, CreatedVia: opts.Source, GitAutoAction: rule.Auto, GitAutoTrigger: d.GitAutoTrigger, MergeTargetBranch: rule.Branch}
+		if rule.Agent != "" {
+			task.AgentDefinitionID = &rule.Agent
+		}
+		switch d.AgentID {
+		case "", models.TaskModelDefault:
+			task.ModelSelection = models.TaskModelDefault
+		case models.TaskModelAuto:
+			task.ModelSelection = models.TaskModelAuto
+		default:
+			task.AgentID = &d.AgentID
+			task.ModelSelection = models.TaskModelExplicit
+		}
+		if task.NormalizeGitSettings() != nil {
+			return true, false
+		}
+		e.WorkKind = "task"
+		for i := 0; i < 2; i++ {
+			err = opts.TaskSvc.CreateWithGoalAndCallback(ctx, task, d.Goal, func(tx persistence.Tx) error {
+				if err := store.AcceptRoute(ctx, tx, e, rule, task.ID); err != nil {
+					return err
+				}
+				if opts.RouteContext != nil {
+					return opts.RouteContext(ctx, tx, task.ID)
+				}
+				return nil
+			})
+			if !errors.Is(err, ErrDuplicateTask) {
+				break
+			}
+			task.Title = title + " (" + persistence.NewID()[:8] + ")"
+		}
+	}
+	if errors.Is(err, channel.ErrAlreadyReceived) {
+		err = nil
+	}
+	if err == nil && opts.OnDurableHandoff != nil {
+		opts.OnDurableHandoff()
+	}
+	return true, err == nil
+}
+
+// WebhookConnections is local to the server that owns the URL and OAuth inventory.
+type WebhookConnections interface {
+	Deliveries(context.Context, *models.WebhookEndpoint) ([]*models.WebhookEndpoint, error)
+	GlobalWebhook(context.Context, string, *models.WebhookEndpoint) (*models.WebhookEndpoint, error)
+	GlobalWebhookCards(context.Context, int, int, persistence.WebhookCardFilter) ([]models.WebhookEndpoint, error)
+}
+
+func (r *ChannelMessageRouter) WebhookConnections() WebhookConnections {
+	if r == nil {
+		return nil
+	}
+	db, _ := r.connections.(WebhookConnections)
+	return db
+}

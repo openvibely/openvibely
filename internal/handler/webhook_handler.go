@@ -83,7 +83,33 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 	eventType := extractStringField(payload, "event_type", "type", "action", "event")
 	summary := extractStringField(payload, "summary", "description", "message", "text", "title")
 
-	task, err := h.createWebhookTaskFromEndpoint(c.Request().Context(), endpoint, eventType, summary, string(body))
+	targets := []*models.WebhookEndpoint{endpoint}
+	if repo := h.channelMessageRouter.WebhookConnections(); repo != nil {
+		targets, err = repo.Deliveries(persistence.WithServerMaintenance(c.Request().Context()), endpoint)
+		if err != nil {
+			return c.NoContent(500)
+		}
+	}
+	var task *models.Task
+	count := 0
+	err = authz.ErrDenied
+	for _, target := range targets {
+		t, e := h.createWebhookTaskFromEndpoint(c.Request().Context(), target, eventType, summary, string(body))
+		if e != nil {
+			if !errors.Is(e, authz.ErrDenied) {
+				err = e
+			}
+			continue
+		}
+		task = t
+		count++
+	}
+	if len(targets) > 1 && count > 0 {
+		return c.JSON(202, map[string]int{"accepted": count})
+	}
+	if task != nil {
+		err = nil
+	}
 	if errors.Is(err, authz.ErrDenied) {
 		return c.JSON(http.StatusForbidden, map[string]string{"error": "endpoint access revoked"})
 	}
@@ -131,7 +157,11 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 			return nil, authz.ErrDenied
 		}
 		var scopeErr error
-		ctx, scopeErr = h.projectAccessSvc.ResourceActor(ctx, "webhook", endpoint.ID, endpoint.ProjectID, userID)
+		kind, id := "webhook", endpoint.ID
+		if endpoint.RouteRevision != 0 {
+			kind, id = "project", endpoint.ProjectID
+		}
+		ctx, scopeErr = h.projectAccessSvc.ResourceActor(ctx, kind, id, endpoint.ProjectID, userID)
 		if scopeErr != nil {
 			return nil, scopeErr
 		}

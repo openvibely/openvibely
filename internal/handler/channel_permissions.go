@@ -33,10 +33,16 @@ func (h *Handler) channelPermissions(c echo.Context) error {
 		if err != nil {
 			return err
 		}
-		if isHTMX(c) {
-			return render(c, 200, pages.ChannelPermissionsContent(projects, project))
+		view := "Permissions"
+		if c.Path() == "/channels/routing" {
+			view = "Routing"
+		} else if c.QueryParam("view") == "access" {
+			view = "Access"
 		}
-		return render(c, 200, pages.ChannelPermissionsPage(projects, project))
+		if isHTMX(c) {
+			return render(c, 200, pages.ChannelPermissionsContent(projects, project, view))
+		}
+		return render(c, 200, pages.ChannelPermissionsPage(projects, project, view))
 	}
 	if project == "" || models.IsAggregateProject(project) {
 		return echo.NewHTTPError(400, "project required")

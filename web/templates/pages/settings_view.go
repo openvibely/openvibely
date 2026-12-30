@@ -9,11 +9,14 @@ import (
 
 // ChannelsSettingsView contains all channel state rendered by the Channels settings page and fragment.
 type ChannelsSettingsView struct {
+	GlobalWebhooks         bool
 	ManageInbound          bool
 	Inbound                []channel.InboundSummary
 	ManagedBots            bool
 	NativeAvailable        bool
 	NativeAccounts         []service.NativeAccount
+	TargetMailboxes        []service.NativeAccount
+	TargetX                []XAccountCard
 	Projects               []models.Project
 	TelegramToken          string
 	IsBotRunning           bool
