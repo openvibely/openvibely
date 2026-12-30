@@ -1407,7 +1407,7 @@
                 }
                 // New Task also resets attachments from outside the composer.
 				if (formId === 'task-thread-form') window[clearFuncName] = clearAttachments;
-				window.restoreChatPendingAttachmentState(form);
+				var restoredAttachments = window.restoreChatPendingAttachmentState(form);
                 function newUploadID() {
                     return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
                 }
@@ -1457,8 +1457,8 @@
                 };
                 if (uploadJobs.has(uploadKey)) {
                     form._renderConversationUpload(uploadJobs.get(uploadKey));
-                } else if (form.dataset.destinationAttachmentsPending === 'true' && !retargetableDraft) {
-                    // A cached page can still show an upload that finished while away.
+                } else if (form.dataset.destinationAttachmentsPending === 'true' && (!retargetableDraft || (sharedChat && restoredAttachments))) {
+                    // History may show a pending move even after restoring the original upload session.
                     setAttachmentsPending(false);
                     if (!sessionInput.value) {
                         listContainer.replaceChildren();

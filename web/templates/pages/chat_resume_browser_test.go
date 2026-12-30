@@ -20,14 +20,14 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-failure", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
 			movingDraft := mode == "draft-reload" || mode == "draft-back"
 			existingDraft := mode == "existing-reload" || mode == "existing-back" || mode == "existing-conflict"
 			background := strings.HasPrefix(mode, "attachment-background")
-			rejectUpload := mode == "attachment-background-rejected" || mode == "attachment-failure" || mode == "attachment-clear" || mode == "attachment-cancel"
+			rejectUpload := mode == "attachment-background-rejected" || mode == "attachment-failure" || mode == "attachment-failure-evicted" || mode == "attachment-clear" || mode == "attachment-cancel"
 			var requests, uploads atomic.Int32
 			var restoredFromServer, failCatalog atomic.Bool
 			release := make(chan struct{}, 1)
@@ -383,6 +383,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
                         input.dispatchEvent(new Event('change', {bubbles:true}));'attached'`)
 					if mode == "attachment-conflict" {
 						b.waitFor("upload pending", `typeof window.finishFile`, "function")
+						require.Equal(t, "true", b.evaluate(`String(document.querySelector('#shared-chat-form .chat-send-button').disabled)`), "Send during upload")
 						b.evaluate(`window.pickCloud=()=>document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'}}));pickCloud();'selected'`)
 						require.Equal(t, "local-one", b.evaluate(`document.querySelector('#shared-chat-project').value`))
 						b.evaluate(`finishFile();window.fetch=originalFetch;'resumed'`)
@@ -484,6 +485,20 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						pickAndSend()
 						b.waitFor("upload rejected", failed, "true")
 						require.Empty(t, b.evaluate(`window.sent`))
+						if mode == "attachment-failure-evicted" {
+							b.evaluate(`window.openVibelyNavigate('/tasks/new?project_id=` + groupID + `').then(()=>window.left=true);'leaving'`)
+							b.waitFor("left failed transfer", `String(!!window.left)`, "true")
+							b.evaluate(`window.clearRenderedThreads();history.back();'back'`)
+							b.waitFor("original draft", `document.querySelector('#shared-chat-input')?.value || ''`, "Review the attached notes")
+							b.waitFor("original session", `document.querySelector('#shared-chat-form').elements.attachment_session_id.value`, "ready")
+							b.waitFor("Send after eviction", `String(!document.querySelector('#shared-chat-form .chat-send-button').disabled)`, "true")
+							require.Equal(t, "local-one", b.evaluate(`document.querySelector('#shared-chat-form-project-select').dataset.currentValue`))
+							b.evaluate(`document.querySelector('#shared-chat-form').elements.agent_id.value='test';'ready'`)
+							b.click(`#shared-chat-form .chat-send-button`)
+							b.waitFor("Local send with restored attachment", `window.sent`, "/chat/send?project_id=local-one|ready")
+							require.Equal(t, int32(2), uploads.Load())
+							return
+						}
 						if mode == "attachment-cancel" {
 							b.click(`#shared-chat-form-project-select`)
 							b.click(`.ov-menu-option[data-value="local-one"]`)
