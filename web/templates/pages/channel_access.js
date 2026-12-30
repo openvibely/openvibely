@@ -124,12 +124,15 @@
   const join = $(".join");
   join.hidden = true;
   search.placeholder = routing ? "Search rules..." : "Search accounts...";
-  function select(values, current, update) {
+  function select(values, current, update, missingLabel) {
     const s = el("select", null, "select select-sm select-bordered");
     for (const [key, label] of Object.entries(values))
       s.add(new Option(label, key));
-    if (current && !Object.hasOwn(values, current))
-      s.add(new Option(current, current));
+    if (current && !Object.hasOwn(values, current)) {
+      const missing = new Option(missingLabel ?? current, current);
+      missing.disabled = !!missingLabel;
+      s.add(missing);
+    }
     s.value = current;
     s.onchange = () => update(s.value);
     return s;
@@ -266,6 +269,10 @@
       );
     show(b, ...nodes);
   }
+  function agentLabel(id) {
+    if (!id) return "Default";
+    return Object.hasOwn(catalog.agents, id) ? catalog.agents[id] : "Unavailable";
+  }
   function taskEditor(b, rules, webhook) {
     if (
       rules.length > 1 &&
@@ -313,6 +320,7 @@
           { "": "Default", ...catalog.agents },
           r.Agent,
           (v) => (r.Agent = v),
+          agentLabel(r.Agent),
         ),
       ),
       line(
@@ -583,7 +591,7 @@
         field(
           "Task",
           task
-            ? `${catalog.agents?.[r.Agent] || "Default"} · ${priorities[r.Priority] || "Normal"}`
+            ? `${agentLabel(r.Agent)} · ${priorities[r.Priority] || "Normal"}`
             : "—",
           task ? (b) => taskEditor(b, [r], a.Provider === "webhook") : null,
         ),
