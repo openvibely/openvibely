@@ -1252,6 +1252,14 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 			b.waitFor("organization search focused on open in "+view.theme, `document.activeElement.id`, "account-org-search")
 			b.click("#account-org-search")
 			b.waitFor("clicked search matches project picker in "+view.theme, searchStyle, focusedSearch)
+			b.waitFor("avatar dividers match search in "+view.theme, `(() => {
+				const divider = getComputedStyle(orgSearch.closest('.ov-menu-search')).borderBottom;
+				const style = selector => getComputedStyle(document.querySelector(selector));
+				return String(style('.account-menu-profile').borderBottom === divider &&
+					style('#account-menu-membership').borderBottom === divider &&
+					style('#sidebar-user-menu li:has(> #account-org-create)').borderTop === divider &&
+					style('.account-menu-logout').borderTop === divider);
+			})()`, "true")
 			const currentOrg = `#account-org-list [data-org-id="default"][aria-current="true"]`
 			const otherOrg = `#account-org-list [data-org-id="acme"][aria-current="false"]`
 			b.waitFor("no organization checkmark in "+view.theme, `getComputedStyle(document.querySelector('`+currentOrg+`'), '::after').content`, "none")
