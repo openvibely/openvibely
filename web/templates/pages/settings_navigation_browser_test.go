@@ -1168,6 +1168,8 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 			t.Helper()
 			extraMemberships.Store(extra)
 			b.evaluateAwait(`window.refreshAccount().then(()=>'refreshed')`)
+			// A transport disconnect can supersede this request before it renders.
+			b.waitFor("updated memberships", `String(orgList.children.length)`, strconv.Itoa(int(extra)+1))
 		}
 		b.waitFor("membership loaded", `String(document.querySelectorAll('#account-org-list .ov-menu-row').length)`, "1")
 		b.evaluate(`window.orgSearch=document.querySelector('#account-org-search');window.orgList=document.querySelector('#account-org-list');'ready'`)
