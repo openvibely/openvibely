@@ -1805,7 +1805,7 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		// authoritative response replaces #main-content and any injected fixture.
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/ready').then(() => 'navigated')`)
 		b.waitFor("unmerged action belongs to destination", `String(document.querySelector('#composer-changes-action [data-changes-split]')?.dataset.taskId==='ready')`, "true")
-		b.waitFor("unknown action uses model shimmer", `String(action()?.disabled && action().textContent.trim()==='' && getComputedStyle(action().querySelector('.composer-action-skeleton')).backgroundImage.includes('gradient'))`, "true")
+		b.waitFor("unknown action uses model shimmer", `String(action()?.disabled && action().textContent.trim()==='' && getComputedStyle(action().parentElement,'::after').backgroundImage.includes('gradient'))`, "true")
 		const chevronVisibility = `(()=>{
 			const icon=document.querySelector('#composer-changes-action button:not([hidden]) + button svg');
 			return icon?.getBoundingClientRect().width ? getComputedStyle(icon).visibility : 'missing';

@@ -377,7 +377,7 @@ setTimeout(async()=>{try{
  await checkPending('',true);
  document.body.style.setProperty('--bc','85%% 0 0');
  const unknown=document.querySelector('[data-composer-server]'),icon=unknown.querySelector('svg'),label=unknown.querySelector('.chat-custom-select-label');
- if(unknown.getAttribute('aria-busy')!=='true'||!getComputedStyle(label).backgroundImage.includes('gradient')||getComputedStyle(icon).visibility!=='hidden')throw Error('missing server shimmer: '+getComputedStyle(label).backgroundImage+' '+getComputedStyle(icon).visibility+' '+unknown.outerHTML);
+ if(unknown.getAttribute('aria-busy')!=='true'||!getComputedStyle(unknown,'::after').backgroundImage.includes('gradient')||getComputedStyle(icon).visibility!=='hidden')throw Error('missing server shimmer: '+getComputedStyle(unknown,'::after').backgroundImage+' '+getComputedStyle(icon).visibility+' '+unknown.outerHTML);
  const height=unknown.offsetHeight;
  finishCatalog('<option value="0123456789abcdef">Cloud</option>');
  await wait(()=>!unknown.disabled);

@@ -2248,7 +2248,15 @@
                         // unverified destination. A later successful refresh restores availability.
                         if (token === catalogRequest && form.isConnected) form.dataset.destinationOffline = 'true';
                     }
-                    finally { if (token === catalogRequest && form.isConnected) setCatalogPending(false); }
+                    finally {
+                        if (token === catalogRequest && form.isConnected) {
+                            if (conversationNavigation && projectSelect.hasAttribute('data-picker-skeleton')) {
+                                window.ovMenuController.updatePickerLoading(projectSelect, {loading:false});
+                                syncProjectLabel();
+                            }
+                            setCatalogPending(false);
+                        }
+                    }
                 }
                 window.addEventListener('openvibely-project-catalog-updated', updateDraftDestinations);
                 var catalogObserver = new MutationObserver(function() {
@@ -2261,6 +2269,18 @@
                     ++catalogRequest;
                 });
                 catalogObserver.observe(document.body, {childList:true, subtree:true});
+                // A conversation fragment may list only its owner. Keep the server
+                // slot from the workspace catalog until the full choices arrive.
+                if (conversationNavigation && projectSelect.parentElement.hidden) {
+                    const scope = window.openVibelyProjectTab?.(projectInput.value);
+                    const copies = window.openVibelySharedProjectMachines?.[scope];
+                    const owner = copies?.find(copy => copy.ID === projectInput.value);
+                    if (owner?.Machine && copies.length > 1) {
+                        projectSelect.parentElement.hidden = false;
+                        projectSelect.querySelector('.chat-custom-select-label').textContent = owner.Machine;
+                        window.ovMenuController.updatePickerLoading(projectSelect, {loading:true, known:false});
+                    }
+                }
                 setTimeout(updateDraftDestinations);
 				// Cancel a waiting Send only after both destination pickers close. Choosing
                 // a server opens the project picker synchronously, preserving that handoff.

@@ -188,7 +188,11 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
   if(ref.task_id===c&&mode==='open')return response.then(data=>new Promise(resolve=>release=()=>resolve(data)));
   return response;
  };
- const shimmering=picker=>picker.hasAttribute('data-picker-skeleton')&&getComputedStyle(picker.querySelector('.chat-custom-select-label')).backgroundImage.includes('gradient')&&getComputedStyle(picker.querySelector('svg')).visibility==='hidden';
+ const shimmering=picker=>{
+  const bar=getComputedStyle(picker,'::after');
+  return picker.hasAttribute('data-picker-skeleton') && bar.backgroundImage.includes('gradient') &&
+   Math.abs(parseFloat(bar.width)-picker.clientWidth)<1 && getComputedStyle(picker.querySelector('svg')).visibility==='hidden';
+ };
  const opening=(id,title)=>{
   const slot=document.querySelector('[data-task-pane-slot="'+id+'"]:not([hidden])');
   const spinner=slot.querySelector('.task-pane-loading'), editor=slot.querySelector('[name=message]'), crumb=slot.querySelector('[data-breadcrumb-title]');
