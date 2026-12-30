@@ -1232,7 +1232,7 @@ templ TaskListPanel(currentProjectID string) {
                 hoverCard.style.top = top + 'px';
                 var bounds = hoverCard.getBoundingClientRect();
                 // The divider can overlap the card's left padding in the floating layout.
-                hoverGap = bounds.left >= r.right && bounds.left - r.right <= 24 ? {
+                hoverGap = bounds.left >= r.right ? {
                     left: Math.floor(r.right), right: Math.ceil(Math.max(bounds.left, divider.getBoundingClientRect().right)),
                     top: Math.min(r.top, bounds.top), bottom: Math.max(r.bottom, bounds.bottom)
                 } : null;

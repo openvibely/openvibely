@@ -1067,6 +1067,10 @@ func TestBrowserFunctional_TaskListPreviewPinning(t *testing.T) {
 		b.waitFor("initial sidebar", `String(group('Archive')?.open===false && !group('Pinned') && group('Completed')?.open)`, "true")
 		b.click(`[data-task-list-group="Archive"] summary`)
 		for _, pressed := range []string{"false", "true"} {
+			if pressed == "true" {
+				// Simulate a scrollbar that reserves 10px of layout space when crossing back to unpin.
+				b.evaluate(`document.getElementById('task-list-groups').style.borderRight='10px solid transparent';'widened gap'`)
+			}
 			var row struct{ X, Y, Gap, Divider float64 }
 			if err := json.Unmarshal([]byte(b.evaluate(`(()=>{
 				const r=document.querySelector('[data-task-list-row="star"]').getBoundingClientRect();
