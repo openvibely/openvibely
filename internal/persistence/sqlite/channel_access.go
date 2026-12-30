@@ -12,11 +12,12 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-func projectAccounts(ctx context.Context, q sqlExecutor, project string) ([]models.ChannelAccess, error) {
-	rows, err := q.QueryContext(ctx, `SELECT c.id,c.provider,c.display_name,c.enabled,c.revision,c.owner_kind,c.owner_id,coalesce(a.active,0),coalesce(a.is_default,0),coalesce(a.revision,0),coalesce(a.routes,'[]') FROM channel_connections c LEFT JOIN channel_assignments a ON a.connection_id=c.id AND a.project_id=? WHERE c.legacy=0 AND `+channelVisibility(ctx)+` 
+func projectAccounts(ctx context.Context, q sqlExecutor, project string, routing bool) ([]models.ChannelAccess, error) {
+	rows, err := q.QueryContext(ctx, `SELECT c.id,c.provider,c.display_name,c.enabled,c.revision,c.owner_kind,c.owner_id,coalesce(a.active,0),coalesce(a.is_default,0),coalesce(a.revision,0),coalesce(a.routes,'[]') FROM channel_connections c LEFT JOIN channel_assignments a ON a.connection_id=c.id AND a.project_id=? WHERE c.legacy=0 AND `+channelVisibility(ctx)+`
+		AND (NOT ? OR (c.enabled AND a.active AND c.provider<>'github'))
 		AND (c.credential_ref<>'channel_bots' OR coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0)
 		AND (c.provider<>'x' OR NOT EXISTS (SELECT 1 FROM x_grants g WHERE g.connection=c.id AND length(g.sealed)=0))
-		AND (c.provider!='webhook' OR EXISTS(SELECT 1 FROM webhook_endpoints WHERE id=c.account)) ORDER BY c.display_name COLLATE NOCASE,c.id`, project)
+		AND (c.provider!='webhook' OR EXISTS(SELECT 1 FROM webhook_endpoints WHERE id=c.account)) ORDER BY c.display_name COLLATE NOCASE,c.id`, project, routing)
 	if err != nil {
 		return nil, err
 	}
@@ -68,10 +69,10 @@ func projectAccounts(ctx context.Context, q sqlExecutor, project string) ([]mode
 
 func (s *ChannelStore) ProjectChannels(ctx context.Context, project string, changes []models.ChannelAccess, routing bool) (out []models.ChannelAccess, err error) {
 	if len(changes) == 0 {
-		return projectAccounts(ctx, s.db, project)
+		return projectAccounts(ctx, s.db, project, routing)
 	}
 	err = s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
-		current, e := projectAccounts(ctx, q, project)
+		current, e := projectAccounts(ctx, q, project, routing)
 		if e != nil {
 			return e
 		}
@@ -90,9 +91,6 @@ func (s *ChannelStore) ProjectChannels(ctx context.Context, project string, chan
 			}
 			delete(available, c.ID)
 			if routing {
-				if !a.Active {
-					return channel.ErrConflict
-				}
 				b, e := json.Marshal(c.Routes)
 				if e != nil {
 					return e
@@ -101,6 +99,10 @@ func (s *ChannelStore) ProjectChannels(ctx context.Context, project string, chan
 					return e
 				}
 				continue
+			}
+			// Paused assignments can only be revoked or have their default cleared.
+			if !a.Enabled && c.Active && (!a.Default || c.Default) {
+				return channel.ErrConflict
 			}
 			if c.Default && (!c.Active || c.Provider == "webhook") {
 				return channel.ErrInvalidPolicy
@@ -134,7 +136,7 @@ func (s *ChannelStore) ProjectChannels(ctx context.Context, project string, chan
 				}
 			}
 		}
-		out, e = projectAccounts(ctx, q, project)
+		out, e = projectAccounts(ctx, q, project, routing)
 		return e
 	})
 	return

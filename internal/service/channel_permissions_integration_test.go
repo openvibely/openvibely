@@ -40,9 +40,12 @@ func TestChannelPermissionsPausedDefault(t *testing.T) {
 			} else {
 				c.Account += "@example.org"
 				c.CredentialRef = "channel_mailboxes"
-				c.Enabled = id == "22"
 				a := channel.Assignment{Active: true, Default: id == "11"}
 				require.NoError(t, r.native.db.SaveMailbox(ctx, project.ID, c, a, []byte("fixture"), false, ""))
+				if a.Default {
+					c.Enabled, c.Revision, a.Revision = false, 1, 1
+					require.NoError(t, r.native.db.SaveMailbox(ctx, project.ID, c, a, []byte("fixture"), false, ""))
+				}
 			}
 		}
 		kind := map[string]string{"email": "email", "x": "account"}[provider]

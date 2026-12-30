@@ -245,6 +245,11 @@
         const result = await manage('save_settings', { Settings: settings, ...limit });
         if (!active()) return;
         if (result.ReloadFailed) return notify('Settings saved, but connections failed to reload. Refresh Channels.', true);
+        if (result.VerificationFailed) {
+          const query = new URLSearchParams(location.search);
+          query.set('project_id', project.value);
+          sessionStorage.setItem('ov-x-result', JSON.stringify({ id: current.Connection.ID, status: 'sender_verification_failed', query: query.toString() }));
+        }
         location.reload();
         return;
       }

@@ -30,9 +30,13 @@ func (r *ChannelMessageRouter) ProjectChannels(ctx context.Context, project stri
 		return accounts, "", err
 	}
 	warning := ""
+	changed := make(map[string]bool, len(changes))
 	for _, a := range changes {
-		if a.Active && (a.Provider == "x" || channel.IsBot(a.Provider)) {
-			if err := r.verifyAssignedLists(ctx, project, a.Provider, a.ID); err != nil {
+		changed[a.ID] = true
+	}
+	for _, a := range accounts {
+		if changed[a.ID] && a.Enabled && a.Active && (a.Provider == "x" || channel.IsBot(a.Provider)) {
+			if err := r.verifyAssignedLists(ctx, project, a.Provider, a.ID, false); err != nil {
 				warning = "Access saved. Some access list entries could not be verified. Review Inbound and Outbound."
 			}
 		}
@@ -43,9 +47,24 @@ func (r *ChannelMessageRouter) ProjectChannels(ctx context.Context, project stri
 	return accounts, warning, nil
 }
 
+// Global enable restores only missing verifications. A failed lookup in one
+// project must not prevent the others from resuming.
+func (r *ChannelMessageRouter) verifyEnabledConnection(ctx context.Context, provider, id string) error {
+	projects, err := r.connections.AssignedProjects(ctx, id, true)
+	if err != nil {
+		return err
+	}
+	for _, project := range projects {
+		if e := r.verifyAssignedLists(ctx, project, provider, id, true); e != nil {
+			err = errors.Join(err, e)
+		}
+	}
+	return err
+}
+
 // A new project grant invalidates both custom and inherited list verification.
 // Re-adding existing members refreshes their proofs without changing the lists.
-func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project, provider, id string) error {
+func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project, provider, id string, resuming bool) error {
 	change := channel.Changes{Provider: provider}
 	rows, err := r.connections.Permissions(ctx, project, []channel.Changes{change}, false)
 	if err != nil {
@@ -60,7 +79,9 @@ func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project,
 			continue
 		}
 		for field, value := range a.Values {
-			if value.Mode == "off" {
+			// Defaults can change while a connection is paused. Verify those
+			// inherited entries on resume without enabling the field itself.
+			if value.Mode == "off" && !(resuming && value.InheritsList) {
 				continue
 			}
 			var missing []channel.Member

@@ -247,6 +247,9 @@ func botFlag(value string) bool { return !strings.EqualFold(strings.TrimSpace(va
 func botFields(c channel.Connection, v map[string]string) *BotFields {
 	return &BotFields{ScopeWarning: slackScopeWarning(v[slackSettingScopes], v[SlackSettingBotTokenSource]), Name: c.DisplayName, ClientID: v[SlackSettingClientID], Mode: v[SlackSettingBotTokenSource], Team: v[SlackSettingTeamName], Responses: botFlag(v[c.Provider+"_send_responses"]), Rich: botFlag(v[TelegramSettingRichMessagesV2]), HasToken: v[c.Provider+"_bot_token"] != "" || v[SlackSettingBotTokenOverride] != "", HasSecret: v[SlackSettingClientSecret] != "", HasApp: v[SlackSettingAppToken] != ""}
 }
+
+var ErrBotListVerification = errors.New("Connection enabled, but some access list entries could not be verified. Review Inbound and Outbound in Permissions.")
+
 func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c channel.Connection, op NativeChange) error {
 	n := r.native
 	b, err := n.botConfig(ctx, c)
@@ -254,6 +257,7 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		return err
 	}
 	v := b.values
+	resuming := !c.Enabled && op.Operation == "enable"
 	reconnect := c.Revision != 0 && !botFields(c, v).HasToken
 	var validate func(context.Context, string, string) error
 	switch op.Operation {
@@ -354,7 +358,12 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		return err
 	}
 	if n.mail != nil && n.mail.startAllowed() {
-		return r.ReloadConnections(ctx)
+		if err := r.ReloadConnections(ctx); err != nil {
+			return err
+		}
+	}
+	if resuming && r.verifyEnabledConnection(ctx, c.Provider, c.ID) != nil {
+		return ErrBotListVerification
 	}
 	return nil
 }

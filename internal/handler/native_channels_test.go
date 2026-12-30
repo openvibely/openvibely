@@ -27,7 +27,8 @@ func TestNativeChannelWebhook(t *testing.T) {
 		changes := []channel.Changes{{Provider: "webhook"}}
 		v, err := db.Permissions(ctx, p.ID, changes, false)
 		require.NoError(t, err)
-		require.Len(t, v[0].Accounts, 2)
+		require.Len(t, v[0].Accounts, 1)
+		require.Equal(t, "on", v[0].Accounts[0].Name)
 		changes[0].Version = v[0].Version
 		changes[0].Edits = []channel.Edit{{IDs: []string{""}, Field: "inbound.endpoint", Op: "mode", Mode: mode}}
 		_, err = db.Permissions(ctx, p.ID, changes, true)

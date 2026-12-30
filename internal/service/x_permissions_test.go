@@ -454,3 +454,63 @@ func TestChannelAccessReenableCustomXLists(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, on)
 }
+
+func TestChannelAccessGlobalXResume(t *testing.T) {
+	for _, operation := range []string{"enable", "save_settings"} {
+		t.Run(operation, func(t *testing.T) {
+			env := teststores.New(t)
+			_, base, _, _, p, _ := setupXServiceTestWithStores(t, env)
+			ctx, x, api, g, token := setupXGrant(t, env, base, p.ID, time.Hour)
+			r := x.router
+			r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+			second := g
+			second.C.ID, second.C.Account, second.C.Revision = "second", "22", 0
+			second.Token = x.seal(grantLabel(second.C), token)
+			require.NoError(t, x.db.XCommit(ctx, p.ID, second, false, false))
+			id := second.C.ID
+			read := func() channel.Snapshot { return nativePolicy(t, ctx, env.ChannelConnections, p.ID, "x") }
+			const sender = "inbound.sender"
+			add := nativeList("", sender, "77")
+			add.Members[0].RunAs = models.BootstrapUserID
+			_, err := r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x", Version: read().Version, Edits: []channel.Edit{nativeMode("inbound.account", "all"), nativeMode(sender, "all"), add}}}, true)
+			require.NoError(t, err)
+			_, err = x.Manage(ctx, models.AllProjectsID, XManage{Operation: "disable", Connection: id, Revision: 1})
+			require.NoError(t, err)
+			remove := nativeList("", sender, "77")
+			remove.Op = "remove"
+			paused := read()
+			require.Len(t, paused.Accounts, 1)
+			const field = "outbound.user"
+			_, err = r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x", Version: paused.Version, Edits: []channel.Edit{remove, nativeMode(field, "list"), nativeList("", field, "77")}}}, true)
+			require.NoError(t, err)
+			var lookups atomic.Int32
+			api.Hook = func(req *http.Request) (int, string) {
+				if req.URL.Path == "/2/users/77" {
+					lookups.Add(1)
+					if operation == "save_settings" {
+						return 404, `{}`
+					}
+				}
+				return 0, ""
+			}
+			enabled := true
+			result, err := x.Manage(ctx, models.AllProjectsID, XManage{Connection: id, Revision: 2, Operation: operation, Settings: &persistence.XSettings{Enabled: &enabled}})
+			require.NoError(t, err)
+			require.EqualValues(t, 1, lookups.Load())
+			resumed := read()
+			require.Len(t, resumed.Accounts, 2)
+			for _, a := range resumed.Accounts {
+				require.Empty(t, a.Values[sender].Members, "a sender removed from defaults while paused must stay revoked")
+				v := a.Values[field]
+				require.True(t, v.InheritsList)
+				require.Equal(t, []channel.Member{{ID: "77"}}, v.Members)
+				if a.ID == id && operation == "save_settings" {
+					require.True(t, result.(map[string]bool)["VerificationFailed"])
+					require.Equal(t, []string{"77"}, v.UnverifiedIDs)
+				} else {
+					require.Empty(t, v.UnverifiedIDs)
+				}
+			}
+		})
+	}
+}

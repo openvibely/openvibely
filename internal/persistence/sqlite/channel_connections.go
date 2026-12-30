@@ -78,6 +78,24 @@ func (s *ChannelStore) Desired(ctx context.Context) ([]channel.Connection, error
 	return all, rows.Err()
 }
 
+func (s *ChannelStore) AssignedProjects(ctx context.Context, id string, enabledOnly bool) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.project_id FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+        WHERE a.connection_id=? AND a.active AND (NOT ? OR c.enabled)`, id, enabledOnly)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var projects []string
+	for rows.Next() {
+		var project string
+		if err := rows.Scan(&project); err != nil {
+			return nil, err
+		}
+		projects = append(projects, project)
+	}
+	return projects, rows.Err()
+}
+
 // Assignment also returns inactive rows so an owner can restore access safely.
 func (s *ChannelStore) Assignment(ctx context.Context, project, id string) (channel.Assignment, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -112,11 +130,23 @@ func (s *ChannelStore) Assign(ctx context.Context, project, id string, active, d
 
 func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, project, id string, active, def bool, expected int64) error {
 	var ownerKind, ownerID, provider string
-	if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id,provider FROM channel_connections WHERE credential_ref<>'native:deleted' AND org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID, &provider); err != nil {
+	var enabled bool
+	if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id,provider,enabled FROM channel_connections WHERE credential_ref<>'native:deleted' AND org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID, &provider, &enabled); err != nil {
 		return err
 	}
 	if err := authorizeChannelOwner(ctx, q, ownerKind, ownerID, project); err != nil {
 		return err
+	}
+	// A paused connection can keep or lose an existing grant or default,
+	// but cannot acquire either through Access or a provider-specific save.
+	if !enabled && active {
+		var existing bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_assignments WHERE project_id=? AND connection_id=? AND active AND (NOT ? OR is_default))`, project, id, def).Scan(&existing); err != nil {
+			return err
+		}
+		if !existing {
+			return channel.ErrConflict
+		}
 	}
 	if active && def && (provider == "x" || provider == "email" || provider == "github" || channel.IsBot(provider)) {
 		// Move the default within this transaction without revoking the previous account's grant.

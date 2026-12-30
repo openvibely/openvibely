@@ -41,7 +41,7 @@ func (x *XAccounts) assignedAlerts(ctx context.Context, c channel.Connection, ac
 	if x.alerts == nil {
 		return
 	}
-	projects, err := x.db.XAssignedProjects(ctx, c.ID)
+	projects, err := x.db.AssignedProjects(ctx, c.ID, false)
 	if err != nil {
 		applog.Infof("[x] failed to load projects for connection %s: %v", c.ID, err)
 		return

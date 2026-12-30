@@ -198,6 +198,8 @@ func TestBotInstallations(t *testing.T) {
 			blocked := map[string]string{"slack": "C404", "discord": "404", "telegram": "-404"}[provider]
 			first, next := destination+"1", destination+"2"
 			require.NoError(t, save(nativeMode(field, "list"), nativeList("", field, first)))
+			require.NoError(t, db.Assign(ctx, other.ID, old, true, false, 0))
+			require.NoError(t, db.Assign(ctx, other.ID, op.ID, true, false, 0))
 			op.Operation = "disable"
 			require.NoError(t, r.ManageNative(ctx, project, op))
 			op.Revision++
@@ -205,9 +207,37 @@ func TestBotInstallations(t *testing.T) {
 			require.NoError(t, err)
 			require.Empty(t, r.UpgradeBots(t.Context(), env.Settings, ""))
 			paused := nativePolicy(t, ctx, db, project, provider)
-			require.Len(t, paused.Accounts, 2)
-			require.ErrorIs(t, save(nativeList("", field, blocked)), channel.ErrInvalidPolicy, "paused bot still validates")
+			require.Len(t, paused.Accounts, 1)
+			require.Equal(t, old, paused.Accounts[0].ID)
+			require.Error(t, save(nativeList(op.ID, field, destination)))
 			require.NoError(t, save(nativeList("", field, destination)))
+			// A second project can also prepare a list while its permission is Off.
+			otherSnap := nativePolicy(t, ctx, db, other.ID, provider)
+			_, err = r.Permissions(ctx, other.ID, []channel.Changes{{Provider: provider, Version: otherSnap.Version, Edits: []channel.Edit{nativeMode(field, "off"), nativeList("", field, destination+"4")}}}, true)
+			require.NoError(t, err)
+			// A global enable must pick up changes made while only the other bot was active.
+			switchGlobal := func(operation string) {
+				require.NoError(t, r.ManageNative(ctx, models.AllProjectsID, NativeChange{Global: true, Provider: provider, ID: op.ID, Revision: op.Revision, Operation: operation}))
+				op.Revision++
+			}
+			switchGlobal("enable")
+			resumed := nativePolicy(t, ctx, db, project, provider)
+			require.Len(t, resumed.Accounts, 2)
+			for _, a := range resumed.Accounts {
+				require.True(t, a.Values[field].InheritsList)
+				require.Len(t, a.Values[field].Members, 2)
+				require.Empty(t, a.Values[field].UnverifiedIDs)
+			}
+			otherSnap = nativePolicy(t, ctx, db, other.ID, provider)
+			require.Len(t, otherSnap.Accounts, 2)
+			for _, a := range otherSnap.Accounts {
+				v := a.Values[field]
+				require.Equal(t, "off", v.Mode)
+				require.True(t, v.InheritsList)
+				require.Equal(t, []channel.Member{{ID: destination + "4"}}, v.Members)
+				require.Empty(t, v.UnverifiedIDs)
+			}
+			switchGlobal("disable")
 			paused = nativePolicy(t, ctx, db, project, provider)
 			op.Operation = "disconnect"
 			require.NoError(t, r.ManageNative(ctx, project, op))
@@ -259,11 +289,9 @@ func TestBotInstallations(t *testing.T) {
 			})
 			require.ErrorIs(t, err, channel.ErrConflict)
 			require.Len(t, nativePolicy(t, ctx, db, project, provider).Accounts, 1)
-			require.NoError(t, db.Assign(ctx, other.ID, old, true, false, 0))
-			require.NoError(t, db.Assign(ctx, other.ID, op.ID, true, false, 0))
-			otherSnap := nativePolicy(t, ctx, db, other.ID, provider)
+			otherSnap = nativePolicy(t, ctx, db, other.ID, provider)
 			require.Len(t, otherSnap.Accounts, 1)
-			_, err = r.Permissions(ctx, other.ID, []channel.Changes{{Provider: provider, Version: otherSnap.Version, Edits: []channel.Edit{nativeList("", field, destination+"4")}}}, true)
+			_, err = r.Permissions(ctx, other.ID, []channel.Changes{{Provider: provider, Version: otherSnap.Version, Edits: []channel.Edit{nativeList("", field, destination+"5")}}}, true)
 			require.NoError(t, err)
 			op.Operation = "save"
 			op.BotValues[token] = "222"
@@ -272,7 +300,7 @@ func TestBotInstallations(t *testing.T) {
 			otherSnap = nativePolicy(t, ctx, db, other.ID, provider)
 			require.Len(t, otherSnap.Accounts, 2)
 			for _, a := range otherSnap.Accounts {
-				require.Equal(t, []channel.Member{{ID: destination + "4"}}, a.Values[field].Members)
+				require.Equal(t, []channel.Member{{ID: destination + "4"}, {ID: destination + "5"}}, a.Values[field].Members)
 				require.Empty(t, a.Values[field].UnverifiedIDs)
 			}
 			restored := nativePolicy(t, ctx, db, project, provider)
