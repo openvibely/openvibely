@@ -135,6 +135,9 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
 	var ids []string
 	for _, title := range []string{`First OV_TASK <b>`, "Second", "Delayed", "Fallback", "Retry"} {
 		task := createTask(t, h, "default", title, func(task *models.Task) { task.Category = models.CategoryBacklog })
+		if title == "Delayed" {
+			require.NoError(t, h.taskRepo.UpdateAgentID(targetOwnerContext(t), task.ID, models.TaskModelDefault))
+		}
 		if title == "Fallback" {
 			effort, tier := "high", "priority"
 			require.NoError(t, h.taskRepo.SetModelOverrides(targetOwnerContext(t), task.ID, *agent, &effort, &tier))
@@ -199,7 +202,11 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
   assert(calls.some(([task,mode])=>task===id&&mode==='open'),'request not started');
   assert(crumb?.textContent===title&&crumb.getBoundingClientRect().height,'immediate title '+title);
   assert(editor?.disabled&&editor.closest('[inert]')&&editor.form.getBoundingClientRect().height&&!editor.form._chatInputInitialized,'visible inert composer');
-  assert(shimmering(editor.form.querySelector('.chat-model-select')),'missing opening model shimmer');
+  const model=editor.form.querySelector('.chat-model-select');
+  if(id!==c){
+   const assigned=openVibelyTasks.tasks.get(id).model;
+   assert(assigned&&!model.hasAttribute('data-picker-skeleton')&&model.innerText.trim()===assigned,'missing assigned model '+assigned+' in '+model.outerHTML);
+  }else assert(shimmering(model),'missing opening model shimmer '+title);
   assert(spinner?.getBoundingClientRect().height&&spinner.getBoundingClientRect().bottom<=editor.form.getBoundingClientRect().top+1,'spinner above composer');
   const box=spinner.getBoundingClientRect(), form=editor.form.getBoundingClientRect();
   const top=crumb.closest('[data-page-header]').getBoundingClientRect().bottom;
@@ -216,7 +223,7 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  assert(root(a).querySelector('ov-task-checklist').dataset.task===a,'checklist owner');
  const first=input(a).form, picker=first.querySelector('.chat-model-select');
  await wait(()=>resumeModels);
- assert(picker.disabled&&shimmering(picker),'missing catalog shimmer');
+ assert(picker.disabled&&!picker.hasAttribute('data-picker-skeleton')&&picker.innerText.trim()===openVibelyTasks.tasks.get(a).model,'lost known model during catalog load '+picker.outerHTML);
  assert(first.dataset.modelCatalogPending==='true'&&first.querySelector('[id$="-primary-action"] button[type=submit]').disabled,'cold catalog send lock');
  resumeModels();window.watchTaskCatalog=watch;
  await wait(()=>picker._ovModels&&!first.dataset.modelCatalogPending);
@@ -770,7 +777,7 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
  row(a).click();await wait(()=>editor(a));openVibelyTaskTabs.clearInactive();
  openVibelyThreadCache.pages.clear();openVibelyThreadCache.invalidatePane();
  row(preferred).click();
- assert(picker()?.hasAttribute('data-picker-skeleton') && picker().innerText===savedLabel,'lost saved server label: '+picker()?.innerText+' expected '+savedLabel);
+ assert(!picker()?.hasAttribute('data-picker-skeleton') && picker().closest('[inert]') && picker().innerText===savedLabel,'lost saved server label: '+picker()?.innerText+' expected '+savedLabel);
  assert(Math.abs(savedLeft-preferredLeft())<1,'saved server shifted model');
  await wait(()=>picker()?.dataset.currentValue===destination);
  row(a).click();await wait(()=>editor(a));

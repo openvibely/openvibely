@@ -246,10 +246,20 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("loading frame", `String(!!document.querySelector('[data-chat-opening] ov-editor')?.offsetWidth)`, "true")
 					b.evaluate(`const frame=document.querySelector('[data-chat-opening]');window.editorBefore=frame.querySelector('ov-editor');window.formBefore=editorBefore.closest('form');window.triggerBefore=frame.querySelector('[aria-controls="chat-actions-menu"]');window.bounds=el=>[el.offsetWidth,el.getBoundingClientRect().left,el.getBoundingClientRect().top].join(',');window.modelLeft=(form=formBefore)=>form.querySelector('.chat-model-select').getBoundingClientRect().left-form.getBoundingClientRect().left;window.loadingLeft=modelLeft();window.originalBounds=bounds(formBefore)+' '+bounds(triggerBefore);'saved'`)
 					require.Equal(t, "true", b.evaluate(`String(!!triggerBefore && !!editorBefore.closest('[inert]') && !frame.querySelector('ov-task-checklist,[data-task-change-activity],[data-breadcrumb-title],[data-composer-changes-action]'))`))
-					require.Equal(t, "true", b.evaluate(`String([...formBefore.querySelectorAll('.chat-model-select, [data-composer-server]')].filter(btn=>btn.offsetWidth).every(btn=>{
+					require.Equal(t, "true", b.evaluate(`String([...formBefore.querySelectorAll('.chat-model-select, [data-composer-server]')].filter(btn=>btn.offsetWidth && btn.hasAttribute('data-picker-skeleton')).every(btn=>{
                         const bar=getComputedStyle(btn,'::after');
                         return bar.backgroundImage.includes('gradient') && Math.abs(parseFloat(bar.width)-btn.clientWidth)<1;
                     }))`))
+					require.Equal(t, "true", b.evaluate(`String(!!formBefore.querySelector('.chat-model-select[data-picker-skeleton]'))`))
+					if mode == "cold-remote-only" {
+						require.Equal(t, "true", b.evaluate(`String(!!formBefore.querySelector('[data-composer-server][data-picker-skeleton]'))`))
+					} else if mode != "cold-solo" {
+						expected := "Local"
+						if selected == remoteID {
+							expected = remoteName
+						}
+						require.Equal(t, expected, b.evaluate(`formBefore.querySelector('[data-composer-server]:not([data-picker-skeleton])')?.innerText.trim() || ''`))
+					}
 					if !direct {
 						release <- struct{}{}
 					}
@@ -268,7 +278,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					require.Equal(t, b.evaluate(`originalBounds`), b.evaluate(`bounds(formBefore)+' '+bounds(triggerBefore)`))
 					if partial {
 						b.waitFor("model ready before server catalog", `String(formBefore.dataset.destinationCatalogPending==='true' && formBefore.elements.agent_id.value==='test')`, "true")
-						position := b.evaluate(`String(!!formBefore.querySelector('.chat-project-select[data-picker-skeleton]:disabled') && Math.abs(loadingLeft-modelLeft())<1)`)
+						position := b.evaluate(`String(!!formBefore.querySelector('.chat-project-select:not([data-picker-skeleton]):disabled') && formBefore.querySelector('.chat-project-select').innerText.trim() !== '' && Math.abs(loadingLeft-modelLeft())<1)`)
 						close(release)
 						require.Equal(t, "true", position)
 					}

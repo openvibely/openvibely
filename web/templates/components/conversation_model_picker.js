@@ -726,7 +726,10 @@
   function pendingTaskModel(btn, project) {
     const scope = project ? taskChoices.get(cacheKey(project)) : undefined;
     const label = scope?.label;
-    const cached = scope?.edits.get('model')?.label ||
+    const taskID = btn.form.dataset.conversationTaskId;
+    const assigned = btn.dataset.paneCatalog && taskID && !state(btn)?.catalogError && btn.form.dataset.handoffDestination !== 'true' &&
+      window.openVibelyTaskPaneHost?.taskModelLabel(window.openVibelyTasks?.tasks.get(taskID), btn.dataset.currentValue);
+    const cached = assigned || scope?.edits.get('model')?.label ||
       (label?.project === undefined || label.project === project ? label?.text : '');
     window.ovMenuController.updatePickerLoading(btn, {loading: true, known: !!cached});
     if (!cached) btn.setAttribute('aria-label', 'Loading models');
@@ -1828,6 +1831,7 @@
   }
   window.ovModelPicker = {
     knownCatalog:server => serverScope(server).catalog, catalogHTML,
+    cachedModelLabel:(project,id) => project && taskChoices.get(cacheKey(project))?.catalog?.models?.find(m => m.id === id && !m.hidden)?.displayName,
     applyTaskPreference, initialTaskModel, pendingTaskModel, endTaskLoading, taskCatalogOptions, taskCatalogSnapshot, cachedTaskOptions, offerModelRetry,
     applyHandoffModel(btn, server) {
       // A handoff starts with the destination default, independent of its last draft.
