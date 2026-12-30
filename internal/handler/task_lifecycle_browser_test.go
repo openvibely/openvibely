@@ -102,6 +102,17 @@ window.addEventListener('DOMContentLoaded', async () => {
      menu.hidePopover();
    };
    checkMenu(match);
+   const filters=archive('[data-filters]'),panel=archive('#archive-filters'),outcome=archive('#archive-outcome');
+   filters.click();
+   outcome.focus();
+   outcome.value='failed';
+   outcome.dispatchEvent(new Event('change',{bubbles:true}));
+   check(visible(panel)&&!visible(row(match)),'filter selection');
+   archive('.archive-library').click();
+   check(!visible(panel)&&outcome.value==='failed'&&!visible(row(match)),'outside click closes filters and keeps selection');
+   filters.click();
+   archive('[data-reset-filters]').click();
+   check(!visible(panel)&&visible(row(match)),'reset filters');
    const beforeTabs=tabRequests();
    archive('[data-view="Trash"]').click();
    check(visible(row(trashed))&&location.search.includes('view=trash'),'instant Trash switch');

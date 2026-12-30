@@ -25,8 +25,8 @@ func TestTaskArchiveSeparatesTrashAndLinksToThread(t *testing.T) {
 		trash      bool
 		want, omit []string
 	}{
-		{false, []string{`href="/tasks/archived?from=archive&amp;project_id=project%26a"`, `&lt;unsafe&gt;`, `data-state="Unmerged"`, `data-filters popovertarget=`, `hx-post="/tasks/archive/trash"`}, []string{`data-id="both"`, `data-id="deleted"`, `<unsafe>`}},
-		{true, []string{`href="/tasks/both?from=trash&amp;project_id=project%26a"`, `data-state="Archive"`, `data-state="Scheduled"`, `data-trashed-at="` + now.UTC().Format(time.RFC3339Nano) + `"`, `data-confirm-purge`, `hx-post="/tasks/archive/purge"`}, []string{`data-id="archived"`, `data-filters popovertarget=`}},
+		{false, []string{`href="/tasks/archived?from=archive&amp;project_id=project%26a"`, `&lt;unsafe&gt;`, `data-state="Unmerged"`, `data-filters aria-controls="archive-filters"`, `hx-post="/tasks/archive/trash"`}, []string{`data-id="both"`, `data-id="deleted"`, `<unsafe>`}},
+		{true, []string{`href="/tasks/both?from=trash&amp;project_id=project%26a"`, `data-state="Archive"`, `data-state="Scheduled"`, `data-trashed-at="` + now.UTC().Format(time.RFC3339Nano) + `"`, `data-confirm-purge`, `hx-post="/tasks/archive/purge"`}, []string{`data-id="archived"`, `data-filters aria-controls="archive-filters"`}},
 	} {
 		var buf bytes.Buffer
 		if err := TaskArchiveContent(project, tasks, test.trash).Render(context.Background(), &buf); err != nil {

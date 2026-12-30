@@ -262,10 +262,10 @@ templ archiveToolbar(trash bool) {
 			<button class="sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square" data-act="trash" aria-label="Move selected tasks to Trash" title="Move selected tasks to Trash" hidden>
 				<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 8h24M12 8V4h8v4M7 8l2 20h14l2-20M13 13v10m6-10v10"></path></svg>
 			</button>
-			<button class="btn btn-sm btn-ghost btn-square" data-filters popovertarget="archive-filters" title="Filters" aria-label="Filters">
+			<button class="btn btn-sm btn-ghost btn-square" data-filters aria-controls="archive-filters" aria-expanded="false" aria-haspopup="dialog" title="Filters" aria-label="Filters">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12M9 18h6"></path></svg>
 			</button>
-			<div id="archive-filters" popover="auto" class="cp-popup ov-menu" role="dialog" aria-label="Archive filters">
+			<div id="archive-filters" popover="manual" class="cp-popup ov-menu" role="dialog" aria-label="Archive filters">
 				<label for="archive-outcome">Outcome</label>
 				<select class="select select-bordered select-sm" id="archive-outcome"><option value="">All outcomes</option><option value="completed">Succeeded</option><option value="failed">Failed</option></select>
 				<label for="archive-merge">Merge status</label>
@@ -539,16 +539,23 @@ templ archiveScript() {
 			};
 			find('.archive-records').onscroll = () => menu.hidePopover();
 			if (panel) {
-				panel.ontoggle = () => {
-					const rect = filters.getBoundingClientRect();
-					position(panel,rect.right-panel.offsetWidth,rect.bottom+6);
-				};
+				const filterMenu = window.ovMenuController.create({
+					trigger: filters,
+					panels: [panel],
+					isOpen: () => panel.matches(':popover-open'),
+					open: () => {
+						panel.showPopover();
+						const rect = filters.getBoundingClientRect();
+						position(panel,rect.right-panel.offsetWidth,rect.bottom+6);
+					},
+					close: () => panel.hidePopover(),
+				});
+				filters.onclick = event => filterMenu.toggle(event);
 				panel.onchange = filter;
 				find('[data-reset-filters]').onclick = () => {
 					outcome.value = merge.value = '';
-					panel.hidePopover();
+					filterMenu.close(true);
 					filter();
-					filters.focus();
 				};
 			}
 			const form = find('[data-archive-request]');
