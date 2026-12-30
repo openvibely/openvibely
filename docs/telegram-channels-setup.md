@@ -20,7 +20,7 @@ Why teams use it:
 ## Add Telegram Channel
 
 1. Open **Channels → Connections**, choose **Add Channel** and select Telegram.
-2. Enter a name and the bot token. Check **Assign to current project** and choose **Save**.
+2. Enter a name and the bot token. Choose **Save**. Under **Channels → Permissions → Access**, select your project, enable the bot and save.
 3. Open the saved card and choose **Test**. Check that there is only one active poller for this bot. Preserve its offset on reconnect.
 4. Under **Channels → Permissions → Inbound**, review the sender, private chat and group rules supported by this account. Verify numeric IDs and the Run as user where required. Choose **Access list** for restricted senders and save. Review the [permissions and assignments](channels-setup-and-recovery.md) for each receiving project.
 
@@ -38,7 +38,7 @@ Turn Rich Messages V2 off only if you need the legacy edit-based Telegram format
 
 Users can send normal natural language messages (same idea as `/chat`).
 
-Managed bots use saved project assignments. Review them in Connections before inviting senders.
+Managed bots use saved project assignments. Review them in **Permissions → Access** before inviting senders.
 
 ## Outbound Targets
 

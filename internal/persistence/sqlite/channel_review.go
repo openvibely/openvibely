@@ -42,7 +42,7 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	}
 	if o.Provider == "webhook" && ref == "webhook_endpoints:"+o.Account {
 		var ok bool
-		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM webhook_endpoints WHERE id=? AND project_id=? AND enabled=1 AND coalesce(nullif(run_as_user_id,''),?)=?)`, o.Account, o.Project, models.BootstrapUserID, o.Principal).Scan(&ok); err != nil || !ok || a.Target != o.Account || o.Sender != o.Account {
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM webhook_endpoints w JOIN channel_assignments a ON a.connection_id='legacy:webhook:'||w.id WHERE w.id=? AND a.project_id=? AND a.active AND w.enabled=1 AND coalesce(nullif(CASE WHEN w.project_id=a.project_id THEN w.run_as_user_id ELSE a.webhook_actor END,''),?)=?)`, o.Account, o.Project, models.BootstrapUserID, o.Principal).Scan(&ok); err != nil || !ok || a.Target != o.Account || o.Sender != o.Account {
 			return 0, channel.ErrUnavailable
 		}
 	}

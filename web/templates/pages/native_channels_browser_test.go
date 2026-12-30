@@ -38,6 +38,7 @@ func TestBrowserFunctional_NativeChannels(t *testing.T) {
 	for i, id := range []string{"one", "two"} {
 		v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Mailbox: &service.MailboxSettings{Provider: "custom", IMAPHost: "imap.example.org", IMAPPort: 999, SMTPHost: "smtp.example.org", SMTPPort: 587, PollSeconds: 27, SkipAttachments: i == 0, MarkExistingSeenOnStart: i == 0}, Status: []string{"Authentication failed", "Reconnecting"}[i], Connection: channel.Connection{ID: id, DisplayName: id + "@example.org", Provider: "email", Enabled: true}, Assignment: channel.Assignment{Active: true}})
 	}
+	v.TargetMailboxes = v.NativeAccounts
 	var buf bytes.Buffer
 	require.NoError(t, SettingsContent(v).Render(context.Background(), &buf))
 	require.NotContains(t, buf.String(), "email_config_modal")
@@ -172,7 +173,7 @@ func TestBrowserFunctional_BotInstallations(t *testing.T) {
  if(document.querySelector('[id^='+p+'_authorized],#'+p+'_users_modal,#'+p+'_config_modal'))return 'legacy '+p;
  for(const suffix of ['','1','2']){const id=suffix?'account-'+p+suffix:'add-'+p,d=document.getElementById(id);if(!d)return 'missing '+id;
  if(suffix)document.querySelector('[data-search-card][data-modal='+id+']').click();else document.querySelector('[data-add-bot='+p+']').click();if(!d.open||d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'dialog '+id;
- const f=d.querySelector('form'),e=f.elements;if(e.installation.value!==(suffix?p+suffix:'')||!e.assigned.checked||e.default.checked!==(suffix==='1'))return 'assignment '+id;
+ const f=d.querySelector('form'),e=f.elements;if(e.installation.value!==(suffix?p+suffix:'')||e.assigned||e.default)return 'assignment '+id;
  if(!e[p==='telegram'?'token':p+'_bot_token']||e[p==='telegram'?'token':p+'_bot_token'].value)return 'token '+id;
  if(e[p==='telegram'?'enabled':p+'_send_responses'].checked!==!suffix)return 'response '+id;
  if(p==='telegram'&&e.telegram_rich_messages_v2.checked!==!suffix)return 'rich '+id;

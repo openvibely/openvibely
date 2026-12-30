@@ -2,16 +2,17 @@
 
 ## Connect a project
 
-1. Select a specific project and open **Channels → Connections**. Use **Add Channel** for a new identity. Give each connection a distinct name, especially when two tokens belong to the same person. Check the workspace, account ID, mailbox address or installation before saving. Protect app secrets, tokens, private keys and webhook URLs like passwords.
-2. Assign only the intended projects. For a shared receiving account, an event can start work in **each** eligible project. Check sender and destination rules separately in every project before enabling intake. Multiple project assignments can also result in multiple legitimate replies.
+1. Open **Channels → Connections** from any project or **All Projects**. New connections start with project access disabled. Use **Add Channel** for a new identity. Give each connection a distinct name, especially when two tokens belong to the same person. Check the workspace, account ID, mailbox address or installation before saving. Protect app secrets, tokens, private keys and webhook URLs like passwords.
+2. In **Channels → Permissions → Access**, select a project, enable **Project access** for the intended connection and save. For GitHub, link the connection in **Project Settings**. Access reflects that choice automatically. For a shared receiving account, an event can start work in **each** eligible project. Check sender and destination rules separately in every project before enabling intake. Multiple project assignments can also result in multiple legitimate replies.
 3. Choose the project default for unqualified sends, or specify a connection. A paused default blocks implicit sends. With no default and just one enabled assignment, that account can be selected implicitly. Confirm the account before clearing a default. Existing replies keep their original connection and conversation, including the thread or topic.
-4. Open **Channels → Permissions** for the same project. Review all three tabs below. Check the unsaved count and choose **Save**. **Cancel** discards drafts. If another editor saves first, reload and review the current rules before reapplying your changes.
+4. Open **Channels → Permissions** for the same project. Review **Actions**, **Inbound** and **Outbound**. Newly assigned accounts inherit the project’s provider defaults unless they have their own settings. Check the unsaved count and choose **Save**. **Cancel** discards drafts. If another editor saves first, reload and review the current rules before reapplying your changes.
 5. Test with a separate low-privilege account and a private destination. Check both an allowed and a denied sender. A successful credential test alone cannot establish that incoming events, task creation or replies work. A live test message can start work, cause a send or incur charges.
 
 ## Decide who can do what
 
 | Tab | What to check |
 | --- | --- |
+| **Access** | Choose the connections this project can use. Disabling project access clears its default selection. Other projects keep their assignments. |
 | **Inbound** | Edit sender access here. Check **Senders** and any separate account, chat, channel or endpoint rule. Use **Off** to stop access, **Access list** to restrict it, and **Allow all** only when every eligible sender should be trusted. Verification alone grants no access. |
 | **Actions** | **Off** blocks the action. **Ask** requires approval of the specific request. **Allow** permits it subject to the other checks. Available choices vary by action. Check replies, direct messages and original posts separately. |
 | **Outbound** | Limit which destinations each account can reach. Saving a home, alias or topic in **Outbound Message Targets** supplies an address. Check action and destination permissions before relying on direct, scheduled or automatic sends. |
@@ -26,6 +27,14 @@ For example, to admit only `@jimbob` for X mentions, open **Inbound → Defaults
 
 Search and filter before selecting. The header checkbox selects matching accounts across pages. Review the selected and eligible counts, including selections outside the current page. Clear the selection before starting another edit. Check the **Actions** and **Outbound** tabs separately before enabling replies.
 
+## Optional routing
+
+Incoming Slack, Discord, Telegram, Email and X messages go to Project Chat by default. Webhooks create tasks directly. GitHub continues to use its issue and PR workflows. Configure **Channels → Routing** only if you want different behavior for a project. A route cannot grant access to a source, sender or operation.
+
+For example, to turn Slack bug reports into tasks while keeping other conversations in Chat, select the project, choose **Add rule**, pick the Slack account and enter the channel ID for `#bugs`. Select **Task** under **Destination**. Open **Task** to set the title, prompt, agent and priority. Use `{{message}}` for the message text. Direct Task routes for messaging accounts use text only. Choose **Done** and **Save changes**. A matching source takes priority over **All other messages**. Choose **Off** to ignore that source.
+
+Slack, Discord and Telegram support rules for individual channels or chats. Email, X and webhooks each have one rule per account in each project. For automatic Git actions, open **Git** on a Task row, choose **Auto-merge** or **Create PR**, then select the trigger and target branch. Git automation starts **Off** for new routes.
+
 ## Provider checklist
 
 - **[Slack](slack-channels-setup.md)** — Check the workspace, Socket Mode app token and bot scopes for each installation. Reinstall when scopes change and reconnect the existing card. Verify workspace-specific sender and channel IDs.
@@ -34,13 +43,13 @@ Search and filter before selecting. The header checkbox selects matching account
 - **[X](x-channel-setup.md)** — Reauthorize OAuth 1.0a accounts using OAuth 2.0. Confirm consent, scopes, account identity, mention intake, app bearer for streaming and polling costs. Set limits on both the shared app and the individual accounts. A shared app limit can pause requests for every account using it.
 - **[Email](email-channels-setup.md)** — Legacy Email requires manual setup. Use a dedicated mailbox, inspect unread mail before connecting and configure IMAP, SMTP, polling and completion replies for each address. Check signature verification and Run as for authenticated intake. Review every receiving project.
 - **[GitHub](github-channels-setup.md)** — Choose a named PAT or App installation explicitly in Create Project or Edit Project. A new default affects new projects only. Check the repository host and owner/name, token ownership and automation identity. If the repository has moved, verify its current URL and update the project explicitly.
-- **Webhooks** — Choose the receiving project and review the generated URL, secret, Run as user and task defaults, including any automatic Git actions. Check endpoint status and **Inbound** permission separately. Send the secret in `X-Webhook-Secret` or sign the exact request body with HMAC-SHA256 and send `X-Hub-Signature-256` with `sha256=` followed by the hexadecimal digest. Use HTTPS. Update the caller after rotating the secret. Keep URLs and secrets out of logs, including reverse proxy logs. Each accepted POST creates a task, even when the payload matches an earlier one. Check for the first task before retrying a timed-out request.
+- **Webhooks** — Create the URL and secret once in Connections. Enable access separately for each receiving project. New assignments use the user who enabled access for that project. Existing assignments keep their Run as user. Review each project’s Task and Git settings in Routing. Check endpoint status and **Inbound** permission separately. Send the secret in `X-Webhook-Secret` or sign the exact request body with HMAC-SHA256 and send `X-Hub-Signature-256` with `sha256=` followed by the hexadecimal digest. Use HTTPS. Update the caller after rotating the secret. Keep URLs and secrets out of logs, including reverse proxy logs. A POST can create a separate task in every eligible project, even when the payload matches an earlier request. Check for the first task before retrying a timed-out request.
 
 ## Delete multiple connections
 
 Open **Channels → Connections** in a specific project or **All Projects**. In All Projects, organization admins can select GitHub, Slack, Discord, Telegram, Email, X and webhooks from different projects in one batch. A shared account appears once. Personal GitHub connections are visible only to their owner. On a small screen, tap **Select** first. Check the cards you want to remove, choose **Delete selected**, read the confirmation and confirm. The header checkbox selects all eligible loaded cards. Review the count before confirming.
 
-**Deleting a shared connection affects all assigned projects.** To stop using it in just one project, edit the connection, clear **Assign to current project** and save. Use **Disable** to pause a connection you intend to resume. Check repository selections, saved destinations, pending work and schedules before deleting an account. Select a replacement explicitly where needed.
+**Deleting a shared connection affects all assigned projects.** To stop using it in just one project, disable **Project access** in **Permissions → Access** and save. Change a GitHub selection in **Project Settings**. Use **Disable** to pause a connection you intend to resume. Check repository selections, saved destinations, pending work and schedules before deleting an account. Select a replacement explicitly where needed.
 
 Deleting a Slack, Discord or Telegram connection dismisses pending, in-progress and failed incoming messages across all assigned projects. It clears their contents from the queue and keeps event IDs to prevent duplicates. Review **Failed Messages** before deleting the connection.
 

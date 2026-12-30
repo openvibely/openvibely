@@ -202,6 +202,9 @@ func (s *ChannelStore) CheckWebhook(ctx context.Context, tx persistence.Tx, endp
 		return err
 	}
 	current, err := scanWebhookEndpoint(q.QueryRowContext(ctx, `SELECT `+webhookColumns+` FROM webhook_endpoints WHERE id=?`, endpoint.ID))
+	if err == nil && endpoint.RouteRevision != 0 {
+		current, err = routedEndpoint(ctx, q, current, endpoint.ProjectID)
+	}
 	if err != nil || !current.Enabled || !reflect.DeepEqual(current, endpoint) {
 		return channel.ErrUnavailable
 	}

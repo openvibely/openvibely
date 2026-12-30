@@ -50,7 +50,7 @@ You need **Manage Server** permission in the Discord server to invite the bot.
 ## Configure OpenVibely
 
 1. In **Channels → Connections**, add Discord. Enter a name and the bot token.
-2. Check **Assign to current project** and choose **Save**. Open the saved card and choose **Test**. This checks REST authentication. Appearing online also requires the Discord Gateway connection.
+2. Choose **Save**. In **Channels → Permissions → Access**, select your project, enable the bot and save. Open the saved card and choose **Test**. This checks REST authentication. Appearing online also requires the Discord Gateway connection.
 3. For a bot in several servers, check its membership and permissions in each server. Keep the connection, channel and thread parent together when choosing a destination.
 
 ## Authorize incoming messages

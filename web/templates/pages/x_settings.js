@@ -17,10 +17,9 @@
     originProblem = '',
     generation = 0,
     selectedCard;
-  const assignments = new Map();
   const selection = (a) => `channel:x:${a.Connection.Revision}:${a.Connection.ID}:${a.AssignmentSetRevision}`;
   const op = (name) => $(`[data-op="${name}"]`);
-  const params = () => '?project_id=' + encodeURIComponent(project.value);
+  const params = () => '?global=1&project_id=' + encodeURIComponent(project.value);
   function notify(text, failed = false) {
     message.textContent = text;
     message.classList.toggle('text-error', failed);
@@ -55,7 +54,7 @@
       if (token === generation) notify(e.message, true);
     } finally {
       if (token === generation) {
-        project.disabled = project.options.length === 1 && !!project.value;
+        project.disabled = true;
         fields.disabled = !project.value || (!current && !!account.value);
         op('test').disabled = !current?.Connection.Enabled;
         updateSave();
@@ -66,14 +65,7 @@
   let originalAccount, checkingApp = false;
   function pendingSettings() {
     if (!current || current.Problem === 'disconnected') return;
-    const edits = [];
-    if (f.Default.checked !== !!current.Assignment.Default)
-      edits.push({ Project: project.value, Revision: current.Assignment.Revision, Active: true, Default: f.Default.checked });
-    for (const [Project, a] of assignments) {
-      if (a.checked !== a.Active) edits.push({ Project, Revision: a.Revision, Active: a.checked });
-    }
     const settings = {};
-    if (edits.length) settings.Assignments = edits;
     if (f.Enabled.checked !== current.Connection.Enabled) settings.Enabled = f.Enabled.checked;
     if (Object.keys(settings).length) return settings;
   }
@@ -128,12 +120,8 @@
   function configure(a) {
     current = a;
     const off = !a || a.Problem === 'disconnected';
-    for (const name of ['controls', 'assignment']) $(`[data-x-${name}]`).hidden = off;
-    f.destination.value = '';
-    assignments.clear();
-    f.Assigned.parentElement.hidden = true;
-    for (const option of f.destination.options) option.hidden = option.value === project.value;
-    $('[data-x-permissions]').href = '/channels/permissions' + params();
+    for (const name of ['controls']) $(`[data-x-${name}]`).hidden = off;
+    $('[data-x-permissions]').href = '/channels/permissions?view=access&project_id=' + encodeURIComponent(project.value);
     f.Client.readOnly = !!a;
     f.Client.value = a?.Connection.Scope || '';
     f.Secret.value = f.AppBearer.value = '';
@@ -142,8 +130,6 @@
     for (const key of ['DMOptIn', 'ReplyOptIn']) f[key].value = (a?.Options[key] || []).join(', ');
     for (const box of form.querySelectorAll('input[type=checkbox]'))
       box.checked = box.name === 'Scopes' ? !!a?.Options.Scopes?.includes(box.value) : !!a?.Options[box.name];
-    f.Default.parentElement.hidden = !!a && off;
-    f.Default.checked = !!a?.Assignment.Default;
     f.Enabled.checked = !!a?.Connection.Enabled;
     originalAccount = JSON.stringify(accountSettings());
     updateSave();
@@ -218,7 +204,7 @@
     appRequest++;
     form.reset();
     f.Secret.value = f.AppBearer.value = '';
-    project.disabled = project.options.length === 1 && !!project.value;
+    project.disabled = true;
   });
   function accountSettings() {
     const payload = {
@@ -234,7 +220,6 @@
       payload[name] = f[name].checked;
     for (const name of ['ReplyOptIn', 'DMOptIn'])
       payload[name] = f[name].value.split(/[\s,]+/).filter(Boolean);
-    if (!current) payload.Default = f.Default.checked;
     return payload;
   }
   form.onsubmit = (e) => {
@@ -254,11 +239,6 @@
       const warnings = [];
       if (limitChanged) warnings.push('Change the limit for every account using this app?');
       if (settings?.Enabled === false) warnings.push(`Disable @${current.Connection.DisplayName} for all projects?`);
-      for (const edit of settings?.Assignments || []) {
-        if (edit.Project === project.value) continue;
-        const name = Array.from(f.destination.options).find((o) => o.value === edit.Project).text;
-        warnings.push(`${edit.Active ? 'Assign' : 'Unassign'} @${current.Connection.DisplayName} · ${name}?`);
-      }
       if (warnings.length && (!(await window.openVibelyConfirm(warnings.join('\n'))) || !active())) return;
       const limit = limitChanged ? { AppRevision: current.AppRevision, AppCap: payload.AppCap } : {};
       if (!accountChanged && settings) {
@@ -307,23 +287,6 @@
       sessionStorage.setItem('ov-x:' + redirect.searchParams.get('state'), query.toString());
       f.Secret.value = f.AppBearer.value = '';
       location.assign(redirect.href);
-    });
-  };
-  f.Assigned.oninput = () => {
-    assignments.get(f.destination.value).checked = f.Assigned.checked;
-  };
-  f.destination.onchange = () => {
-    const Project = f.destination.value;
-    f.Assigned.parentElement.hidden = true;
-    if (!Project) return;
-    run(async (active) => {
-      if (!assignments.has(Project)) {
-        const a = await manage('assignment', { Project });
-        if (!active()) return;
-        assignments.set(Project, { ...a, checked: a.Active });
-      }
-      f.Assigned.checked = assignments.get(Project).checked;
-      f.Assigned.parentElement.hidden = false;
     });
   };
   op('test').onclick = () => run(async (active) => {

@@ -70,7 +70,7 @@ func (x *XAccounts) ProjectStatus(ctx context.Context, project string) XConnecti
 }
 
 func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error) {
-	return x.list(ctx, project, false)
+	return x.list(ctx, project, project == models.AllProjectsID)
 }
 
 func (x *XAccounts) list(ctx context.Context, project string, allProjects bool) ([]XStatus, error) {
@@ -91,28 +91,17 @@ func (x *XAccounts) list(ctx context.Context, project string, allProjects bool) 
 		if c.Provider != "x" || c.Legacy || (!allProjects && c.OwnerID != org) || c.CredentialRef != "x_grants" {
 			continue
 		}
-		// All Projects is a collection, never an assignment. Resolve one real
-		// grant per account and recheck it when the deletion commits.
 		source := project
+		var a channel.Assignment
 		if allProjects {
-			projects, err := x.db.XAssignedProjects(ctx, c.ID)
-			if err != nil {
-				return nil, err
-			}
-			source = ""
-			for _, p := range projects {
-				if _, err := x.db.XAdmin(ctx, p, c.ID); err == nil {
-					source = p
-					break
-				}
-			}
-			if source == "" {
+			if _, err := x.db.XAdmin(ctx, source, c.ID); err != nil {
 				continue
 			}
-		}
-		a, err := x.db.Assignment(ctx, source, c.ID)
-		if err != nil || !a.Active {
-			continue
+		} else {
+			a, err = x.db.Assignment(ctx, source, c.ID)
+			if err != nil || !a.Active {
+				continue
+			}
 		}
 		g, err := x.db.XLoad(ctx, c.ID)
 		if err != nil {

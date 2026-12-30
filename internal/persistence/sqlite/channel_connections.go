@@ -344,79 +344,89 @@ func rememberChannel(ctx context.Context, q sqlExecutor, kind, id string, o chan
 // Accept performs no network I/O. The adapter writes work using the supplied
 // transaction so redelivery cannot duplicate the effect after a crash.
 func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(persistence.Tx) (string, error)) (bool, error) {
+	accepted := false
+	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error { return s.acceptEvent(ctx, q, e, work, &accepted) })
+	return accepted && err == nil, err
+}
+func (s *ChannelStore) acceptEvent(ctx context.Context, q sqlExecutor, e channel.Event, work func(persistence.Tx) (string, error), accepted *bool) error {
 	o := e.Origin
 	if o.Provider == "email" && !s.emailAuthOff {
 		actor, _ := models.PrincipalFromContext(ctx)
 		if !o.EmailVerified || o.Principal != actor.UserID {
-			return false, channel.ErrUnavailable
+			return channel.ErrUnavailable
 		}
 	}
 	if e.Lease == "" || e.ID == "" || e.Kind == "" || o.Sender == "" || o.Principal == "" || work == nil {
-		return false, channel.ErrUnavailable
+		return channel.ErrUnavailable
 	}
-	accepted := false
-	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
-		current, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
-		if err != nil || o.Assignment == 0 || !current.Matches(o) {
+
+	current, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
+	if err != nil || o.Assignment == 0 || !current.Matches(o) {
+		return channel.ErrConflict
+	}
+	if e.WorkKind == "skip" {
+		rule, err := readRoute(ctx, q, o)
+		if err != nil || rule.Destination != "off" {
 			return channel.ErrConflict
 		}
-		// Recheck inside the receipt transaction if a policy has been saved since
-		// the adapter verified the event. Legacy projects have no policy document.
-		var configured bool
-		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_permissions WHERE project_id=? AND provider=?)`, o.Project, o.Provider).Scan(&configured); err != nil {
+	}
+	// Recheck inside the receipt transaction if a policy has been saved since
+	// the adapter verified the event. Legacy projects have no policy document.
+	var configured bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_permissions WHERE project_id=? AND provider=?)`, o.Project, o.Provider).Scan(&configured); err != nil {
+		return err
+	}
+	if configured || o.Provider == "email" {
+		if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: o.AdmissionTarget}); err != nil {
 			return err
 		}
-		if configured || o.Provider == "email" {
-			if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: o.AdmissionTarget}); err != nil {
-				return err
-			}
-		}
-		res, err := q.ExecContext(ctx, `INSERT INTO channel_receipts(connection_id,kind,event_id,project_id,work_id) VALUES(?,?,?,?,'') ON CONFLICT DO NOTHING`, o.ConnectionID, e.Kind, e.ID, o.Project)
-		if err != nil {
+	}
+	res, err := q.ExecContext(ctx, `INSERT INTO channel_receipts(connection_id,kind,event_id,project_id,work_id) VALUES(?,?,?,?,'') ON CONFLICT DO NOTHING`, o.ConnectionID, e.Kind, e.ID, o.Project)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	if o.Provider == "x" && e.Kind == "mention" {
+		if err := channelChange(q.ExecContext(ctx, xAdvanceCheckpoint, e.Checkpoint, o.ConnectionID, e.Lease, o.Revision, e.Pagination)); err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
+	} else if channel.IsBot(o.Provider) {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET pagination=pagination WHERE connection_id=? AND lease=? AND expires>unixepoch()`, o.ConnectionID, e.Lease)); err != nil {
 			return err
 		}
-		if o.Provider == "x" && e.Kind == "mention" {
-			if err := channelChange(q.ExecContext(ctx, xAdvanceCheckpoint, e.Checkpoint, o.ConnectionID, e.Lease, o.Revision, e.Pagination)); err != nil {
-				return err
-			}
-		} else if channel.IsBot(o.Provider) {
-			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET pagination=pagination WHERE connection_id=? AND lease=? AND expires>unixepoch()`, o.ConnectionID, e.Lease)); err != nil {
-				return err
-			}
-		} else if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint=?,pagination=? WHERE connection_id=? AND lease=? AND expires>unixepoch()`, e.Checkpoint, e.Pagination, o.ConnectionID, e.Lease)); err != nil {
+	} else if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint=?,pagination=? WHERE connection_id=? AND lease=? AND expires>unixepoch()`, e.Checkpoint, e.Pagination, o.ConnectionID, e.Lease)); err != nil {
+		return err
+	}
+	if o.Provider != "email" && o.Conversation != "" {
+		if _, err := q.ExecContext(ctx, `INSERT INTO channel_routes(connection_id,kind,native_id,project_id) VALUES(?,'conversation',?,?) ON CONFLICT DO NOTHING`, o.ConnectionID, o.Conversation, o.Project); err != nil {
 			return err
 		}
-		if o.Provider != "email" && o.Conversation != "" {
-			if _, err := q.ExecContext(ctx, `INSERT INTO channel_routes(connection_id,kind,native_id,project_id) VALUES(?,'conversation',?,?) ON CONFLICT DO NOTHING`, o.ConnectionID, o.Conversation, o.Project); err != nil {
-				return err
-			}
-		}
-		// Fence stale claims before invoking the work callback. A callback error
-		// rolls this state change back together with the provisional receipt.
-		if e.Claim != "" {
-			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_inbound_events SET status='accepted',payload=NULL,reason='',claim='',lease='',updated=unixepoch(),version=version+1 WHERE connection_id=? AND event_id=? AND project_id=? AND status='processing' AND claim=? AND lease=?`, o.ConnectionID, e.ID, o.Project, e.Claim, e.Lease)); err != nil {
-				return err
-			}
-		}
-		id, err := work(storeTx(q))
-		if err != nil {
+	}
+	// Fence stale claims before invoking the work callback. A callback error
+	// rolls this state change back together with the provisional receipt.
+	if e.Claim != "" {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_inbound_events SET status='accepted',payload=NULL,reason='',claim='',lease='',updated=unixepoch(),version=version+1 WHERE connection_id=? AND event_id=? AND project_id=? AND status='processing' AND claim=? AND lease=?`, o.ConnectionID, e.ID, o.Project, e.Claim, e.Lease)); err != nil {
 			return err
 		}
-		if e.WorkKind == "input" {
-			if err := channelChange(q.ExecContext(ctx, `UPDATE thread_inputs SET channel_connection_id=? WHERE id=? AND project_id=? AND channel_connection_id IN ('',?)`, o.ConnectionID, id, o.Project, o.ConnectionID)); err != nil {
-				return err
-			}
+	}
+	id, err := work(storeTx(q))
+	if err != nil {
+		return err
+	}
+	if e.WorkKind == "input" {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE thread_inputs SET channel_connection_id=? WHERE id=? AND project_id=? AND channel_connection_id IN ('',?)`, o.ConnectionID, id, o.Project, o.ConnectionID)); err != nil {
+			return err
 		}
+	}
+	if e.WorkKind != "skip" {
 		if err := rememberChannel(ctx, q, e.WorkKind, id, o); err != nil {
 			return err
 		}
-		accepted = true
-		return channelChange(q.ExecContext(ctx, `UPDATE channel_receipts SET work_id=? WHERE connection_id=? AND kind=? AND event_id=? AND project_id=?`, id, o.ConnectionID, e.Kind, e.ID, o.Project))
-	})
-	return accepted && err == nil, err
+	}
+	*accepted = true
+	return channelChange(q.ExecContext(ctx, `UPDATE channel_receipts SET work_id=? WHERE connection_id=? AND kind=? AND event_id=? AND project_id=?`, id, o.ConnectionID, e.Kind, e.ID, o.Project))
 }
 func (s *ChannelStore) Queue(ctx context.Context, id string, a channel.Action, due time.Time) error {
 	if id == "" || a.Origin.Assignment == 0 || a.Origin.Principal == "" || !channel.Supports(a.Origin.Provider, a.Operation, a.Kind) {
@@ -593,7 +603,7 @@ func authorizeChannelOwner(ctx context.Context, q sqlExecutor, kind, owner, proj
 	if kind == "endpoint" && project != "" {
 		var exists bool
 		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM webhook_endpoints w JOIN project_organizations p USING(project_id) WHERE w.id=? AND project_id=? AND org_id=?)`, owner, project, activeOrg(ctx)).Scan(&exists); err != nil || !exists {
-			return persistence.ErrProjectDenied
+			return authorizeChannelOwner(ctx, q, "organization", activeOrg(ctx), project)
 		}
 		return nil
 	}

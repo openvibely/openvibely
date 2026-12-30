@@ -1309,7 +1309,14 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		}
 	}
 	runChannelChatIngress(ctx, channelChatIngressOptions{
-		Router:           s.channelMessageRouter,
+		Router: s.channelMessageRouter, Event: event, RouteContext: func(ctx context.Context, tx persistence.Tx, id string) error {
+			if repo, ok := s.emailTaskContextRepo.(interface {
+				UpsertInTx(context.Context, persistence.Tx, *models.EmailTaskContext) error
+			}); ok {
+				return repo.UpsertInTx(ctx, tx, &models.EmailTaskContext{TaskID: id, EmailFrom: msg.FromAddress, EmailMessageID: msg.MessageID, EmailReferences: msg.References, EmailSubject: msg.Subject, EmailSessionKey: sessionKey})
+			}
+			return nil
+		},
 		PromoteQueued:    s.queuedTurnPromoter,
 		Platform:         "email",
 		ProjectID:        projectID,

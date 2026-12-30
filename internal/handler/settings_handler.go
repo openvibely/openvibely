@@ -158,7 +158,13 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	webhookIDs := make([]string, 0, len(ids))
 	var xSelections []string
 	var native []channel.Connection
+	var projectHooks, globalHooks bool
 	for _, id := range ids {
+		if hook, ok := strings.CutPrefix(id, "channel:endpoint:"); ok {
+			globalHooks = true
+			webhookIDs = append(webhookIDs, hook)
+			continue
+		}
 		if strings.HasPrefix(id, "channel:account:") {
 			account, err := selectedNativeAccount(id)
 			if err != nil {
@@ -184,15 +190,25 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 			mergeChannelSettingResets(settingResets, resets)
 			continue
 		}
+		projectHooks = true
 		webhookIDs = append(webhookIDs, id)
 	}
 
+	_, remoteProject := remoteid.ServerOf(projectID)
+	global := (!projectHooks || projectID == models.AllProjectsID) && !remoteProject && h.channelMessageRouter.NativeAvailable() && h.channelMessageRouter.WebhookConnections() != nil && !models.IsSharedProjectID(projectID)
+	if !global && globalHooks {
+		return echo.NewHTTPError(400, "Refresh Connections before deleting")
+	}
+	if global {
+		projectID = models.AllProjectsID
+		ctx = h.projectRuntimePrincipalContext(ctx)
+	}
 	xOps, err := h.selectedXAccounts(ctx, projectID, xSelections)
 	if err != nil {
 		return err
 	}
 	managed := len(native) > 0 || len(xOps) > 0 && h.channelMessageRouter.NativeAvailable()
-	if !managed && len(providers) == 0 {
+	if !global && !managed && len(providers) == 0 {
 		if len(webhookIDs) == 0 {
 			return h.disconnectXAccounts(ctx, xOps)
 		}
@@ -372,7 +388,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	discordStatus := service.DiscordConnectionStatus{SendResponses: true}
 	discordBotToken := ""
 	discordSendResponses := true
-	xCards := h.xAccountCards(ctx, resolvedProjectID)
+	xCards := h.xAccountCards(ctx, models.AllProjectsID)
 	if h.githubSvc != nil {
 		githubStatus, _ = h.githubSvc.GetConnectionStatus(ctx)
 		if githubStatus.AuthMode != "" {
@@ -448,7 +464,9 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		}
 	}
 
-	// Load webhooks for current project using the bounded card projection.
+	_, remoteProject := remoteid.ServerOf(resolvedProjectID)
+	globalWebhooks := h.channelMessageRouter.WebhookConnections()
+	useGlobal := globalWebhooks != nil && !remoteProject && h.channelMessageRouter.NativeAvailable()
 	var webhooks []models.WebhookEndpoint
 	var webhooksHasMore bool
 	if resolvedProjectID != "" && h.webhookRepo != nil {
@@ -469,7 +487,14 @@ func (h *Handler) handleChannels(c echo.Context) error {
 			enabled = connectionEnabled
 		}
 		if !conflictingEnabledFilters && (channelType == "" || channelType == "webhook") {
-			pageItems, err := h.webhookRepo.ListCardsByProjectPageFiltered(ctx, resolvedProjectID, page.PageSize+1, page.Offset, persistence.WebhookCardFilter{Search: page.Search, Enabled: enabled, Sort: channelSort})
+			filter := persistence.WebhookCardFilter{Search: page.Search, Enabled: enabled, Sort: channelSort}
+			var pageItems []models.WebhookEndpoint
+			var err error
+			if useGlobal {
+				pageItems, err = globalWebhooks.GlobalWebhookCards(h.projectRuntimePrincipalContext(ctx), page.PageSize+1, page.Offset, filter)
+			} else {
+				pageItems, err = h.webhookRepo.ListCardsByProjectPageFiltered(ctx, resolvedProjectID, page.PageSize+1, page.Offset, filter)
+			}
 			if err != nil {
 				return err
 			}
@@ -479,14 +504,15 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	setCardPageResponse(c, webhooksHasMore)
 
 	webhookBase := h.nativeLinkBaseURL(c)
-	_, remoteProject := remoteid.ServerOf(resolvedProjectID)
 	if remoteProject {
 		webhookBase = h.remoteServerURL(ctx, resolvedProjectID)
 	}
 	channelView := pages.ChannelsSettingsView{
-		ManagedBots:            managedBots,
-		NativeAvailable:        h.channelMessageRouter.NativeAvailable() && resolvedProjectID != "" && !models.IsAggregateProject(resolvedProjectID) && !remoteProject,
-		NativeAccounts:         h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(ctx), resolvedProjectID),
+		GlobalWebhooks: useGlobal, ManagedBots: managedBots,
+		TargetMailboxes:        h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(ctx), resolvedProjectID),
+		TargetX:                h.xAccountCards(ctx, resolvedProjectID),
+		NativeAvailable:        h.channelMessageRouter.NativeAvailable() && resolvedProjectID != "" && !remoteProject,
+		NativeAccounts:         h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(ctx), models.AllProjectsID),
 		Projects:               projects,
 		TelegramToken:          token,
 		IsBotRunning:           isBotRunning,

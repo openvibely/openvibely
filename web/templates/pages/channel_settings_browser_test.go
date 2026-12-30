@@ -114,7 +114,7 @@ func setPermissionsViewport(b *composerFocusCDP, width int) {
 func TestBrowserFunctional_ChannelPermissionsBulkLayout(t *testing.T) {
 	runComposerFocusCDP(t, chatNavigationChromePath(t), serveChannelSettingsFixture(t)+"/channels/permissions?project_id=first", "bulk-layout", func(b *composerFocusCDP) {
 		b.waitFor("permissions", `String(!!document.querySelector('.cp-field'))`, "true")
-		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(2)').click(); 'inbound'`)
+		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(3)').click(); 'inbound'`)
 		for _, width := range []int{1280, 768, 375, 320} {
 			setPermissionsViewport(b, width)
 			assert.Equal(t, "ok", b.evaluate(`(()=>{
@@ -162,7 +162,7 @@ func TestBrowserFunctional_ChannelAssignmentAndQueue(t *testing.T) {
 		assert.Equal(t, "first", r.URL.Query().Get("project_id"))
 		if r.URL.Path == "/channels/account" {
 			assert.Equal(t, "POST", r.Method)
-			for name, want := range map[string]string{"operation": "save", "provider": "slack", "connection": "two", "assigned": "on", "default": "on", "revision": "5", "assignment": "3"} {
+			for name, want := range map[string]string{"operation": "save", "provider": "slack", "connection": "two", "revision": "5"} {
 				assert.Equal(t, want, r.PostFormValue(name), name)
 			}
 			http.Error(w, "internal conflict", http.StatusConflict)
@@ -194,12 +194,11 @@ func TestBrowserFunctional_ChannelAssignmentAndQueue(t *testing.T) {
 			if(ids.length!==new Set(ids).size)return 'duplicate IDs '+ids.filter((id,i)=>ids.indexOf(id)!==i);
 			q('[data-modal=account-two]').click();
 			const form=q('#account-two form');
-			if(!q('#account-two').open||form.elements.assigned.checked||form.elements.default.checked)return 'assignment';
-			form.elements.assigned.click();form.elements.default.click();
-			form.querySelector('[value=save]').click();return 'ok';
+			if(!q('#account-two').open||form.elements.assigned||form.elements.default)return 'assignment';
+   form.querySelector('[value=save]').click();return 'ok';
 		})()`))
 		b.waitFor("account conflict", `document.querySelector('#account-two output').textContent`, "Connection changed. Refresh and try again.")
-		require.Equal(t, "true", b.evaluate(`String(document.querySelector('#account-two [name=default]').checked&&!document.querySelector('#account-one [name=default]').checked)`))
+		require.Equal(t, "true", b.evaluate(`String(document.querySelector('#account-two').open)`))
 		b.evaluate(`document.querySelector('#account-two').close();'closed'`)
 		setChannelSettingsViewport(b, 375)
 		b.evaluate(`window.queueErrors=[];window.addEventListener('error',e=>queueErrors.push(e.message));'watch'`)
@@ -230,7 +229,7 @@ func TestBrowserFunctional_ChannelSettingsNavigationAndKeyboard(t *testing.T) {
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": key, "code": key, "windowsVirtualKeyCode": code, "text": text}, nil)
 			}
 		}
-		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(2)').click();'inbound'`)
+		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(3)').click();'inbound'`)
 		for _, width := range []int{1280, 768, 375, 320} {
 			setChannelSettingsViewport(b, width)
 			b.evaluate(`document.querySelector('.cp-row:nth-child(2) .cp-check').focus();'focus'`)

@@ -1,0 +1,95 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
+)
+
+func (h *Handler) channelAccess(c echo.Context) error {
+	project, err := h.getCurrentProjectID(c)
+	if err != nil || project == "" || models.IsAggregateProject(project) {
+		return echo.NewHTTPError(400, "Choose a project")
+	}
+	ctx := h.projectRuntimePrincipalContext(c.Request().Context())
+	routing := c.QueryParam("view") == "routing"
+	var changes []models.ChannelAccess
+	if c.Request().Method == http.MethodPost {
+		dec := json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 4<<20))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&changes) != nil || len(changes) == 0 || dec.Decode(new(any)) != io.EOF {
+			return echo.NewHTTPError(400, "Invalid changes")
+		}
+		if routing {
+			for _, a := range changes {
+				seen := map[string]bool{}
+				for i := range a.Routes {
+					r := &a.Routes[i]
+					r.Source = strings.TrimSpace(r.Source)
+					if seen[r.Source] || len(r.Source) > 256 || r.Source != "" && !channel.IsBot(a.Provider) || r.Destination != "off" && r.Destination != "task" && (r.Destination != "chat" || a.Provider == "webhook") {
+						return echo.NewHTTPError(400, "Choose a unique source and a supported destination")
+					}
+					seen[r.Source] = true
+					if r.Destination != "task" {
+						continue
+					}
+					if r.Priority < 1 || r.Priority > 4 || a.Provider != "webhook" && (r.Defaults.Swarm != nil || r.Defaults.DelegateWorkers) {
+						return echo.NewHTTPError(400, "Invalid task settings")
+					}
+					if err = h.validateWebhookModel(ctx, r.Defaults.AgentID); err != nil {
+						return echo.NewHTTPError(400, "Choose an available model")
+					}
+					w := models.WebhookEndpoint{ProjectID: project}
+					if err = h.applyWebhookEndpointForm(ctx, &w, webhookEndpointForm{AgentDefinitionID: r.Agent, TaskDefaults: r.Defaults, GitAutoAction: r.Auto, MergeTargetBranch: r.Branch}); err != nil {
+						return echo.NewHTTPError(400, err.Error())
+					}
+					r.Defaults, r.Auto, r.Branch = w.TaskDefaults, w.GitAutoAction, w.MergeTargetBranch
+				}
+			}
+		}
+	}
+	rows, warning, err := h.channelMessageRouter.ProjectChannels(ctx, project, changes, routing)
+	if errors.Is(err, channel.ErrConflict) {
+		return echo.NewHTTPError(409, "Accounts changed. Reload before editing.")
+	}
+	if err != nil {
+		return echo.NewHTTPError(403, "Cannot manage these connections")
+	}
+	c.Response().Header().Set("Cache-Control", "no-store")
+	out := map[string]any{"accounts": rows, "warning": warning}
+	if routing && len(changes) == 0 {
+		agents, configs := map[string]string{}, map[string]string{}
+		if h.agentRepo != nil {
+			items, e := h.agentRepo.ListSelectableForProject(ctx, project, 500)
+			if e == nil {
+				for _, a := range items {
+					agents[a.ID] = a.Name
+				}
+			}
+		}
+		if h.llmConfigRepo != nil {
+			items, e := h.llmConfigRepo.ListPickerOptions(ctx)
+			if e == nil {
+				for _, m := range items {
+					configs[m.ID] = m.Name
+				}
+			}
+		}
+		out["agents"], out["models"] = agents, configs
+		if h.projectSvc != nil {
+			p, e := h.projectSvc.GetByID(ctx, project)
+			if e == nil && p != nil && p.RepoPath != "" {
+				branches, _ := service.LocalChangesBranches(ctx, p.RepoPath)
+				out["branches"] = branches
+			}
+		}
+	}
+	return c.JSON(200, out)
+}
