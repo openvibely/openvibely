@@ -70,6 +70,13 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						w.WriteHeader(204)
 						return
 					}
+					if mode == "attachment-reload" && uploads.Load() == 1 {
+						select {
+						case <-release:
+						case <-r.Context().Done():
+							return
+						}
+					}
 					_ = NewTaskContent(&models.Project{ID: groupID}, nil, nil, projects...).Render(ctx, w)
 					return
 				}
@@ -325,6 +332,11 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("upload complete", `document.querySelector('#shared-chat-form').elements.attachment_session_id.value`, "ready")
 					b.reload()
 					b.waitFor("attachment restored", `document.querySelector('#shared-chat-form [data-pending-attachment]')?.dataset.pendingAttachmentFilename || ''`, "notes.txt")
+					b.waitFor("catalog pending", `document.querySelector('#shared-chat-form').dataset.destinationCatalogPending`, "true")
+					b.evaluate(`document.querySelector('#shared-chat-input').focus();'attempt'`)
+					b.typeText("early edit")
+					close(release)
+					require.Equal(t, "Review the attached notes", b.evaluate(`sessionStorage.getItem('openvibely-chat-draft-local-one')`))
 					b.waitFor("composer ready", `String(document.querySelector('#shared-chat-composer')?.inert === false && document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending === 'false')`, "true")
 					const session = `document.querySelector('#shared-chat-form').elements.attachment_session_id.value`
 					const sendEnabled = `String(!document.querySelector('#shared-chat-form .chat-send-button').disabled)`

@@ -1914,15 +1914,19 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     // Refreshing the destination catalog can briefly mark the same
                     // selection pending. Only a changed or unavailable owner cancels its read.
                     if (navigating && project === checked && !hasDraft() && !offline) return;
-                    // Restored files skip the conversation lookup that normally restores the text.
-                    if (destination.value && !offline && form.dataset.destinationCatalogPending !== 'true' && hasAttachments()) restoreDraft();
-                    if (!project || hasDraft() || form.dataset.destinationCatalogPending === 'true' || offline) {
+                    var catalogPending = form.dataset.destinationCatalogPending === 'true';
+                    if (!project || hasDraft() || catalogPending || offline) {
                         if (hasDraft() || offline) pickedProject = '';
                         ++generation;
                         navigating = false;
                         request?.abort();
                         checked = '';
-                        if (hasDraft() || form.dataset.destinationCatalogPending !== 'true') showComposer();
+                        // A restored file can arrive before its draft. Keep the opening
+                        // composer inert until the destination's text has been restored.
+                        if (!catalogPending) {
+                            if (destination.value && hasAttachments()) restoreDraft();
+                            showComposer();
+                        }
                         return;
                     }
                     if (!restored && checked === project) return;
