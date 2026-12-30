@@ -20,9 +20,10 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "sidebar-local", "sidebar-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-reopen-clear", "attachment-picker-clear", "attachment-initial-retry", "attachment-initial-evicted", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-solo", "cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "sidebar-local", "sidebar-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-reopen-clear", "attachment-picker-clear", "attachment-initial-retry", "attachment-initial-evicted", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
-			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
+			cold := strings.HasPrefix(mode, "cold-")
+			direct := mode == "cold-local" || mode == "cold-solo"
 			sidebar := strings.HasPrefix(mode, "sidebar-")
 			cached := sidebar || mode == "cached-local" || mode == "cached-remote"
 			movingDraft := mode == "draft-reload" || mode == "draft-back"
@@ -39,6 +40,10 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 			const remoteID = "r-1234567890abcdef-remote-one"
 			projects := []models.Project{{ID: "local-one", Name: "Project"}, {ID: remoteID, Name: "Project"}}
 			group := layout.SharedProject{ID: groupID, Name: "Project", Members: []layout.SharedMember{{ID: "local-one", Name: "Project", Machine: "Local"}, {ID: remoteID, Name: "Project", Machine: "Oldmac"}}}
+			if mode == "cold-solo" {
+				projects = projects[:1]
+				group.Members = group.Members[:1]
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
@@ -55,6 +60,9 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				ctx := layout.WithSharedProjects(layout.WithUIPreferences(layout.WithDesktopMode(context.Background(), true), layout.UIPreferences{PinnedProjectIDs: []string{groupID}}), []layout.SharedProject{group})
 				// Match the handler context used when refreshing the composer catalog.
 				ctx = templateui.WithProjectNames(ctx, projects)
+				if cold {
+					ctx = templateui.WithServerDisplay(ctx, func(string) templateui.ServerDisplay { return templateui.ServerDisplay{Name: "Oldmac"} })
+				}
 				if sidebar {
 					ctx = context.WithValue(ctx, layout.TaskPaneTemplateKey{}, TaskPaneTemplate())
 					if r.URL.Path == "/tasks/t1" {
@@ -114,6 +122,13 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				}
 				agents := []models.LLMConfig{{ID: "test", Name: "Test model", Model: "gpt-5.5", Provider: models.ProviderOpenAI, DiscoveryVisible: true}}
 				if r.URL.Path == "/conversation/model-settings" {
+					if mode == "cold-solo" && requests.Load() == 1 {
+						select {
+						case <-release:
+						case <-r.Context().Done():
+							return
+						}
+					}
 					fmt.Fprint(w, `{"agent_id":"test","reasoning_effort":"medium","service_tier":""}`)
 					return
 				}
@@ -209,15 +224,15 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.call("Page.navigate", map[string]any{"url": server.URL + "/start"}, nil)
 					b.waitFor("loading template ready", `String(!!document.getElementById('ov-chat-loading-header') && document.readyState === 'complete')`, "true")
 					b.evaluate(`window.beforeChat = history.length; 'ready'`)
-					if mode == "cold-local" {
+					if direct {
 						b.evaluate(`window.openVibelyNavigate('/chat?project_id=local-one');'started'`)
 					} else {
 						b.click(`a[data-nav-base="/chat"]`)
 					}
 					b.waitFor("loading frame", `String(!!document.querySelector('[data-chat-opening] ov-editor')?.offsetWidth)`, "true")
-					b.evaluate(`const frame=document.querySelector('[data-chat-opening]');window.editorBefore=frame.querySelector('ov-editor');window.formBefore=editorBefore.closest('form');window.triggerBefore=frame.querySelector('[aria-controls="chat-actions-menu"]');window.bounds=el=>[el.offsetWidth,el.getBoundingClientRect().left,el.getBoundingClientRect().top].join(',');window.originalBounds=bounds(formBefore)+' '+bounds(triggerBefore);'saved'`)
+					b.evaluate(`const frame=document.querySelector('[data-chat-opening]');window.editorBefore=frame.querySelector('ov-editor');window.formBefore=editorBefore.closest('form');window.triggerBefore=frame.querySelector('[aria-controls="chat-actions-menu"]');window.bounds=el=>[el.offsetWidth,el.getBoundingClientRect().left,el.getBoundingClientRect().top].join(',');window.modelLeft=()=>formBefore.querySelector('.chat-model-select').getBoundingClientRect().left-formBefore.getBoundingClientRect().left;window.loadingLeft=modelLeft();window.originalBounds=bounds(formBefore)+' '+bounds(triggerBefore);'saved'`)
 					require.Equal(t, "true", b.evaluate(`String(!!triggerBefore && !!editorBefore.closest('[inert]') && !frame.querySelector('ov-task-checklist,[data-task-change-activity],[data-breadcrumb-title],[data-composer-changes-action]'))`))
-					if mode != "cold-local" {
+					if !direct {
 						release <- struct{}{}
 					}
 					require.Eventually(t, func() bool { return requests.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
@@ -227,7 +242,12 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("composer bound", `String(!!document.querySelector('#chat-form')?._chatInputInitialized)`, "true")
 					require.Equal(t, "true", b.evaluate(`String(formBefore===document.querySelector('#chat-form') && editorBefore===document.getElementById('message-input') && triggerBefore===document.querySelector('[aria-controls="chat-actions-menu"]') && !editorBefore.closest('[inert]'))`))
 					require.Equal(t, b.evaluate(`originalBounds`), b.evaluate(`bounds(formBefore)+' '+bounds(triggerBefore)`))
+					if mode == "cold-solo" {
+						b.waitFor("model settings pending", `String(!!formBefore.querySelector('.chat-model-select[data-picker-skeleton]')?._ovModelState?.loading)`, "true")
+						release <- struct{}{}
+					}
 					b.waitFor("ready to send", `String(!!formBefore['htmx-internal-data'] && !formBefore._composerSendBlocked() && !document.querySelector('.htmx-settling') && formBefore.elements.agent_id.value==='test')`, "true")
+					require.Equal(t, "true", b.evaluate(`String(Math.abs(loadingLeft-modelLeft())<1)`), b.evaluate(`JSON.stringify([loadingLeft,modelLeft(),formBefore.querySelector('.chat-project-select').innerText])`))
 					b.evaluate(`formBefore.addEventListener('htmx:configRequest', e => {
                         e.preventDefault();
                         window.sentChat = e.detail.path + ' ' + e.detail.parameters.message;

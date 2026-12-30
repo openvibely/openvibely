@@ -5,7 +5,18 @@
     // Borrow only the unbound composer from the existing task template. No
     // task owner, action, checklist or inspector should enter the live page.
     let openingChat;
-    function showChatOpening(main) {
+    function openingChatServer(url) {
+        const project = url.searchParams.get('project_id');
+        const scope = window.openVibelyProjectTab(project);
+        const copies = window.openVibelySharedProjectMachines?.[scope];
+        if (!copies || copies.length < 2) return '';
+        let selected = url.searchParams.get('chat_project') || project;
+        if (selected === scope) {
+            try { selected = localStorage.getItem('ov.composer.destination.' + scope); } catch (_) {}
+        }
+        return (copies.find(copy => copy.ID === selected) || copies.find(copy => !copy.ID.startsWith('r-')))?.Machine;
+    }
+    function showChatOpening(main, url) {
         const header = document.getElementById('ov-chat-loading-header')?.content.firstElementChild;
         const source = document.getElementById('ov-task-pane-template')?.content.querySelector('.chat-input-shadow-gutter');
         if (!header || !source) return;
@@ -23,9 +34,10 @@
         gutter.querySelector('form').removeAttribute('data-composer-auto-focus');
         gutter.setAttribute('hx-disable', '');
         gutter.querySelector('[data-task-change-activity]')?.parentElement.remove();
-        gutter.querySelectorAll('ov-task-checklist, [data-task-server-picker], [data-composer-destination-picker]').forEach(el => el.remove());
+        gutter.querySelectorAll('ov-task-checklist, [data-composer-destination-picker]').forEach(el => el.remove());
         gutter.querySelector('ov-editor').setAttribute('disabled', '');
-        gutter.querySelector('.chat-model-select')?.setAttribute('data-picker-skeleton', '');
+        window.openVibelyTaskPaneHost.showOpeningPickers(gutter, openingChatServer(url));
+        gutter.querySelector('[data-task-server-picker]').removeAttribute('data-task-server-picker');
         frame.append(header.cloneNode(true), spinner, gutter);
         main.append(frame);
     }
@@ -107,7 +119,8 @@
         if (detail.xhr._ovResolvingChat) return;
         const cached = window.showCachedThreadNavigation && window.showCachedThreadNavigation(detail);
         if (!cached && detail.requestConfig?.verb === 'get') {
-            if (new URL(pendingSelectionURL, location.href).pathname === '/chat') showChatOpening(detail.target);
+            const url = new URL(pendingSelectionURL, location.href);
+            if (url.pathname === '/chat') showChatOpening(detail.target, url);
             // Keep the board visible until the Archive response can replace it.
             if (!archiveBoard(detail.target, detail.requestConfig.path)) detail.target.setAttribute('data-page-loading', '');
         }

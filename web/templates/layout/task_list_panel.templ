@@ -124,6 +124,7 @@ templ taskListEntry(projectID string, task models.Task, i int, names map[string]
 					class="task-list-row"
 					data-task-list-row={ task.ID }
                     data-task-owner-project={ task.ProjectID }
+                    data-task-fixed-server?={ task.SwarmRole != "" || task.ParentTaskID != nil }
                     data-task-category={ string(task.Category) }
                     data-task-status={ string(task.Status) }
                     aria-haspopup="menu"

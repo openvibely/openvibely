@@ -965,6 +965,9 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     let m = current(btn);
     if (!endpoint || !m) return;
     const token = ++s.loadToken;
+    // The initial Chat value is Auto until the saved conversation settings arrive.
+    const pendingChat = initial && btn.form.id === 'chat-form' && m.id === 'auto';
+    if (pendingChat) btn.setAttribute('data-picker-skeleton', '');
     s.loading = true;
     sync(btn);
     if (active === btn) renderEffort();
@@ -1056,6 +1059,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
       }
     } finally {
       if (token === s.loadToken) {
+        if (pendingChat) btn.removeAttribute('data-picker-skeleton');
         s.loading = false;
         sync(btn);
         if (active === btn) {
@@ -1122,6 +1126,7 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     if (!btn) return;
     state(btn).loadToken++;
     state(btn).loading = false;
+    if (btn.form.id === 'chat-form') btn.removeAttribute('data-picker-skeleton');
     window._setChatCustomSelectValue(btn, m.id);
     sync(btn);
     btn.dispatchEvent(
