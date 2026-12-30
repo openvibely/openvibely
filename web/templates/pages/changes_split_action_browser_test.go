@@ -369,7 +369,9 @@ func TestBrowserFunctional_ChangesSplitActionInitialLoadingDisabled(t *testing.T
  const el=document.querySelector('[data-changes-primary]'), toggle=document.querySelector('[data-changes-settings-toggle]');
  const shimmer=el.querySelector('.composer-action-skeleton');
  return String(document.querySelector('[data-changes-split]')!==window.oldSplit&&typeof window.releaseSettings==='function'&&
-  shimmer?.getBoundingClientRect().width>0&&getComputedStyle(el.parentElement,'::after').backgroundImage.includes('gradient')&&
+  shimmer?.matches('[role="status"][aria-label="Loading Git action"]')&&getComputedStyle(shimmer).visibility==='visible'&&
+  shimmer.getBoundingClientRect().width>0&&getComputedStyle(el.parentElement,'::after').backgroundImage.includes('gradient')&&
+  Math.abs(parseFloat(getComputedStyle(el.parentElement,'::after').width)-el.parentElement.clientWidth)<1&&
   getComputedStyle(toggle.querySelector('svg')).visibility==='hidden'&&el.disabled&&toggle.disabled&&
   el.getAttribute('aria-disabled')==='true'&&el.getAttribute('aria-busy')==='true'&&
   getComputedStyle(el).backgroundColor===getComputedStyle(toggle).backgroundColor);

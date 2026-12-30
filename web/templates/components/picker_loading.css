@@ -22,7 +22,6 @@
   }
 }
 [data-picker-skeleton] .chat-custom-select-label { color: transparent; }
-button > .composer-action-skeleton,
 [data-picker-skeleton] svg,
 [data-composer-changes-action] > button:not([hidden]):has(> .composer-action-skeleton) + button svg { visibility: hidden; }
 .ov-changes-split:has(> button:not([hidden]) > .composer-action-skeleton) > [data-changes-settings-toggle]::before { visibility: hidden; }
