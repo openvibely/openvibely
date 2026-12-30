@@ -1,7 +1,6 @@
 package pages
 
 import "github.com/openvibely/openvibely/internal/models"
-import "github.com/openvibely/openvibely/web/templates/components"
 
 templ xConsentForm(project string, projects []models.Project) {
 	<div class="text-sm mb-3" aria-live="polite" data-x-message></div>
@@ -71,12 +70,9 @@ templ xConsentForm(project string, projects []models.Project) {
 			<label class="block">DM opt-in IDs<input class="input input-bordered input-sm w-full" name="DMOptIn"/></label>
 		</fieldset>
 	</form>
-	<div class="flex flex-wrap gap-2 mt-3" data-x-verify>
-		<select aria-label="Verify field" class="select select-bordered select-sm">
-			<option value="inbound.sender">Mention author</option><option value="inbound.account">Receiving account</option><option value="outbound.account">Posting account</option><option value="outbound.user">DM user</option><option value="outbound.public">Public interaction</option>
-		</select>
-		<input class="input input-sm input-bordered" aria-label="X handle" placeholder="@handle"/>
-		<button type="button" class="btn btn-sm" data-op="verify">Verify</button>
+	<div class="modal-action">
+		<button class="btn btn-ghost" type="button" onclick="closeXConfigModal()">Cancel</button>
+		<button type="submit" form="x-consent" class="btn btn-primary" disabled>Save</button>
 	</div>
 }
 
@@ -87,45 +83,4 @@ func projectNameForX(id string, projects []models.Project) string {
 		}
 	}
 	return id
-}
-
-templ xAuthorizedAuthors(view ChannelsSettingsView) {
-	<fieldset data-x-authors hidden class="min-w-0">
-		<div class="divider">Authorized mention authors</div>
-		<form method="post" class="flex flex-wrap gap-2">
-			<input class="input input-bordered flex-1" name="x_user_id" inputmode="numeric" pattern="[0-9]+" aria-label="Numeric X user ID" placeholder="Numeric X user ID" required/>
-			<input class="input input-bordered flex-1" name="x_username" aria-label="Username" placeholder="Username (optional)"/>
-			<select name="application_user_id" aria-label="Run as" class="select select-bordered flex-1" required?={ models.SenderOptions(ctx).Authenticated }>
-				<option value="">Run as</option>
-				for _,u:=range view.XAuthorOptions {
-					<option value={ u.UserID }>{ u.DisplayName+" ("+u.Username+")" }</option>
-				}
-			</select>
-			<button class="btn btn-secondary" type="submit">Add</button>
-		</form>
-		<div class="mt-3 space-y-2" data-x-author-list>
-			for _, user := range view.XAuthorizedUsers {
-				<div data-x-authorized-user-id={ user.ID } data-x-authorized-project-id={ user.ProjectID } data-x-user-id={ user.XUserID } data-x-username={ user.Username } class="flex flex-wrap items-center justify-between rounded-box bg-base-200 px-3 py-2">
-					<span style="overflow-wrap:anywhere">
-						if user.Username != "" {
-							<span>{ "@" + user.Username + " " }</span>
-						}
-						<span class="opacity-60">ID { user.XUserID }</span>
-						@components.ProjectBadge(user.ProjectID, true)
-						if user.ApplicationUserID != "" {
-							<span class="ml-2 text-xs">Run as { user.ApplicationUserID }</span>
-						} else {
-							<span class="ml-2 text-xs">Unbound</span>
-						}
-					</span>
-					<button type="button" class="btn btn-ghost btn-xs text-error">Delete</button>
-				</div>
-			}
-		</div>
-		<p class="text-sm opacity-60" hidden?={ len(view.XAuthorizedUsers) > 0 }>No users authorized.</p>
-	</fieldset>
-	<div class="modal-action">
-		<button class="btn btn-ghost" type="button" onclick="closeXConfigModal()">Cancel</button>
-		<button type="submit" form="x-consent" class="btn btn-primary" disabled>Save</button>
-	</div>
 }

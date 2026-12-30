@@ -337,11 +337,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		discordAuthorizedUsers, _ = h.discordAuthRepo.ListByProject(ctx, resolvedProjectID)
 	}
 
-	var xAuthorizedUsers []models.XAuthorizedUser
-	if h.xAuthRepo != nil && resolvedProjectID != "" {
-		xAuthorizedUsers, _ = h.xAuthRepo.ListByProject(ctx, resolvedProjectID)
-	}
-
 	// Load Telegram settings (default: enabled)
 	sendResponses := true
 	richMessagesV2 := true
@@ -378,13 +373,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	discordBotToken := ""
 	discordSendResponses := true
 	xCards := h.xAccountCards(ctx, resolvedProjectID)
-	var xAuthorOptions []models.Principal
-	if len(xCards) > 0 {
-		xAuthorOptions, err = h.xAuthorOptions(ctx, resolvedProjectID)
-		if err != nil {
-			return projectAccessHTTPError(err)
-		}
-	}
 	if h.githubSvc != nil {
 		githubStatus, _ = h.githubSvc.GetConnectionStatus(ctx)
 		if githubStatus.AuthMode != "" {
@@ -505,8 +493,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		AuthorizedUsers:        authorizedUsers,
 		SlackAuthorizedUsers:   slackAuthorizedUsers,
 		DiscordAuthorizedUsers: discordAuthorizedUsers,
-		XAuthorizedUsers:       xAuthorizedUsers,
-		XAuthorOptions:         xAuthorOptions,
 		XAccounts:              xCards,
 
 		CurrentProjectID: resolvedProjectID,

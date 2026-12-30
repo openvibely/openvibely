@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"maps"
@@ -360,10 +361,11 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 
 // Validate outside the SQLite writer. The transaction checks the snapshot
 // version and installation revision before consuming the results.
-func (r *ChannelMessageRouter) validateBots(ctx context.Context, project string, changes []channel.Changes) (context.Context, error) {
+func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, project string, changes []channel.Changes, save bool) (context.Context, error) {
 	proofs := map[channel.BotProof]bool{}
 	for _, change := range changes {
-		if !channel.IsBot(change.Provider) || len(change.Edits) == 0 {
+		isX := change.Provider == "x" && r.xAccounts != nil
+		if len(change.Edits) == 0 || (!isX && (!r.ManagedBots() || !channel.IsBot(change.Provider))) {
 			continue
 		}
 		snaps, err := r.connections.Permissions(ctx, project, []channel.Changes{{Provider: change.Provider}}, false)
@@ -374,13 +376,15 @@ func (r *ChannelMessageRouter) validateBots(ctx context.Context, project string,
 		if s.Version != change.Version {
 			return ctx, channel.ErrConflict
 		}
-		all, err := r.connections.Desired(ctx)
-		if err != nil {
-			return ctx, err
-		}
 		byID := map[string]channel.Connection{}
-		for _, c := range all {
-			byID[c.ID] = c
+		if !isX {
+			all, err := r.connections.Desired(ctx)
+			if err != nil {
+				return ctx, err
+			}
+			for _, c := range all {
+				byID[c.ID] = c
+			}
 		}
 		for _, a := range s.Accounts {
 			var bot botInstallation
@@ -426,6 +430,35 @@ func (r *ChannelMessageRouter) validateBots(ctx context.Context, project string,
 					}
 					proof := channel.BotProof{Connection: a.ID, Field: e.Field, ID: m.ID, Revision: a.Revision}
 					if proofs[proof] {
+						continue
+					}
+					if isX {
+						// Account fields are verified against the OAuth subject in the transaction.
+						if a.XAccount == "" {
+							continue
+						}
+						if e.Field == "inbound.account" || e.Field == "outbound.account" {
+							proofs[proof] = true
+							continue
+						}
+						if !xNumeric.MatchString(m.ID) {
+							return ctx, channel.ErrInvalidPolicy
+						}
+						if save && !a.Enabled {
+							return ctx, fmt.Errorf("%w. Enable the X account %s before verifying users.", channel.ErrInvalidPolicy, a.XAccount)
+						}
+						// Add resolves handles once. Replaying a draft must not spend X API
+						// budget on every menu edit. Save checks the immutable ID again.
+						if save {
+							_, err := r.xAccounts.Manage(ctx, project, XManage{Operation: "lookup_member", Connection: a.ID, Revision: a.Revision, Field: e.Field, Handle: m.ID})
+							if errors.Is(err, channel.ErrConflict) {
+								return ctx, err
+							}
+							if err != nil {
+								return ctx, fmt.Errorf("%w. Could not verify X user %s. Check the account and its request limits.", channel.ErrInvalidPolicy, m.ID)
+							}
+						}
+						proofs[proof] = true
 						continue
 					}
 					if bot == nil {

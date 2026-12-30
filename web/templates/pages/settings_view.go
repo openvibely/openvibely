@@ -20,8 +20,6 @@ type ChannelsSettingsView struct {
 	AuthorizedUsers        []models.TelegramAuthorizedUser
 	SlackAuthorizedUsers   []models.SlackAuthorizedUser
 	DiscordAuthorizedUsers []models.DiscordAuthorizedUser
-	XAuthorizedUsers       []models.XAuthorizedUser
-	XAuthorOptions         []models.Principal
 	XAccounts              []XAccountCard
 	CurrentProjectID       string
 	CurrentProjectName     string

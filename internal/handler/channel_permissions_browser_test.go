@@ -129,7 +129,7 @@ func checkPermissionsBrowser(t *testing.T, chrome string, e http.Handler, actor 
 			fmt.Fprint(w, `<div id="browser-result"></div><script>if(sessionStorage.leave==='confirmed') document.querySelector('#browser-result').dataset.status='pass'</script>`)
 			return
 		}
-		if r.URL.Path != route {
+		if r.URL.Path != route && r.URL.Path != "/channels/x/accounts" {
 			http.NotFound(w, r)
 			return
 		}

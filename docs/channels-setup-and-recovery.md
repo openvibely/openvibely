@@ -22,7 +22,7 @@
 
 **Defaults** applies to a provider in this project. **Accounts** shows exceptions. The mode and list inherit independently. An explicit empty list is an exception. Changing just a list leaves **Off** intact. Reset only the mode or only the list to resume inheriting that part.
 
-For example, to admit only `@jimbob` for X mentions, verify the numeric ID on each receiving connection and check the Run as binding. Under **Inbound → Defaults → X**, set **Senders** to **Access list** with that one ID. Check the separate **Account** rule on each receiver. An account with its own list or mode keeps that exception. To enforce one rule everywhere, review those exceptions and explicitly restore both defaults on the intended accounts. Check the effective result before saving. A matching display name with another ID does not qualify.
+For example, to admit only `@jimbob` for X mentions, open **Inbound → Defaults → X → Senders**. Add the handle, check the returned numeric ID, choose **Run as** if login is enabled and select **Access list**. Check the separate **Account** rule on each receiver. An account with its own list or mode keeps that exception. To enforce one rule everywhere, review those exceptions and explicitly restore both defaults on the intended accounts. Check the effective result before saving. A matching display name with another ID does not qualify.
 
 Search and filter before selecting. The header checkbox selects matching accounts across pages. Review the selected and eligible counts, including selections outside the current page. Clear the selection before starting another edit. Check the **Actions** and **Outbound** tabs separately before enabling replies.
 

@@ -22,6 +22,13 @@ func (h *Handler) channelPermissions(c echo.Context) error {
 		if err := h.prepareChannelSenderOptions(c, project, false); err != nil {
 			return projectAccessHTTPError(err)
 		}
+		ctx := c.Request().Context()
+		options := models.SenderOptions(ctx)
+		options.XUsers, err = h.xAuthorOptions(ctx, project)
+		if err != nil {
+			return projectAccessHTTPError(err)
+		}
+		c.SetRequest(c.Request().WithContext(models.WithChannelSenderOptions(ctx, options)))
 		projects, err := h.projectSvc.ListSelectorOptions(c.Request().Context())
 		if err != nil {
 			return err

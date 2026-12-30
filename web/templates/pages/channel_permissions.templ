@@ -74,6 +74,11 @@ templ ChannelPermissionsContent(projects []models.Project, project string) {
 				</select>
 			</label>
 		</div>
+		<template data-x-users>
+			for _, u := range models.SenderOptions(ctx).XUsers {
+				<span data-user={ u.UserID }>{ u.DisplayName+" ("+u.Username+")" }</span>
+			}
+		</template>
 		<template data-users>
 			for _,u:=range models.SenderOptions(ctx).Users {
 				if !u.Disabled {

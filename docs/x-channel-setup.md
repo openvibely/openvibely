@@ -6,7 +6,7 @@ You supply and fund an [X developer app](https://developer.x.com/). Check [curre
 
 1. As an organization administrator with project access, open **Settings → Channels → Connections → Add X** and select your project. Copy **Callback URL for X app registration**. A fresh local installation needs no X environment variables.
 2. Enable OAuth 2.0 user authentication in your X developer app. Register the displayed URL exactly, including the port and `/channels/x/oauth/callback`. Use the same browser and origin throughout sign-in. If a local port changes, update the registered URL or use a fixed port.
-3. Enter your app details and spending limits in Channels and complete sign-in. Verify mention authors there and manage sender access under **Permissions**. Keep secrets out of chat, tasks and URLs.
+3. Enter your app details and spending limits in Channels and complete sign-in. Verify senders under **Channels → Permissions → Inbound**. Keep secrets out of chat, tasks and URLs.
 
 ### Desktop sign-in
 
@@ -94,13 +94,13 @@ Saving checks the format locally. X checks the secret on the next OAuth exchange
 
 ## Enable mentions
 
-1. For each receiving project, check the assignment. In Channels, bind the allowed sender's numeric X ID to an active application user with project access under **Authorized mention authors**. Choose **Add**, then **Save** before verifying the author. **Delete** also takes effect on Save. **Cancel** discards pending author changes. When login is enabled, the application user ID is required. With login disabled, a blank ID selects the default local user.
-2. Choose **Mention author**, enter the handle and click **Verify** for each receiving account. API clients can use `POST /channels/x/accounts?project_id=PROJECT` with `{"Operation":"verify","Connection":"ID","Revision":1,"Field":"inbound.sender","Handle":"@jimbob"}`. Check that the returned numeric ID matches and the Run as user is present. If only the X profile is returned, complete the binding and verify again.
-3. In **Channels → Permissions → Inbound**, enable **Account** (`inbound.account`) for the receiver and set **Senders** (`inbound.sender`) to a list containing the verified ID. An inherited list requires verification on each applicable account. Recheck bindings after configuration changes. Authorizing a sender does not grant public posting rights.
+1. Check the project assignment in Connections. Open **Channels → Permissions → Inbound**, choose that project and find the X account. In **Account**, use **Add** to include the receiving account and choose **Access list**. The connection supplies the verified account ID.
+2. Open **Senders**, enter an X handle such as `@jimbob` or a numeric X user ID in **External ID**, and choose **Add**. Check the numeric ID returned by X. With login enabled, select an active project editor, maintainer or owner under **Run as**. With login disabled, OpenVibely uses the local user.
+3. Choose **Access list** and **Save changes**. Use **Defaults** for lists shared by accounts in the project. OpenVibely checks new users with X on Add and verifies the numeric IDs for the affected accounts before saving. Lookups count toward request and spending limits even if you cancel. **Cancel** discards pending permission and identity changes. Authorizing a sender does not grant public posting rights.
 
 OpenVibely checks sender access every 15 seconds. When no verified sender can run commands on an account, it stops polling and removes the mention subscription. This also applies in **Allow all** mode. Intake resumes automatically when a verified sender has access again. Outbound permissions stay unchanged.
 
-Removing an authorized sender clears their inbound verification on every X account in that project. To change the **Run as** user, remove the sender, add them with the new user, then verify them again on each receiving account and update the sender list. If a previous reassignment is stuck, repeat these steps.
+Removing a sender from one account revokes their verification there. Other accounts keep their access. Each sender has one **Run as** user per project. To reassign a sender shared by several accounts, edit their inherited default together or remove the sender from the other accounts before changing the mapping. Even **Allow all** requires an eligible user and a verified identity on that account.
 
 **Mention intake prefers the [X Activity HTTP stream](https://docs.x.com/x-api/activity/introduction).** OpenVibely validates or creates a `post.mention.create` subscription with the user's grant and shares one stream per app. It checks each stream event's subscription tag and receiving ID.
 
@@ -134,7 +134,7 @@ Use `send_message` with a saved connection-bound alias or `x:me` for an original
 | Text DM (up to 10,000 characters) | `dm.read`, `dm.write`, the recipient ID in `DMOptIn` and human review. |
 | Follow and unfollow | `follows.write` and human review for each target. |
 
-Enable the relevant `actions.*` and `outbound.*` permissions. Verify restricted public or DM targets with the `verify` operation and `outbound.public` or `outbound.user`. Use `x_read`, `x_search`, `x_relationship` and `x_post_action` for supported tool actions. Administrators can also use `POST /channels/x/action?project_id=PROJECT`, for example `{"connection_id":"ID","operation":"bookmark","post_id":"123","user_id":"456"}`. Post interactions verify the actual author. Threads take `parts`, media posts take `media` and `text`, and search takes `text`.
+Enable the relevant `actions.*` and `outbound.*` permissions. In **Permissions → Outbound**, add the connected posting account under **Account** (`me`). Enter handles or numeric IDs under **Users** for DMs and **Public interactions** for public targets. **Add** checks the identity with X. These permissions do not supply consent or replace the opt-in IDs in Connections. Use `x_read`, `x_search`, `x_relationship` and `x_post_action` for supported tool actions. Administrators can also use `POST /channels/x/action?project_id=PROJECT`, for example `{"connection_id":"ID","operation":"bookmark","post_id":"123","user_id":"456"}`. Post interactions verify the actual author. Threads take `parts`, media posts take `media` and `text`, and search takes `text`.
 
 Review the exact account, target and content in Alerts. New X approval requests have no time limit. Older requests keep the deadline shown when they were created.
 

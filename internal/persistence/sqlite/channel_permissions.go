@@ -121,7 +121,7 @@ func channelRoleAllows(ctx context.Context, q sqlExecutor, project, user string,
 func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, map[string]bool, error) {
 	// Disconnect keeps the assignment for reconnect but clears credentials.
 	// A paused account still has its grant and participates in inherited lists.
-	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id,c.scope
+	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id,c.scope,CASE WHEN c.provider='x' AND c.credential_ref='x_grants' THEN c.account ELSE '' END
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0
 		AND (c.credential_ref<>'channel_bots' OR coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0)
@@ -136,7 +136,7 @@ func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string
 	for rows.Next() {
 		var a channel.AccountPolicy
 		var owner [2]string
-		if err := rows.Scan(&a.ID, &a.Name, &a.Enabled, &a.Revision, &a.Assignment, &owner[0], &owner[1], &a.Scope); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Enabled, &a.Revision, &a.Assignment, &owner[0], &owner[1], &a.Scope, &a.XAccount); err != nil {
 			return nil, nil, err
 		}
 		accounts = append(accounts, a)
@@ -177,7 +177,7 @@ func policyVersion(project string, s channel.Snapshot, all []channel.AccountPoli
 func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot, bindings string) error {
 	const key = "inbound.sender"
 	github := snap.Provider == "github"
-	if snap.Provider == "email" || (!github && snap.DirectMembers && !snap.RequireRunAs) {
+	if snap.Provider == "email" || (channel.IsBot(snap.Provider) && snap.DirectMembers && !snap.RequireRunAs) {
 		return nil
 	}
 	defaults, ok := snap.Defaults[key]
@@ -199,6 +199,17 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 	inherited := false
 	for _, a := range snap.Accounts {
 		v := a.Values[key]
+		// Prior X verification was independent of the configured access list.
+		// Show active Allow all identities so they can be removed in Permissions.
+		if snap.Provider == "x" && snap.DirectMembers && v.Mode == "all" {
+			v.Members = slices.Clip(v.Members)
+			for _, row := range rows {
+				if row[0] == a.ID && !slices.ContainsFunc(v.Members, func(m channel.Member) bool { return m.ID == row[1] }) {
+					v.Members = append(v.Members, channel.Member{ID: row[1], RunAs: row[2]})
+				}
+			}
+			v.Count = len(v.Members)
+		}
 		inherited = inherited || v.InheritsList
 		for _, m := range v.Members {
 			verifiedHere := verified[[3]string{a.ID, m.ID, m.RunAs}]
@@ -232,9 +243,9 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 	return nil
 }
 
-// A reconnected bot can inherit a list it can only partially verify. Show
+// A reconnected account can inherit a list it can only partially verify. Show
 // the same missing proofs that runtime authorization treats as inactive.
-func markUnverifiedBotLists(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot) error {
+func markUnverifiedAccountLists(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot) error {
 	rows, err := q.QueryContext(ctx, `SELECT v.connection_id,v.field,v.native_id FROM channel_verified_members v
         JOIN channel_connections c ON c.id=v.connection_id AND c.revision=v.revision
         JOIN channel_assignments a USING(project_id,connection_id,grant_revision)
@@ -256,10 +267,13 @@ func markUnverifiedBotLists(ctx context.Context, q sqlExecutor, project string, 
 	}
 	for _, a := range snap.Accounts {
 		for key, v := range a.Values {
-			if key == "inbound.sender" && snap.RequireRunAs {
+			if key == "inbound.sender" && (snap.RequireRunAs || snap.Provider == "x") {
 				continue
 			}
 			for _, m := range v.Members {
+				if snap.Provider == "x" && key == "inbound.account" && a.XAccount != m.ID {
+					continue
+				}
 				if !verified[[3]string{a.ID, key, m.ID}] {
 					v.UnverifiedIDs = append(v.UnverifiedIDs, m.ID)
 				}
@@ -273,7 +287,8 @@ func markUnverifiedBotLists(ctx context.Context, q sqlExecutor, project string, 
 func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Snapshot, d channel.Document, e channel.Edit) error {
 	f := s.Fields[e.Field]
 	githubSender := s.Provider == "github" && e.Field == githubSenderField
-	emailSender := !githubSender && s.RequireRunAs && e.Field == "inbound.sender"
+	managedX := s.Provider == "x" && s.DirectMembers
+	emailSender := !githubSender && !managedX && s.RequireRunAs && e.Field == "inbound.sender"
 	if !githubSender {
 		for _, m := range e.Members {
 			if m.GitHubID != 0 || m.GitHubScope != "" {
@@ -307,7 +322,7 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 			}
 			targets = targets[i : i+1]
 			// Rejoining the default list can introduce members never verified here.
-			if !githubSender && (e.Op == "reset_list" || e.Op == "defaults") && d[id][e.Field].Members != nil {
+			if !githubSender && !managedX && (e.Op == "reset_list" || e.Op == "defaults") && d[id][e.Field].Members != nil {
 				for _, m := range d[""][e.Field].Members {
 					if err := bindBotProof(ctx, q, project, targets[0], e.Field, m); err != nil {
 						return err
@@ -324,6 +339,12 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 					targets = append(targets, a)
 				}
 			}
+		}
+		if managedX && f.List {
+			if err := applyXList(ctx, q, project, s, targets, d, id, e); err != nil {
+				return err
+			}
+			continue
 		}
 		if githubSender {
 			if err := applyGitHubSender(ctx, q, project, s, d, id, e); err != nil {
@@ -433,7 +454,11 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 					return err
 				}
 			}
-			snap.DirectMembers = managedBot || provider == "github"
+			managedX := provider == "x" && len(accounts) > 0 && accounts[0].XAccount != ""
+			snap.DirectMembers = managedBot || provider == "github" || managedX
+			if managedX {
+				snap.RequireRunAs = !s.emailAuthOff
+			}
 			var inheritedGitHub bool
 			if provider == "github" {
 				// Preserve the existing organization administrator boundary for sender trust.
@@ -477,8 +502,8 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			if (save || len(change.Edits) > 0) && change.Version != snap.Version {
 				return fmt.Errorf("%w: %s", channel.ErrConflict, provider)
 			}
-			if managedBot && !save {
-				if _, err := q.ExecContext(ctx, "SAVEPOINT preview_bot"); err != nil {
+			if (managedBot || managedX) && !save {
+				if _, err := q.ExecContext(ctx, "SAVEPOINT preview_members"); err != nil {
 					return err
 				}
 			}
@@ -497,6 +522,11 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				}
 			}
 			audit := map[string][]string{}
+			if managedX && len(change.Edits) > 0 {
+				if err := syncXLists(ctx, q, project, snap, before, d, audit, change.Edits, bindings); err != nil {
+					return err
+				}
+			}
 			values := func(id string) map[string]channel.Effective {
 				result := map[string]channel.Effective{}
 				for k, f := range snap.Fields {
@@ -519,21 +549,21 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 					snap.Custom++
 				}
 			}
-			if managedBot && len(change.Edits) > 0 {
+			if (managedBot || managedX) && len(change.Edits) > 0 {
 				if err := readBindings(); err != nil {
 					return err
 				}
 			}
-			if managedBot {
-				if err := markUnverifiedBotLists(ctx, q, project, snap); err != nil {
+			if managedBot || managedX {
+				if err := markUnverifiedAccountLists(ctx, q, project, snap); err != nil {
 					return err
 				}
 			}
-			if managedBot && !save {
-				if _, err := q.ExecContext(ctx, "ROLLBACK TO preview_bot"); err != nil {
+			if (managedBot || managedX) && !save {
+				if _, err := q.ExecContext(ctx, "ROLLBACK TO preview_members"); err != nil {
 					return err
 				}
-				if _, err := q.ExecContext(ctx, "RELEASE preview_bot"); err != nil {
+				if _, err := q.ExecContext(ctx, "RELEASE preview_members"); err != nil {
 					return err
 				}
 			}
