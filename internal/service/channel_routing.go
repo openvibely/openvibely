@@ -555,6 +555,15 @@ func (r *ChannelMessageRouter) Permissions(ctx context.Context, project string, 
 			return nil, err
 		}
 	}
+	for _, change := range changes {
+		if change.Provider == "github" && len(change.Edits) > 0 {
+			var err error
+			ctx, err = r.validateGitHubSenders(ctx, project, change)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	return r.connections.Permissions(ctx, project, changes, save)
 }
 

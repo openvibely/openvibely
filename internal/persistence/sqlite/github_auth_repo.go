@@ -28,14 +28,6 @@ func (r *GitHubAuthRepo) ListAuthorizedActors(ctx context.Context) ([]models.Git
 		 ORDER BY added_at ASC`)
 }
 
-// ListAuthorizedInboxAssignees returns authorized GitHub users that scheduled tasks may scan for assigned issues.
-func (r *GitHubAuthRepo) ListAuthorizedInboxAssignees(ctx context.Context) ([]models.GitHubAuthorizedActor, error) {
-	return r.listAuthorizedActors(ctx,
-		`SELECT id, github_user_id, github_login, display_name, permission, added_at, added_by
-		 FROM github_authorized_actors
-		 ORDER BY lower(github_login) ASC`)
-}
-
 func (r *GitHubAuthRepo) listAuthorizedActors(ctx context.Context, query string) ([]models.GitHubAuthorizedActor, error) {
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {

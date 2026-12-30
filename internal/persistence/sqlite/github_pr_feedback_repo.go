@@ -91,16 +91,16 @@ func (r *GitHubPRFeedbackRepo) RecordForwardedAndQueue(ctx context.Context, feed
 				ctx = models.WithSlackIngressIdentity(ctx, sender)
 			}
 		}
-		var reviewerAllowed bool
-		if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM github_authorized_actors WHERE lower(github_login)=?)`, persistence.NormalizeGitHubLogin(feedback.AuthorLogin)).Scan(&reviewerAllowed); err != nil {
+		sender, reviewerAllowed, err := githubSender(ctx, exec, projectID, feedback.AuthorLogin)
+		if err != nil {
 			return err
 		}
-		if !reviewerAllowed {
+		if !reviewerAllowed || sender.GitHubID > 0 && (sender.GitHubID != feedback.AuthorUserID || !strings.EqualFold(sender.GitHubScope, feedback.ProviderHost)) {
 			return persistence.ErrProjectDenied
 		}
 		var reviewer *models.GitHubReviewerIdentity
 		source, _ := models.GitHubFeedbackExecutionFromContext(ctx)
-		if source.RequireIdentity {
+		if source.RequireIdentity || models.RequiredReviewerIdentity(ctx) {
 			parsed, err := url.Parse(prURL)
 			if err != nil || parsed.Scheme != "https" || !strings.EqualFold(parsed.Host, feedback.ProviderHost) {
 				return persistence.ErrProjectDenied

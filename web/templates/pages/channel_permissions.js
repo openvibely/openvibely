@@ -495,7 +495,10 @@
       ({ a }) => a.id && (!a.values[key].inherits_mode || (f.list && !a.values[key].inherits_list)),
     );
     const customLists = targets.filter((r) => r.a.id && f.list && !r.a.values[key].inherits_list);
-    const emailActors = key === 'inbound.sender' && targets.some((r) => r.p.require_run_as);
+    const senderActors = key === 'inbound.sender' && targets.some((r) => r.p.require_run_as);
+    const githubSenders = p.provider === 'github' && key === 'inbound.sender';
+    // GitHub feedback requires an individual identity even under Allow all.
+    const sharedActor = senderActors && targets.some((r) => r.p.require_run_as && r.p.provider !== 'github');
     function actorPicker(name, current) {
       const select = el('select', null, 'select select-bordered select-sm');
       select.setAttribute('aria-label', name);
@@ -507,7 +510,7 @@
       select.required = true;
       return select;
     }
-    const defaultActor = emailActors && actorPicker('Run as for Allow all', multi ? '' : v.run_as);
+    const defaultActor = sharedActor && actorPicker('Run as for Allow all', multi ? '' : v.run_as);
     const original = multi ? [] : v.members || [];
     const members = original.map((m) => ({ ...m }));
     const rebind = new Set();
@@ -518,7 +521,7 @@
       const edits = [];
       for (const [operation, from, to] of [['remove', before, after], ['add', after, before]]) {
         const delta = [...from].filter((id) => !to.has(id) || rebind.has(id)).map((id) =>
-          operation === 'add' && emailActors ? members.find((m) => m.id === id) : { id },
+          operation === 'add' && (senderActors || githubSenders) ? members.find((m) => m.id === id) : { id },
         );
         if (delta.length) edits.push({ p, edit: { ids: [a.id], field: key, op: operation, members: delta } });
       }
@@ -565,16 +568,16 @@
         bulk.append(
           pick('Setting', options, '', (m) => {
             if (m === 'defaults') stage(m, {}, custom);
-            else if (m === 'all' && emailActors) {
+            else if (m === 'all' && sharedActor) {
               if (!defaultActor.reportValidity()) return;
               const groups = allowed(m);
               update(groups.map((r) => ({ p:r.p, edit:{ ids:[r.a.id], field:key, op:'mode', mode:m,
-                ...(r.p.require_run_as ? {run_as:defaultActor.value} : {}) } })));
+                ...(r.p.require_run_as && r.p.provider !== 'github' ? {run_as:defaultActor.value} : {}) } })));
             } else if (m) stage('mode', { mode: m }, allowed(m));
           }),
         );
       }
-      if (emailActors && !listOp) {
+      if (sharedActor && !listOp) {
         defaultActor.title = 'Run as for Allow all';
         defaultActor.options[0].text = 'Run as';
         bulk.append(el('span', defaultActor.title, 'cp-actor-label'), defaultActor);
@@ -587,14 +590,14 @@
     for (const mode of f.modes) {
       const b = operation(label(mode), targets, () => {
         const edits = listEdits();
-        if (emailActors && mode === 'all' && !defaultActor.reportValidity()) return;
+        if (sharedActor && mode === 'all' && !defaultActor.reportValidity()) return;
         edits.push({ p, edit: { ids: [a.id], field: key, op: 'mode', mode,
-          ...(emailActors && mode === 'all' ? {run_as:defaultActor.value} : {}) } });
+          ...(sharedActor && mode === 'all' ? {run_as:defaultActor.value} : {}) } });
         update(edits);
       }, mode === v.mode);
       if (mode === v.mode && a.id && !v.inherits_mode) b.classList.add('cp-custom');
     }
-    if (emailActors) {
+    if (sharedActor) {
       items.push(el('small', 'Run as for Allow all'), defaultActor,
         el('small', p.provider === 'email' ? 'Requires signed email (DKIM). Any verified sender can trigger work under this user with Allow all.' : 'Any eligible sender can trigger work under this user with Allow all.', 'block'));
     }
@@ -604,7 +607,7 @@
     } else show(anchor, ...items);
     function listEditor(op, subset, prefix, members = []) {
       const input = el('input', null, 'input input-sm input-bordered');
-      input.placeholder = p.provider === 'email' ? 'name@example.com' : p.provider === 'github' ? 'host/owner/repository' : 'External ID';
+      input.placeholder = p.provider === 'email' ? 'name@example.com' : key === 'outbound.repository' ? 'host/owner/repository' : 'External ID';
       input.setAttribute('aria-label', 'External ID');
       const line = el('div', null, 'cp-line'),
         entries = el('div');
@@ -640,6 +643,11 @@
         const values = a.id
           ? preview.accounts.filter((account) => ids.has(account.id)).map((account) => account.values)
           : [preview.defaults];
+        if (githubSenders) {
+          const ids = new Set(values.map((v) => v[key].members.find((m) => m.id === id)?.github_id));
+          if (ids.size !== 1 || ![...ids][0]) throw Error('Check the GitHub username and account selection.');
+          return [...ids][0];
+        }
         if (values.some((v) => v[key].unverified_ids?.includes(id))) return 'Unverified';
         const users = new Set(values.map((v) => v[key].members.find((m) => m.id === id).run_as));
         return users.size === 1 ? userLabel([...users][0]) : 'Varies by account';
@@ -663,8 +671,9 @@
           if (p.direct_members && !multi && !rebind.has(m.id) && v.unverified_ids?.includes(m.id)) {
             row.append(el('span', a.id ? 'Unverified · inactive' : 'Unverified on some accounts', 'text-warning'));
           }
-          if (emailActors && op !== 'remove') {
+          if (senderActors && op !== 'remove') {
             const actor = actorPicker('Run as for ' + m.id, m.run_as);
+            if (githubSenders) actor.required = false;
             actor.onchange = () => {
               m.run_as = actor.value;
               if (!multi && original.some((old) => old.id === m.id)) rebind.add(m.id);
@@ -689,14 +698,35 @@
         });
         filterEntries();
       }
-      function add() {
+      async function add() {
+        if (input.disabled) return;
         let id = input.value.trim();
+        if (githubSenders && id) id = '@' + id.replace(/^@/, '').trim().toLowerCase();
         if (p.provider === 'email' && key === 'inbound.sender') id = id.toLowerCase();
         if (!id) return;
         if (!members.some((m) => m.id === id)) {
           // Re-adding a stale sender must resolve the current binding, even if the ID is unchanged.
           if (!multi && v.unverified_ids?.includes(id)) rebind.add(id);
-          members.push({ id });
+          const entry = { id };
+          if (githubSenders && op !== 'remove') {
+            popup.querySelector('[role=alert]')?.remove();
+            const controls = popup.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)');
+            controls.forEach((control) => control.disabled = true);
+            try {
+              entry.github_id = await resolveBinding(id);
+              if (!input.isConnected || !popup.matches(':popover-open')) return;
+            } catch (e) {
+              if (!input.isConnected) return;
+              const msg = el('div', e.message, 'text-error');
+              msg.role = 'alert';
+              line.after(msg);
+              return;
+            } finally {
+              controls.forEach((control) => control.disabled = false);
+              if (input.isConnected && popup.matches(':popover-open')) input.focus();
+            }
+          }
+          members.push(entry);
         }
         input.value = '';
         draw();
@@ -722,7 +752,7 @@
         async () => {
           if (!multi) {
             const edits = listEdits();
-            if (emailActors && v.mode === 'all' && defaultActor.value && defaultActor.value !== v.run_as) {
+            if (sharedActor && v.mode === 'all' && defaultActor.value && defaultActor.value !== v.run_as) {
               edits.push({p, edit:{ids:[a.id],field:key,op:'mode',mode:'all',run_as:defaultActor.value}});
             }
             if (edits.length) return update(edits);

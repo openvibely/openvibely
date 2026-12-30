@@ -92,11 +92,11 @@ func resolveAutomationProjectGitHubRepository(ctx context.Context, provider any,
 	return nil, errors.New("project has no GitHub repository URL or resolvable local Git remote")
 }
 
-func automationGitHubAuthorizedInboxReady(ctx context.Context, repo persistence.GitHubAuthStore) (bool, error) {
+func automationGitHubAuthorizedInboxReady(ctx context.Context, repo persistence.GitHubAuthStore, projectID string) (bool, error) {
 	if repo == nil {
 		return false, nil
 	}
-	actors, err := repo.ListAuthorizedInboxAssignees(ctx)
+	actors, err := repo.ListAuthorizedInboxAssignees(ctx, projectID)
 	if err != nil {
 		return false, err
 	}
@@ -248,12 +248,12 @@ func (v *AutomationSaveValidator) capabilityIssues(ctx context.Context, projectI
 		issues = append(issues, models.AutomationValidationIssue{Code: "github_auth_unavailable", Message: message})
 	}
 
-	inboxReady, err := automationGitHubAuthorizedInboxReady(ctx, v.githubAuthRepo)
+	inboxReady, err := automationGitHubAuthorizedInboxReady(ctx, v.githubAuthRepo, projectID)
 	if err != nil {
 		return nil, err
 	}
 	if !inboxReady {
-		issues = append(issues, models.AutomationValidationIssue{Code: "github_approval_inbox_unavailable", Message: "Add at least one GitHub Authorized User before saving this Automation."})
+		issues = append(issues, models.AutomationValidationIssue{Code: "github_approval_inbox_unavailable", Message: "Add at least one GitHub sender under Permissions → Inbound before saving this Automation."})
 	}
 	if repoErr != nil {
 		issues = append(issues, models.AutomationValidationIssue{Code: "github_repository_unavailable", Message: "Configure a project GitHub repository URL or a GitHub remote in the project's local checkout before saving this Automation."})

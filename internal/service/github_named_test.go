@@ -280,6 +280,9 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 			body = `{"login":"sarah"}`
 		case "/api/v3/user/emails":
 			body = `[]`
+		case "/api/v3/users/lee":
+			require.Equal(t, "Bearer installation-55", req.Header.Get("Authorization"))
+			body = `{"login":"lee","id":345}`
 		case "/api/v3/app/installations/55":
 		case "/api/v3/app/installations/55/access_tokens":
 			body = `{"token":"installation-55"}`
@@ -313,6 +316,20 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 	managed, configured := managedAutomationGitHub(ctx, g, repo)
 	require.True(t, managed && configured)
 
+	t.Run("Enterprise senders use the selected installation", func(t *testing.T) {
+		read, err := r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github"}}, false)
+		require.NoError(t, err)
+		edit := channel.Edit{Field: "inbound.sender", IDs: []string{""}, Op: "add", Members: []channel.Member{{ID: "lee", RunAs: models.BootstrapUserID}}}
+		mode := channel.Edit{Field: edit.Field, IDs: edit.IDs, Op: "mode", Mode: "list"}
+		_, err = r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github", Version: read[0].Version, Edits: []channel.Edit{edit, mode}}}, true)
+		require.NoError(t, err)
+		uid, err := env.GitHubAuth.ResolveReviewerIdentity(ctx, p.ID, "git.example.org", 345, "lee")
+		require.NoError(t, err)
+		require.Equal(t, models.BootstrapUserID, uid)
+		_, err = env.GitHubAuth.ResolveReviewerIdentity(ctx, p.ID, "github.com", 345, "lee")
+		require.Error(t, err)
+	})
+
 	t.Run("maintainer replaces organization app", func(t *testing.T) {
 		uid := discordTestMember(t, env, "sarah")
 		other := models.WithPrincipal(ctx, models.Principal{UserID: uid, OrgID: models.DefaultOrgID})
@@ -343,6 +360,11 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 		selected, err := g.namedStore().SelectedGitHub(other, p.ID)
 		require.NoError(t, err)
 		require.Equal(t, own, selected)
+		read, err := r.Permissions(other, p.ID, []channel.Changes{{Provider: "github"}}, false)
+		require.NoError(t, err)
+		require.NotContains(t, read[0].Fields, "inbound.sender")
+		_, err = r.Permissions(other, p.ID, []channel.Changes{{Provider: "github", Version: read[0].Version, Edits: []channel.Edit{{Field: "inbound.sender", IDs: []string{own}, Op: "mode", Mode: "all"}}}}, true)
+		require.Error(t, err)
 		_, err = g.SelectGitHubChannel(other, p.ID, p.RepoURL, own, original)
 		require.ErrorContains(t, err, "Reopen Project Settings")
 	})

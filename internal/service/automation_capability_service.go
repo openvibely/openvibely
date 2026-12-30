@@ -163,7 +163,7 @@ func (b *AutomationCapabilitySnapshotBuilder) githubConfigured(ctx context.Conte
 	if b == nil || b.settingsRepo == nil || b.githubAuthRepo == nil || b.githubConnection == nil || project == nil {
 		return false
 	}
-	inboxReady, err := automationGitHubAuthorizedInboxReady(ctx, b.githubAuthRepo)
+	inboxReady, err := automationGitHubAuthorizedInboxReady(ctx, b.githubAuthRepo, project.ID)
 	if err != nil || !inboxReady {
 		return false
 	}

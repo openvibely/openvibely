@@ -16,8 +16,12 @@ var ErrReview = errors.New("channel action requires review in Alerts")
 var ErrEmailSenderDenied = fmt.Errorf("email sender denied: %w", ErrUnavailable)
 
 type Member struct {
-	ID    string `json:"id"`
-	RunAs string `json:"run_as,omitempty"`
+	// A GitHub numeric ID is meaningful only within the issuing server. This
+	// evidence comes from the adapter, never from a user-supplied endpoint.
+	GitHubID    int64  `json:"github_id,omitempty,string"`
+	GitHubScope string `json:"github_scope,omitempty"`
+	ID          string `json:"id"`
+	RunAs       string `json:"run_as,omitempty"`
 }
 
 // nil Members inherits. A non-nil empty slice is an explicit denial in list mode.
@@ -41,6 +45,7 @@ type Effective struct {
 	UnverifiedIDs []string `json:"unverified_ids,omitempty"`
 }
 type AccountPolicy struct {
+	Scope      string               `json:"-"` // Server-owned identity namespace of the connection.
 	ID         string               `json:"id"`
 	Name       string               `json:"name"`
 	Enabled    bool                 `json:"enabled"`
@@ -141,6 +146,9 @@ func Fields(provider string) map[string]Field {
 			}
 			f["outbound."+k] = Field{[]string{"list", "all"}, true}
 		}
+	}
+	if provider == "github" {
+		f["inbound.sender"] = Field{[]string{"off", "list", "all"}, true}
 	}
 	if provider == "telegram" {
 		f["inbound.user"] = Field{[]string{"off", "list", "all"}, true}
@@ -387,4 +395,20 @@ func WithBotProofs(ctx context.Context, proofs map[BotProof]bool) context.Contex
 func HasBotProof(ctx context.Context, p BotProof) bool {
 	v, _ := ctx.Value(proofKey{}).(map[BotProof]bool)
 	return v[p]
+}
+
+// GitHub sender lookups are scoped to the account revision validated before
+// the request. Never trust an ID supplied by the permission editor as proof.
+type GitHubLookup struct {
+	Connection, Login string
+	Revision          int64
+}
+type githubLookupsKey struct{}
+
+func WithGitHubLookups(ctx context.Context, lookups map[GitHubLookup]int64) context.Context {
+	return context.WithValue(ctx, githubLookupsKey{}, lookups)
+}
+func GitHubLookupID(ctx context.Context, key GitHubLookup) int64 {
+	lookups, _ := ctx.Value(githubLookupsKey{}).(map[GitHubLookup]int64)
+	return lookups[key]
 }

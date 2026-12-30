@@ -413,7 +413,7 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 			return h.executeGitHubGetProjectInboxTool(ctx, params.ProjectID, input)
 		},
 		"github_is_actor_authorized": func(ctx context.Context, input json.RawMessage) (string, error) {
-			return h.executeGitHubIsActorAuthorizedTool(ctx, input)
+			return h.githubIssueActionCore(params.ProjectID).ExecuteIsActorAuthorized(ctx, input)
 		},
 		"github_list_my_assigned_issues": func(ctx context.Context, input json.RawMessage) (string, error) {
 			return h.executeGitHubListMyAssignedIssuesTool(ctx, params.ProjectID, input)
@@ -740,10 +740,6 @@ func (h *Handler) executeGitHubGetProjectInboxTool(ctx context.Context, projectI
 	return h.githubIssueActionCore(projectID).ExecuteGetProjectInbox(ctx, input)
 }
 
-func (h *Handler) executeGitHubIsActorAuthorizedTool(ctx context.Context, input json.RawMessage) (string, error) {
-	return h.githubIssueActionCore("").ExecuteIsActorAuthorized(ctx, input)
-}
-
 func (h *Handler) executeGitHubListMyAssignedIssuesTool(ctx context.Context, projectID string, input json.RawMessage) (string, error) {
 	return h.githubIssueActionCore(projectID).ExecuteListMyAssignedIssues(ctx, input)
 }
@@ -784,6 +780,7 @@ func (h *Handler) executeGitHubForwardPRFeedbackToTasksTool(ctx context.Context,
 	if err != nil {
 		return "", err
 	}
+	ctx = h.followupAuthorizationContext(ctx)
 	result, err := service.NewGitHubPRFeedbackForwarder(h.githubSvc, h.taskPullRequestRepo, h.githubPRFeedbackRepo, h.githubAuthRepo).ForwardAuthorizedFeedback(ctx, projectID, repo)
 	if err != nil {
 		return "", err
