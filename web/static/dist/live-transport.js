@@ -283,7 +283,7 @@
         }
         const pin = menu.querySelector('[data-task-pin]');
         if (pin && task.pinned) {
-            pin.setAttribute('hx-post','/tasks/'+encodeURIComponent(id)+'/unpin');
+            pin.setAttribute('hx-post','/tasks/'+encodeURIComponent(id)+'/unpin?project_id='+encodeURIComponent(task.project_id));
             pin.textContent = 'Unpin task';
         }
         const icons = document.getElementById('live-task-icons').content;

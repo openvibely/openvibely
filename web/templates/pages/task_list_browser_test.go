@@ -543,8 +543,8 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.waitFor("pin moves the sole sidebar row and leaves its card on the board", `String(
 			document.querySelectorAll('[data-task-list-row="live"]').length===1 &&
 			!!document.querySelector('[data-task-list-group="Pinned"][open] [data-task-list-row="live"]') &&
-			!!document.querySelector('#task-live [data-task-pin][hx-post="/tasks/live/unpin"]') &&
-			!!document.querySelector('[data-task-list-menu="live"]').content.querySelector('[hx-post="/tasks/live/unpin"]'))`, "true")
+			!!document.querySelector('#task-live [data-task-pin][hx-post="/tasks/live/unpin?project_id=owner"]') &&
+			!!document.querySelector('[data-task-list-menu="live"]').content.querySelector('[hx-post="/tasks/live/unpin?project_id=owner"]'))`, "true")
 		b.evaluate(`changeLibrary(5,{archived_at:1000}); 'archived'`)
 		b.waitFor("archiving removes the card and sidebar row", `String(
 			!document.querySelector('#task-live, [data-task-list-group="Pinned"], [data-task-list-group="Archive"], [data-task-list-row="live"]'))`, "true")

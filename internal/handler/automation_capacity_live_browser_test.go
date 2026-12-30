@@ -131,8 +131,10 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			e.POST("/tasks/completed/sort", tc.handler.SetCompletedSort)
 			mux.Handle("/tasks/backlog/sort", e)
 			mux.Handle("/tasks/completed/sort", e)
-			e.POST("/tasks/:taskId/archive", tc.handler.taskLifecycle("archive", false), tc.handler.taskProjectBoundary)
-			mux.Handle("/tasks/"+failed.ID+"/archive", e)
+			for _, action := range []string{"pin", "unpin", "archive"} {
+				e.POST("/tasks/:taskId/"+action, tc.handler.taskLifecycle(action, false), tc.handler.taskProjectBoundary)
+				mux.Handle("/tasks/"+failed.ID+"/"+action, e)
+			}
 			e.POST("/tasks/:taskId/cancel", tc.handler.CancelTask)
 			mux.Handle("/tasks/"+failed.ID+"/cancel", e)
 			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask)
@@ -701,13 +703,19 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
       await waitFor(() => menu.dataset.kanbanMenuOpen === 'true' && menu.querySelector('[hx-post$="/cancel"]'), 'sidebar cancel action');
       await cancel(menu, 'sidebar');
-      row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
-      const archive = menu.querySelector('[data-task-archive-action]');
-      let archiveStatus;
-      archive.addEventListener('htmx:afterRequest', event => { archiveStatus = event.detail.xhr.status; }, {once:true});
-      archive.click();
-      await waitFor(() => archiveStatus, 'sidebar archive response');
-      if (archiveStatus !== 204) fail('sidebar archive returned '+archiveStatus);
+      for (const action of ['pin', 'unpin', 'archive']) {
+        row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
+        const button = menu.querySelector('[hx-post^="/tasks/'+id+'/'+action+'?"]');
+        if (!button) fail('missing sidebar '+action+' with explicit project');
+        let status;
+        button.addEventListener('htmx:afterRequest', event => { status = event.detail.xhr.status; }, {once:true});
+        button.click();
+        await waitFor(() => status, 'sidebar '+action+' response');
+        if (status !== 204) fail('sidebar '+action+' returned '+status);
+        if (action !== 'archive') {
+          await waitFor(() => row() && !!row().closest('[data-task-list-group="Pinned"]') === (action === 'pin'), 'sidebar row after '+action);
+        }
+      }
       await waitFor(() => !row() && !document.getElementById('task-'+id), 'archived task removed from sidebar and board');
       await report('pass', '');
     })().catch(function(error) { report('fail', String(error && error.stack || error)); });
