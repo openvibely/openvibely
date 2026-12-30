@@ -4293,14 +4293,14 @@ func (h *Handler) TaskListPanel(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "project_id required")
 	}
 	sortPrefs := getSortPreferences(c)
-	tasks, err := h.taskSvc.ListBoardByProjectWithCategorySorts(persistence.WithSidebarTasks(c.Request().Context()), projectID, "", sortPrefs.Backlog, sortPrefs.Completed)
+	tasks, err := h.taskSvc.ListBoardByProjectWithCategorySorts(c.Request().Context(), projectID, "", sortPrefs.Backlog, sortPrefs.Completed)
 	if err != nil {
 		return err
 	}
-	// Preserve individually pinned and archived children as sidebar entries.
+	// Preserve individually pinned children as sidebar entries.
 	grouped := service.AttachSwarmChildren(tasks)
 	for _, task := range tasks {
-		if task.ParentTaskID != nil && models.IsSwarmChildRole(task.SwarmRole) && (task.Pinned || task.ArchivedAt != nil) {
+		if task.ParentTaskID != nil && models.IsSwarmChildRole(task.SwarmRole) && task.Pinned {
 			grouped = append(grouped, task)
 		}
 	}

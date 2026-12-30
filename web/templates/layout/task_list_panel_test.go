@@ -115,10 +115,10 @@ func TestTaskListPersonalGroups(t *testing.T) {
 		{ID: "deleted", Category: models.CategoryCompleted, ArchivedAt: &now, TrashedAt: &now},
 	}
 	groups := TaskListGroups(tasks)
-	if len(groups) != 3 || groups[0].Label != "Pinned" || groups[1].Label != "Completed" || groups[2].Label != "Archive" {
+	if len(groups) != 2 || groups[0].Label != "Pinned" || groups[1].Label != "Completed" {
 		t.Fatalf("unexpected groups: %v", groups)
 	}
-	for i, want := range [][]string{{"pinned", "child"}, {"completed"}, {"newer", "older"}} {
+	for i, want := range [][]string{{"pinned", "child"}, {"completed"}} {
 		if len(groups[i].Tasks) != len(want) {
 			t.Fatalf("%s has %d tasks", groups[i].Label, len(groups[i].Tasks))
 		}
@@ -132,7 +132,7 @@ func TestTaskListPersonalGroups(t *testing.T) {
 	if err := TaskListPanelContent("project", nil).Render(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), `data-task-list-group="Pinned"`) || !strings.Contains(out.String(), `data-task-list-group="Archive"`) {
-		t.Fatal("empty sidebar must keep Archive and omit Pinned")
+	if strings.Contains(out.String(), `data-task-list-group="Pinned"`) || strings.Contains(out.String(), `data-task-list-group="Archive"`) {
+		t.Fatal("empty sidebar must omit Archive and Pinned")
 	}
 }
