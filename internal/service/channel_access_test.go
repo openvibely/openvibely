@@ -59,3 +59,20 @@ func TestChannelAccessMessageRules(t *testing.T) {
 		require.Equal(t, "Handle hello", tasks[0].Prompt)
 	})
 }
+
+func toggleProjectAccess(t *testing.T, ctx context.Context, r *ChannelMessageRouter, project, id string, active bool) string {
+	t.Helper()
+	rows, _, err := r.ProjectChannels(ctx, project, nil, false)
+	require.NoError(t, err)
+	for _, a := range rows {
+		if a.ID == id {
+			require.NotEqual(t, active, a.Active)
+			a.Active, a.Default = active, false
+			_, warning, err := r.ProjectChannels(ctx, project, []models.ChannelAccess{a}, false)
+			require.NoError(t, err)
+			return warning
+		}
+	}
+	t.Fatal("missing account", id)
+	return ""
+}
