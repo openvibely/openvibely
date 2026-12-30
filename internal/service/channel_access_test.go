@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
@@ -80,13 +82,13 @@ func toggleProjectAccess(t *testing.T, ctx context.Context, r *ChannelMessageRou
 	return ""
 }
 
-type xRouteFailureStore struct {
+type routeFailureStore struct {
 	persistence.TaskStore
 	project string
 	failure error
 }
 
-func (s *xRouteFailureStore) CreateWithGoalAndCallback(ctx context.Context, task *models.Task, goal *models.TaskGoal, after func(persistence.Tx) error) error {
+func (s *routeFailureStore) CreateWithGoalAndCallback(ctx context.Context, task *models.Task, goal *models.TaskGoal, after func(persistence.Tx) error) error {
 	if task.ProjectID == s.project && s.failure != nil {
 		err := s.failure
 		s.failure = nil
@@ -110,7 +112,7 @@ func TestXTaskRouteFailure(t *testing.T) {
 			ctx, r, _, g := setupXPoll(t)
 			o, err := r.db.Inbound(ctx, g.C.ID, "99", g.C.Account)
 			require.NoError(t, err)
-			store := &xRouteFailureStore{TaskStore: r.base.taskRepo, project: o.Project, failure: tc.failure}
+			store := &routeFailureStore{TaskStore: r.base.taskRepo, project: o.Project, failure: tc.failure}
 			r.base.taskSvc = NewTaskService(store, nil, nil)
 			r.lease = "poll"
 			setTestMessageRule(t, ctx, r.db, o.Project, g.C.ID, "task")
@@ -148,6 +150,83 @@ func TestXTaskRouteFailure(t *testing.T) {
 				want = append(want, "Handle event 100")
 			}
 			require.ElementsMatch(t, want, got)
+		})
+	}
+}
+
+func TestBotTaskRouteFailure(t *testing.T) {
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			env, ctx, _, c, msg, r := inboundAccessFixture(t, provider)
+			const project = "default"
+			now := time.Now().Add(time.Minute)
+			r.inboundNow = func() time.Time { return now }
+			store := &routeFailureStore{TaskStore: env.Tasks, project: project}
+			svc := NewTaskService(store, nil, nil)
+			process := func() bool {
+				return r.processInbound(t.Context(), c.ID, msg.lease, func(ctx context.Context, e channel.Event, body []byte) bool {
+					return runChannelChatIngress(ctx, channelChatIngressOptions{
+						Router: r, Platform: provider, Source: provider, ProjectID: project, Message: string(body), TaskSvc: svc,
+					})
+				})
+			}
+			emit := func(id string) {
+				msg.id, msg.payload = id, []byte(id)
+				require.True(t, r.receiveInstallation(ctx, msg))
+			}
+			// An agent removed since the rule was saved must not stall the conversation.
+			accounts, _, err := r.ProjectChannels(ctx, project, nil, true)
+			require.NoError(t, err)
+			require.Len(t, accounts, 1)
+			accounts[0].Routes = []models.ChannelRule{{Destination: "task", Agent: "removed-agent", Priority: 2, Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}}}
+			_, _, err = r.ProjectChannels(ctx, project, accounts, true)
+			require.NoError(t, err)
+			emit("first")
+			emit("second")
+			require.True(t, process())
+			rows, err := r.InboundMessages(ctx, project)
+			require.NoError(t, err)
+			require.Len(t, rows, 2)
+			require.Equal(t, "failed", rows[0].Status)
+			require.Equal(t, "access denied for the project or a configured resource", rows[0].Reason)
+			require.False(t, rows[0].Retryable)
+			require.ErrorIs(t, r.ChangeInbound(ctx, project, rows[0].ID, rows[0].Version, "retry"), channel.ErrConflict)
+
+			// After fixing the route the next message can run without advancing the clock.
+			setTestMessageRule(t, ctx, r.connections, project, c.ID, "task")
+			require.True(t, process())
+			store.failure = ErrTaskPromptRequired
+			emit("invalid")
+			require.True(t, process())
+
+			// A timeout still preserves order and exposes only a safe failure reason.
+			store.failure = context.DeadlineExceeded
+			emit("third")
+			emit("fourth")
+			require.True(t, process())
+			require.False(t, process())
+			rows, err = r.InboundMessages(ctx, project)
+			require.NoError(t, err)
+			require.Len(t, rows, 4)
+			require.Equal(t, "failed", rows[1].Status)
+			require.Equal(t, "invalid task settings", rows[1].Reason)
+			require.False(t, rows[1].Retryable)
+			require.Equal(t, "pending", rows[2].Status)
+			require.Equal(t, "task creation failed", rows[2].Reason)
+			require.True(t, rows[2].Retryable)
+			now = time.Unix(rows[2].Due, 0)
+			require.True(t, process())
+			require.True(t, process())
+			emit("first")
+			emit("second")
+			require.False(t, process())
+			tasks, err := env.Tasks.ListByProject(ctx, project, "")
+			require.NoError(t, err)
+			var prompts []string
+			for _, task := range tasks {
+				prompts = append(prompts, task.Prompt)
+			}
+			require.ElementsMatch(t, []string{"Handle second", "Handle third", "Handle fourth"}, prompts)
 		})
 	}
 }

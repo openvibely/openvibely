@@ -84,6 +84,20 @@ func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project,
 	return err
 }
 
+// Only explicit denials and validation failures are permanent. Unknown errors,
+// including concurrent route changes, must remain eligible for retry.
+func taskRouteRejection(err error) string {
+	switch {
+	case errors.Is(err, persistence.ErrProjectDenied):
+		return "access denied for the project or a configured resource"
+	case errors.Is(err, ErrTaskTitleRequired), errors.Is(err, ErrTaskPromptRequired), errors.Is(err, ErrInvalidTaskPriority),
+		errors.Is(err, ErrTaskGoalTooLong), errors.Is(err, models.ErrInvalidTaskTag), errors.Is(err, channel.ErrInvalidPolicy):
+		return "invalid task settings"
+	default:
+		return ""
+	}
+}
+
 // Return handled separately from successful handoff. A refused Task route
 // must never fall through to Chat.
 func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channel.Event) (bool, bool) {
@@ -114,6 +128,13 @@ func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channe
 			return true, false
 		}
 		failed := func(err error) (bool, bool) {
+			if e.Claim != "" && channel.IsBot(e.Origin.Provider) {
+				if reason := taskRouteRejection(err); reason != "" {
+					failInbound(ctx, reason, true)
+				} else {
+					failInbound(ctx, "task creation failed", false)
+				}
+			}
 			if opts.OnTaskRouteError != nil {
 				opts.OnTaskRouteError(err)
 			}
