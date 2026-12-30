@@ -274,6 +274,31 @@
         rendered.forEach((_, id) => drop(id));
         window.openVibelyTaskTabs?.clearInactive?.();
     };
+    // A parked form may finish a move after history captured its pending upload.
+    // Only follow the handoff while that exact attachment session still exists.
+    function handoffKey(group, source) {
+        return (window.openVibelyWorkspacePrefix || '') + 'chat-handoff-' + JSON.stringify([group, source]);
+    }
+    window.rememberChatHandoff = function(form, source, project, sessionID) {
+        const group = form.closest('#shared-chat-root')?.dataset.projectId;
+        if (!group || !source || !sessionID || !form.closest('[data-retained-thread]')) return;
+        try { sessionStorage.setItem(handoffKey(group, source), JSON.stringify({project, sessionID})); } catch (_) {}
+    };
+    function takeChatHandoff(target) {
+        const source = target.searchParams.get('chat_project');
+        if (!source) return;
+        const key = handoffKey(target.searchParams.get('project_id'), source);
+        try {
+            const move = JSON.parse(sessionStorage.getItem(key));
+            if (!move) return;
+            sessionStorage.removeItem(key);
+            const prefix = (window.openVibelyWorkspacePrefix || '') + 'openvibely-chat-attachments-';
+            if (source !== move.project && (sessionStorage.getItem(prefix + source) ||
+                window.ovThreadDrafts?.read(window.ovThreadDrafts.chat(source)))) return;
+            const saved = JSON.parse(sessionStorage.getItem(prefix + move.project));
+            if (saved?.sessionID === move.sessionID) return move.project;
+        } catch (_) {}
+    }
     // HTMX has saved the outgoing history entry by this point. Prefer its
     // live counterpart even if the session-storage copy has been evicted.
     function restoreChatHistory(event) {
@@ -284,6 +309,17 @@
         const chat = id && target.pathname === '/chat';
         if (chat) { forgetExpired(); trimRendered(); }
         const page = chat && rendered.get(id);
+        const owner = chat && takeChatHandoff(target);
+        if (owner && !page) {
+            // Rebuild from the saved draft, never from the in-flight HTML snapshot.
+            event.preventDefault();
+            target.searchParams.set('chat_project', owner);
+            entries.delete(id);
+            const next = target.pathname + target.search + location.hash;
+            window.openVibelyNavigate(next, next, undefined, undefined, {replaceHistory:true})
+                .catch(error => { if (error.name !== 'AbortError') window.showToast?.('Could not restore Chat.', 'error'); });
+            return;
+        }
         const entry = chat && (target.searchParams.has('chat_project') || event.type === 'htmx:historyCacheMiss') && entries.get(id);
         if (!page && !entry) {
             if (event.type !== 'htmx:historyCacheMiss' && chatKey(main)) parkOutgoing(main);

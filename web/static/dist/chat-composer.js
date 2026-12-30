@@ -1536,7 +1536,8 @@
                     if (!retry) destinationUploadID = newUploadID();
                     var entries = destinationAttachments.slice();
                     var destination = move?.project || projectInput.value;
-                    const sourceKey = sharedChat && chatAttachmentKey(form.dataset.attachmentProject);
+                    const sourceProject = form.dataset.attachmentProject;
+                    const sourceKey = sharedChat && chatAttachmentKey(sourceProject);
                     const sourceSession = sessionInput.value || entries[0]?.session_id || (move && savedAttachments(sourceKey)?.sessionID);
                     attachmentRetry.hidden = true;
                     setAttachmentsPending(true);
@@ -1582,11 +1583,15 @@
                             savedAttachments(sourceKey)?.sessionID === sourceSession) {
                             forgetAttachments(sourceKey);
                         }
+                        if (move) window.rememberChatHandoff?.(form, sourceProject, destination, result.session_id);
                         setAttachmentsPending(false);
                         return true;
                     } catch (error) {
                         if (generation !== attachmentUploadGeneration || !form.isConnected) return;
-                        if (move) move.failed = true;
+                        if (move) {
+                            move.failed = true;
+                            window.rememberChatHandoff?.(form, sourceProject, sourceProject, sourceSession);
+                        }
                         attachmentRetry.textContent = move ? 'Attachment transfer failed — Retry' : 'Attachments unavailable — Retry';
                         attachmentRetry.hidden = false;
                         setAttachmentsPending(true);
