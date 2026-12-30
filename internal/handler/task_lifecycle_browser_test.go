@@ -145,6 +145,12 @@ window.addEventListener('DOMContentLoaded', async () => {
    check(board===query('[data-tasks-view]'),'board replaced on return');
    check(sessionStorage.getItem('htmx-current-path-for-history')===location.pathname+location.search,'stale archive history key');
    check(!card(other)&&!card(trashed),'board after restore');
+   query('#rail-more').click();
+   const shortcut=query('#rail-overflow [data-nav-base="/tasks/archive"]');
+   check(visible(shortcut)&&shortcut.href===board.querySelector('a[aria-label="Archive"]').href,'project archive link in More');
+   shortcut.click();
+   await until(()=>visible(row(other))&&!visible(query('#rail-overflow')),'open Archive from More');
+   check(!location.search.includes('view=trash'),'More opened Trash instead of Archive');
    await report('pass');
  } catch(error) {
    await report(String(error)+' at '+location.href+' '+JSON.stringify(requests)+'\n'+document.body.innerText.slice(0,1500));
