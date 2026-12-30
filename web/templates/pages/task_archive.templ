@@ -39,25 +39,36 @@ templ TaskArchive(projects []models.Project, project *models.Project, tasks []mo
 	}
 }
 
+func archivePathHint(path string) string {
+	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
+	return strings.Join(parts[max(0, len(parts)-2):], "/")
+}
+
 templ TaskArchiveContent(project *models.Project, tasks []models.Task, trash bool) {
 	{{ projectID := getProjectID(project, nil) }}
 	{{ counts := map[bool]int{} }}
+	{{ hints := map[string]string{} }}
+	if projectID == models.AllProjectsID {
+		for _, p := range templateui.ProjectOptions(ctx) {
+			{{ hints[p.ID] = archivePathHint(p.RepoPath) }}
+		}
+	}
 	for _, t := range tasks {
 		if t.ArchivedAt != nil || t.TrashedAt != nil {
 			{{ counts[t.TrashedAt != nil]++ }}
 		}
 	}
 	<div data-archive-shell={ projectID } class="h-full min-h-0">
-		@archiveView(projectID, tasks, trash, counts)
+		@archiveView(projectID, tasks, trash, counts, hints)
 		<template data-other-view>
-			@archiveView(projectID, tasks, !trash, counts)
+			@archiveView(projectID, tasks, !trash, counts, hints)
 		</template>
 		@archiveStyles()
 		@archiveScript()
 	</div>
 }
 
-templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[bool]int) {
+templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[bool]int, hints map[string]string) {
 	{{ boardURL := "/tasks?project_id=" + url.QueryEscape(projectID) }}
 	{{ label := map[bool]string{true: "Trash", false: "Archive"}[trash] }}
 	{{ view := strings.ToLower(label) }}
@@ -119,7 +130,7 @@ templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[
 						{{ now := time.Now() }}
 						for _, t := range tasks {
 							if (t.TrashedAt != nil || t.ArchivedAt != nil) && (t.TrashedAt != nil) == trash {
-								@archiveRow(t, projectID, view, now)
+								@archiveRow(t, projectID, view, now, hints[t.ProjectID])
 							}
 						}
 					</tbody>
@@ -175,7 +186,7 @@ templ archiveHeading(label, key string) {
 	</th>
 }
 
-templ archiveRow(t models.Task, projectID, view string, now time.Time) {
+templ archiveRow(t models.Task, projectID, view string, now time.Time, hint string) {
 	{{ date := t.ArchivedAt }}
 	if t.TrashedAt != nil {
 		{{ date = t.TrashedAt }}
@@ -192,7 +203,7 @@ templ archiveRow(t models.Task, projectID, view string, now time.Time) {
 		<td><a href={ templ.URL(href) } hx-get={ href } hx-target="#main-content" hx-push-url="true">{ t.Title }</a></td>
 		if projectID == models.AllProjectsID {
 			{{ name := strings.TrimSuffix(templateui.ProjectLabel(ctx, t.ProjectID), " · "+layout.TaskServerName(ctx, t.ProjectID)) }}
-			<td data-col="project" if name == "" { data-missing-project={ t.ProjectID } } data-label="Project">{ cmp.Or(name, "—") }</td>
+			<td data-col="project" data-archive-project-id={ t.ProjectID } data-path-hint={ hint } if name == "" { data-missing-project } data-label="Project">{ cmp.Or(name, "—") }</td>
 		}
 		if models.IsAggregateProject(projectID) {
 			{{ serverID, serverLabel := layout.TaskServerOption(ctx, t.ProjectID) }}
@@ -367,7 +378,7 @@ templ archiveScript() {
 			for (const view of [page,other.firstElementChild]) {
 				let changed = false;
 				for (const cell of view.querySelectorAll('[data-missing-project]')) {
-					const name = names.get(cell.dataset.missingProject);
+					const name = names.get(cell.dataset.archiveProjectId);
 					if (!name) continue;
 					cell.textContent = name;
 					delete cell.dataset.missingProject;
@@ -448,12 +459,37 @@ templ archiveScript() {
 				const server = row.querySelector('[data-col=server]');
 				const projectCell = row.querySelector('[data-col=project]');
 				return {row, check:row.querySelector('input'), task:row.querySelector('a').textContent,
-					get project() { return projectCell?.hasAttribute('data-missing-project') ? '' : projectCell?.textContent; },
+					projectCell, projectID:projectCell?.dataset.archiveProjectId, project:projectCell?.textContent,
 					server:server?.textContent, serverID:server?.dataset.serverId, date:+date, expires};
 			});
-			const filterValue = (item,key) => key === 'server' ? item.serverID : item[key];
+			const filterValue = (item,key) => item[key+'ID'] ?? item[key];
+			function projectLabels() {
+				const groups = new Map(), labels = new Map();
+				for (const {projectID,projectCell,server} of rows) {
+					if (projectCell.hasAttribute('data-missing-project')) continue;
+					const name = projectCell.dataset.projectName ??= projectCell.textContent;
+					if (!groups.has(name)) groups.set(name,new Map());
+					groups.get(name).set(projectID,{server,path:projectCell.dataset.pathHint});
+				}
+				// Only add a hint when distinct projects share a name in this tab.
+				for (const [name,group] of groups) {
+					const unique = key => new Set(Array.from(group.values(),p => p[key])).size === group.size;
+					const hint = group.size > 1 && ['server','path'].find(unique);
+					for (const [id,p] of group) {
+						let label = name;
+						if (hint === 'server') label += ` · ${p.server}`;
+						else if (group.size > 1) label += ` (${hint && p.path || id})`;
+						labels.set(id,label);
+					}
+				}
+				for (const item of rows) {
+					item.project = labels.get(item.projectID) || '';
+					if (item.project && item.projectCell.textContent !== item.project) item.projectCell.textContent = item.project;
+				}
+			}
 			function populate(field) {
 				const key = field.dataset.filter;
+				if (key === 'project') projectLabels();
 				const previous = field.value;
 				field.options.length = 1;
 				const options = new Map(rows.filter(item => item[key]).map(item => [filterValue(item,key),item[key]]));

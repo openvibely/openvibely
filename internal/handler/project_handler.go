@@ -714,6 +714,17 @@ func render(c echo.Context, status int, component templ.Component) error {
 			if err != nil {
 				return err
 			}
+			// Archive needs path hints for same-named projects. Reuse the repository
+			// catalog that also supplies the workspace groups below.
+			if strings.HasPrefix(c.Path(), "/tasks/archive") {
+				paths := make(map[string]string)
+				for _, project := range h.repositoryProjects(ctx) {
+					paths[project.ID] = project.RepoPath
+				}
+				for i := range projects {
+					projects[i].RepoPath = paths[projects[i].ID]
+				}
+			}
 			// The local service only supplies local projects. Include reachable remote
 			// copies in the composer catalog, including on HTMX refreshes.
 			for _, server := range servers {

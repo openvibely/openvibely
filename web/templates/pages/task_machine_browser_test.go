@@ -64,7 +64,7 @@ func TestBrowserFunctional_TaskArchiveRemoteFilters(t *testing.T) {
 			const names = () => Array.from(q('#archive-project').options,o=>o.text).join('|');
 			if (names() !== 'All projects' || q('td[data-col=project]').textContent !== '—') return names() + q('td[data-col=project]').outerHTML;
 			const first = new Option('Website','r-1111111111111111-project');
-			const second = new Option('API','r-2222222222222222-project');
+			const second = new Option('Website','r-2222222222222222-project');
 			const search = q('[data-kanban-search-input]');
 			search.value = 'example';
 			search.dispatchEvent(new Event('input'));
@@ -74,19 +74,19 @@ func TestBrowserFunctional_TaskArchiveRemoteFilters(t *testing.T) {
 			switchTo('trash');
 			if (names() !== 'All projects|Website') return 'inactive tab';
 			const field = q('#archive-project');
-			field.value = 'Website';
+			field.value = first.value;
 			field.dispatchEvent(new Event('change',{bubbles:true}));
 			q('[data-sort=project]').click();
 			q('[data-check=all]').click();
 			notify([first,second]);
-			if (field.value !== 'Website' || names() !== 'All projects|API|Website') return 'project filter';
+			if (field.value !== first.value || names() !== 'All projects|Website · Mac Mini (192.168.1.10)|Website · Mac Mini (192.168.1.20)') return 'project filter';
 			if (q('tbody input:checked')?.closest('tr').dataset.id !== 'r-1111111111111111-trash' || q('[data-act=purge]').disabled) return 'selection';
-			if (q('tbody [data-col=project]').textContent !== 'API') return 'project sort';
+			if (q('tbody [data-col=project]').textContent !== field.selectedOptions[0].text || document.querySelectorAll('tbody tr:not([hidden])').length !== 1) return 'project scope';
 			field.value = '';
 			field.dispatchEvent(new Event('change',{bubbles:true}));
 			switchTo('archive');
 			return names();
-		})()`); got != "All projects|API|Website" {
+		})()`); got != "All projects|Website · Mac Mini (192.168.1.10)|Website · Mac Mini (192.168.1.20)" {
 			t.Fatal(got)
 		}
 		got := b.evaluate(`(() => {
@@ -100,6 +100,50 @@ func TestBrowserFunctional_TaskArchiveRemoteFilters(t *testing.T) {
 				q('[data-check=all]').click();
 				const selected = Array.from(document.querySelectorAll('tbody input:checked'), x=>x.closest('tr').dataset.id);
 				if (selected.join() !== 'r-2222222222222222-'+view) return view+' selected '+selected.join();
+			}
+			q('[data-act=purge]').click();
+			return q('dialog[open] h3').textContent;
+		})()`)
+		if got != "Delete 1 task forever?" {
+			t.Fatal(got)
+		}
+	})
+}
+
+func TestBrowserFunctional_TaskArchiveDuplicateProjectNames(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><html><meta charset="utf-8"><body>`)
+		projects := []models.Project{
+			{ID: "a", Name: "Website", RepoPath: "/clients/apple/website"},
+			{ID: "b", Name: "Website", RepoPath: `C:\clients\google\website`},
+			{ID: "c", Name: "API"},
+		}
+		ctx := templateui.WithProjectNames(r.Context(), projects)
+		now := time.Now()
+		var tasks []models.Task
+		for _, p := range projects {
+			tasks = append(tasks, models.Task{ID: p.ID + "-archive", ProjectID: p.ID, ArchivedAt: &now}, models.Task{ID: p.ID + "-trash", ProjectID: p.ID, TrashedAt: &now})
+		}
+		_ = templateui.MenuStyles().Render(ctx, w)
+		_ = TaskArchiveContent(&models.Project{ID: models.AllProjectsID}, tasks, false).Render(ctx, w)
+		fmt.Fprint(w, `</body></html>`)
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "archive-duplicate-projects", func(b *composerFocusCDP) {
+		b.waitFor("filters ready", `String(!!document.querySelector('[data-task-archive]')?.archiveControls)`, "true")
+		got := b.evaluate(`(() => {
+			const q = selector => document.querySelector(selector), shell = q('[data-archive-shell]');
+			for (const view of ['archive','trash']) {
+				shell.showArchive(new URL('/tasks/archive?project_id='+shell.dataset.archiveShell+'&view='+view,location.href));
+				const field = q('#archive-project');
+				const labels = Array.from(field.options,o=>o.text).join('|');
+				if (labels !== 'All projects|API|Website (apple/website)|Website (google/website)') return labels;
+				field.value = 'b';
+				field.dispatchEvent(new Event('change',{bubbles:true}));
+				q('[data-check=all]').click();
+				const selected = Array.from(document.querySelectorAll('tbody input:checked'), x=>x.closest('tr').dataset.id);
+				if (selected.join() !== 'b-'+view) return view+' selected '+selected.join();
 			}
 			q('[data-act=purge]').click();
 			return q('dialog[open] h3').textContent;
