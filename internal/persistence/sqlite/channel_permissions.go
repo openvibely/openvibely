@@ -195,6 +195,7 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 	for _, row := range rows {
 		verified[row] = true
 	}
+	actor, _ := models.PrincipalFromContext(ctx)
 	eligible := map[string]bool{}
 	staleDefaults := map[string]bool{}
 	inherited := false
@@ -223,6 +224,20 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 			}
 			if _, checked := eligible[m.RunAs]; !checked {
 				eligible[m.RunAs] = canChannelAct(ctx, q, project, m.RunAs, false)
+				// Personal GitHub owners can only select themselves. Supply labels
+				// for existing assignments on visible accounts outside that picker.
+				if snap.OwnSendersOnly && snap.RequireRunAs && eligible[m.RunAs] && m.RunAs != actor.UserID {
+					var username, name string
+					if err := q.QueryRowContext(ctx, `SELECT username,display_name FROM users WHERE id=?`, m.RunAs).Scan(&username, &name); err != nil {
+						return err
+					}
+					if name == "" {
+						name = username
+					} else {
+						name += " (" + username + ")"
+					}
+					snap.ReadOnlyRunAs[m.RunAs] = name
+				}
 			}
 			if verifiedHere && eligible[m.RunAs] {
 				continue
@@ -466,6 +481,7 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				// Only organization admins can set shared sender defaults or delegate Run as.
 				if _, err := orgActor(ctx, q, p.UserID); err == persistence.ErrOrgDenied {
 					snap.OwnSendersOnly = true
+					snap.ReadOnlyRunAs = make(map[string]string)
 				} else if err != nil {
 					return err
 				}
