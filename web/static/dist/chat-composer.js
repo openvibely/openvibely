@@ -684,7 +684,6 @@
 			var listContainer = form.querySelector('[id$="-attachments-list"]');
 			var dropOverlay = form.querySelector('[id$="-drop-overlay"]');
 			var clearBtn = form.querySelector('[data-clear-func]');
-			var clearFuncName = clearBtn ? clearBtn.getAttribute('data-clear-func') : (formId + 'ClearAttachments');
 				var agentSelect = form.querySelector('[id$="-agent-select"]');
 				var agentInput = agentSelect ? document.getElementById(agentSelect.getAttribute('data-agent-input')) : null;
 					var modeSelect = form.querySelector('[id$="-mode-select"]');
@@ -1406,7 +1405,7 @@
                     if (move) move.commit();
                 }
                 // New Task also resets attachments from outside the composer.
-				if (formId === 'task-thread-form') window[clearFuncName] = clearAttachments;
+				if (form.dataset.clearFuncName) window[form.dataset.clearFuncName] = clearAttachments;
 				var restoredAttachments = window.restoreChatPendingAttachmentState(form);
                 function newUploadID() {
                     return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
