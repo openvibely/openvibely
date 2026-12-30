@@ -839,7 +839,7 @@ templ taskClassificationOptions(categories ...models.TaskCategory) {
    <div data-options="category">
     for _, category := range categories {
      if category == models.LocationArchive {
-      <hr class="my-1 border-base-300"/>
+      <hr class="ov-menu-rule"/>
      }
      <button type="button" data-value={ string(category) } class="ov-menu-option w-full">{ string(category) }</button>
     }

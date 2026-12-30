@@ -995,7 +995,7 @@ func taskClassificationOptions(categories ...models.TaskCategory) templ.Componen
 		}
 		for _, category := range categories {
 			if category == models.LocationArchive {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "<hr class=\"my-1 border-base-300\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "<hr class=\"ov-menu-rule\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
