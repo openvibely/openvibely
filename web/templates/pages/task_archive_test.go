@@ -84,13 +84,7 @@ func TestTaskArchiveCardAndListActions(t *testing.T) {
 	if !strings.Contains(buf.String(), `hx-post="/tasks/task1/unpin"`) {
 		t.Errorf("missing unpin: %s", buf.String())
 	}
-	buf.Reset()
-	now := time.Now()
-	task.ArchivedAt = &now
-	if err := taskstate.ListMenu(task).Render(context.Background(), &buf); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(buf.String(), `data-task-pin`) || !strings.Contains(buf.String(), `hx-post="/tasks/task1/restore"`) {
-		t.Errorf("unexpected archive actions: %s", buf.String())
+	if !strings.Contains(buf.String(), `hx-post="/tasks/task1/archive"`) {
+		t.Errorf("missing sidebar archive action: %s", buf.String())
 	}
 }

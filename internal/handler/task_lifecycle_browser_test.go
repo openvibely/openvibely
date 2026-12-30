@@ -66,15 +66,16 @@ window.addEventListener('DOMContentLoaded', async () => {
  };
  const report=body=>fetch('/browser-result',{method:'POST',body});
  try {
-   await until(()=>inSidebar(active)&&group('Archive')&&card(active),'board and sidebar');
+   await until(()=>inSidebar(active)&&card(active),'board and sidebar');
    check(!card(match)&&!card(other)&&!card(trashed),'hidden tasks on board');
-   check(!group('Archive').open&&!group('Pinned')&&!inSidebar(trashed),'initial sidebar state');
+   check(!group('Archive')&&!group('Pinned')&&!inSidebar(trashed),'initial sidebar state');
    query('#task-list-search-toggle').click();
    search(query('#task-list-search-input'),'oRcHiD');
-   await until(()=>group('Archive').open&&visible(inSidebar(match)),'sidebar archive search');
+   await until(()=>!visible(inSidebar(active)),'sidebar search');
+   check(!group('Archive')&&!inSidebar(match),'sidebar search exposed an archived task');
    check(!visible(inSidebar(other))&&!inSidebar(trashed),'sidebar search returned unrelated tasks');
    query('#task-list-search-clear').click();
-   await until(()=>!group('Archive').open&&visible(inSidebar(active)),'sidebar collapse after search');
+   await until(()=>!group('Archive')&&visible(inSidebar(active)),'sidebar collapse after search');
    inSidebar(active).dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
    const star=()=>query('.task-list-hovercard button[data-toggle-pin]');
    await until(()=>visible(star()),'preview pin control');

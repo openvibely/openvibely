@@ -3,7 +3,6 @@ package layout
 import (
 	"fmt"
 	"net/url"
-	"sort"
 	"strconv"
 	"time"
 
@@ -24,13 +23,10 @@ func TaskListGroups(tasks []models.Task) []TaskListGroup {
 	order := []models.TaskCategory{models.CategoryActive, models.CategoryCompleted, models.CategoryBacklog, models.CategoryScheduled}
 	labels := map[models.TaskCategory]string{models.CategoryActive: "Active", models.CategoryBacklog: "Backlog", models.CategoryScheduled: "Scheduled", models.CategoryCompleted: "Completed"}
 	byCategory := map[models.TaskCategory][]models.Task{}
-	var pinned, archived []models.Task
+	var pinned []models.Task
 	for _, task := range tasks {
 		switch {
-		case task.TrashedAt != nil:
-			continue
-		case task.ArchivedAt != nil:
-			archived = append(archived, task)
+		case task.Hidden():
 			continue
 		case task.Pinned:
 			pinned = append(pinned, task)
@@ -46,7 +42,7 @@ func TaskListGroups(tasks []models.Task) []TaskListGroup {
 		}
 		byCategory[category] = append(byCategory[category], task)
 	}
-	groups := make([]TaskListGroup, 0, len(order)+2)
+	groups := make([]TaskListGroup, 0, len(order)+1)
 	if len(pinned) > 0 {
 		groups = append(groups, TaskListGroup{Label: "Pinned", Tasks: pinned})
 	}
@@ -54,10 +50,6 @@ func TaskListGroups(tasks []models.Task) []TaskListGroup {
 		if len(byCategory[category]) > 0 {
 			groups = append(groups, TaskListGroup{Label: labels[category], Tasks: byCategory[category]})
 		}
-	}
-	if len(archived) > 0 {
-		sort.SliceStable(archived, func(i, j int) bool { return archived[i].ArchivedAt.After(*archived[j].ArchivedAt) })
-		groups = append(groups, TaskListGroup{Label: "Archive", Tasks: archived})
 	}
 	return groups
 }
@@ -101,9 +93,6 @@ templ TaskListPanelContentWithProjects(projectID string, groups []TaskListGroup,
 	for _, group := range groups {
         @taskListGroup(projectID,group,names,menus,false)
     }
-	if len(groups) == 0 || groups[len(groups)-1].Label != "Archive" {
-		@taskListGroup(projectID, TaskListGroup{Label: "Archive"}, names, menus, false)
-	}
 }
 
 templ taskListGroup(projectID string, group TaskListGroup, names map[string]string, menus []map[string]templ.Component, prototype bool) {
@@ -893,7 +882,7 @@ templ TaskListPanel(currentProjectID string) {
 						var match = !q || (row.getAttribute('data-task-list-title') || '').toLowerCase().indexOf(q) !== -1;
 						row.hidden = !match; if (match) visible++;
 					});
-					group.hidden = visible === 0 && (q !== '' || group.dataset.taskListGroup !== 'Archive');
+					group.hidden = visible === 0;
 					group.toggleAttribute('data-searching', !!q);
 						if (q) group.open = visible > 0;
 						else if (wasSearching) group.open = preferredGroupOpen(group);
@@ -1202,18 +1191,16 @@ templ TaskListPanel(currentProjectID string) {
 				head.appendChild(title);
                 row.setAttribute('data-peek', '');
                 var group = row.closest('[data-task-list-group]').dataset.taskListGroup;
-                if (group !== 'Archive') {
-                    var pinned = group === 'Pinned';
-                    var button = document.createElement('button');
-                    button.type = 'button';
-                    button.className = 'ov-mp-star';
-                    button.title = pinned ? 'Unpin task' : 'Pin task';
-                    button.setAttribute('aria-label', button.title);
-                    button.setAttribute('aria-pressed', String(pinned));
-                    button.dataset.togglePin = row.dataset.taskListRow;
-                    button.textContent = pinned ? '★' : '☆';
-                    head.appendChild(button);
-                }
+                var pinned = group === 'Pinned';
+                var button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'ov-mp-star';
+                button.title = pinned ? 'Unpin task' : 'Pin task';
+                button.setAttribute('aria-label', button.title);
+                button.setAttribute('aria-pressed', String(pinned));
+                button.dataset.togglePin = row.dataset.taskListRow;
+                button.textContent = pinned ? '★' : '☆';
+                head.appendChild(button);
 				hoverCard.appendChild(head);
 				var prompt = row.querySelector('template[data-task-list-prompt]');
 				if (prompt && prompt.content.textContent.trim()) {
@@ -1328,7 +1315,7 @@ templ TaskListPanel(currentProjectID string) {
                 var group = hit.closest('[data-task-list-group]');
                 if (!group || !groups.contains(group)) return null;
                 var category = group.dataset.taskListGroup.toLowerCase();
-                if (category === 'archive' || category === 'pinned') return null;
+                if (category === 'pinned') return null;
                 var rows = Array.from(group.querySelectorAll('[data-task-list-row]')).filter(function(row) {
                     return row !== rowDrag.row && row.getClientRects().length && getComputedStyle(row).display !== 'none';
                 });
@@ -1454,7 +1441,7 @@ templ TaskListPanel(currentProjectID string) {
             groups.addEventListener('click', function(event) { if (suppressRowClick) { event.preventDefault(); event.stopImmediatePropagation(); } }, true);
             groups.addEventListener('pointerdown', function(event) {
                 var row = event.target.closest('[data-task-list-row]');
-                if (!row || row.closest('[data-task-list-group="Archive"]') || event.button !== 0 || event.pointerType === 'touch' || rowMovePending || window.isDragging || window.kanbanBatchRunning || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                if (!row || event.button !== 0 || event.pointerType === 'touch' || rowMovePending || window.isDragging || window.kanbanBatchRunning || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 rowDrag = {row: row, conversation: window.openVibelyTaskTabs?.currentConversation(), group: row.closest('[data-task-list-group]').dataset.taskListGroup.toLowerCase(), pointerId: event.pointerId, x: event.clientX, y: event.clientY, started: false};
                 window.addEventListener('pointermove', moveRowDrag, true);
                 window.addEventListener('pointerup', endRowDrag, true);
