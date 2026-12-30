@@ -297,7 +297,14 @@
             htmx.swap(main, page ? '' : entry.html, {swapStyle:'innerHTML', settleDelay:0});
             page?.restore();
         } finally { restoringEntry = null; }
-        try { sessionStorage.setItem('htmx-current-path-for-history', path); } catch (_) {}
+        // A transfer can change the draft owner while the live form is parked.
+        // Update only the entry being restored, preserving Forward navigation.
+        const restored = page && target.searchParams.has('chat_project') && chatKey(main);
+        if (restored && restored !== id) {
+            history.replaceState(history.state, '', restored + location.hash);
+            event.detail.path = restored;
+        }
+        try { sessionStorage.setItem('htmx-current-path-for-history', event.detail.path); } catch (_) {}
         htmx.trigger(document.body, 'htmx:historyRestore', event.detail);
     }
     document.addEventListener('htmx:historyCacheHit', restoreChatHistory);
