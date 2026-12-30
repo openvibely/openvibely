@@ -399,7 +399,12 @@ func TestDeferredInspectorTabsInChrome(t *testing.T) {
  await finish('schedules','[data-schedule-open]');
  ws.openPanel('computer');
  assert(section('computer').inert&&!calls.includes(a+':computer')&&!connections,'permission bypass');
- permission(true);check('computer','Run tools in');await wait(()=>held.computer);
+ const status=owner.querySelector('[data-computer-permission-status][role=status]');
+ assert(status?.textContent&&!status.closest('[inert],[hidden]'),'inaccessible Computer permission status');
+ select('schedules');assert(!status.textContent,'permission status left on another tab');
+ ws.openPanel('computer');assert(status.textContent,'missing permission status on revisit');
+ permission(true);assert(!status.textContent,'permission status left after grant');
+ check('computer','Run tools in');await wait(()=>held.computer);
  const stale=held.computer;permission(false);stale();await Promise.resolve();
  assert(!section('computer').offsetHeight&&!section('computer').querySelector('[data-computer-task]')&&!connections,'revoked viewer');
  permission(true);select('computer');check('computer','Chrome permissions');

@@ -70,9 +70,14 @@ templ TaskWorkspaceScript() {
 			var context = root.querySelector('[data-breadcrumb-selector-context][name="tab"]');
 			if (context) context.value = tab;
 		}
-		function syncTabStop() {
+		function syncTabAccessibility() {
 			// Keep the saved Computer selection while its permission check disables the button.
-			var target = selected === 'computer' && computerAllowed === null ? 'details' : selected;
+			var checking = selected === 'computer' && computerAllowed === null;
+			var target = checking ? 'details' : selected;
+			// The Computer section itself is inert until access is confirmed.
+			var status = panel.querySelector('[data-computer-permission-status]');
+			var message = checking && !panel.hidden ? 'Checking computer access…' : '';
+			if (status.textContent !== message) status.textContent = message;
 			panel.querySelectorAll('[role="tab"]').forEach(function(tab) {
 				tab.tabIndex = !panel.hidden && tab.dataset.tab === target ? 0 : -1;
 			});
@@ -170,7 +175,7 @@ templ TaskWorkspaceScript() {
                 syncSection(section, tab, active);
                 if (active && section.dataset.deferredPanel) loadSection(name, section);
 			});
-			syncTabStop();
+			syncTabAccessibility();
 			syncSwarmWorkflow();
 			if (!panel.hidden && name === 'lifecycle' && window.refreshLifecycleActivity) {
 				var list = root.querySelector(':is(#lifecycle-activity-list,[id^=lifecycle-activity-list--])');
@@ -958,7 +963,7 @@ templ TaskWorkspaceScript() {
             button.removeAttribute('data-computer-allowed');
             button.hidden = false;
             button.disabled = true;
-            syncTabStop();
+            syncTabAccessibility();
             button.toggleAttribute('data-computer-pending', keepComputerTab || selected === 'computer');
             tabNames = allTabNames.slice();
             root.dispatchEvent(new CustomEvent('computer-tab-change', {bubbles:true}));
@@ -983,7 +988,7 @@ templ TaskWorkspaceScript() {
                 if (wasAllowed === allowed) return;
                 if (!allowed && selected === 'computer') selectTab('details', false);
                 else if (allowed && selected === 'computer' && section.dataset.deferredPanel) selectTab(selected, false);
-                else syncTabStop();
+                else syncTabAccessibility();
                 root.dispatchEvent(new CustomEvent('computer-tab-change', {bubbles:true}));
             }
             if (root.closest('[data-retained-thread], [data-task-pane-slot][hidden]')) return;
