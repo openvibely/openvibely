@@ -48,6 +48,17 @@ func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 	require.NoError(t, store.SaveGitHubCredential(owner, persistence.GitHubCredential{Connection: account, Default: true, Secret: "synthetic"}))
 	require.NoError(t, store.Assign(owner, "default", account.ID, true, true, 0))
 	auth := sqlite.NewGitHubAuthRepo(db)
+	initial, staged := "SendersOff", "SendersAccess list (1)"
+	if member {
+		// The project owner inherits another user's verified mapping from the admin.
+		admin := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+		_, err := db.Exec(`UPDATE users SET display_name='Alex', username='alex' WHERE id=?`, models.BootstrapUserID)
+		require.NoError(t, err)
+		reviewer := &models.GitHubAuthorizedActor{GitHubLogin: "lee"}
+		require.NoError(t, auth.UpsertAuthorizedActor(admin, reviewer))
+		require.NoError(t, auth.BindReviewerIdentity(admin, models.GitHubReviewerIdentity{ProjectID: "default", ActorID: reviewer.ID, Host: "github.com", ExternalUserID: 123, ApplicationUserID: models.BootstrapUserID}))
+		initial, staged = "SendersAccess list (1)", "SendersAccess list (2)"
+	}
 	if legacy {
 		for _, login := range []string{"jim", "missing"} {
 			require.NoError(t, auth.UpsertAuthorizedActor(owner, &models.GitHubAuthorizedActor{GitHubLogin: login}))
@@ -121,10 +132,18 @@ func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 			checkID("missing", 0)
 			return
 		}
-		require.Equal(t, "SendersOff", b.evaluate(`document.querySelector('.cp-field').textContent`))
+		require.Equal(t, initial, b.evaluate(`document.querySelector('.cp-field').textContent`))
 		setPermissionsViewport(b, 375)
 		b.evaluate(`senderMenu();senderAdd('missing');'ok'`)
+		checkInherited := func() {
+			t.Helper()
+			require.Equal(t, "Alex (alex)", b.evaluate(`document.querySelector('.cp-popup output[aria-label="Run as for @lee"]')?.textContent || 'missing'`))
+			require.Equal(t, "false", b.evaluate(`String(!!document.querySelector('.cp-popup select[aria-label="Run as for @lee"]'))`))
+		}
 		b.waitFor("lookup error", `String(!!document.querySelector('.cp-popup [role=alert]'))`, "true")
+		if member {
+			checkInherited()
+		}
 		b.evaluate(`senderAdd('@Jim');'ok'`)
 		b.waitFor("verified lookup", `String(!!document.querySelector('[aria-label="Run as for @jim"]'))`, "true")
 		require.Equal(t, "true", b.evaluate(`(()=>{ const rect = document.querySelector('.cp-popup').getBoundingClientRect();return String(rect.width>0 && rect.left>=0 && rect.right<=innerWidth) })()`))
@@ -132,8 +151,11 @@ func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 		b.waitFor("pending", `String(!document.querySelector('[data-permissions] [data-save]').hidden)`, "true")
 		b.evaluate(`document.querySelector('[data-permissions] [data-cancel]').click(); senderMenu();senderAdd('Jim');'ok'`)
 		b.waitFor("new lookup", `String(!!document.querySelector('[aria-label="Run as for @jim"]'))`, "true")
+		if member {
+			require.Equal(t, ",james", b.evaluate(`Array.from(document.querySelector('select[aria-label="Run as for @jim"]').options,o=>o.value).join(',')`))
+		}
 		b.evaluate(`(()=>{const picker=document.querySelector('[aria-label="Run as for @jim"]');picker.selectedIndex=1;picker.dispatchEvent(new Event('change'));senderClick('Access list');return 'ok'})()`)
-		b.waitFor("staged", `document.querySelector('.cp-field').textContent`, "SendersAccess list (1)")
+		b.waitFor("staged", `document.querySelector('.cp-field').textContent`, staged)
 		allowed, err := auth.IsProjectActorAuthorized(owner, "default", "jim")
 		require.NoError(t, err)
 		require.False(t, allowed)
@@ -142,8 +164,13 @@ func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 		user, err := auth.ResolveReviewerIdentity(owner, "default", "github.com", 234, "jim")
 		require.NoError(t, err)
 		require.Equal(t, actor.UserID, user)
+		if member {
+			b.evaluate(`senderMenu();'ok'`)
+			checkInherited()
+			b.evaluate(`senderClick('Done');'ok'`)
+		}
 		b.evaluate(`document.querySelector('[data-permissions] .join button:nth-child(2)').click();'ok'`)
-		require.Equal(t, "SendersOff", b.evaluate(`document.querySelector('.cp-field').textContent`))
+		require.Equal(t, initial, b.evaluate(`document.querySelector('.cp-field').textContent`))
 		require.Equal(t, member, b.evaluate(`String(document.querySelector('.cp-field').disabled)`) == "true")
 	})
 }
