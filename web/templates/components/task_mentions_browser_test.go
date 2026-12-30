@@ -456,6 +456,26 @@ window.SpeechRecognition = class {
  check(send()==='[Current checkout](ov://task/t5) ','same computer must use active checkout');
  set(input,'Keep this');warning='';pasteSent(input,localClip);
  check(input.value==='Keep this' && warning.includes('@Tab expansion'),'fixed composer accepted another computer');
+ // A boundary deletion can fire beforeinput without ever changing the draft
+ // or firing input. Neither an empty undo entry nor redo loss should result.
+ for (const editor of [input,thread]) {
+   set(editor,'');
+   const draft='Please review';
+   const insertText=text=>{
+     editor.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertText',data:text,bubbles:true,cancelable:true}));
+     document.execCommand('insertText',false,text);
+   };
+   insertText(draft);
+   check(editor.value===draft,'draft insertion failed');
+   undo(editor);check(editor.value==='','draft undo failed');
+   for (const type of ['deleteContentBackward','deleteContentForward','deleteContentBackward']) {
+     editor.dispatchEvent(new InputEvent('beforeinput',{inputType:type,bubbles:true,cancelable:true}));
+   }
+   undo(editor,true);check(editor.value===draft && editor.selectionStart===draft.length,'boundary deletion lost redo');
+   undo(editor);check(editor.value==='','boundary deletion polluted undo history');
+   insertText('New');
+   undo(editor,true);check(editor.value==='New','new edit did not clear redo');
+ }
  $('#browser-result').textContent='PASS';document.body.dataset.testResult='pass';
  }catch(error){document.body.dataset.testError=error.message+' '+input.value+' active='+document.activeElement.id;document.body.dataset.testResult='fail';$('#browser-result').textContent='FAIL:'+error.message}
  });</script></body></html>`)

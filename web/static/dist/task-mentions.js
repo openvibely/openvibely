@@ -145,15 +145,21 @@ window.ovThreadDrafts = {
 
     // Native undo cannot replay DOM replacements such as inserting a badge.
     const histories = new WeakMap();
-    function remember(input, type, caret) {
+    const pendingEdits = new WeakMap();
+    function snapshot(input, type) {
+        const caret = input.selectionStart;
+        const merge = type === 'insertText' && histories.get(input)?.typingAt === caret && caret === input.selectionEnd;
+        return {value:input.value, caret, type, merge};
+    }
+    function remember(input, state) {
+        pendingEdits.delete(input);
         let history = histories.get(input);
         if (!history) {
             history = {undo: [], redo: []};
             histories.set(input, history);
         }
-        const merge = type === 'insertText' && history.typingAt === caret && input.selectionStart === input.selectionEnd;
-        if (!merge) {
-            history.undo.push({value:input.value, caret});
+        if (!state.merge) {
+            history.undo.push({value:state.value, caret:state.caret});
             if (history.undo.length > 100) history.undo.shift();
         }
         history.redo.length = 0;
@@ -168,6 +174,7 @@ window.ovThreadDrafts = {
     function restore(event, input, redo) {
         const history = histories.get(input);
         if (!input) return;
+        pendingEdits.delete(input);
         if (!history || input.disabled) { event.preventDefault(); return; }
         const from = redo ? history.redo : history.undo;
         event.preventDefault();
@@ -193,11 +200,19 @@ window.ovThreadDrafts = {
         if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
             restore(event, input, event.inputType === 'historyRedo');
         } else {
-            remember(input, event.inputType, input.selectionStart);
+            // Boundary deletions can emit beforeinput without any input.
+            // Keep redo and typing history intact until the value actually changes.
+            pendingEdits.set(input, snapshot(input, event.inputType));
         }
     });
     document.addEventListener('input', event => {
         const input = event.target;
+        const pending = pendingEdits.get(input);
+        pendingEdits.delete(input);
+        if (pending && pending.type === event.inputType) {
+            if (pending.value === input.value) return;
+            remember(input, pending);
+        }
         const history = histories.get(input);
         if (!history) return;
         // Sends, history recall and draft replacement start a new editing session.
@@ -209,7 +224,7 @@ window.ovThreadDrafts = {
     }, true);
 
     function replace(input, start, end, text) {
-        remember(input, 'replace', input.selectionStart);
+        remember(input, snapshot(input, 'replace'));
         input.setRangeText(text, start, end);
         input.dispatchEvent(new Event('input', {bubbles:true}));
         focus(input, start + text.length);
@@ -274,6 +289,7 @@ window.ovThreadDrafts = {
         get value() { return serialize(this); }
         set value(text) {
             text = String(text).replace(/\r\n?/g, '\n');
+            pendingEdits.delete(this);
             if (!histories.get(this)?.editing) histories.delete(this);
             render(this, text, editorRefs(this, text));
             this.setSelectionRange(text.length, text.length);
