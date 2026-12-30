@@ -37,7 +37,7 @@ func (h *Handler) TaskArchive(c echo.Context) error {
 	fragment := isHTMX(c) || c.Request().Method == http.MethodPost
 	var projects []models.Project
 	var err error
-	if !fragment || id == "" {
+	if !fragment || id == "" || id == models.AllProjectsID {
 		projects, err = h.projectSvc.ListSelectorOptions(ctx)
 		if err != nil {
 			return err
@@ -71,7 +71,7 @@ func (h *Handler) TaskArchive(c echo.Context) error {
 	tasks = append(tasks, deleted...)
 	trash := c.FormValue("view") == "trash"
 	if fragment {
-		return render(c, http.StatusOK, pages.TaskArchiveContent(project, tasks, trash))
+		return render(c, http.StatusOK, pages.TaskArchiveContent(projects, project, tasks, trash))
 	}
 	return render(c, http.StatusOK, pages.TaskArchive(projects, project, tasks, trash))
 }

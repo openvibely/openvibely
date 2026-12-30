@@ -9,6 +9,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/openvibely/openvibely/web/templates/taskstate"
 )
 
@@ -25,11 +26,11 @@ func TestTaskArchiveSeparatesTrashAndLinksToThread(t *testing.T) {
 		trash      bool
 		want, omit []string
 	}{
-		{false, []string{`href="/tasks/archived?from=archive&amp;project_id=project%26a"`, `&lt;unsafe&gt;`, `data-state="Unmerged"`, `data-filters aria-controls="archive-filters"`, `hx-post="/tasks/archive/trash"`}, []string{`data-id="both"`, `data-id="deleted"`, `<unsafe>`}},
-		{true, []string{`href="/tasks/both?from=trash&amp;project_id=project%26a"`, `data-state="Archive"`, `data-state="Scheduled"`, `data-trashed-at="` + now.UTC().Format(time.RFC3339Nano) + `"`, `data-confirm-purge`, `hx-post="/tasks/archive/purge"`}, []string{`data-id="archived"`, `data-filters aria-controls="archive-filters"`}},
+		{false, []string{`href="/tasks/archived?from=archive&amp;project_id=project%26a"`, `&lt;unsafe&gt;`, `data-label="Archived"`, `data-filters aria-controls="archive-filters"`, `hx-post="/tasks/archive/trash"`}, []string{`data-id="both"`, `data-id="deleted"`, `<unsafe>`}},
+		{true, []string{`href="/tasks/both?from=trash&amp;project_id=project%26a"`, `data-label="Deleted"`, `data-label="Expires"`, `data-filter="expires"`, `Automatically deleted after 14 days.`, `data-trashed-at="` + now.UTC().Format(time.RFC3339Nano) + `"`, `data-confirm-purge`, `hx-post="/tasks/archive/purge"`}, []string{`data-id="archived"`, `data-state=`}},
 	} {
 		var buf bytes.Buffer
-		if err := TaskArchiveContent(project, tasks, test.trash).Render(context.Background(), &buf); err != nil {
+		if err := TaskArchiveContent(nil, project, tasks, test.trash).Render(context.Background(), &buf); err != nil {
 			t.Fatal(err)
 		}
 		active, inactive, ok := strings.Cut(buf.String(), "<template data-other-view")
@@ -58,7 +59,7 @@ func TestArchiveRetentionLabels(t *testing.T) {
 		{0, "14 days"}, {24 * time.Hour, "13 days"}, {13 * 24 * time.Hour, "1 day"}, {14 * 24 * time.Hour, "Due now"},
 	} {
 		start := now.Add(-test.elapsed)
-		deadline, label := archiveTime(models.Task{TrashedAt: &start}, now)
+		deadline, label := archiveExpiry(start, now)
 		if !deadline.Equal(start.Add(14*24*time.Hour)) || label != test.label {
 			t.Errorf("elapsed %s: %s, %s", test.elapsed, deadline, label)
 		}
@@ -86,5 +87,31 @@ func TestTaskArchiveCardAndListActions(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), `hx-post="/tasks/task1/archive"`) {
 		t.Errorf("missing sidebar archive action: %s", buf.String())
+	}
+}
+
+func TestTaskArchiveScopeColumns(t *testing.T) {
+	now := time.Now()
+	ctx := layout.WithTaskMachines(context.Background(), map[string]layout.TaskMachine{"1234567890abcdef": {Name: "Mac Mini"}})
+	remote := "r-1234567890abcdef-abc"
+	projects := []models.Project{{ID: remote, Name: "Website · Mac Mini"}}
+	tasks := []models.Task{{ProjectID: remote, ArchivedAt: &now}, {ProjectID: remote, TrashedAt: &now}}
+	for _, scope := range []string{remote, models.SharedProjectID("repo"), models.AllProjectsID} {
+		var buf bytes.Buffer
+		if err := TaskArchiveContent(projects, &models.Project{ID: scope}, tasks, false).Render(ctx, &buf); err != nil {
+			t.Fatal(err)
+		}
+		for _, view := range strings.Split(strings.Split(buf.String(), "</template>")[0], "<template data-other-view") {
+			for key, want := range map[string]bool{"server": scope != remote, "project": scope == models.AllProjectsID} {
+				for _, attr := range []string{"data-sort", "data-filter", "data-col"} {
+					if strings.Contains(view, attr+`="`+key+`"`) != want {
+						t.Errorf("scope %s %s %s expected %t", scope, attr, key, want)
+					}
+				}
+			}
+			if strings.Contains(view, ">Mac Mini</td>") != (scope != remote) || strings.Contains(view, ">Website</td>") != (scope == models.AllProjectsID) {
+				t.Errorf("wrong origin in %s", scope)
+			}
+		}
 	}
 }
