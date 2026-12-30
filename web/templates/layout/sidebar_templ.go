@@ -223,111 +223,142 @@ func Sidebar(projects []models.Project, currentProjectID string) templ.Component
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9\"></path></svg> <span class=\"sidebar-update-dot\" aria-hidden=\"true\"></span> <span class=\"sidebar-text\">Alerts</span> <span class=\"sidebar-alert-indicators sidebar-text\"><span id=\"alert-badge\"></span> <span id=\"system-update-nav-badge\" class=\"badge badge-sm badge-primary badge-outline inline-flex items-center sidebar-update-badge hidden\" aria-label=\"System update available\">Update</span></span></a></li><li><a data-nav-base=\"/analytics\" href=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9\"></path></svg> <span class=\"sidebar-update-dot\" aria-hidden=\"true\"></span> <span class=\"sidebar-text\">Alerts</span> <span class=\"sidebar-alert-indicators sidebar-text\"><span id=\"alert-badge\"></span> <span id=\"system-update-nav-badge\" class=\"badge badge-sm badge-primary badge-outline inline-flex items-center sidebar-update-badge hidden\" aria-label=\"System update available\">Update</span></span></a></li><li>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		archiveURL := "/tasks/archive?project_id=" + url.QueryEscape(currentProjectID)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "<a data-nav-base=\"/tasks/archive\" href=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var12 string
-		templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/analytics?project_id=%s", currentProjectID))).ResolveURL(ctx)
+		templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(archiveURL)).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1351, Col: 85}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1352, Col: 38}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var12)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "\" hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "\" hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var13 string
-		templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/analytics?project_id=%s", currentProjectID)).Resolve(ctx)
+		templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(archiveURL).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1352, Col: 72}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1353, Col: 25}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var13)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z\"></path></svg> <span class=\"sidebar-text\">Analytics</span></a></li><!-- Divider --><li class=\"my-1 sidebar-divider\"><hr class=\"border-base-300 opacity-30\"></li><!-- Insights Section --><li class=\"menu-title sidebar-hide-collapsed\"><span class=\"text-xs uppercase tracking-wider opacity-50 font-semibold\">Insights</span></li><li><a data-nav-base=\"/upcoming\" href=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg class=\"h-4 w-4 shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 4h18v4H3zM5 8v12h14V8M10 12h4\"></path></svg> <span class=\"sidebar-text\">Archive &amp; Trash</span></a></li><li><a data-nav-base=\"/analytics\" href=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var14 string
-		templ_7745c5c3_Var14, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/upcoming?project_id=%s", currentProjectID))).ResolveURL(ctx)
+		templ_7745c5c3_Var14, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/analytics?project_id=%s", currentProjectID))).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1374, Col: 84}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1366, Col: 85}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var14)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "\" hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "\" hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var15 string
-		templ_7745c5c3_Var15, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/upcoming?project_id=%s", currentProjectID)).Resolve(ctx)
+		templ_7745c5c3_Var15, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/analytics?project_id=%s", currentProjectID)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1375, Col: 71}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1367, Col: 72}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var15)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01\"></path></svg> <span class=\"sidebar-text\">Pulse</span></a></li><li><a data-nav-base=\"/history\" href=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z\"></path></svg> <span class=\"sidebar-text\">Analytics</span></a></li><!-- Divider --><li class=\"my-1 sidebar-divider\"><hr class=\"border-base-300 opacity-30\"></li><!-- Insights Section --><li class=\"menu-title sidebar-hide-collapsed\"><span class=\"text-xs uppercase tracking-wider opacity-50 font-semibold\">Insights</span></li><li><a data-nav-base=\"/upcoming\" href=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var16 string
-		templ_7745c5c3_Var16, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/history?project_id=%s", currentProjectID))).ResolveURL(ctx)
+		templ_7745c5c3_Var16, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/upcoming?project_id=%s", currentProjectID))).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1388, Col: 83}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1389, Col: 84}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var16)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "\" hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "\" hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var17 string
-		templ_7745c5c3_Var17, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/history?project_id=%s", currentProjectID)).Resolve(ctx)
+		templ_7745c5c3_Var17, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/upcoming?project_id=%s", currentProjectID)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1389, Col: 70}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1390, Col: 71}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var17)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2\"></path></svg> <span class=\"sidebar-text\">Reflection</span></a></li><li class=\"plugin-pages-nav-wrap\" style=\"padding:0;margin:0\"><ul id=\"plugin-pages-nav\" class=\"plugin-pages-nav\" style=\"margin:0;padding:0\" data-nav-src=\"/plugin-pages/nav\" hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01\"></path></svg> <span class=\"sidebar-text\">Pulse</span></a></li><li><a data-nav-base=\"/history\" href=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var18 string
-		templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/plugin-pages/nav?project_id=%s", currentProjectID)).Resolve(ctx)
+		templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/history?project_id=%s", currentProjectID))).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1405, Col: 79}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1403, Col: 83}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var18)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "\" hx-trigger=\"load, plugin-nav-refresh from:body\" hx-swap=\"innerHTML settle:0\" data-plugin-project=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "\" hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var19 string
-		templ_7745c5c3_Var19, templ_7745c5c3_Err = templruntime.NewAttributeExpression(currentProjectID).Resolve(ctx)
+		templ_7745c5c3_Var19, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/history?project_id=%s", currentProjectID)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1408, Col: 44}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1404, Col: 70}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var19)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "\"></ul></li></ul></div><style>#sidebar #plugin-pages-nav [hidden]{display:none!important}.plugin-pages-nav::before{display:none!important}.plugin-pages-nav-wrap:has(> ul:empty){display:none}</style><script>\n            (function() {\n                var nav = document.getElementById('plugin-pages-nav');\n                if (!nav) return;\n                // Resolve scope at request time; reprocessing hx-get also fires\n                // its load trigger and used to request the same rail twice.\n                nav.addEventListener('htmx:configRequest', function(event) {\n                    if (event.detail.elt !== nav) return;\n                    event.detail.path = nav.dataset.navSrc + '?project_id=' + encodeURIComponent(nav.dataset.pluginProject);\n                });\n                nav.addEventListener('htmx:beforeSwap', function(event) {\n                    if (event.detail.target !== nav) return;\n                    var path = event.detail.xhr && event.detail.xhr.responseURL;\n                    if (path && new URL(path, location.href).searchParams.get('project_id') !== nav.dataset.pluginProject) event.detail.shouldSwap = false;\n                });\n                window.openVibelyRefreshPluginNav = function(projectID, force) {\n                    var changed = nav.dataset.pluginProject !== projectID;\n                    if (!window.htmx || (!changed && !force)) return;\n                    htmx.trigger(nav, 'htmx:abort');\n                    nav.dataset.pluginProject = projectID;\n                    if (changed) nav.replaceChildren();\n                    htmx.trigger(document.body, 'plugin-nav-refresh');\n                };\n            })();\n\t\t</script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2\"></path></svg> <span class=\"sidebar-text\">Reflection</span></a></li><li class=\"plugin-pages-nav-wrap\" style=\"padding:0;margin:0\"><ul id=\"plugin-pages-nav\" class=\"plugin-pages-nav\" style=\"margin:0;padding:0\" data-nav-src=\"/plugin-pages/nav\" hx-get=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var20 string
+		templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/plugin-pages/nav?project_id=%s", currentProjectID)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1420, Col: 79}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "\" hx-trigger=\"load, plugin-nav-refresh from:body\" hx-swap=\"innerHTML settle:0\" data-plugin-project=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var21 string
+		templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(currentProjectID).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1423, Col: 44}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "\"></ul></li></ul></div><style>#sidebar #plugin-pages-nav [hidden]{display:none!important}.plugin-pages-nav::before{display:none!important}.plugin-pages-nav-wrap:has(> ul:empty){display:none}</style><script>\n            (function() {\n                var nav = document.getElementById('plugin-pages-nav');\n                if (!nav) return;\n                // Resolve scope at request time; reprocessing hx-get also fires\n                // its load trigger and used to request the same rail twice.\n                nav.addEventListener('htmx:configRequest', function(event) {\n                    if (event.detail.elt !== nav) return;\n                    event.detail.path = nav.dataset.navSrc + '?project_id=' + encodeURIComponent(nav.dataset.pluginProject);\n                });\n                nav.addEventListener('htmx:beforeSwap', function(event) {\n                    if (event.detail.target !== nav) return;\n                    var path = event.detail.xhr && event.detail.xhr.responseURL;\n                    if (path && new URL(path, location.href).searchParams.get('project_id') !== nav.dataset.pluginProject) event.detail.shouldSwap = false;\n                });\n                window.openVibelyRefreshPluginNav = function(projectID, force) {\n                    var changed = nav.dataset.pluginProject !== projectID;\n                    if (!window.htmx || (!changed && !force)) return;\n                    htmx.trigger(nav, 'htmx:abort');\n                    nav.dataset.pluginProject = projectID;\n                    if (changed) nav.replaceChildren();\n                    htmx.trigger(document.body, 'plugin-nav-refresh');\n                };\n            })();\n\t\t</script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -335,85 +366,85 @@ func Sidebar(projects []models.Project, currentProjectID string) templ.Component
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "<!-- Account and settings menu --><div class=\"sidebar-footer border-t border-base-300 p-3 flex items-center justify-between gap-2\"><div id=\"sidebar-auth-user\" data-account-pending class=\"min-w-0 flex-1 flex items-center self-center mr-auto\"><div class=\"dropdown dropdown-top w-full\"><button id=\"sidebar-user-menu-trigger\" type=\"button\" class=\"sidebar-user-trigger btn btn-ghost w-full flex-nowrap justify-start items-center gap-2 normal-case\" aria-haspopup=\"menu\" aria-label=\"Open user menu\"><div class=\"avatar placeholder relative\"><div class=\"account-avatar\"><span id=\"sidebar-auth-avatar\" class=\"text-xs font-semibold leading-none\">U</span></div><span id=\"sidebar-org-badge\" hidden></span></div><div id=\"sidebar-auth-name\" class=\"min-w-0 text-xs font-medium truncate leading-none\">User</div></button><ul id=\"sidebar-user-menu\" popover=\"manual\" tabindex=\"0\" class=\"ov-menu ov-menu-actions ov-menu-scroll dropdown-content z-[120]\" role=\"menu\" aria-label=\"User menu\"><li role=\"none\" class=\"account-menu-profile\"><span class=\"account-avatar\" id=\"account-menu-avatar\" aria-hidden=\"true\"></span><div class=\"min-w-0\"><strong id=\"account-menu-name\" class=\"block truncate\"></strong><div id=\"account-menu-username\" class=\"text-xs opacity-60 truncate\"></div></div></li><li role=\"none\" id=\"account-menu-membership\" hidden><div class=\"ov-menu-search\" hidden><input id=\"account-org-search\" type=\"search\" placeholder=\"Search organizations\" aria-label=\"Search organizations\" aria-controls=\"account-org-list\" autocomplete=\"off\" autofocus></div><template id=\"account-org-template\"><button type=\"button\" role=\"menuitem\" class=\"ov-menu-row ov-menu-option ov-menu-choice w-full\"><span class=\"account-menu-mark\" aria-hidden=\"true\"></span> <span class=\"account-menu-organization truncate\"></span> <span class=\"account-menu-role\"></span></button></template><div id=\"account-org-list\"></div><div id=\"account-org-empty\" role=\"status\" hidden>No matching organizations</div></li><li role=\"none\"><a role=\"menuitem\" data-nav-base=\"/settings/account\" href=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var20 string
-		templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/settings/account?project_id=" + url.QueryEscape(currentProjectID))).ResolveURL(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1485, Col: 168}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "\" hx-get=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var21 string
-		templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression("/settings/account?project_id=" + url.QueryEscape(currentProjectID)).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1485, Col: 245}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\" fill=\"none\" stroke-linecap=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"7\" r=\"4\"></circle><path d=\"M4 21v-2a6 6 0 016-6h4a6 6 0 016 6v2\"></path></svg> Personal account</a></li><li role=\"none\"><a role=\"menuitem\" data-settings-entry data-nav-base=\"/settings\" href=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "<!-- Account and settings menu --><div class=\"sidebar-footer border-t border-base-300 p-3 flex items-center justify-between gap-2\"><div id=\"sidebar-auth-user\" data-account-pending class=\"min-w-0 flex-1 flex items-center self-center mr-auto\"><div class=\"dropdown dropdown-top w-full\"><button id=\"sidebar-user-menu-trigger\" type=\"button\" class=\"sidebar-user-trigger btn btn-ghost w-full flex-nowrap justify-start items-center gap-2 normal-case\" aria-haspopup=\"menu\" aria-label=\"Open user menu\"><div class=\"avatar placeholder relative\"><div class=\"account-avatar\"><span id=\"sidebar-auth-avatar\" class=\"text-xs font-semibold leading-none\">U</span></div><span id=\"sidebar-org-badge\" hidden></span></div><div id=\"sidebar-auth-name\" class=\"min-w-0 text-xs font-medium truncate leading-none\">User</div></button><ul id=\"sidebar-user-menu\" popover=\"manual\" tabindex=\"0\" class=\"ov-menu ov-menu-actions ov-menu-scroll dropdown-content z-[120]\" role=\"menu\" aria-label=\"User menu\"><li role=\"none\" class=\"account-menu-profile\"><span class=\"account-avatar\" id=\"account-menu-avatar\" aria-hidden=\"true\"></span><div class=\"min-w-0\"><strong id=\"account-menu-name\" class=\"block truncate\"></strong><div id=\"account-menu-username\" class=\"text-xs opacity-60 truncate\"></div></div></li><li role=\"none\" id=\"account-menu-membership\" hidden><div class=\"ov-menu-search\" hidden><input id=\"account-org-search\" type=\"search\" placeholder=\"Search organizations\" aria-label=\"Search organizations\" aria-controls=\"account-org-list\" autocomplete=\"off\" autofocus></div><template id=\"account-org-template\"><button type=\"button\" role=\"menuitem\" class=\"ov-menu-row ov-menu-option ov-menu-choice w-full\"><span class=\"account-menu-mark\" aria-hidden=\"true\"></span> <span class=\"account-menu-organization truncate\"></span> <span class=\"account-menu-role\"></span></button></template><div id=\"account-org-list\"></div><div id=\"account-org-empty\" role=\"status\" hidden>No matching organizations</div></li><li role=\"none\"><a role=\"menuitem\" data-nav-base=\"/settings/account\" href=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var22 string
-		templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/agents?project_id=" + url.QueryEscape(currentProjectID))).ResolveURL(ctx)
+		templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/settings/account?project_id=" + url.QueryEscape(currentProjectID))).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1491, Col: 170}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1500, Col: 168}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "\" hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "\" hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var23 string
-		templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression("/agents?project_id=" + url.QueryEscape(currentProjectID)).Resolve(ctx)
+		templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression("/settings/account?project_id=" + url.QueryEscape(currentProjectID)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1491, Col: 237}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1500, Col: 245}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z\"></path> <path d=\"m9.5 3-.6 2.2-1.5.9-2.2-.6-2.5 4.3 1.6 1.6v1.8l-1.6 1.6 2.5 4.3 2.2-.6 1.5.9.6 2.2h5l.6-2.2 1.5-.9 2.2.6 2.5-4.3-1.6-1.6v-1.8l1.6-1.6-2.5-4.3-2.2.6-1.5-.9-.6-2.2Z\"></path></svg> Settings</a></li><li role=\"none\" class=\"ov-menu-section\"><button id=\"account-org-create\" type=\"button\" class=\"w-full\" role=\"menuitem\" disabled><svg viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\" fill=\"none\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M12 5v14M5 12h14\"></path></svg> Create organization</button></li><li role=\"none\"><a role=\"menuitem\" data-nav-base=\"/organization\" href=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\" fill=\"none\" stroke-linecap=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"7\" r=\"4\"></circle><path d=\"M4 21v-2a6 6 0 016-6h4a6 6 0 016 6v2\"></path></svg> Personal account</a></li><li role=\"none\"><a role=\"menuitem\" data-settings-entry data-nav-base=\"/settings\" href=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var24 string
-		templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/organization?project_id=" + url.QueryEscape(currentProjectID))).ResolveURL(ctx)
+		templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/agents?project_id=" + url.QueryEscape(currentProjectID))).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1506, Col: 160}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1506, Col: 170}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "\" hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "\" hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var25 string
-		templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression("/organization?project_id=" + url.QueryEscape(currentProjectID)).Resolve(ctx)
+		templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression("/agents?project_id=" + url.QueryEscape(currentProjectID)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1506, Col: 233}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1506, Col: 237}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"5\" y=\"3\" width=\"14\" height=\"18\" rx=\"2\"></rect> <path d=\"M9 7h1m4 0h1M9 11h1m4 0h1M10 21v-5h4v5\"></path></svg> Manage organization</a></li><li role=\"none\" class=\"ov-menu-section account-menu-logout\"><form method=\"POST\" action=\"/logout\" class=\"w-full\" role=\"none\"><button id=\"sidebar-logout-label\" type=\"submit\" class=\"ov-menu-option w-full\" role=\"menuitem\">Logout</button></form></li></ul></div></div></div><dialog id=\"workspace-draft-dialog\" class=\"modal\" aria-labelledby=\"workspace-draft-title\"><div class=\"modal-box space-y-4\"><h2 id=\"workspace-draft-title\" class=\"text-lg font-semibold pr-10\">Organization changed in another window</h2><p>Copy your unsaved changes before continuing. Leaving this page will discard them.</p><div class=\"grid gap-4\"><label>Automation YAML <textarea readonly class=\"textarea textarea-bordered w-full font-mono\" rows=\"9\"></textarea></label> <label>Edited automation fields <textarea readonly class=\"textarea textarea-bordered w-full\"></textarea></label> <label>Channel permission changes <textarea readonly class=\"textarea textarea-bordered w-full\" rows=\"5\"></textarea></label></div><div class=\"modal-action\"><button type=\"button\" class=\"btn btn-primary\">Discard changes and continue</button></div><button type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" aria-label=\"Close draft warning and confirm discard\" data-tooltip-disabled>✕</button></div></dialog> <dialog id=\"account-org-dialog\" class=\"modal\" aria-labelledby=\"account-org-title\"><div class=\"modal-box\"><button type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" aria-label=\"Close create organization\" data-tooltip-disabled>✕</button><form class=\"space-y-4\"><h2 class=\"text-lg font-semibold pr-10\" id=\"account-org-title\">Create organization</h2><label class=\"form-control\">Organization name<input class=\"input input-bordered\" name=\"name\" required autocomplete=\"off\" autofocus></label><p class=\"text-sm opacity-70\">You’ll be the owner of this organization.</p><p role=\"alert\" class=\"text-sm text-error\"></p><div class=\"modal-action\"><button type=\"button\" class=\"btn btn-ghost\">Cancel</button> <button type=\"submit\" class=\"btn btn-primary\">Create organization</button></div></form></div></dialog><style>\n            /* Section labels do not participate in menu hover/active states. */\n            #sidebar .menu-title {\n                pointer-events: none;\n                cursor: default;\n                -webkit-user-select: none;\n                user-select: none;\n            }\n\n\t\t\t/* Dividers are decoration, not menu actions. */\n\t\t\t.sidebar-divider {\n\t\t\t\tcursor: default;\n\t\t\t}\n\t\t\t.sidebar-divider > hr {\n\t\t\t\tpointer-events: none;\n\t\t\t}\n\n\t\t\t/* Sidebar collapse toggle button */\n\t\t\t.sidebar-toggle-btn .panel-toggle-fill { fill: none; }\n\t\t\t.sidebar-toggle-btn[aria-expanded=\"true\"] .panel-toggle-fill { fill: currentColor; }\n\t\t\t.sidebar-toggle-btn {\n\t\t\t\topacity: 0.7;\n\t\t\t\ttransition: opacity 0.15s, background-color 0.15s;\n\t\t\t}\n\t\t\t.sidebar-toggle-btn.header-action-btn { opacity: 1; }\n\t\t\t@media (hover: hover) {\n\t\t\t\t.sidebar-toggle-btn:hover {\n\t\t\t\t\topacity: 1;\n\t\t\t\t}\n\t\t\t}\n\t\t\t\n\t\t\t.sidebar-footer {\n\t\t\t\tflex-shrink: 0;\n\t\t\t\tmin-height: 3.25rem;\n\t\t\t\talign-items: center;\n\t\t\t}\n\t\t\t#sidebar-user-menu { margin:0;position:fixed;inset:auto auto 56px 8px;width:min(320px,calc(100vw - 68px)); max-height:calc(100dvh - 64px); }\n            #sidebar-user-menu .account-menu-profile, #account-menu-membership {border-bottom:1px solid var(--ov-border-subtle, #414753)}\n            #sidebar-user-menu .account-menu-profile {display:flex;align-items:center;gap:10px;padding:12px 16px;margin:-6px -6px 6px}\n            #account-menu-avatar {flex:none;width:29px;height:29px;font-size:11px}\n            #account-menu-membership {margin:0 -6px 6px;padding:0 6px 6px}\n            #account-menu-membership .ov-menu-search {margin:-6px -6px 6px}\n            #account-org-empty {padding:10px;opacity:.65}\n            #account-org-list {max-height:30dvh;overflow-y:auto}\n            .account-menu-mark {display:grid;place-items:center;flex:none;width:26px;height:26px;background:oklch(var(--p));color:oklch(var(--pc));font-size:11px;font-weight:650;border-radius:8px}\n            .account-menu-role {margin-left:auto;border-radius:12px;padding:0 8px;font-size:12px;background:oklch(var(--b2))}\n            #sidebar-auth-user[data-account-pending] #sidebar-user-menu > li:not(:has([data-settings-entry])) {display:none}\n            #sidebar-user-menu .ov-menu-section {margin-inline:-6px;padding-inline:6px}\n            .account-menu-logout:has([hidden]) {display:none}\n            #sidebar-logout-label::before {content:'';width:16px;height:16px;background:currentColor;mask:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' stroke-linejoin='round' stroke-linecap='round' fill='none'%3E%3Cpath d='M10 3H4v18h6M10 12h11m-5-5 5 5-5 5'/%3E%3C/svg%3E\") center/contain no-repeat}\n            .account-avatar { display:grid;place-items:center;overflow:hidden;border-radius:50%;width:28px;height:28px;background:#d4c4fb;color:#31294a;font-weight:600; }\n            #sidebar-auth-avatar:has(img) {width:100%;height:100%}\n            .account-avatar img { width:100%;height:100%;object-fit:cover; }\n            #sidebar-org-badge { position:absolute;right:-5px;bottom:-3px;min-width:16px;padding:0 2px;line-height:16px;border-radius:5px;font-size:8px;font-weight:700;background:oklch(var(--p));color:oklch(var(--pc));box-shadow:0 0 0 2px var(--shell-chrome,oklch(var(--b1))); }\n            .sidebar-collapsed #sidebar-auth-user { flex:none;width:36px;margin:0; }\n            .sidebar-collapsed #sidebar-auth-name {display:none}\n            .sidebar-collapsed #sidebar-user-menu-trigger { justify-content:center;padding:0!important;min-height:36px!important; }\n            .sidebar-collapsed #sidebar-user-menu {position:fixed;left:var(--rail-width,56px);bottom:12px;top:auto;text-align:left;}\n            .sidebar-user-trigger {\n\t\t\t\theight: 24px !important;\n\t\t\t\tmin-height: 24px !important;\n\t\t\t\tmax-height: 24px !important;\n\t\t\t\tdisplay: flex !important;\n\t\t\t\talign-items: center !important;\n\t\t\t\tpadding: 0 0.5rem !important;\n\t\t\t\tpadding-top: 0 !important;\n\t\t\t\tpadding-bottom: 0 !important;\n\t\t\t\tmargin: 0 !important;\n\t\t\t\tborder: 0 !important;\n\t\t\t\tborder-radius: 0.5rem;\n\t\t\t\tline-height: 1 !important;\n\t\t\t\tflex-shrink: 0;\n\t\t\t}\n\t\t\t.sidebar-user-trigger .avatar,\n\t\t\t.sidebar-user-trigger #sidebar-auth-name {\n\t\t\t\tmargin: 0 !important;\n\t\t\t}\n\t\t\t.sidebar-user-trigger:hover {\n\t\t\t\tbackground-color: transparent !important;\n\t\t\t}\n\t\t\t.sidebar-user-trigger:focus-visible,\n\t\t\t[data-theme=\"dark\"] .sidebar-user-trigger:focus-visible {\n\t\t\t\tbox-shadow: 0 0 0 2px hsl(var(--bc) / 0.4);\n\t\t\t}\n\t\t</style><script>\n\t\t\t\t(function() {\n\t\t\t\t\tlet revision = 0;\n                    const search = document.getElementById('account-org-search');\n                    const searchRow = search.closest('.ov-menu-search');\n                    const list = document.getElementById('account-org-list');\n                    const userMenu = search.closest('[popover]');\n                    const organizations = window.ovMenuController.searchable({\n                        search, list, options: () => list.children, key: row => row.dataset.orgId,\n                        empty: document.getElementById('account-org-empty'), fallback: userMenu\n                    });\n                    const filterOrganizations = () => organizations.filter(row => row.dataset.name);\n                    search.addEventListener('input', filterOrganizations);\n                    userMenu.closest('.dropdown').addEventListener('keydown', event => {\n                        if (!userMenu.matches(':popover-open')) return;\n                        // Only organization matches can be activated from the search field.\n                        const inSearch = event.target === search;\n                        const filtered = search.value.trim() && (inSearch || list.contains(event.target));\n                        if (!['ArrowDown', 'ArrowUp'].includes(event.key)) {\n                            if (filtered && inSearch) organizations.keydown(event);\n                            return;\n                        }\n                        const items = filtered ? organizations.items() : Array.from(userMenu.querySelectorAll('[role=\"menuitem\"]:not(:disabled)')).filter(item => item.getClientRects().length);\n                        const current = inSearch ? list.querySelector('[aria-current=\"true\"]') : event.target;\n                        organizations.keydown(event, {items, current});\n                    });\n                    userMenu.addEventListener('beforetoggle', event => {\n                        if (event.newState !== 'open') return;\n                        organizations.open();\n                        filterOrganizations();\n                    });\n                    const dialog = document.getElementById('account-org-dialog');\n                    const form = dialog.querySelector('form');\n                    const nameInput = form.elements.name;\n                    nameInput.addEventListener('input', () => {\n                        const length = Array.from(nameInput.value.trim()).length;\n                        nameInput.setCustomValidity(length > 0 && length <= 100 ? '' : 'Organization name must be 1–100 characters.');\n                    });\n                    const error = dialog.querySelector('[role=alert]');\n                    const submit = form.querySelector('[type=submit]');\n                    dialog.querySelector('.ov-modal-close').onclick = form.querySelector('[type=button]').onclick = () => dialog.close();\n                    const shell = document.documentElement.dataset;\n                    let switching = false;\n                    function enterWorkspace(settings = false, org = \"\") {\n                        try { localStorage.removeItem('htmx-history-cache'); } catch (_) {}\n                        const path = settings ? '/organization?resume=organization' : '/tasks?resume=organization';\n                        location.replace(org ? path + '&ov_org=' + encodeURIComponent(org) : path);\n                    }\n                    function followOrganizationChange(org) {\n                        const warning = document.getElementById('workspace-draft-dialog');\n                        if (warning.open || switching) return;\n                        const builder = document.querySelector('[data-automation-yaml-builder]');\n                        const permissions = document.querySelector('[data-permissions]');\n                        const permissionDraft = permissions?.permissionDraftForCopy?.();\n                        const draft = builder?.hasUnsavedAutomationChanges?.() ? builder.automationDraftForCopy() : null;\n                        if (!permissionDraft && !draft) return enterWorkspace(false, org);\n                        const [yaml, edits, channels] = warning.querySelectorAll('textarea');\n                        yaml.value = draft?.yaml || '';\n                        edits.value = draft?.edits || '';\n                        channels.value = permissionDraft || '';\n                        for (const field of [yaml, edits, channels]) {\n                            field.parentElement.hidden = !field.value;\n                        }\n                        warning.oncancel = event => event.preventDefault();\n                        const discard = warning.querySelector('.modal-action button');\n                        discard.onclick = () => {\n                            if (permissionDraft) permissions.discardForWorkspaceChange();\n                            enterWorkspace(false, org);\n                        };\n                        warning.querySelector('.ov-modal-close').onclick = async () => {\n                            if (await window.openVibelyConfirm('Discard unsaved changes and continue to the new organization?')) discard.click();\n                        };\n                        warning.showModal();\n                        warning.querySelector('label:not([hidden]) textarea')?.select();\n                    }\n                    window.addEventListener('pageshow', event => { if (event.persisted) window.refreshAccount(); });\n                    window.addEventListener('live-transport-disconnected', () => {\n                        if (!switching && window.currentAccount?.authenticated) window.refreshAccount();\n                    });\n                    document.addEventListener('htmx:configRequest', event => {\n                        if (shell.preferenceOrgId) event.detail.headers['X-Workspace-Org-ID'] = shell.preferenceOrgId;\n                    });\n                    async function selectOrganization(path, body, settings = false) {\n                        if (switching) return;\n                        switching = submit.disabled = true;\n                        error.textContent = '';\n                        try {\n                            const confirmation = window.openVibelyTaskTabs?.confirmAutomationDiscard();\n                            const permissions = document.querySelector('[data-permissions]');\n                            if ((confirmation && !await confirmation) || (permissions?.confirmLeave && !await permissions.confirmLeave()) ||\n                                (document.querySelector('#organization-container[data-unsaved]') && !await window.openVibelyConfirm('Discard unsaved organization changes and switch organizations?'))) {\n                                switching = submit.disabled = false;\n                                window.refreshAccount();\n                                return;\n                            }\n                            await window.flushWorkspaceBeforeSwitch?.();\n                            const result = await fetch(path, {method:'POST', body, headers:{'X-Workspace-Org-ID':shell.preferenceOrgId}});\n                            if (result.redirected || result.status === 409) return enterWorkspace(settings);\n                            if (!result.ok) {\n                                const reason = await result.json();\n                                throw Error(result.status === 403 ? 'Organization unavailable. Check your membership.' : reason.message);\n                            }\n                            const selected = await result.json();\n                            enterWorkspace(settings, selected.org_id);\n                        } catch (err) {\n                            switching = submit.disabled = false;\n                            const message = err.message || 'Unable to open organization. Try again.';\n                            if (dialog.open) error.textContent = message;\n                            else window.showToast?.(message, 'failed');\n                            window.refreshAccount();\n                        }\n                    }\n                    window.populateOrganizationPicker = function(data) {\n                        const picker = document.getElementById('org-picker');\n                        if (!picker || !data) return;\n                        const memberships = data.org_menu?.memberships || [];\n                        picker.hidden = memberships.length < 2;\n                        picker.replaceChildren(...memberships.map(org => new Option(org.name, org.id, false, org.id === data.org_id)));\n                        picker.onchange = async () => {\n                            const target = picker.value;\n                            picker.value = data.org_id;\n                            if (target === data.org_id) return;\n                            picker.disabled = true;\n                            try {\n                                await selectOrganization('/organization/switch', new URLSearchParams({org_id:target}), true);\n                            } finally { picker.disabled = false; }\n                        };\n                    };\n                    function renderOrganizations(data) {\n                        window.populateOrganizationPicker(data);\n                        const menu = data.org_menu || {};\n                        const memberships = menu.memberships || (data.org_name ? [{id:data.org_id, name:data.org_name, role:data.role}] : []);\n                        // A query must never filter the only organization once search is hidden.\n                        if (memberships.length < 2) search.value = '';\n                        const state = organizations.snapshot();\n                        document.getElementById('account-menu-membership').hidden = !memberships.length;\n                        search.hidden = searchRow.hidden = memberships.length < 2;\n                        const template = document.getElementById('account-org-template');\n                        list.replaceChildren(...memberships.map(membership => {\n                            const row = template.content.firstElementChild.cloneNode(true);\n                            const active = membership.id === data.org_id;\n                            row.setAttribute('aria-current', String(active));\n                            row.dataset.orgId = membership.id;\n                            if (!active) row.onclick = () => selectOrganization('/organization/switch', new URLSearchParams({org_id:membership.id}));\n                            row.dataset.name = membership.name;\n                            row.querySelector('.account-menu-mark').textContent = window.accountInitials(membership.name);\n                            const name = row.querySelector('.account-menu-organization');\n                            name.title = name.textContent = membership.name;\n                            row.querySelector('.account-menu-role').textContent = membership.role || '';\n                            return row;\n                        }));\n                        filterOrganizations();\n                        organizations.restore(state);\n                        const create = document.getElementById('account-org-create');\n                        const path = menu.create_path || '';\n                        create.disabled = !/^\\/[a-zA-Z0-9_-][a-zA-Z0-9_/-]*$/.test(path);\n                        create.onclick = create.disabled ? null : () => {\n                            userMenu.hidePopover();\n                            form.reset();\n                            nameInput.setCustomValidity('');\n                            error.textContent = '';\n                            dialog.showModal();\n                        };\n                        form.onsubmit = event => {\n                            event.preventDefault();\n                            if (!create.disabled) selectOrganization(path, new URLSearchParams(new FormData(form)));\n                        };\n                    }\n                    window.refreshAccount = function() {\n                        const request = ++revision;\n                        return fetch('/auth/me', { credentials: 'same-origin' })\n                        .then(function(resp) {\n                            if (request !== revision) return null;\n                            if (resp.status === 403) {\n                                const fallback = resp.headers.get('X-OV-Fallback-Org');\n                                if (fallback && fallback !== shell.preferenceOrgId) followOrganizationChange(fallback);\n                                return null;\n                            }\n                            if (resp.status === 401 && window.currentAccount?.authenticated) enterWorkspace();\n                            if (!resp.ok) return null;\n                            return resp.json();\n\t\t\t\t\t\t})\n\t\t\t\t\t\t.then(function(data) {\n\t\t\t\t\t\t\tif (request !== revision || !data || !data.username || (!data.authenticated && !data.org_name)) return;\n                            const id = document.documentElement.dataset.preferenceUserId;\n                            if (id && data.user_id && data.user_id !== id) return enterWorkspace();\n\t\t\t\t\t\t\tif (shell.preferenceOrgId && data.org_id && shell.preferenceOrgId !== data.org_id) return followOrganizationChange();\n                            window.currentAccount = data;\n                            document.dispatchEvent(new Event('accountReady'));\n                            var user = document.getElementById('sidebar-auth-user');\n\t\t\t\t\t\t\tvar userCollapsed = document.getElementById('sidebar-auth-user-collapsed');\n\t\t\t\t\t\t\tvar name = document.getElementById('sidebar-auth-name');\n\t\t\t\t\t\t\tvar avatar = document.getElementById('sidebar-auth-avatar');\n\t\t\t\t\t\t\tvar avatarCollapsed = document.getElementById('sidebar-auth-avatar-collapsed');\n\t\t\t\t\t\t\tvar logoutLabel = document.getElementById('sidebar-logout-label');\n\t\t\t\t\t\t\tif (user) user.removeAttribute('data-account-pending');\n\t\t\t\t\t\t\tif (userCollapsed) userCollapsed.classList.remove('hidden');\n\t\t\t\t\t\t\tif (name) name.textContent = data.display || data.username;\n\t\t\t\t\t\t\tvar initial = window.accountInitials(data.display || data.username, data.username);\n\t\t\t\t\t\t\tif (avatar) avatar.textContent = initial;\n\t\t\t\t\t\t\tif (avatarCollapsed) avatarCollapsed.textContent = initial;\n\t\t\t\t\t\t\tif (logoutLabel) logoutLabel.hidden = !data.authenticated;\n                            const badge = document.getElementById('sidebar-org-badge');\n                            if (badge) {\n                                const display = data.display || data.username;\n                                const label = display === data.username ? display : display + ' (' + data.username + ')';\n                                const org = [data.org_name, data.role].filter(Boolean).join(' · ');\n                                badge.hidden = !data.org_name;\n                                badge.textContent = window.accountInitials(data.org_name || '');\n                                window.paintAccountAvatar(document.getElementById('account-menu-avatar'),display,data.photo,data.username);\n                                document.getElementById('account-menu-name').textContent = display;\n                                document.getElementById('account-menu-username').textContent = display === data.username ? '' : data.username;\n                                renderOrganizations(data);\n                                const button = document.getElementById('sidebar-user-menu-trigger');\n                                button.title = [label,org].filter(Boolean).join(' · ');\n                                button.setAttribute('aria-label','Open user menu, ' + button.title);\n                                window.paintAccountAvatar(avatar,display,data.photo,data.username);\n                            }\n                            if (logoutLabel && data.auth_source === 'hosted_sso') logoutLabel.textContent = 'Log out of this workspace';\n\t\t\t\t\t\t})\n\t\t\t\t\t\t .catch(function() {});\n                    };\n                    window.accountInitials = function(value, username) {\n                        if (value === username) return (Array.from(value.trim())[0] || 'U').toUpperCase();\n                        const parts = value.trim().split(/\\s+/);\n                        return ((Array.from(parts[0])[0] || 'U') + (parts.length > 1 ? Array.from(parts[parts.length-1])[0] : '')).toUpperCase();\n                    };\n                    window.paintAccountAvatar = function(el,display,photo,username) {\n                        el.textContent = window.accountInitials(display, username);\n                        if (!photo) return;\n                        const image = new Image();\n                        image.alt = '';\n                        image.src = 'data:image/jpeg;base64,' + photo;\n                        el.replaceChildren(image);\n                    };\n                    document.addEventListener('accountChanged',window.refreshAccount);\n                    window.refreshAccount();\n\t\t\t\t})();\n\n\t\t\t\t(function() {\n\t\t\t\t\tvar btn = document.getElementById('new-project-btn');\n\t\t\t\t\tif (!btn) return;\n\t\t\t\t\tbtn.addEventListener('click', function(e) {\n\t\t\t\t\t\te.preventDefault();\n\t\t\t\t\t\tvar container = document.getElementById('new-project-container');\n\t\t\t\t\t\thtmx.ajax('GET', '/projects/new', {\n\t\t\t\t\t\t\ttarget: container,\n\t\t\t\t\t\t\tswap: 'innerHTML'\n\t\t\t\t\t\t});\n\t\t\t\t\t});\n\t\t\t\t})();\t\t</script><script>\n\t\t\t(function() {\n\t\t\t\tconst btn = document.getElementById('project-settings-btn');\n\t\t\t\tif (!btn) return;\n\t\t\t\tbtn.addEventListener('click', function(e) {\n\t\t\t\t\te.preventDefault();\n\t\t\t\t\tconst sel = document.getElementById('project-selector');\n\t\t\t\t\tif (!sel || !sel.value || window.openVibelyIsAggregateProject(sel.value)) return;\n\t\t\t\t\tconst container = document.getElementById('project-settings-container');\n\t\t\t\t\thtmx.ajax('GET', '/projects/' + sel.value + '/edit', {\n\t\t\t\t\t\ttarget: container,\n\t\t\t\t\t\tswap: 'innerHTML'\n\t\t\t\t\t});\n\t\t\t\t});\n\t\t\t})();\n\t\t</script><template id=\"merged-task-icon\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z\"></path> <path d=\"m9.5 3-.6 2.2-1.5.9-2.2-.6-2.5 4.3 1.6 1.6v1.8l-1.6 1.6 2.5 4.3 2.2-.6 1.5.9.6 2.2h5l.6-2.2 1.5-.9 2.2.6 2.5-4.3-1.6-1.6v-1.8l1.6-1.6-2.5-4.3-2.2.6-1.5-.9-.6-2.2Z\"></path></svg> Settings</a></li><li role=\"none\" class=\"ov-menu-section\"><button id=\"account-org-create\" type=\"button\" class=\"w-full\" role=\"menuitem\" disabled><svg viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\" fill=\"none\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M12 5v14M5 12h14\"></path></svg> Create organization</button></li><li role=\"none\"><a role=\"menuitem\" data-nav-base=\"/organization\" href=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var26 string
+		templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/organization?project_id=" + url.QueryEscape(currentProjectID))).ResolveURL(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1521, Col: 160}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "\" hx-get=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var27 string
+		templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression("/organization?project_id=" + url.QueryEscape(currentProjectID)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1521, Col: 233}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "\" hx-target=\"#main-content\" hx-push-url=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"5\" y=\"3\" width=\"14\" height=\"18\" rx=\"2\"></rect> <path d=\"M9 7h1m4 0h1M9 11h1m4 0h1M10 21v-5h4v5\"></path></svg> Manage organization</a></li><li role=\"none\" class=\"ov-menu-section account-menu-logout\"><form method=\"POST\" action=\"/logout\" class=\"w-full\" role=\"none\"><button id=\"sidebar-logout-label\" type=\"submit\" class=\"ov-menu-option w-full\" role=\"menuitem\">Logout</button></form></li></ul></div></div></div><dialog id=\"workspace-draft-dialog\" class=\"modal\" aria-labelledby=\"workspace-draft-title\"><div class=\"modal-box space-y-4\"><h2 id=\"workspace-draft-title\" class=\"text-lg font-semibold pr-10\">Organization changed in another window</h2><p>Copy your unsaved changes before continuing. Leaving this page will discard them.</p><div class=\"grid gap-4\"><label>Automation YAML <textarea readonly class=\"textarea textarea-bordered w-full font-mono\" rows=\"9\"></textarea></label> <label>Edited automation fields <textarea readonly class=\"textarea textarea-bordered w-full\"></textarea></label> <label>Channel permission changes <textarea readonly class=\"textarea textarea-bordered w-full\" rows=\"5\"></textarea></label></div><div class=\"modal-action\"><button type=\"button\" class=\"btn btn-primary\">Discard changes and continue</button></div><button type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" aria-label=\"Close draft warning and confirm discard\" data-tooltip-disabled>✕</button></div></dialog> <dialog id=\"account-org-dialog\" class=\"modal\" aria-labelledby=\"account-org-title\"><div class=\"modal-box\"><button type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" aria-label=\"Close create organization\" data-tooltip-disabled>✕</button><form class=\"space-y-4\"><h2 class=\"text-lg font-semibold pr-10\" id=\"account-org-title\">Create organization</h2><label class=\"form-control\">Organization name<input class=\"input input-bordered\" name=\"name\" required autocomplete=\"off\" autofocus></label><p class=\"text-sm opacity-70\">You’ll be the owner of this organization.</p><p role=\"alert\" class=\"text-sm text-error\"></p><div class=\"modal-action\"><button type=\"button\" class=\"btn btn-ghost\">Cancel</button> <button type=\"submit\" class=\"btn btn-primary\">Create organization</button></div></form></div></dialog><style>\n            /* Section labels do not participate in menu hover/active states. */\n            #sidebar .menu-title {\n                pointer-events: none;\n                cursor: default;\n                -webkit-user-select: none;\n                user-select: none;\n            }\n\n\t\t\t/* Dividers are decoration, not menu actions. */\n\t\t\t.sidebar-divider {\n\t\t\t\tcursor: default;\n\t\t\t}\n\t\t\t.sidebar-divider > hr {\n\t\t\t\tpointer-events: none;\n\t\t\t}\n\n\t\t\t/* Sidebar collapse toggle button */\n\t\t\t.sidebar-toggle-btn .panel-toggle-fill { fill: none; }\n\t\t\t.sidebar-toggle-btn[aria-expanded=\"true\"] .panel-toggle-fill { fill: currentColor; }\n\t\t\t.sidebar-toggle-btn {\n\t\t\t\topacity: 0.7;\n\t\t\t\ttransition: opacity 0.15s, background-color 0.15s;\n\t\t\t}\n\t\t\t.sidebar-toggle-btn.header-action-btn { opacity: 1; }\n\t\t\t@media (hover: hover) {\n\t\t\t\t.sidebar-toggle-btn:hover {\n\t\t\t\t\topacity: 1;\n\t\t\t\t}\n\t\t\t}\n\t\t\t\n\t\t\t.sidebar-footer {\n\t\t\t\tflex-shrink: 0;\n\t\t\t\tmin-height: 3.25rem;\n\t\t\t\talign-items: center;\n\t\t\t}\n\t\t\t#sidebar-user-menu { margin:0;position:fixed;inset:auto auto 56px 8px;width:min(320px,calc(100vw - 68px)); max-height:calc(100dvh - 64px); }\n            #sidebar-user-menu .account-menu-profile, #account-menu-membership {border-bottom:1px solid var(--ov-border-subtle, #414753)}\n            #sidebar-user-menu .account-menu-profile {display:flex;align-items:center;gap:10px;padding:12px 16px;margin:-6px -6px 6px}\n            #account-menu-avatar {flex:none;width:29px;height:29px;font-size:11px}\n            #account-menu-membership {margin:0 -6px 6px;padding:0 6px 6px}\n            #account-menu-membership .ov-menu-search {margin:-6px -6px 6px}\n            #account-org-empty {padding:10px;opacity:.65}\n            #account-org-list {max-height:30dvh;overflow-y:auto}\n            .account-menu-mark {display:grid;place-items:center;flex:none;width:26px;height:26px;background:oklch(var(--p));color:oklch(var(--pc));font-size:11px;font-weight:650;border-radius:8px}\n            .account-menu-role {margin-left:auto;border-radius:12px;padding:0 8px;font-size:12px;background:oklch(var(--b2))}\n            #sidebar-auth-user[data-account-pending] #sidebar-user-menu > li:not(:has([data-settings-entry])) {display:none}\n            #sidebar-user-menu .ov-menu-section {margin-inline:-6px;padding-inline:6px}\n            .account-menu-logout:has([hidden]) {display:none}\n            #sidebar-logout-label::before {content:'';width:16px;height:16px;background:currentColor;mask:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' stroke-linejoin='round' stroke-linecap='round' fill='none'%3E%3Cpath d='M10 3H4v18h6M10 12h11m-5-5 5 5-5 5'/%3E%3C/svg%3E\") center/contain no-repeat}\n            .account-avatar { display:grid;place-items:center;overflow:hidden;border-radius:50%;width:28px;height:28px;background:#d4c4fb;color:#31294a;font-weight:600; }\n            #sidebar-auth-avatar:has(img) {width:100%;height:100%}\n            .account-avatar img { width:100%;height:100%;object-fit:cover; }\n            #sidebar-org-badge { position:absolute;right:-5px;bottom:-3px;min-width:16px;padding:0 2px;line-height:16px;border-radius:5px;font-size:8px;font-weight:700;background:oklch(var(--p));color:oklch(var(--pc));box-shadow:0 0 0 2px var(--shell-chrome,oklch(var(--b1))); }\n            .sidebar-collapsed #sidebar-auth-user { flex:none;width:36px;margin:0; }\n            .sidebar-collapsed #sidebar-auth-name {display:none}\n            .sidebar-collapsed #sidebar-user-menu-trigger { justify-content:center;padding:0!important;min-height:36px!important; }\n            .sidebar-collapsed #sidebar-user-menu {position:fixed;left:var(--rail-width,56px);bottom:12px;top:auto;text-align:left;}\n            .sidebar-user-trigger {\n\t\t\t\theight: 24px !important;\n\t\t\t\tmin-height: 24px !important;\n\t\t\t\tmax-height: 24px !important;\n\t\t\t\tdisplay: flex !important;\n\t\t\t\talign-items: center !important;\n\t\t\t\tpadding: 0 0.5rem !important;\n\t\t\t\tpadding-top: 0 !important;\n\t\t\t\tpadding-bottom: 0 !important;\n\t\t\t\tmargin: 0 !important;\n\t\t\t\tborder: 0 !important;\n\t\t\t\tborder-radius: 0.5rem;\n\t\t\t\tline-height: 1 !important;\n\t\t\t\tflex-shrink: 0;\n\t\t\t}\n\t\t\t.sidebar-user-trigger .avatar,\n\t\t\t.sidebar-user-trigger #sidebar-auth-name {\n\t\t\t\tmargin: 0 !important;\n\t\t\t}\n\t\t\t.sidebar-user-trigger:hover {\n\t\t\t\tbackground-color: transparent !important;\n\t\t\t}\n\t\t\t.sidebar-user-trigger:focus-visible,\n\t\t\t[data-theme=\"dark\"] .sidebar-user-trigger:focus-visible {\n\t\t\t\tbox-shadow: 0 0 0 2px hsl(var(--bc) / 0.4);\n\t\t\t}\n\t\t</style><script>\n\t\t\t\t(function() {\n\t\t\t\t\tlet revision = 0;\n                    const search = document.getElementById('account-org-search');\n                    const searchRow = search.closest('.ov-menu-search');\n                    const list = document.getElementById('account-org-list');\n                    const userMenu = search.closest('[popover]');\n                    const organizations = window.ovMenuController.searchable({\n                        search, list, options: () => list.children, key: row => row.dataset.orgId,\n                        empty: document.getElementById('account-org-empty'), fallback: userMenu\n                    });\n                    const filterOrganizations = () => organizations.filter(row => row.dataset.name);\n                    search.addEventListener('input', filterOrganizations);\n                    userMenu.closest('.dropdown').addEventListener('keydown', event => {\n                        if (!userMenu.matches(':popover-open')) return;\n                        // Only organization matches can be activated from the search field.\n                        const inSearch = event.target === search;\n                        const filtered = search.value.trim() && (inSearch || list.contains(event.target));\n                        if (!['ArrowDown', 'ArrowUp'].includes(event.key)) {\n                            if (filtered && inSearch) organizations.keydown(event);\n                            return;\n                        }\n                        const items = filtered ? organizations.items() : Array.from(userMenu.querySelectorAll('[role=\"menuitem\"]:not(:disabled)')).filter(item => item.getClientRects().length);\n                        const current = inSearch ? list.querySelector('[aria-current=\"true\"]') : event.target;\n                        organizations.keydown(event, {items, current});\n                    });\n                    userMenu.addEventListener('beforetoggle', event => {\n                        if (event.newState !== 'open') return;\n                        organizations.open();\n                        filterOrganizations();\n                    });\n                    const dialog = document.getElementById('account-org-dialog');\n                    const form = dialog.querySelector('form');\n                    const nameInput = form.elements.name;\n                    nameInput.addEventListener('input', () => {\n                        const length = Array.from(nameInput.value.trim()).length;\n                        nameInput.setCustomValidity(length > 0 && length <= 100 ? '' : 'Organization name must be 1–100 characters.');\n                    });\n                    const error = dialog.querySelector('[role=alert]');\n                    const submit = form.querySelector('[type=submit]');\n                    dialog.querySelector('.ov-modal-close').onclick = form.querySelector('[type=button]').onclick = () => dialog.close();\n                    const shell = document.documentElement.dataset;\n                    let switching = false;\n                    function enterWorkspace(settings = false, org = \"\") {\n                        try { localStorage.removeItem('htmx-history-cache'); } catch (_) {}\n                        const path = settings ? '/organization?resume=organization' : '/tasks?resume=organization';\n                        location.replace(org ? path + '&ov_org=' + encodeURIComponent(org) : path);\n                    }\n                    function followOrganizationChange(org) {\n                        const warning = document.getElementById('workspace-draft-dialog');\n                        if (warning.open || switching) return;\n                        const builder = document.querySelector('[data-automation-yaml-builder]');\n                        const permissions = document.querySelector('[data-permissions]');\n                        const permissionDraft = permissions?.permissionDraftForCopy?.();\n                        const draft = builder?.hasUnsavedAutomationChanges?.() ? builder.automationDraftForCopy() : null;\n                        if (!permissionDraft && !draft) return enterWorkspace(false, org);\n                        const [yaml, edits, channels] = warning.querySelectorAll('textarea');\n                        yaml.value = draft?.yaml || '';\n                        edits.value = draft?.edits || '';\n                        channels.value = permissionDraft || '';\n                        for (const field of [yaml, edits, channels]) {\n                            field.parentElement.hidden = !field.value;\n                        }\n                        warning.oncancel = event => event.preventDefault();\n                        const discard = warning.querySelector('.modal-action button');\n                        discard.onclick = () => {\n                            if (permissionDraft) permissions.discardForWorkspaceChange();\n                            enterWorkspace(false, org);\n                        };\n                        warning.querySelector('.ov-modal-close').onclick = async () => {\n                            if (await window.openVibelyConfirm('Discard unsaved changes and continue to the new organization?')) discard.click();\n                        };\n                        warning.showModal();\n                        warning.querySelector('label:not([hidden]) textarea')?.select();\n                    }\n                    window.addEventListener('pageshow', event => { if (event.persisted) window.refreshAccount(); });\n                    window.addEventListener('live-transport-disconnected', () => {\n                        if (!switching && window.currentAccount?.authenticated) window.refreshAccount();\n                    });\n                    document.addEventListener('htmx:configRequest', event => {\n                        if (shell.preferenceOrgId) event.detail.headers['X-Workspace-Org-ID'] = shell.preferenceOrgId;\n                    });\n                    async function selectOrganization(path, body, settings = false) {\n                        if (switching) return;\n                        switching = submit.disabled = true;\n                        error.textContent = '';\n                        try {\n                            const confirmation = window.openVibelyTaskTabs?.confirmAutomationDiscard();\n                            const permissions = document.querySelector('[data-permissions]');\n                            if ((confirmation && !await confirmation) || (permissions?.confirmLeave && !await permissions.confirmLeave()) ||\n                                (document.querySelector('#organization-container[data-unsaved]') && !await window.openVibelyConfirm('Discard unsaved organization changes and switch organizations?'))) {\n                                switching = submit.disabled = false;\n                                window.refreshAccount();\n                                return;\n                            }\n                            await window.flushWorkspaceBeforeSwitch?.();\n                            const result = await fetch(path, {method:'POST', body, headers:{'X-Workspace-Org-ID':shell.preferenceOrgId}});\n                            if (result.redirected || result.status === 409) return enterWorkspace(settings);\n                            if (!result.ok) {\n                                const reason = await result.json();\n                                throw Error(result.status === 403 ? 'Organization unavailable. Check your membership.' : reason.message);\n                            }\n                            const selected = await result.json();\n                            enterWorkspace(settings, selected.org_id);\n                        } catch (err) {\n                            switching = submit.disabled = false;\n                            const message = err.message || 'Unable to open organization. Try again.';\n                            if (dialog.open) error.textContent = message;\n                            else window.showToast?.(message, 'failed');\n                            window.refreshAccount();\n                        }\n                    }\n                    window.populateOrganizationPicker = function(data) {\n                        const picker = document.getElementById('org-picker');\n                        if (!picker || !data) return;\n                        const memberships = data.org_menu?.memberships || [];\n                        picker.hidden = memberships.length < 2;\n                        picker.replaceChildren(...memberships.map(org => new Option(org.name, org.id, false, org.id === data.org_id)));\n                        picker.onchange = async () => {\n                            const target = picker.value;\n                            picker.value = data.org_id;\n                            if (target === data.org_id) return;\n                            picker.disabled = true;\n                            try {\n                                await selectOrganization('/organization/switch', new URLSearchParams({org_id:target}), true);\n                            } finally { picker.disabled = false; }\n                        };\n                    };\n                    function renderOrganizations(data) {\n                        window.populateOrganizationPicker(data);\n                        const menu = data.org_menu || {};\n                        const memberships = menu.memberships || (data.org_name ? [{id:data.org_id, name:data.org_name, role:data.role}] : []);\n                        // A query must never filter the only organization once search is hidden.\n                        if (memberships.length < 2) search.value = '';\n                        const state = organizations.snapshot();\n                        document.getElementById('account-menu-membership').hidden = !memberships.length;\n                        search.hidden = searchRow.hidden = memberships.length < 2;\n                        const template = document.getElementById('account-org-template');\n                        list.replaceChildren(...memberships.map(membership => {\n                            const row = template.content.firstElementChild.cloneNode(true);\n                            const active = membership.id === data.org_id;\n                            row.setAttribute('aria-current', String(active));\n                            row.dataset.orgId = membership.id;\n                            if (!active) row.onclick = () => selectOrganization('/organization/switch', new URLSearchParams({org_id:membership.id}));\n                            row.dataset.name = membership.name;\n                            row.querySelector('.account-menu-mark').textContent = window.accountInitials(membership.name);\n                            const name = row.querySelector('.account-menu-organization');\n                            name.title = name.textContent = membership.name;\n                            row.querySelector('.account-menu-role').textContent = membership.role || '';\n                            return row;\n                        }));\n                        filterOrganizations();\n                        organizations.restore(state);\n                        const create = document.getElementById('account-org-create');\n                        const path = menu.create_path || '';\n                        create.disabled = !/^\\/[a-zA-Z0-9_-][a-zA-Z0-9_/-]*$/.test(path);\n                        create.onclick = create.disabled ? null : () => {\n                            userMenu.hidePopover();\n                            form.reset();\n                            nameInput.setCustomValidity('');\n                            error.textContent = '';\n                            dialog.showModal();\n                        };\n                        form.onsubmit = event => {\n                            event.preventDefault();\n                            if (!create.disabled) selectOrganization(path, new URLSearchParams(new FormData(form)));\n                        };\n                    }\n                    window.refreshAccount = function() {\n                        const request = ++revision;\n                        return fetch('/auth/me', { credentials: 'same-origin' })\n                        .then(function(resp) {\n                            if (request !== revision) return null;\n                            if (resp.status === 403) {\n                                const fallback = resp.headers.get('X-OV-Fallback-Org');\n                                if (fallback && fallback !== shell.preferenceOrgId) followOrganizationChange(fallback);\n                                return null;\n                            }\n                            if (resp.status === 401 && window.currentAccount?.authenticated) enterWorkspace();\n                            if (!resp.ok) return null;\n                            return resp.json();\n\t\t\t\t\t\t})\n\t\t\t\t\t\t.then(function(data) {\n\t\t\t\t\t\t\tif (request !== revision || !data || !data.username || (!data.authenticated && !data.org_name)) return;\n                            const id = document.documentElement.dataset.preferenceUserId;\n                            if (id && data.user_id && data.user_id !== id) return enterWorkspace();\n\t\t\t\t\t\t\tif (shell.preferenceOrgId && data.org_id && shell.preferenceOrgId !== data.org_id) return followOrganizationChange();\n                            window.currentAccount = data;\n                            document.dispatchEvent(new Event('accountReady'));\n                            var user = document.getElementById('sidebar-auth-user');\n\t\t\t\t\t\t\tvar userCollapsed = document.getElementById('sidebar-auth-user-collapsed');\n\t\t\t\t\t\t\tvar name = document.getElementById('sidebar-auth-name');\n\t\t\t\t\t\t\tvar avatar = document.getElementById('sidebar-auth-avatar');\n\t\t\t\t\t\t\tvar avatarCollapsed = document.getElementById('sidebar-auth-avatar-collapsed');\n\t\t\t\t\t\t\tvar logoutLabel = document.getElementById('sidebar-logout-label');\n\t\t\t\t\t\t\tif (user) user.removeAttribute('data-account-pending');\n\t\t\t\t\t\t\tif (userCollapsed) userCollapsed.classList.remove('hidden');\n\t\t\t\t\t\t\tif (name) name.textContent = data.display || data.username;\n\t\t\t\t\t\t\tvar initial = window.accountInitials(data.display || data.username, data.username);\n\t\t\t\t\t\t\tif (avatar) avatar.textContent = initial;\n\t\t\t\t\t\t\tif (avatarCollapsed) avatarCollapsed.textContent = initial;\n\t\t\t\t\t\t\tif (logoutLabel) logoutLabel.hidden = !data.authenticated;\n                            const badge = document.getElementById('sidebar-org-badge');\n                            if (badge) {\n                                const display = data.display || data.username;\n                                const label = display === data.username ? display : display + ' (' + data.username + ')';\n                                const org = [data.org_name, data.role].filter(Boolean).join(' · ');\n                                badge.hidden = !data.org_name;\n                                badge.textContent = window.accountInitials(data.org_name || '');\n                                window.paintAccountAvatar(document.getElementById('account-menu-avatar'),display,data.photo,data.username);\n                                document.getElementById('account-menu-name').textContent = display;\n                                document.getElementById('account-menu-username').textContent = display === data.username ? '' : data.username;\n                                renderOrganizations(data);\n                                const button = document.getElementById('sidebar-user-menu-trigger');\n                                button.title = [label,org].filter(Boolean).join(' · ');\n                                button.setAttribute('aria-label','Open user menu, ' + button.title);\n                                window.paintAccountAvatar(avatar,display,data.photo,data.username);\n                            }\n                            if (logoutLabel && data.auth_source === 'hosted_sso') logoutLabel.textContent = 'Log out of this workspace';\n\t\t\t\t\t\t})\n\t\t\t\t\t\t .catch(function() {});\n                    };\n                    window.accountInitials = function(value, username) {\n                        if (value === username) return (Array.from(value.trim())[0] || 'U').toUpperCase();\n                        const parts = value.trim().split(/\\s+/);\n                        return ((Array.from(parts[0])[0] || 'U') + (parts.length > 1 ? Array.from(parts[parts.length-1])[0] : '')).toUpperCase();\n                    };\n                    window.paintAccountAvatar = function(el,display,photo,username) {\n                        el.textContent = window.accountInitials(display, username);\n                        if (!photo) return;\n                        const image = new Image();\n                        image.alt = '';\n                        image.src = 'data:image/jpeg;base64,' + photo;\n                        el.replaceChildren(image);\n                    };\n                    document.addEventListener('accountChanged',window.refreshAccount);\n                    window.refreshAccount();\n\t\t\t\t})();\n\n\t\t\t\t(function() {\n\t\t\t\t\tvar btn = document.getElementById('new-project-btn');\n\t\t\t\t\tif (!btn) return;\n\t\t\t\t\tbtn.addEventListener('click', function(e) {\n\t\t\t\t\t\te.preventDefault();\n\t\t\t\t\t\tvar container = document.getElementById('new-project-container');\n\t\t\t\t\t\thtmx.ajax('GET', '/projects/new', {\n\t\t\t\t\t\t\ttarget: container,\n\t\t\t\t\t\t\tswap: 'innerHTML'\n\t\t\t\t\t\t});\n\t\t\t\t\t});\n\t\t\t\t})();\t\t</script><script>\n\t\t\t(function() {\n\t\t\t\tconst btn = document.getElementById('project-settings-btn');\n\t\t\t\tif (!btn) return;\n\t\t\t\tbtn.addEventListener('click', function(e) {\n\t\t\t\t\te.preventDefault();\n\t\t\t\t\tconst sel = document.getElementById('project-selector');\n\t\t\t\t\tif (!sel || !sel.value || window.openVibelyIsAggregateProject(sel.value)) return;\n\t\t\t\t\tconst container = document.getElementById('project-settings-container');\n\t\t\t\t\thtmx.ajax('GET', '/projects/' + sel.value + '/edit', {\n\t\t\t\t\t\ttarget: container,\n\t\t\t\t\t\tswap: 'innerHTML'\n\t\t\t\t\t});\n\t\t\t\t});\n\t\t\t})();\n\t\t</script><template id=\"merged-task-icon\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -421,7 +452,7 @@ func Sidebar(projects []models.Project, currentProjectID string) templ.Component
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "</template></aside>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "</template></aside>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -447,22 +478,22 @@ func ProjectSelector(projects []models.Project, currentProjectID string) templ.C
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "<div class=\"form-control mb-6 sidebar-hide-collapsed\" data-project-selector data-searchable-selector data-searchable-selector-local data-searchable-selector-left-anchor data-searchable-selector-kind=\"project\"><div class=\"flex items-center justify-between mb-1\"><span class=\"label-text text-xs uppercase tracking-wider opacity-60\">Project</span><div class=\"flex items-center gap-1\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "<div class=\"form-control mb-6 sidebar-hide-collapsed\" data-project-selector data-searchable-selector data-searchable-selector-local data-searchable-selector-left-anchor data-searchable-selector-kind=\"project\"><div class=\"flex items-center justify-between mb-1\"><span class=\"label-text text-xs uppercase tracking-wider opacity-60\">Project</span><div class=\"flex items-center gap-1\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if serverRuntimeMode(ctx) != "desktop" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "<button id=\"project-settings-btn\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "<button id=\"project-settings-btn\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if models.IsAggregateProject(currentProjectID) {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, " disabled")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, " disabled")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, " class=\"btn btn-ghost btn-xs p-0 [&>svg]:opacity-60 hover:[&>svg]:opacity-100\" aria-label=\"Project Settings\" data-tooltip-disabled><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-3.5 w-3.5 transition-opacity\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z\"></path> <path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M15 12a3 3 0 11-6 0 3 3 0 016 0z\"></path></svg></button> <button id=\"new-project-btn\" class=\"btn btn-ghost btn-xs p-0 [&>svg]:opacity-60 hover:[&>svg]:opacity-100\" aria-label=\"New Project\" data-tooltip-disabled>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, " class=\"btn btn-ghost btn-xs p-0 [&>svg]:opacity-60 hover:[&>svg]:opacity-100\" aria-label=\"Project Settings\" data-tooltip-disabled><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-3.5 w-3.5 transition-opacity\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z\"></path> <path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M15 12a3 3 0 11-6 0 3 3 0 016 0z\"></path></svg></button> <button id=\"new-project-btn\" class=\"btn btn-ghost btn-xs p-0 [&>svg]:opacity-60 hover:[&>svg]:opacity-100\" aria-label=\"New Project\" data-tooltip-disabled>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -470,12 +501,12 @@ func ProjectSelector(projects []models.Project, currentProjectID string) templ.C
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "</button>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "</button>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "</div></div><select id=\"project-selector\" class=\"sr-only\" aria-hidden=\"true\" tabindex=\"-1\" data-project-selector-value data-searchable-selector-value>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "</div></div><select id=\"project-selector\" class=\"sr-only\" aria-hidden=\"true\" tabindex=\"-1\" data-project-selector-value data-searchable-selector-value>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -483,40 +514,40 @@ func ProjectSelector(projects []models.Project, currentProjectID string) templ.C
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "</select> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "</select> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if serverRuntimeMode(ctx) == "desktop" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "<button id=\"project-selector-trigger\" type=\"button\" aria-label=\"Open project\" title=\"Open project\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-controls=\"project-selector-dialog\" data-searchable-selector-trigger><svg width=\"12\" height=\"12\" viewBox=\"0 0 14 14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M7 2v10M2 7h10\"></path></svg></button>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "<button id=\"project-selector-trigger\" type=\"button\" aria-label=\"Open project\" title=\"Open project\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-controls=\"project-selector-dialog\" data-searchable-selector-trigger><svg width=\"12\" height=\"12\" viewBox=\"0 0 14 14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M7 2v10M2 7h10\"></path></svg></button>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<button id=\"project-selector-trigger\" class=\"select select-bordered select-sm w-full sidebar-project-select flex min-w-0 items-center text-left\" type=\"button\" aria-label=\"Switch project\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-controls=\"project-selector-dialog\" data-searchable-selector-trigger")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "<button id=\"project-selector-trigger\" class=\"select select-bordered select-sm w-full sidebar-project-select flex min-w-0 items-center text-left\" type=\"button\" aria-label=\"Switch project\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-controls=\"project-selector-dialog\" data-searchable-selector-trigger")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if len(projects) == 0 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, " disabled")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, " disabled")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "><svg class=\"project-selector-plus\" width=\"12\" height=\"12\" viewBox=\"0 0 14 14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\"><path d=\"M7 2v10M2 7h10\"></path></svg> <span id=\"project-selector-current-label\" class=\"min-w-0 truncate\" data-searchable-selector-current-label>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "><svg class=\"project-selector-plus\" width=\"12\" height=\"12\" viewBox=\"0 0 14 14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\"><path d=\"M7 2v10M2 7h10\"></path></svg> <span id=\"project-selector-current-label\" class=\"min-w-0 truncate\" data-searchable-selector-current-label>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var27 string
-			templ_7745c5c3_Var27, templ_7745c5c3_Err = templ.JoinStringErrs(sidebarProjectDisplayName(ctx, projects, currentProjectID))
+			var templ_7745c5c3_Var29 string
+			templ_7745c5c3_Var29, templ_7745c5c3_Err = templ.JoinStringErrs(sidebarProjectDisplayName(ctx, projects, currentProjectID))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1969, Col: 171}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1984, Col: 171}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var27))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var29))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "</span></button>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "</span></button>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -526,7 +557,7 @@ func ProjectSelector(projects []models.Project, currentProjectID string) templ.C
 			selectorConfig.CreateButtonID = "new-project-btn"
 			selectorConfig.CreateLabel = "Create New Project"
 		}
-		templ_7745c5c3_Var28 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_Var30 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
 			if !templ_7745c5c3_IsBuffer {
@@ -544,11 +575,11 @@ func ProjectSelector(projects []models.Project, currentProjectID string) templ.C
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = templateui.SearchableSelector(selectorConfig).Render(templ.WithChildren(ctx, templ_7745c5c3_Var28), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = templateui.SearchableSelector(selectorConfig).Render(templ.WithChildren(ctx, templ_7745c5c3_Var30), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -581,51 +612,51 @@ func remoteProjectGroups(servers []RemoteServer, currentProjectID string) templ.
 					templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 					templ_7745c5c3_Buffer := templ.GetBuffer()
 					var templ_7745c5c3_ElementScripts []templ.ComponentScript
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "<div role=\"listbox\" aria-label=\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var30 string
-					templ_7745c5c3_Var30, templ_7745c5c3_Err = templruntime.NewAttributeExpression(server.Name).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1988, Col: 46}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var30)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "\" class=\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var31 = []any{templateui.SearchableSelectorMenuClass}
-					templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var31...)
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "<div role=\"listbox\" aria-label=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var32 string
-					templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var31).String()).Resolve(ctx)
+					templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(server.Name).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1, Col: 0}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2003, Col: 46}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var32)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "\" data-remote-server-group=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "\" class=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var33 string
-					templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(server.ID).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1988, Col: 134}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var33)
+					var templ_7745c5c3_Var33 = []any{templateui.SearchableSelectorMenuClass}
+					templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var33...)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "\"")
+					var templ_7745c5c3_Var34 string
+					templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var33).String()).Resolve(ctx)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1, Col: 0}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "\" data-remote-server-group=\"")
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					var templ_7745c5c3_Var35 string
+					templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(server.ID).Resolve(ctx)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2003, Col: 134}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -639,20 +670,20 @@ func remoteProjectGroups(servers []RemoteServer, currentProjectID string) templ.
 					}
 					templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "><div class=\"px-3 pt-2 pb-1 text-xs uppercase tracking-wider opacity-60 truncate\" aria-hidden=\"true\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "><div class=\"px-3 pt-2 pb-1 text-xs uppercase tracking-wider opacity-60 truncate\" aria-hidden=\"true\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var34 string
-				templ_7745c5c3_Var34, templ_7745c5c3_Err = templ.JoinStringErrs(server.Name)
+				var templ_7745c5c3_Var36 string
+				templ_7745c5c3_Var36, templ_7745c5c3_Err = templ.JoinStringErrs(server.Name)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1989, Col: 116}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2004, Col: 116}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var34))
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var36))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -661,90 +692,90 @@ func remoteProjectGroups(servers []RemoteServer, currentProjectID string) templ.
 						templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 						templ_7745c5c3_Buffer := templ.GetBuffer()
 						var templ_7745c5c3_ElementScripts []templ.ComponentScript
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "<button class=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "<button class=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						var templ_7745c5c3_Var35 = []any{templateui.SearchableSelectorOptionClass}
-						templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var35...)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var36 string
-						templ_7745c5c3_Var36, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var35).String()).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1, Col: 0}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var36)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "\" type=\"button\" role=\"option\" aria-selected=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var37 string
-						templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%t", p.ID == currentProjectID)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1995, Col: 64}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "\" tabindex=\"-1\" data-project-selector-option data-project-id=\"")
+						var templ_7745c5c3_Var37 = []any{templateui.SearchableSelectorOptionClass}
+						templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var37...)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var38 string
-						templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
+						templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var37).String()).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1998, Col: 27}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1, Col: 0}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var38)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "\" data-project-name=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "\" type=\"button\" role=\"option\" aria-selected=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var39 string
-						templ_7745c5c3_Var39, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name).Resolve(ctx)
+						templ_7745c5c3_Var39, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%t", p.ID == currentProjectID)).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1999, Col: 31}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2010, Col: 64}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var39)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "\" data-searchable-selector-option data-searchable-selector-id=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "\" tabindex=\"-1\" data-project-selector-option data-project-id=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var40 string
 						templ_7745c5c3_Var40, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2001, Col: 39}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2013, Col: 27}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var40)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "\" data-searchable-selector-name=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "\" data-project-name=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var41 string
-						templ_7745c5c3_Var41, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name + " " + server.Name).Resolve(ctx)
+						templ_7745c5c3_Var41, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2002, Col: 63}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2014, Col: 31}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var41)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, "\" data-searchable-selector-option data-searchable-selector-id=\"")
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						var templ_7745c5c3_Var42 string
+						templ_7745c5c3_Var42, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
+						if templ_7745c5c3_Err != nil {
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2016, Col: 39}
+						}
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var42)
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "\" data-searchable-selector-name=\"")
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						var templ_7745c5c3_Var43 string
+						templ_7745c5c3_Var43, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name + " " + server.Name).Resolve(ctx)
+						if templ_7745c5c3_Err != nil {
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2017, Col: 63}
+						}
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var43)
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, "\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -758,20 +789,20 @@ func remoteProjectGroups(servers []RemoteServer, currentProjectID string) templ.
 						}
 						templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, "><span class=\"min-w-0 break-words\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "><span class=\"min-w-0 break-words\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var42 string
-					templ_7745c5c3_Var42, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
+					var templ_7745c5c3_Var44 string
+					templ_7745c5c3_Var44, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2004, Col: 47}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2019, Col: 47}
 					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var42))
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var44))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "</span>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "</span>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -779,12 +810,12 @@ func remoteProjectGroups(servers []RemoteServer, currentProjectID string) templ.
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, "</button>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 63, "</button>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -817,25 +848,25 @@ func sharedProjectGroup(shared []SharedProject, currentProjectID string) templ.C
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "<div role=\"listbox\" aria-label=\"Multiple servers\" class=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, "<div role=\"listbox\" aria-label=\"Multiple servers\" class=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var44 = []any{templateui.SearchableSelectorMenuClass}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var44...)
+				var templ_7745c5c3_Var46 = []any{templateui.SearchableSelectorMenuClass}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var46...)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var45 string
-				templ_7745c5c3_Var45, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var44).String()).Resolve(ctx)
+				var templ_7745c5c3_Var47 string
+				templ_7745c5c3_Var47, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var46).String()).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1, Col: 0}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var45)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var47)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 63, "\" data-shared-project-group")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 66, "\" data-shared-project-group")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -849,7 +880,7 @@ func sharedProjectGroup(shared []SharedProject, currentProjectID string) templ.C
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "><div class=\"px-3 pt-2 pb-1 text-xs uppercase tracking-wider opacity-60 truncate\" aria-hidden=\"true\">Multiple servers</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "><div class=\"px-3 pt-2 pb-1 text-xs uppercase tracking-wider opacity-60 truncate\" aria-hidden=\"true\">Multiple servers</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -858,90 +889,90 @@ func sharedProjectGroup(shared []SharedProject, currentProjectID string) templ.C
 					templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 					templ_7745c5c3_Buffer := templ.GetBuffer()
 					var templ_7745c5c3_ElementScripts []templ.ComponentScript
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, "<button class=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, "<button class=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var46 = []any{templateui.SearchableSelectorOptionClass}
-					templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var46...)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var47 string
-					templ_7745c5c3_Var47, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var46).String()).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1, Col: 0}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var47)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 66, "\" type=\"button\" role=\"option\" aria-selected=\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var48 string
-					templ_7745c5c3_Var48, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%t", p.ID == currentProjectID)).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2023, Col: 64}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var48)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "\" tabindex=\"-1\" data-project-selector-option data-project-id=\"")
+					var templ_7745c5c3_Var48 = []any{templateui.SearchableSelectorOptionClass}
+					templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var48...)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var49 string
-					templ_7745c5c3_Var49, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
+					templ_7745c5c3_Var49, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var48).String()).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2026, Col: 27}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1, Col: 0}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var49)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, "\" data-project-name=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "\" type=\"button\" role=\"option\" aria-selected=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var50 string
-					templ_7745c5c3_Var50, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name).Resolve(ctx)
+					templ_7745c5c3_Var50, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%t", p.ID == currentProjectID)).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2027, Col: 31}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2038, Col: 64}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var50)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "\" data-searchable-selector-option data-searchable-selector-id=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 70, "\" tabindex=\"-1\" data-project-selector-option data-project-id=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var51 string
 					templ_7745c5c3_Var51, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2029, Col: 39}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2041, Col: 27}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var51)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 70, "\" data-searchable-selector-name=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 71, "\" data-project-name=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var52 string
-					templ_7745c5c3_Var52, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name + " " + p.Machines()).Resolve(ctx)
+					templ_7745c5c3_Var52, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2030, Col: 64}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2042, Col: 31}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var52)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 71, "\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "\" data-searchable-selector-option data-searchable-selector-id=\"")
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					var templ_7745c5c3_Var53 string
+					templ_7745c5c3_Var53, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2044, Col: 39}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var53)
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 73, "\" data-searchable-selector-name=\"")
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					var templ_7745c5c3_Var54 string
+					templ_7745c5c3_Var54, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name + " " + p.Machines()).Resolve(ctx)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2045, Col: 64}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var54)
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, "\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -955,20 +986,20 @@ func sharedProjectGroup(shared []SharedProject, currentProjectID string) templ.C
 					}
 					templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "><span class=\"min-w-0 break-words\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 75, "><span class=\"min-w-0 break-words\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var53 string
-				templ_7745c5c3_Var53, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
+				var templ_7745c5c3_Var55 string
+				templ_7745c5c3_Var55, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2032, Col: 47}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2047, Col: 47}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var53))
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var55))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 73, "</span>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 76, "</span>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -976,12 +1007,12 @@ func sharedProjectGroup(shared []SharedProject, currentProjectID string) templ.C
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, "</button>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 77, "</button>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 75, "</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 78, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1008,26 +1039,26 @@ func projectSelectorMachines(projectIDs []string, showLocal bool) templ.Componen
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 76, "<span class=\"ml-auto inline-flex items-center gap-2 shrink-0\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 79, "<span class=\"ml-auto inline-flex items-center gap-2 shrink-0\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, id := range projectIDs {
 			if _, _, remote := remoteid.Split(id); remote {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 77, "<span class=\"inline-flex items-center [&_svg]:w-3.5 [&_svg]:h-3.5\" aria-label=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 80, "<span class=\"inline-flex items-center [&_svg]:w-3.5 [&_svg]:h-3.5\" aria-label=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var55 string
-				templ_7745c5c3_Var55, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templateui.ProjectServerName(ctx, id)).Resolve(ctx)
+				var templ_7745c5c3_Var57 string
+				templ_7745c5c3_Var57, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templateui.ProjectServerName(ctx, id)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2045, Col: 121}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2060, Col: 121}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var55)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var57)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 78, "\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 81, "\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1035,18 +1066,18 @@ func projectSelectorMachines(projectIDs []string, showLocal bool) templ.Componen
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 79, "</span>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, "</span>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else if showLocal {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 80, "<span class=\"badge badge-ghost badge-sm\">Local</span>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 83, "<span class=\"badge badge-ghost badge-sm\">Local</span>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 81, "</span>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "</span>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1071,7 +1102,7 @@ func SidebarToggle() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, "<button id=\"sidebar-collapse-btn\" type=\"button\" class=\"sidebar-toggle-btn btn btn-ghost btn-sm btn-square\" title=\"Collapse sidebar (Ctrl+B)\" aria-label=\"Collapse sidebar (Ctrl+B)\" aria-controls=\"sidebar\" aria-expanded=\"true\" data-tip=\"Collapse sidebar\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-5 w-5 sidebar-toggle-icon\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\"><path class=\"panel-toggle-fill\" d=\"M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4Z\" stroke=\"none\"></path> <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"></rect> <line x1=\"9\" y1=\"3\" x2=\"9\" y2=\"21\"></line></svg></button>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 85, "<button id=\"sidebar-collapse-btn\" type=\"button\" class=\"sidebar-toggle-btn btn btn-ghost btn-sm btn-square\" title=\"Collapse sidebar (Ctrl+B)\" aria-label=\"Collapse sidebar (Ctrl+B)\" aria-controls=\"sidebar\" aria-expanded=\"true\" data-tip=\"Collapse sidebar\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-5 w-5 sidebar-toggle-icon\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\"><path class=\"panel-toggle-fill\" d=\"M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4Z\" stroke=\"none\"></path> <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"></rect> <line x1=\"9\" y1=\"3\" x2=\"9\" y2=\"21\"></line></svg></button>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1097,142 +1128,142 @@ func projectSelectorOptions(projects []models.Project, currentProjectID string) 
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		for _, p := range projects {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 83, "<option value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 86, "<option value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var58 string
-			templ_7745c5c3_Var58, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
+			var templ_7745c5c3_Var60 string
+			templ_7745c5c3_Var60, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2076, Col: 22}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2091, Col: 22}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var58)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var60)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 87, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if p.ID == currentProjectID {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 85, " selected")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, " selected")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 86, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var59 string
-			templ_7745c5c3_Var59, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
+			var templ_7745c5c3_Var61 string
+			templ_7745c5c3_Var61, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2076, Col: 72}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2091, Col: 72}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var59))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var61))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 87, "</option> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "</option> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
 		for _, server := range RemoteServers(ctx) {
 			for _, p := range server.Projects {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, "<option value=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var60 string
-				templ_7745c5c3_Var60, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2080, Col: 23}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var60)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, "\" data-server-name=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var61 string
-				templ_7745c5c3_Var61, templ_7745c5c3_Err = templruntime.NewAttributeExpression(server.Name).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2080, Col: 56}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var61)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				if p.ID == currentProjectID {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, " selected")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, ">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "<option value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var62 string
-				templ_7745c5c3_Var62, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
+				templ_7745c5c3_Var62, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2080, Col: 106}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2095, Col: 23}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var62))
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var62)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "</option> ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "\" data-server-name=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var63 string
+				templ_7745c5c3_Var63, templ_7745c5c3_Err = templruntime.NewAttributeExpression(server.Name).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2095, Col: 56}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var63)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				if p.ID == currentProjectID {
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, " selected")
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, ">")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var64 string
+				templ_7745c5c3_Var64, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2095, Col: 106}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var64))
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, "</option> ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 		}
 		for _, p := range SharedProjects(ctx) {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, "<option value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 97, "<option value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var63 string
-			templ_7745c5c3_Var63, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
+			var templ_7745c5c3_Var65 string
+			templ_7745c5c3_Var65, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2084, Col: 22}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2099, Col: 22}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var63)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var65)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 98, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if p.ID == currentProjectID {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, " selected")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 99, " selected")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 97, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 100, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var64 string
-			templ_7745c5c3_Var64, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
+			var templ_7745c5c3_Var66 string
+			templ_7745c5c3_Var66, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2084, Col: 72}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2099, Col: 72}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var64))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var66))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 98, "</option>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 101, "</option>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1259,7 +1290,7 @@ func projectSelectorResults(projects []models.Project, currentProjectID string) 
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if len(projects) == 0 {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 99, "<div class=\"px-3 py-8 text-center text-sm text-base-content/60\" data-project-selector-no-projects>No projects available.</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 102, "<div class=\"px-3 py-8 text-center text-sm text-base-content/60\" data-project-selector-no-projects>No projects available.</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1276,25 +1307,25 @@ func projectSelectorResults(projects []models.Project, currentProjectID string) 
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 100, "<div role=\"listbox\" aria-label=\"Projects\" class=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 103, "<div role=\"listbox\" aria-label=\"Projects\" class=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var66 = []any{templateui.SearchableSelectorMenuClass}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var66...)
+				var templ_7745c5c3_Var68 = []any{templateui.SearchableSelectorMenuClass}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var68...)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var67 string
-				templ_7745c5c3_Var67, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var66).String()).Resolve(ctx)
+				var templ_7745c5c3_Var69 string
+				templ_7745c5c3_Var69, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var68).String()).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1, Col: 0}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var67)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var69)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 101, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 104, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1308,7 +1339,7 @@ func projectSelectorResults(projects []models.Project, currentProjectID string) 
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 102, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 105, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1318,90 +1349,90 @@ func projectSelectorResults(projects []models.Project, currentProjectID string) 
 						templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 						templ_7745c5c3_Buffer := templ.GetBuffer()
 						var templ_7745c5c3_ElementScripts []templ.ComponentScript
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 103, "<button class=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 106, "<button class=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						var templ_7745c5c3_Var68 = []any{templateui.SearchableSelectorOptionClass}
-						templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var68...)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var69 string
-						templ_7745c5c3_Var69, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var68).String()).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1, Col: 0}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var69)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 104, "\" type=\"button\" role=\"option\" aria-selected=\"")
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						var templ_7745c5c3_Var70 string
-						templ_7745c5c3_Var70, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%t", p.ID == currentProjectID)).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2101, Col: 64}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var70)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 105, "\" tabindex=\"-1\" data-project-selector-option data-project-id=\"")
+						var templ_7745c5c3_Var70 = []any{templateui.SearchableSelectorOptionClass}
+						templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var70...)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var71 string
-						templ_7745c5c3_Var71, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
+						templ_7745c5c3_Var71, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var70).String()).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2104, Col: 27}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 1, Col: 0}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var71)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 106, "\" data-project-name=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 107, "\" type=\"button\" role=\"option\" aria-selected=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var72 string
-						templ_7745c5c3_Var72, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name).Resolve(ctx)
+						templ_7745c5c3_Var72, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("%t", p.ID == currentProjectID)).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2105, Col: 31}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2116, Col: 64}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var72)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 107, "\" data-searchable-selector-option data-searchable-selector-id=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 108, "\" tabindex=\"-1\" data-project-selector-option data-project-id=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var73 string
 						templ_7745c5c3_Var73, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2107, Col: 39}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2119, Col: 27}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var73)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 108, "\" data-searchable-selector-name=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 109, "\" data-project-name=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var74 string
 						templ_7745c5c3_Var74, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2108, Col: 43}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2120, Col: 31}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var74)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 109, "\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 110, "\" data-searchable-selector-option data-searchable-selector-id=\"")
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						var templ_7745c5c3_Var75 string
+						templ_7745c5c3_Var75, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
+						if templ_7745c5c3_Err != nil {
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2122, Col: 39}
+						}
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var75)
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 111, "\" data-searchable-selector-name=\"")
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						var templ_7745c5c3_Var76 string
+						templ_7745c5c3_Var76, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name).Resolve(ctx)
+						if templ_7745c5c3_Err != nil {
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2123, Col: 43}
+						}
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var76)
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 112, "\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -1415,26 +1446,26 @@ func projectSelectorResults(projects []models.Project, currentProjectID string) 
 						}
 						templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 110, "><span class=\"min-w-0 break-words\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 113, "><span class=\"min-w-0 break-words\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var75 string
-					templ_7745c5c3_Var75, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
+					var templ_7745c5c3_Var77 string
+					templ_7745c5c3_Var77, templ_7745c5c3_Err = templ.JoinStringErrs(p.Name)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2110, Col: 47}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2125, Col: 47}
 					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var75))
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var77))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 111, "</span></button>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 114, "</span></button>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 112, "</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 115, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1446,7 +1477,7 @@ func projectSelectorResults(projects []models.Project, currentProjectID string) 
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 113, "<div class=\"px-3 py-8 text-center\" data-project-selector-no-match data-searchable-selector-no-match hidden><p class=\"font-medium\">No projects match your search.</p><p class=\"mt-1 text-sm text-base-content/60\">Try a different name.</p></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 116, "<div class=\"px-3 py-8 text-center\" data-project-selector-no-match data-searchable-selector-no-match hidden><p class=\"font-medium\">No projects match your search.</p><p class=\"mt-1 text-sm text-base-content/60\">Try a different name.</p></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1488,7 +1519,7 @@ func ProjectCatalog(projects []models.Project, currentProjectID string) templ.Co
 			return templ_7745c5c3_Err
 		}
 		projects = withAllProjectsOption(projects)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 114, "<select data-project-catalog-options>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 117, "<select data-project-catalog-options>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1496,7 +1527,7 @@ func ProjectCatalog(projects []models.Project, currentProjectID string) templ.Co
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 115, "</select><div data-project-catalog-results>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 118, "</select><div data-project-catalog-results>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1504,7 +1535,7 @@ func ProjectCatalog(projects []models.Project, currentProjectID string) templ.Co
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 116, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 119, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1537,43 +1568,43 @@ func projectServerOptions() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 117, "<select data-project-catalog-servers hidden>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 120, "<select data-project-catalog-servers hidden>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, server := range RemoteServers(ctx) {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 118, "<option value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 121, "<option value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var78 string
-			templ_7745c5c3_Var78, templ_7745c5c3_Err = templruntime.NewAttributeExpression(server.ID).Resolve(ctx)
+			var templ_7745c5c3_Var80 string
+			templ_7745c5c3_Var80, templ_7745c5c3_Err = templruntime.NewAttributeExpression(server.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2145, Col: 28}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2160, Col: 28}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var78)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 119, "\">")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var80)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var79 string
-			templ_7745c5c3_Var79, templ_7745c5c3_Err = templ.JoinStringErrs(server.Name)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2145, Col: 44}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var79))
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 122, "\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 120, "</option>")
+			var templ_7745c5c3_Var81 string
+			templ_7745c5c3_Var81, templ_7745c5c3_Err = templ.JoinStringErrs(server.Name)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/layout/sidebar.templ`, Line: 2160, Col: 44}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var81))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 123, "</option>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 121, "</select>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 124, "</select>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

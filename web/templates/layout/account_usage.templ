@@ -338,7 +338,7 @@ html[data-shell-frame] .sidebar-aside .sidebar-footer {
   moreItem.append(more);
   // Keep both popups outside the rail so WebKit paints them over the task list.
   document.body.append(popup, overflow);
-  const paths = ["/analytics", "/history", "/upcoming"];
+  const paths = ["/analytics", "/history", "/upcoming", "/tasks/archive"];
   for (const path of paths) {
     const link = nav?.querySelector('[data-nav-base="' + path + '"]');
     if (!link) continue;
