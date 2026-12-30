@@ -461,19 +461,21 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			}
 			var inheritedGitHub bool
 			if provider == "github" {
-				// Preserve the existing organization administrator boundary for sender trust.
-				if _, err := orgActor(ctx, q, p.UserID); err != nil {
-					delete(snap.Fields, githubSenderField)
-				} else {
-					snap.RequireRunAs = !s.emailAuthOff
-					if _, present := d[""][githubSenderField]; !present {
-						rule, err := legacyGitHubSenders(ctx, q, project)
-						if err != nil {
-							return err
-						}
-						setGitHubDefault(d, rule)
-						inheritedGitHub = true
+				// policyAccounts already limits members to personal connections they own.
+				// Only organization admins can set shared sender defaults or delegate Run as.
+				if _, err := orgActor(ctx, q, p.UserID); err == persistence.ErrOrgDenied {
+					snap.OwnSendersOnly = true
+				} else if err != nil {
+					return err
+				}
+				snap.RequireRunAs = !s.emailAuthOff
+				if _, present := d[""][githubSenderField]; !present {
+					rule, err := legacyGitHubSenders(ctx, q, project)
+					if err != nil {
+						return err
 					}
+					setGitHubDefault(d, rule)
+					inheritedGitHub = true
 				}
 			}
 			if provider == "email" || managedBot {
@@ -512,6 +514,13 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				before[id] = maps.Clone(rules)
 			}
 			for _, e := range change.Edits {
+				if snap.OwnSendersOnly && e.Field == githubSenderField {
+					if slices.Contains(e.IDs, "") || slices.ContainsFunc(e.Members, func(m channel.Member) bool {
+						return m.RunAs != "" && m.RunAs != p.UserID
+					}) {
+						return persistence.ErrProjectDenied
+					}
+				}
 				for _, id := range e.IDs {
 					if denied[id] || (id == "" && !snap.CanEditDefaults) {
 						return persistence.ErrProjectDenied
@@ -544,6 +553,12 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			for i := range accounts {
 				a := &accounts[i]
 				a.Values = values(a.ID)
+				if snap.OwnSendersOnly && snap.RequireRunAs && len(audit[a.ID]) > 0 {
+					old := before.Resolve(a.ID, githubSenderField, snap.Fields[githubSenderField])
+					if err := checkPersonalGitHubSenders(p.UserID, old, snap.Defaults[githubSenderField], a.Values[githubSenderField]); err != nil {
+						return err
+					}
+				}
 				a.Custom = len(d[a.ID]) > 0
 				if a.Custom {
 					snap.Custom++

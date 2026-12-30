@@ -312,7 +312,7 @@
       v = a.values[k];
     const b = button('', () => editField(b, [row], k, false), 'cp-field');
     b.dataset.fieldId = JSON.stringify([p.provider, a.id, k]);
-    b.disabled = defaults && !p.can_edit_defaults;
+    b.disabled = defaults && (!p.can_edit_defaults || (p.own_senders_only && k === 'inbound.sender'));
     b.append(
       el('small', fieldName(k)),
       el('span', label(v.mode), a.id && !v.inherits_mode ? 'cp-custom' : ''),
