@@ -113,7 +113,7 @@
         const selectedName = server === 'local' ? 'Local' : server && name(server);
         const remoteAvailable = window._taskHasRemoteServers ?? machines.length > 0;
         if (selectedName && (owner || remoteAvailable || server !== 'local')) {
-            return {name:selectedName, known:true, moving:server !== (owner || 'local')};
+            return {name:selectedName, known:true, isOwner:server === (owner || 'local')};
         }
         // The owner sizes the placeholder but may differ from the saved destination.
         if (owner) return {name:name(owner) || task?.machine};
@@ -138,7 +138,8 @@
         }
         const row = taskRow(pane.ref.task_id);
         const destination = openingTaskServer(pane.ref, row, task);
-        const model = !destination?.moving && taskModelLabel(task, task?.model_id);
+        // The task model applies only to a fixed or confirmed owner destination.
+        const model = (!destination || destination.isOwner) && taskModelLabel(task, task?.model_id);
         const shell = clonePane(destination, model);
         const {root} = shell;
         // Document handlers must not treat the opening pane as a live thread.

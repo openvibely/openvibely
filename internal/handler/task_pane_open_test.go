@@ -715,7 +715,8 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
 	require.Eventually(t, func() bool { return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 50*time.Millisecond)
 	scope := h.sharedProjects(ctx, h.remoteServerGroups(ctx))[0].ID
 	a := createTask(t, h, other.ID, "First")
-	preferred := createTask(t, h, other.ID, "Saved destination")
+	agent := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "local-specific" })
+	preferred := createTask(t, h, other.ID, "Saved destination", func(task *models.Task) { task.AgentID = &agent.ID })
 	require.NoError(t, h.settingsRepo.Set(ctx, taskServerKey(ctx, preferred.ID), sid))
 	taskHost, projectID := h, local.ID
 	if onRemote {
@@ -770,7 +771,11 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
  // Reopen without a pane snapshot, keeping only the sidebar and its known destination.
  const preferred='` + preferred.ID + `', destination='` + sid + `';
  const picker=()=>editor(preferred)?.form.querySelector('[data-composer-server]');
- row(preferred).click();await wait(()=>picker()?.dataset.currentValue===destination);
+ await wait(()=>openVibelyTasks.tasks.get(preferred)?.model==='local-specific');
+ const model=()=>editor(preferred).form.querySelector('.chat-model-select');
+ row(preferred).click();
+ assert(picker().hasAttribute('data-picker-skeleton') && model().hasAttribute('data-picker-skeleton'),'owner model shown before destination confirmed');
+ await wait(()=>picker()?.dataset.currentValue===destination);
  const savedLabel=picker().innerText;
  const preferredLeft=()=>picker().form.querySelector('.chat-model-select').getBoundingClientRect().left-picker().form.getBoundingClientRect().left;
  const savedLeft=preferredLeft();
@@ -778,6 +783,7 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
  openVibelyThreadCache.pages.clear();openVibelyThreadCache.invalidatePane();
  row(preferred).click();
  assert(!picker()?.hasAttribute('data-picker-skeleton') && picker().closest('[inert]') && picker().innerText===savedLabel,'lost saved server label: '+picker()?.innerText+' expected '+savedLabel);
+ assert(model().hasAttribute('data-picker-skeleton'),'owner model shown for remembered remote destination');
  assert(Math.abs(savedLeft-preferredLeft())<1,'saved server shifted model');
  await wait(()=>picker()?.dataset.currentValue===destination);
  row(a).click();await wait(()=>editor(a));
