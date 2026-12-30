@@ -862,7 +862,7 @@
 							form.dispatchEvent(submitEvent);
 						}
 							function destinationBlocked() {
-								return form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
+								return switchingConversation || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
 							}
 							form._composerSendBlocked = function() {
 								return destinationBlocked() || form.dataset.modelCatalogPending === 'true';
@@ -1868,10 +1868,9 @@
                         try {
                             if (!form.isConnected) return;
                             window.saveChatDraftState?.(form.closest('#chat-page-root'));
-                            // Let navigation snapshot the unlocked composer before disabling it.
-                            const navigation = window.openVibelyNavigateProject(conversationNavigation + encodeURIComponent(destination));
-                            form.inert = true;
-                            await navigation;
+                            // Keep the editor usable when history saves the outgoing form.
+                            form._refreshComposerSend();
+                            await window.openVibelyNavigateProject(conversationNavigation + encodeURIComponent(destination));
                             if (destinationStorageKey) {
                                 try { localStorage.setItem(destinationStorageKey, destination); } catch (_) {}
                             }
@@ -1879,7 +1878,7 @@
                             window.showToast?.('Could not open that server’s conversation. Try again.', 'error');
                         } finally {
                             switchingConversation = false;
-                            form.inert = false;
+                            form._refreshComposerSend();
                         }
                         return;
                     }
@@ -2175,7 +2174,7 @@
                 });
 				form.addEventListener('htmx:configRequest', function(event) {
 					if (event.detail.elt !== form || event.detail.path !== normalPostEndpoint) return;
-                    if ((form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) { event.preventDefault(); return; }
+                    if (destinationBlocked()) { event.preventDefault(); return; }
 					if (!chosenProject()) {
 						event.preventDefault();
 						openProjectPicker();

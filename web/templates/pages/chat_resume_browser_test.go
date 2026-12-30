@@ -528,7 +528,7 @@ func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
 		b.waitFor("catalog ready before failed switch", `document.querySelector('#chat-form')?.dataset.destinationCatalogPending || ''`, "false")
 		b.evaluate(`fetch('/fail-next').then(()=>{document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'},bubbles:true}));window.failedSwitchStarted=true;});'started'`)
 		b.waitFor("failed switch attempted", `String(window.failedSwitchStarted === true)`, "true")
-		b.waitFor("failed switch unlocks composer", `String(!!document.querySelector('#chat-form') && !document.querySelector('#chat-form').inert)`, "true")
+		b.waitFor("failed switch unlocks composer", `String(!document.querySelector('#chat-form').inert && !document.querySelector('#chat-form')._composerSendBlocked())`, "true")
 		b.waitFor("failed switch retains owner", `document.querySelector('#chat-form-project-id').value`, "local-one")
 		b.waitFor("failed switch retains draft", `document.querySelector('#message-input').value`, "Keep this local draft")
 		b.evaluate(`document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'},bubbles:true}));'selected'`)
@@ -557,6 +557,28 @@ func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
 		b.waitFor("cached switch rolled back", `String(window.cachedSwitchFailed && location.search === '?project_id=local-one' &&
 			document.querySelector('#chat-page-root')?.dataset.projectId === 'local-one' &&
 			!document.querySelector('#chat-form')?.inert && document.querySelector('#message-input')?.value === 'Keep this local draft')`, "true")
+	})
+	runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id=local-one", "chat-history-copy", func(b *composerFocusCDP) {
+		b.waitFor("Local ready", `String(document.querySelector('#chat-form')?.dataset.destinationCatalogPending === 'false')`, "true")
+		// A transcript still hydrating at swap time must fall back to HTMX history.
+		b.evaluate(`window.originalForm = document.querySelector('#chat-form');
+            window.addEventListener('htmx:beforeSwap', function hydrating(e) {
+                if (e.detail.target.id !== 'main-content') return;
+                window.removeEventListener('htmx:beforeSwap', hydrating, true);
+                document.getElementById('chat-messages').dataset.transcriptHydrating = 'true';
+            }, true);
+            document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'},bubbles:true}));
+            window.blockedDuringSwitch = originalForm._composerSendBlocked() && originalForm.querySelector('button[type=submit]').disabled;
+            'selected'`)
+		b.waitFor("Cloud open", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
+		b.evaluate(`history.back();'back'`)
+		b.waitFor("Local restored", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, "local-one")
+		require.Equal(t, "true", b.evaluate(`String(document.querySelector('#chat-form') !== originalForm && !document.querySelector('#chat-form').inert)`))
+		require.Equal(t, "true", b.evaluate(`String(blockedDuringSwitch)`))
+		b.waitFor("Local send enabled", `String(!document.querySelector('#chat-form')._composerSendBlocked() && !document.querySelector('#chat-form button[type=submit]').disabled)`, "true")
+		b.evaluate(`document.querySelector('#message-input').focus();'focused'`)
+		b.typeText("Reply after Back")
+		require.Equal(t, "Reply after Back", b.evaluate(`document.querySelector('#message-input').value`))
 	})
 	runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id=local-one", "chat-attachment-ownership", func(b *composerFocusCDP) {
 		waitReady := func(project string) {

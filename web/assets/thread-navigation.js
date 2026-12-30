@@ -451,7 +451,6 @@
             if (seed) outputSeeds.set(pair.dataset.execId, seed);
         });
         const clone = main.cloneNode(true);
-        clone.querySelector('#chat-form')?.removeAttribute('inert');
         clone.querySelectorAll('[data-execution-pair]').forEach(pair => {
             const seed = outputSeeds.get(pair.dataset.execId);
             const node = pair.querySelector('.chat-stream-content');
@@ -606,7 +605,6 @@
             historySnapshot.setAttribute('hx-history', 'false');
         }
         const clone = main.cloneNode(true);
-        clone.querySelector('#chat-form')?.removeAttribute('inert');
         if (window.cloneVirtualChatRows) window.cloneVirtualChatRows(main, clone);
         historySnapshot.innerHTML = clone.innerHTML;
         main.removeAttribute('hx-history-elt');
