@@ -162,6 +162,16 @@ window.addEventListener('DOMContentLoaded', function() {
     await window.openVibelyNavigate('/tasks/task-one?project_id=project-browser&tab=details&from=chat');
     await waitFor(function(){ return route('task', 'task-one'); }, 'Chat-origin Task detail');
     await waitFor(function(){ var back=document.getElementById('task-back-btn'); return back && back.textContent==='Chat' && back.getAttribute('href')==='/chat?project_id=project-browser'; }, 'Chat back breadcrumb');
+    var backLink=document.getElementById('task-back-btn');
+    var owner=backLink.closest('#task-detail-content');
+    var rootLink=owner.querySelector('a[data-task-library-root]');
+    for (var origin of ['archive','trash']) {
+        owner.updateTaskBreadcrumb(new URLSearchParams('from='+origin));
+        if (!rootLink.getClientRects().length || rootLink.getAttribute('href')!=='/tasks?project_id=project-browser') fail('Missing Tasks breadcrumb');
+        if (backLink.textContent.toLowerCase()!==origin || backLink.getAttribute('href')!=='/tasks/archive?project_id=project-browser'+(origin==='trash'?'&view=trash':'')) fail('Wrong library breadcrumb');
+    }
+    owner.updateTaskBreadcrumb(new URLSearchParams('from=chat'));
+    if (!rootLink.hidden) fail('Library breadcrumb leaked into Chat');
     htmx.process(selector());
     button().click();
     await waitFor(function(){ return dialog().open && options().length>0; }, 'Chat-origin Task selector');

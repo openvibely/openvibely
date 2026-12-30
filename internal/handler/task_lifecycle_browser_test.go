@@ -93,9 +93,18 @@ window.addEventListener('DOMContentLoaded', async () => {
    await until(()=>!query('#main-content.htmx-settling'),'archive controls ready');
    check(board.isConnected&&!visible(board),'board was not retained');
    const tabRequests=()=>requests.filter(([path])=>path.startsWith('/tasks/archive?')).length;
+   const checkMenu=id=>{
+     row(id).querySelector('[data-more]').click();
+     const menu=archive('#archive-menu');
+     check(visible(menu)&&menu.offsetWidth<185,'menu should fit its actions');
+     for(const button of menu.querySelectorAll('button')) check(button.offsetWidth===button.parentElement.clientWidth,'menu action width');
+     menu.hidePopover();
+   };
+   checkMenu(match);
    const beforeTabs=tabRequests();
    archive('[data-view="Trash"]').click();
    check(visible(row(trashed))&&location.search.includes('view=trash'),'instant Trash switch');
+   checkMenu(trashed);
    history.back();
    await until(()=>visible(row(match))&&!location.search.includes('view=trash'),'back to Archive');
    history.forward();

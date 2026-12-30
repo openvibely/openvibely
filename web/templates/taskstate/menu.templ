@@ -70,6 +70,7 @@ templ MergePlaceholder(task models.Task, projectID string) {
 
 templ LibraryActions(task models.Task) {
 	{{ owner := fmt.Sprintf(`{"project_id":%q}`, task.ProjectID) }}
+	<li class="ov-menu-rule" role="separator"></li>
 	<li>
 		if task.Pinned {
 			<button type="button" data-task-pin hx-post={ "/tasks/" + task.ID + "/unpin" } hx-vals={ owner } hx-swap="none">Unpin task</button>
