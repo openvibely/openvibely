@@ -617,7 +617,7 @@ func inheritedXChecks(a channel.AccountPolicy, receiver, senders channel.Effecti
 	return edits
 }
 
-var ErrXSenderVerification = errors.New("X connected but inherited senders could not be verified")
+var ErrXSenderVerification = errors.New("X connected but some access list entries could not be verified")
 
 // Both inbound fields may already be enabled by project defaults at OAuth time.
 // Adding existing IDs reuses the normal verification transaction without creating

@@ -394,6 +394,29 @@ func TestBotInstallationDelegation(t *testing.T) {
 			require.NoError(t, err)
 			require.Error(t, db.Authorize(run, action))
 			require.Error(t, env.RunIdentities.RequireChannelTaskProvenance(run, task.ID))
+
+			// Restore access with custom sender and reply lists but an inherited source list.
+			add.IDs, add.Op = ids, "replace"
+			out := nativeList(o.ConnectionID, field, o.Conversation)
+			out.Op = "replace"
+			before, err := changes(true, nativeMode("inbound."+o.TargetKind, "list"), add, out)
+			require.NoError(t, err)
+			require.Empty(t, toggleProjectAccess(t, ctx, r, project, o.ConnectionID, false))
+			require.Error(t, db.Authorize(run, action))
+			require.Empty(t, toggleProjectAccess(t, ctx, r, project, o.ConnectionID, true))
+			after := nativePolicy(t, ctx, db, project, provider)
+			require.Equal(t, before[0].Defaults, after.Defaults)
+			for _, key := range []string{"inbound.sender", "inbound." + o.TargetKind, field} {
+				require.Equal(t, before[0].Accounts[0].Values[key], after.Accounts[0].Values[key], key)
+			}
+			require.Error(t, db.Authorize(run, action), "old grant must stay revoked")
+			live, err := db.Resolve(ctx, project, provider, o.ConnectionID)
+			require.NoError(t, err)
+			o.Assignment = live.Assignment
+			fresh, err := r.authorizeBotAction(ctx, o)
+			require.NoError(t, err)
+			action.Origin = o
+			require.NoError(t, db.Authorize(fresh, action))
 		})
 	}
 }

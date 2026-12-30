@@ -33,7 +33,7 @@ func (r *ChannelMessageRouter) ProjectChannels(ctx context.Context, project stri
 	for _, a := range changes {
 		if a.Active && (a.Provider == "x" || channel.IsBot(a.Provider)) {
 			if err := r.verifyAssignedLists(ctx, project, a.Provider, a.ID); err != nil {
-				warning = "Access saved. Some inherited entries could not be verified. Review Inbound and Outbound."
+				warning = "Access saved. Some access list entries could not be verified. Review Inbound and Outbound."
 			}
 		}
 	}
@@ -43,8 +43,8 @@ func (r *ChannelMessageRouter) ProjectChannels(ctx context.Context, project stri
 	return accounts, warning, nil
 }
 
-// Only verify inherited entries for this account. Adding an existing member
-// uses the permission store's proof path and leaves inheritance intact.
+// A new project grant invalidates both custom and inherited list verification.
+// Re-adding existing members refreshes their proofs without changing the lists.
 func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project, provider, id string) error {
 	change := channel.Changes{Provider: provider}
 	rows, err := r.connections.Permissions(ctx, project, []channel.Changes{change}, false)
@@ -60,7 +60,7 @@ func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project,
 			continue
 		}
 		for field, value := range a.Values {
-			if !value.InheritsList || value.Mode == "off" {
+			if value.Mode == "off" {
 				continue
 			}
 			var missing []channel.Member
