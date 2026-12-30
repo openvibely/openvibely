@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -31,37 +33,31 @@ func archiveExpiry(deleted, now time.Time) (time.Time, string) {
 	return deadline, fmt.Sprintf("%d days", 1+(left-1)/(24*time.Hour))
 }
 
-templ TaskArchive(projects []models.Project, project *models.Project, tasks []models.Task, trash bool) {
+templ TaskArchive(projects []models.Project, project *models.Project, tasks []models.Task, trash bool, fallback map[string]string) {
 	@layout.Base(map[bool]string{true: "Trash", false: "Archive"}[trash], projects, getProjectID(project, nil)) {
-		@TaskArchiveContent(projects, project, tasks, trash)
+		@TaskArchiveContent(project, tasks, trash, fallback)
 	}
 }
 
-templ TaskArchiveContent(projects []models.Project, project *models.Project, tasks []models.Task, trash bool) {
+templ TaskArchiveContent(project *models.Project, tasks []models.Task, trash bool, fallback map[string]string) {
 	{{ projectID := getProjectID(project, nil) }}
 	{{ counts := map[bool]int{} }}
-	{{ names := map[string]string{} }}
-	if projectID == models.AllProjectsID {
-		for _, p := range projects {
-			{{ names[p.ID] = strings.TrimSuffix(p.Name, " · "+layout.TaskServerName(ctx, p.ID)) }}
-		}
-	}
 	for _, t := range tasks {
 		if t.ArchivedAt != nil || t.TrashedAt != nil {
 			{{ counts[t.TrashedAt != nil]++ }}
 		}
 	}
 	<div data-archive-shell={ projectID } class="h-full min-h-0">
-		@archiveView(projectID, tasks, trash, counts, names)
+		@archiveView(projectID, tasks, trash, counts, fallback)
 		<template data-other-view>
-			@archiveView(projectID, tasks, !trash, counts, names)
+			@archiveView(projectID, tasks, !trash, counts, fallback)
 		</template>
 		@archiveStyles()
 		@archiveScript()
 	</div>
 }
 
-templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[bool]int, names map[string]string) {
+templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[bool]int, fallback map[string]string) {
 	{{ boardURL := "/tasks?project_id=" + url.QueryEscape(projectID) }}
 	{{ label := map[bool]string{true: "Trash", false: "Archive"}[trash] }}
 	{{ view := strings.ToLower(label) }}
@@ -123,7 +119,7 @@ templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[
 						{{ now := time.Now() }}
 						for _, t := range tasks {
 							if (t.TrashedAt != nil || t.ArchivedAt != nil) && (t.TrashedAt != nil) == trash {
-								@archiveRow(t, projectID, view, now, names[t.ProjectID])
+								@archiveRow(t, projectID, view, now, fallback[t.ProjectID])
 							}
 						}
 					</tbody>
@@ -179,7 +175,7 @@ templ archiveHeading(label, key string) {
 	</th>
 }
 
-templ archiveRow(t models.Task, projectID, view string, now time.Time, projectName string) {
+templ archiveRow(t models.Task, projectID, view string, now time.Time, fallback string) {
 	{{ date := t.ArchivedAt }}
 	if t.TrashedAt != nil {
 		{{ date = t.TrashedAt }}
@@ -195,7 +191,7 @@ templ archiveRow(t models.Task, projectID, view string, now time.Time, projectNa
 		<td><input type="checkbox" data-check={ t.ID } aria-label={ "Select " + t.Title }/></td>
 		<td><a href={ templ.URL(href) } hx-get={ href } hx-target="#main-content" hx-push-url="true">{ t.Title }</a></td>
 		if projectID == models.AllProjectsID {
-			<td data-col="project" data-label="Project">{ projectName }</td>
+			<td data-col="project" data-label="Project">{ strings.TrimSuffix(cmp.Or(templateui.ProjectLabel(ctx, t.ProjectID), fallback, "Unknown project"), " · "+layout.TaskServerName(ctx, t.ProjectID)) }</td>
 		}
 		if models.IsAggregateProject(projectID) {
 			<td data-col="server" data-label="Server">{ layout.TaskServerName(ctx, t.ProjectID) }</td>

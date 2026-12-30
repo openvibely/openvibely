@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,7 +14,9 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
@@ -442,4 +445,36 @@ func testScheduleQueuedFollowup(t *testing.T, timing string) {
 			require.True(t, schedule.NextRun.Equal(*result.Schedule.NextRun))
 		})
 	}
+}
+
+func TestTaskLifecycleRemoteArchiveProjectLabels(t *testing.T) {
+	hub := &remote.Hub{}
+	t.Cleanup(hub.Shutdown)
+	local := teststores.New(t)
+	env := wireTestHandler(t, remote.Wrap(local.Stores, &remote.Router{Hub: hub}), testHandlerOptions{})
+	env.Handler.SetRemote(hub, nil)
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	p := createProject(t, owner, "Website")
+	for _, action := range []string{"archive", "trash"} {
+		task := createTask(t, owner, p.ID, "Remote "+action, backlog)
+		_, err := owner.taskRepo.SetTaskVisibility(targetOwnerContext(t), p.ID, task.ID, action)
+		require.NoError(t, err)
+	}
+	rec := httptest.NewRecorder()
+	env.Echo.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Mac Mini"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	assertCode(t, rec, http.StatusOK)
+	require.Eventually(t, func() bool { return len(hub.Servers(models.BootstrapUserID)) == 1 }, 5*time.Second, 20*time.Millisecond)
+	check := func(req *http.Request) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		env.Echo.ServeHTTP(rec, req)
+		assertCode(t, rec, http.StatusOK)
+
+		require.Equal(t, 2, strings.Count(rec.Body.String(), `data-label="Project">Website</td>`))
+		require.Equal(t, 2, strings.Count(rec.Body.String(), `data-label="Server">Mac Mini</td>`))
+	}
+	check(serversRequest(http.MethodGet, "/tasks/archive?project_id="+models.AllProjectsID, nil))
+	task := createTask(t, env.Handler, "default", "Local report", backlog)
+	postTaskLifecycle(t, env.Echo, task, "archive")
+	check(serversRequest(http.MethodPost, "/tasks/archive/restore", url.Values{"project_id": {models.AllProjectsID}, "task_id": {task.ID}, "view": {"archive"}}))
 }

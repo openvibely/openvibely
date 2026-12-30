@@ -12,8 +12,10 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
@@ -37,7 +39,7 @@ func (h *Handler) TaskArchive(c echo.Context) error {
 	fragment := isHTMX(c) || c.Request().Method == http.MethodPost
 	var projects []models.Project
 	var err error
-	if !fragment || id == "" || id == models.AllProjectsID {
+	if !fragment || id == "" {
 		projects, err = h.projectSvc.ListSelectorOptions(ctx)
 		if err != nil {
 			return err
@@ -70,10 +72,49 @@ func (h *Handler) TaskArchive(c echo.Context) error {
 	}
 	tasks = append(tasks, deleted...)
 	trash := c.FormValue("view") == "trash"
-	if fragment {
-		return render(c, http.StatusOK, pages.TaskArchiveContent(projects, project, tasks, trash))
+	var fallback map[string]string
+	// Bulk actions send the workspace in the form instead of the query string.
+	if id == models.AllProjectsID {
+		c.SetRequest(c.Request().WithContext(layout.WithWorkspaceProject(ctx, id)))
+		fallback = h.archiveMissingProjects(ctx, tasks)
 	}
-	return render(c, http.StatusOK, pages.TaskArchive(projects, project, tasks, trash))
+	if fragment {
+		return render(c, http.StatusOK, pages.TaskArchiveContent(project, tasks, trash, fallback))
+	}
+	return render(c, http.StatusOK, pages.TaskArchive(projects, project, tasks, trash, fallback))
+}
+
+// The nonblocking project catalog can lag the first task read after connecting.
+// Only query servers with missing labels, once each for both tabs.
+func (h *Handler) archiveMissingProjects(ctx context.Context, tasks []models.Task) map[string]string {
+	hub := h.remoteHub()
+	if hub == nil {
+		return nil
+	}
+	known := make(map[string]bool)
+	for _, server := range h.remoteServerGroups(ctx) {
+		for _, project := range server.Projects {
+			known[project.ID] = true
+		}
+	}
+	labels := make(map[string]string)
+	seen := make(map[string]bool)
+	for _, task := range tasks {
+		server, ok := remoteid.ServerOf(task.ProjectID)
+		if !ok || known[task.ProjectID] || seen[server] {
+			continue
+		}
+		seen[server] = true
+		var projects []models.Project
+		var readErr error
+		if err := hub.Read(ctx, server, "Projects", "ListSelectorOptions", nil, &projects, &readErr); err != nil || readErr != nil {
+			continue
+		}
+		for _, p := range projects {
+			labels[p.ID] = p.Name
+		}
+	}
+	return labels
 }
 
 type taskLifecycleArgs struct {
