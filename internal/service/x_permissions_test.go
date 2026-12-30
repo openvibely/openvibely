@@ -146,3 +146,105 @@ func TestXPermissionsExistingAllowAllSender(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, listening)
 }
+
+func TestXPermissionsDefaultsWithAllListsOverridden(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, auth, p, _ := setupXServiceTestWithStores(t, env)
+	ctx, x, api, first, token := setupXGrant(t, env, base, p.ID, time.Hour)
+	x.router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	second := first
+	second.C.ID, second.C.Account, second.C.Revision = "second", "22", 0
+	second.Token = x.seal(grantLabel(second.C), token)
+	require.NoError(t, x.db.XCommit(ctx, p.ID, second, false, false))
+
+	version := ""
+	apply := func(save bool, edits ...channel.Edit) (channel.Snapshot, error) {
+		rows, err := x.router.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x", Version: version, Edits: edits}}, save)
+		if err != nil {
+			return channel.Snapshot{}, err
+		}
+		version = rows[0].Version
+		return rows[0], nil
+	}
+	_, err := apply(false)
+	require.NoError(t, err)
+	api.Hook = func(req *http.Request) (int, string) {
+		if req.URL.Path == "/2/users/88" {
+			return 200, `{"data":{"id":"88","username":"alice"}}`
+		}
+		return 0, ""
+	}
+	var overrides, defaults []channel.Edit
+	for _, key := range []string{"inbound.sender", "outbound.user", "outbound.public"} {
+		m := channel.Member{ID: "77"}
+		if key == "inbound.sender" {
+			m.RunAs = models.BootstrapUserID
+		}
+		defaults = append(defaults, channel.Edit{Field: key, IDs: []string{""}, Op: "add", Members: []channel.Member{m}})
+		m.ID = "88"
+		overrides = append(overrides, channel.Edit{Field: key, IDs: []string{first.C.ID, second.C.ID}, Op: "replace", Members: []channel.Member{m}})
+	}
+	before, err := apply(true, overrides...)
+	require.NoError(t, err)
+	require.Len(t, before.Accounts, 2)
+	checkDefaults := func(s channel.Snapshot) {
+		t.Helper()
+		for i, edit := range defaults {
+			require.Equal(t, edit.Members, s.Defaults[edit.Field].Members)
+			require.Empty(t, s.Defaults[edit.Field].UnverifiedIDs)
+			for _, a := range s.Accounts {
+				require.False(t, a.Values[edit.Field].InheritsList)
+				require.Equal(t, overrides[i].Members, a.Values[edit.Field].Members)
+			}
+		}
+	}
+	lookups := 0
+	fail := true
+	api.Hook = func(req *http.Request) (int, string) {
+		if req.URL.Path == "/2/users/77" {
+			lookups++
+			if fail {
+				return 404, `{}`
+			}
+		}
+		return 0, ""
+	}
+	// Bypassing the service lookup must not permit an unverified default.
+	_, err = env.ChannelConnections.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x", Version: version, Edits: defaults}}, true)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	preview, err := apply(false, defaults...)
+	require.NoError(t, err)
+	checkDefaults(preview)
+	require.Zero(t, lookups)
+	_, err = apply(true, defaults...)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	unchanged, err := apply(false)
+	require.NoError(t, err)
+	require.Equal(t, before.Version, unchanged.Version)
+	require.Empty(t, unchanged.Defaults["inbound.sender"].Members)
+	fail = false
+	lookups = 0
+	_, err = apply(true, defaults...)
+	require.NoError(t, err)
+	require.Equal(t, len(defaults), lookups)
+	saved, err := apply(false)
+	require.NoError(t, err)
+	checkDefaults(saved)
+	_, err = auth.ResolveApplicationUser(ctx, p.ID, "77")
+	require.ErrorIs(t, err, persistence.ErrProjectDenied)
+
+	// Only an account that opts back in should bind the saved sender.
+	reset := channel.Edit{IDs: []string{second.C.ID}, Field: "inbound.sender", Op: "reset_list"}
+	fail = true
+	_, err = apply(true, reset)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	fail = false
+	joined, err := apply(true, reset)
+	require.NoError(t, err)
+	for _, a := range joined.Accounts {
+		require.Equal(t, a.ID == second.C.ID, a.Values[reset.Field].InheritsList)
+	}
+	user, err := auth.ResolveApplicationUser(ctx, p.ID, "77")
+	require.NoError(t, err)
+	require.Equal(t, models.BootstrapUserID, user)
+}
