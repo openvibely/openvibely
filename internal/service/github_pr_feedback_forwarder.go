@@ -163,7 +163,9 @@ func (f *GitHubPRFeedbackForwarder) forwardAuthorizedFeedback(ctx context.Contex
 			// An unmapped sender may be eligible for issue scans. Skip their
 			// feedback without blocking mapped reviewers later in the batch.
 			// The queue transaction rechecks the binding before admission.
-			if source, _ := models.GitHubFeedbackExecutionFromContext(ctx); source.RequireIdentity || models.RequiredReviewerIdentity(ctx) {
+			source, _ := models.GitHubFeedbackExecutionFromContext(ctx)
+			requireIdentity := source.RequireIdentity || models.RequiredReviewerIdentity(ctx)
+			if requireIdentity {
 				if _, err := f.authRepo.ResolveReviewerIdentity(ctx, projectID, host, item.AuthorUserID, author); errors.Is(err, persistence.ErrProjectDenied) {
 					result.SkippedUnauthorized++
 					continue
@@ -194,6 +196,12 @@ func (f *GitHubPRFeedbackForwarder) forwardAuthorizedFeedback(ctx context.Contex
 				}
 			}
 			recorded, err := f.feedbackRepo.RecordForwardedAndQueue(ctx, feedbackRecord, queued)
+			// Without a reviewer precheck the queue is the first place we compare
+			// the saved ID. A mismatch after a successful precheck still aborts.
+			if !requireIdentity && errors.Is(err, persistence.ErrGitHubReviewerMismatch) {
+				result.SkippedUnauthorized++
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}

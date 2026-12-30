@@ -95,8 +95,11 @@ func (r *GitHubPRFeedbackRepo) RecordForwardedAndQueue(ctx context.Context, feed
 		if err != nil {
 			return err
 		}
-		if !reviewerAllowed || sender.GitHubID > 0 && (sender.GitHubID != feedback.AuthorUserID || !strings.EqualFold(sender.GitHubScope, feedback.ProviderHost)) {
+		if !reviewerAllowed {
 			return persistence.ErrProjectDenied
+		}
+		if sender.GitHubID > 0 && (sender.GitHubID != feedback.AuthorUserID || !strings.EqualFold(sender.GitHubScope, feedback.ProviderHost)) {
+			return persistence.ErrGitHubReviewerMismatch
 		}
 		var reviewer *models.GitHubReviewerIdentity
 		source, _ := models.GitHubFeedbackExecutionFromContext(ctx)

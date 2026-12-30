@@ -29,3 +29,13 @@ func TestProviderNameConflictRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestGitHubReviewerMismatchRoundTrip(t *testing.T) {
+	for _, original := range []error{persistence.ErrGitHubReviewerMismatch, persistence.ErrProjectDenied} {
+		code, message := errorCode(original)
+		received := resultError(Result{Code: code, Error: message})
+		if received != original || !errors.Is(received, persistence.ErrProjectDenied) {
+			t.Fatalf("unexpected denial after transport: %v became %v", original, received)
+		}
+	}
+}
