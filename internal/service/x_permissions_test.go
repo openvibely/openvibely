@@ -2,6 +2,8 @@ package service
 
 import (
 	"net/http"
+	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -247,4 +249,100 @@ func TestXPermissionsDefaultsWithAllListsOverridden(t *testing.T) {
 	user, err := auth.ResolveApplicationUser(ctx, p.ID, "77")
 	require.NoError(t, err)
 	require.Equal(t, models.BootstrapUserID, user)
+}
+
+func TestXPermissionsActivateInheritedSenders(t *testing.T) {
+	for _, tc := range []struct{ name, receiver, sender string }{
+		{"enable receiver", "off", "list"},
+		{"enable senders", "all", "off"},
+		{"inherit both on connect", "all", "list"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := teststores.New(t)
+			_, base, _, _, p, _ := setupXServiceTestWithStores(t, env)
+			ctx, x, api, first, _ := setupXGrant(t, env, base, p.ID, time.Hour)
+			x.router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+			apply := func(version string, save bool, edits ...channel.Edit) (channel.Snapshot, error) {
+				rows, err := x.router.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x", Version: version, Edits: edits}}, save)
+				if err != nil {
+					return channel.Snapshot{}, err
+				}
+				return rows[0], nil
+			}
+			read := func() channel.Snapshot {
+				t.Helper()
+				s, err := apply("", false)
+				require.NoError(t, err)
+				return s
+			}
+			const senders = "inbound.sender"
+			const receiver = "inbound.account"
+			members := []channel.Member{{ID: "77", RunAs: models.BootstrapUserID}}
+			_, err := apply(read().Version, true, nativeMode(receiver, tc.receiver), nativeMode(senders, tc.sender),
+				channel.Edit{IDs: []string{""}, Field: senders, Op: "add", Members: members},
+				channel.Edit{IDs: []string{first.C.ID}, Field: receiver, Op: "mode", Mode: "all"},
+				channel.Edit{IDs: []string{first.C.ID}, Field: senders, Op: "mode", Mode: "list"})
+			require.NoError(t, err)
+			var lookups atomic.Int32
+			var fail atomic.Bool
+			api.Hook = func(req *http.Request) (int, string) {
+				if req.URL.Path == "/2/users/77" {
+					lookups.Add(1)
+					if req.Header.Get("Authorization") != "Bearer access-22" {
+						t.Error("lookup used the wrong account")
+					}
+					if fail.Load() {
+						return 404, `{}`
+					}
+				}
+				return 0, ""
+			}
+			link, err := x.Begin(ctx, p.ID, "browser", XConnect{Client: "app", AppCap: 500, Cap: 100, Estimate: 1, XOptions: XOptions{Intake: true, AutomationConsent: true}})
+			require.NoError(t, err)
+			u, err := url.Parse(link)
+			require.NoError(t, err)
+			api.Bind("22", u.Query().Get("code_challenge"))
+			second, err := x.Callback(ctx, "browser", "127.0.0.1:9111", u.Query().Get("state"), "22")
+			require.NoError(t, err)
+			check := func(active bool) {
+				t.Helper()
+				for id, want := range map[string]bool{first.C.ID: true, second: active} {
+					on, err := x.db.XListening(ctx, id)
+					require.NoError(t, err)
+					require.Equal(t, want, on, id)
+				}
+			}
+			if tc.receiver == "off" || tc.sender == "off" {
+				before := read()
+				check(false)
+				edits := []channel.Edit{{IDs: []string{second}, Field: senders, Op: "mode", Mode: "all"}}
+				if tc.receiver == "off" {
+					edits = []channel.Edit{nativeList(second, receiver, "22"), {IDs: []string{second}, Field: receiver, Op: "mode", Mode: "list"}}
+				}
+				preview, err := apply(before.Version, false, edits...)
+				require.NoError(t, err)
+				require.Empty(t, preview.Defaults[senders].UnverifiedIDs)
+				require.Zero(t, lookups.Load())
+				check(false)
+				fail.Store(true)
+				_, err = apply(before.Version, true, edits...)
+				require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+				require.Equal(t, before.Version, read().Version)
+				check(false)
+				fail.Store(false)
+				lookups.Store(0)
+				_, err = apply(before.Version, true, edits...)
+				require.NoError(t, err)
+			}
+			check(true)
+			require.EqualValues(t, 1, lookups.Load())
+			saved := read()
+			require.Equal(t, members, saved.Defaults[senders].Members)
+			require.Equal(t, tc.sender, saved.Defaults[senders].Mode)
+			for _, a := range saved.Accounts {
+				require.True(t, a.Values[senders].InheritsList)
+				require.Empty(t, a.Values[senders].UnverifiedIDs)
+			}
+		})
+	}
 }

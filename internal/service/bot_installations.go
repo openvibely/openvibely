@@ -396,13 +396,22 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 				staged[""][field] = v.Rule
 			}
 			for field, v := range a.Values {
-				if !v.InheritsList && s.Fields[field].List {
-					staged[a.ID][field] = channel.Rule{Members: append([]channel.Member{}, v.Members...)}
+				if !s.Fields[field].List {
+					continue
 				}
+				var own channel.Rule
+				if !v.InheritsList {
+					own.Members = append([]channel.Member{}, v.Members...)
+				}
+				if !v.InheritsMode {
+					own.Mode = v.Mode
+				}
+				staged[a.ID][field] = own
 			}
+			checkInbound := false
 			for i, e := range change.Edits {
 				f := s.Fields[e.Field]
-				if !f.List || e.Op == "mode" {
+				if !f.List || (e.Op == "mode" && !isX) {
 					continue
 				}
 				id := a.ID
@@ -416,7 +425,18 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 				if err := staged.Apply(id, e, f); err != nil {
 					return ctx, err
 				}
-				if e.Op == "remove" || (id == "" && !before.InheritsList) {
+				// Enabling a receiver or switching modes can activate an unchanged sender list.
+				if isX && (e.Field == "inbound.account" || e.Field == "inbound.sender") {
+					switch e.Op {
+					case "mode", "defaults":
+						checkInbound = checkInbound || id != "" || before.InheritsMode
+					case "add", "replace", "reset_list":
+						if e.Field == "inbound.account" && (id != "" || before.InheritsList) {
+							checkInbound = true
+						}
+					}
+				}
+				if e.Op == "mode" || e.Op == "remove" || (id == "" && !before.InheritsList) {
 					continue
 				}
 				members := e.Members
@@ -435,18 +455,9 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 						continue
 					}
 					if isX {
-						// Account fields are verified against the OAuth subject in the transaction.
-						if a.XAccount == "" {
-							continue
-						}
-						if e.Field == "inbound.account" || e.Field == "outbound.account" {
-							proofs[proof] = true
-							continue
-						}
-						if err := r.xAccounts.validatePermissionUser(ctx, project, a, e.Field, m.ID, save); err != nil {
+						if err := r.xAccounts.verifyPermissionMember(ctx, project, a, proof, save, proofs); err != nil {
 							return ctx, err
 						}
-						proofs[proof] = true
 						continue
 					}
 					if bot == nil {
@@ -468,6 +479,18 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 						return ctx, channel.ErrInvalidPolicy
 					}
 					proofs[proof] = true
+				}
+			}
+			if checkInbound {
+				receiver := staged.Resolve(a.ID, "inbound.account", s.Fields["inbound.account"])
+				senders := staged.Resolve(a.ID, "inbound.sender", s.Fields["inbound.sender"])
+				for _, e := range inheritedXChecks(a, receiver, senders) {
+					for _, m := range e.Members {
+						proof := channel.BotProof{Connection: a.ID, Field: e.Field, ID: m.ID, Revision: a.Revision}
+						if err := r.xAccounts.verifyPermissionMember(ctx, project, a, proof, save, proofs); err != nil {
+							return ctx, err
+						}
+					}
 				}
 			}
 		}

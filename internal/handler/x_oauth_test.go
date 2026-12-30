@@ -30,6 +30,9 @@ func TestXOAuthAccountsHTTP(t *testing.T) {
 func TestXPermissionSenderBrowser(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "permissions browser")
 }
+func TestXOAuthInheritedSenderFailure(t *testing.T) {
+	testXHTTP(t, "http://127.0.0.1:9111", "sender verification")
+}
 func TestXSettingsAssignments(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "settings")
 }
@@ -94,6 +97,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	var rotated atomic.Bool
 	var newStreams atomic.Int32
 	api.Hook = func(req *http.Request) (int, string) {
+		if failure == "sender verification" && req.URL.Path == "/2/users/77" && req.Header.Get("Authorization") == "Bearer access-22" {
+			return 404, `{}`
+		}
 		if req.URL.Path == "/2/media/upload/initialize" {
 			return 400, `{}`
 		}
@@ -162,7 +168,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		}
 		req := httptest.NewRequest(method, origin+"/channels/x/"+path, strings.NewReader(body)).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/json")
-		if (failure == "settings" || failure == "reload failed") && strings.HasPrefix(path, "oauth/callback") && status == 200 {
+		if (failure == "settings" || failure == "reload failed" || failure == "sender verification") && strings.HasPrefix(path, "oauth/callback") && status == 200 {
 			req.Header.Set("Accept", "text/html")
 		}
 		if cookie != nil {
@@ -210,6 +216,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 			require.NoError(t, m.Shutdown(ctx))
 		}
 		callback := call(cb, "", cookie, 200)
+		if failure == "sender verification" && id == "22" {
+			require.Contains(t, callback.Body.String(), `"status":"sender_verification_failed"`)
+		}
 		if failure == "reload failed" {
 			accounts, err := h.xAccounts.List(ctx, p.ID)
 			require.NoError(t, err)
@@ -228,6 +237,29 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}
 	requested := []string{"tweet.write", "media"}
 	connect("11", "", requested)
+	if failure == "sender verification" {
+		changes := []channel.Changes{{Provider: "x"}}
+		rows, err := router.Permissions(ctx, p.ID, changes, false)
+		require.NoError(t, err)
+		changes[0].Version = rows[0].Version
+		changes[0].Edits = []channel.Edit{
+			{IDs: []string{""}, Field: "inbound.account", Op: "mode", Mode: "all"},
+			{IDs: []string{""}, Field: "inbound.sender", Op: "mode", Mode: "list"},
+			{IDs: []string{""}, Field: "inbound.sender", Op: "add", Members: []channel.Member{{ID: "77", RunAs: models.BootstrapUserID}}},
+		}
+		_, err = router.Permissions(ctx, p.ID, changes, true)
+		require.NoError(t, err)
+		connect("22", "", requested)
+		accounts, err := h.xAccounts.List(ctx, p.ID)
+		require.NoError(t, err)
+		require.Len(t, accounts, 2)
+		for _, a := range accounts {
+			listening, err := db.XListening(ctx, a.Connection.ID)
+			require.NoError(t, err)
+			require.Equal(t, a.Connection.Account == "11", listening)
+		}
+		return
+	}
 	if failure == "permissions browser" {
 		chrome := findChromeForBrowserTest(t)
 		if chrome == "" || testing.Short() {
