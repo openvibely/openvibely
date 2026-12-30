@@ -558,6 +558,31 @@ func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
 			document.querySelector('#chat-page-root')?.dataset.projectId === 'local-one' &&
 			!document.querySelector('#chat-form')?.inert && document.querySelector('#message-input')?.value === 'Keep this local draft')`, "true")
 	})
+	runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id=local-one", "chat-attachment-ownership", func(b *composerFocusCDP) {
+		waitReady := func(project string) {
+			b.waitFor("conversation", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, project)
+			b.waitFor("ready for retention", `String(document.querySelector('#chat-form')?.dataset.destinationCatalogPending === 'false' && !document.querySelector('[data-transcript-hydrating], .htmx-settling'))`, "true")
+		}
+		waitReady("local-one")
+		b.evaluate(`window.localForm = document.querySelector('#chat-form');
+            document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'},bubbles:true}));'selected'`)
+		waitReady(remoteID)
+		b.evaluate(`window.cloudForm = document.querySelector('#chat-form');
+            cloudForm.elements.attachment_session_id.value = 'cloud-unsent';
+            cloudForm.querySelector('[id$="-attachments-list"]').innerHTML = '<div data-pending-attachment="true" data-pending-attachment-filename="notes.txt"></div>';
+            saveChatPendingAttachmentState(cloudForm); history.back(); 'back'`)
+		waitReady("local-one")
+		require.Equal(t, "true", b.evaluate(`String(document.querySelector('#chat-form') === localForm && cloudForm.isConnected)`))
+		// Simulate acceptance of the restored Local form's attachment session.
+		b.evaluate(`localForm.elements.attachment_session_id.value = 'local-sent';
+            localForm.dispatchEvent(new CustomEvent('htmx:afterRequest', {detail:{elt:localForm,successful:true,
+                xhr:{status:200,responseText:'accepted',getResponseHeader:()=>null,_chatSubmittedAttachmentSession:'local-sent'}}}));'sent'`)
+		require.Empty(t, b.evaluate(`localForm.elements.attachment_session_id.value`))
+		b.evaluate(`history.forward();'forward'`)
+		waitReady(remoteID)
+		require.Equal(t, "cloud-unsent", b.evaluate(`document.querySelector('#chat-form').elements.attachment_session_id.value`))
+		require.Equal(t, "notes.txt", b.evaluate(`document.querySelector('#chat-form [data-pending-attachment]')?.dataset.pendingAttachmentFilename || ''`))
+	})
 }
 
 func TestBrowserFunctional_LocalChatHidesSoleServer(t *testing.T) {

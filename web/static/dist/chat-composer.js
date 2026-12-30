@@ -1368,8 +1368,8 @@
 					return true;
 				};
 
-			// Clear attachments function (registered on window for onclick handlers)
-				window[clearFuncName] = function() {
+				// Retained Chat forms can share an ID. Clear only this composer's session.
+				function clearAttachments() {
 					attachmentUploadGeneration++;
                     uploadJobs.get(uploadKey)?.controller?.abort();
                     uploadJobs.delete(uploadKey);
@@ -1388,7 +1388,9 @@
 						delete window._chatPendingAttachmentStates[attachmentStateKey];
 						try { sessionStorage.removeItem(workspacePrefix + attachmentStateKey); } catch (_) {}
 					}
-				};
+				}
+				// New Task also resets attachments from outside the composer.
+				if (formId === 'task-thread-form') window[clearFuncName] = clearAttachments;
 				window.restoreChatPendingAttachmentState(form);
                 function newUploadID() {
                     return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -1558,7 +1560,7 @@
 				}
 			// Wire up the Clear All button
 			if (clearBtn) {
-				clearBtn.addEventListener('click', window[clearFuncName]);
+				clearBtn.addEventListener('click', clearAttachments);
 			}
 
 						// Keyboard submission and message history navigation
@@ -2834,7 +2836,7 @@
 										refreshPrimaryActionForInput();
 									}
 									acceptSubmittedPastes(request._chatSubmittedPayload);
-									if (!request._chatSubmittedPayload?.mini && sessionInput && sessionInput.value === submittedAttachmentSession && window[clearFuncName]) window[clearFuncName]();
+									if (!request._chatSubmittedPayload?.mini && sessionInput && sessionInput.value === submittedAttachmentSession) clearAttachments();
 								}
 						} else if (completedIntent === 'steer' && !request._chatSubmittedFallbackFromSteer && submittedMessage.trim() !== '' && request.status === 409) {
 							replayAsNormal = true;
