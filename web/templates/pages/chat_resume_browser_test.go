@@ -20,10 +20,11 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-reopen-clear", "attachment-picker-clear", "attachment-initial-retry", "attachment-initial-evicted", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "sidebar-local", "sidebar-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-reopen-clear", "attachment-picker-clear", "attachment-initial-retry", "attachment-initial-evicted", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
-			cached := mode == "cached-local" || mode == "cached-remote"
+			sidebar := strings.HasPrefix(mode, "sidebar-")
+			cached := sidebar || mode == "cached-local" || mode == "cached-remote"
 			movingDraft := mode == "draft-reload" || mode == "draft-back"
 			existingDraft := mode == "existing-reload" || mode == "existing-back" || mode == "existing-conflict"
 			pickerClear := mode == "attachment-picker-clear"
@@ -54,6 +55,15 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				ctx := layout.WithSharedProjects(layout.WithUIPreferences(layout.WithDesktopMode(context.Background(), true), layout.UIPreferences{PinnedProjectIDs: []string{groupID}}), []layout.SharedProject{group})
 				// Match the handler context used when refreshing the composer catalog.
 				ctx = templateui.WithProjectNames(ctx, projects)
+				if sidebar {
+					ctx = context.WithValue(ctx, layout.TaskPaneTemplateKey{}, TaskPaneTemplate())
+					if r.URL.Path == "/tasks/t1" {
+						task := &models.Task{ID: "t1", ProjectID: "local-one", Title: "Local task", Status: models.StatusCompleted, Category: models.CategoryCompleted}
+						thread := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
+						_ = TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil, thread).Render(components.WithTaskPane(ctx), w)
+						return
+					}
+				}
 				if r.URL.Path == "/start" {
 					ctx = context.WithValue(ctx, layout.TaskPaneTemplateKey{}, TaskPaneTemplate())
 					_ = layout.Base("Start", projects, groupID).Render(ctx, w)
@@ -185,11 +195,13 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+"/seed", "chat-resume", func(b *composerFocusCDP) {
 				selected := "local-one"
-				if mode == "cold-remote" || mode == "remote" || mode == "cached-remote" {
+				if mode == "cold-remote" || mode == "remote" || mode == "cached-remote" || mode == "sidebar-remote" {
 					selected = remoteID
 				}
 				b.waitFor("seed page ready", `document.title`, "Seed conversation")
-				b.evaluate(fmt.Sprintf(`localStorage.setItem(%q, %q); 'seeded'`, "ov.composer.destination."+groupID, selected))
+				if mode != "sidebar-local" {
+					b.evaluate(fmt.Sprintf(`localStorage.setItem(%q, %q); 'seeded'`, "ov.composer.destination."+groupID, selected))
+				}
 				if mode == "independent-tabs" {
 					b.evaluate(`localStorage.setItem('chat-draft-local-one','unrelated saved text');'seeded'`)
 				}
@@ -266,18 +278,38 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				if mode == "local" || mode == "remote" || cached {
-					expected := "local-one"
-					if mode == "remote" || mode == "cached-remote" {
-						expected = remoteID
+					b.waitFor("existing conversation restored", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, selected)
+					if sidebar {
+						b.waitFor("hydrated Chat", `String(!!document.querySelector('#chat-messages:not([data-transcript-hydrating])'))`, "true")
+						b.evaluate(`window.oldMessages = document.getElementById('chat-messages');
+                            window.oldEditor = document.querySelector('#chat-form ov-editor');
+                            window.sameChat = () => oldMessages === document.getElementById('chat-messages') &&
+                                oldEditor === document.querySelector('#chat-form ov-editor') && oldMessages.clientHeight > 0;
+                            window.taskLink = document.createElement('a');
+                            taskLink.dataset.taskListRow = 't1';
+                            taskLink.dataset.taskOwnerProject = 'local-one';
+                            taskLink.href = '/tasks/t1?project_id=` + groupID + `';
+                            document.body.append(taskLink); 'ready'`)
+						for visit := 1; visit <= 2; visit++ {
+							b.evaluate(`taskLink.click(); 'leave'`)
+							b.waitFor("opened task pane", `String(!!document.querySelector('[data-workspace-tab-host] [data-task-workspace-root]'))`, "true")
+							require.Equal(t, "true", b.evaluate(`String(oldEditor.isConnected && !oldEditor.getClientRects().length)`))
+							// Check the same click turn, before any server response can arrive.
+							require.Equal(t, "true", b.evaluate(`document.querySelector('a[data-nav-base="/chat"]').click(); String(sameChat())`))
+							b.waitFor("committed Chat URL", `location.pathname + '?' + new URLSearchParams(location.search).get('project_id')`, "/chat?"+selected)
+							b.waitFor("settled Chat", `String(!document.querySelector('#main-content.htmx-settling'))`, "true")
+							require.Equal(t, "true", b.evaluate(`String(sameChat())`))
+							require.Equal(t, int32(1+visit), requests.Load())
+						}
+						return
 					}
-					b.waitFor("existing conversation restored", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, expected)
 					if cached {
 						b.evaluate(`window.openVibelyNavigate('/chat?project_id=` + groupID + `').then(()=>window.groupReopened=true);'reopen'`)
 						b.waitFor("group page reopened", `String(window.groupReopened)`, "true")
-						b.waitFor("cached conversation commits URL", `new URLSearchParams(location.search).get('project_id')`, expected)
+						b.waitFor("cached conversation commits URL", `new URLSearchParams(location.search).get('project_id')`, selected)
 						b.evaluate(`setTimeout(()=>window.resumeSettled=true,700);'settle'`)
 						b.waitFor("restoration settled", `String(window.resumeSettled)`, "true")
-						b.waitFor("conversation remains mounted", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, expected)
+						b.waitFor("conversation remains mounted", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, selected)
 						if got := requests.Load(); got != 2 {
 							t.Fatalf("expected two conversation navigations, got %d", got)
 						}

@@ -267,7 +267,8 @@
         const project = view.querySelector('#shared-chat-project')?.value || view.dataset.projectId;
         const threadKey = cache?.threadKey(project, chat ? 'chat' : view.dataset.taskId) || id;
         const sharedForm = view.querySelector('#shared-chat-form');
-        rendered.set(id, {...park(main), sharedForm, threadKey, time:Date.now()});
+        const chatPicker = view.querySelector('#chat-form-project-select');
+        rendered.set(id, {...park(main), sharedForm, chatPicker, threadKey, time:Date.now()});
         trimRendered();
     }
     setInterval(trimRendered, 60000);
@@ -682,6 +683,26 @@
         detail.shouldSwap = true;
         setTimeout(() => target.remove(), 0);
     }
+    // The sidebar links to the workspace, while live conversations belong to
+    // individual copies. Resolve a warm link before HTMX chooses its request URL.
+    document.addEventListener('htmx:configRequest', ({detail}) => {
+        if (detail.verb !== 'get' || detail.elt?.dataset.navBase !== '/chat' || detail.target?.id !== 'main-content') return;
+        const url = new URL(detail.path, location.href);
+        const scope = url.searchParams.get('project_id');
+        const copies = window.openVibelySharedProjects?.[scope];
+        if (!copies || url.searchParams.has('chat_project')) return;
+        let selected;
+        try { selected = localStorage.getItem('ov.composer.destination.' + scope); } catch (_) { return; }
+        trimRendered();
+        for (const copy of copies) {
+            url.searchParams.set('project_id', copy);
+            const picker = rendered.get(key(url))?.chatPicker;
+            if (!picker || picker.dataset.destinationScope !== scope || (selected || picker.dataset.defaultDestination) !== copy) continue;
+            if (picker.form.dataset.destinationOffline === 'true') return;
+            detail.path = url.pathname + url.search;
+            return;
+        }
+    });
     window.showCachedThreadNavigation = function (detail) {
         if (detail.requestConfig?.verb !== 'get') return;
         const main = detail.target;
