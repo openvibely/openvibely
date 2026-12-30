@@ -620,8 +620,13 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 		b.evaluate(`document.querySelector('[data-task-list-group="Backlog"]').open=true; 'open backlog'`)
 
 		b.waitFor("drag rows loaded", `String(!!document.querySelector('[data-task-list-row="drag-b"]'))`, "true")
-		b.evaluate(`document.querySelector('[data-task-list-row="drag-a"]').dispatchEvent(new MouseEvent('mouseover',{bubbles:true})); 'hover first'`)
-		b.waitFor("first preview opens", `document.querySelector('.task-list-hovercard:not([hidden]) strong')?.textContent || ''`, "First task")
+		// Check in the same event turn so a dwell timer cannot pass during a fast sweep.
+		if got := b.evaluate(`(() => {
+			document.querySelector('[data-task-list-row="drag-a"]').dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+			return document.querySelector('.task-list-hovercard:not([hidden]) strong')?.textContent || 'no preview';
+		})()`); got != "First task" {
+			t.Fatalf("preview immediately on entering the list = %q", got)
+		}
 		b.waitFor("interactive preview meets panel edge and bridges the gutter", `(()=>{
 			const card=document.querySelector('.task-list-hovercard');
 			const edge=document.querySelector('#task-list-panel').getBoundingClientRect().right;

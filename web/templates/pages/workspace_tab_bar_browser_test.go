@@ -1152,7 +1152,7 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 		}
 		if deletedSide == "sidebar-hover" {
 			const hidden = `String(document.querySelector('.task-list-hovercard').hidden)`
-			// A quick click must cancel the 450ms preview even if the pointer stays put.
+			// A quick click must dismiss the preview even if the pointer stays put.
 			b.click(`[data-task-list-row=left]`)
 			b.waitFor("left task", `location.pathname`, "/tasks/left")
 			require.Equal(t, "true", b.evaluateAwait(`new Promise(resolve => setTimeout(() => resolve(`+hidden+`), 650))`))

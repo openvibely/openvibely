@@ -1149,19 +1149,19 @@ templ TaskListPanel(currentProjectID string) {
 			hoverCard.setAttribute('aria-label', 'Task preview');
 			hoverCard.hidden = true;
 			document.body.appendChild(hoverCard);
-			var hoverTimer = null, hoverRow = null;
+			var hoverDismissTimer = null, hoverRow = null;
 			function hideHoverCard() {
-                clearTimeout(hoverTimer);
+                clearTimeout(hoverDismissTimer);
                 hoverRow?.removeAttribute('data-peek');
                 hoverRow = null;
                 hoverCard.hidden = true;
             }
             function leavePreview() {
-                if (hoverCard.hidden) { hideHoverCard(); return; }
-                clearTimeout(hoverTimer);
-                hoverTimer = setTimeout(hideHoverCard, 120);
+                if (hoverCard.hidden) return;
+                clearTimeout(hoverDismissTimer);
+                hoverDismissTimer = setTimeout(hideHoverCard, 120);
             }
-            hoverCard.addEventListener('mouseenter', function() { clearTimeout(hoverTimer); });
+            hoverCard.addEventListener('mouseenter', function() { clearTimeout(hoverDismissTimer); });
             hoverCard.addEventListener('mouseleave', leavePreview);
             document.addEventListener('keydown', function(event) { if (event.key === 'Escape') hideHoverCard(); });
             window.addEventListener('resize', hideHoverCard);
@@ -1229,15 +1229,11 @@ templ TaskListPanel(currentProjectID string) {
                 syncSplitHover(row);
                 if (window.isDragging) { hideHoverCard(); return; }
 				if (!row) { leavePreview(); return; }
-                if (row === hoverRow) {
-                    if (!hoverCard.hidden) clearTimeout(hoverTimer);
-                    return;
-                }
-                clearTimeout(hoverTimer);
+                clearTimeout(hoverDismissTimer);
+                if (row === hoverRow) return;
                 hoverRow?.removeAttribute('data-peek');
                 hoverRow = row;
-                if (!hoverCard.hidden) showHoverCard(row);
-				else hoverTimer = setTimeout(function() { if (hoverRow === row && row.isConnected) showHoverCard(row); }, 450);
+                showHoverCard(row);
 			});
 			groups.addEventListener('mouseleave', function() { syncSplitHover(null); leavePreview(); });
 			groups.addEventListener('scroll', function(e) {
