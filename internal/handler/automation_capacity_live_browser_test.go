@@ -104,6 +104,10 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			browserResult := make(chan string, 4)
 			runner := automationLiveBoardBrowserRunner(automationTask.ID, decoy.ID, ordinary.ID, failed.ID, cancelled.ID)
 			e := echo.New()
+			// Another tab can change the startup project before the menu action.
+			if err := tc.handler.settingsRepo.Set(preferenceOwnerContext(t), uiPreferenceSelectedProjectIDKey, "default"); err != nil {
+				t.Fatal(err)
+			}
 			e.Use(bootstrapBrowserRequest)
 			e.GET("/events/ws", tc.handler.LiveWebSocket)
 			mux := http.NewServeMux()
@@ -127,6 +131,8 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			e.POST("/tasks/completed/sort", tc.handler.SetCompletedSort)
 			mux.Handle("/tasks/backlog/sort", e)
 			mux.Handle("/tasks/completed/sort", e)
+			e.POST("/tasks/:taskId/archive", tc.handler.taskLifecycle("archive", false), tc.handler.taskProjectBoundary)
+			mux.Handle("/tasks/"+failed.ID+"/archive", e)
 			e.POST("/tasks/:taskId/cancel", tc.handler.CancelTask)
 			mux.Handle("/tasks/"+failed.ID+"/cancel", e)
 			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask)
@@ -695,6 +701,14 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
       await waitFor(() => menu.dataset.kanbanMenuOpen === 'true' && menu.querySelector('[hx-post$="/cancel"]'), 'sidebar cancel action');
       await cancel(menu, 'sidebar');
+      row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
+      const archive = menu.querySelector('[data-task-archive-action]');
+      let archiveStatus;
+      archive.addEventListener('htmx:afterRequest', event => { archiveStatus = event.detail.xhr.status; }, {once:true});
+      archive.click();
+      await waitFor(() => archiveStatus, 'sidebar archive response');
+      if (archiveStatus !== 204) fail('sidebar archive returned '+archiveStatus);
+      await waitFor(() => !row() && !document.getElementById('task-'+id), 'archived task removed from sidebar and board');
       await report('pass', '');
     })().catch(function(error) { report('fail', String(error && error.stack || error)); });
   });
