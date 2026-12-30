@@ -1239,7 +1239,7 @@ templ TaskListPanel(currentProjectID string) {
 			}
             window.addEventListener('task-list-titles-changed', function() {
                 if (searchMode === 'tasks' && searchInput.value.trim()) filter();
-                if (!hoverRow || hoverCard.hidden) return;
+                if (!hoverRow) return;
                 if (hoverRow.hidden || !hoverRow.isConnected) hideHoverCard();
                 else showHoverCard(hoverRow);
             });
