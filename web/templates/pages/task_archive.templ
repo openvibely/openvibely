@@ -461,7 +461,7 @@ templ archiveScript() {
 				const server = row.querySelector('[data-col=server]');
 				const projectCell = row.querySelector('[data-col=project]');
 				return {row, check:row.querySelector('input'), task:row.querySelector('a').textContent,
-					projectCell, projectID:projectCell?.dataset.archiveProjectId, project:projectCell?.textContent,
+					projectCell, projectID:projectCell?.dataset.archiveProjectId,
 					server:server?.textContent, serverID:server?.dataset.serverId, date:+date, dateCell:cell, dateDay:localDay(date), expiry, expires};
 			});
 			const filterValue = (item,key) => item[key+'ID'] ?? item[key];
