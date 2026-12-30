@@ -9,6 +9,9 @@ import (
 	"unicode/utf16"
 )
 
+// Leave room for the viewer markup below browser HTML parser nesting limits.
+const maxJSONPreviewDepth = 256
+
 type jsonPreviewNode struct {
 	Label, Value, Kind string
 	Count              int
@@ -75,6 +78,10 @@ func fileJSONPreview(content string) (jsonPreviewNode, bool) {
 			return n, err == nil
 		}
 		if delimiter != '{' && delimiter != '[' {
+			return n, false
+		}
+		if depth >= maxJSONPreviewDepth {
+			// Browsers flatten deeply nested HTML. Show the whole source instead.
 			return n, false
 		}
 		n.Branch = true

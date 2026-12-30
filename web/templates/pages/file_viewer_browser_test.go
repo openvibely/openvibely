@@ -68,6 +68,11 @@ func fileViewerPDFWithPageHeights(pageHeights []int) string {
 
 func TestBrowserFunctional_FileViewers(t *testing.T) {
 	const splitEmoji = `{"label":"A\ud83d","other":"A�"}`
+	deepJSON := map[string]string{
+		"objects.json": strings.Repeat(`{"child":`, 599) + `{"limit":54}` + strings.Repeat("}", 599),
+		"arrays.json":  strings.Repeat("[", 600) + "54" + strings.Repeat("]", 600),
+		"mixed.json":   strings.Repeat(`{"child":[`, 300) + `{"limit":54,"peer":"<a>&"}` + strings.Repeat(`,55],"other":56}`, 300),
+	}
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -93,6 +98,9 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 			name := strings.TrimPrefix(r.URL.Path, "/fixture/")
 			kind := components.FilePreviewKind(name)
 			text := map[string]string{"example.txt": "const sample = 42;", "labels.json": splitEmoji, "data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
+			if src, ok := deepJSON[name]; ok {
+				text = src
+			}
 			if r.URL.Query().Get("view") == "1" {
 				w.Header().Set("Content-Type", "text/html")
 				if name == "document.docx" {
@@ -317,6 +325,14 @@ window.renderChatMarkdownAsync=function(text){
 			t.Fatalf("JSON download bytes changed: got %s, want %s", got, want)
 		}
 		b.click("[data-file-close]")
+		for name, src := range deepJSON {
+			b.evaluate(fmt.Sprintf(`window.OVFileViewer.open('/fixture/%s'); 'ok'`, name))
+			b.waitFor(name+" falls back to source", `document.querySelector('[data-file-viewer="json"] pre code')?.textContent ?? ""`, src)
+			if got, want := b.evaluateAwait(download), b.evaluate(fmt.Sprintf(`new TextEncoder().encode(%q).toString()`, src)); got != want {
+				t.Fatalf("%s download bytes changed", name)
+			}
+			b.click("[data-file-close]")
+		}
 		b.click("#sheet")
 		b.waitFor("spreadsheet cells", `String(document.querySelector('[data-sheet-grid]')?.textContent.includes('Alpha'))`, "true")
 		b.click("[data-sheet-grid] [data-row='1'][data-col='1']")
