@@ -386,6 +386,7 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 				byID[c.ID] = c
 			}
 		}
+		inherited := make([]bool, len(change.Edits))
 		for _, a := range s.Accounts {
 			var bot botInstallation
 			// Replay list edits in save order. A reset may inherit a default
@@ -399,7 +400,7 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 					staged[a.ID][field] = channel.Rule{Members: append([]channel.Member{}, v.Members...)}
 				}
 			}
-			for _, e := range change.Edits {
+			for i, e := range change.Edits {
 				f := s.Fields[e.Field]
 				if !f.List || e.Op == "mode" {
 					continue
@@ -408,6 +409,7 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 				before := staged.Resolve(a.ID, e.Field, f)
 				if slices.Contains(e.IDs, "") && s.CanEditDefaults {
 					id = ""
+					inherited[i] = inherited[i] || before.InheritsList
 				} else if !slices.Contains(e.IDs, a.ID) {
 					continue
 				}
@@ -441,22 +443,8 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 							proofs[proof] = true
 							continue
 						}
-						if !xNumeric.MatchString(m.ID) {
-							return ctx, channel.ErrInvalidPolicy
-						}
-						if save && !a.Enabled {
-							return ctx, fmt.Errorf("%w. Enable the X account %s before verifying users.", channel.ErrInvalidPolicy, a.XAccount)
-						}
-						// Add resolves handles once. Replaying a draft must not spend X API
-						// budget on every menu edit. Save checks the immutable ID again.
-						if save {
-							_, err := r.xAccounts.Manage(ctx, project, XManage{Operation: "lookup_member", Connection: a.ID, Revision: a.Revision, Field: e.Field, Handle: m.ID})
-							if errors.Is(err, channel.ErrConflict) {
-								return ctx, err
-							}
-							if err != nil {
-								return ctx, fmt.Errorf("%w. Could not verify X user %s. Check the account and its request limits.", channel.ErrInvalidPolicy, m.ID)
-							}
+						if err := r.xAccounts.validatePermissionUser(ctx, project, a, e.Field, m.ID, save); err != nil {
+							return ctx, err
 						}
 						proofs[proof] = true
 						continue
@@ -481,6 +469,36 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 					}
 					proofs[proof] = true
 				}
+			}
+		}
+		if !isX || !s.CanEditDefaults {
+			continue
+		}
+		// When every account overrides a default list, verify through one
+		// enabled account without granting that account a member proof.
+		for i, e := range change.Edits {
+			if inherited[i] || !slices.Equal(e.IDs, []string{""}) || len(e.Members) == 0 || (e.Op != "add" && e.Op != "replace") {
+				continue
+			}
+			switch e.Field {
+			case "inbound.sender", "outbound.user", "outbound.public":
+			default:
+				continue
+			}
+			idx := slices.IndexFunc(s.Accounts, func(a channel.AccountPolicy) bool { return a.Enabled && a.XAccount != "" })
+			if idx < 0 {
+				return ctx, fmt.Errorf("%w. Enable an X account to verify this list.", channel.ErrInvalidPolicy)
+			}
+			a := s.Accounts[idx]
+			for _, m := range e.Members {
+				proof := channel.BotProof{Field: e.Field, ID: m.ID, Revision: s.Revision}
+				accountProof := channel.BotProof{Connection: a.ID, Field: e.Field, ID: m.ID, Revision: a.Revision}
+				if !proofs[proof] && !proofs[accountProof] {
+					if err := r.xAccounts.validatePermissionUser(ctx, project, a, e.Field, m.ID, save); err != nil {
+						return ctx, err
+					}
+				}
+				proofs[proof] = true
 			}
 		}
 	}
