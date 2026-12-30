@@ -408,6 +408,28 @@ templ TaskListPanel(currentProjectID string) {
             function navigateWorkspace(url, push) {
                 var next = new URL(url, location.href);
                 if (next.origin !== location.origin) return false;
+                var archive = document.querySelector('#main-content > [data-archive-shell], #main-content > [data-archive-host] > [data-archive-shell]');
+                if (archive && archive.dataset.archiveShell === next.searchParams.get('project_id')) {
+                    var host = archive.closest('[data-archive-host]');
+                    var board = host?.nextElementSibling;
+                    var returningToBoard = next.pathname === '/tasks' && !next.searchParams.has('task_id') &&
+                        board?.matches('[data-tasks-view][inert]') && board.querySelector('#tasks-page')?.dataset.projectId === archive.dataset.archiveShell;
+                    if (returningToBoard || archive.showArchive?.(next)) {
+                        window.openVibelyCancelPageNavigation?.();
+                        if (push) commitURL(next.href);
+                        // The next HTMX snapshot belongs to this local destination.
+                        try { sessionStorage.setItem('htmx-current-path-for-history', location.pathname + location.search); } catch {}
+                        if (returningToBoard) {
+                            htmx.remove(host);
+                            board.inert = false;
+                            board.style.display = '';
+                            window.syncOpenVibelyPageTitle?.(board);
+                            window.kanbanRefresh?.();
+                            window.dispatchEvent(new Event('resize'));
+                        }
+                        return true;
+                    }
+                }
                 if (isSettingsURL(next.href)) {
                     var source = document.createElement('a');
                     source.hidden = true;
@@ -589,7 +611,7 @@ templ TaskListPanel(currentProjectID string) {
                     if (settingsRequest === e.detail.xhr && !settingsPane && !failedWorkspaceReturn(e.detail.target)) {
                         savedWorkspaceURL = new URL(workspaceURL, location.href).href;
                         var boardProject = e.detail.target.querySelector('#tasks-page')?.dataset.projectId;
-                        var query = e.detail.target.querySelector('[data-kanban-search-input]')?.value;
+                        var query = e.detail.target.querySelector('[data-tasks-view] [data-kanban-search-input]')?.value;
                         retainedBoardSearch = boardProject && query?.trim() ? {projectID:boardProject, query:query} : null;
                         retainedScroll = Array.from(e.detail.target.querySelectorAll('[id]')).filter(function(el) {
                             return el.scrollTop || el.scrollLeft;

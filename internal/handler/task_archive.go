@@ -33,13 +33,18 @@ func (h *Handler) archiveContext(ctx context.Context, id string) (context.Contex
 
 func (h *Handler) TaskArchive(c echo.Context) error {
 	ctx := c.Request().Context()
-	projects, err := h.projectSvc.ListSelectorOptions(ctx)
-	if err != nil {
-		return err
-	}
 	id := c.FormValue("project_id")
-	if id == "" && len(projects) > 0 {
-		id = projects[0].ID
+	fragment := isHTMX(c) || c.Request().Method == http.MethodPost
+	var projects []models.Project
+	var err error
+	if !fragment || id == "" {
+		projects, err = h.projectSvc.ListSelectorOptions(ctx)
+		if err != nil {
+			return err
+		}
+		if id == "" && len(projects) > 0 {
+			id = projects[0].ID
+		}
 	}
 	ctx, err = h.archiveContext(ctx, id)
 	if err != nil {
@@ -65,7 +70,7 @@ func (h *Handler) TaskArchive(c echo.Context) error {
 	}
 	tasks = append(tasks, deleted...)
 	trash := c.FormValue("view") == "trash"
-	if isHTMX(c) || c.Request().Method == http.MethodPost {
+	if fragment {
 		return render(c, http.StatusOK, pages.TaskArchiveContent(project, tasks, trash))
 	}
 	return render(c, http.StatusOK, pages.TaskArchive(projects, project, tasks, trash))

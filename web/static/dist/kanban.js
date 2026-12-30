@@ -144,7 +144,7 @@
     document.addEventListener('servers-saved', catalogChanged);
     window.addEventListener('openvibely-task-scope-changed', () => queueMicrotask(catalogChanged));
     function searchTerm() {
-        const input = document.querySelector('[data-kanban-search-input]');
+        const input = document.querySelector('[data-tasks-view] [data-kanban-search-input]');
         return input ? input.value.trim().toLowerCase() : '';
     }
     function matchesSearch(card, term) {
@@ -201,8 +201,9 @@
         view.button.setAttribute('aria-label', batch.running ? 'Stop batch' : 'Dismiss results');
     }
     function refresh() {
+        if (document.querySelector('[data-archive-host]')) return;
         const term = searchTerm();
-        const search = document.querySelector('[data-kanban-search]');
+        const search = document.querySelector('[data-tasks-view] [data-kanban-search]');
         let matched = 0;
         document.querySelectorAll('#kanban-board [data-kanban-category]').forEach(col => {
             const filter = filters.get(filterKey(col)) || {};
@@ -397,7 +398,7 @@
     document.addEventListener('openvibely:workspace-restored', event => {
         const saved = event.detail?.boardSearch;
         if (!saved || document.getElementById('tasks-page')?.dataset.projectId !== saved.projectID) return;
-        const search = document.querySelector('[data-kanban-search]');
+        const search = document.querySelector('[data-tasks-view] [data-kanban-search]');
         if (!search) return;
         search.querySelector('[data-kanban-search-input]').value = saved.query;
         setSearchOpen(search, true, false);
@@ -437,7 +438,7 @@
         if (search && !search.contains(event.relatedTarget)) setSearchOpen(search, false);
     });
     document.addEventListener('input', event => {
-        if (!event.target.matches || !event.target.matches('[data-kanban-search-input]')) return;
+        if (!event.target.matches || !event.target.matches('[data-tasks-view] [data-kanban-search-input]')) return;
         clearTimeout(searchTimer);
         // Search is local. Only coalesce edits when composition is in progress
         // or a large board makes updating every card on each key expensive.
@@ -459,7 +460,7 @@
     document.addEventListener('htmx:afterSettle', refresh);
     // History snapshots keep cards' hidden attributes but not the typed term, so resync from the restored (empty) input.
     document.addEventListener('htmx:historyRestore', () => {
-        const search = document.querySelector('[data-kanban-search]');
+        const search = document.querySelector('[data-tasks-view] [data-kanban-search]');
         if (search) setSearchOpen(search, false);
         // A restored board can cover just one copy of a shared repository tab.
         document.querySelectorAll('#kanban-board [data-kanban-category]').forEach(col => {

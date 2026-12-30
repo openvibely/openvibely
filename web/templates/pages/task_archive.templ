@@ -85,15 +85,26 @@ templ TaskArchive(projects []models.Project, project *models.Project, tasks []mo
 
 templ TaskArchiveContent(project *models.Project, tasks []models.Task, trash bool) {
 	{{ projectID := getProjectID(project, nil) }}
-	{{ boardURL := "/tasks?project_id=" + url.QueryEscape(projectID) }}
-	{{ label := map[bool]string{true: "Trash", false: "Archive"}[trash] }}
-	{{ view := strings.ToLower(label) }}
 	{{ counts := map[bool]int{} }}
 	for _, t := range tasks {
 		if t.ArchivedAt != nil || t.TrashedAt != nil {
 			{{ counts[t.TrashedAt != nil]++ }}
 		}
 	}
+	<div data-archive-shell={ projectID } class="h-full min-h-0">
+		@archiveView(projectID, tasks, trash, counts)
+		<template data-other-view>
+			@archiveView(projectID, tasks, !trash, counts)
+		</template>
+		@archiveStyles()
+		@archiveScript()
+	</div>
+}
+
+templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[bool]int) {
+	{{ boardURL := "/tasks?project_id=" + url.QueryEscape(projectID) }}
+	{{ label := map[bool]string{true: "Trash", false: "Archive"}[trash] }}
+	{{ view := strings.ToLower(label) }}
 	<div data-task-archive={ view } class="flex flex-col h-full min-h-0 overflow-hidden">
 		@layout.PageTitle(label)
 		<div data-page-header class="tasks-page-header flex items-center gap-2 flex-shrink-0 min-w-0">
@@ -188,7 +199,7 @@ templ TaskArchiveContent(project *models.Project, tasks []models.Task, trash boo
 				</form>
 			</div>
 		</dialog>
-		<form hidden data-archive-request hx-target="#main-content" hx-swap="innerHTML">
+		<form hidden data-archive-request hx-target="closest [data-archive-shell]" hx-swap="outerHTML">
 			<input type="hidden" name="project_id" value={ projectID }/>
 			<input type="hidden" name="view" value={ view }/>
 			<div></div>
@@ -199,8 +210,6 @@ templ TaskArchiveContent(project *models.Project, tasks []models.Task, trash boo
 				<button type="button" hx-post="/tasks/archive/trash"></button>
 			}
 		</form>
-		@archiveStyles()
-		@archiveScript()
 	</div>
 }
 
@@ -354,38 +363,39 @@ templ archiveStyles() {
 templ archiveScript() {
 	<script>
 	(() => {
-		const page = document.currentScript.closest('[data-task-archive]');
-		const find = selector => page.querySelector(selector);
-		const trash = page.dataset.taskArchive === 'trash';
-		const search = find('[data-kanban-search-input]');
-		const outcome = find('#archive-outcome'), merge = find('#archive-merge');
-		const panel = find('#archive-filters'), filters = find('[data-filters]');
-		const body = find('tbody'), all = find('[data-check=all]');
-		const rows = Array.from(body.rows, row => ({
-			row, check: row.querySelector('input'), title: row.querySelector('a').textContent,
-			state: row.dataset.state, date: Number(row.dataset.date)
-		}));
-		const mobile = find('[data-mobile-sort]');
-		const menu = find('#archive-menu'), dialog = find('dialog');
-		const clear = find('[data-act=clear]'), purge = find('[data-act=purge]');
-		let order = 1, dateOrder = 1, visible = rows, selected = [], menuRow, pending;
-
-		// Sidebar actions and changes made in another tab can invalidate this view.
-		// Limit the swap to this page, and never interrupt selection or a confirmation.
-		const project = find('[name=project_id]').value;
-		const refreshURL = find('nav [aria-current]').getAttribute('href');
+		const shell = document.currentScript.closest('[data-archive-shell]');
+		const project = shell.dataset.archiveShell;
+		const other = shell.querySelector('template[data-other-view]').content;
+		let page = shell.querySelector('[data-task-archive]');
 		let refreshTimer, refreshPending = false;
-		function busy() {
-			return selected.length || search.value || outcome?.value || merge?.value || dialog.open ||
-				find(':popover-open, .htmx-request') || document.activeElement === search;
-		}
+		const currentURL = () => page.querySelector('nav [aria-current]').href;
+		// Keep the inactive table inert, including its form, selection and menu IDs.
+		shell.showArchive = url => {
+			if (url.pathname !== '/tasks/archive' || url.searchParams.get('project_id') !== project) return false;
+			const view = url.searchParams.get('view') === 'trash' ? 'trash' : 'archive';
+			if (view === page.dataset.taskArchive) return true;
+			const next = other.firstElementChild;
+			page.querySelector('dialog[open]')?.close();
+			page.querySelector(':popover-open')?.hidePopover();
+			page.replaceWith(next);
+			other.append(page);
+			page = next;
+			if (!page.archiveControls) init(page);
+			page.archiveControls.filter();
+			window.syncOpenVibelyPageTitle?.(page);
+			scheduleRefresh();
+			return true;
+		};
+		init(page);
+
+		// Refresh both views together without interrupting a selection or confirmation.
 		function scheduleRefresh() {
 			if (!refreshPending) return;
 			clearTimeout(refreshTimer);
 			refreshTimer = setTimeout(() => {
-				if (!page.isConnected || busy()) return;
+				if (!shell.isConnected || page.archiveControls.busy()) return;
 				refreshPending = false;
-				htmx.ajax('GET',refreshURL,{target:page,swap:'outerHTML'});
+				htmx.ajax('GET',currentURL(),{target:shell,swap:'outerHTML'});
 			},350);
 		}
 		function invalidate(event) {
@@ -395,198 +405,227 @@ templ archiveScript() {
 			refreshPending = true;
 			scheduleRefresh();
 		}
-		page.addEventListener('htmx:beforeSwap',event => {
-			if (event.detail.target === page && busy()) {
+		shell.addEventListener('htmx:beforeSwap',event => {
+			const {target, requestConfig, xhr} = event.detail;
+			if (target !== shell) return;
+			const refresh = requestConfig?.verb === 'get';
+			const view = refresh ? new URL(xhr.responseURL).searchParams.get('view') || 'archive' : requestConfig?.parameters?.view;
+			if ((refresh && page.archiveControls.busy()) || (view && view !== page.dataset.taskArchive)) {
 				event.detail.shouldSwap = false;
 				refreshPending = true;
+				scheduleRefresh();
 			}
 		});
 		for (const event of ['toggle','close','focusout','change','input','click','keydown','htmx:afterRequest']) {
-			page.addEventListener(event,scheduleRefresh,true);
+			shell.addEventListener(event,scheduleRefresh,true);
 		}
 		window.addEventListener('sse-task-event',invalidate);
 		document.body.addEventListener('taskUpdated',invalidate);
-		page.addEventListener('htmx:beforeCleanupElement',event => {
-			if (event.detail.elt !== page) return;
+		shell.addEventListener('htmx:beforeCleanupElement',event => {
+			if (event.detail.elt !== shell) return;
 			clearTimeout(refreshTimer);
 			window.removeEventListener('sse-task-event',invalidate);
 			document.body.removeEventListener('taskUpdated',invalidate);
 		});
 
-		function sort() {
-			const key = Math.floor(order/2), desc = order%2;
-			if (!key) dateOrder = desc;
-			mobile.selectedIndex = order;
-			for (const button of page.querySelectorAll('[data-sort]')) {
-				const i = Number(button.dataset.sort), heading = button.parentElement;
-				const secondary = key === 2 && i === 0;
-				const down = secondary ? dateOrder : i === key ? desc : i === 0;
-				const next = i === key ? 1-desc : Number(i === 0);
-				button.title = mobile.options[i*2+next].text + (secondary ? ' · Shift-click to reverse within groups' : i === 2 ? ' · Then ' + mobile.options[dateOrder].text : '');
-				button.style.setProperty('--turn',down ? '0deg' : '180deg');
-				button.querySelector('small').textContent = secondary ? '2' : key === 2 && i === key ? '1' : '';
-				heading.toggleAttribute('data-secondary',secondary);
-				if (i === key) heading.setAttribute('aria-sort',desc ? 'descending' : 'ascending');
-				else heading.removeAttribute('aria-sort');
+		function init(page) {
+			// A quick tab switch can detach the first table before HTMX settles.
+			window.htmx?.process(page);
+			const find = selector => page.querySelector(selector);
+			const trash = page.dataset.taskArchive === 'trash';
+			const search = find('[data-kanban-search-input]');
+			const outcome = find('#archive-outcome'), merge = find('#archive-merge');
+			const panel = find('#archive-filters'), filters = find('[data-filters]');
+			const body = find('tbody'), all = find('[data-check=all]');
+			const rows = Array.from(body.rows, row => ({
+				row, check: row.querySelector('input'), title: row.querySelector('a').textContent,
+				state: row.dataset.state, date: Number(row.dataset.date)
+			}));
+			const mobile = find('[data-mobile-sort]');
+			const menu = find('#archive-menu'), dialog = find('dialog');
+			const clear = find('[data-act=clear]'), purge = find('[data-act=purge]');
+			let order = 1, dateOrder = 1, visible = rows, selected = [], menuRow, pending;
+
+			function busy() {
+				return selected.length || search.value || outcome?.value || merge?.value || dialog.open ||
+					find(':popover-open, .htmx-request') || document.activeElement === search;
 			}
-			rows.sort((a,b) => {
-				const primary = key === 1 ? a.title.localeCompare(b.title) : key === 2 ? a.state.localeCompare(b.state) : 0;
-				return primary ? (desc ? -primary : primary) : (dateOrder ? b.date-a.date : a.date-b.date);
-			});
-			body.replaceChildren(...rows.map(item => item.row));
-		}
-		function selection() {
-			selected = visible.filter(item => item.check.checked).map(item => item.row);
-			const n = selected.length;
-			all.disabled = !visible.length;
-			all.checked = n > 0 && n === visible.length;
-			all.indeterminate = n > 0 && n < visible.length;
-			clear.textContent = n + ' selected';
-			clear.hidden = find('[data-act=restore]').hidden = !n;
-			if (trash) {
-				find('.archive-controls p').hidden = !!n;
-				purge.disabled = !n && (!rows.length || !!search.value.trim());
-				const count = n || rows.length, noun = count === 1 ? 'task' : 'tasks';
-				purge.title = n ? `Delete ${n} selected ${noun} forever` : search.value.trim() ? 'Clear search to empty Trash' : `Empty Trash (${count} ${noun})`;
-				purge.setAttribute('aria-label',purge.title);
-			} else {
-				filters.hidden = !!n;
-				find('[data-act=trash]').hidden = !n;
+			function sort() {
+				const key = Math.floor(order/2), desc = order%2;
+				if (!key) dateOrder = desc;
+				mobile.selectedIndex = order;
+				for (const button of page.querySelectorAll('[data-sort]')) {
+					const i = Number(button.dataset.sort), heading = button.parentElement;
+					const secondary = key === 2 && i === 0;
+					const down = secondary ? dateOrder : i === key ? desc : i === 0;
+					const next = i === key ? 1-desc : Number(i === 0);
+					button.title = mobile.options[i*2+next].text + (secondary ? ' · Shift-click to reverse within groups' : i === 2 ? ' · Then ' + mobile.options[dateOrder].text : '');
+					button.style.setProperty('--turn',down ? '0deg' : '180deg');
+					button.querySelector('small').textContent = secondary ? '2' : key === 2 && i === key ? '1' : '';
+					heading.toggleAttribute('data-secondary',secondary);
+					if (i === key) heading.setAttribute('aria-sort',desc ? 'descending' : 'ascending');
+					else heading.removeAttribute('aria-sort');
+				}
+				rows.sort((a,b) => {
+					const primary = key === 1 ? a.title.localeCompare(b.title) : key === 2 ? a.state.localeCompare(b.state) : 0;
+					return primary ? (desc ? -primary : primary) : (dateOrder ? b.date-a.date : a.date-b.date);
+				});
+				body.replaceChildren(...rows.map(item => item.row));
 			}
-		}
-		function filter() {
-			const term = search.value.trim().toLowerCase();
-			visible = rows.filter(({row,check,title}) => {
-				check.checked = false;
-				const status = row.dataset.merge;
-				const mergeState = status && status !== 'merged' ? 'unmerged' : status;
-				row.hidden = !title.toLowerCase().includes(term) || (!trash && (
-					(outcome.value && row.dataset.outcome !== outcome.value) || (merge.value && mergeState !== merge.value)));
-				return !row.hidden;
-			});
-			find('[data-empty]').hidden = !!visible.length;
-			find('nav [aria-current] span').textContent = visible.length === rows.length ? rows.length : `${visible.length} of ${rows.length}`;
-			find('[data-kanban-search-status]').textContent = `${visible.length} matching tasks`;
-			if (filters) {
-				const active = Number(!!outcome.value)+Number(!!merge.value);
-				filters.title = active ? `Filters (${active} active)` : 'Filters';
-				filters.setAttribute('aria-label',filters.title);
-				filters.classList.toggle('btn-active',!!active);
-				find('[data-reset-filters]').disabled = !active;
+			function selection() {
+				selected = visible.filter(item => item.check.checked).map(item => item.row);
+				const n = selected.length;
+				all.disabled = !visible.length;
+				all.checked = n > 0 && n === visible.length;
+				all.indeterminate = n > 0 && n < visible.length;
+				clear.textContent = n + ' selected';
+				clear.hidden = find('[data-act=restore]').hidden = !n;
+				if (trash) {
+					find('.archive-controls p').hidden = !!n;
+					purge.disabled = !n && (!rows.length || !!search.value.trim());
+					const count = n || rows.length, noun = count === 1 ? 'task' : 'tasks';
+					purge.title = n ? `Delete ${n} selected ${noun} forever` : search.value.trim() ? 'Clear search to empty Trash' : `Empty Trash (${count} ${noun})`;
+					purge.setAttribute('aria-label',purge.title);
+				} else {
+					filters.hidden = !!n;
+					find('[data-act=trash]').hidden = !n;
+				}
 			}
-			selection();
-		}
-		function position(popover,x,y) {
-			popover.style.left = Math.max(8,Math.min(x,innerWidth-popover.offsetWidth-8))+'px';
-			popover.style.top = Math.max(8,Math.min(y,innerHeight-popover.offsetHeight-8))+'px';
-		}
-		function showMenu(row,point) {
-			menuRow = row;
-			const button = row.querySelector('[data-more]');
-			const rect = button.getBoundingClientRect();
-			button.setAttribute('aria-expanded','true');
-			menu.showPopover();
-			position(menu,point?.clientX ?? rect.right-menu.offsetWidth,point?.clientY ?? rect.bottom);
-			menu.querySelector('button').focus({preventScroll:true});
-		}
-		menu.onbeforetoggle = event => {
-			if (event.newState === 'closed') menuRow.querySelector('[data-more]').setAttribute('aria-expanded','false');
-		};
-		body.oncontextmenu = event => {
-			const row = event.target.closest('tr');
-			if (!row || event.target.closest('a')) return;
-			event.preventDefault();
-			if (menu.matches(':popover-open')) menu.hidePopover();
-			showMenu(row,event);
-		};
-		find('.archive-records').onscroll = () => menu.hidePopover();
-		if (panel) {
-			panel.ontoggle = () => {
-				const rect = filters.getBoundingClientRect();
-				position(panel,rect.right-panel.offsetWidth,rect.bottom+6);
+			function filter() {
+				const term = search.value.trim().toLowerCase();
+				visible = rows.filter(({row,check,title}) => {
+					check.checked = false;
+					const status = row.dataset.merge;
+					const mergeState = status && status !== 'merged' ? 'unmerged' : status;
+					row.hidden = !title.toLowerCase().includes(term) || (!trash && (
+						(outcome.value && row.dataset.outcome !== outcome.value) || (merge.value && mergeState !== merge.value)));
+					return !row.hidden;
+				});
+				find('[data-empty]').hidden = !!visible.length;
+				find('nav [aria-current] span').textContent = visible.length === rows.length ? rows.length : `${visible.length} of ${rows.length}`;
+				find('[data-kanban-search-status]').textContent = `${visible.length} matching tasks`;
+				if (filters) {
+					const active = Number(!!outcome.value)+Number(!!merge.value);
+					filters.title = active ? `Filters (${active} active)` : 'Filters';
+					filters.setAttribute('aria-label',filters.title);
+					filters.classList.toggle('btn-active',!!active);
+					find('[data-reset-filters]').disabled = !active;
+				}
+				selection();
+			}
+			function position(popover,x,y) {
+				popover.style.left = Math.max(8,Math.min(x,innerWidth-popover.offsetWidth-8))+'px';
+				popover.style.top = Math.max(8,Math.min(y,innerHeight-popover.offsetHeight-8))+'px';
+			}
+			function showMenu(row,point) {
+				menuRow = row;
+				const button = row.querySelector('[data-more]');
+				const rect = button.getBoundingClientRect();
+				button.setAttribute('aria-expanded','true');
+				menu.showPopover();
+				position(menu,point?.clientX ?? rect.right-menu.offsetWidth,point?.clientY ?? rect.bottom);
+				menu.querySelector('button').focus({preventScroll:true});
+			}
+			menu.onbeforetoggle = event => {
+				if (event.newState === 'closed') menuRow.querySelector('[data-more]').setAttribute('aria-expanded','false');
 			};
-			panel.onchange = filter;
-			find('[data-reset-filters]').onclick = () => {
-				outcome.value = merge.value = '';
-				panel.hidePopover();
+			body.oncontextmenu = event => {
+				const row = event.target.closest('tr');
+				if (!row || event.target.closest('a')) return;
+				event.preventDefault();
+				if (menu.matches(':popover-open')) menu.hidePopover();
+				showMenu(row,event);
+			};
+			find('.archive-records').onscroll = () => menu.hidePopover();
+			if (panel) {
+				panel.ontoggle = () => {
+					const rect = filters.getBoundingClientRect();
+					position(panel,rect.right-panel.offsetWidth,rect.bottom+6);
+				};
+				panel.onchange = filter;
+				find('[data-reset-filters]').onclick = () => {
+					outcome.value = merge.value = '';
+					panel.hidePopover();
+					filter();
+					filters.focus();
+				};
+			}
+			const form = find('[data-archive-request]');
+			form.addEventListener('htmx:responseError',event => {
+				if (event.detail.xhr.status !== 409) return;
+				window.showToast?.('Tasks changed. Review the refreshed list before trying again.', 'failed');
+				search.value = '';
+				if (filters) outcome.value = merge.value = '';
 				filter();
-				filters.focus();
+				refreshPending = true;
+				scheduleRefresh();
+			});
+			function field(name,value) {
+				const input = document.createElement('input');
+				input.type = 'hidden';
+				input.name = name;
+				input.value = value;
+				return input;
+			}
+			function request(action,targets) {
+				// Bind confirmation to the exact trip to Trash shown in this tab.
+				const values = form.querySelector('div');
+				values.replaceChildren();
+				for (const {dataset} of targets) {
+					values.append(field('task_id',dataset.id));
+					if (action === 'purge') values.append(field('trashed_at_'+dataset.id,dataset.trashedAt));
+				}
+				form.querySelector(`[hx-post$="/${action}"]`).click();
+			}
+			function act(action,targets) {
+				if (action === 'clear') return filter();
+				const empty = action === 'purge' && !targets.length;
+				if (empty && !search.value.trim()) targets = rows.map(item => item.row);
+				if (!targets.length) return;
+				if (action !== 'purge') return request(action,targets);
+				pending = targets;
+				const count = targets.length + (targets.length === 1 ? ' task' : ' tasks');
+				dialog.querySelector('h3').textContent = empty ? 'Empty Trash?' : `Delete ${count} forever?`;
+				dialog.querySelector('p').textContent = `This permanently deletes ${count} and their history. This cannot be undone.`;
+				dialog.showModal();
+			}
+			find('[data-confirm-purge]').onclick = () => {
+				dialog.close();
+				request('purge',pending);
 			};
-		}
-		const form = find('[data-archive-request]');
-		form.addEventListener('htmx:responseError',event => {
-			if (event.detail.xhr.status !== 409) return;
-			window.showToast?.('Tasks changed. Review the refreshed list before trying again.', 'failed');
-			search.value = '';
-			if (filters) outcome.value = merge.value = '';
+			page.addEventListener('click',event => {
+				const button = event.target.closest('button');
+				if (button?.hasAttribute('data-kanban-search-clear')) setTimeout(filter);
+				if (button?.hasAttribute('data-more')) return showMenu(button.closest('tr'));
+				if (button?.dataset.rowAction) {
+					menu.hidePopover();
+					return act(button.dataset.rowAction,[menuRow]);
+				}
+				if (button?.dataset.act) return act(button.dataset.act,selected);
+				if (button?.dataset.sort) {
+					const i = Number(button.dataset.sort);
+					if (event.shiftKey && !i && order >= 4) dateOrder ^= 1;
+					else order = Math.floor(order/2) === i ? order^1 : i*2+Number(!i);
+					return sort();
+				}
+				if (!event.target.closest('a,button,input')) event.target.closest('tr[data-id]')?.querySelector('a').click();
+			});
+			search.oninput = filter;
+			mobile.onchange = () => { order = mobile.selectedIndex; sort(); };
+			page.addEventListener('change',event => {
+				if (!event.target.hasAttribute('data-check')) return;
+				if (event.target === all) for (const item of visible) item.check.checked = all.checked;
+				selection();
+			});
+			page.addEventListener('keydown',event => {
+				if (event.key !== 'Escape' || dialog.open || find(':popover-open')) return;
+				if (event.target === search) setTimeout(filter);
+				else if (selected.length) filter();
+			});
+			sort();
 			filter();
-			refreshPending = true;
-			scheduleRefresh();
-		});
-		function field(name,value) {
-			const input = document.createElement('input');
-			input.type = 'hidden';
-			input.name = name;
-			input.value = value;
-			return input;
+			page.archiveControls = {busy, filter};
 		}
-		function request(action,targets) {
-			// Bind confirmation to the exact trip to Trash shown in this tab.
-			const values = form.querySelector('div');
-			values.replaceChildren();
-			for (const {dataset} of targets) {
-				values.append(field('task_id',dataset.id));
-				if (action === 'purge') values.append(field('trashed_at_'+dataset.id,dataset.trashedAt));
-			}
-			form.querySelector(`[hx-post$="/${action}"]`).click();
-		}
-		function act(action,targets) {
-			if (action === 'clear') return filter();
-			const empty = action === 'purge' && !targets.length;
-			if (empty && !search.value.trim()) targets = rows.map(item => item.row);
-			if (!targets.length) return;
-			if (action !== 'purge') return request(action,targets);
-			pending = targets;
-			const count = targets.length + (targets.length === 1 ? ' task' : ' tasks');
-			dialog.querySelector('h3').textContent = empty ? 'Empty Trash?' : `Delete ${count} forever?`;
-			dialog.querySelector('p').textContent = `This permanently deletes ${count} and their history. This cannot be undone.`;
-			dialog.showModal();
-		}
-		find('[data-confirm-purge]').onclick = () => {
-			dialog.close();
-			request('purge',pending);
-		};
-		page.addEventListener('click',event => {
-			const button = event.target.closest('button');
-			if (button?.hasAttribute('data-kanban-search-clear')) setTimeout(filter);
-			if (button?.hasAttribute('data-more')) return showMenu(button.closest('tr'));
-			if (button?.dataset.rowAction) {
-				menu.hidePopover();
-				return act(button.dataset.rowAction,[menuRow]);
-			}
-			if (button?.dataset.act) return act(button.dataset.act,selected);
-			if (button?.dataset.sort) {
-				const i = Number(button.dataset.sort);
-				if (event.shiftKey && !i && order >= 4) dateOrder ^= 1;
-				else order = Math.floor(order/2) === i ? order^1 : i*2+Number(!i);
-				return sort();
-			}
-			if (!event.target.closest('a,button,input')) event.target.closest('tr[data-id]')?.querySelector('a').click();
-		});
-		search.oninput = filter;
-		mobile.onchange = () => { order = mobile.selectedIndex; sort(); };
-		page.addEventListener('change',event => {
-			if (!event.target.hasAttribute('data-check')) return;
-			if (event.target === all) for (const item of visible) item.check.checked = all.checked;
-			selection();
-		});
-		page.addEventListener('keydown',event => {
-			if (event.key !== 'Escape' || dialog.open || find(':popover-open')) return;
-			if (event.target === search) setTimeout(filter);
-			else if (selected.length) filter();
-		});
-		sort();
-		filter();
 	})();
 	</script>
 }

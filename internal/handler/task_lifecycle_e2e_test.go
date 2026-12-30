@@ -38,7 +38,8 @@ func checkTaskLocation(t *testing.T, e *echo.Echo, task *models.Task, location s
 	} {
 		rec := htmxGet(e, view.path+"project_id="+task.ProjectID)
 		assertCode(t, rec, http.StatusOK)
-		require.Equal(t, view.visible, strings.Contains(rec.Body.String(), view.marker), "%s for %q in %s", view.path, task.Title, location)
+		active, _, _ := strings.Cut(rec.Body.String(), "<template data-other-view")
+		require.Equal(t, view.visible, strings.Contains(active, view.marker), "%s for %q in %s", view.path, task.Title, location)
 	}
 }
 

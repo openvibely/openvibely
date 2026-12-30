@@ -78,10 +78,23 @@ window.addEventListener('DOMContentLoaded', async () => {
    await until(()=>group('Pinned')?.open&&group('Pinned').contains(inSidebar(active)),'pinning from preview');
    check(document.querySelectorAll('[data-task-list-row="'+active+'"]').length===1,'duplicate pinned row');
    check(visible(card(active)),'pinned task disappeared from board');
-   query('[data-tasks-view] a[aria-label="Archive"]').click();
+   const board=query('[data-tasks-view]');
+   board.querySelector('a[aria-label="Archive"]').click();
+   check(!query('#main-content[data-page-loading]'),'board hidden by spinner');
    await until(()=>visible(row(match))&&visible(row(other)),'archive shortcut');
    check(!visible(row(trashed))&&!visible(row(active)),'archive showed another location');
    await until(()=>!query('#main-content.htmx-settling'),'archive controls ready');
+   check(board.isConnected&&!visible(board),'board was not retained');
+   const tabRequests=()=>requests.filter(([path])=>path.startsWith('/tasks/archive?')).length;
+   const beforeTabs=tabRequests();
+   archive('[data-view="Trash"]').click();
+   check(visible(row(trashed))&&location.search.includes('view=trash'),'instant Trash switch');
+   history.back();
+   await until(()=>visible(row(match))&&!location.search.includes('view=trash'),'back to Archive');
+   history.forward();
+   await until(()=>visible(row(trashed)),'forward to Trash');
+   archive('[data-view="Archive"]').click();
+   check(visible(row(match))&&tabRequests()===beforeTabs,'local Archive switch');
    const byTitle=archive('[data-sort="1"]');
    byTitle.click();
    check(archive('tbody tr')===row(other),'ascending title order');
@@ -106,6 +119,8 @@ window.addEventListener('DOMContentLoaded', async () => {
    await until(()=>archive('table')&&!row(trashed),'purge');
    query('[data-nav-base="/tasks"]').click();
    await until(()=>visible(card(match))&&visible(card(active)),'restored task on board');
+   check(board===query('[data-tasks-view]'),'board replaced on return');
+   check(sessionStorage.getItem('htmx-current-path-for-history')===location.pathname+location.search,'stale archive history key');
    check(!card(other)&&!card(trashed),'board after restore');
    await report('pass');
  } catch(error) {
