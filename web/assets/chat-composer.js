@@ -1837,14 +1837,15 @@
                     }
                 }
 				var uploadedForProject = form.dataset.attachmentProject || projectInput.value;
-                if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
+                // An unresolved picker is not a move. Keep the restored session until a destination is selected.
+                if (projectInput.value && uploadedForProject !== projectInput.value) transferDestinationAttachments();
 				projectInput.addEventListener('change', function() {
                     form.dataset.destinationOffline = String(destinationUnavailable());
                     setCatalogPending(form.dataset.destinationCatalogPending === 'true');
 					syncProjectLabel();
                     if (projectSelect.getAttribute('data-project-send-url')) refreshProjectModels();
 					// Re-stage attachments on the new owner without discarding the draft.
-                    if (!missingDestination()) {
+                    if (projectInput.value && !missingDestination()) {
                         if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
                         uploadedForProject = projectInput.value;
                     }

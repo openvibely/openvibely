@@ -25,7 +25,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 			cached := mode == "cached-local" || mode == "cached-remote"
 			movingDraft := mode == "draft-reload" || mode == "draft-back"
 			existingDraft := mode == "existing-reload" || mode == "existing-back" || mode == "existing-conflict"
-			var requests atomic.Int32
+			var requests, uploads atomic.Int32
 			var restoredFromServer atomic.Bool
 			release := make(chan struct{}, 1)
 
@@ -95,7 +95,16 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					_ = components.ComposerModelOptions(agents, "test").Render(ctx, w)
 					return
 				}
+				if r.URL.Path == "/chat/attachments/pending/ready/notes.txt" {
+					fmt.Fprint(w, "hello")
+					return
+				}
 				if r.URL.Path == "/chat/attachments" {
+					uploads.Add(1)
+					if r.URL.Query().Get("project_id") == remoteID {
+						fmt.Fprint(w, `{"session_id":"cloud-ready","attachments":[{"filename":"notes.txt","size":5}]}`)
+						return
+					}
 					fmt.Fprint(w, `{"session_id":"ready","attachments":[{"filename":"notes.txt","size":5}]}`)
 					return
 				}
@@ -317,10 +326,19 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.reload()
 					b.waitFor("attachment restored", `document.querySelector('#shared-chat-form [data-pending-attachment]')?.dataset.pendingAttachmentFilename || ''`, "notes.txt")
 					b.waitFor("composer ready", `String(document.querySelector('#shared-chat-composer')?.inert === false && document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending === 'false')`, "true")
+					const session = `document.querySelector('#shared-chat-form').elements.attachment_session_id.value`
+					const sendEnabled = `String(!document.querySelector('#shared-chat-form .chat-send-button').disabled)`
+					require.Equal(t, "ready", b.evaluate(session))
+					b.waitFor("restored file can be sent", sendEnabled, "true")
+					require.Equal(t, int32(1), uploads.Load())
 					require.Equal(t, "Review the attached notes", b.evaluate(`document.querySelector('#shared-chat-input').value`))
 					b.evaluate(`const editor = document.querySelector('#shared-chat-input');editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'ready'`)
 					b.typeText(" today")
 					require.Equal(t, "Review the attached notes today", b.evaluate(`sessionStorage.getItem('openvibely-chat-draft-local-one')`))
+					b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'}}));'selected'`)
+					b.waitFor("file transferred to Cloud", session, "cloud-ready")
+					b.waitFor("transferred file can be sent", sendEnabled, "true")
+					require.Equal(t, int32(2), uploads.Load())
 					return
 				}
 				if mode == "empty" {
