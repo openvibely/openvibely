@@ -266,3 +266,28 @@ func TestBrowserFunctional_RapidTaskSteps(t *testing.T) {
  assert(location.pathname==='/tasks/slow' && document.activeElement===input && input.value==='first key','stale navigation or draft loss');
  await report('pass');`)
 }
+
+func TestBrowserFunctional_ThreadVisibilityInvalidation(t *testing.T) {
+	runThreadSendNavigation(t, `
+ const notify=(type,id)=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type,task_id:id,project_id:'p'}}));
+ const editor=root().querySelector('[name=message]');
+ editor.value='draft';
+ notify('task_board_updated','a');
+ assert(root().querySelector('[name=message]')===editor && editor.value==='draft','live update replaced the composer');
+ await nav('b');
+ await nav('a');
+ const b=pages.get('/tasks/b');
+ assert(b,'cache warmup');
+ pages.set('/tasks/b?from=trash',b);
+ pages.set('/tasks/b?project_id=q',{...b,threadKey:cache.threadKey('q','b')});
+ notify('task_board_updated','b');
+ assert(!pages.has('/tasks/b')&&!pages.has('/tasks/b?from=trash')&&pages.has('/tasks/b?project_id=q'),'visibility scope');
+ const returning=nav('b');
+ assert(root().dataset.taskId==='a','restored stale parked thread');
+ await returning;
+ notify('task_deleted','a');
+ const deleted=nav('a');
+ assert(root().dataset.taskId==='b','restored permanently deleted thread');
+ await deleted;
+ await report('pass');`)
+}

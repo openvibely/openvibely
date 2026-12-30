@@ -508,7 +508,7 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 									applog.Infof("[task-edit] pre-created blocked child id=%s for parent=%s", blockedChild.ID, task.ID)
 								}
 							}
-						} else {
+						} else if !existing.Hidden() {
 							llmworkflow.ApplyBlockedChildMaterialization(*task, req.Chain, existing)
 							if childErr := taskSvc.Update(ctx, existing); childErr != nil {
 								applog.Infof("[task-edit] error refreshing blocked child for task %s child=%s: %v", req.ID, existing.ID, childErr)

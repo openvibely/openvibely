@@ -24,6 +24,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/pkg/filecontent"
 	"github.com/openvibely/openvibely/web/static"
@@ -364,6 +365,9 @@ func New(
 	}
 	if taskSvc != nil {
 		taskSvc.SetBulkDeletionReservation(h.reserveTaskDeletion)
+		taskSvc.SetHiddenTaskStopHooks(func(ctx context.Context, projectID string) error {
+			return h.requireActionProject(ctx, projectID, authz.Edit)
+		}, h.stopHiddenTaskInputs)
 		taskSvc.SetQueuedTaskThreadFollowupHook(h.StartPendingTaskThreadFollowup)
 		taskSvc.SetTaskInputQueuedHook(h.publishTaskInputQueued)
 		taskSvc.SetTaskChainChangedHook(h.publishTaskChainChanged)
@@ -435,21 +439,23 @@ func (h *Handler) SetExecutionStreamHub(hub *events.ExecutionStreamHub) {
 }
 
 func (h *Handler) cancelActiveExecutionsAndPublish(ctx context.Context, taskID, operation string, cutoff int64) {
-	if h == nil || h.execRepo == nil {
-		return
-	}
-	cancelledIDs, err := h.execRepo.CancelActiveByTaskThroughHistoryOrderReturningIDs(ctx, taskID, cutoff)
-	if err != nil {
+	if err := h.stopExecutionsThrough(ctx, taskID, cutoff); err != nil {
 		applog.Infof("[handler] %s error cancelling active executions task=%s: %v", operation, taskID, err)
-		return
 	}
-	if len(cancelledIDs) == 0 {
-		return
+}
+
+func (h *Handler) stopExecutionsThrough(ctx context.Context, taskID string, cutoff int64) error {
+	if h == nil || h.execRepo == nil {
+		return nil
 	}
-	applog.Infof("[handler] %s cancelled %d active executions task=%s", operation, len(cancelledIDs), taskID)
-	for _, id := range cancelledIDs {
+	ids, err := h.execRepo.CancelActiveByTaskThroughHistoryOrderReturningIDs(ctx, taskID, cutoff)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
 		h.publishExecutionTerminal(id, models.ExecCancelled, "cancelled")
 	}
+	return nil
 }
 
 func (h *Handler) publishExecutionTerminal(execID string, status models.ExecutionStatus, errMsg string) {
@@ -901,6 +907,13 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 
 	// Tasks (project-scoped via ?project_id= query param)
 	e.GET("/tasks", h.workspacePage(h.ListTasks))
+	e.GET("/tasks/archive", h.workspacePage(h.TaskArchive))
+	for _, action := range []string{"pin", "unpin", "archive", "restore", "trash", "purge"} {
+		e.POST("/tasks/:taskId/"+action, h.taskLifecycle(action, false))
+		if action == "restore" || action == "trash" || action == "purge" {
+			e.POST("/tasks/archive/"+action, h.taskLifecycle(action, true))
+		}
+	}
 	e.GET("/tasks/new", h.NewTask)
 	e.GET("/api/tasks/tags", h.GetTaskTags)
 	e.GET("/api/tasks/git-branches", h.GetGitBranches)

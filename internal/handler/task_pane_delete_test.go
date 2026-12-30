@@ -33,7 +33,7 @@ func TestDeleteTaskPaneDoesNotRedirectNeighbor(t *testing.T) {
 	if remaining, _ := h.taskSvc.GetByID(targetOwnerContext(t), neighbor.ID); remaining == nil {
 		t.Fatal("neighbor removed")
 	}
-	if deleted, _ := h.taskSvc.GetByID(targetOwnerContext(t), task.ID); deleted != nil {
-		t.Fatal("task still exists")
+	if deleted, _ := h.taskSvc.GetByID(targetOwnerContext(t), task.ID); deleted == nil || deleted.TrashedAt == nil {
+		t.Fatal("expected deleted task in trash")
 	}
 }

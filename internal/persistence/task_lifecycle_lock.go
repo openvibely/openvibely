@@ -3,6 +3,8 @@ package persistence
 import (
 	"context"
 	"sync"
+
+	"github.com/openvibely/openvibely/internal/models"
 )
 
 // taskLifecycleLock serializes in-process user admission with task cancellation.
@@ -73,4 +75,21 @@ func NotifyTaskAdmitted(ctx context.Context, taskID string) {
 	if admitted, ok := ctx.Value(taskAdmissionCallbackKey{}).(func(string)); ok {
 		admitted(taskID)
 	}
+}
+
+// SchedulePendingRun preserves the original worker principal when a different
+// user attaches a schedule. Submit only after the schedule transaction commits.
+type SchedulePendingRun struct {
+	TaskID     string
+	RunContext context.Context
+	Submit     func(models.Task, string)
+}
+type schedulePendingRunKey struct{}
+
+func WithSchedulePendingRun(ctx context.Context, run SchedulePendingRun) context.Context {
+	return context.WithValue(ctx, schedulePendingRunKey{}, run)
+}
+func PendingRunForSchedule(ctx context.Context, id string) (SchedulePendingRun, bool) {
+	run, ok := ctx.Value(schedulePendingRunKey{}).(SchedulePendingRun)
+	return run, ok && run.TaskID == id
 }

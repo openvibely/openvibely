@@ -3546,7 +3546,7 @@ func TestHandler_UpdateTask_CategoryChangeFromActiveQueuedToCompletedStopsTask(t
 	assert.Equal(t, service.TaskGoalStoppedByUserReason, paused.Reason)
 }
 
-func TestHandler_UpdateTask_CategoryChangeFromCompletedToActiveIsMetadataOnly(t *testing.T) {
+func TestHandler_UpdateTask_CategoryChangeFromCompletedToActiveQueuesTask(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	ctx := targetOwnerContext(t)
 	task := createTask(t, tc.handler, "default", "Completed Task", func(tk *models.Task) {
@@ -3556,7 +3556,6 @@ func TestHandler_UpdateTask_CategoryChangeFromCompletedToActiveIsMetadataOnly(t 
 	goal, err := tc.handler.taskGoalSvc.SetGoal(ctx, task.ID, "finish the objective", service.GoalOptions{Actor: "test"})
 	require.NoError(t, err)
 	require.NoError(t, tc.handler.taskGoalSvc.PauseActiveGoalStoppedByUser(ctx, task.ID))
-	tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(time.Hour)).Build()
 
 	form := url.Values{}
 	form.Set("title", task.Title)
@@ -3570,32 +3569,27 @@ func TestHandler_UpdateTask_CategoryChangeFromCompletedToActiveIsMetadataOnly(t 
 	if updated.Category != models.CategoryActive {
 		t.Errorf("expected category 'active', got %q", updated.Category)
 	}
-	if updated.Status != models.StatusCompleted {
-		t.Errorf("expected status to remain completed after metadata edit, got %q", updated.Status)
+	if updated.Status != models.StatusPending {
+		t.Errorf("expected pending status after activation, got %q", updated.Status)
 	}
 	execs, err := tc.execRepo.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
-	assert.Empty(t, execs, "task detail metadata save must not create an execution")
+	assert.Empty(t, execs, "activation must not create an execution")
 	threadInputs, err := tc.stores.Fixtures.CountTaskThreadInputs(ctx, task.ID)
 	require.NoError(t, err)
-	assert.Equal(t, 0, threadInputs, "task detail metadata save must not queue a thread input")
-	assert.Equal(t, 0, tc.handler.workerSvc.QueueSize(), "task detail metadata save must not queue worker work")
-	assert.Equal(t, 0, tc.handler.workerSvc.TotalRunning(), "task detail metadata save must not start worker work")
-	assert.Equal(t, 0, tc.handler.workerSvc.ProjectRunning(updated.ProjectID), "task detail metadata save must not start project worker work")
+	assert.Equal(t, 0, threadInputs, "activation must not queue a thread input")
+	assert.Equal(t, 1, tc.handler.workerSvc.QueueSize(), "activation should queue one task")
+	assert.Equal(t, 0, tc.handler.workerSvc.TotalRunning(), "activation must not start worker work")
+	assert.Equal(t, 0, tc.handler.workerSvc.ProjectRunning(updated.ProjectID), "activation must not start project worker work")
 	lifecyclePage, err := tc.stores.Lifecycle.ListExecutionsForTaskPage(ctx, task.ID, 1, "")
 	require.NoError(t, err)
-	assert.Empty(t, lifecyclePage.Items, "task detail metadata save must not create lifecycle continuations")
-	schedules, err := tc.scheduleRepo.ListByTask(ctx, task.ID)
-	require.NoError(t, err)
-	for _, schedule := range schedules {
-		assert.Nil(t, schedule.LastRun, "task detail metadata save must not mark schedule runs")
-	}
+	assert.Empty(t, lifecyclePage.Items, "activation must not create lifecycle continuations")
 	resumed, err := tc.handler.taskGoalSvc.GetGoal(ctx, task.ID)
 	require.NoError(t, err)
 	require.NotNil(t, resumed)
 	assert.Equal(t, goal.GoalID, resumed.GoalID)
-	assert.Equal(t, models.TaskGoalStatusPaused, resumed.Status)
-	assert.Equal(t, service.TaskGoalStoppedByUserReason, resumed.Reason)
+	assert.Equal(t, models.TaskGoalStatusActive, resumed.Status)
+	assert.Equal(t, "resumed by user", resumed.Reason)
 }
 
 func TestHandler_UpdateTaskStatus_DragDrop(t *testing.T) {
@@ -3708,8 +3702,8 @@ func TestHandler_DeleteAllTasksByCategory(t *testing.T) {
 			}
 
 			for _, id := range []string{task1.ID, task2.ID} {
-				if got, _ := h.taskSvc.GetByID(ctx, id); got != nil {
-					t.Errorf("expected task %s to be deleted", id)
+				if got, err := h.taskSvc.GetByID(ctx, id); err != nil || got == nil || got.TrashedAt == nil {
+					t.Errorf("expected task %s in trash: %v", id, err)
 				}
 			}
 			if got, _ := h.taskSvc.GetByID(ctx, activeTask.ID); got == nil {
@@ -3875,8 +3869,8 @@ func TestHandler_DeleteTask_HTMX_UpdatesKanbanBoard(t *testing.T) {
 	assertContains(t, rec, "Completed Task 2")
 	assertNotContains(t, rec, "Completed Task 1")
 
-	if deleted, _ := h.taskSvc.GetByID(ctx, ct1.ID); deleted != nil {
-		t.Error("expected task to be deleted")
+	if deleted, _ := h.taskSvc.GetByID(ctx, ct1.ID); deleted == nil || deleted.TrashedAt == nil {
+		t.Error("expected task in trash")
 	}
 	if remaining, _ := h.taskSvc.GetByID(ctx, ct2.ID); remaining == nil {
 		t.Error("expected remaining task to still exist")
@@ -3885,7 +3879,7 @@ func TestHandler_DeleteTask_HTMX_UpdatesKanbanBoard(t *testing.T) {
 
 func TestHandler_DeleteTask_FromDetailPage_RedirectsToSchedule(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Schedule Project")
 	task := createTask(t, h, project.ID, "Scheduled Task To Delete", func(tk *models.Task) { tk.Category = models.CategoryScheduled; tk.Status = models.StatusPending })
 	runAt := time.Now().Add(24 * time.Hour)
@@ -3898,13 +3892,13 @@ func TestHandler_DeleteTask_FromDetailPage_RedirectsToSchedule(t *testing.T) {
 	if hxRedirect := rec.Header().Get("HX-Redirect"); hxRedirect != expectedRedirect {
 		t.Errorf("expected HX-Redirect=%q, got %q", expectedRedirect, hxRedirect)
 	}
-	if deleted, _ := h.taskSvc.GetByID(ctx, task.ID); deleted != nil {
-		t.Error("expected task to be deleted")
+	if deleted, _ := h.taskSvc.GetByID(ctx, task.ID); deleted == nil || deleted.TrashedAt == nil {
+		t.Error("expected task in trash")
 	}
 	if schedules, err := h.scheduleRepo.ListByTask(ctx, task.ID); err != nil {
 		t.Fatalf("list schedules: %v", err)
-	} else if len(schedules) != 0 {
-		t.Errorf("expected 0 schedules after delete, got %d", len(schedules))
+	} else if len(schedules) != 1 {
+		t.Errorf("expected 1 schedule retained in trash, got %d", len(schedules))
 	}
 }
 
@@ -3924,7 +3918,7 @@ func TestHandler_DeleteTask_UnsafeReturnToFallsBackToList(t *testing.T) {
 
 func TestHandler_DeleteTask_FromDetailPage_RedirectsToList(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
+	ctx := targetOwnerContext(t)
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
 		a.Name = "test-agent"
 		a.Provider = "anthropic"
@@ -3948,18 +3942,18 @@ func TestHandler_DeleteTask_FromDetailPage_RedirectsToList(t *testing.T) {
 	if hxRedirect := rec.Header().Get("HX-Redirect"); hxRedirect != expectedRedirect {
 		t.Errorf("expected HX-Redirect=%q, got %q", expectedRedirect, hxRedirect)
 	}
-	if deleted, _ := h.taskSvc.GetByID(ctx, task.ID); deleted != nil {
-		t.Error("expected task to be deleted")
+	if deleted, _ := h.taskSvc.GetByID(ctx, task.ID); deleted == nil || deleted.TrashedAt == nil {
+		t.Error("expected task in trash")
 	}
 	if execs, err := h.execRepo.ListByTask(ctx, task.ID); err != nil {
 		t.Fatalf("list executions: %v", err)
-	} else if len(execs) != 0 {
-		t.Errorf("expected 0 executions after delete, got %d", len(execs))
+	} else if len(execs) != 1 {
+		t.Errorf("expected 1 execution retained in trash, got %d", len(execs))
 	}
 	if schedules, err := h.scheduleRepo.ListByTask(ctx, task.ID); err != nil {
 		t.Fatalf("list schedules: %v", err)
-	} else if len(schedules) != 0 {
-		t.Errorf("expected 0 schedules after delete, got %d", len(schedules))
+	} else if len(schedules) != 1 {
+		t.Errorf("expected 1 schedule retained in trash, got %d", len(schedules))
 	}
 }
 

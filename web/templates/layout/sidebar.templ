@@ -1496,7 +1496,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                 Settings
                             </a>
                         </li>
-                        <li role="none" class="account-menu-section">
+                        <li role="none" class="ov-menu-section">
                             <button id="account-org-create" type="button" class="w-full" role="menuitem" disabled>
                                 <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
                                 Create organization
@@ -1511,7 +1511,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                 Manage organization
                             </a>
                         </li>
-                        <li role="none" class="account-menu-section account-menu-logout">
+                        <li role="none" class="ov-menu-section account-menu-logout">
                             <form method="POST" action="/logout" class="w-full" role="none">
                                 <button id="sidebar-logout-label" type="submit" class="ov-menu-option w-full" role="menuitem">Logout</button>
                             </form>
@@ -1591,16 +1591,17 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				align-items: center;
 			}
 			#sidebar-user-menu { margin:0;position:fixed;inset:auto auto 56px 8px;width:min(320px,calc(100vw - 68px)); max-height:calc(100dvh - 64px); }
-            #sidebar-user-menu .account-menu-profile {display:flex;align-items:center;gap:10px;padding:12px 16px;margin:-6px -6px 6px;border-bottom:1px solid oklch(var(--b3))}
+            #sidebar-user-menu .account-menu-profile, #account-menu-membership {border-bottom:1px solid var(--ov-border-subtle, #414753)}
+            #sidebar-user-menu .account-menu-profile {display:flex;align-items:center;gap:10px;padding:12px 16px;margin:-6px -6px 6px}
             #account-menu-avatar {flex:none;width:29px;height:29px;font-size:11px}
-            #account-menu-membership {margin:0 -6px 6px;padding:0 6px 6px;border-bottom:1px solid oklch(var(--b3))}
+            #account-menu-membership {margin:0 -6px 6px;padding:0 6px 6px}
             #account-menu-membership .ov-menu-search {margin:-6px -6px 6px}
             #account-org-empty {padding:10px;opacity:.65}
             #account-org-list {max-height:30dvh;overflow-y:auto}
             .account-menu-mark {display:grid;place-items:center;flex:none;width:26px;height:26px;background:oklch(var(--p));color:oklch(var(--pc));font-size:11px;font-weight:650;border-radius:8px}
             .account-menu-role {margin-left:auto;border-radius:12px;padding:0 8px;font-size:12px;background:oklch(var(--b2))}
             #sidebar-auth-user[data-account-pending] #sidebar-user-menu > li:not(:has([data-settings-entry])) {display:none}
-            .account-menu-section {margin:6px -6px 0;padding:6px 6px 0;border-top:1px solid oklch(var(--b3))}
+            #sidebar-user-menu .ov-menu-section {margin-inline:-6px;padding-inline:6px}
             .account-menu-logout:has([hidden]) {display:none}
             #sidebar-logout-label::before {content:'';width:16px;height:16px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' stroke-linejoin='round' stroke-linecap='round' fill='none'%3E%3Cpath d='M10 3H4v18h6M10 12h11m-5-5 5 5-5 5'/%3E%3C/svg%3E") center/contain no-repeat}
             .account-avatar { display:grid;place-items:center;overflow:hidden;border-radius:50%;width:28px;height:28px;background:#d4c4fb;color:#31294a;font-weight:600; }

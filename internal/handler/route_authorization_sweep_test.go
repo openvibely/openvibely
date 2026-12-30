@@ -169,6 +169,17 @@ func sweepRegisteredRoutes(t *testing.T, role string) {
 				require.True(t, stored.IsRead)
 				return
 			}
+			// Pinning is a personal preference. It must not change the owner's view.
+			if role == "viewer" && route.Method == http.MethodPost && (route.Path == "/tasks/:taskId/pin" || route.Path == "/tasks/:taskId/unpin") {
+				require.Equal(t, http.StatusNoContent, rec.Code)
+				personal, err := tc.stores.Tasks.GetByID(models.WithPrincipal(ctx, sweeper.Principal), task.ID)
+				require.NoError(t, err)
+				require.Equal(t, route.Path == "/tasks/:taskId/pin", personal.Pinned)
+				ownerTask, err := tc.stores.Tasks.GetByID(ctx, task.ID)
+				require.NoError(t, err)
+				require.False(t, ownerTask.Pinned)
+				return
+			}
 			if scoped || role != "" && rec.Code < 300 && !orgLevelRoutes[route.Path] {
 				require.GreaterOrEqual(t, rec.Code, 400, "non-member reached a private resource handler")
 			}
@@ -184,7 +195,7 @@ func sweepRegisteredRoutes(t *testing.T, role string) {
 	require.NoError(t, err)
 	require.Equal(t, task.Title, storedTask.Title)
 	require.Equal(t, models.StatusPending, storedTask.Status)
-	require.Equal(t, models.CategoryBacklog, storedTask.Category)
+	require.Equal(t, models.CategoryScheduled, storedTask.Category)
 	storedSchedule, err := tc.stores.Schedules.GetByID(ctx, schedule.ID)
 	require.NoError(t, err)
 	require.NotNil(t, storedSchedule)

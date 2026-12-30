@@ -756,7 +756,15 @@ func (h *Handler) CreateTask(c echo.Context) error {
 			var status *echo.HTTPError
 			if errors.As(err, &status) && status.Code == http.StatusServiceUnavailable &&
 				(status.Message == update.ErrLocalServicesDisabled.Error() || status.Message == update.ErrDraining.Error()) {
-				if _, cleanupErr := actDeleteTask(h, context.WithoutCancel(h.actionCtx(c)), TaskRef{TaskID: t.ID}); cleanupErr != nil {
+				cleanupCtx := context.WithoutCancel(h.actionCtx(c))
+				var cleanupErr error
+				if _, remote := remoteid.ServerOf(t.ID); remote {
+					// Remote cleanup runs on the owner. Its public delete action only trashes.
+					_, cleanupErr = actDeleteTask(h, cleanupCtx, TaskRef{TaskID: t.ID})
+				} else {
+					cleanupErr = h.taskSvc.DeleteObservedTask(cleanupCtx, t)
+				}
+				if cleanupErr != nil {
 					applog.Infof("[handler] CreateTask admission rollback task=%s: %v", t.ID, cleanupErr)
 					message := "The first message was not accepted, but the new task could not be removed. Check Backlog before retrying."
 					setHTMXToast(c, message, "failed")
@@ -2273,25 +2281,15 @@ func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (stru
 	if err != nil {
 		return struct{}{}, err
 	}
-	oldCategory := task.Category
-	oldStatus := task.Status
+	oldCategory := task.Location()
 	newCategory := a.Category
-	isCancellableActiveWork := oldStatus == models.StatusRunning || oldStatus == models.StatusQueued || (oldStatus == models.StatusPending && models.IsSwarmChildRole(task.SwarmRole))
-	stopActiveViaCategoryUpdate := oldCategory == models.CategoryActive && newCategory != oldCategory && newCategory != models.CategoryActive && isCancellableActiveWork
-	if oldCategory != newCategory && newCategory == models.CategoryActive {
-		hasModels, err := h.llmConfigRepo.HasAny(ctx)
-		if err != nil {
-			return struct{}{}, statusErr(http.StatusInternalServerError, "failed to check model availability")
-		}
-		if !hasModels {
-			return struct{}{}, errNoModels
-		}
+	if newCategory == "" {
+		newCategory = oldCategory
 	}
-
+	if err := h.validateDetailCategory(ctx, task, newCategory); err != nil {
+		return struct{}{}, err
+	}
 	task.Title = a.Title
-	// Category transitions go through UpdateCategory after the field update so
-	// completed_at, display order, events and execution lifecycle stay consistent.
-	task.Category = oldCategory
 	task.Prompt, err = h.canonicalTaskMentions(ctx, task.ProjectID, a.Prompt)
 	if err != nil {
 		return struct{}{}, err
@@ -2389,15 +2387,17 @@ func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (stru
 		h.removeTaskAttachmentFileIfUnreferenced(ctx, taskID, att.FilePath, "UpdateTask")
 	}
 
-	// Detail edits are metadata saves: they may change the stored category but
-	// never activate or enqueue work.
-	if stopActiveViaCategoryUpdate {
-		return struct{}{}, h.taskSvc.UpdateCategory(ctx, taskID, newCategory)
+	if oldCategory == newCategory {
+		return struct{}{}, nil
 	}
-	if oldCategory != newCategory {
-		return struct{}{}, h.taskRepo.UpdateCategory(ctx, taskID, newCategory)
+	current, err := h.loadTask(ctx, taskID)
+	if err != nil {
+		return struct{}{}, err
 	}
-	return struct{}{}, nil
+	if current.Location() != oldCategory {
+		return struct{}{}, statusErr(http.StatusConflict, persistence.ErrTaskEditConflict.Error())
+	}
+	return struct{}{}, h.moveDetailCategory(ctx, current, newCategory)
 }
 
 func liveTaskListRequest(c echo.Context) bool {
@@ -3224,7 +3224,7 @@ var actTaskChain = defineAction("task.chain", ownTaskRef[taskChainArgs], func(h 
 					applog.Infof("[handler] UpdateTaskChainConfig error creating blocked child: %v", createErr)
 				}
 			}
-		} else {
+		} else if !existing.Hidden() {
 			llmworkflow.ApplyBlockedChildMaterialization(*task, config, existing)
 			if updateErr := h.taskSvc.Update(ctx, existing); updateErr != nil {
 				applog.Infof("[handler] UpdateTaskChainConfig error refreshing blocked child id=%s for parent=%s: %v", existing.ID, taskID, updateErr)
@@ -4293,11 +4293,18 @@ func (h *Handler) TaskListPanel(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "project_id required")
 	}
 	sortPrefs := getSortPreferences(c)
-	tasks, err := h.taskSvc.ListBoardByProjectWithCategorySorts(c.Request().Context(), projectID, "", sortPrefs.Backlog, sortPrefs.Completed)
+	tasks, err := h.taskSvc.ListBoardByProjectWithCategorySorts(persistence.WithSidebarTasks(c.Request().Context()), projectID, "", sortPrefs.Backlog, sortPrefs.Completed)
 	if err != nil {
 		return err
 	}
-	tasks = service.AttachSwarmChildren(tasks)
+	// Preserve individually pinned and archived children as sidebar entries.
+	grouped := service.AttachSwarmChildren(tasks)
+	for _, task := range tasks {
+		if task.ParentTaskID != nil && models.IsSwarmChildRole(task.SwarmRole) && (task.Pinned || task.ArchivedAt != nil) {
+			grouped = append(grouped, task)
+		}
+	}
+	tasks = grouped
 	menus := make(map[string]templ.Component, len(tasks))
 	for _, task := range tasks {
 		menus[task.ID] = components.TaskListMenuItems(task)

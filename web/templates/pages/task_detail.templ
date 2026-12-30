@@ -164,10 +164,10 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 										<span class="label-text">Category</span>
 									</label>
 									<select name="category" class="select select-bordered">
-										for _, cat := range models.AllCategoriesIncludingScheduled {
+										for _, cat := range task.DetailCategories(len(schedules) > 0) {
 											<option
 												value={ string(cat) }
-												if cat == task.Category {
+												if cat == task.Location() {
 													selected
 												}
 											>
@@ -395,7 +395,7 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 		</div>
 		<!-- End Tab: Details -->
         if only == "details" {
-            @TaskDetailEditors(task, agents, agentDefs)
+            @TaskDetailEditors(task, agents, agentDefs, schedules...)
         }
     }
     if only == "" || only == "schedules" {
@@ -1498,7 +1498,11 @@ templ taskDetailContent(lazy bool, task *models.Task, goal *models.TaskGoal, met
 						btn.toggleAttribute('data-swarm-diff-return', from === 'swarm-diff' && params.get('tab') === 'changes');
 						var url = btn.dataset.tasksUrl;
 						var text = 'Tasks';
-						if (from === 'schedule') {
+						if (from === 'archive' || from === 'trash') {
+							url = '/tasks/archive?project_id=' + encodeURIComponent(btn.dataset.projectId);
+							if (from === 'trash') url += '&view=trash';
+							text = from === 'trash' ? 'Trash' : 'Archive';
+						} else if (from === 'schedule') {
 							url = btn.dataset.scheduleUrl;
 							text = 'Schedule';
 						} else if (from === 'chat') {
@@ -2130,7 +2134,7 @@ var handlers = window._taskDetailFileChangesHandlers;
 			}
 		</script>
         if !lazy {
-            @TaskDetailEditors(task, agents, agentDefs)
+            @TaskDetailEditors(task, agents, agentDefs, schedules...)
         }
 		@TaskWorkspaceScript()
 		if components.TaskPaneDOMID(ctx, task.ID, "task-thread-view") != "task-thread-view" {
@@ -2260,7 +2264,7 @@ templ TaskDetailMetricsWithGoal(task *models.Task, metrics models.TaskExecutionM
 					<span class="opacity-60">Project</span><span>{ label }</span>
 				</section>
 			}
-			@TaskPropertyRow("Category", "category", string(task.Category), string(task.Category))
+			@TaskPropertyRow("Category", "category", string(task.Location()), string(task.Location()))
 			@TaskPropertyRow("Priority", "priority", fmt.Sprint(task.Priority), components.PriorityLabel(task.Priority))
 			@TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag), task.ID)
 		</section>

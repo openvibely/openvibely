@@ -81,6 +81,7 @@ func (r *ScheduleRepo) ListDue(ctx context.Context, now time.Time) ([]models.Sch
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT id, task_id, run_at, timezone, local_time, monthly_day, occurrence_moves, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run, last_run, created_at, updated_at
 		 FROM schedules WHERE `+scheduleAccess(ctx, false)+` AND enabled = 1 AND next_run IS NOT NULL AND next_run <= ?
+         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = schedules.task_id AND (t.archived_at IS NOT NULL OR t.trashed_at IS NOT NULL))
 		 ORDER BY next_run ASC`, now)
 	if err != nil {
 		return nil, fmt.Errorf("listing due schedules: %w", err)
@@ -95,7 +96,7 @@ func (r *ScheduleRepo) ListByProject(ctx context.Context, projectID string) ([]m
 		 s.next_run, s.last_run, s.created_at, s.updated_at
 		 FROM schedules s
 		 JOIN tasks t ON t.id = s.task_id
-		 WHERE `+analyticsProjectPredicate(ctx, "t.project_id", projectID)+`
+		 WHERE t.archived_at IS NULL AND t.trashed_at IS NULL AND `+analyticsProjectPredicate(ctx, "t.project_id", projectID)+`
 		 ORDER BY s.next_run ASC`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("listing project schedules: %w", err)
@@ -144,7 +145,7 @@ func (r *ScheduleRepo) ListByTaskIDs(ctx context.Context, taskIDs []string) (map
 // next_run ASC, then schedules without a next_run, all tie-broken by created_at DESC
 // then id ASC.
 func (r *ScheduleRepo) ListSchedulesForDiscovery(ctx context.Context, projectID string, filter persistence.ScheduleDiscoveryFilter) ([]persistence.ScheduleDiscoveryRow, int, error) {
-	where := analyticsProjectPredicate(ctx, "t.project_id", projectID)
+	where := `t.archived_at IS NULL AND t.trashed_at IS NULL AND ` + analyticsProjectPredicate(ctx, "t.project_id", projectID)
 	args := []any{projectID}
 	hasFilters := false
 
@@ -247,12 +248,24 @@ func (r *ScheduleRepo) Create(ctx context.Context, s *models.Schedule) error {
 		t := s.RunAt
 		s.NextRun = &t
 	}
+	run, preserve := persistence.PendingRunForSchedule(ctx, s.TaskID)
+	var admission *persistence.ActiveLaneTaskAdmission
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 		if err := requireTaskEdit(ctx, exec, s.TaskID, false); err != nil {
 			return err
 		}
 		if err := authorizeSlackTaskMutation(ctx, exec, s.TaskID); err != nil {
 			return err
+		}
+		// The insert trigger replaces Active with Scheduled. Capture only an
+		// existing ordinary admission, never a task waiting for its first timer.
+		var pending *models.Task
+		if preserve {
+			var err error
+			pending, err = getTaskWithExecutor(ctx, exec, `SELECT `+taskSelectColumns+` FROM tasks WHERE id=? AND category='active' AND status='pending' AND archived_at IS NULL AND trashed_at IS NULL`, s.TaskID)
+			if err != nil {
+				return err
+			}
 		}
 		err := exec.QueryRowContext(ctx,
 			`INSERT INTO schedules (id, task_id, run_at, timezone, local_time, monthly_day, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run)
@@ -262,6 +275,13 @@ func (r *ScheduleRepo) Create(ctx context.Context, s *models.Schedule) error {
 			Scan(&s.ID, &s.CreatedAt, &s.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("creating schedule: %w", err)
+		}
+		if pending != nil {
+			pending.Category = models.CategoryScheduled
+			admission, err = reserveScheduledRun(run.RunContext, exec, pending)
+			if err != nil {
+				return err
+			}
 		}
 		if err := copyChannelOrigin(ctx, exec, "task", s.TaskID, "schedule", s.ID); err != nil {
 			return err
@@ -292,6 +312,9 @@ func (r *ScheduleRepo) Create(ctx context.Context, s *models.Schedule) error {
 		return nil
 	})
 	if err == nil {
+		if admission != nil {
+			run.Submit(admission.Task, admission.ExecutionID)
+		}
 		r.notifyTask(ctx, s.TaskID)
 	}
 	return err

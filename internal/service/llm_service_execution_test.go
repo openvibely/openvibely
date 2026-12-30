@@ -3747,7 +3747,7 @@ func TestLLMService_CallAgentDirectStreaming_VisionEnvVarFallback(t *testing.T) 
 
 }
 
-func TestLLMService_ExecuteTaskWithAgent_MovesRepeatOnceToCompleted(t *testing.T) {
+func TestLLMService_ExecuteTaskWithAgent_KeepsRepeatOnceScheduled(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	scheduleRepo := env.Schedules
@@ -3779,22 +3779,12 @@ func TestLLMService_ExecuteTaskWithAgent_MovesRepeatOnceToCompleted(t *testing.T
 		t.Fatalf("failed to update task status: %v", err)
 	}
 
-	schedules, err := scheduleRepo.ListByTask(ctx, task.ID)
-	if err != nil {
-		t.Fatalf("failed to get schedules: %v", err)
-	}
-	if len(schedules) > 0 && schedules[0].RepeatType == models.RepeatOnce {
-		if err := taskRepo.UpdateCategory(ctx, task.ID, models.CategoryCompleted); err != nil {
-			t.Fatalf("failed to update category: %v", err)
-		}
-	}
-
 	updated, err := taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("failed to fetch updated task: %v", err)
 	}
-	if updated.Category != models.CategoryCompleted {
-		t.Errorf("expected task to be moved to completed category, got %q", updated.Category)
+	if updated.Category != models.CategoryScheduled {
+		t.Errorf("expected task to remain scheduled, got %q", updated.Category)
 	}
 }
 

@@ -810,6 +810,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	llmSvc.SetTaskGoalService(taskGoalSvc)
 	workerSvc.SetTaskGoalService(taskGoalSvc)
 	schedulerSvc := service.NewSchedulerService(scheduleRepo, taskRepo, workerSvc)
+	schedulerSvc.SetTaskService(taskSvc)
 	schedulerSvc.SetUpdateWorkTracker(updateTracker)
 	schedulerSvc.SetAutomationRepo(automationRepo)
 	automationDispatcher := service.NewAutomationDispatcher(automationRepo, taskRepo, workerSvc)

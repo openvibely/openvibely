@@ -3717,7 +3717,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.task-list-group-label { flex: 1; }
 				.task-list-count { opacity: .8; }
 				.task-list-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin: 1px 0; border-radius: 8px; text-decoration: none; color: inherit; }
-				.task-list-row:hover, .task-list-row[data-split-hover], .task-list-row[data-context-menu-open] { background: var(--ov-shell-row-hover, oklch(var(--bc) / .06)); }
+				.task-list-row:hover, .task-list-row[data-peek], .task-list-row[data-split-hover], .task-list-row[data-context-menu-open] { background: var(--ov-shell-row-hover, oklch(var(--bc) / .06)); }
 				.task-list-row[aria-current="page"], .task-list-row[data-split-selected] { background: var(--shell-row-selected); }
 				/* Indigo's page-surface controls share the task-row hover tint. */
 				html[data-color-theme="openvibely-indigo"] :is(
@@ -3740,7 +3740,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
  .task-machine-badge { display: inline-flex; flex-shrink: 0; color: oklch(var(--bc) / .6); }
  .task-machine-badge:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 2px; }
 				.task-list-title { min-width: 0; flex: 1; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-				[data-task-list-group="Completed"] .task-list-title,
+				[data-task-list-group="Archive"] .task-list-title,
+                [data-task-list-group="Completed"] .task-list-title,
                 [data-task-list-group="Backlog"] .task-list-title,
                 [data-task-list-group="Scheduled"] .task-list-title { opacity: .65; }
 				.task-list-row[data-task-list-extra] { display: none; }
@@ -3761,7 +3762,14 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                 .task-list-group[data-browsing] .task-list-more, .task-list-group[data-searching] .task-list-more, .task-list-group:not([data-has-overflow]) .task-list-more { display:none; }
 				.task-list-more { display: block; width: 100%; text-align: left; padding: 6px 10px 6px 32px; border-radius: 8px; font-size: 12px; color: oklch(var(--bc) / .55); }
 				.task-list-more:hover { background: oklch(var(--bc) / .07); color: oklch(var(--bc) / .85); }
-				.task-list-hovercard { position: fixed; z-index: 60; width: 300px; padding: 10px 12px; border-radius: 10px; border: 1px solid oklch(var(--bc) / .14); box-shadow: 0 8px 24px rgba(0,0,0,.25); pointer-events: none; }
+				.task-list-hovercard { position: fixed; z-index: 60; width: 300px; padding: 10px 12px; border-radius: 10px; border: 1px solid oklch(var(--bc) / .14); box-shadow: 0 8px 24px rgba(0,0,0,.25); max-width: calc(100vw - 16px); pointer-events: auto; }
+                .task-list-hovercard[hidden], #task-list-groups [hidden] { display: none !important; }
+                .task-list-hovercard::before { content: ""; position: absolute; right: 100%; width: var(--bridge); top: var(--row-y); height: var(--row-height); }
+                .task-list-hovercard-head strong { flex: 1; overflow-wrap: anywhere; }
+                /* The model picker stylesheet only mounts with a composer. */
+                :where(.task-list-hovercard) .ov-mp-star { padding: 6px 8px; font-size: 18px; line-height: 1; color: #939aaa; flex-shrink: 0; cursor: pointer; }
+                :where(.task-list-hovercard) .ov-mp-star[aria-pressed="true"] { color: var(--ov-primary-action-color, #7480ff); }
+                .task-list-hovercard .ov-mp-star:hover { background: var(--shell-row-selected); border-radius: 6px; }
 				.task-list-hovercard-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
 				.task-list-hovercard-head svg { width: 14px; height: 14px; flex-shrink: 0; }
 				.task-list-hovercard-prompt { margin-top: 6px; font-size: 12px; line-height: 17px; color: oklch(var(--bc) / .7); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; word-break: break-word; }

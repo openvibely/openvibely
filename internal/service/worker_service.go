@@ -350,8 +350,8 @@ func (w *WorkerService) Submit(task models.Task) {
 	w.dispatchNext()
 }
 
-// SubmitReserved offers a task whose ordinary queued execution was created in
-// the same durable transaction as its running-lane board move.
+// SubmitReserved offers an existing queued execution from a board move,
+// a scheduled occurrence, or a manual run.
 func (w *WorkerService) SubmitReserved(task models.Task, executionID string) {
 	if task.Category == models.CategoryChat || executionID == "" {
 		return
@@ -1204,6 +1204,12 @@ func (w *WorkerService) capacityChanged() {
 		}
 		return true
 	})
+}
+
+func (w *WorkerService) hasPendingTask(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.pending[id]
 }
 
 func (w *WorkerService) QueueSize() int {

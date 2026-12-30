@@ -209,7 +209,10 @@ func TestAutomationRepoLifecyclePauseResumeArchiveAndDelete(t *testing.T) {
 		t.Fatalf("create task: %v", err)
 	}
 	due := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
-	schedule := models.Schedule{TaskID: task.ID, RunAt: due, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: false, NextRun: &due}
+	// The scheduled trigger and its immediately runnable downstream task have separate lifecycles.
+	trigger := &models.Task{ProjectID: projectID, Title: "Lifecycle trigger", Prompt: "trigger", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 1}
+	require.NoError(t, NewTaskRepo(db, nil).Create(ctx, trigger))
+	schedule := models.Schedule{TaskID: trigger.ID, RunAt: due, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: false, NextRun: &due}
 	if err := NewScheduleRepo(db).Create(ctx, &schedule); err != nil {
 		t.Fatalf("create schedule: %v", err)
 	}
@@ -239,6 +242,7 @@ func TestAutomationRepoLifecyclePauseResumeArchiveAndDelete(t *testing.T) {
 	}
 	assertAutomationLifecycle(t, db, projectID, definition.Automation.ID, models.AutomationPaused)
 	assertScheduleEnabled(t, db, schedule.ID, false)
+	assertTaskCategory(t, db, trigger.ID, models.CategoryScheduled)
 	assertTriggerOwnerState(t, db, schedule.ID, "paused")
 	assertTaskCategory(t, db, task.ID, models.CategoryBacklog)
 
@@ -283,6 +287,22 @@ func TestAutomationRepoLifecyclePauseResumeArchiveAndDelete(t *testing.T) {
 	storedTask, err := NewTaskRepo(db, nil).GetByID(ctx, task.ID)
 	if err != nil || storedTask == nil || storedTask.Category != models.CategoryActive || storedTask.DisplayOrder != admitted[0].DisplayOrder {
 		t.Fatalf("stored admitted task = %#v, err=%v", storedTask, err)
+	}
+
+	tasks := NewTaskRepo(db, nil)
+	for _, actions := range [][]string{{"archive"}, {"trash"}, {"archive", "trash"}} {
+		require.NoError(t, repo.SetAutomationLifecycle(ctx, projectID, definition.Automation.ID, models.AutomationPaused))
+		for _, action := range actions {
+			changed, err := tasks.SetTaskVisibility(ctx, projectID, task.ID, action)
+			require.NoError(t, err)
+			require.True(t, changed)
+		}
+		resumed, err := repo.ResumeAutomation(ctx, projectID, definition.Automation.ID)
+		require.NoError(t, err)
+		require.Len(t, resumed, 1)
+		require.Equal(t, task.ID, resumed[0].ID)
+		require.Equal(t, models.CategoryActive, resumed[0].Category)
+		require.False(t, resumed[0].Hidden(), "activation after %v", actions)
 	}
 
 	if err := repo.SetAutomationLifecycle(ctx, projectID, definition.Automation.ID, models.AutomationArchived); err != nil {
@@ -411,6 +431,30 @@ func TestAutomationRepoDeleteGitHubSDLCTriggerOwnershipBoundaries(t *testing.T) 
 	}
 	if automationInvalidation != 1 || taskInvalidations != 3 {
 		t.Fatalf("invalidations automation=%d task=%d, want 1 and 3", automationInvalidation, taskInvalidations)
+	}
+}
+
+func TestAutomationRepoDeletePreservesHiddenTriggerTasks(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := persistence.WithServerMaintenance(context.Background())
+	repo, tasks, schedules := NewAutomationRepo(db), NewTaskRepo(db, nil), NewScheduleRepo(db)
+	for _, action := range []string{"archive", "trash"} {
+		t.Run(action, func(t *testing.T) {
+			automationID, taskID, scheduleID := createOwnedTriggerAutomation(t, ctx, repo, tasks, schedules, "default", "hidden-"+action)
+			changed, err := tasks.SetTaskVisibility(ctx, "default", taskID, action)
+			require.NoError(t, err)
+			require.True(t, changed)
+			before, err := tasks.GetByID(ctx, taskID)
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			require.NoError(t, repo.DeleteAutomation(ctx, "default", automationID))
+			assertRowMissing(t, db, "automations", automationID)
+			assertRowMissing(t, db, "schedules", scheduleID)
+			after, err := tasks.GetByID(ctx, taskID)
+			require.NoError(t, err)
+			before.Category = models.CategoryBacklog // last schedule removed, visibility unchanged
+			require.Equal(t, before, after)
+		})
 	}
 }
 

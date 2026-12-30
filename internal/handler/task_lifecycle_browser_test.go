@@ -1,0 +1,163 @@
+package handler
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
+)
+
+func TestTaskLifecycleNavigationInChrome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping browser regression in short mode")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome/Chromium executable not found")
+	}
+	t.Run("http", func(t *testing.T) { testTaskLifecycleNavigation(t, chrome, nil) })
+	t.Run("live", func(t *testing.T) { testTaskLifecycleNavigation(t, chrome, events.NewBroadcaster()) })
+}
+
+func testTaskLifecycleNavigation(t *testing.T, chrome string, b *events.Broadcaster) {
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	h, e := env.Handler, env.Echo
+	project := createProject(t, h, "Lifecycle navigation")
+	active := createTask(t, h, project.ID, "Current document")
+	completed := func(task *models.Task) {
+		task.Category = models.CategoryCompleted
+		task.Status = models.StatusCompleted
+	}
+	match := createTask(t, h, project.ID, "Orchid notes", completed)
+	other := createTask(t, h, project.ID, "Daisy notes", completed)
+	trashed := createTask(t, h, project.ID, "Orchid draft", completed)
+	postTaskLifecycle(t, e, match, "archive")
+	postTaskLifecycle(t, e, other, "archive")
+	postTaskLifecycle(t, e, trashed, "trash")
+	runner := fmt.Sprintf(`<script>
+window.addEventListener('DOMContentLoaded', async () => {
+ const active=%q, match=%q, other=%q, trashed=%q;
+ const requests=[];
+ document.addEventListener('htmx:afterRequest',e=>requests.push([e.detail.requestConfig.path,e.detail.xhr.status,e.detail.xhr.status>=400?e.detail.xhr.responseText.slice(0,200):'']));
+ window.addEventListener('error',event=>requests.push(event.message));
+ const query=selector=>document.querySelector(selector);
+ const inSidebar=id=>query('#task-list-panel [data-task-list-row="'+id+'"]');
+ const group=name=>query('#task-list-panel [data-task-list-group="'+name+'"]');
+ const card=id=>query('#kanban-board #task-'+id);
+ const archive=selector=>query('#main-content [data-task-archive] '+selector);
+ const row=id=>archive('tr[data-id="'+id+'"]');
+ const visible=element=>!!element?.getClientRects().length;
+ const check=(ok,label)=>{if(!ok)throw Error(label)};
+ const search=(input,text)=>{input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}))};
+ const until=async(test,label)=>{
+   for(let n=0;n<250;n++) { if(test())return; await new Promise(resolve=>setTimeout(resolve,20)) }
+   throw Error('Timed out waiting for '+label)
+ };
+ const report=body=>fetch('/browser-result',{method:'POST',body});
+ try {
+   await until(()=>inSidebar(active)&&group('Archive')&&card(active),'board and sidebar');
+   check(!card(match)&&!card(other)&&!card(trashed),'hidden tasks on board');
+   check(!group('Archive').open&&!group('Pinned')&&!inSidebar(trashed),'initial sidebar state');
+   query('#task-list-search-toggle').click();
+   search(query('#task-list-search-input'),'oRcHiD');
+   await until(()=>group('Archive').open&&visible(inSidebar(match)),'sidebar archive search');
+   check(!visible(inSidebar(other))&&!inSidebar(trashed),'sidebar search returned unrelated tasks');
+   query('#task-list-search-clear').click();
+   await until(()=>!group('Archive').open&&visible(inSidebar(active)),'sidebar collapse after search');
+   inSidebar(active).dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+   const star=()=>query('.task-list-hovercard button[data-toggle-pin]');
+   await until(()=>visible(star()),'preview pin control');
+   const preview=star().closest('.task-list-hovercard');
+   check(Math.abs(preview.getBoundingClientRect().left-query('#task-list-panel').getBoundingClientRect().right)<1,'preview alignment');
+   check(getComputedStyle(preview).pointerEvents!=='none','preview does not accept pointer events');
+   star().click();
+   await until(()=>group('Pinned')?.open&&group('Pinned').contains(inSidebar(active)),'pinning from preview');
+   check(document.querySelectorAll('[data-task-list-row="'+active+'"]').length===1,'duplicate pinned row');
+   check(visible(card(active)),'pinned task disappeared from board');
+   query('[data-tasks-view] a[aria-label="Archive"]').click();
+   await until(()=>visible(row(match))&&visible(row(other)),'archive shortcut');
+   check(!visible(row(trashed))&&!visible(row(active)),'archive showed another location');
+   await until(()=>!query('#main-content.htmx-settling'),'archive controls ready');
+   const byTitle=archive('[data-sort="1"]');
+   byTitle.click();
+   check(archive('tbody tr')===row(other),'ascending title order');
+   byTitle.click();
+   check(archive('tbody tr')===row(match),'descending title order');
+   archive('[data-kanban-search-toggle]').click();
+   search(archive('[data-kanban-search-input]'),'Orchid');
+   await until(()=>visible(row(match))&&!visible(row(other)),'archive search');
+   row(match).querySelector('[data-check]').click();
+   await until(()=>visible(archive('[data-act="restore"]')),'selection controls');
+   archive('[data-act="restore"]').click();
+   await until(()=>!row(match)&&group('Completed')?.contains(inSidebar(match)),'restore');
+   await until(()=>!query('#main-content.htmx-settling'),'archive tabs ready');
+   archive('[data-view="Trash"]').click();
+   await until(()=>visible(row(trashed)),'trash navigation');
+   check(!visible(row(match))&&!visible(row(other)),'trash showed another location');
+   await until(()=>!query('#main-content.htmx-settling'),'trash controls ready');
+   row(trashed).querySelector('[data-check]').click();
+   archive('[data-act=purge]').click();
+   check(visible(archive('dialog[open] [data-confirm-purge]'))&&visible(row(trashed)),'confirmation before purge');
+   archive('[data-confirm-purge]').click();
+   await until(()=>archive('table')&&!row(trashed),'purge');
+   query('[data-nav-base="/tasks"]').click();
+   await until(()=>visible(card(match))&&visible(card(active)),'restored task on board');
+   check(!card(other)&&!card(trashed),'board after restore');
+   await report('pass');
+ } catch(error) {
+   await report(String(error)+' at '+location.href+' '+JSON.stringify(requests)+'\n'+document.body.innerText.slice(0,1500));
+ }
+});
+</script>`, active.ID, match.ID, other.ID, trashed.ID)
+	runLiveBoardBrowser(t, chrome, e, project.ID, runner)
+}
+
+func TestTaskDetailCategoryPickerInChrome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	for _, scheduled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("schedule=%t", scheduled), func(t *testing.T) {
+			task := createTask(t, env.Handler, "default", t.Name(), func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+			if scheduled {
+				createSchedule(t, env.Handler, task.ID, time.Now().Add(time.Hour), func(s *models.Schedule) { s.Enabled = false })
+			}
+			runner := fmt.Sprintf(`<script>window.addEventListener('load',async()=>{
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const row=document.querySelector('[data-detail-property="category"]');
+ const id=document.getElementById('task-detail-content').dataset.taskId;
+ const entry=()=>window.openVibelyTasks.tasks.get(id);
+ const choose=value=>{
+ row.click();
+ const menu=document.querySelector('[data-options=category]');
+ const values=Array.from(menu.querySelectorAll('[data-value]'),option=>option.dataset.value).join(' ');
+ if(values!==(%t?'scheduled archive trash':'active backlog completed archive trash'))throw Error('unexpected options '+values);
+ menu.querySelector('[data-value="'+value+'"]').click();
+ if(row.dataset.value!==value)throw Error('did not select '+value);
+ };
+ let result='pass';
+ try {
+ await wait(()=>window._sidebarSSE?.taskQueue && entry());
+ choose('archive'); await wait(()=>entry()?.archived_at && row.dataset.value==='archive');
+ choose('trash'); await wait(()=>!entry() && row.dataset.value==='trash');
+ choose('archive'); await wait(()=>entry()?.archived_at && row.dataset.value==='archive');
+ const target=%t?'scheduled':'completed';
+ choose(target); await wait(()=>entry()?.category===target && !entry().archived_at && row.dataset.value===target);
+ }catch(e){result=String(e)+' current '+row?.dataset.value}
+ await fetch('/browser-result',{method:'POST',body:result});
+ });</script>`, scheduled, scheduled)
+			runLiveProjectBrowser(t, chrome, env.Echo, "/tasks/"+task.ID, task.ProjectID, runner)
+		})
+	}
+}

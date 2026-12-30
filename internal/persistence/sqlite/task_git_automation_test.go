@@ -114,7 +114,7 @@ func TestSwarmGitAutomationRequiresMerger(t *testing.T) {
 }
 
 func TestTaskSettingsPreserveConcurrentGitEdits(t *testing.T) {
-	ctx := t.Context()
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
 	for _, tc := range []struct{ name, initial, field, value, wantAction string }{

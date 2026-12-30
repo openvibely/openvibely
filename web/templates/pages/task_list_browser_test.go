@@ -147,7 +147,7 @@ func TestBrowserFunctional_TaskListSearchFiltersExtraRows(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL, "task-list-extra-search", func(b *composerFocusCDP) {
 		visible := `JSON.stringify(Array.from(document.querySelectorAll('[data-task-list-row]')).filter(e=>getComputedStyle(e).display!=='none').map(e=>e.dataset.taskListRow))`
 		b.waitFor("preview group loaded", `String(!!document.querySelector('.task-list-group'))`, "true")
-		b.evaluate(`var group=document.querySelector('.task-list-group');document.getElementById('task-list-groups').style.maxHeight=(group.querySelector('summary').getBoundingClientRect().height+10+30+7*34)+'px'; 'limit fixture height'`)
+		b.evaluate(`var group=document.querySelector('.task-list-group');document.getElementById('task-list-groups').style.maxHeight=(group.querySelector('summary').getBoundingClientRect().height+10+30+7*34+34)+'px'; 'limit fixture height'`)
 
 		b.waitFor("initial seven rows", visible, `["login-first","other-2","other-3","other-4","other-5","other-6","other-7"]`)
 		b.evaluate(`document.getElementById('task-list-search-toggle').click(); var search=document.getElementById('task-list-search-input'); search.value='login'; search.dispatchEvent(new Event('input')); 'searched'`)
@@ -394,6 +394,10 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		key("End")
 		b.waitFor("Delete reachable", `document.activeElement.textContent.trim().slice(0,100)`, "Delete")
 		key("ArrowUp")
+		b.waitFor("Archive reachable", `document.activeElement.textContent.trim()`, "Archive")
+		key("ArrowUp")
+		b.waitFor("Pin task reachable", `document.activeElement.textContent.trim()`, "Pin task")
+		key("ArrowUp")
 		b.waitFor("GitHub reachable", `document.activeElement.textContent.trim().slice(0,100)`, "GitHub")
 		key("ArrowRight")
 		b.waitFor("GitHub submenu entered", `document.activeElement.textContent.trim().slice(0,100)`, "Create PR")
@@ -464,7 +468,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		}
 		key("Escape")
 		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
-		b.waitFor("card groups", `Array.from(document.querySelectorAll('#task-menu-task [data-kanban-menu-content] > li'),li=>li.role==='separator'?'|':li.firstElementChild.textContent.trim()).join(',')`, "Open in new tab,Open in background tab,|,Run,Edit,Local merge,GitHub,|,Delete")
+		b.waitFor("card groups", `Array.from(document.querySelectorAll('#task-menu-task [data-kanban-menu-content] > li'),li=>li.role==='separator'?'|':li.firstElementChild.textContent.trim()).join(',')`, "Open in new tab,Open in background tab,|,Run,Edit,Local merge,GitHub,Pin task,Archive,|,Delete")
 		b.click(`#task-menu-task [data-tab-action=background]`)
 		b.waitFor("background tab preserves board and uses actual owner", `String(window.openVibelyTaskTabs.task('task:menu-task')?.project_id==='owner' && document.querySelector('[data-project-tab][aria-selected=true]') && !!document.getElementById('task-menu-task'))`, "true")
 		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
@@ -532,6 +536,21 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.evaluate(`updateMenuTask(3,'pending'); 'pending'`)
 		b.waitFor("Edit restored after running", liveMenus, "edit,edit")
 		b.waitFor("sidebar menu keeps tab actions when pending", visibleTabActions, "true")
+		b.evaluate(`window.changeLibrary=(sequence,fields)=>openVibelyTasks.accept({scope:'__all_projects__',sequence,
+			tasks:{live:{project_id:'owner',title:'Live task',category:'active',status:'pending',icon:'pending',...fields}}});
+			changeLibrary(4,{pinned:true}); 'pinned'`)
+		b.waitFor("pin moves the sole sidebar row and leaves its card on the board", `String(
+			document.querySelectorAll('[data-task-list-row="live"]').length===1 &&
+			!!document.querySelector('[data-task-list-group="Pinned"][open] [data-task-list-row="live"]') &&
+			!!document.querySelector('#task-live [data-task-pin][hx-post="/tasks/live/unpin"]') &&
+			!!document.querySelector('[data-task-list-menu="live"]').content.querySelector('[hx-post="/tasks/live/unpin"]'))`, "true")
+		b.evaluate(`changeLibrary(5,{archived_at:1000}); 'archived'`)
+		b.waitFor("archiving removes the card, hides empty Pinned and swaps sidebar actions", `String(
+			!document.querySelector('#task-live, [data-task-list-group="Pinned"]') &&
+			!!document.querySelector('[data-task-list-group="Archive"]:not([open]) [data-task-list-row="live"]') &&
+			!!document.querySelector('[data-task-list-menu="live"]').content.querySelector('[hx-post="/tasks/live/restore"]'))`, "true")
+		b.evaluate(`changeLibrary(6,{}); 'restored'`)
+		b.waitFor("restoring returns live task to both views", liveMenus, "edit,edit")
 	})
 }
 
@@ -603,6 +622,15 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 		b.waitFor("drag rows loaded", `String(!!document.querySelector('[data-task-list-row="drag-b"]'))`, "true")
 		b.evaluate(`document.querySelector('[data-task-list-row="drag-a"]').dispatchEvent(new MouseEvent('mouseover',{bubbles:true})); 'hover first'`)
 		b.waitFor("first preview opens", `document.querySelector('.task-list-hovercard:not([hidden]) strong')?.textContent || ''`, "First task")
+		b.waitFor("interactive preview meets panel edge and bridges the gutter", `(()=>{
+			const card=document.querySelector('.task-list-hovercard');
+			const edge=document.querySelector('#task-list-panel').getBoundingClientRect().right;
+			const row=document.querySelector('[data-task-list-row="drag-a"]').getBoundingClientRect();
+			return String(Math.abs(card.getBoundingClientRect().left-edge)<1 &&
+				document.elementFromPoint((row.right+edge)/2,row.top+row.height/2)===card &&
+				!!card.querySelector('button.ov-mp-star[aria-label="Pin task"][aria-pressed="false"]') &&
+				!document.querySelector('#task-list-groups .ov-mp-star'));
+		})()`, "true")
 		if got := b.evaluate(`(() => {
 			const second = document.querySelector('[data-task-list-row="drag-b"]');
 			const over = el => el.dispatchEvent(new MouseEvent('mouseover', {bubbles:true}));
@@ -837,7 +865,7 @@ func TestBrowserFunctional_TaskListAdaptivePreviews(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "adaptive-task-previews", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 1200, "deviceScaleFactor": 1, "mobile": false}, nil)
-		b.waitFor("all categories loaded", `String(document.querySelectorAll('.task-list-group').length)`, "4")
+		b.waitFor("all categories and Archive loaded", `String(document.querySelectorAll('.task-list-group').length)`, "5")
 		b.evaluate(`window.groupFor=name=>document.querySelector('[data-task-list-group="'+name+'"]');window.previewCount=name=>groupFor(name).querySelectorAll('[data-task-list-row]:not([data-task-list-extra])').length;'helpers'`)
 		b.waitFor("default categories and larger previews", `String(groupFor('Active').open && groupFor('Completed').open && !groupFor('Backlog').open && !groupFor('Scheduled').open && previewCount('Active')>7 && previewCount('Completed')>7)`, "true")
 		b.evaluate(`window.initialCount=previewCount('Active');groupFor('Backlog').querySelector('summary').click();'open backlog'`)
@@ -987,5 +1015,58 @@ func TestBrowserFunctional_TaskListKeyboardRevealsNestedRow(t *testing.T) {
 		if got := b.evaluate(`String(document.getElementById('desktop-project-titlebar').getBoundingClientRect().top===0&&!document.body.scrollTop&&!document.documentElement.scrollTop)`); got != "true" {
 			t.Fatal("keyboard navigation moved the app shell")
 		}
+	})
+}
+
+func TestBrowserFunctional_TaskListPreviewPinning(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var pinned atomic.Bool
+	now := time.Now()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/tasks/sidebar":
+			tasks := []models.Task{
+				{ID: "star", ProjectID: "owner", Title: "Personal", Category: models.CategoryCompleted, Pinned: pinned.Load()},
+				{ID: "stored", ProjectID: "owner", Title: "Stored", Category: models.CategoryCompleted, ArchivedAt: &now},
+			}
+			_ = layout.TaskListPanelContent(models.AllProjectsID, layout.TaskListGroups(tasks)).Render(r.Context(), w)
+		case "/tasks/star/pin", "/tasks/star/unpin":
+			if r.Method != http.MethodPost || r.FormValue("project_id") != "owner" {
+				t.Errorf("unexpected mutation %s %s", r.Method, r.URL)
+			}
+			pinned.Store(r.URL.Path == "/tasks/star/pin")
+			w.Header().Set("HX-Trigger", "taskUpdated")
+			w.WriteHeader(http.StatusNoContent)
+		case "/":
+			_ = layout.Base("Tasks", []models.Project{{ID: "owner", Name: "Owner"}}, models.AllProjectsID).Render(r.Context(), w)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "task-list-preview-pinning", func(b *composerFocusCDP) {
+		b.evaluate(`window.group=name=>document.querySelector('[data-task-list-group="'+name+'"]');'helpers'`)
+		b.waitFor("initial sidebar", `String(group('Archive')?.open===false && !group('Pinned') && group('Completed')?.open)`, "true")
+		b.click(`[data-task-list-group="Archive"] summary`)
+		for _, pressed := range []string{"false", "true"} {
+			var row [2]float64
+			if err := json.Unmarshal([]byte(b.evaluate(`(()=>{const r=document.querySelector('[data-task-list-row="star"]').getBoundingClientRect();return JSON.stringify([r.left+20,r.top+r.height/2])})()`)), &row); err != nil {
+				t.Fatal(err)
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": row[0], "y": row[1]}, nil)
+			button := `.task-list-hovercard:not([hidden]) [data-toggle-pin="star"][aria-pressed="` + pressed + `"]`
+			b.waitFor("hover star", `String(!!document.querySelector('`+button+`'))`, "true")
+			b.click(button)
+			if pressed == "false" {
+				b.waitFor("pinned and Archive expansion preserved", `String(group('Pinned')?.open && !group('Completed') && group('Archive').open)`, "true")
+			} else {
+				b.waitFor("unpinned returns to Completed", `String(!group('Pinned') && group('Completed')?.open && group('Archive').open)`, "true")
+			}
+		}
+		b.evaluate(`document.querySelector('[data-task-list-row="stored"]').dispatchEvent(new MouseEvent('mouseover',{bubbles:true})); 'hover'`)
+		b.waitFor("archived preview has no star", `String(!!document.querySelector('.task-list-hovercard:not([hidden])') && !document.querySelector('.task-list-hovercard [data-toggle-pin]'))`, "true")
 	})
 }

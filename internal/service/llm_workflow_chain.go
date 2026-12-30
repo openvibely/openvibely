@@ -136,6 +136,13 @@ func (s *LLMService) triggerTaskChain(ctx context.Context, parentTask models.Tas
 			applog.Infof("[agent-svc] triggerTaskChain error finding blocked child for parent=%s: %v", parentTask.ID, findErr)
 		}
 		if blockedChild != nil {
+			category := models.TaskCategory(config.ChildCategory)
+			if category == "" {
+				category = defaultRunnableChildCategory(parentTask.Category)
+			}
+			if blockedChild.Hidden() && category != models.CategoryActive {
+				return nil
+			}
 			applog.Infof("[agent-svc] triggerTaskChain activating blocked child id=%s parent=%s", blockedChild.ID, parentTask.ID)
 			llmworkflow.ApplyBlockedChildMaterialization(parentTask, config, blockedChild)
 
@@ -160,14 +167,8 @@ func (s *LLMService) triggerTaskChain(ctx context.Context, parentTask models.Tas
 				}
 			}
 
-			// Resolve category: inherit only runnable categories by default.
-			if config.ChildCategory != "" {
-				blockedChild.Category = models.TaskCategory(config.ChildCategory)
-			} else {
-				blockedChild.Category = defaultRunnableChildCategory(parentTask.Category)
-			}
-
-			if err := s.taskRepo.Update(ctx, blockedChild); err != nil {
+			blockedChild.Category = category
+			if err := s.taskRepo.ActivateBlockedChild(ctx, blockedChild); err != nil {
 				applog.Infof("[agent-svc] triggerTaskChain error updating blocked child id=%s: %v", blockedChild.ID, err)
 				return fmt.Errorf("activating blocked child: %w", err)
 			}

@@ -40,7 +40,7 @@ func (h *Handler) applyActiveTaskAction(ctx context.Context, projectID string, d
 	var actionErrors []error
 	for _, task := range tasks {
 		if deleting {
-			err = h.taskSvc.DeleteObservedTask(ctx, &task)
+			_, err = h.taskSvc.TrashObservedTask(ctx, &task)
 		} else {
 			observed, cutoff, observeErr := h.taskSvc.ObserveTaskCancellation(ctx, task.ID)
 			if observeErr != nil {
@@ -50,7 +50,7 @@ func (h *Handler) applyActiveTaskAction(ctx context.Context, projectID string, d
 			if observed == nil || observed.ProjectID != projectID || observed.Category != task.Category {
 				continue
 			}
-			if task.AutomationCapacityQueued && observed.Category == models.CategoryScheduled && observed.Status == models.StatusPending {
+			if (task.AutomationCapacityQueued || task.WorkerCapacityQueued) && observed.Category == models.CategoryScheduled && observed.Status == models.StatusPending {
 				err = h.taskSvc.CancelTaskObservedWithPending(ctx, observed, cutoff, nil)
 				if err == nil {
 					h.cancelActiveExecutionsAndPublish(ctx, task.ID, "StopAllActiveTasks", cutoff)
