@@ -17,18 +17,10 @@ window.ovChatDrafts = {
             if (localStorage.getItem(key) === transferredText) localStorage.removeItem(key);
         } catch (_) { /* Keep the source if storage is unavailable. */ }
     },
-    read(project, scope) {
+    read(project) {
         const key = this.key(project);
         if (!key) return '';
-        try {
-            const saved = localStorage.getItem(key);
-            if (saved || !scope) return saved || '';
-            // Import a previous empty Chat draft only if no reply already exists.
-            const legacy = (window.openVibelyWorkspacePrefix || '') + 'openvibely.empty-chat.' + JSON.stringify([scope, project]);
-            const text = sessionStorage.getItem(legacy);
-            if (text && this.save(key, text)) sessionStorage.removeItem(legacy);
-            return text || '';
-        } catch (_) { return ''; }
+        try { return localStorage.getItem(key) || ''; } catch (_) { return ''; }
     }
 };
 

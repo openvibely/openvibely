@@ -363,7 +363,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						var key = window.chatDraftStorageKey(root);
 						var input = root ? root.querySelector('#message-input') : null;
 						if (!key || !input) return false;
-						var saved = window.ovChatDrafts.read(root.dataset.projectId, root.querySelector('[data-destination-scope]')?.dataset.destinationScope);
+						var saved = window.ovChatDrafts.read(root.dataset.projectId);
 						if (saved.trim() !== '') {
 							input.value = saved;
 							if (window.syncChatComposerHeight) window.syncChatComposerHeight(input);
@@ -1893,7 +1893,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 });
                 function restoreDraft(switching = false) {
                     if (!switching && editor.value) return false;
-                    var text = drafts.read(destination.value, root.dataset.projectId);
+                    var text = drafts.read(destination.value);
                     if (!text) return false;
                     // Keep the outgoing draft when the destination has its own reply.
                     savedKey = drafts.key(destination.value);
@@ -1937,7 +1937,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     if (hasDraft()) {
                         // Independent replies keep their own editors. A transferable draft
                         // or pending uploads still follow the normal destination change.
-                        if (hasAttachments() || !drafts.read(project, root.dataset.projectId) ||
+                        if (hasAttachments() || !drafts.read(project) ||
                             !window.restoreEmptyChat?.(root, project)) return false;
                         try { localStorage.setItem('ov.composer.destination.' + root.dataset.projectId, project); } catch (_) {}
                         rememberDestination(project);

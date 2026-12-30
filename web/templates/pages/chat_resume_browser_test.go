@@ -19,12 +19,12 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "existing-legacy", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
 			movingDraft := mode == "draft-reload" || mode == "draft-back"
-			existingDraft := mode == "existing-reload" || mode == "existing-back" || mode == "existing-conflict" || mode == "existing-legacy"
+			existingDraft := mode == "existing-reload" || mode == "existing-back" || mode == "existing-conflict"
 			var requests atomic.Int32
 			var restoredFromServer atomic.Bool
 			release := make(chan struct{}, 1)
@@ -308,9 +308,6 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						require.Equal(t, "Independent Cloud reply", b.evaluate(`document.getElementById('shared-chat-input').value`))
 						require.Equal(t, "Move my draft", b.evaluate(`localStorage.getItem('chat-draft-local-one')`))
 					}
-					if mode == "existing-legacy" {
-						b.evaluate(`localStorage.removeItem('chat-draft-` + remoteID + `');sessionStorage.setItem('openvibely.empty-chat.'+JSON.stringify(['` + groupID + `','` + remoteID + `']),'Legacy Cloud reply');'seeded'`)
-					}
 					if mode != "draft-back" && mode != "existing-back" {
 						b.reload()
 					} else {
@@ -323,9 +320,6 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						expected := "Move my draft"
 						if mode == "existing-conflict" {
 							expected = "Independent Cloud reply"
-						}
-						if mode == "existing-legacy" {
-							expected = "Legacy Cloud reply"
 						}
 						require.Equal(t, expected, b.evaluate(`document.getElementById('message-input').value`))
 						require.Equal(t, mode == "existing-back", restoredFromServer.Load())
