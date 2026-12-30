@@ -19,14 +19,14 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
 			movingDraft := mode == "draft-reload" || mode == "draft-back"
 			existingDraft := mode == "existing-reload" || mode == "existing-back" || mode == "existing-conflict"
 			var requests, uploads atomic.Int32
-			var restoredFromServer atomic.Bool
+			var restoredFromServer, failCatalog atomic.Bool
 			release := make(chan struct{}, 1)
 
 			const groupID = "__repo_1234567890abcdef"
@@ -70,9 +70,13 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						w.WriteHeader(204)
 						return
 					}
-					if mode == "attachment-reload" && uploads.Load() == 1 {
+					if failCatalog.Load() || (mode == "attachment-reload" && uploads.Load() == 1) {
 						select {
 						case <-release:
+							if failCatalog.Load() {
+								http.Error(w, "Server list unavailable", http.StatusServiceUnavailable)
+								return
+							}
 						case <-r.Context().Done():
 							return
 						}
@@ -319,6 +323,21 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.evaluate(`var input=document.getElementById('shared-chat-input');input.value='Review ';
                             input.dispatchEvent(new Event('input',{bubbles:true}));'reset'`)
 					}
+					return
+				}
+				if mode == "offline-draft" {
+					b.evaluate(`document.querySelector('#shared-chat-input').focus();'ready'`)
+					b.typeText("Review the notes")
+					failCatalog.Store(true)
+					b.reload()
+					b.waitFor("destination selected while catalog pending", `String(document.querySelector('#shared-chat-project')?.value === 'local-one' && document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending === 'true')`, "true")
+					close(release)
+					b.waitFor("offline composer editable", `String(document.querySelector('#shared-chat-form')?.dataset.destinationOffline === 'true' && document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
+					require.Equal(t, "Review the notes", b.evaluate(`document.querySelector('#shared-chat-input').value`))
+					b.evaluate(`const editor = document.querySelector('#shared-chat-input');editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'ready'`)
+					b.typeText(" today")
+					require.Equal(t, "Review the notes today", b.evaluate(`sessionStorage.getItem('openvibely-chat-draft-local-one')`))
+					require.Equal(t, "true", b.evaluate(`String(document.querySelector('#shared-chat-form .chat-send-button').disabled)`))
 					return
 				}
 				if mode == "attachment-reload" {

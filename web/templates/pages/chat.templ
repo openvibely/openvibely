@@ -1921,10 +1921,9 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         navigating = false;
                         request?.abort();
                         checked = '';
-                        // A restored file can arrive before its draft. Keep the opening
-                        // composer inert until the destination's text has been restored.
+                        // Restore the selected copy's text before editing, even when offline.
                         if (!catalogPending) {
-                            if (destination.value && hasAttachments()) restoreDraft();
+                            if (destination.value) restoreDraft();
                             showComposer();
                         }
                         return;
