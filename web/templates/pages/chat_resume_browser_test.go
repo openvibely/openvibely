@@ -23,6 +23,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	for _, mode := range []string{"cold-remote-only", "cold-solo", "cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "sidebar-local", "sidebar-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-reopen-clear", "attachment-picker-clear", "attachment-initial-retry", "attachment-initial-evicted", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := strings.HasPrefix(mode, "cold-")
+			partial := mode == "cold-shared-local" || mode == "cold-remote"
 			direct := mode == "cold-local" || mode == "cold-solo"
 			sidebar := strings.HasPrefix(mode, "sidebar-")
 			cached := sidebar || mode == "cached-local" || mode == "cached-remote"
@@ -98,7 +99,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						w.WriteHeader(204)
 						return
 					}
-					if failCatalog.Load() || (mode == "attachment-reload" && uploads.Load() == 1) {
+					if (partial && requests.Load() > 0) || failCatalog.Load() || (mode == "attachment-reload" && uploads.Load() == 1) {
 						select {
 						case <-release:
 							if failCatalog.Load() {
@@ -202,6 +203,10 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					}
 				}
 				if id != groupID && hasHistory {
+					// A conversation fragment can know only its owner until the catalog returns.
+					if partial {
+						ctx = layout.WithSharedProjects(ctx, nil)
+					}
 					history := []models.Execution{{ID: "exec-" + id, Status: models.ExecCompleted, PromptSent: "Hello", Output: "History for " + id}}
 					_ = ChatContent(agents, history, id, nil, nil, nil, false, false, 20, "test").Render(ctx, w)
 					return
@@ -237,6 +242,10 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("loading frame", `String(!!document.querySelector('[data-chat-opening] ov-editor')?.offsetWidth)`, "true")
 					b.evaluate(`const frame=document.querySelector('[data-chat-opening]');window.editorBefore=frame.querySelector('ov-editor');window.formBefore=editorBefore.closest('form');window.triggerBefore=frame.querySelector('[aria-controls="chat-actions-menu"]');window.bounds=el=>[el.offsetWidth,el.getBoundingClientRect().left,el.getBoundingClientRect().top].join(',');window.modelLeft=(form=formBefore)=>form.querySelector('.chat-model-select').getBoundingClientRect().left-form.getBoundingClientRect().left;window.loadingLeft=modelLeft();window.originalBounds=bounds(formBefore)+' '+bounds(triggerBefore);'saved'`)
 					require.Equal(t, "true", b.evaluate(`String(!!triggerBefore && !!editorBefore.closest('[inert]') && !frame.querySelector('ov-task-checklist,[data-task-change-activity],[data-breadcrumb-title],[data-composer-changes-action]'))`))
+					require.Equal(t, "true", b.evaluate(`String([...formBefore.querySelectorAll('.chat-model-select, [data-composer-server]')].filter(btn=>btn.offsetWidth).every(btn=>{
+                        const bar=getComputedStyle(btn,'::after');
+                        return bar.backgroundImage.includes('gradient') && Math.abs(parseFloat(bar.width)-btn.clientWidth)<1;
+                    }))`))
 					if !direct {
 						release <- struct{}{}
 					}
@@ -253,12 +262,18 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("composer bound", `String(!!document.querySelector('#chat-form')?._chatInputInitialized)`, "true")
 					require.Equal(t, "true", b.evaluate(`String(formBefore===document.querySelector('#chat-form') && editorBefore===document.getElementById('message-input') && triggerBefore===document.querySelector('[aria-controls="chat-actions-menu"]') && !editorBefore.closest('[inert]'))`))
 					require.Equal(t, b.evaluate(`originalBounds`), b.evaluate(`bounds(formBefore)+' '+bounds(triggerBefore)`))
+					if partial {
+						b.waitFor("model ready before server catalog", `String(formBefore.dataset.destinationCatalogPending==='true' && formBefore.elements.agent_id.value==='test')`, "true")
+						position := b.evaluate(`String(!!formBefore.querySelector('.chat-project-select[data-picker-skeleton]:disabled') && Math.abs(loadingLeft-modelLeft())<1)`)
+						close(release)
+						require.Equal(t, "true", position)
+					}
 					if mode == "cold-solo" {
 						b.waitFor("model settings pending", `String(!!formBefore.querySelector('.chat-model-select[data-picker-skeleton]')?._ovModelState?.loading)`, "true")
 						release <- struct{}{}
 					}
 					b.waitFor("ready to send", `String(!!formBefore['htmx-internal-data'] && !formBefore._composerSendBlocked() && !document.querySelector('.htmx-settling') && formBefore.elements.agent_id.value==='test')`, "true")
-					require.Equal(t, "true", b.evaluate(`String(Math.abs(loadingLeft-modelLeft())<1)`), b.evaluate(`JSON.stringify([loadingLeft,modelLeft(),formBefore.querySelector('.chat-project-select').innerText])`))
+					require.Equal(t, "true", b.evaluate(`String(!formBefore.querySelector('.chat-project-select[data-picker-skeleton], .chat-project-select:disabled') && Math.abs(loadingLeft-modelLeft())<1)`), b.evaluate(`JSON.stringify([loadingLeft,modelLeft(),formBefore.querySelector('.chat-project-select').innerText])`))
 					b.evaluate(`formBefore.addEventListener('htmx:configRequest', e => {
                         e.preventDefault();
                         window.sentChat = e.detail.path + ' ' + e.detail.parameters.message;
