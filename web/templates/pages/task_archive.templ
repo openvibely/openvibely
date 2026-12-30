@@ -194,7 +194,8 @@ templ archiveRow(t models.Task, projectID, view string, now time.Time, fallback 
 			<td data-col="project" data-label="Project">{ strings.TrimSuffix(cmp.Or(templateui.ProjectLabel(ctx, t.ProjectID), fallback, "Unknown project"), " · "+layout.TaskServerName(ctx, t.ProjectID)) }</td>
 		}
 		if models.IsAggregateProject(projectID) {
-			<td data-col="server" data-label="Server">{ layout.TaskServerName(ctx, t.ProjectID) }</td>
+			{{ serverID, serverLabel := layout.TaskServerOption(ctx, t.ProjectID) }}
+			<td data-col="server" data-server-id={ serverID } title={ serverLabel } data-label="Server">{ serverLabel }</td>
 		}
 		<td data-col="date" data-label={ map[bool]string{true: "Deleted", false: "Archived"}[t.TrashedAt != nil] } title={ date.Format(time.RFC1123) }>{ date.Format("Jan 2, 2006") }</td>
 		if t.TrashedAt != nil {
@@ -421,15 +422,19 @@ templ archiveScript() {
 				const expiry = row.querySelector('[data-expires]');
 				const expires = Number(expiry?.dataset.expires);
 				if (expiry) expiry.title = new Date(expires).toLocaleString();
+				const server = row.querySelector('[data-col=server]');
 				return {row, check:row.querySelector('input'), task:row.querySelector('a').textContent,
 					project:row.querySelector('[data-col=project]')?.textContent,
-					server:row.querySelector('[data-col=server]')?.textContent, date:+date, expires};
+					server:server?.textContent, serverID:server?.dataset.serverId, date:+date, expires};
 			});
+			const filterValue = (item,key) => key === 'server' ? item.serverID : item[key];
 			for (const field of fields) {
 				const key = field.dataset.filter;
 				if (key !== 'project' && key !== 'server') continue;
-				const names = [...new Set(rows.map(item => item[key]))].sort((a,b)=>a.localeCompare(b));
-				for (const name of names) field.add(new Option(name,name));
+				const options = new Map(rows.map(item => [filterValue(item,key),item[key]]));
+				for (const [value,label] of [...options].sort((a,b)=>a[1].localeCompare(b[1]))) {
+					field.add(new Option(label,value));
+				}
 			}
 			const mobile = find('[data-mobile-sort]');
 			const menu = find('#archive-menu'), dialog = find('dialog');
@@ -492,7 +497,7 @@ templ archiveScript() {
 					item.check.checked = false;
 					item.row.hidden = !item.task.toLowerCase().includes(term) || !active.every(({dataset,value}) => {
 						if (dataset.filter === 'expires') return item.expires-now <= Number(value)*day;
-						if (dataset.filter !== 'date') return item[dataset.filter] === value;
+						if (dataset.filter !== 'date') return filterValue(item,dataset.filter) === value;
 						if (value === 'today') return item.date >= start;
 						const days = Number(value);
 						return days < 0 ? now-item.date > -days*day : now-item.date <= days*day;

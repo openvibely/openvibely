@@ -678,7 +678,11 @@ func (h *Handler) withTaskMachineContext(ctx context.Context) context.Context {
 			if conn := h.remoteHub().Get(remote.SessionOwner(ctx), server.ID); conn != nil {
 				kind = conn.MachineType()
 			}
-			machines[server.ID] = layout.TaskMachine{Name: server.Name, Kind: kind, Icon: server.Icon}
+			machine := layout.TaskMachine{Name: server.Name, Kind: kind, Icon: server.Icon}
+			if endpoint, err := url.Parse(server.URL); err == nil {
+				machine.Host = endpoint.Host
+			}
+			machines[server.ID] = machine
 		}
 		return machines
 	})

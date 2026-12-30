@@ -725,64 +725,91 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, fallback s
 			}
 		}
 		if models.IsAggregateProject(projectID) {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "<td data-col=\"server\" data-label=\"Server\">")
+			serverID, serverLabel := layout.TaskServerOption(ctx, t.ProjectID)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "<td data-col=\"server\" data-server-id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var33 string
-			templ_7745c5c3_Var33, templ_7745c5c3_Err = templ.JoinStringErrs(layout.TaskServerName(ctx, t.ProjectID))
+			templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(serverID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 197, Col: 86}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 198, Col: 50}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var33))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "</td>")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var33)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "\" title=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var34 string
+			templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(serverLabel).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 198, Col: 72}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, "\" data-label=\"Server\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var35 string
+			templ_7745c5c3_Var35, templ_7745c5c3_Err = templ.JoinStringErrs(serverLabel)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 198, Col: 108}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var35))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "</td>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, "<td data-col=\"date\" data-label=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var34 string
-		templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(map[bool]string{true: "Deleted", false: "Archived"}[t.TrashedAt != nil]).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 199, Col: 106}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "\" title=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var35 string
-		templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(date.Format(time.RFC1123)).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 199, Col: 142}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, "\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, "<td data-col=\"date\" data-label=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var36 string
-		templ_7745c5c3_Var36, templ_7745c5c3_Err = templ.JoinStringErrs(date.Format("Jan 2, 2006"))
+		templ_7745c5c3_Var36, templ_7745c5c3_Err = templruntime.NewAttributeExpression(map[bool]string{true: "Deleted", false: "Archived"}[t.TrashedAt != nil]).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 199, Col: 173}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 200, Col: 106}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var36))
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var36)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "</td>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "\" title=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var37 string
+		templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(date.Format(time.RFC1123)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 200, Col: 142}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var38 string
+		templ_7745c5c3_Var38, templ_7745c5c3_Err = templ.JoinStringErrs(date.Format("Jan 2, 2006"))
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 200, Col: 173}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var38))
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 63, "</td>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -792,51 +819,51 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, fallback s
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "<td data-col=\"expires\" data-label=\"Expires\" data-expires=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "<td data-col=\"expires\" data-label=\"Expires\" data-expires=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var37 string
-				templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(strconv.FormatInt(deadline.UnixMilli(), 10)).Resolve(ctx)
+				var templ_7745c5c3_Var39 string
+				templ_7745c5c3_Var39, templ_7745c5c3_Err = templruntime.NewAttributeExpression(strconv.FormatInt(deadline.UnixMilli(), 10)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 202, Col: 105}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 203, Col: 105}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 63, "\" title=\"")
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var39)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var38 string
-				templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(deadline.Format(time.RFC1123)).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 202, Col: 145}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var38)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "\" class=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var39 = []any{templ.KV("text-error", deadline.Sub(now) <= 24*time.Hour)}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var39...)
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, "\" title=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var40 string
-				templ_7745c5c3_Var40, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var39).String()).Resolve(ctx)
+				templ_7745c5c3_Var40, templ_7745c5c3_Err = templruntime.NewAttributeExpression(deadline.Format(time.RFC1123)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 1, Col: 0}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 203, Col: 145}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var40)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 66, "\" class=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var41 = []any{templ.KV("text-error", deadline.Sub(now) <= 24*time.Hour)}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var41...)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var42 string
+				templ_7745c5c3_Var42, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var41).String()).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 1, Col: 0}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var42)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -850,38 +877,38 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, fallback s
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 66, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var41 string
-			templ_7745c5c3_Var41, templ_7745c5c3_Err = templ.JoinStringErrs(left)
+			var templ_7745c5c3_Var43 string
+			templ_7745c5c3_Var43, templ_7745c5c3_Err = templ.JoinStringErrs(left)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 202, Col: 222}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 203, Col: 222}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var41))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var43))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "</td>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "</td>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, "<td><button type=\"button\" class=\"btn btn-ghost btn-xs btn-square\" aria-label=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 70, "<td><button type=\"button\" class=\"btn btn-ghost btn-xs btn-square\" aria-label=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var42 string
-		templ_7745c5c3_Var42, templ_7745c5c3_Err = templruntime.NewAttributeExpression("More actions for " + t.Title).Resolve(ctx)
+		var templ_7745c5c3_Var44 string
+		templ_7745c5c3_Var44, templ_7745c5c3_Err = templruntime.NewAttributeExpression("More actions for " + t.Title).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 205, Col: 107}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 206, Col: 107}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var42)
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var44)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "\" data-more aria-controls=\"archive-menu\" aria-expanded=\"false\"><svg class=\"h-4 w-4\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"5\" r=\"2\"></circle><circle cx=\"12\" cy=\"12\" r=\"2\"></circle><circle cx=\"12\" cy=\"19\" r=\"2\"></circle></svg></button></td></tr>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 71, "\" data-more aria-controls=\"archive-menu\" aria-expanded=\"false\"><svg class=\"h-4 w-4\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"5\" r=\"2\"></circle><circle cx=\"12\" cy=\"12\" r=\"2\"></circle><circle cx=\"12\" cy=\"19\" r=\"2\"></circle></svg></button></td></tr>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -906,76 +933,76 @@ func archiveToolbar(projectID string, trash bool) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 70, "<div class=\"archive-controls\"><button data-act=\"clear\" aria-label=\"Clear selection\" title=\"Clear selection (Esc)\" hidden></button> <button data-act=\"restore\" class=\"btn btn-ghost btn-sm\" aria-label=\"Restore selected tasks\" hidden>Restore</button> <button class=\"btn btn-sm btn-ghost btn-square\" data-filters aria-controls=\"archive-filters\" aria-expanded=\"false\" aria-haspopup=\"dialog\" title=\"Filters\" aria-label=\"Filters\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 6h18M6 12h12M9 18h6\"></path></svg></button><div id=\"archive-filters\" popover=\"manual\" class=\"cp-popup ov-menu\" role=\"dialog\" aria-label=\"Filters\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "<div class=\"archive-controls\"><button data-act=\"clear\" aria-label=\"Clear selection\" title=\"Clear selection (Esc)\" hidden></button> <button data-act=\"restore\" class=\"btn btn-ghost btn-sm\" aria-label=\"Restore selected tasks\" hidden>Restore</button> <button class=\"btn btn-sm btn-ghost btn-square\" data-filters aria-controls=\"archive-filters\" aria-expanded=\"false\" aria-haspopup=\"dialog\" title=\"Filters\" aria-label=\"Filters\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 6h18M6 12h12M9 18h6\"></path></svg></button><div id=\"archive-filters\" popover=\"manual\" class=\"cp-popup ov-menu\" role=\"dialog\" aria-label=\"Filters\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if projectID == models.AllProjectsID {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 71, "<label for=\"archive-project\">Project</label> <select class=\"select select-bordered select-sm\" id=\"archive-project\" data-filter=\"project\"><option value=\"\">All projects</option></select> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 73, "<label for=\"archive-project\">Project</label> <select class=\"select select-bordered select-sm\" id=\"archive-project\" data-filter=\"project\"><option value=\"\">All projects</option></select> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
 		if models.IsAggregateProject(projectID) {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "<label for=\"archive-server\">Server</label> <select class=\"select select-bordered select-sm\" id=\"archive-server\" data-filter=\"server\"><option value=\"\">All servers</option></select> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, "<label for=\"archive-server\">Server</label> <select class=\"select select-bordered select-sm\" id=\"archive-server\" data-filter=\"server\"><option value=\"\">All servers</option></select> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 73, "<label for=\"archive-date\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 75, "<label for=\"archive-date\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var44 string
-		templ_7745c5c3_Var44, templ_7745c5c3_Err = templ.JoinStringErrs(map[bool]string{true: "Deleted", false: "Archived"}[trash])
+		var templ_7745c5c3_Var46 string
+		templ_7745c5c3_Var46, templ_7745c5c3_Err = templ.JoinStringErrs(map[bool]string{true: "Deleted", false: "Archived"}[trash])
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 228, Col: 87}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 229, Col: 87}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var44))
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var46))
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, "</label> <select class=\"select select-bordered select-sm\" id=\"archive-date\" data-filter=\"date\"><option value=\"\">Any time</option><option value=\"today\">Today</option> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 76, "</label> <select class=\"select select-bordered select-sm\" id=\"archive-date\" data-filter=\"date\"><option value=\"\">Any time</option><option value=\"today\">Today</option> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if trash {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 75, "<option value=\"3\">Last 3 days</option><option value=\"7\">Last 7 days</option><option value=\"-7\">Older than 7 days</option>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 77, "<option value=\"3\">Last 3 days</option><option value=\"7\">Last 7 days</option><option value=\"-7\">Older than 7 days</option>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 76, "<option value=\"7\">Last 7 days</option><option value=\"30\">Last 30 days</option><option value=\"-30\">Older than 30 days</option>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 78, "<option value=\"7\">Last 7 days</option><option value=\"30\">Last 30 days</option><option value=\"-30\">Older than 30 days</option>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 77, "</select> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 79, "</select> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if trash {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 78, "<label for=\"archive-expires\">Expires</label> <select class=\"select select-bordered select-sm\" id=\"archive-expires\" data-filter=\"expires\"><option value=\"\">Any time</option><option value=\"1\">Within 24 hours</option><option value=\"3\">Within 3 days</option><option value=\"7\">Within 7 days</option></select> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 80, "<label for=\"archive-expires\">Expires</label> <select class=\"select select-bordered select-sm\" id=\"archive-expires\" data-filter=\"expires\"><option value=\"\">Any time</option><option value=\"1\">Within 24 hours</option><option value=\"3\">Within 3 days</option><option value=\"7\">Within 7 days</option></select> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 79, "<button data-reset-filters class=\"btn btn-sm btn-ghost\" hidden>Clear filters</button></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 81, "<button data-reset-filters class=\"btn btn-sm btn-ghost\" hidden>Clear filters</button></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if trash {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 80, "<button class=\"sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square\" data-act=\"purge\" aria-haspopup=\"dialog\" aria-label=\"Empty Trash\" disabled><svg viewBox=\"0 0 32 32\" aria-hidden=\"true\"><path d=\"M3 12h26v4H3zM5 16l3 9h16l3-9M10 25v3m12-3v3M12 19l.5 3M20 19l-.5 3\"></path><path d=\"M8 12Q5 8 9 5l3 3q4-2 4-6 5 2 4 7l4-4q3 4 0 7\"></path></svg></button>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, "<button class=\"sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square\" data-act=\"purge\" aria-haspopup=\"dialog\" aria-label=\"Empty Trash\" disabled><svg viewBox=\"0 0 32 32\" aria-hidden=\"true\"><path d=\"M3 12h26v4H3zM5 16l3 9h16l3-9M10 25v3m12-3v3M12 19l.5 3M20 19l-.5 3\"></path><path d=\"M8 12Q5 8 9 5l3 3q4-2 4-6 5 2 4 7l4-4q3 4 0 7\"></path></svg></button>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 81, "<button class=\"sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square\" data-act=\"trash\" aria-label=\"Move selected tasks to Trash\" title=\"Move selected tasks to Trash\" hidden><svg viewBox=\"0 0 32 32\" aria-hidden=\"true\"><path d=\"M4 8h24M12 8V4h8v4M7 8l2 20h14l2-20M13 13v10m6-10v10\"></path></svg></button>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 83, "<button class=\"sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square\" data-act=\"trash\" aria-label=\"Move selected tasks to Trash\" title=\"Move selected tasks to Trash\" hidden><svg viewBox=\"0 0 32 32\" aria-hidden=\"true\"><path d=\"M4 8h24M12 8V4h8v4M7 8l2 20h14l2-20M13 13v10m6-10v10\"></path></svg></button>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1000,7 +1027,7 @@ func archiveStyles() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 83, "<style>\n\t\t[data-task-archive] [hidden], [data-task-archive] [popover]:not(:popover-open) { display:none !important }\n\t\t.archive-library { width:100%; max-width:760px; margin:14px auto 0; gap:12px; container-type:inline-size }\n\t\t.archive-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex:none }\n\t\t.archive-bar nav { display:flex; background:var(--board-card-bg); border-radius:9px; padding:3px; gap:2px; flex:none }\n\t\t.archive-bar nav a { display:flex; align-items:center; height:28px; border-radius:6px; padding:0 11px; font-size:13px; color:var(--ov-text-muted); white-space:nowrap; gap:8px }\n\t\t.archive-bar nav span { font-size:12px; opacity:.72; font-variant-numeric:tabular-nums }\n\t\t.archive-bar nav a:hover { color:var(--ov-text) }\n\t\t.archive-bar nav a[aria-current] { background:var(--shell-row-selected); color:var(--ov-text); box-shadow:0 1px 2px #0002 }\n\t\t.archive-controls { margin-left:auto; display:flex; align-items:center; min-height:34px; gap:6px; justify-content:flex-end }\n\t\t.archive-controls button { animation:none; transition:none; transform:none }\n\t\t.archive-retention { font-size:12px; color:var(--ov-text-muted) }\n\t\t.archive-controls [data-act=restore] { font-size:13px; font-weight:500; padding:0 9px }\n\t\t.archive-controls [data-act=clear] { font-size:12px; color:var(--ov-text-muted); margin-right:6px; white-space:nowrap }\n\t\t.archive-controls [data-act=clear]:hover { text-decoration:underline }\n\t\t.archive-controls .btn-square { width:32px; height:32px; padding:0 }\n\t\t.archive-controls svg { fill:none; stroke:currentColor; width:20px; height:20px; stroke-width:2.25; stroke-linejoin:round; stroke-linecap:round }\n\t\t.archive-controls [data-act=purge], .archive-controls [data-act=purge] svg { color:#ff656e!important; stroke:#ff656e!important }\n\t\t.archive-controls [data-filters] { background:transparent; border:0; box-shadow:none; position:relative; border-radius:7px }\n\t\t.archive-controls [data-filters] svg { stroke-width:1.8 }\n\t\t.archive-controls [data-filters]:is(:hover,:focus-visible) { background:var(--shell-row-selected) }\n\t\t.archive-controls [data-filters].btn-active:after { content:''; position:absolute; top:3px; right:2px; background:var(--ov-button-bg); width:6px; height:6px; border-radius:50% }\n\t\t#archive-filters, #archive-menu { position:fixed; margin:0; inset:auto; max-height:70dvh; overflow:auto; color:inherit; font-size:13px }\n\t\t#archive-menu { width:max-content }\n\t\t#archive-menu button { width:100% }\n\t\t#archive-filters { width:min(340px,94vw); padding:10px; border-radius:12px; box-shadow:0 6px 30px #0004 }\n\t\t#archive-filters label { display:block; margin:6px }\n\t\t#archive-filters select { width:100%; font-size:13px }\n\t\t#archive-filters .btn { margin-top:8px; font-size:12px }\n\t\t.archive-records { min-height:0; font-size:13px; font-variant-numeric:tabular-nums }\n\t\t.archive-records table { width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0 }\n\t\t.archive-records tr { background:linear-gradient(oklch(var(--bc)/.07) 0 0) bottom / 100% 1px no-repeat }\n\t\t.archive-records th { height:34px; font-size:12px; font-weight:400; opacity:.6 }\n\t\t.archive-records td { height:54px; overflow-wrap:anywhere }\n\t\t.archive-records :is(th,td) { text-align:left; padding:0; vertical-align:middle }\n\t\t.archive-records :is(th,td):first-child { width:36px; opacity:1 }\n\t\t.archive-records [data-col] { width:106px; padding-right:6px }\n\t\t.archive-records [data-col=project] { width:122px }\n\t\t.archive-records [data-col=task] { width:auto }\n\t\t.archive-records :is(th,td):last-child { width:32px; text-align:right }\n\t\t.archive-records td:nth-child(2) { padding-right:12px }\n\t\t.archive-records tr[data-id] { cursor:pointer }\n\t\t.archive-records tr[data-id]:hover, .archive-records tbody tr:has(input:checked) { background-color:var(--shell-row-selected) }\n\t\t.archive-records [data-sort] { display:flex; align-items:center; gap:5px; height:34px; font:inherit; color:inherit; cursor:pointer }\n\t\t.archive-records [data-sort] svg { opacity:0; transform:rotate(var(--turn)) }\n\t\t.archive-records th:has([data-sort]):is(:hover,:focus-within) { opacity:.9 }\n\t\t.archive-records :is([aria-sort],[data-secondary],th:hover,th:focus-within) [data-sort] svg { opacity:1 }\n\t\t.archive-records [data-sort] small { font-size:10px; margin-left:-4px }\n\t\t.archive-records [data-mobile-sort] { display:none }\n\t\t.archive-records [data-check] { appearance:none; display:grid; align-items:center; flex:none; margin:0; width:24px; height:28px; background:none; border:0; cursor:pointer }\n\t\t.archive-records [data-check]::before { content:''; box-sizing:border-box; width:14px; height:14px; border:1px solid color-mix(in srgb,var(--ov-text-muted) 44%,transparent); border-radius:3px; background:transparent center/12px 12px no-repeat }\n\t\t.archive-records [data-check]:hover::before { border-color:var(--ov-text-muted) }\n\t\t.archive-records [data-check]:focus-visible { outline:none }\n\t\t.archive-records [data-check]:focus-visible::before { outline:2px solid var(--ov-focus); outline-offset:2px }\n\t\t.archive-records [data-check]:is(:checked,:indeterminate)::before { background-color:var(--ov-button-bg); border-color:transparent; background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8l3 3 7-7' fill='none' stroke='%23070a10' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") }\n\t\t.archive-records [data-check]:indeterminate::before { background-image:linear-gradient(#070a10,#070a10); background-size:8px 1.5px }\n\t\t@container(max-width:610px) {\n\t\t\t.archive-bar { flex-wrap:wrap; gap:8px }\n\t\t\t.archive-retention { order:3; width:100% }\n\t\t\t.archive-records :is(table,tbody,thead) { display:block }\n\t\t\t.archive-records thead th:not(:first-child) { display:none }\n\t\t\t.archive-records thead th:first-child { display:flex; align-items:center; gap:12px; width:auto }\n\t\t\t.archive-records thead th:first-child:after { content:'Select all'; white-space:nowrap }\n\t\t\t.archive-records [data-mobile-sort] { display:block; order:2; margin-left:auto; width:min(48%,150px); font-size:12px; height:28px; min-height:28px }\n\t\t\t.archive-records tr { display:grid; grid-template-columns:18px minmax(0,1fr) 28px; align-items:center; gap:4px 10px; padding-block:12px }\n\t\t\t.archive-records thead tr { display:block; padding:0 }\n\t\t\t.archive-records tr td:nth-child(n) { height:auto; width:auto; padding:0 }\n\t\t\t.archive-records td:first-child { grid-row:1; grid-column:1 }\n\t\t\t.archive-records td:nth-child(2) { grid-column:2 }\n\t\t\t.archive-records td[data-col] { grid-column:2; font-size:12px; color:var(--ov-text-muted) }\n\t\t\t.archive-records td[data-col]::before { content:attr(data-label); margin-right:6px; opacity:.75 }\n\t\t\t.archive-records td:last-child { grid-row:1; grid-column:3 }\n\t\t}\n\t</style>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 85, "<style>\n\t\t[data-task-archive] [hidden], [data-task-archive] [popover]:not(:popover-open) { display:none !important }\n\t\t.archive-library { width:100%; max-width:760px; margin:14px auto 0; gap:12px; container-type:inline-size }\n\t\t.archive-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex:none }\n\t\t.archive-bar nav { display:flex; background:var(--board-card-bg); border-radius:9px; padding:3px; gap:2px; flex:none }\n\t\t.archive-bar nav a { display:flex; align-items:center; height:28px; border-radius:6px; padding:0 11px; font-size:13px; color:var(--ov-text-muted); white-space:nowrap; gap:8px }\n\t\t.archive-bar nav span { font-size:12px; opacity:.72; font-variant-numeric:tabular-nums }\n\t\t.archive-bar nav a:hover { color:var(--ov-text) }\n\t\t.archive-bar nav a[aria-current] { background:var(--shell-row-selected); color:var(--ov-text); box-shadow:0 1px 2px #0002 }\n\t\t.archive-controls { margin-left:auto; display:flex; align-items:center; min-height:34px; gap:6px; justify-content:flex-end }\n\t\t.archive-controls button { animation:none; transition:none; transform:none }\n\t\t.archive-retention { font-size:12px; color:var(--ov-text-muted) }\n\t\t.archive-controls [data-act=restore] { font-size:13px; font-weight:500; padding:0 9px }\n\t\t.archive-controls [data-act=clear] { font-size:12px; color:var(--ov-text-muted); margin-right:6px; white-space:nowrap }\n\t\t.archive-controls [data-act=clear]:hover { text-decoration:underline }\n\t\t.archive-controls .btn-square { width:32px; height:32px; padding:0 }\n\t\t.archive-controls svg { fill:none; stroke:currentColor; width:20px; height:20px; stroke-width:2.25; stroke-linejoin:round; stroke-linecap:round }\n\t\t.archive-controls [data-act=purge], .archive-controls [data-act=purge] svg { color:#ff656e!important; stroke:#ff656e!important }\n\t\t.archive-controls [data-filters] { background:transparent; border:0; box-shadow:none; position:relative; border-radius:7px }\n\t\t.archive-controls [data-filters] svg { stroke-width:1.8 }\n\t\t.archive-controls [data-filters]:is(:hover,:focus-visible) { background:var(--shell-row-selected) }\n\t\t.archive-controls [data-filters].btn-active:after { content:''; position:absolute; top:3px; right:2px; background:var(--ov-button-bg); width:6px; height:6px; border-radius:50% }\n\t\t#archive-filters, #archive-menu { position:fixed; margin:0; inset:auto; max-height:70dvh; overflow:auto; color:inherit; font-size:13px }\n\t\t#archive-menu { width:max-content }\n\t\t#archive-menu button { width:100% }\n\t\t#archive-filters { width:min(340px,94vw); padding:10px; border-radius:12px; box-shadow:0 6px 30px #0004 }\n\t\t#archive-filters label { display:block; margin:6px }\n\t\t#archive-filters select { width:100%; font-size:13px }\n\t\t#archive-filters .btn { margin-top:8px; font-size:12px }\n\t\t.archive-records { min-height:0; font-size:13px; font-variant-numeric:tabular-nums }\n\t\t.archive-records table { width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0 }\n\t\t.archive-records tr { background:linear-gradient(oklch(var(--bc)/.07) 0 0) bottom / 100% 1px no-repeat }\n\t\t.archive-records th { height:34px; font-size:12px; font-weight:400; opacity:.6 }\n\t\t.archive-records td { height:54px; overflow-wrap:anywhere }\n\t\t.archive-records :is(th,td) { text-align:left; padding:0; vertical-align:middle }\n\t\t.archive-records :is(th,td):first-child { width:36px; opacity:1 }\n\t\t.archive-records [data-col] { width:106px; padding-right:6px }\n\t\t.archive-records [data-col=project] { width:122px }\n\t\t.archive-records [data-col=task] { width:auto }\n\t\t.archive-records :is(th,td):last-child { width:32px; text-align:right }\n\t\t.archive-records td:nth-child(2) { padding-right:12px }\n\t\t.archive-records tr[data-id] { cursor:pointer }\n\t\t.archive-records tr[data-id]:hover, .archive-records tbody tr:has(input:checked) { background-color:var(--shell-row-selected) }\n\t\t.archive-records [data-sort] { display:flex; align-items:center; gap:5px; height:34px; font:inherit; color:inherit; cursor:pointer }\n\t\t.archive-records [data-sort] svg { opacity:0; transform:rotate(var(--turn)) }\n\t\t.archive-records th:has([data-sort]):is(:hover,:focus-within) { opacity:.9 }\n\t\t.archive-records :is([aria-sort],[data-secondary],th:hover,th:focus-within) [data-sort] svg { opacity:1 }\n\t\t.archive-records [data-sort] small { font-size:10px; margin-left:-4px }\n\t\t.archive-records [data-mobile-sort] { display:none }\n\t\t.archive-records [data-check] { appearance:none; display:grid; align-items:center; flex:none; margin:0; width:24px; height:28px; background:none; border:0; cursor:pointer }\n\t\t.archive-records [data-check]::before { content:''; box-sizing:border-box; width:14px; height:14px; border:1px solid color-mix(in srgb,var(--ov-text-muted) 44%,transparent); border-radius:3px; background:transparent center/12px 12px no-repeat }\n\t\t.archive-records [data-check]:hover::before { border-color:var(--ov-text-muted) }\n\t\t.archive-records [data-check]:focus-visible { outline:none }\n\t\t.archive-records [data-check]:focus-visible::before { outline:2px solid var(--ov-focus); outline-offset:2px }\n\t\t.archive-records [data-check]:is(:checked,:indeterminate)::before { background-color:var(--ov-button-bg); border-color:transparent; background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8l3 3 7-7' fill='none' stroke='%23070a10' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") }\n\t\t.archive-records [data-check]:indeterminate::before { background-image:linear-gradient(#070a10,#070a10); background-size:8px 1.5px }\n\t\t@container(max-width:610px) {\n\t\t\t.archive-bar { flex-wrap:wrap; gap:8px }\n\t\t\t.archive-retention { order:3; width:100% }\n\t\t\t.archive-records :is(table,tbody,thead) { display:block }\n\t\t\t.archive-records thead th:not(:first-child) { display:none }\n\t\t\t.archive-records thead th:first-child { display:flex; align-items:center; gap:12px; width:auto }\n\t\t\t.archive-records thead th:first-child:after { content:'Select all'; white-space:nowrap }\n\t\t\t.archive-records [data-mobile-sort] { display:block; order:2; margin-left:auto; width:min(48%,150px); font-size:12px; height:28px; min-height:28px }\n\t\t\t.archive-records tr { display:grid; grid-template-columns:18px minmax(0,1fr) 28px; align-items:center; gap:4px 10px; padding-block:12px }\n\t\t\t.archive-records thead tr { display:block; padding:0 }\n\t\t\t.archive-records tr td:nth-child(n) { height:auto; width:auto; padding:0 }\n\t\t\t.archive-records td:first-child { grid-row:1; grid-column:1 }\n\t\t\t.archive-records td:nth-child(2) { grid-column:2 }\n\t\t\t.archive-records td[data-col] { grid-column:2; font-size:12px; color:var(--ov-text-muted) }\n\t\t\t.archive-records td[data-col]::before { content:attr(data-label); margin-right:6px; opacity:.75 }\n\t\t\t.archive-records td:last-child { grid-row:1; grid-column:3 }\n\t\t}\n\t</style>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1025,7 +1052,7 @@ func archiveScript() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "<script>\n\t(() => {\n\t\tconst shell = document.currentScript.closest('[data-archive-shell]');\n\t\tconst project = shell.dataset.archiveShell;\n\t\tconst other = shell.querySelector('template[data-other-view]').content;\n\t\tlet page = shell.querySelector('[data-task-archive]');\n\t\tlet refreshTimer, refreshPending = false;\n\t\tconst currentURL = () => page.querySelector('nav [aria-current]').href;\n\t\t// Keep the inactive table inert, including its form, selection and menu IDs.\n\t\tshell.showArchive = url => {\n\t\t\tif (url.pathname !== '/tasks/archive' || url.searchParams.get('project_id') !== project) return false;\n\t\t\tconst view = url.searchParams.get('view') === 'trash' ? 'trash' : 'archive';\n\t\t\tif (view === page.dataset.taskArchive) return true;\n\t\t\tconst next = other.firstElementChild;\n\t\t\tpage.querySelector('dialog[open]')?.close();\n\t\t\tpage.querySelector(':popover-open')?.hidePopover();\n\t\t\tpage.replaceWith(next);\n\t\t\tother.append(page);\n\t\t\tpage = next;\n\t\t\tif (!page.archiveControls) init(page);\n\t\t\telse page.archiveControls.filter();\n\t\t\twindow.syncOpenVibelyPageTitle?.(page);\n\t\t\tscheduleRefresh();\n\t\t\treturn true;\n\t\t};\n\t\tinit(page);\n\n\t\t// Refresh both views together without interrupting a selection or confirmation.\n\t\tfunction scheduleRefresh() {\n\t\t\tif (!refreshPending) return;\n\t\t\tclearTimeout(refreshTimer);\n\t\t\trefreshTimer = setTimeout(() => {\n\t\t\t\tif (!shell.isConnected || page.archiveControls.busy()) return;\n\t\t\t\trefreshPending = false;\n\t\t\t\thtmx.ajax('GET',currentURL(),{target:shell,swap:'outerHTML'});\n\t\t\t},350);\n\t\t}\n\t\tfunction invalidate(event) {\n\t\t\tconst data = event.detail;\n\t\t\tif (event.type === 'sse-task-event' && !['task_board_updated','task_deleted','task_category_changed'].includes(data.type)) return;\n\t\t\tif (data.project_id && !window.openVibelyProjectInScope(data.project_id,project)) return;\n\t\t\trefreshPending = true;\n\t\t\tscheduleRefresh();\n\t\t}\n\t\tshell.addEventListener('htmx:beforeSwap',event => {\n\t\t\tconst {target, requestConfig, xhr} = event.detail;\n\t\t\tif (target !== shell) return;\n\t\t\tconst refresh = requestConfig?.verb === 'get';\n\t\t\tconst view = refresh ? new URL(xhr.responseURL).searchParams.get('view') || 'archive' : requestConfig?.parameters?.view;\n\t\t\tif ((refresh && page.archiveControls.busy()) || (view && view !== page.dataset.taskArchive)) {\n\t\t\t\tevent.detail.shouldSwap = false;\n\t\t\t\trefreshPending = true;\n\t\t\t\tscheduleRefresh();\n\t\t\t}\n\t\t});\n\t\tfor (const event of ['toggle','close','focusout','change','input','click','keydown','htmx:afterRequest']) {\n\t\t\tshell.addEventListener(event,scheduleRefresh,true);\n\t\t}\n\t\twindow.addEventListener('sse-task-event',invalidate);\n\t\tdocument.body.addEventListener('taskUpdated',invalidate);\n\t\tshell.addEventListener('htmx:beforeCleanupElement',event => {\n\t\t\tif (event.detail.elt !== shell) return;\n\t\t\tclearTimeout(refreshTimer);\n\t\t\twindow.removeEventListener('sse-task-event',invalidate);\n\t\t\tdocument.body.removeEventListener('taskUpdated',invalidate);\n\t\t});\n\n\t\tfunction init(page) {\n\t\t\t// A quick tab switch can detach the first table before HTMX settles.\n\t\t\twindow.htmx?.process(page);\n\t\t\tconst find = selector => page.querySelector(selector);\n\t\t\tconst trash = page.dataset.taskArchive === 'trash';\n\t\t\tconst search = find('[data-kanban-search-input]');\n\t\t\tconst panel = find('#archive-filters'), filters = find('[data-filters]');\n\t\t\tconst fields = Array.from(panel.querySelectorAll('select'));\n\t\t\tconst filtered = () => search.value.trim() || fields.some(field => field.value);\n\t\t\tconst day = 86400000;\n\t\t\tconst localDay = d => Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());\n\t\t\tconst today = localDay(new Date());\n\t\t\tconst body = find('tbody'), all = find('[data-check=all]');\n\t\t\tconst rows = Array.from(body.rows, row => {\n\t\t\t\tconst date = new Date(Number(row.dataset.date));\n\t\t\t\tconst age = (today-localDay(date))/day;\n\t\t\t\tconst cell = row.querySelector('[data-col=date]');\n\t\t\t\tcell.textContent = age <= 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`;\n\t\t\t\tcell.title = date.toLocaleString();\n\t\t\t\tconst expiry = row.querySelector('[data-expires]');\n\t\t\t\tconst expires = Number(expiry?.dataset.expires);\n\t\t\t\tif (expiry) expiry.title = new Date(expires).toLocaleString();\n\t\t\t\treturn {row, check:row.querySelector('input'), task:row.querySelector('a').textContent,\n\t\t\t\t\tproject:row.querySelector('[data-col=project]')?.textContent,\n\t\t\t\t\tserver:row.querySelector('[data-col=server]')?.textContent, date:+date, expires};\n\t\t\t});\n\t\t\tfor (const field of fields) {\n\t\t\t\tconst key = field.dataset.filter;\n\t\t\t\tif (key !== 'project' && key !== 'server') continue;\n\t\t\t\tconst names = [...new Set(rows.map(item => item[key]))].sort((a,b)=>a.localeCompare(b));\n\t\t\t\tfor (const name of names) field.add(new Option(name,name));\n\t\t\t}\n\t\t\tconst mobile = find('[data-mobile-sort]');\n\t\t\tconst menu = find('#archive-menu'), dialog = find('dialog');\n\t\t\tconst clear = find('[data-act=clear]'), purge = find('[data-act=purge]');\n\t\t\tlet key = 'date', desc = true, dateDesc = true, visible = rows, selected = [], menuRow, pending;\n\t\t\tconst headings = page.querySelectorAll('[data-sort]');\n\t\t\tfor (const button of headings) {\n\t\t\t\tconst label = button.textContent.trim();\n\t\t\t\tmobile.add(new Option(label+' ↑',button.dataset.sort));\n\t\t\t\tmobile.add(new Option(label+' ↓',button.dataset.sort+'-desc'));\n\t\t\t}\n\t\t\tfunction busy() {\n\t\t\t\treturn selected.length || filtered() || dialog.open || find(':popover-open, .htmx-request') || document.activeElement === search;\n\t\t\t}\n\t\t\tfunction grouped() { return key === 'server' || key === 'project'; }\n\t\t\tfunction sort() {\n\t\t\t\tif (key === 'date' || key === 'expires') dateDesc = desc;\n\t\t\t\tmobile.value = key+(desc ? '-desc' : '');\n\t\t\t\tfor (const button of headings) {\n\t\t\t\t\tconst col = button.dataset.sort, heading = button.parentElement;\n\t\t\t\t\tconst secondary = grouped() && col === 'date';\n\t\t\t\t\tconst down = secondary ? dateDesc : col === key ? desc : col === 'date';\n\t\t\t\t\tbutton.title = secondary ? 'Shift-click to reverse within groups' : 'Sort '+((col === key ? !desc : col === 'date') ? 'descending' : 'ascending');\n\t\t\t\t\tbutton.style.setProperty('--turn',down ? '0deg' : '180deg');\n\t\t\t\t\tbutton.querySelector('small').textContent = secondary ? '2' : grouped() && col === key ? '1' : '';\n\t\t\t\t\theading.toggleAttribute('data-secondary',secondary);\n\t\t\t\t\tif (col === key) heading.setAttribute('aria-sort',desc ? 'descending' : 'ascending');\n\t\t\t\t\telse heading.removeAttribute('aria-sort');\n\t\t\t\t}\n\t\t\t\trows.sort((a,b) => {\n\t\t\t\t\tconst primary = typeof a[key] === 'string' ? a[key].localeCompare(b[key]) : a[key]-b[key];\n\t\t\t\t\treturn primary ? (desc ? -primary : primary) : (dateDesc ? b.date-a.date : a.date-b.date);\n\t\t\t\t});\n\t\t\t\tbody.replaceChildren(...rows.map(item => item.row));\n\t\t\t}\n\t\t\tfunction selection() {\n\t\t\t\tselected = visible.filter(item => item.check.checked).map(item => item.row);\n\t\t\t\tconst n = selected.length;\n\t\t\t\tall.disabled = !visible.length;\n\t\t\t\tall.checked = n > 0 && n === visible.length;\n\t\t\t\tall.indeterminate = n > 0 && n < visible.length;\n\t\t\t\tclear.textContent = n + ' selected';\n\t\t\t\tclear.hidden = find('[data-act=restore]').hidden = !n;\n\t\t\t\tfilters.hidden = !!n;\n\t\t\t\tif (trash) {\n\t\t\t\t\tfind('.archive-retention').hidden = !!n;\n\t\t\t\t\tpurge.disabled = !n && (!rows.length || filtered());\n\t\t\t\t\tconst count = n || rows.length, noun = count === 1 ? 'task' : 'tasks';\n\t\t\t\t\tpurge.title = n ? `Delete ${n} selected ${noun} forever` : filtered() ? 'Clear search and filters to empty Trash' : `Empty Trash (${count} ${noun})`;\n\t\t\t\t\tpurge.setAttribute('aria-label',purge.title);\n\t\t\t\t} else {\n\t\t\t\t\tfind('[data-act=trash]').hidden = !n;\n\t\t\t\t}\n\t\t\t}\n\t\t\tfunction filter() {\n\t\t\t\tconst term = search.value.trim().toLowerCase();\n\t\t\t\tconst now = Date.now(), start = new Date(now).setHours(0,0,0,0);\n\t\t\t\tconst active = fields.filter(field => field.value);\n\t\t\t\tvisible = rows.filter(item => {\n\t\t\t\t\titem.check.checked = false;\n\t\t\t\t\titem.row.hidden = !item.task.toLowerCase().includes(term) || !active.every(({dataset,value}) => {\n\t\t\t\t\t\tif (dataset.filter === 'expires') return item.expires-now <= Number(value)*day;\n\t\t\t\t\t\tif (dataset.filter !== 'date') return item[dataset.filter] === value;\n\t\t\t\t\t\tif (value === 'today') return item.date >= start;\n\t\t\t\t\t\tconst days = Number(value);\n\t\t\t\t\t\treturn days < 0 ? now-item.date > -days*day : now-item.date <= days*day;\n\t\t\t\t\t});\n\t\t\t\t\treturn !item.row.hidden;\n\t\t\t\t});\n\t\t\t\tfind('[data-empty]').hidden = !!visible.length;\n\t\t\t\tfind('nav [aria-current] span').textContent = visible.length === rows.length ? rows.length : `${visible.length} of ${rows.length}`;\n\t\t\t\tfind('[data-kanban-search-status]').textContent = `${visible.length} matching tasks`;\n\t\t\t\tfilters.title = active.length ? `Filters (${active.length} active)` : 'Filters';\n\t\t\t\tfilters.setAttribute('aria-label',filters.title);\n\t\t\t\tfilters.classList.toggle('btn-active',!!active.length);\n\t\t\t\tfind('[data-reset-filters]').hidden = !active.length;\n\t\t\t\tselection();\n\t\t\t}\n\t\t\tfunction position(popover,x,y) {\n\t\t\t\tpopover.style.left = Math.max(8,Math.min(x,innerWidth-popover.offsetWidth-8))+'px';\n\t\t\t\tpopover.style.top = Math.max(8,Math.min(y,innerHeight-popover.offsetHeight-8))+'px';\n\t\t\t}\n\t\t\tfunction showMenu(row,point) {\n\t\t\t\tmenuRow = row;\n\t\t\t\tconst button = row.querySelector('[data-more]');\n\t\t\t\tconst rect = button.getBoundingClientRect();\n\t\t\t\tbutton.setAttribute('aria-expanded','true');\n\t\t\t\tmenu.showPopover();\n\t\t\t\tposition(menu,point?.clientX ?? rect.right-menu.offsetWidth,point?.clientY ?? rect.bottom);\n\t\t\t\tmenu.querySelector('button').focus({preventScroll:true});\n\t\t\t}\n\t\t\tmenu.onbeforetoggle = event => {\n\t\t\t\tif (event.newState === 'closed') menuRow.querySelector('[data-more]').setAttribute('aria-expanded','false');\n\t\t\t};\n\t\t\tbody.oncontextmenu = event => {\n\t\t\t\tconst row = event.target.closest('tr');\n\t\t\t\tif (!row || event.target.closest('a')) return;\n\t\t\t\tevent.preventDefault();\n\t\t\t\tif (menu.matches(':popover-open')) menu.hidePopover();\n\t\t\t\tshowMenu(row,event);\n\t\t\t};\n\t\t\tfind('.archive-records').onscroll = () => menu.hidePopover();\n\t\t\tconst filterMenu = window.ovMenuController.create({\n\t\t\t\ttrigger: filters,\n\t\t\t\tpanels: [panel],\n\t\t\t\tisOpen: () => panel.matches(':popover-open'),\n\t\t\t\topen: () => {\n\t\t\t\t\tpanel.showPopover();\n\t\t\t\t\tconst rect = filters.getBoundingClientRect();\n\t\t\t\t\tposition(panel,rect.right-panel.offsetWidth,rect.bottom+6);\n\t\t\t\t},\n\t\t\t\tclose: () => panel.hidePopover(),\n\t\t\t});\n\t\t\tfilters.onclick = event => filterMenu.toggle(event);\n\t\t\tpanel.onchange = filter;\n\t\t\tfind('[data-reset-filters]').onclick = () => {\n\t\t\t\tfor (const field of fields) field.value = '';\n\t\t\t\tfilterMenu.close(true);\n\t\t\t\tfilter();\n\t\t\t};\n\t\t\tconst form = find('[data-archive-request]');\n\t\t\tform.addEventListener('htmx:responseError',event => {\n\t\t\t\tif (event.detail.xhr.status !== 409) return;\n\t\t\t\twindow.showToast?.('Tasks changed. Review the refreshed list before trying again.', 'failed');\n\t\t\t\tsearch.value = '';\n\t\t\t\tfor (const field of fields) field.value = '';\n\t\t\t\tfilter();\n\t\t\t\trefreshPending = true;\n\t\t\t\tscheduleRefresh();\n\t\t\t});\n\t\t\tfunction field(name,value) {\n\t\t\t\tconst input = document.createElement('input');\n\t\t\t\tinput.type = 'hidden';\n\t\t\t\tinput.name = name;\n\t\t\t\tinput.value = value;\n\t\t\t\treturn input;\n\t\t\t}\n\t\t\tfunction request(action,targets) {\n\t\t\t\t// Bind confirmation to the exact trip to Trash shown in this tab.\n\t\t\t\tconst values = form.querySelector('div');\n\t\t\t\tvalues.replaceChildren();\n\t\t\t\tfor (const {dataset} of targets) {\n\t\t\t\t\tvalues.append(field('task_id',dataset.id));\n\t\t\t\t\tif (action === 'purge') values.append(field('trashed_at_'+dataset.id,dataset.trashedAt));\n\t\t\t\t}\n\t\t\t\tform.querySelector(`[hx-post$=\"/${action}\"]`).click();\n\t\t\t}\n\t\t\tfunction act(action,targets) {\n\t\t\t\tif (action === 'clear') return filter();\n\t\t\t\tconst empty = action === 'purge' && !targets.length;\n\t\t\t\tif (empty && !filtered()) targets = rows.map(item => item.row);\n\t\t\t\tif (!targets.length) return;\n\t\t\t\tif (action !== 'purge') return request(action,targets);\n\t\t\t\tpending = targets;\n\t\t\t\tconst count = targets.length + (targets.length === 1 ? ' task' : ' tasks');\n\t\t\t\tdialog.querySelector('h3').textContent = empty ? 'Empty Trash?' : `Delete ${count} forever?`;\n\t\t\t\tdialog.querySelector('p').textContent = `This permanently deletes ${count} and their history. This cannot be undone.`;\n\t\t\t\tdialog.showModal();\n\t\t\t}\n\t\t\tfind('[data-confirm-purge]').onclick = () => {\n\t\t\t\tdialog.close();\n\t\t\t\trequest('purge',pending);\n\t\t\t};\n\t\t\tpage.addEventListener('click',event => {\n\t\t\t\tconst button = event.target.closest('button');\n\t\t\t\tif (button?.hasAttribute('data-kanban-search-clear')) setTimeout(filter);\n\t\t\t\tif (button?.hasAttribute('data-more')) return showMenu(button.closest('tr'));\n\t\t\t\tif (button?.dataset.rowAction) {\n\t\t\t\t\tmenu.hidePopover();\n\t\t\t\t\treturn act(button.dataset.rowAction,[menuRow]);\n\t\t\t\t}\n\t\t\t\tif (button?.dataset.act) return act(button.dataset.act,selected);\n\t\t\t\tif (button?.dataset.sort) {\n\t\t\t\t\tconst col = button.dataset.sort;\n\t\t\t\t\tif (event.shiftKey && col === 'date' && grouped()) dateDesc = !dateDesc;\n\t\t\t\t\telse {\n\t\t\t\t\t\tdesc = key === col ? !desc : col === 'date';\n\t\t\t\t\t\tkey = col;\n\t\t\t\t\t}\n\t\t\t\t\treturn sort();\n\t\t\t\t}\n\t\t\t\tif (!event.target.closest('a,button,input')) event.target.closest('tr[data-id]')?.querySelector('a').click();\n\t\t\t});\n\t\t\tsearch.oninput = filter;\n\t\t\tmobile.onchange = () => { key = mobile.value.split('-')[0]; desc = mobile.value.endsWith('-desc'); sort(); };\n\t\t\tpage.addEventListener('change',event => {\n\t\t\t\tif (!event.target.hasAttribute('data-check')) return;\n\t\t\t\tif (event.target === all) for (const item of visible) item.check.checked = all.checked;\n\t\t\t\tselection();\n\t\t\t});\n\t\t\tpage.addEventListener('keydown',event => {\n\t\t\t\tif (event.key !== 'Escape' || dialog.open || find(':popover-open')) return;\n\t\t\t\tif (event.target === search) setTimeout(filter);\n\t\t\t\telse if (selected.length) filter();\n\t\t\t});\n\t\t\tsort();\n\t\t\tfilter();\n\t\t\tpage.archiveControls = {busy, filter};\n\t\t}\n\t})();\n\t</script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 86, "<script>\n\t(() => {\n\t\tconst shell = document.currentScript.closest('[data-archive-shell]');\n\t\tconst project = shell.dataset.archiveShell;\n\t\tconst other = shell.querySelector('template[data-other-view]').content;\n\t\tlet page = shell.querySelector('[data-task-archive]');\n\t\tlet refreshTimer, refreshPending = false;\n\t\tconst currentURL = () => page.querySelector('nav [aria-current]').href;\n\t\t// Keep the inactive table inert, including its form, selection and menu IDs.\n\t\tshell.showArchive = url => {\n\t\t\tif (url.pathname !== '/tasks/archive' || url.searchParams.get('project_id') !== project) return false;\n\t\t\tconst view = url.searchParams.get('view') === 'trash' ? 'trash' : 'archive';\n\t\t\tif (view === page.dataset.taskArchive) return true;\n\t\t\tconst next = other.firstElementChild;\n\t\t\tpage.querySelector('dialog[open]')?.close();\n\t\t\tpage.querySelector(':popover-open')?.hidePopover();\n\t\t\tpage.replaceWith(next);\n\t\t\tother.append(page);\n\t\t\tpage = next;\n\t\t\tif (!page.archiveControls) init(page);\n\t\t\telse page.archiveControls.filter();\n\t\t\twindow.syncOpenVibelyPageTitle?.(page);\n\t\t\tscheduleRefresh();\n\t\t\treturn true;\n\t\t};\n\t\tinit(page);\n\n\t\t// Refresh both views together without interrupting a selection or confirmation.\n\t\tfunction scheduleRefresh() {\n\t\t\tif (!refreshPending) return;\n\t\t\tclearTimeout(refreshTimer);\n\t\t\trefreshTimer = setTimeout(() => {\n\t\t\t\tif (!shell.isConnected || page.archiveControls.busy()) return;\n\t\t\t\trefreshPending = false;\n\t\t\t\thtmx.ajax('GET',currentURL(),{target:shell,swap:'outerHTML'});\n\t\t\t},350);\n\t\t}\n\t\tfunction invalidate(event) {\n\t\t\tconst data = event.detail;\n\t\t\tif (event.type === 'sse-task-event' && !['task_board_updated','task_deleted','task_category_changed'].includes(data.type)) return;\n\t\t\tif (data.project_id && !window.openVibelyProjectInScope(data.project_id,project)) return;\n\t\t\trefreshPending = true;\n\t\t\tscheduleRefresh();\n\t\t}\n\t\tshell.addEventListener('htmx:beforeSwap',event => {\n\t\t\tconst {target, requestConfig, xhr} = event.detail;\n\t\t\tif (target !== shell) return;\n\t\t\tconst refresh = requestConfig?.verb === 'get';\n\t\t\tconst view = refresh ? new URL(xhr.responseURL).searchParams.get('view') || 'archive' : requestConfig?.parameters?.view;\n\t\t\tif ((refresh && page.archiveControls.busy()) || (view && view !== page.dataset.taskArchive)) {\n\t\t\t\tevent.detail.shouldSwap = false;\n\t\t\t\trefreshPending = true;\n\t\t\t\tscheduleRefresh();\n\t\t\t}\n\t\t});\n\t\tfor (const event of ['toggle','close','focusout','change','input','click','keydown','htmx:afterRequest']) {\n\t\t\tshell.addEventListener(event,scheduleRefresh,true);\n\t\t}\n\t\twindow.addEventListener('sse-task-event',invalidate);\n\t\tdocument.body.addEventListener('taskUpdated',invalidate);\n\t\tshell.addEventListener('htmx:beforeCleanupElement',event => {\n\t\t\tif (event.detail.elt !== shell) return;\n\t\t\tclearTimeout(refreshTimer);\n\t\t\twindow.removeEventListener('sse-task-event',invalidate);\n\t\t\tdocument.body.removeEventListener('taskUpdated',invalidate);\n\t\t});\n\n\t\tfunction init(page) {\n\t\t\t// A quick tab switch can detach the first table before HTMX settles.\n\t\t\twindow.htmx?.process(page);\n\t\t\tconst find = selector => page.querySelector(selector);\n\t\t\tconst trash = page.dataset.taskArchive === 'trash';\n\t\t\tconst search = find('[data-kanban-search-input]');\n\t\t\tconst panel = find('#archive-filters'), filters = find('[data-filters]');\n\t\t\tconst fields = Array.from(panel.querySelectorAll('select'));\n\t\t\tconst filtered = () => search.value.trim() || fields.some(field => field.value);\n\t\t\tconst day = 86400000;\n\t\t\tconst localDay = d => Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());\n\t\t\tconst today = localDay(new Date());\n\t\t\tconst body = find('tbody'), all = find('[data-check=all]');\n\t\t\tconst rows = Array.from(body.rows, row => {\n\t\t\t\tconst date = new Date(Number(row.dataset.date));\n\t\t\t\tconst age = (today-localDay(date))/day;\n\t\t\t\tconst cell = row.querySelector('[data-col=date]');\n\t\t\t\tcell.textContent = age <= 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`;\n\t\t\t\tcell.title = date.toLocaleString();\n\t\t\t\tconst expiry = row.querySelector('[data-expires]');\n\t\t\t\tconst expires = Number(expiry?.dataset.expires);\n\t\t\t\tif (expiry) expiry.title = new Date(expires).toLocaleString();\n\t\t\t\tconst server = row.querySelector('[data-col=server]');\n\t\t\t\treturn {row, check:row.querySelector('input'), task:row.querySelector('a').textContent,\n\t\t\t\t\tproject:row.querySelector('[data-col=project]')?.textContent,\n\t\t\t\t\tserver:server?.textContent, serverID:server?.dataset.serverId, date:+date, expires};\n\t\t\t});\n\t\t\tconst filterValue = (item,key) => key === 'server' ? item.serverID : item[key];\n\t\t\tfor (const field of fields) {\n\t\t\t\tconst key = field.dataset.filter;\n\t\t\t\tif (key !== 'project' && key !== 'server') continue;\n\t\t\t\tconst options = new Map(rows.map(item => [filterValue(item,key),item[key]]));\n\t\t\t\tfor (const [value,label] of [...options].sort((a,b)=>a[1].localeCompare(b[1]))) {\n\t\t\t\t\tfield.add(new Option(label,value));\n\t\t\t\t}\n\t\t\t}\n\t\t\tconst mobile = find('[data-mobile-sort]');\n\t\t\tconst menu = find('#archive-menu'), dialog = find('dialog');\n\t\t\tconst clear = find('[data-act=clear]'), purge = find('[data-act=purge]');\n\t\t\tlet key = 'date', desc = true, dateDesc = true, visible = rows, selected = [], menuRow, pending;\n\t\t\tconst headings = page.querySelectorAll('[data-sort]');\n\t\t\tfor (const button of headings) {\n\t\t\t\tconst label = button.textContent.trim();\n\t\t\t\tmobile.add(new Option(label+' ↑',button.dataset.sort));\n\t\t\t\tmobile.add(new Option(label+' ↓',button.dataset.sort+'-desc'));\n\t\t\t}\n\t\t\tfunction busy() {\n\t\t\t\treturn selected.length || filtered() || dialog.open || find(':popover-open, .htmx-request') || document.activeElement === search;\n\t\t\t}\n\t\t\tfunction grouped() { return key === 'server' || key === 'project'; }\n\t\t\tfunction sort() {\n\t\t\t\tif (key === 'date' || key === 'expires') dateDesc = desc;\n\t\t\t\tmobile.value = key+(desc ? '-desc' : '');\n\t\t\t\tfor (const button of headings) {\n\t\t\t\t\tconst col = button.dataset.sort, heading = button.parentElement;\n\t\t\t\t\tconst secondary = grouped() && col === 'date';\n\t\t\t\t\tconst down = secondary ? dateDesc : col === key ? desc : col === 'date';\n\t\t\t\t\tbutton.title = secondary ? 'Shift-click to reverse within groups' : 'Sort '+((col === key ? !desc : col === 'date') ? 'descending' : 'ascending');\n\t\t\t\t\tbutton.style.setProperty('--turn',down ? '0deg' : '180deg');\n\t\t\t\t\tbutton.querySelector('small').textContent = secondary ? '2' : grouped() && col === key ? '1' : '';\n\t\t\t\t\theading.toggleAttribute('data-secondary',secondary);\n\t\t\t\t\tif (col === key) heading.setAttribute('aria-sort',desc ? 'descending' : 'ascending');\n\t\t\t\t\telse heading.removeAttribute('aria-sort');\n\t\t\t\t}\n\t\t\t\trows.sort((a,b) => {\n\t\t\t\t\tconst primary = typeof a[key] === 'string' ? a[key].localeCompare(b[key]) : a[key]-b[key];\n\t\t\t\t\treturn primary ? (desc ? -primary : primary) : (dateDesc ? b.date-a.date : a.date-b.date);\n\t\t\t\t});\n\t\t\t\tbody.replaceChildren(...rows.map(item => item.row));\n\t\t\t}\n\t\t\tfunction selection() {\n\t\t\t\tselected = visible.filter(item => item.check.checked).map(item => item.row);\n\t\t\t\tconst n = selected.length;\n\t\t\t\tall.disabled = !visible.length;\n\t\t\t\tall.checked = n > 0 && n === visible.length;\n\t\t\t\tall.indeterminate = n > 0 && n < visible.length;\n\t\t\t\tclear.textContent = n + ' selected';\n\t\t\t\tclear.hidden = find('[data-act=restore]').hidden = !n;\n\t\t\t\tfilters.hidden = !!n;\n\t\t\t\tif (trash) {\n\t\t\t\t\tfind('.archive-retention').hidden = !!n;\n\t\t\t\t\tpurge.disabled = !n && (!rows.length || filtered());\n\t\t\t\t\tconst count = n || rows.length, noun = count === 1 ? 'task' : 'tasks';\n\t\t\t\t\tpurge.title = n ? `Delete ${n} selected ${noun} forever` : filtered() ? 'Clear search and filters to empty Trash' : `Empty Trash (${count} ${noun})`;\n\t\t\t\t\tpurge.setAttribute('aria-label',purge.title);\n\t\t\t\t} else {\n\t\t\t\t\tfind('[data-act=trash]').hidden = !n;\n\t\t\t\t}\n\t\t\t}\n\t\t\tfunction filter() {\n\t\t\t\tconst term = search.value.trim().toLowerCase();\n\t\t\t\tconst now = Date.now(), start = new Date(now).setHours(0,0,0,0);\n\t\t\t\tconst active = fields.filter(field => field.value);\n\t\t\t\tvisible = rows.filter(item => {\n\t\t\t\t\titem.check.checked = false;\n\t\t\t\t\titem.row.hidden = !item.task.toLowerCase().includes(term) || !active.every(({dataset,value}) => {\n\t\t\t\t\t\tif (dataset.filter === 'expires') return item.expires-now <= Number(value)*day;\n\t\t\t\t\t\tif (dataset.filter !== 'date') return filterValue(item,dataset.filter) === value;\n\t\t\t\t\t\tif (value === 'today') return item.date >= start;\n\t\t\t\t\t\tconst days = Number(value);\n\t\t\t\t\t\treturn days < 0 ? now-item.date > -days*day : now-item.date <= days*day;\n\t\t\t\t\t});\n\t\t\t\t\treturn !item.row.hidden;\n\t\t\t\t});\n\t\t\t\tfind('[data-empty]').hidden = !!visible.length;\n\t\t\t\tfind('nav [aria-current] span').textContent = visible.length === rows.length ? rows.length : `${visible.length} of ${rows.length}`;\n\t\t\t\tfind('[data-kanban-search-status]').textContent = `${visible.length} matching tasks`;\n\t\t\t\tfilters.title = active.length ? `Filters (${active.length} active)` : 'Filters';\n\t\t\t\tfilters.setAttribute('aria-label',filters.title);\n\t\t\t\tfilters.classList.toggle('btn-active',!!active.length);\n\t\t\t\tfind('[data-reset-filters]').hidden = !active.length;\n\t\t\t\tselection();\n\t\t\t}\n\t\t\tfunction position(popover,x,y) {\n\t\t\t\tpopover.style.left = Math.max(8,Math.min(x,innerWidth-popover.offsetWidth-8))+'px';\n\t\t\t\tpopover.style.top = Math.max(8,Math.min(y,innerHeight-popover.offsetHeight-8))+'px';\n\t\t\t}\n\t\t\tfunction showMenu(row,point) {\n\t\t\t\tmenuRow = row;\n\t\t\t\tconst button = row.querySelector('[data-more]');\n\t\t\t\tconst rect = button.getBoundingClientRect();\n\t\t\t\tbutton.setAttribute('aria-expanded','true');\n\t\t\t\tmenu.showPopover();\n\t\t\t\tposition(menu,point?.clientX ?? rect.right-menu.offsetWidth,point?.clientY ?? rect.bottom);\n\t\t\t\tmenu.querySelector('button').focus({preventScroll:true});\n\t\t\t}\n\t\t\tmenu.onbeforetoggle = event => {\n\t\t\t\tif (event.newState === 'closed') menuRow.querySelector('[data-more]').setAttribute('aria-expanded','false');\n\t\t\t};\n\t\t\tbody.oncontextmenu = event => {\n\t\t\t\tconst row = event.target.closest('tr');\n\t\t\t\tif (!row || event.target.closest('a')) return;\n\t\t\t\tevent.preventDefault();\n\t\t\t\tif (menu.matches(':popover-open')) menu.hidePopover();\n\t\t\t\tshowMenu(row,event);\n\t\t\t};\n\t\t\tfind('.archive-records').onscroll = () => menu.hidePopover();\n\t\t\tconst filterMenu = window.ovMenuController.create({\n\t\t\t\ttrigger: filters,\n\t\t\t\tpanels: [panel],\n\t\t\t\tisOpen: () => panel.matches(':popover-open'),\n\t\t\t\topen: () => {\n\t\t\t\t\tpanel.showPopover();\n\t\t\t\t\tconst rect = filters.getBoundingClientRect();\n\t\t\t\t\tposition(panel,rect.right-panel.offsetWidth,rect.bottom+6);\n\t\t\t\t},\n\t\t\t\tclose: () => panel.hidePopover(),\n\t\t\t});\n\t\t\tfilters.onclick = event => filterMenu.toggle(event);\n\t\t\tpanel.onchange = filter;\n\t\t\tfind('[data-reset-filters]').onclick = () => {\n\t\t\t\tfor (const field of fields) field.value = '';\n\t\t\t\tfilterMenu.close(true);\n\t\t\t\tfilter();\n\t\t\t};\n\t\t\tconst form = find('[data-archive-request]');\n\t\t\tform.addEventListener('htmx:responseError',event => {\n\t\t\t\tif (event.detail.xhr.status !== 409) return;\n\t\t\t\twindow.showToast?.('Tasks changed. Review the refreshed list before trying again.', 'failed');\n\t\t\t\tsearch.value = '';\n\t\t\t\tfor (const field of fields) field.value = '';\n\t\t\t\tfilter();\n\t\t\t\trefreshPending = true;\n\t\t\t\tscheduleRefresh();\n\t\t\t});\n\t\t\tfunction field(name,value) {\n\t\t\t\tconst input = document.createElement('input');\n\t\t\t\tinput.type = 'hidden';\n\t\t\t\tinput.name = name;\n\t\t\t\tinput.value = value;\n\t\t\t\treturn input;\n\t\t\t}\n\t\t\tfunction request(action,targets) {\n\t\t\t\t// Bind confirmation to the exact trip to Trash shown in this tab.\n\t\t\t\tconst values = form.querySelector('div');\n\t\t\t\tvalues.replaceChildren();\n\t\t\t\tfor (const {dataset} of targets) {\n\t\t\t\t\tvalues.append(field('task_id',dataset.id));\n\t\t\t\t\tif (action === 'purge') values.append(field('trashed_at_'+dataset.id,dataset.trashedAt));\n\t\t\t\t}\n\t\t\t\tform.querySelector(`[hx-post$=\"/${action}\"]`).click();\n\t\t\t}\n\t\t\tfunction act(action,targets) {\n\t\t\t\tif (action === 'clear') return filter();\n\t\t\t\tconst empty = action === 'purge' && !targets.length;\n\t\t\t\tif (empty && !filtered()) targets = rows.map(item => item.row);\n\t\t\t\tif (!targets.length) return;\n\t\t\t\tif (action !== 'purge') return request(action,targets);\n\t\t\t\tpending = targets;\n\t\t\t\tconst count = targets.length + (targets.length === 1 ? ' task' : ' tasks');\n\t\t\t\tdialog.querySelector('h3').textContent = empty ? 'Empty Trash?' : `Delete ${count} forever?`;\n\t\t\t\tdialog.querySelector('p').textContent = `This permanently deletes ${count} and their history. This cannot be undone.`;\n\t\t\t\tdialog.showModal();\n\t\t\t}\n\t\t\tfind('[data-confirm-purge]').onclick = () => {\n\t\t\t\tdialog.close();\n\t\t\t\trequest('purge',pending);\n\t\t\t};\n\t\t\tpage.addEventListener('click',event => {\n\t\t\t\tconst button = event.target.closest('button');\n\t\t\t\tif (button?.hasAttribute('data-kanban-search-clear')) setTimeout(filter);\n\t\t\t\tif (button?.hasAttribute('data-more')) return showMenu(button.closest('tr'));\n\t\t\t\tif (button?.dataset.rowAction) {\n\t\t\t\t\tmenu.hidePopover();\n\t\t\t\t\treturn act(button.dataset.rowAction,[menuRow]);\n\t\t\t\t}\n\t\t\t\tif (button?.dataset.act) return act(button.dataset.act,selected);\n\t\t\t\tif (button?.dataset.sort) {\n\t\t\t\t\tconst col = button.dataset.sort;\n\t\t\t\t\tif (event.shiftKey && col === 'date' && grouped()) dateDesc = !dateDesc;\n\t\t\t\t\telse {\n\t\t\t\t\t\tdesc = key === col ? !desc : col === 'date';\n\t\t\t\t\t\tkey = col;\n\t\t\t\t\t}\n\t\t\t\t\treturn sort();\n\t\t\t\t}\n\t\t\t\tif (!event.target.closest('a,button,input')) event.target.closest('tr[data-id]')?.querySelector('a').click();\n\t\t\t});\n\t\t\tsearch.oninput = filter;\n\t\t\tmobile.onchange = () => { key = mobile.value.split('-')[0]; desc = mobile.value.endsWith('-desc'); sort(); };\n\t\t\tpage.addEventListener('change',event => {\n\t\t\t\tif (!event.target.hasAttribute('data-check')) return;\n\t\t\t\tif (event.target === all) for (const item of visible) item.check.checked = all.checked;\n\t\t\t\tselection();\n\t\t\t});\n\t\t\tpage.addEventListener('keydown',event => {\n\t\t\t\tif (event.key !== 'Escape' || dialog.open || find(':popover-open')) return;\n\t\t\t\tif (event.target === search) setTimeout(filter);\n\t\t\t\telse if (selected.length) filter();\n\t\t\t});\n\t\t\tsort();\n\t\t\tfilter();\n\t\t\tpage.archiveControls = {busy, filter};\n\t\t}\n\t})();\n\t</script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
