@@ -300,7 +300,8 @@ templ archiveStyles() {
 		.archive-controls [data-filters]:is(:hover,:focus-visible) { background:var(--shell-row-selected) }
 		.archive-controls [data-filters].btn-active:after { content:''; position:absolute; top:3px; right:2px; background:var(--ov-button-bg); width:6px; height:6px; border-radius:50% }
 		#archive-filters, #archive-menu { position:fixed; margin:0; inset:auto; max-height:70dvh; overflow:auto; color:inherit; font-size:13px }
-		#archive-menu { min-width:185px }
+		#archive-menu { width:max-content }
+		#archive-menu button { width:100% }
 		#archive-filters { width:min(340px,94vw); padding:10px; border-radius:12px; box-shadow:0 6px 30px #0004 }
 		#archive-filters label { display:block; margin:6px }
 		#archive-filters select { width:100%; font-size:13px }

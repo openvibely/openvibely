@@ -1433,6 +1433,18 @@ templ taskDetailContent(lazy bool, task *models.Task, goal *models.TaskGoal, met
 			</a>
 			<span id={ components.TaskPaneDOMID(ctx, task.ID, "task-automations-separator") } class="text-2xl text-base-content/30 flex-shrink-0" hidden>/</span>
 			<a
+				data-workspace-list-return
+				data-task-library-root
+				href={ templ.SafeURL(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))) }
+				hx-get={ fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
+				hx-target="#main-content"
+				hx-swap="innerHTML"
+				hx-push-url="true"
+				class="text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0"
+				hidden
+			>Tasks</a>
+			<span data-task-library-root class="text-2xl text-base-content/30 flex-shrink-0" hidden>/</span>
+			<a
 				id={ components.TaskPaneDOMID(ctx, task.ID, "task-back-btn") }
 				href={ templ.SafeURL(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))) }
 				hx-get={ fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
@@ -1498,7 +1510,9 @@ templ taskDetailContent(lazy bool, task *models.Task, goal *models.TaskGoal, met
 						btn.toggleAttribute('data-swarm-diff-return', from === 'swarm-diff' && params.get('tab') === 'changes');
 						var url = btn.dataset.tasksUrl;
 						var text = 'Tasks';
-						if (from === 'archive' || from === 'trash') {
+						var fromLibrary = from === 'archive' || from === 'trash';
+						breadcrumbOwner.querySelectorAll('[data-task-library-root]').forEach(el => el.hidden = !fromLibrary);
+						if (fromLibrary) {
 							url = '/tasks/archive?project_id=' + encodeURIComponent(btn.dataset.projectId);
 							if (from === 'trash') url += '&view=trash';
 							text = from === 'trash' ? 'Trash' : 'Archive';
