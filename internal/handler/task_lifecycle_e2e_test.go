@@ -38,7 +38,8 @@ func checkTaskLocation(t *testing.T, e *echo.Echo, task *models.Task, location s
 	} {
 		rec := htmxGet(e, view.path+"project_id="+task.ProjectID)
 		assertCode(t, rec, http.StatusOK)
-		require.Equal(t, view.visible, strings.Contains(rec.Body.String(), view.marker), "%s for %q in %s", view.path, task.Title, location)
+		active, _, _ := strings.Cut(rec.Body.String(), "<template data-other-view")
+		require.Equal(t, view.visible, strings.Contains(active, view.marker), "%s for %q in %s", view.path, task.Title, location)
 	}
 }
 
@@ -305,7 +306,7 @@ func TestTaskLifecycleBulkPurgePartialToast(t *testing.T) {
 	defer release()
 	rec := htmxPost(e, "/tasks/archive/purge", taskPurgeForm(t, h, first, middle, last))
 	assertCode(t, rec, http.StatusOK)
-	require.JSONEq(t, `{"taskUpdated":{},"openvibelyToast":{"status":"failed","message":"2 tasks permanently deleted. 1 task could not be deleted."}}`, rec.Header().Get("HX-Trigger"))
+	require.JSONEq(t, `{"taskUpdated":{"target":"body"},"openvibelyToast":{"target":"body","status":"failed","message":"2 tasks permanently deleted. 1 task could not be deleted."}}`, rec.Header().Get("HX-Trigger"))
 	require.Contains(t, rec.Body.String(), `data-id="`+middle.ID+`"`)
 	checkTaskLocation(t, e, first, "purged")
 	checkTaskLocation(t, e, middle, "trash")

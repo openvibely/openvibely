@@ -38,6 +38,13 @@ func testTaskLifecycleNavigation(t *testing.T, chrome string, b *events.Broadcas
 	postTaskLifecycle(t, e, match, "archive")
 	postTaskLifecycle(t, e, other, "archive")
 	postTaskLifecycle(t, e, trashed, "trash")
+	busy := createTask(t, h, project.ID, "Busy draft", completed)
+	postTaskLifecycle(t, e, busy, "trash")
+	release, ok := h.reserveTaskDeletion(busy.ID)
+	if !ok {
+		t.Fatal("could not reserve busy task")
+	}
+	defer release()
 	runner := fmt.Sprintf(`<script>
 window.addEventListener('DOMContentLoaded', async () => {
  const active=%q, match=%q, other=%q, trashed=%q;
@@ -78,10 +85,23 @@ window.addEventListener('DOMContentLoaded', async () => {
    await until(()=>group('Pinned')?.open&&group('Pinned').contains(inSidebar(active)),'pinning from preview');
    check(document.querySelectorAll('[data-task-list-row="'+active+'"]').length===1,'duplicate pinned row');
    check(visible(card(active)),'pinned task disappeared from board');
-   query('[data-tasks-view] a[aria-label="Archive"]').click();
+   const board=query('[data-tasks-view]');
+   board.querySelector('a[aria-label="Archive"]').click();
+   check(!query('#main-content[data-page-loading]'),'board hidden by spinner');
    await until(()=>visible(row(match))&&visible(row(other)),'archive shortcut');
    check(!visible(row(trashed))&&!visible(row(active)),'archive showed another location');
    await until(()=>!query('#main-content.htmx-settling'),'archive controls ready');
+   check(board.isConnected&&!visible(board),'board was not retained');
+   const tabRequests=()=>requests.filter(([path])=>path.startsWith('/tasks/archive?')).length;
+   const beforeTabs=tabRequests();
+   archive('[data-view="Trash"]').click();
+   check(visible(row(trashed))&&location.search.includes('view=trash'),'instant Trash switch');
+   history.back();
+   await until(()=>visible(row(match))&&!location.search.includes('view=trash'),'back to Archive');
+   history.forward();
+   await until(()=>visible(row(trashed)),'forward to Trash');
+   archive('[data-view="Archive"]').click();
+   check(visible(row(match))&&tabRequests()===beforeTabs,'local Archive switch');
    const byTitle=archive('[data-sort="1"]');
    byTitle.click();
    check(archive('tbody tr')===row(other),'ascending title order');
@@ -93,19 +113,27 @@ window.addEventListener('DOMContentLoaded', async () => {
    row(match).querySelector('[data-check]').click();
    await until(()=>visible(archive('[data-act="restore"]')),'selection controls');
    archive('[data-act="restore"]').click();
-   await until(()=>!row(match)&&group('Completed')?.contains(inSidebar(match)),'restore');
-   await until(()=>!query('#main-content.htmx-settling'),'archive tabs ready');
+   // Detach the submitting form before the Restore response arrives.
    archive('[data-view="Trash"]').click();
-   await until(()=>visible(row(trashed)),'trash navigation');
+   check(visible(row(trashed)),'trash navigation');
+   await until(()=>group('Completed')?.contains(inSidebar(match))&&card(match),'restore in sidebar and retained board');
+   await until(()=>archive('[data-view="Archive"] span')?.textContent==='1','updated archive count in Trash');
    check(!visible(row(match))&&!visible(row(other)),'trash showed another location');
    await until(()=>!query('#main-content.htmx-settling'),'trash controls ready');
-   row(trashed).querySelector('[data-check]').click();
+   archive('[data-check=all]').click();
    archive('[data-act=purge]').click();
    check(visible(archive('dialog[open] [data-confirm-purge]'))&&visible(row(trashed)),'confirmation before purge');
    archive('[data-confirm-purge]').click();
-   await until(()=>archive('table')&&!row(trashed),'purge');
+   archive('[data-view=Archive]').click();
+   check(visible(row(other)),'return to Archive before purge response');
+   await until(()=>document.body.innerText.includes('1 task permanently deleted. 1 task could not be deleted.'),'partial deletion toast');
+   await until(()=>archive('[data-view=Trash] span')?.textContent==='1','updated Trash count');
+   archive('[data-view=Trash]').click();
+   check(!row(trashed)&&archive('tbody').textContent.includes('Busy draft'),'only busy task remains');
    query('[data-nav-base="/tasks"]').click();
    await until(()=>visible(card(match))&&visible(card(active)),'restored task on board');
+   check(board===query('[data-tasks-view]'),'board replaced on return');
+   check(sessionStorage.getItem('htmx-current-path-for-history')===location.pathname+location.search,'stale archive history key');
    check(!card(other)&&!card(trashed),'board after restore');
    await report('pass');
  } catch(error) {

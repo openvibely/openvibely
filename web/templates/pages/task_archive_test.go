@@ -32,13 +32,17 @@ func TestTaskArchiveSeparatesTrashAndLinksToThread(t *testing.T) {
 		if err := TaskArchiveContent(project, tasks, test.trash).Render(context.Background(), &buf); err != nil {
 			t.Fatal(err)
 		}
+		active, inactive, ok := strings.Cut(buf.String(), "<template data-other-view")
+		if !ok || !strings.Contains(inactive, `data-task-archive=`) {
+			t.Fatal("missing preloaded alternate tab")
+		}
 		for _, s := range append(test.want, `data-check="all"`, `hx-post="/tasks/archive/restore"`, `Archive <span>1</span>`, `Trash <span>2</span>`) {
-			if !strings.Contains(buf.String(), s) {
+			if !strings.Contains(active, s) {
 				t.Errorf("trash=%v missing %q", test.trash, s)
 			}
 		}
 		for _, s := range append(test.omit, `data-id="current"`) {
-			if strings.Contains(buf.String(), s) {
+			if strings.Contains(active, s) {
 				t.Errorf("trash=%v unexpected %q", test.trash, s)
 			}
 		}

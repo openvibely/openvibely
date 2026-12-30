@@ -72,7 +72,7 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		width := func(expr string) string { return expr + `.getBoundingClientRect().width` }
 		queued := `getComputedStyle(document.querySelector('.kanban-queue')).display !== 'none'`
 
-		check("search sits next to Add Task", search+`.nextElementSibling.getAttribute('aria-label') === 'Add Task'`)
+		check("Archive sits between search and Add Task", `!!document.querySelector('[data-kanban-search] + [aria-label="Archive"] + [aria-label="Add Task"]')`)
 		check("collapsed header stays 48px tall", `document.querySelector('[data-page-header]').getBoundingClientRect().height === 48`)
 		check("collapsed by default", search+`.dataset.open === 'false' && `+width(search)+` <= 33`)
 		check("Active count has refresh hook", count("active")+` === '2'`)
@@ -100,7 +100,9 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		}
 		check("hover styles only on mouse devices", `(() => { const hovers = []; for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules } catch (e) { continue } const walk = (rs, media) => { for (const r of rs) { if (r.cssRules && r.media) walk(r.cssRules, r.media.mediaText); else if (r.selectorText && /(sidebar-toggle-btn|kanban-search-clear):hover/.test(r.selectorText) && !/opened|data-open/.test(r.selectorText)) hovers.push(media) } }; walk(rules, "") } return hovers.length >= 2 && hovers.every(m => m.includes("hover: hover")) })()`)
 		check("collapsed box has rounded corners", `getComputedStyle(`+search+`).borderTopLeftRadius === '8px'`)
-		check("search and Add Task 2px apart", `Math.round(`+addTask+`.getBoundingClientRect().left - `+search+`.getBoundingClientRect().right) === 2`)
+		archive := search + `.nextElementSibling`
+		check("Archive and Add Task 2px apart", `Math.round(`+addTask+`.getBoundingClientRect().left - `+archive+`.getBoundingClientRect().right) === 2`)
+		check("search and Archive 2px apart", `Math.round(`+archive+`.getBoundingClientRect().left - `+search+`.getBoundingClientRect().right) === 2`)
 
 		b.evaluate(`(window.__iconColor = getComputedStyle(` + toggle + `).color, 'ok')`)
 		b.click(`[data-kanban-search-toggle]`)
@@ -118,7 +120,7 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		} else {
 			check("desktop box is 16rem", width(search)+` === 256`)
 		}
-		check("Add Task stays on screen", search+`.nextElementSibling.getBoundingClientRect().right <= window.innerWidth`)
+		check("Add Task stays on screen", addTask+`.getBoundingClientRect().right <= window.innerWidth`)
 
 		// Check the input handler in one browser task, without a timing threshold.
 		check("small boards filter immediately after composition", `(() => {

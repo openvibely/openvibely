@@ -108,7 +108,8 @@
         const cached = window.showCachedThreadNavigation && window.showCachedThreadNavigation(detail);
         if (!cached && detail.requestConfig?.verb === 'get') {
             if (new URL(pendingSelectionURL, location.href).pathname === '/chat') showChatOpening(detail.target);
-            detail.target.setAttribute('data-page-loading', '');
+            // Keep the board visible until the Archive response can replace it.
+            if (!archiveBoard(detail.target, detail.requestConfig.path)) detail.target.setAttribute('data-page-loading', '');
         }
     });
     // Only full-page GET requests get an error screen. Automatic moves and
@@ -226,12 +227,33 @@
     document.addEventListener('htmx:sendAbort', function(event) {
         if (event.detail.target && event.detail.target.id === 'main-content' && !currentPageRequest) clearPageLoading();
     });
+    function archiveBoard(main, url) {
+        if (!url || main?.id !== 'main-content') return;
+        const next = new URL(url, location.href);
+        if (next.pathname !== '/tasks/archive') return;
+        const board = main.querySelector(':scope > [data-tasks-view]:not([inert])');
+        if (board && board.querySelector('#tasks-page')?.dataset.projectId === next.searchParams.get('project_id')) return board;
+    }
     document.addEventListener('htmx:beforeSwap', function(event) {
         const detail = event.detail;
         if (detail.target && detail.target.id === 'main-content' && detail.xhr !== currentPageRequest) {
             detail.shouldSwap = false;
             event.preventDefault();
             return;
+        }
+        if (detail.shouldSwap && detail.xhr?.status === 200 && detail.requestConfig?.verb === 'get') {
+            const board = archiveBoard(detail.target, detail.xhr.responseURL);
+            if (board) {
+                // Like Settings, retain the live workspace instead of serializing every card for history.
+                const host = document.createElement('div');
+                host.dataset.archiveHost = '';
+                host.className = 'h-full min-h-0';
+                host.setAttribute('hx-history', 'false');
+                board.before(host);
+                board.inert = true;
+                board.style.display = 'none';
+                detail.target = host;
+            }
         }
         if (detail.xhr?.status >= 400 && !event.defaultPrevented) {
             const failure = pageLoadError(detail);
