@@ -704,6 +704,8 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
 	require.Eventually(t, func() bool { return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 50*time.Millisecond)
 	scope := h.sharedProjects(ctx, h.remoteServerGroups(ctx))[0].ID
 	a := createTask(t, h, other.ID, "First")
+	preferred := createTask(t, h, other.ID, "Saved destination")
+	require.NoError(t, h.settingsRepo.Set(ctx, taskServerKey(ctx, preferred.ID), sid))
 	taskHost, projectID := h, local.ID
 	if onRemote {
 		taskHost, projectID = owner, cloud.ID
@@ -754,6 +756,20 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
  assert(server.offsetWidth && server.hasAttribute('data-picker-skeleton'),'missing Local server placeholder');
  await wait(()=>localForm._chatInputInitialized && server.dataset.currentValue==='local');
  assert(Math.abs(loadingLeft-left())<1,'Local task model moved '+loadingLeft+' to '+left());
+ // Reopen without a pane snapshot, keeping only the sidebar and its known destination.
+ const preferred='` + preferred.ID + `', destination='` + sid + `';
+ const picker=()=>editor(preferred)?.form.querySelector('[data-composer-server]');
+ row(preferred).click();await wait(()=>picker()?.dataset.currentValue===destination);
+ const savedLabel=picker().innerText;
+ const preferredLeft=()=>picker().form.querySelector('.chat-model-select').getBoundingClientRect().left-picker().form.getBoundingClientRect().left;
+ const savedLeft=preferredLeft();
+ row(a).click();await wait(()=>editor(a));openVibelyTaskTabs.clearInactive();
+ openVibelyThreadCache.pages.clear();openVibelyThreadCache.invalidatePane();
+ row(preferred).click();
+ assert(picker()?.hasAttribute('data-picker-skeleton') && picker().innerText===savedLabel,'lost saved server label: '+picker()?.innerText+' expected '+savedLabel);
+ assert(Math.abs(savedLeft-preferredLeft())<1,'saved server shifted model');
+ await wait(()=>picker()?.dataset.currentValue===destination);
+ row(a).click();await wait(()=>editor(a));
  arrow('ArrowRight');const first=await opened(lead,'cold project');
  await wait(()=>openVibelyTasks.scope===scope&&openVibelyTasks.tasks.has(worker));
  window.taskWorkspaceFor(slot(lead).querySelector('[data-task-pane]')).openPanel('chaining');
