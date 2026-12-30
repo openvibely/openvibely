@@ -65,7 +65,7 @@ Why choose GitHub App:
 
 ## GitHub senders
 
-Select a GitHub connection for the project. In **Channels → Permissions**, select the project and open **Inbound → GitHub → Senders**. Organization administrators can edit sender trust for connections they manage.
+Select a GitHub connection for the project. In **Channels → Permissions**, select the project and open **Inbound → GitHub → Senders**. Project owners and maintainers can manage senders for their own personal GitHub connections. They can select themselves under **Run as** or leave it blank. Only organization administrators can manage shared GitHub Apps, edit GitHub sender defaults or assign another user under **Run as**.
 
 1. Choose **Access list**. Enter `alice` or `@alice` in **External ID** and click **Add**. OpenVibely looks up the account using the connection’s configured GitHub server and credentials.
 2. To forward PR feedback with authentication enabled, choose the corresponding OpenVibely user under **Run as**. Check that the account belongs to that person before saving. The user needs permission to instruct the target task. Issue scanning alone needs no Run as selection.

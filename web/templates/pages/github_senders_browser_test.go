@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/channel"
@@ -18,9 +19,29 @@ import (
 )
 
 func TestBrowserFunctional_GitHubSenderPermissions(t *testing.T) {
+	t.Run("organization admin", func(t *testing.T) { testGitHubSenderPermissions(t, false) })
+	t.Run("personal token of project owner", func(t *testing.T) { testGitHubSenderPermissions(t, true) })
+}
+
+func testGitHubSenderPermissions(t *testing.T, member bool) {
 	db := testutil.NewTestDB(t)
 	store := sqlite.NewChannelStore(db)
 	actor := models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Username: "james", DisplayName: "James", IsServerAdmin: true}
+	if member {
+		org := sqlite.NewOrganizationRepo(db)
+		now := time.Now().Unix()
+		require.NoError(t, org.CreateInvitation(t.Context(), models.BootstrapUserID, "invite", "invite-hash", "member", now+600))
+		user, err := org.AcceptInvitation(t.Context(), "invite-hash", now, models.Account{UserID: "james", Username: "james", PasswordHash: "fixture"}, "", "")
+		require.NoError(t, err)
+		admin := models.WithPrincipal(t.Context(), actor)
+		access := sqlite.NewProjectAccessRepo(db)
+		project, err := access.Get(admin, "default")
+		require.NoError(t, err)
+		require.NotNil(t, project)
+		actor = user.Principal
+		project.OwnerUserID = actor.UserID
+		require.NoError(t, access.Update(admin, models.BootstrapUserID, *project))
+	}
 	owner := models.WithPrincipal(t.Context(), actor)
 	account := channel.Connection{ID: "named", OwnerKind: "user", OwnerID: actor.UserID, Provider: "github", DisplayName: "Engineering", Account: "pat:1", Scope: "github.com", Config: `{"API":"https://api.github.com","Named":1}`, Enabled: true}
 	require.NoError(t, store.SaveGitHubCredential(owner, persistence.GitHubCredential{Connection: account, Default: true, Secret: "synthetic"}))
@@ -93,5 +114,6 @@ func TestBrowserFunctional_GitHubSenderPermissions(t *testing.T) {
 		require.Equal(t, actor.UserID, user)
 		b.evaluate(`document.querySelector('[data-permissions] .join button:nth-child(2)').click();'ok'`)
 		require.Equal(t, "SendersOff", b.evaluate(`document.querySelector('.cp-field').textContent`))
+		require.Equal(t, member, b.evaluate(`String(document.querySelector('.cp-field').disabled)`) == "true")
 	})
 }
