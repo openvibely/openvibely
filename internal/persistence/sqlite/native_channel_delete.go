@@ -37,7 +37,7 @@ func (s *ChannelStore) RemoveNativeChannels(ctx context.Context, project string,
 			}
 		}
 		for _, d := range disconnects {
-			if models.IsAggregateProject(d.Project) || (project != models.AllProjectsID && project != d.Project) {
+			if models.IsSharedProjectID(d.Project) || (project != models.AllProjectsID && project != d.Project) {
 				return persistence.ErrProjectDenied
 			}
 			if err := disconnectX(ctx, q, files, d); err != nil {

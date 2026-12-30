@@ -56,7 +56,7 @@ In Slack modal, `Bot Token Source` has two options:
 
 ## Assign the installation
 
-Choose a connection name, check **Assign to current project** and save. Review **Channels → Permissions → Inbound** in each assigned project. Verify sender and channel IDs in the intended Slack workspace and check the Run as binding where required. Review reply and DM permissions separately. See [Channels setup and recovery](channels-setup-and-recovery.md) for inheritance and bulk changes.
+Choose a connection name and save. In **Channels → Permissions → Access**, select your project, enable the installation and save. Review **Channels → Permissions → Inbound** in each assigned project. Verify sender and channel IDs in the intended Slack workspace and check the Run as binding where required. Review reply and DM permissions separately. See [Channels setup and recovery](channels-setup-and-recovery.md) for inheritance and bulk changes.
 
 ## Updating an existing installation
 

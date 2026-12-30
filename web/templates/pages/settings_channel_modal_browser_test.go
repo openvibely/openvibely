@@ -78,7 +78,7 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    assert(requests.length===3 && requests[2].url.includes('oauth/start') && requests[2].body.AppRevision==='updated' && requests[2].body.AppCap===2000 && requests[2].body.Cap===200,'Combined save failed');
    assert(form.AppCap.value==='2000' && form.Cap.value==='200','Failed request erased draft');
    assert(!x.querySelector('[data-op="toggle"],[data-op="default"],[data-op="assign"]'), 'Immediate controls remain');
-   form.destination.add(new Option('Other project','other'));
+   assert(!form.destination&&!form.Default&&!form.Assigned,'Assignments belong in Access');
    window.fetch = async (url, options) => {
      if (!options?.body) return Response.json([account]);
      const body=JSON.parse(options.body);
@@ -86,20 +86,18 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
      requests.push({url,body});
      return Response.json({message:'Simulated stale save'},{status:409});
    };
-   const selectOther=async()=>{form.destination.value='other';form.destination.dispatchEvent(new Event('change'));await wait();};
-   form.Enabled.click();form.Default.click();await selectOther();form.Assigned.click();
+   form.Enabled.click();
    assert(requests.length===3 && form.Cap.value==='200' && form.AppCap.value==='2000','Editing controls discarded the draft');
    x.querySelector('.modal-action button[type="button"]').click();await wait();
-   x.openAccount('one','connected');await wait();await selectOther();
-   assert(requests.length===3 && form.Enabled.checked && !form.Default.checked && !form.Assigned.checked && form.Cap.value==='100','Cancel persisted edits');
+   x.openAccount('one','connected');await wait();
+   assert(requests.length===3 && form.Enabled.checked && form.Cap.value==='100','Cancel persisted edits');
    assert(!x.querySelector('[data-x-authors],[data-x-verify]') && x.querySelector('[data-x-permissions]'), 'X permissions must live only on Permissions');
    window.openVibelyConfirm=async()=>true;
-   form.Enabled.click();form.Default.click();form.Assigned.click();
+   form.Enabled.click();
    assert(connect.textContent==='Save','Management edits require Save');
    connect.click();await wait();
    const local=requests[3].body;
-   assert(local.Operation==='save_settings' && local.Settings.Enabled===false && local.Settings.Assignments.length===2,'Expected one management save without OAuth');
-   assert(local.Settings.Assignments[0].Default && local.Settings.Assignments[1].Revision===4 && local.Settings.Assignments[1].Active,'Dropped assignment edits');
+   assert(local.Operation==='save_settings' && local.Settings.Enabled===false && !local.Settings.Assignments,'Expected one management save without OAuth');
    change(form.Cap,'250');connect.click();await wait();
    assert(requests[4].url.includes('oauth/start') && requests[4].body.Cap===250 && JSON.stringify(requests[4].body.Settings)===JSON.stringify(local.Settings),'OAuth lost management edits');
    x.close();await wait();

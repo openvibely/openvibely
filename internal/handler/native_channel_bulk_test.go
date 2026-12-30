@@ -130,7 +130,7 @@ func checkAllProjectsChannelBulkDelete(t *testing.T, h *Handler, e *echo.Echo, e
 	for _, project := range []string{projectID, other.ID} {
 		w := &models.WebhookEndpoint{ProjectID: project, Name: project}
 		require.NoError(t, env.Webhooks.Create(ctx, w))
-		keys = append(keys, w.ID)
+		keys = append(keys, "channel:endpoint:"+w.ID)
 	}
 	page := "?project_id=" + models.AllProjectsID
 	cards := func() string {
@@ -163,7 +163,7 @@ func checkAllProjectsChannelBulkDelete(t *testing.T, h *Handler, e *echo.Echo, e
 		}
 	}
 	unchanged()
-	remove(append(keys, "missing-webhook"), 409)
+	remove(append(keys, "channel:endpoint:missing-webhook"), 409)
 	stale := append([]string(nil), keys...)
 	stale[0] = "channel:account:2:work"
 	remove(stale, 409)

@@ -1854,8 +1854,10 @@ if models.ServerAdminFromContext(ctx) {
  <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 			<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"></path>
 		</svg><span class="task-list-title">Connections</span></a>
- <a class="task-list-row settings-nav-child" data-nav-base="/channels/permissions" href={ templ.SafeURL("/channels/permissions?project_id=" + url.QueryEscape(currentProjectID)) } hx-get={ "/channels/permissions?project_id=" + url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">
+ <a class="task-list-row settings-nav-child" data-nav-base="/channels/permissions" href={ templ.SafeURL("/channels/permissions?view=access&project_id=" + url.QueryEscape(currentProjectID)) } hx-get={ "/channels/permissions?view=access&project_id=" + url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">
  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2 3 6v6q0 6 9 10 9-4 9-10V6Z M8 12l3 3 5-6"></path></svg><span class="task-list-title">Permissions</span></a>
+ <a class="task-list-row settings-nav-child" data-nav-base="/channels/routing" href={ templ.SafeURL("/channels/routing?project_id=" + url.QueryEscape(currentProjectID)) } hx-get={ "/channels/routing?project_id=" + url.QueryEscape(currentProjectID) } hx-target="#main-content" hx-push-url="true">
+ <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5h11a5 5 0 0 1 0 10H4m5-5-5 5 5 5"></path></svg><span class="task-list-title">Routing</span></a>
  </div>
 </details>
 <a

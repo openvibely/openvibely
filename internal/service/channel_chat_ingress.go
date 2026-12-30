@@ -156,6 +156,8 @@ type channelChatIngressDownloadResult struct {
 }
 
 type channelChatIngressOptions struct {
+	Event          channel.Event
+	RouteContext   func(context.Context, persistence.Tx, string) error
 	Router         *ChannelMessageRouter
 	PromoteQueued  func(projectID string)
 	Platform       string
@@ -658,12 +660,18 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 		if !ok || actor.UserID != e.Origin.Principal || opts.Router == nil || opts.Router.connections == nil || e.Origin.Project != opts.ProjectID || e.Origin.Provider != platform {
 			return false
 		}
+		opts.Event = e
 		prepareBotHandoff(&opts, e)
 	} else if opts.Router != nil && opts.Router.connections != nil {
 		id := opts.FirstTurn.ReplyContext.ConnectionID
 		o, err := opts.Router.connections.Resolve(ctx, opts.ProjectID, platform, id)
 		if err != nil || id == "" && o.Assignment != 0 || id != "" && ((platform != "x" && platform != "email") || o.Assignment == 0 || platform == "x" && o.Account != opts.FirstTurn.ReplyContext.XAccountID || opts.FirstTurn.CreateDurableFirstTurn == nil || opts.CreateQueuedInput == nil) {
 			return false
+		}
+	}
+	if opts.Router != nil && opts.Event.Origin.ConnectionID != "" {
+		if handled, ok := routeIncoming(ctx, opts, opts.Event); handled {
+			return ok
 		}
 	}
 	var activeChatExec *models.Execution

@@ -650,6 +650,14 @@ if view.ManagedBots {
 				}
 						if card.Kind == "webhook" {
 							{{ wh := card.Webhook }}
+ {{ whURL := "/channels/webhooks/"+wh.ID }}
+ {{ whSelection:=wh.ID }}
+ {{ whQuery := "?project_id="+wh.ProjectID }}
+ if view.GlobalWebhooks {
+ {{ whURL = "/channels/endpoints/"+wh.ID }}
+ {{ whSelection="channel:endpoint:"+wh.ID }}
+ {{ whQuery = "" }}
+ }
 							<!-- Webhook Card -->
 					<div
 						class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
@@ -661,7 +669,7 @@ if view.ManagedBots {
 						data-webhook-project={ wh.ProjectID }
 						data-webhook-name={ wh.Name }
 						data-webhook-enabled={ fmt.Sprintf("%t", wh.Enabled) }
-						data-card-select-id={ wh.ID }
+						data-card-select-id={ whSelection }
 						data-card-select-eligible="true"
 						onclick={ templ.ComponentScript{Call: fmt.Sprintf("if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openWebhookEditModal('%s')", wh.ID)} }
 				>
@@ -672,7 +680,7 @@ if view.ManagedBots {
 										<li>
 										<button
 											type="button"
-											hx-post={ "/channels/webhooks/" + wh.ID + "/rotate-secret?project_id=" + wh.ProjectID }
+											hx-post={ whURL + "/rotate-secret" + whQuery }
 											hx-swap="none"
 											hx-confirm="Rotate the secret for this webhook? Existing integrations will need to be updated."
 										>
@@ -682,8 +690,9 @@ if view.ManagedBots {
 									<li>
 										<button
 											type="button"
-											hx-post={ "/channels/webhooks/" + wh.ID + "/test?project_id=" + wh.ProjectID }
-											hx-target={ "#webhook-test-" + wh.ID }
+											hx-post={ whURL + "/test" + whQuery }
+											hx-confirm="Create a test task in each authorized project using its configured Git automation?"
+ hx-target={ "#webhook-test-" + wh.ID }
 											hx-swap="innerHTML"
 										>
 											Test
@@ -694,7 +703,7 @@ if view.ManagedBots {
 												type="button"
 												class="text-error"
 												data-channel-delete-name={ wh.Name }
-												data-channel-delete-url={ "/channels/webhooks/" + wh.ID + "?project_id=" + wh.ProjectID }
+												data-channel-delete-url={ whURL + whQuery }
 												data-channel-delete-method="DELETE"
 												onclick="openDeleteChannelConfirmFromButton(this)"
 											>
@@ -711,7 +720,9 @@ if view.ManagedBots {
 								{ wh.Name }
 								</h3>
 								<div class="mt-2 flex items-center gap-2">
-									@components.ProjectBadge(wh.ProjectID, true)
+									if !view.GlobalWebhooks {
+ @components.ProjectBadge(wh.ProjectID, true)
+ }
  if wh.Enabled {
 										<span class="badge badge-sm badge-success">Active</span>
 									} else {
@@ -744,11 +755,11 @@ if view.ManagedBots {
  }
 			}
 			for _, account := range view.NativeAccounts {
-				if account.GitHub==nil && view.CurrentProjectID != models.AllProjectsID {
+				if account.GitHub==nil {
      @nativeDialog(view.CurrentProjectID,account.Connection.Provider,account)
     }
 			}
-			@OutboundTargetsModal(view.CurrentProjectID, view.ChannelTargets, view.XAccounts, view.SendMessageExplicitTargets,view.NativeAccounts...)
+			@OutboundTargetsModal(view.CurrentProjectID, view.ChannelTargets, view.TargetX, view.SendMessageExplicitTargets,view.TargetMailboxes...)
 			<dialog id="delete_channel_confirm_modal" class="modal">
 				<div class="modal-box">
 					<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeDeleteChannelConfirm()" aria-label="Close delete confirmation">
@@ -771,7 +782,7 @@ if view.ManagedBots {
 				<div class="modal-box max-w-2xl">
 					<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeXConfigModal()" aria-label="Close X configuration"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg></button>
 					<h3 class="font-bold text-lg mb-2 pr-10">Configure X (formerly Twitter)</h3>
-					@xConsentForm(view.CurrentProjectID, view.Projects)
+					@xConsentForm(view.CurrentProjectID)
 				</div>
 				<form method="dialog" class="modal-backdrop"><button onclick="closeXConfigModal()">close</button></form>
 			</dialog>
@@ -1208,7 +1219,11 @@ if !view.ManagedBots {
 			<form method="dialog" class="modal-backdrop"><button onclick="closeChannelConfigModal('discord_config_modal')">close</button></form>
 		</dialog>
 }
-		@webhookEditor(view)
+		if view.GlobalWebhooks {
+ @globalWebhookEditor(view)
+ } else {
+ @webhookEditor(view)
+ }
 
 	<style>
 		.secret-textarea-masked {

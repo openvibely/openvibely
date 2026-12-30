@@ -3,15 +3,17 @@ package pages
 import "github.com/openvibely/openvibely/internal/models"
 import "github.com/openvibely/openvibely/web/templates/layout"
 
-templ ChannelPermissionsPage(projects []models.Project, project string) {
-	@layout.Base("Permissions", projects, project) {
-		@ChannelPermissionsContent(projects, project)
+templ ChannelPermissionsPage(projects []models.Project, project string, views ...string) {
+ {{ title := channelPageTitle(views) }}
+	@layout.Base(channelHeading(title), projects, project) {
+		@ChannelPermissionsContent(projects, project,views...)
 	}
 }
 
-templ ChannelPermissionsContent(projects []models.Project, project string) {
-	<div id="channels-container" hx-history="false" data-permissions>
-		@layout.PageTitle("Permissions")
+templ ChannelPermissionsContent(projects []models.Project, project string, views ...string) {
+ {{ title := channelPageTitle(views) }}
+	<div id="channels-container" hx-history="false" data-view={ title } data-permissions>
+		@layout.PageTitle(channelHeading(title))
 		<style>
  [data-permissions]{max-width:1100px;margin:auto;container-type:inline-size;font-size:13px}
  [data-permissions] [hidden]{display:none!important}
@@ -59,7 +61,7 @@ templ ChannelPermissionsContent(projects []models.Project, project string) {
  }
  </style>
 		<div data-page-header class="cp-line justify-between">
-			<h2 class="text-2xl font-bold">Permissions</h2>
+			<h2 class="text-2xl font-bold">{ channelHeading(title) }</h2>
 			<label>
 				Project
 				<select class="select select-bordered select-sm" style="max-width:46vw" data-project>
@@ -86,7 +88,9 @@ templ ChannelPermissionsContent(projects []models.Project, project string) {
 				}
 			}
 		</template>
-		<div class="cp-tabs" role="group" aria-label="Category"><button>Actions</button><button>Inbound</button><button>Outbound</button></div>
+		if title!="Routing" {
+ <div class="cp-tabs" role="group" aria-label="Category"><button>Access</button><button>Actions</button><button>Inbound</button><button>Outbound</button></div>
+ }
 		<div class="cp-tools" data-normal>
 			<div class="join" role="group" aria-label="Permission view"><button class="join-item btn btn-sm">Accounts</button><button class="join-item btn btn-sm">Defaults</button></div>
 			<input type="search" class="input input-sm input-bordered" aria-label="Search"/>
@@ -99,6 +103,10 @@ templ ChannelPermissionsContent(projects []models.Project, project string) {
 		<div class="cp-line justify-end mt-3" data-pages></div>
 		<div class="settings-footer"><span role="alert" class="text-error"></span><span role="status"></span><button class="btn btn-sm btn-ghost" data-cancel hidden>Cancel</button><button class="btn btn-sm btn-primary" data-save hidden>Save changes</button></div>
 		<div popover="auto" class="cp-popup ov-menu" role="dialog" aria-label="Permission settings"></div>
-		@templ.Raw("<script>" + channelPermissionsJS + "</script>")
+		if title=="Permissions" {
+ @templ.Raw("<script>" + channelPermissionsJS + "</script>")
+ } else {
+ @templ.Raw("<script>" + channelAccessJS + "</script>")
+ }
 	</div>
 }

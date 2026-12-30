@@ -16,6 +16,18 @@ import (
 
 func xAdmin(ctx context.Context, q sqlExecutor, project, id string) (string, error) {
 	org := activeOrg(ctx)
+	if project == models.AllProjectsID {
+		if err := authorizeChannelOwner(ctx, q, "organization", org, ""); err != nil {
+			return "", err
+		}
+		if id != "" {
+			var valid bool
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND provider='x' AND owner_kind='organization' AND owner_id=? AND org_id=? AND credential_ref='x_grants' AND NOT legacy)`, id, org, org).Scan(&valid); err != nil || !valid {
+				return "", channel.ErrUnavailable
+			}
+		}
+		return org, nil
+	}
 	if project == "" || authorizeChannelOwner(ctx, q, "organization", org, project) != nil {
 		return "", persistence.ErrProjectDenied
 	}
@@ -118,6 +130,9 @@ func (s *ChannelStore) XLoad(ctx context.Context, id string) (g persistence.XGra
 	return
 }
 func applyXProjectSettings(ctx context.Context, q sqlExecutor, files *staleFiles, project, id string, settings *persistence.XSettings) error {
+	if project == models.AllProjectsID && (len(settings.Assignments) > 0 || len(settings.AddAuthors) > 0 || len(settings.RemoveAuthors) > 0) {
+		return channel.ErrInvalidPolicy
+	}
 	seen := map[string]bool{}
 	for _, a := range settings.Assignments {
 		if seen[a.Project] || a.Project == "" || (!a.Active && (a.Project == project || a.Default || a.Revision == 0)) || (a.Project != project && a.Default) {
@@ -202,8 +217,12 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 			if err = channelChange(q.ExecContext(ctx, `INSERT INTO channel_connections(org_id,id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled) VALUES(?,?,'x',?,?,'organization',?,'x_grants',?,?,1)`, org, c.ID, c.Scope, c.Account, org, c.Config, c.DisplayName)); err != nil {
 				return err
 			}
-			if err = assignChannel(ctx, q, files, project, c.ID, true, def, 0); err != nil {
-				return err
+			if project != models.AllProjectsID {
+				if err = assignChannel(ctx, q, files, project, c.ID, true, def, 0); err != nil {
+					return err
+				}
+			} else if def || migrate {
+				return channel.ErrInvalidPolicy
 			}
 			if migrate {
 				// Never retire a shared legacy listener from one project.

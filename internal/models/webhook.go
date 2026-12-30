@@ -7,6 +7,7 @@ const TaskOriginWebhook = "webhook"
 
 // WebhookEndpoint represents a configured inbound webhook for a project.
 type WebhookEndpoint struct {
+	RouteRevision      int64               `json:"-"`
 	AgentDefinitionID  *string             `json:"agent_definition_id"`
 	TaskDefaults       WebhookTaskDefaults `json:"task_defaults"`
 	RunAsUserID        string              `json:"run_as_user_id"`

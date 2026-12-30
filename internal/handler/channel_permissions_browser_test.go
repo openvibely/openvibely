@@ -118,8 +118,11 @@ func TestEmailPermissionSenderBrowser(t *testing.T) {
 
 func checkPermissionsBrowser(t *testing.T, chrome string, e http.Handler, actor models.Principal, project, checks string) {
 	t.Helper()
+	checkChannelEditorBrowser(t, chrome, e, actor, project, "/channels/permissions", checks)
+}
+func checkChannelEditorBrowser(t *testing.T, chrome string, e http.Handler, actor models.Principal, project, route, checks string) {
+	t.Helper()
 	ctx := context.Background()
-	const route = "/channels/permissions"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -129,12 +132,12 @@ func checkPermissionsBrowser(t *testing.T, chrome string, e http.Handler, actor 
 			fmt.Fprint(w, `<div id="browser-result"></div><script>if(sessionStorage.leave==='confirmed') document.querySelector('#browser-result').dataset.status='pass'</script>`)
 			return
 		}
-		if r.URL.Path != route && r.URL.Path != "/channels/x/accounts" {
+		if !strings.HasPrefix(r.URL.Path, "/channels/endpoints") && r.URL.Path != route && r.URL.Path != "/channels/permissions" && r.URL.Path != "/channels/access" && r.URL.Path != "/channels/x/accounts" {
 			http.NotFound(w, r)
 			return
 		}
 		r = r.WithContext(models.WithPrincipal(r.Context(), actor))
-		if r.Method == "POST" || r.URL.Query().Has("provider") {
+		if strings.HasPrefix(r.URL.Path, "/channels/endpoints") || r.Method == "POST" || r.URL.Path == "/channels/access" || r.URL.Query().Has("provider") {
 			e.ServeHTTP(w, r)
 			return
 		}

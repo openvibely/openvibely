@@ -30,7 +30,7 @@ OpenVibely checks enabled accounts at startup and every 15 minutes, including ac
 
 Choose **Add Channel → X (formerly Twitter)**. Enter the client ID, optional app credentials and estimated costs in micro-US dollars. Select only the scopes and automation options you intend to authorize. Choose **Save**, grant consent in the same browser and check the returned account name. Repeat Add Channel to connect another identity. To renew consent, open the existing card and choose **Reconnect X**. The account must match. Editing account settings changes **Reconnect X** to **Save**. Changing only the shared app limit requires confirmation without OAuth. If you edit both, the shared limit and account settings take effect together after authorization.
 
-**Enabled** applies across all assigned projects. **Project default** applies to the current project. Under **Project assignments**, select another project and check or clear **Assigned**. You can edit several projects before choosing **Save**. **Cancel** discards pending edits. Changing these settings alone requires no OAuth. When a change also requires authorization, all edits take effect together after authorization succeeds.
+**Enabled** in Connections applies across all assigned projects. In **Channels → Permissions → Access**, select a project, enable **Project access** and optionally select **Project default**. Save changes before switching projects. Granting access requires no new OAuth consent. OpenVibely checks inherited entries using the assigned account. Lookups count toward its spending limits. If verification fails, review inactive entries in **Inbound** and **Outbound**.
 
 An incoming mention can reach every eligible assigned project. Check each project's sender identity, Run as binding and Permissions. To move intake without overlap, disable the prior project's intake first, update assignments, then enable only the intended receiver. Legacy OAuth 1.0a accounts require new OAuth 2.0 authorization.
 
@@ -94,7 +94,7 @@ Saving checks the format locally. X checks the secret on the next OAuth exchange
 
 ## Enable mentions
 
-1. Check the project assignment in Connections. Open **Channels → Permissions → Inbound**, choose that project and find the X account. In **Account**, use **Add** to include the receiving account and choose **Access list**. The connection supplies the verified account ID.
+1. Check the project assignment in **Channels → Permissions → Access**. Open **Channels → Permissions → Inbound**, choose that project and find the X account. In **Account**, use **Add** to include the receiving account and choose **Access list**. The connection supplies the verified account ID.
 2. Open **Senders**, enter an X handle such as `@jimbob` or a numeric X user ID in **External ID**, and choose **Add**. Check the numeric ID returned by X. With login enabled, select an active project editor, maintainer or owner under **Run as**. With login disabled, OpenVibely uses the local user.
 3. Choose **Access list** and **Save changes**. Use **Defaults** for lists shared by accounts in the project. OpenVibely checks new users with X on Add and verifies the numeric IDs for the affected accounts before saving. Lookups count toward request and spending limits even if you cancel. **Cancel** discards pending permission and identity changes. Authorizing a sender does not grant public posting rights.
 

@@ -50,6 +50,9 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		return echo.NewHTTPError(503, problem)
 	}
 	project := c.QueryParam("project_id")
+	if c.QueryParam("global") == "1" {
+		project = models.AllProjectsID
+	}
 	decode := func(v any) bool {
 		if !strings.HasPrefix(req.Header.Get("Content-Type"), "application/json") {
 			return false

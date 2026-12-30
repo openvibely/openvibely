@@ -26,14 +26,7 @@ func (h *Handler) manageNativeChannel(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(400, "Invalid revision")
 	}
-	grant, err := strconv.ParseInt(c.FormValue("assignment"), 10, 64)
-	if err != nil {
-		return echo.NewHTTPError(400, "Invalid assignment revision")
-	}
-	op := service.NativeChange{Provider: c.FormValue("provider"), ID: c.FormValue("connection"), Revision: rev, Operation: c.FormValue("operation"), Installation: strings.TrimSpace(c.FormValue("installation")), Assignment: channel.Assignment{Revision: grant, Active: c.FormValue("assigned") == "on", Default: c.FormValue("default") == "on"}}
-	if !op.Assignment.Active {
-		op.Assignment.Default = false
-	}
+	op := service.NativeChange{Global: true, Provider: c.FormValue("provider"), ID: c.FormValue("connection"), Revision: rev, Operation: c.FormValue("operation"), Installation: strings.TrimSpace(c.FormValue("installation"))}
 	if channel.IsBot(op.Provider) {
 		v := map[string]string{op.Provider + "_send_responses": strconv.FormatBool(c.FormValue(op.Provider+"_send_responses") == "true")}
 		op.BotValues = v

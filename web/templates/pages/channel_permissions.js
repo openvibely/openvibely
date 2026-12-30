@@ -848,8 +848,11 @@
       show(anchor, ...header, line, entries, done);
     }
   }
+  const requested=new URLSearchParams(location.search).get('tab');
+  if(['inbound','outbound','actions'].includes(requested))category=requested;
   for (const b of $('.cp-tabs').children)
     b.onclick = () => {
+      if(b.textContent==='Access'){location.assign(url+'&view=access');return;}
       category = b.textContent.toLowerCase();
       resetView();
     };

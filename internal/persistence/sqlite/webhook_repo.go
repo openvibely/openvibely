@@ -57,7 +57,7 @@ func scanWebhookEndpoint(row interface{ Scan(dest ...any) error }) (*models.Webh
 	return &w, nil
 }
 
-const webhookColumns = `id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id`
+const webhookColumns = `id, coalesce(project_id,''), name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id`
 const webhookCardColumns = `id, project_id, name, enabled, path_token, default_priority, created_at, updated_at`
 
 func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) error {
@@ -142,8 +142,14 @@ func (r *WebhookRepo) GetByIDForProject(ctx context.Context, id, projectID strin
 }
 
 func (r *WebhookRepo) GetByPathToken(ctx context.Context, pathToken string) (*models.WebhookEndpoint, error) {
+	scope := managedProjectPredicate(ctx, "project_id")
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		if _, err := orgActor(ctx, r.db, p.UserID); err == nil {
+			scope = "(" + scope + " OR (project_id IS NULL AND channel_org=" + textLiteral(activeOrg(ctx)) + "))"
+		}
+	}
 	w, err := scanWebhookEndpoint(r.db.QueryRowContext(ctx,
-		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE `+managedProjectPredicate(ctx, "project_id")+` AND path_token = ?`, pathToken))
+		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE `+scope+` AND path_token = ?`, pathToken))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -198,9 +204,16 @@ func (r *WebhookRepo) ListCardsByProjectPage(ctx context.Context, projectID stri
 }
 
 func (r *WebhookRepo) ListCardsByProjectPageFiltered(ctx context.Context, projectID string, limit, offset int, filter persistence.WebhookCardFilter) ([]models.WebhookEndpoint, error) {
+	return r.listWebhookCards(ctx, projectID, limit, offset, filter, false)
+}
+func (r *WebhookRepo) listWebhookCards(ctx context.Context, projectID string, limit, offset int, filter persistence.WebhookCardFilter, global bool) ([]models.WebhookEndpoint, error) {
 	limit, offset = normalizeCardPageArgs(limit, offset)
 	query := `SELECT ` + webhookCardColumns + ` FROM webhook_endpoints WHERE ` + analyticsProjectPredicate(ctx, "project_id", projectID)
 	args := []any{projectID}
+	if global {
+		query = `SELECT id,coalesce(project_id,''),name,enabled,path_token,default_priority,created_at,updated_at FROM webhook_endpoints WHERE id IN (SELECT account FROM channel_connections WHERE provider='webhook' AND org_id=? AND legacy=0)`
+		args = []any{activeOrg(ctx)}
+	}
 	if search := strings.TrimSpace(filter.Search); search != "" {
 		query += ` AND INSTR(LOWER('webhook ' || COALESCE(name, '')), ?) > 0`
 		args = append(args, strings.ToLower(search))

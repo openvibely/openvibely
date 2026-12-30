@@ -11,6 +11,7 @@ import (
 )
 
 var ErrUnavailable = errors.New("channel connection unavailable or ambiguous")
+var ErrAlreadyReceived = errors.New("channel event already accepted")
 var ErrConflict = errors.New("channel revision or ownership changed")
 var ErrConfigChanged = errors.New("channel configuration changed before dispatch")
 var ErrRefreshPending = errors.New("temporary OAuth refresh failure")

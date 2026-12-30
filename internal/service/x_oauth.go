@@ -416,7 +416,18 @@ func (x *XAccounts) Callback(ctx context.Context, browser, host, state, code str
 	} else {
 		err = x.router.ReloadConnections(ctx)
 	}
-	if err == nil && enablingIntake {
+	if err == nil && p.project == models.AllProjectsID && c.Revision != 0 {
+		unlock()
+		projects, e := x.db.XAssignedProjects(ctx, c.ID)
+		if e != nil {
+			return c.ID, errors.Join(ErrXSenderVerification, e)
+		}
+		for _, pid := range projects {
+			if e := x.router.verifyAssignedLists(ctx, pid, "x", c.ID); e != nil {
+				err = errors.Join(ErrXSenderVerification, e)
+			}
+		}
+	} else if err == nil && enablingIntake && p.project != models.AllProjectsID {
 		// Verification uses the committed account and may need the token refresh lock.
 		unlock()
 		if err = x.verifyInheritedSenders(ctx, p.project, c.ID); err != nil {
