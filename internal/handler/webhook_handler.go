@@ -17,9 +17,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
@@ -90,26 +92,7 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 			return c.NoContent(500)
 		}
 	}
-	var task *models.Task
-	count := 0
-	err = authz.ErrDenied
-	for _, target := range targets {
-		t, e := h.createWebhookTaskFromEndpoint(c.Request().Context(), target, eventType, summary, string(body))
-		if e != nil {
-			if !errors.Is(e, authz.ErrDenied) {
-				err = e
-			}
-			continue
-		}
-		task = t
-		count++
-	}
-	if len(targets) > 1 && count > 0 {
-		return c.JSON(202, map[string]int{"accepted": count})
-	}
-	if task != nil {
-		err = nil
-	}
+	task, accepted, err := h.deliverWebhookTasks(c.Request().Context(), targets, eventType, summary, string(body))
 	if errors.Is(err, authz.ErrDenied) {
 		return c.JSON(http.StatusForbidden, map[string]string{"error": "endpoint access revoked"})
 	}
@@ -117,6 +100,9 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to create task"})
 	}
 
+	if len(targets) > 1 {
+		return c.JSON(http.StatusAccepted, map[string]int{"accepted": accepted, "failed": len(targets) - accepted})
+	}
 	return c.JSON(http.StatusAccepted, map[string]interface{}{
 		"task_id":     task.ID,
 		"title":       task.Title,
@@ -125,6 +111,59 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 		"status":      task.Status,
 		"created_via": task.CreatedVia,
 	})
+}
+
+// Each project commits independently. A failed delivery must not invite a
+// retry of tasks already created in other projects.
+func (h *Handler) deliverWebhookTasks(ctx context.Context, targets []*models.WebhookEndpoint, eventType, summary, raw string) (*models.Task, int, error) {
+	var task *models.Task
+	accepted := 0
+	failure := authz.ErrDenied
+	for _, target := range targets {
+		t, err := h.createWebhookTaskFromEndpoint(ctx, target, eventType, summary, raw)
+		if err != nil {
+			if !errors.Is(err, authz.ErrDenied) {
+				failure = err
+			}
+			if len(targets) > 1 {
+				h.reportWebhookFailure(ctx, target, err)
+			}
+			continue
+		}
+		task = t
+		accepted++
+	}
+	if accepted == 0 {
+		return nil, 0, failure
+	}
+	return task, accepted, nil
+}
+
+func (h *Handler) reportWebhookFailure(ctx context.Context, target *models.WebhookEndpoint, cause error) {
+	// Keep request data and provider errors out of project alerts and logs.
+	reason := "Task creation failed. Check the task settings in Channels → Routing."
+	var status *remote.StatusError
+	var httpErr *echo.HTTPError
+	switch {
+	case errors.Is(cause, authz.ErrDenied):
+		reason = "Access denied. Check the webhook's inbound permissions and Run as user."
+	case errors.As(cause, &status) && target.TaskDefaults.AgentID != "":
+		reason = "Check that the selected model is available in Channels → Routing."
+	case errors.As(cause, &httpErr) && target.AgentDefinitionID != nil:
+		reason = "Check that the selected agent is available to this project in Channels → Routing."
+	}
+	applog.Infof("[webhook] delivery failed endpoint=%s project=%s cause=%T reason=%s", target.ID, target.ProjectID, cause, reason)
+	if h.alertSvc == nil {
+		return
+	}
+	alert := &models.Alert{
+		ProjectID: target.ProjectID, Type: models.AlertCustom, Severity: models.SeverityError,
+		Source: "webhook", Title: "Webhook delivery failed",
+		Message: fmt.Sprintf("Webhook %q could not create a task. %s", target.Name, reason),
+	}
+	if err := h.alertSvc.Create(persistence.WithServerMaintenance(ctx), alert); err != nil {
+		applog.Infof("[webhook] could not save delivery alert endpoint=%s project=%s: %v", target.ID, target.ProjectID, err)
+	}
 }
 
 // webhookTaskPriority maps a stored webhook default priority onto the canonical

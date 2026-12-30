@@ -35,6 +35,8 @@ For example, to turn Slack bug reports into tasks while keeping other conversati
 
 Slack, Discord and Telegram support rules for individual channels or chats. Email, X and webhooks each have one rule per account in each project. For automatic Git actions, open **Git** on a Task row, choose **Auto-merge** or **Create PR**, then select the trigger and target branch. Git automation starts **Off** for new routes.
 
+When a webhook attempts delivery to multiple projects, HTTP 202 means at least one task was created. Check both counts in the response. For example, `{"accepted":1,"failed":1}` means one project created a task and another failed. Open **Alerts** in the affected project to check the reason. Replaying the whole request can duplicate tasks in projects that already succeeded. The **Test** action in Connections also shows both counts.
+
 ## Provider checklist
 
 - **[Slack](slack-channels-setup.md)** — Check the workspace, Socket Mode app token and bot scopes for each installation. Reinstall when scopes change and reconnect the existing card. Verify workspace-specific sender and channel IDs.
