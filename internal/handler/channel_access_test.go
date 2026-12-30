@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -19,14 +20,16 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 	r.ConfigureConnections(db, nil, db.Authorize)
 	tc.handler.SetChannelMessageRouter(r)
 	tc.handler.projectAccessSvc = service.NewProjectAccessService(tc.stores.ProjectAccess)
+	tc.handler.alertSvc = service.NewAlertService(tc.stores.Alerts, nil)
 	a := tc.CreateProject().WithName("First").Build()
 	b := tc.CreateProject().WithName("Second").Build()
 	hook := &models.WebhookEndpoint{Name: "Shared", Enabled: true, PathToken: strings.Repeat("a", 32), Secret: strings.Repeat("b", 64)}
 	_, err := r.WebhookConnections().GlobalWebhook(ctx, "save", hook)
 	require.NoError(t, err)
-	send := func(w *models.WebhookEndpoint, want int) {
+	send := func(w *models.WebhookEndpoint, want int) string {
 		res := tc.jsonRequest("POST", "/webhooks/inbound/"+w.PathToken, `{"summary":"ping"}`, map[string]string{"X-Webhook-Secret": w.Secret})
 		require.Equal(t, want, res.Code, res.Body.String())
+		return res.Body.String()
 	}
 	send(hook, 403)
 	access := func(p string) models.ChannelAccess {
@@ -34,6 +37,13 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 		require.NoError(t, e)
 		require.Len(t, rows, 1)
 		return rows[0]
+	}
+	setInbound := func(p, mode string) {
+		row := access(p)
+		snap, err := db.Permissions(ctx, p, []channel.Changes{{Provider: "webhook"}}, false)
+		require.NoError(t, err)
+		_, err = db.Permissions(ctx, p, []channel.Changes{{Provider: "webhook", Version: snap[0].Version, Edits: []channel.Edit{{IDs: []string{row.ID}, Field: "inbound.endpoint", Op: "mode", Mode: mode}}}}, true)
+		require.NoError(t, err)
 	}
 	for _, p := range []string{a.ID, b.ID} {
 		row := access(p)
@@ -46,12 +56,9 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 		row.Routes = []models.ChannelRule{{Destination: "task", Title: p + " {{summary}}", Priority: 3, Auto: models.GitOff, Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}}}
 		_, _, err = r.ProjectChannels(ctx, p, []models.ChannelAccess{row}, true)
 		require.NoError(t, err)
-		snap, err := db.Permissions(ctx, p, []channel.Changes{{Provider: "webhook"}}, false)
-		require.NoError(t, err)
-		_, err = db.Permissions(ctx, p, []channel.Changes{{Provider: "webhook", Version: snap[0].Version, Edits: []channel.Edit{{IDs: []string{row.ID}, Field: "inbound.endpoint", Op: "mode", Mode: "enabled"}}}}, true)
-		require.NoError(t, err)
+		setInbound(p, "enabled")
 	}
-	send(hook, 202)
+	require.JSONEq(t, `{"accepted":2,"failed":0}`, send(hook, 202))
 	for _, p := range []string{a.ID, b.ID} {
 		tasks, e := tc.taskRepo.ListByProject(ctx, p, "")
 		require.NoError(t, e)
@@ -59,14 +66,53 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 		require.Equal(t, p+" ping", tasks[0].Title)
 		require.Equal(t, models.CategoryBacklog, tasks[0].Category)
 	}
+	// The second project's model is no longer available. The first task must
+	// still be created and only the failed project should receive an alert.
+	setModel := func(p, model string) {
+		row := access(p)
+		row.Routes[0].Defaults.AgentID = model
+		_, _, err := r.ProjectChannels(ctx, p, []models.ChannelAccess{row}, true)
+		require.NoError(t, err)
+	}
+	setModel(b.ID, "missing-model")
+	require.JSONEq(t, `{"accepted":1,"failed":1}`, send(hook, 202))
+	alerts := func(p string) []models.Alert {
+		items, err := tc.handler.alertSvc.ListByProject(ctx, p, 10)
+		require.NoError(t, err)
+		return items
+	}
+	require.Empty(t, alerts(a.ID))
+	failed := alerts(b.ID)
+	require.Len(t, failed, 1)
+	require.Equal(t, models.SeverityError, failed[0].Severity)
+	require.Contains(t, failed[0].Message, hook.Name)
+	require.Contains(t, failed[0].Message, "model")
+	for _, private := range []string{hook.Secret, hook.PathToken, "ping", a.ID} {
+		require.NotContains(t, failed[0].Message, private)
+	}
+	req := httptest.NewRequest("POST", "/channels/endpoints/"+hook.ID+"/test", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	tc.echo.ServeHTTP(rec, req)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.Equal(t, "Test tasks created: 1. Failed: 1.", rec.Body.String())
+	setModel(a.ID, "missing-model")
+	require.JSONEq(t, `{"error":"failed to create task"}`, send(hook, 500))
+	setInbound(a.ID, "off")
+	setInbound(b.ID, "off")
+	require.JSONEq(t, `{"error":"endpoint access revoked"}`, send(hook, 403))
+	setModel(b.ID, "")
+	setInbound(b.ID, "enabled")
 	row := access(a.ID)
 	row.Active = false
 	_, _, err = r.ProjectChannels(ctx, a.ID, []models.ChannelAccess{row}, false)
 	require.NoError(t, err)
-	send(hook, 202)
+	require.Contains(t, send(hook, 202), `"task_id"`)
 	tasks, e := tc.taskRepo.ListByProject(ctx, a.ID, "")
 	require.NoError(t, e)
-	require.Len(t, tasks, 1)
+	require.Len(t, tasks, 3)
+	tasks, e = tc.taskRepo.ListByProject(ctx, b.ID, "")
+	require.NoError(t, e)
+	require.Len(t, tasks, 2)
 	legacy := tc.createEndpoint(t, tc.CreateProject().WithName("Original").Build().ID, "Original", true)
 	send(legacy, 202)
 }
