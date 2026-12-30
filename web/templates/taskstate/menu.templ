@@ -2,6 +2,8 @@ package taskstate
 
 import (
 	"fmt"
+	"net/url"
+
 	"github.com/openvibely/openvibely/internal/models"
 )
 
@@ -78,7 +80,7 @@ templ LibraryActions(task models.Task) {
 			<button type="button" data-task-pin hx-post={ "/tasks/" + task.ID + "/pin" } hx-vals={ owner } hx-swap="none">Pin task</button>
 		}
 	</li>
-	<li><button type="button" data-task-archive-action hx-post={ "/tasks/" + task.ID + "/archive" } hx-vals={ owner } hx-swap="none">Archive</button></li>
+	<li><button type="button" data-task-archive-action hx-post={ "/tasks/" + task.ID + "/archive?project_id=" + url.QueryEscape(task.ProjectID) } hx-vals={ owner } hx-swap="none">Archive</button></li>
 }
 
 templ ListMenu(task models.Task) {
