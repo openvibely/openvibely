@@ -55,7 +55,7 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 				@components.KanbanColumnMenu("__scope__", models.CategoryActive, "", "", true)
 			</template>
 			<template id="live-swarm">
-				@components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{ID: "__task__", Status: models.StatusCompleted, WorktreeBranch: "preview"}, sample}})
+				@components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{ID: "__task__", Status: models.StatusCompleted, WorktreeBranch: "preview"}}})
 			</template>
 			<!-- Kanban Board -->
 			@components.KanbanBoard(tasks, project.ID, backlogSort, completedSort, agents, agentDefs, menuStates...)

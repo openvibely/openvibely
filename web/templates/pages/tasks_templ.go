@@ -220,7 +220,7 @@ func TasksContent(project *models.Project, tasks []models.Task, agents []models.
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{ID: "__task__", Status: models.StatusCompleted, WorktreeBranch: "preview"}, sample}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{ID: "__task__", Status: models.StatusCompleted, WorktreeBranch: "preview"}}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
