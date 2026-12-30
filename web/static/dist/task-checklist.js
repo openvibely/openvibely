@@ -359,14 +359,17 @@
         const bounds = root.querySelector(messagesSelector).getBoundingClientRect();
         const rect = (range || node).getBoundingClientRect();
         if (!bounds.height || rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
-        const line = text.getClientRects()[0] || rect;
         hovered = {node, range, selectedText, host};
+        positionSpark(markdown,bounds,text,rect);
+        if (!spark.isConnected) document.body.append(spark);
+    }
+    function positionSpark(markdown,bounds,text,rect) {
+        const line = text.getClientRects()[0] || rect;
         // Keep the 24px button 10px outside the message, even for indented content.
         const left = markdown.getBoundingClientRect().left - 34;
         spark.style.left = Math.max(bounds.left, left) + 'px';
         const top = left < bounds.left ? line.top - 25 : line.top + (line.height - 24) / 2;
         spark.style.top = Math.max(bounds.top, Math.min(bounds.bottom-24, top)) + 'px';
-        if (!spark.isConnected) document.body.append(spark);
     }
     function listItemAt(list, y) {
         // Find the first row ending at or below the pointer, including gutter hits.
@@ -456,7 +459,14 @@
     document.addEventListener('htmx:afterSwap', () => {
         if (hovered && (!hovered.host.isConnected || !hovered.node.isConnected)) close();
     });
-    window.addEventListener('resize',close);
+    window.addEventListener('resize', () => {
+        if (!mini || !hovered.host.isConnected || !hovered.node.isConnected) return close();
+        const bounds = hovered.host.closest(threadSelector)?.querySelector(messagesSelector)?.getBoundingClientRect();
+        const markdown = hovered.node.closest('.chat-markdown');
+        if (!bounds?.height || !markdown) return close();
+        positionSpark(markdown,bounds,mini.range,mini.range.getBoundingClientRect());
+        positionMini(mini.box);
+    });
     function passage({node, range:selected, selectedText}) {
         const range = selected || document.createRange();
         let nodes = [node];
@@ -516,6 +526,26 @@
         m.send.disabled = m.action.disabled = busy || m.pending || (saving
             ? !m.items.length || m.form.dataset.destinationOffline === 'true' : m.form._composerSendBlocked());
     }
+    function positionMini(box) {
+        const rect = spark.getBoundingClientRect();
+        box.style.left = Math.max(8,Math.min(rect.left,innerWidth-box.offsetWidth-8)) + 'px';
+        const above = rect.top > box.offsetHeight + 12;
+        const preferredTop = above ? rect.top - box.offsetHeight - 5 : rect.bottom + 5;
+        box.style.top = Math.max(8,Math.min(preferredTop,innerHeight-box.offsetHeight-8)) + 'px';
+        positionMenu(box);
+    }
+    function positionMenu(box) {
+        const menu = box.querySelector('.ov-menu');
+        if (menu.hidden) return;
+        const rect = box.getBoundingClientRect();
+        const above = rect.bottom - 48 - 8;
+        const below = innerHeight - rect.bottom - 8;
+        const menuAbove = below < menu.scrollHeight && above > below;
+        menu.style.bottom = menuAbove ? '48px' : '';
+        menu.style.top = menuAbove ? '' : 'calc(100% - 2px)';
+        menu.style.maxHeight = Math.max(0,menuAbove ? above : below) + 'px';
+        menu.style.overflowY = 'auto';
+    }
     function openMini() {
         const {host} = hovered;
         const form = host.nextElementSibling;
@@ -570,18 +600,12 @@
         if (CSS.highlights && !m.range.collapsed) CSS.highlights.set('ov-passage',new Highlight(m.range));
         getSelection().removeAllRanges();
         document.body.append(box);
-        const rect = spark.getBoundingClientRect();
-        box.style.left = Math.max(8,Math.min(rect.left,innerWidth-box.offsetWidth-8)) + 'px';
-        const above = rect.top > box.offsetHeight + 12;
-        if (above) box.style.bottom = innerHeight - rect.top + 5 + 'px';
-        else box.style.top = rect.bottom + 5 + 'px';
-        if (rect.top > 300) menu.style.bottom = '48px';
-        else menu.style.top = 'calc(100% - 2px)';
+        positionMini(box);
         function showMenu(open) {
             menu.hidden = !open;
             toggle.setAttribute('aria-expanded',open);
             for (const option of menu.children) option.setAttribute('aria-pressed',option.textContent === action.textContent);
-            if (open) menu.querySelector('[aria-pressed=true]').focus();
+            if (open) { positionMenu(box); menu.querySelector('[aria-pressed=true]').focus(); }
         }
         for (const label of Object.keys(prompts)) {
             const option = document.createElement('button');
