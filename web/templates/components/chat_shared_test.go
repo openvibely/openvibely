@@ -1906,7 +1906,7 @@ func TestChatInputForm_MobileControlsStayContained(t *testing.T) {
 	if !strings.Contains(content, formClass) {
 		t.Fatalf("chat composer shell should fill the shadow gutter without clipping; missing %q", formClass)
 	}
-	if !strings.Contains(content, `var form = wrapper ? wrapper.querySelector('form.chat-input-container') : null;`) {
+	if !strings.Contains(content, `form = form || (wrapper ? wrapper.querySelector('form.chat-input-container') : null);`) {
 		t.Fatal("chat composer script must find the nested form inside the shadow gutter wrapper")
 	}
 	if strings.Contains(content, `chat-input-container rounded-xl p-4 relative w-full`) {

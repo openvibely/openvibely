@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -19,62 +21,16 @@ func taskArchiveURL(projectID string, trash bool) string {
 	return path
 }
 
-func archiveStatus(t models.Task, trash bool) string {
-	if trash {
-		if t.ArchivedAt != nil {
-			return "Archive"
-		}
-		switch t.Category {
-		case models.CategoryActive:
-			return "Active"
-		case models.CategoryScheduled:
-			return "Scheduled"
-		case models.CategoryCompleted:
-			return "Completed"
-		default:
-			return "Backlog"
-		}
+func archiveExpiry(deleted, now time.Time) (time.Time, string) {
+	deadline := deleted.Add(14 * 24 * time.Hour)
+	left := deadline.Sub(now)
+	if left <= 0 {
+		return deadline, "Due now"
 	}
-	switch t.Status {
-	case models.StatusFailed:
-		return "Failed"
-	case models.StatusCancelled:
-		return "Cancelled"
-	case models.StatusCompleted:
-		switch t.MergeStatus {
-		case models.MergeStatusMerged:
-			return "Merged"
-		case models.MergeStatusNone:
-			return "Succeeded"
-		default:
-			return "Unmerged"
-		}
-	default:
-		return "Pending"
+	if left <= 24*time.Hour {
+		return deadline, "1 day"
 	}
-}
-
-func archiveTime(t models.Task, now time.Time) (time.Time, string) {
-	if t.TrashedAt != nil {
-		deadline := t.TrashedAt.Add(14 * 24 * time.Hour)
-		left := deadline.Sub(now)
-		if left <= 0 {
-			return deadline, "Due now"
-		}
-		if left <= 24*time.Hour {
-			return deadline, "1 day"
-		}
-		return deadline, fmt.Sprintf("%d days", 1+(left-1)/(24*time.Hour))
-	}
-	date := *t.ArchivedAt
-	switch days := int(now.Sub(date) / (24 * time.Hour)); {
-	case days <= 0:
-		return date, "Today"
-	case days == 1:
-		return date, "Yesterday"
-	default:
-		return date, fmt.Sprintf("%d days ago", days)
-	}
+	return deadline, fmt.Sprintf("%d days", 1+(left-1)/(24*time.Hour))
 }
 
 templ TaskArchive(projects []models.Project, project *models.Project, tasks []models.Task, trash bool) {
@@ -83,25 +39,36 @@ templ TaskArchive(projects []models.Project, project *models.Project, tasks []mo
 	}
 }
 
+func archivePathHint(path string) string {
+	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
+	return strings.Join(parts[max(0, len(parts)-2):], "/")
+}
+
 templ TaskArchiveContent(project *models.Project, tasks []models.Task, trash bool) {
 	{{ projectID := getProjectID(project, nil) }}
 	{{ counts := map[bool]int{} }}
+	{{ hints := map[string]string{} }}
+	if projectID == models.AllProjectsID {
+		for _, p := range templateui.ProjectOptions(ctx) {
+			{{ hints[p.ID] = archivePathHint(p.RepoPath) }}
+		}
+	}
 	for _, t := range tasks {
 		if t.ArchivedAt != nil || t.TrashedAt != nil {
 			{{ counts[t.TrashedAt != nil]++ }}
 		}
 	}
 	<div data-archive-shell={ projectID } class="h-full min-h-0">
-		@archiveView(projectID, tasks, trash, counts)
+		@archiveView(projectID, tasks, trash, counts, hints)
 		<template data-other-view>
-			@archiveView(projectID, tasks, !trash, counts)
+			@archiveView(projectID, tasks, !trash, counts, hints)
 		</template>
 		@archiveStyles()
 		@archiveScript()
 	</div>
 }
 
-templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[bool]int) {
+templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[bool]int, hints map[string]string) {
 	{{ boardURL := "/tasks?project_id=" + url.QueryEscape(projectID) }}
 	{{ label := map[bool]string{true: "Trash", false: "Archive"}[trash] }}
 	{{ view := strings.ToLower(label) }}
@@ -130,7 +97,10 @@ templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[
 						>{ tab } <span>{ strconv.Itoa(counts[tab == "Trash"]) }</span></a>
 					}
 				</nav>
-				@archiveToolbar(trash)
+				if trash {
+					<p class="archive-retention">Automatically deleted after 14 days.</p>
+				}
+				@archiveToolbar(projectID, trash)
 			</div>
 			<div class="archive-records overflow-auto">
 				<table aria-label={ label }>
@@ -138,27 +108,20 @@ templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[
 						<tr>
 							<th>
 								<input type="checkbox" data-check="all" aria-label="Select all"/>
-								<select data-mobile-sort class="select select-bordered select-sm" aria-label="Sort">
-									if trash {
-										<option>Least time left</option><option>Most time left</option>
-									} else {
-										<option>Oldest first</option><option>Newest first</option>
-									}
-									<option>Task A–Z</option><option>Task Z–A</option>
-									if trash {
-										<option>Restore to A–Z</option><option>Restore to Z–A</option>
-									} else {
-										<option>Status A–Z</option><option>Status Z–A</option>
-									}
-								</select>
+								<select data-mobile-sort class="select select-bordered select-sm" aria-label="Sort"></select>
 							</th>
-							@archiveHeading("Task", "1")
+							@archiveHeading("Task", "task")
+							if projectID == models.AllProjectsID {
+								@archiveHeading("Project", "project")
+							}
+							if models.IsAggregateProject(projectID) {
+								@archiveHeading("Server", "server")
+							}
 							if trash {
-								@archiveHeading("Restore to", "2")
-								@archiveHeading("Time left", "0")
+								@archiveHeading("Deleted", "date")
+								@archiveHeading("Expires", "expires")
 							} else {
-								@archiveHeading("Status", "2")
-								@archiveHeading("Archived", "0")
+								@archiveHeading("Archived", "date")
 							}
 							<th></th>
 						</tr>
@@ -167,7 +130,7 @@ templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[
 						{{ now := time.Now() }}
 						for _, t := range tasks {
 							if (t.TrashedAt != nil || t.ArchivedAt != nil) && (t.TrashedAt != nil) == trash {
-								@archiveRow(t, projectID, view, now)
+								@archiveRow(t, projectID, view, now, hints[t.ProjectID])
 							}
 						}
 					</tbody>
@@ -214,7 +177,7 @@ templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[
 }
 
 templ archiveHeading(label, key string) {
-	<th>
+	<th data-col={ key }>
 		<button type="button" data-sort={ key }>
 			{ label }
 			<svg class="task-list-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
@@ -223,24 +186,34 @@ templ archiveHeading(label, key string) {
 	</th>
 }
 
-templ archiveRow(t models.Task, projectID, view string, now time.Time) {
-	{{ state := archiveStatus(t, view == "trash") }}
-	{{ when, age := archiveTime(t, now) }}
+templ archiveRow(t models.Task, projectID, view string, now time.Time, hint string) {
+	{{ date := t.ArchivedAt }}
+	if t.TrashedAt != nil {
+		{{ date = t.TrashedAt }}
+	}
 	{{ href := "/tasks/" + url.PathEscape(t.ID) + "?from=" + view + "&project_id=" + url.QueryEscape(projectID) }}
 	<tr
 		data-id={ t.ID }
-		data-date={ strconv.FormatInt(when.UnixMilli(), 10) }
-		data-state={ state }
-		data-outcome={ string(t.Status) }
-		data-merge={ string(t.MergeStatus) }
+		data-date={ strconv.FormatInt(date.UnixMilli(), 10) }
 		if t.TrashedAt != nil {
 			data-trashed-at={ t.TrashedAt.UTC().Format(time.RFC3339Nano) }
 		}
 	>
 		<td><input type="checkbox" data-check={ t.ID } aria-label={ "Select " + t.Title }/></td>
 		<td><a href={ templ.URL(href) } hx-get={ href } hx-target="#main-content" hx-push-url="true">{ t.Title }</a></td>
-		<td><span class="archive-status">{ state }</span></td>
-		<td title={ when.Format(time.RFC1123) } class={ templ.KV("text-error", view == "trash" && when.Sub(now) <= 24*time.Hour) }>{ age }</td>
+		if projectID == models.AllProjectsID {
+			{{ name := strings.TrimSuffix(templateui.ProjectLabel(ctx, t.ProjectID), " · "+layout.TaskServerName(ctx, t.ProjectID)) }}
+			<td data-col="project" data-archive-project-id={ t.ProjectID } data-path-hint={ hint } if name == "" { data-missing-project } data-label="Project">{ cmp.Or(name, "—") }</td>
+		}
+		if models.IsAggregateProject(projectID) {
+			{{ serverID, serverLabel := layout.TaskServerOption(ctx, t.ProjectID) }}
+			<td data-col="server" data-server-id={ serverID } title={ serverLabel } data-label="Server">{ serverLabel }</td>
+		}
+		<td data-col="date" data-label={ map[bool]string{true: "Deleted", false: "Archived"}[t.TrashedAt != nil] } title={ date.Format(time.RFC1123) }>{ date.Format("Jan 2, 2006") }</td>
+		if t.TrashedAt != nil {
+			{{ deadline, left := archiveExpiry(*date, now) }}
+			<td data-col="expires" data-label="Expires" data-expires={ strconv.FormatInt(deadline.UnixMilli(), 10) } title={ deadline.Format(time.RFC1123) } class={ templ.KV("text-error", deadline.Sub(now) <= 24*time.Hour) }>{ left }</td>
+		}
 		<td>
 			<button type="button" class="btn btn-ghost btn-xs btn-square" aria-label={ "More actions for " + t.Title } data-more aria-controls="archive-menu" aria-expanded="false">
 				<svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="12" cy="19" r="2"></circle></svg>
@@ -249,12 +222,40 @@ templ archiveRow(t models.Task, projectID, view string, now time.Time) {
 	</tr>
 }
 
-templ archiveToolbar(trash bool) {
+templ archiveToolbar(projectID string, trash bool) {
 	<div class="archive-controls">
 		<button data-act="clear" aria-label="Clear selection" title="Clear selection (Esc)" hidden></button>
 		<button data-act="restore" class="btn btn-ghost btn-sm" aria-label="Restore selected tasks" hidden>Restore</button>
+		<button class="btn btn-sm btn-ghost btn-square" data-filters aria-controls="archive-filters" aria-expanded="false" aria-haspopup="dialog" title="Filters" aria-label="Filters">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12M9 18h6"></path></svg>
+		</button>
+		<div id="archive-filters" popover="manual" class="cp-popup ov-menu" role="dialog" aria-label="Filters">
+			if projectID == models.AllProjectsID {
+				<label for="archive-project">Project</label>
+				<select class="select select-bordered select-sm" id="archive-project" data-filter="project"><option value="">All projects</option></select>
+			}
+			if models.IsAggregateProject(projectID) {
+				<label for="archive-server">Server</label>
+				<select class="select select-bordered select-sm" id="archive-server" data-filter="server"><option value="">All servers</option></select>
+			}
+			<label for="archive-date">{ map[bool]string{true:"Deleted", false:"Archived"}[trash] }</label>
+			<select class="select select-bordered select-sm" id="archive-date" data-filter="date">
+				<option value="">Any time</option><option value="today">Today</option>
+				if trash {
+					<option value="3">Last 3 days</option><option value="7">Last 7 days</option><option value="-7">Older than 7 days</option>
+				} else {
+					<option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="-30">Older than 30 days</option>
+				}
+			</select>
+			if trash {
+				<label for="archive-expires">Expires</label>
+				<select class="select select-bordered select-sm" id="archive-expires" data-filter="expires">
+					<option value="">Any time</option><option value="1">Within 24 hours</option><option value="3">Within 3 days</option><option value="7">Within 7 days</option>
+				</select>
+			}
+			<button data-reset-filters class="btn btn-sm btn-ghost" hidden>Clear filters</button>
+		</div>
 		if trash {
-			<p class="text-sm opacity-70 mr-auto">Deleted permanently after 14 days.</p>
 			<button class="sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square" data-act="purge" aria-haspopup="dialog" aria-label="Empty Trash" disabled>
 				<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 12h26v4H3zM5 16l3 9h16l3-9M10 25v3m12-3v3M12 19l.5 3M20 19l-.5 3"></path><path d="M8 12Q5 8 9 5l3 3q4-2 4-6 5 2 4 7l4-4q3 4 0 7"></path></svg>
 			</button>
@@ -262,16 +263,6 @@ templ archiveToolbar(trash bool) {
 			<button class="sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square" data-act="trash" aria-label="Move selected tasks to Trash" title="Move selected tasks to Trash" hidden>
 				<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 8h24M12 8V4h8v4M7 8l2 20h14l2-20M13 13v10m6-10v10"></path></svg>
 			</button>
-			<button class="btn btn-sm btn-ghost btn-square" data-filters popovertarget="archive-filters" title="Filters" aria-label="Filters">
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12M9 18h6"></path></svg>
-			</button>
-			<div id="archive-filters" popover="auto" class="cp-popup ov-menu" role="dialog" aria-label="Archive filters">
-				<label for="archive-outcome">Outcome</label>
-				<select class="select select-bordered select-sm" id="archive-outcome"><option value="">All outcomes</option><option value="completed">Succeeded</option><option value="failed">Failed</option></select>
-				<label for="archive-merge">Merge status</label>
-				<select class="select select-bordered select-sm" id="archive-merge"><option value="">All merge statuses</option><option value="merged">Merged</option><option value="unmerged">Unmerged</option></select>
-				<button data-reset-filters class="btn btn-sm btn-ghost" disabled>Clear filters</button>
-			</div>
 		}
 	</div>
 }
@@ -286,9 +277,9 @@ templ archiveStyles() {
 		.archive-bar nav span { font-size:12px; opacity:.72; font-variant-numeric:tabular-nums }
 		.archive-bar nav a:hover { color:var(--ov-text) }
 		.archive-bar nav a[aria-current] { background:var(--shell-row-selected); color:var(--ov-text); box-shadow:0 1px 2px #0002 }
-		.archive-controls { display:flex; align-items:center; min-height:34px; gap:6px; justify-content:flex-end }
+		.archive-controls { margin-left:auto; display:flex; align-items:center; min-height:34px; gap:6px; justify-content:flex-end }
 		.archive-controls button { animation:none; transition:none; transform:none }
-		.archive-controls p { font-size:12px }
+		.archive-retention { font-size:12px; color:var(--ov-text-muted) }
 		.archive-controls [data-act=restore] { font-size:13px; font-weight:500; padding:0 9px }
 		.archive-controls [data-act=clear] { font-size:12px; color:var(--ov-text-muted); margin-right:6px; white-space:nowrap }
 		.archive-controls [data-act=clear]:hover { text-decoration:underline }
@@ -313,8 +304,9 @@ templ archiveStyles() {
 		.archive-records td { height:54px; overflow-wrap:anywhere }
 		.archive-records :is(th,td) { text-align:left; padding:0; vertical-align:middle }
 		.archive-records :is(th,td):first-child { width:36px; opacity:1 }
-		.archive-records :is(th,td):nth-child(3) { width:138px }
-		.archive-records :is(th,td):nth-child(4) { width:112px }
+		.archive-records [data-col] { width:106px; padding-right:6px }
+		.archive-records [data-col=project] { width:122px }
+		.archive-records [data-col=task] { width:auto }
 		.archive-records :is(th,td):last-child { width:32px; text-align:right }
 		.archive-records td:nth-child(2) { padding-right:12px }
 		.archive-records tr[data-id] { cursor:pointer }
@@ -325,11 +317,6 @@ templ archiveStyles() {
 		.archive-records :is([aria-sort],[data-secondary],th:hover,th:focus-within) [data-sort] svg { opacity:1 }
 		.archive-records [data-sort] small { font-size:10px; margin-left:-4px }
 		.archive-records [data-mobile-sort] { display:none }
-		.archive-status { display:flex; gap:8px; align-items:center; font-size:12px }
-		.archive-status::before { content:''; width:6px; height:6px; flex:none; border-radius:50%; background:oklch(var(--su)) }
-		[data-state=Failed] .archive-status::before { background:oklch(var(--er)) }
-		[data-task-archive=trash] .archive-status, :is([data-state=Unmerged],[data-state=Pending],[data-state=Cancelled]) .archive-status { opacity:.6 }
-		[data-task-archive=trash] .archive-status::before, :is([data-state=Unmerged],[data-state=Pending],[data-state=Cancelled]) .archive-status::before { background:currentColor }
 		.archive-records [data-check] { appearance:none; display:grid; align-items:center; flex:none; margin:0; width:24px; height:28px; background:none; border:0; cursor:pointer }
 		.archive-records [data-check]::before { content:''; box-sizing:border-box; width:14px; height:14px; border:1px solid color-mix(in srgb,var(--ov-text-muted) 44%,transparent); border-radius:3px; background:transparent center/12px 12px no-repeat }
 		.archive-records [data-check]:hover::before { border-color:var(--ov-text-muted) }
@@ -338,25 +325,21 @@ templ archiveStyles() {
 		.archive-records [data-check]:is(:checked,:indeterminate)::before { background-color:var(--ov-button-bg); border-color:transparent; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8l3 3 7-7' fill='none' stroke='%23070a10' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") }
 		.archive-records [data-check]:indeterminate::before { background-image:linear-gradient(#070a10,#070a10); background-size:8px 1.5px }
 		@container(max-width:610px) {
-			.archive-bar { display:grid; gap:8px; grid-template-columns:minmax(0,1fr) }
-			.archive-bar nav { justify-self:start }
-			.archive-controls p { font-size:11px }
-			.archive-controls [data-act=clear] { margin-right:auto }
-		}
-		@container(max-width:600px) {
+			.archive-bar { flex-wrap:wrap; gap:8px }
+			.archive-retention { order:3; width:100% }
 			.archive-records :is(table,tbody,thead) { display:block }
 			.archive-records thead th:not(:first-child) { display:none }
 			.archive-records thead th:first-child { display:flex; align-items:center; gap:12px; width:auto }
 			.archive-records thead th:first-child:after { content:'Select all'; white-space:nowrap }
 			.archive-records [data-mobile-sort] { display:block; order:2; margin-left:auto; width:min(48%,150px); font-size:12px; height:28px; min-height:28px }
-			.archive-records tr { display:grid; grid-template-columns:16px 1fr auto 26px; align-items:center; gap:4px 10px; padding-block:12px }
+			.archive-records tr { display:grid; grid-template-columns:18px minmax(0,1fr) 28px; align-items:center; gap:4px 10px; padding-block:12px }
 			.archive-records thead tr { display:block; padding:0 }
 			.archive-records tr td:nth-child(n) { height:auto; width:auto; padding:0 }
-			.archive-records td:first-child { grid-row:1/3 }
-			.archive-records td:nth-child(2) { grid-column:2/4 }
-			.archive-records td:nth-child(3) { grid-column:2; grid-row:2 }
-			.archive-records td:nth-child(4) { grid-column:3; grid-row:2; font-size:12px; opacity:.7 }
-			.archive-records td:last-child { grid-row:1/3; grid-column:4 }
+			.archive-records td:first-child { grid-row:1; grid-column:1 }
+			.archive-records td:nth-child(2) { grid-column:2 }
+			.archive-records td[data-col] { grid-column:2; font-size:12px; color:var(--ov-text-muted) }
+			.archive-records td[data-col]::before { content:attr(data-label); margin-right:6px; opacity:.75 }
+			.archive-records td:last-child { grid-row:1; grid-column:3 }
 		}
 	</style>
 }
@@ -382,12 +365,37 @@ templ archiveScript() {
 			other.append(page);
 			page = next;
 			if (!page.archiveControls) init(page);
-			page.archiveControls.filter();
+			else page.archiveControls.filter();
 			window.syncOpenVibelyPageTitle?.(page);
 			scheduleRefresh();
 			return true;
 		};
+		// The catalog may arrive before the fragment, or while either tab is inactive.
+		function resolveProjects(event) {
+			const options = event?.detail?.options ?? document.getElementById('project-selector')?.options;
+			if (!options) return;
+			const names = new Map(Array.from(options, option => [option.value, option.textContent]));
+			for (const view of [page,other.firstElementChild]) {
+				let changed = false;
+				for (const cell of view.querySelectorAll('[data-missing-project]')) {
+					const name = names.get(cell.dataset.archiveProjectId);
+					if (!name) continue;
+					cell.textContent = name;
+					delete cell.dataset.missingProject;
+					changed = true;
+				}
+				if (changed) view.archiveControls?.projectsChanged();
+			}
+		}
+		if (page.querySelector('[data-missing-project]') || other.querySelector('[data-missing-project]')) {
+			resolveProjects();
+			window.addEventListener('openvibely-project-catalog-updated',resolveProjects);
+		}
 		init(page);
+		const dateTimer = setInterval(() => {
+			if (!shell.isConnected) return clearInterval(dateTimer);
+			page.archiveControls.filter({keepSelection:true});
+		}, 60000);
 
 		// Refresh both views together without interrupting a selection or confirmation.
 		function scheduleRefresh() {
@@ -425,6 +433,8 @@ templ archiveScript() {
 		shell.addEventListener('htmx:beforeCleanupElement',event => {
 			if (event.detail.elt !== shell) return;
 			clearTimeout(refreshTimer);
+			clearInterval(dateTimer);
+			window.removeEventListener('openvibely-project-catalog-updated',resolveProjects);
 			window.removeEventListener('sse-task-event',invalidate);
 			document.body.removeEventListener('taskUpdated',invalidate);
 		});
@@ -435,41 +445,101 @@ templ archiveScript() {
 			const find = selector => page.querySelector(selector);
 			const trash = page.dataset.taskArchive === 'trash';
 			const search = find('[data-kanban-search-input]');
-			const outcome = find('#archive-outcome'), merge = find('#archive-merge');
 			const panel = find('#archive-filters'), filters = find('[data-filters]');
+			const fields = Array.from(panel.querySelectorAll('select'));
+			const filtered = () => search.value.trim() || fields.some(field => field.value);
+			const day = 86400000;
+			const localDay = d => Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());
 			const body = find('tbody'), all = find('[data-check=all]');
-			const rows = Array.from(body.rows, row => ({
-				row, check: row.querySelector('input'), title: row.querySelector('a').textContent,
-				state: row.dataset.state, date: Number(row.dataset.date)
-			}));
+			const rows = Array.from(body.rows, row => {
+				const date = new Date(Number(row.dataset.date));
+				const cell = row.querySelector('[data-col=date]');
+				cell.title = date.toLocaleString();
+				const expiry = row.querySelector('[data-expires]');
+				const expires = Number(expiry?.dataset.expires);
+				if (expiry) expiry.title = new Date(expires).toLocaleString();
+				const server = row.querySelector('[data-col=server]');
+				const projectCell = row.querySelector('[data-col=project]');
+				return {row, check:row.querySelector('input'), task:row.querySelector('a').textContent,
+					projectCell, projectID:projectCell?.dataset.archiveProjectId,
+					server:server?.textContent, serverID:server?.dataset.serverId, date:+date, dateCell:cell, dateDay:localDay(date), expiry, expires};
+			});
+			const filterValue = (item,key) => item[key+'ID'] ?? item[key];
+			function projectLabels() {
+				const groups = new Map(), labels = new Map();
+				for (const {projectID,projectCell,server} of rows) {
+					if (projectCell.hasAttribute('data-missing-project')) continue;
+					const name = projectCell.dataset.projectName ??= projectCell.textContent;
+					if (!groups.has(name)) groups.set(name,new Map());
+					groups.get(name).set(projectID,{server,path:projectCell.dataset.pathHint});
+				}
+				// Only add a hint when distinct projects share a name in this tab.
+				for (const [name,group] of groups) {
+					const unique = key => new Set(Array.from(group.values(),p => p[key])).size === group.size;
+					const hint = group.size > 1 && ['server','path'].find(unique);
+					for (const [id,p] of group) {
+						let label = name;
+						if (hint === 'server') label += ` · ${p.server}`;
+						else if (group.size > 1) label += ` (${hint && p.path || id})`;
+						labels.set(id,label);
+					}
+				}
+				for (const item of rows) {
+					item.project = labels.get(item.projectID) || '';
+					if (item.project && item.projectCell.textContent !== item.project) item.projectCell.textContent = item.project;
+				}
+			}
+			function populate(field) {
+				const key = field.dataset.filter;
+				if (key === 'project') projectLabels();
+				const previous = field.value;
+				field.options.length = 1;
+				const options = new Map(rows.filter(item => item[key]).map(item => [filterValue(item,key),item[key]]));
+				for (const [value,label] of [...options].sort((a,b)=>a[1].localeCompare(b[1]))) {
+					field.add(new Option(label,value));
+				}
+				field.value = previous;
+			}
+			for (const field of fields) {
+				if (['project','server'].includes(field.dataset.filter)) populate(field);
+			}
+			function projectsChanged() {
+				populate(find('#archive-project'));
+				if (key === 'project') sort();
+				filter({keepSelection:true});
+			}
 			const mobile = find('[data-mobile-sort]');
 			const menu = find('#archive-menu'), dialog = find('dialog');
 			const clear = find('[data-act=clear]'), purge = find('[data-act=purge]');
-			let order = 1, dateOrder = 1, visible = rows, selected = [], menuRow, pending;
-
-			function busy() {
-				return selected.length || search.value || outcome?.value || merge?.value || dialog.open ||
-					find(':popover-open, .htmx-request') || document.activeElement === search;
+			let key = 'date', desc = true, dateDesc = true, visible = rows, selected = [], menuRow, pending;
+			const headings = page.querySelectorAll('[data-sort]');
+			for (const button of headings) {
+				const label = button.textContent.trim();
+				mobile.add(new Option(label+' ↑',button.dataset.sort));
+				mobile.add(new Option(label+' ↓',button.dataset.sort+'-desc'));
 			}
+			function busy() {
+				return selected.length || filtered() || dialog.open || find(':popover-open, .htmx-request') || document.activeElement === search;
+			}
+			function grouped() { return key === 'server' || key === 'project'; }
 			function sort() {
-				const key = Math.floor(order/2), desc = order%2;
-				if (!key) dateOrder = desc;
-				mobile.selectedIndex = order;
-				for (const button of page.querySelectorAll('[data-sort]')) {
-					const i = Number(button.dataset.sort), heading = button.parentElement;
-					const secondary = key === 2 && i === 0;
-					const down = secondary ? dateOrder : i === key ? desc : i === 0;
-					const next = i === key ? 1-desc : Number(i === 0);
-					button.title = mobile.options[i*2+next].text + (secondary ? ' · Shift-click to reverse within groups' : i === 2 ? ' · Then ' + mobile.options[dateOrder].text : '');
+				if (menu.matches(':popover-open')) menu.hidePopover();
+				if (key === 'date' || key === 'expires') dateDesc = desc;
+				mobile.value = key+(desc ? '-desc' : '');
+				for (const button of headings) {
+					const col = button.dataset.sort, heading = button.parentElement;
+					const secondary = grouped() && col === 'date';
+					const down = secondary ? dateDesc : col === key ? desc : col === 'date';
+					button.title = secondary ? 'Shift-click to reverse within groups' : 'Sort '+((col === key ? !desc : col === 'date') ? 'descending' : 'ascending');
 					button.style.setProperty('--turn',down ? '0deg' : '180deg');
-					button.querySelector('small').textContent = secondary ? '2' : key === 2 && i === key ? '1' : '';
+					button.querySelector('small').textContent = secondary ? '2' : grouped() && col === key ? '1' : '';
 					heading.toggleAttribute('data-secondary',secondary);
-					if (i === key) heading.setAttribute('aria-sort',desc ? 'descending' : 'ascending');
+					if (col === key) heading.setAttribute('aria-sort',desc ? 'descending' : 'ascending');
 					else heading.removeAttribute('aria-sort');
 				}
 				rows.sort((a,b) => {
-					const primary = key === 1 ? a.title.localeCompare(b.title) : key === 2 ? a.state.localeCompare(b.state) : 0;
-					return primary ? (desc ? -primary : primary) : (dateOrder ? b.date-a.date : a.date-b.date);
+					const primary = typeof a[key] === 'string' ? a[key].localeCompare(b[key]) : a[key]-b[key];
+					return primary ? (desc ? -primary : primary) : (dateDesc ? b.date-a.date : a.date-b.date);
 				});
 				body.replaceChildren(...rows.map(item => item.row));
 			}
@@ -481,37 +551,56 @@ templ archiveScript() {
 				all.indeterminate = n > 0 && n < visible.length;
 				clear.textContent = n + ' selected';
 				clear.hidden = find('[data-act=restore]').hidden = !n;
+				filters.hidden = !!n;
 				if (trash) {
-					find('.archive-controls p').hidden = !!n;
-					purge.disabled = !n && (!rows.length || !!search.value.trim());
+					find('.archive-retention').hidden = !!n;
+					purge.disabled = !n && (!rows.length || filtered());
 					const count = n || rows.length, noun = count === 1 ? 'task' : 'tasks';
-					purge.title = n ? `Delete ${n} selected ${noun} forever` : search.value.trim() ? 'Clear search to empty Trash' : `Empty Trash (${count} ${noun})`;
+					purge.title = n ? `Delete ${n} selected ${noun} forever` : filtered() ? 'Clear search and filters to empty Trash' : `Empty Trash (${count} ${noun})`;
 					purge.setAttribute('aria-label',purge.title);
 				} else {
-					filters.hidden = !!n;
 					find('[data-act=trash]').hidden = !n;
 				}
 			}
-			function filter() {
+			function updateDates(item, today, now) {
+				const age = (today-item.dateDay)/day;
+				const label = age <= 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`;
+				if (item.dateCell.textContent !== label) item.dateCell.textContent = label;
+				if (!item.expiry) return;
+				const days = Math.ceil((item.expires-now)/day);
+				const left = days <= 0 ? 'Due now' : days === 1 ? '1 day' : `${days} days`;
+				if (item.expiry.textContent !== left) item.expiry.textContent = left;
+				item.expiry.classList.toggle('text-error',days <= 1);
+			}
+			function filter({keepSelection = false} = {}) {
 				const term = search.value.trim().toLowerCase();
-				visible = rows.filter(({row,check,title}) => {
-					check.checked = false;
-					const status = row.dataset.merge;
-					const mergeState = status && status !== 'merged' ? 'unmerged' : status;
-					row.hidden = !title.toLowerCase().includes(term) || (!trash && (
-						(outcome.value && row.dataset.outcome !== outcome.value) || (merge.value && mergeState !== merge.value)));
-					return !row.hidden;
+				const now = Date.now(), today = localDay(new Date(now));
+				const active = fields.filter(field => field.value);
+				let visibilityChanged = false;
+				visible = rows.filter(item => {
+					updateDates(item,today,now);
+					const hidden = !item.task.toLowerCase().includes(term) || !active.every(({dataset,value}) => {
+						if (dataset.filter === 'expires') return item.expires-now <= Number(value)*day;
+						if (dataset.filter !== 'date') return filterValue(item,dataset.filter) === value;
+						if (value === 'today') return item.dateDay === today;
+						const days = Number(value);
+						return days < 0 ? now-item.date > -days*day : now-item.date <= days*day;
+					});
+					if (hidden !== item.row.hidden) {
+						visibilityChanged = true;
+						item.row.hidden = hidden;
+					}
+					if (!keepSelection || hidden) item.check.checked = false;
+					return !hidden;
 				});
+				if (visibilityChanged && menu.matches(':popover-open')) menu.hidePopover();
 				find('[data-empty]').hidden = !!visible.length;
 				find('nav [aria-current] span').textContent = visible.length === rows.length ? rows.length : `${visible.length} of ${rows.length}`;
 				find('[data-kanban-search-status]').textContent = `${visible.length} matching tasks`;
-				if (filters) {
-					const active = Number(!!outcome.value)+Number(!!merge.value);
-					filters.title = active ? `Filters (${active} active)` : 'Filters';
-					filters.setAttribute('aria-label',filters.title);
-					filters.classList.toggle('btn-active',!!active);
-					find('[data-reset-filters]').disabled = !active;
-				}
+				filters.title = active.length ? `Filters (${active.length} active)` : 'Filters';
+				filters.setAttribute('aria-label',filters.title);
+				filters.classList.toggle('btn-active',!!active.length);
+				find('[data-reset-filters]').hidden = !active.length;
 				selection();
 			}
 			function position(popover,x,y) {
@@ -538,25 +627,30 @@ templ archiveScript() {
 				showMenu(row,event);
 			};
 			find('.archive-records').onscroll = () => menu.hidePopover();
-			if (panel) {
-				panel.ontoggle = () => {
+			const filterMenu = window.ovMenuController.create({
+				trigger: filters,
+				panels: [panel],
+				isOpen: () => panel.matches(':popover-open'),
+				open: () => {
+					panel.showPopover();
 					const rect = filters.getBoundingClientRect();
 					position(panel,rect.right-panel.offsetWidth,rect.bottom+6);
-				};
-				panel.onchange = filter;
-				find('[data-reset-filters]').onclick = () => {
-					outcome.value = merge.value = '';
-					panel.hidePopover();
-					filter();
-					filters.focus();
-				};
-			}
+				},
+				close: () => panel.hidePopover(),
+			});
+			filters.onclick = event => filterMenu.toggle(event);
+			panel.onchange = filter;
+			find('[data-reset-filters]').onclick = () => {
+				for (const field of fields) field.value = '';
+				filterMenu.close(true);
+				filter();
+			};
 			const form = find('[data-archive-request]');
 			form.addEventListener('htmx:responseError',event => {
 				if (event.detail.xhr.status !== 409) return;
 				window.showToast?.('Tasks changed. Review the refreshed list before trying again.', 'failed');
 				search.value = '';
-				if (filters) outcome.value = merge.value = '';
+				for (const field of fields) field.value = '';
 				filter();
 				refreshPending = true;
 				scheduleRefresh();
@@ -581,7 +675,7 @@ templ archiveScript() {
 			function act(action,targets) {
 				if (action === 'clear') return filter();
 				const empty = action === 'purge' && !targets.length;
-				if (empty && !search.value.trim()) targets = rows.map(item => item.row);
+				if (empty && !filtered()) targets = rows.map(item => item.row);
 				if (!targets.length) return;
 				if (action !== 'purge') return request(action,targets);
 				pending = targets;
@@ -604,15 +698,18 @@ templ archiveScript() {
 				}
 				if (button?.dataset.act) return act(button.dataset.act,selected);
 				if (button?.dataset.sort) {
-					const i = Number(button.dataset.sort);
-					if (event.shiftKey && !i && order >= 4) dateOrder ^= 1;
-					else order = Math.floor(order/2) === i ? order^1 : i*2+Number(!i);
+					const col = button.dataset.sort;
+					if (event.shiftKey && col === 'date' && grouped()) dateDesc = !dateDesc;
+					else {
+						desc = key === col ? !desc : col === 'date';
+						key = col;
+					}
 					return sort();
 				}
 				if (!event.target.closest('a,button,input')) event.target.closest('tr[data-id]')?.querySelector('a').click();
 			});
 			search.oninput = filter;
-			mobile.onchange = () => { order = mobile.selectedIndex; sort(); };
+			mobile.onchange = () => { key = mobile.value.split('-')[0]; desc = mobile.value.endsWith('-desc'); sort(); };
 			page.addEventListener('change',event => {
 				if (!event.target.hasAttribute('data-check')) return;
 				if (event.target === all) for (const item of visible) item.check.checked = all.checked;
@@ -625,7 +722,7 @@ templ archiveScript() {
 			});
 			sort();
 			filter();
-			page.archiveControls = {busy, filter};
+			page.archiveControls = {busy, filter, projectsChanged};
 		}
 	})();
 	</script>

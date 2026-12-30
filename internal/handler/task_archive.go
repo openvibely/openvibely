@@ -14,6 +14,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
@@ -70,6 +71,10 @@ func (h *Handler) TaskArchive(c echo.Context) error {
 	}
 	tasks = append(tasks, deleted...)
 	trash := c.FormValue("view") == "trash"
+	// Bulk actions send the workspace in the form instead of the query string.
+	if id == models.AllProjectsID {
+		c.SetRequest(c.Request().WithContext(layout.WithWorkspaceProject(ctx, id)))
+	}
 	if fragment {
 		return render(c, http.StatusOK, pages.TaskArchiveContent(project, tasks, trash))
 	}

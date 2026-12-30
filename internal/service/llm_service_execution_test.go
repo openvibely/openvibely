@@ -5324,7 +5324,7 @@ func TestTaskRuntimeEditTask(t *testing.T) {
 	require.NoError(t, os.WriteFile(attachment, []byte("task attachment"), 0600))
 	payload, err := json.Marshal(map[string]any{
 		"id": target.ID, "title": "Edited", "prompt": "Updated prompt", "priority": 4,
-		"category": "scheduled", "tag": "bug", "agent_id": model.ID, "agent_definition_id": agent.ID,
+		"category": "active", "tag": "bug", "agent_id": model.ID, "agent_definition_id": agent.ID,
 		"chain":      map[string]any{"enabled": true, "trigger": "on_completion", "child_title": "Next task"},
 		"auto_merge": true, "auto_merge_on_goal_achieved": true, "merge_target_branch": "develop",
 		"attachments": []string{attachment},
@@ -5339,7 +5339,7 @@ func TestTaskRuntimeEditTask(t *testing.T) {
 	require.Equal(t, "Edited", updated.Title)
 	require.Contains(t, updated.Prompt, "Updated prompt")
 	require.Equal(t, 4, updated.Priority)
-	require.Equal(t, models.CategoryScheduled, updated.Category)
+	require.Equal(t, models.CategoryActive, updated.Category)
 	require.Equal(t, models.TaskTag("bug"), updated.Tag)
 	require.Equal(t, model.ID, *updated.AgentID)
 	require.Equal(t, agent.ID, *updated.AgentDefinitionID)
@@ -5357,6 +5357,24 @@ func TestTaskRuntimeEditTask(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "task attachment", string(content))
 	require.Contains(t, updated.Prompt, attachments[0].FilePath)
+
+	// Only a schedule can put the task into Scheduled. Editing the task
+	// with its current category must leave the schedule intact.
+	schedule := &models.Schedule{TaskID: target.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, env.Schedules.Create(ctx, schedule))
+	payload, err = json.Marshal(map[string]any{"id": target.ID, "category": "scheduled", "priority": 3})
+	require.NoError(t, err)
+	out, handled, isErr, err = rt.Executor(ctx, "edit_task", payload)
+	require.NoError(t, err, out)
+	require.True(t, handled)
+	require.False(t, isErr, out)
+	updated, err = env.Tasks.GetByID(ctx, target.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.CategoryScheduled, updated.Category)
+	require.Equal(t, 3, updated.Priority)
+	saved, err := env.Schedules.GetByID(ctx, schedule.ID)
+	require.NoError(t, err)
+	require.NotNil(t, saved)
 
 	payload, err = json.Marshal(map[string]any{"id": foreign.ID, "title": "Must not change", "attachments": []string{attachment}})
 	require.NoError(t, err)

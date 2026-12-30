@@ -266,6 +266,12 @@ func TestUpdateTask_EditFormSavesGoalAndRefreshesReadOnlySummary(t *testing.T) {
 }
 
 func TestSetTaskGoalOnCompletedTaskDoesNotStartWork(t *testing.T) {
+	for _, category := range []models.TaskCategory{models.CategoryCompleted, models.CategoryScheduled} {
+		t.Run(string(category), func(t *testing.T) { testSetTaskGoalOnCompletedTaskDoesNotStartWork(t, category) })
+	}
+}
+
+func testSetTaskGoalOnCompletedTaskDoesNotStartWork(t *testing.T, category models.TaskCategory) {
 	tc := NewStoreTestContext(t)
 	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
@@ -274,7 +280,9 @@ func TestSetTaskGoalOnCompletedTaskDoesNotStartWork(t *testing.T) {
 	if err := tc.taskRepo.Create(ctx, task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(time.Hour)).Build()
+	if category == models.CategoryScheduled {
+		tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(time.Hour)).Build()
+	}
 	tc.CreateExecution(task.ID, agent.ID).WithStatus(models.ExecCompleted).WithPromptSent(task.Prompt).WithOutput("done").Build()
 
 	rec := tc.HTMX().Post("/tasks/" + task.ID + "/goal?project_id=" + project.ID).WithForm(url.Values{"goal": {"New metadata-only goal"}}).Execute()
@@ -282,7 +290,7 @@ func TestSetTaskGoalOnCompletedTaskDoesNotStartWork(t *testing.T) {
 		t.Fatalf("set goal status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	assertCompletedTaskEditDidNotStartWork(t, tc, task.ID, models.CategoryCompleted, models.StatusCompleted, 1)
+	assertCompletedTaskEditDidNotStartWork(t, tc, task.ID, category, models.StatusCompleted, 1)
 	goal, err := tc.handler.taskGoalSvc.GetGoal(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("get goal: %v", err)
@@ -293,6 +301,12 @@ func TestSetTaskGoalOnCompletedTaskDoesNotStartWork(t *testing.T) {
 }
 
 func TestUpdateTaskGoalOnCompletedTaskDoesNotReactivateFromOriginalPrompt(t *testing.T) {
+	for _, category := range []models.TaskCategory{models.CategoryCompleted, models.CategoryScheduled} {
+		t.Run(string(category), func(t *testing.T) { testUpdateTaskGoalOnCompletedTaskDoesNotReactivateFromOriginalPrompt(t, category) })
+	}
+}
+
+func testUpdateTaskGoalOnCompletedTaskDoesNotReactivateFromOriginalPrompt(t *testing.T, category models.TaskCategory) {
 	tc := NewStoreTestContext(t)
 	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
@@ -301,12 +315,14 @@ func TestUpdateTaskGoalOnCompletedTaskDoesNotReactivateFromOriginalPrompt(t *tes
 	if err := tc.taskRepo.Create(ctx, task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(time.Hour)).Build()
+	if category == models.CategoryScheduled {
+		tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(time.Hour)).Build()
+	}
 	tc.CreateExecution(task.ID, agent.ID).WithStatus(models.ExecCompleted).WithPromptSent(task.Prompt).WithOutput("done").Build()
 
 	form := url.Values{
 		"title":              {task.Title},
-		"category":           {string(models.CategoryCompleted)},
+		"category":           {string(category)},
 		"priority":           {"3"},
 		"prompt":             {task.Prompt},
 		"tag":                {""},
@@ -320,7 +336,7 @@ func TestUpdateTaskGoalOnCompletedTaskDoesNotReactivateFromOriginalPrompt(t *tes
 		t.Fatalf("update task status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	assertCompletedTaskEditDidNotStartWork(t, tc, task.ID, models.CategoryCompleted, models.StatusCompleted, 1)
+	assertCompletedTaskEditDidNotStartWork(t, tc, task.ID, category, models.StatusCompleted, 1)
 	goal, err := tc.handler.taskGoalSvc.GetGoal(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("get goal: %v", err)
@@ -331,6 +347,12 @@ func TestUpdateTaskGoalOnCompletedTaskDoesNotReactivateFromOriginalPrompt(t *tes
 }
 
 func TestUpdateTaskMetadataOnCompletedTaskDoesNotStartWork(t *testing.T) {
+	for _, category := range []models.TaskCategory{models.CategoryCompleted, models.CategoryScheduled} {
+		t.Run(string(category), func(t *testing.T) { testUpdateTaskMetadataOnCompletedTaskDoesNotStartWork(t, category) })
+	}
+}
+
+func testUpdateTaskMetadataOnCompletedTaskDoesNotStartWork(t *testing.T, category models.TaskCategory) {
 	tc := NewStoreTestContext(t)
 	ctx := targetOwnerContext(t)
 	project := tc.CreateProject().Build()
@@ -340,12 +362,14 @@ func TestUpdateTaskMetadataOnCompletedTaskDoesNotStartWork(t *testing.T) {
 	if err := tc.taskRepo.Create(ctx, task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
-	tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(time.Hour)).Build()
+	if category == models.CategoryScheduled {
+		tc.CreateSchedule(task.ID).WithRunAt(time.Now().Add(time.Hour)).Build()
+	}
 	tc.CreateExecution(task.ID, agent.ID).WithStatus(models.ExecCompleted).WithPromptSent(task.Prompt).WithOutput("done").Build()
 
 	form := url.Values{
 		"title":              {"Renamed Completed Metadata"},
-		"category":           {string(models.CategoryCompleted)},
+		"category":           {string(category)},
 		"priority":           {"4"},
 		"prompt":             {"edited prompt should not run"},
 		"tag":                {string(models.TagBug)},
@@ -357,7 +381,7 @@ func TestUpdateTaskMetadataOnCompletedTaskDoesNotStartWork(t *testing.T) {
 		t.Fatalf("update task status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	assertCompletedTaskEditDidNotStartWork(t, tc, task.ID, models.CategoryCompleted, models.StatusCompleted, 1)
+	assertCompletedTaskEditDidNotStartWork(t, tc, task.ID, category, models.StatusCompleted, 1)
 	updated, err := tc.taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("get task: %v", err)
@@ -415,6 +439,13 @@ func assertCompletedTaskEditDidNotStartWork(t *testing.T, tc *TestContext, taskI
 	schedules, err := tc.scheduleRepo.ListByTask(ctx, taskID)
 	if err != nil {
 		t.Fatalf("list schedules: %v", err)
+	}
+	wantSchedules := 0
+	if wantCategory == models.CategoryScheduled {
+		wantSchedules = 1
+	}
+	if len(schedules) != wantSchedules {
+		t.Fatalf("unexpected schedules after metadata save: %v", schedules)
 	}
 	for _, schedule := range schedules {
 		if schedule.LastRun != nil {

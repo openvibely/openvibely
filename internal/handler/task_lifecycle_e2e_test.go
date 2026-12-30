@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,7 +14,9 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,7 +35,7 @@ func checkTaskLocation(t *testing.T, e *echo.Echo, task *models.Task, location s
 		visible      bool
 	}{
 		{"/tasks?", `id="task-` + task.ID + `"`, location == "board"},
-		{"/tasks/sidebar?", `data-task-list-row="` + task.ID + `"`, location == "board" || location == "archive"},
+		{"/tasks/sidebar?", `data-task-list-row="` + task.ID + `"`, location == "board"},
 		{"/tasks/archive?", `data-id="` + task.ID + `"`, location == "archive"},
 		{"/tasks/archive?view=trash&", `data-id="` + task.ID + `"`, location == "trash"},
 	} {
@@ -202,21 +205,26 @@ func TestTaskLifecyclePersonalPinsAndPermissions(t *testing.T) {
 	for _, action := range []string{"pin", "unpin", "archive", "trash", "restore", "purge"} {
 		post(viewer, secret.ID, action, http.StatusNotFound)
 	}
+	checkAllProjects := func(page string, visible bool) {
+		t.Helper()
+		path := page + "?project_id=" + models.AllProjectsID
+		ownerView := orgRequest(e, http.MethodGet, path, nil, owner)
+		assertCode(t, ownerView, http.StatusOK)
+		require.Equal(t, visible, strings.Contains(ownerView.Body.String(), secret.Title), page)
+		require.Equal(t, visible, strings.Contains(ownerView.Body.String(), task.Title), page)
+		viewerView := orgRequest(e, http.MethodGet, path, nil, viewer)
+		assertCode(t, viewerView, http.StatusOK)
+		require.Equal(t, visible, strings.Contains(viewerView.Body.String(), task.Title), page)
+		assertNotContains(t, viewerView, secret.Title)
+	}
+	checkAllProjects("/tasks/sidebar", true)
 	assertCode(t, orgRequest(e, http.MethodPost, "/tasks/"+secret.ID+"/archive", url.Values{"project_id": {private.ID}}, owner), http.StatusNoContent)
 	archive := orgRequest(e, http.MethodGet, "/tasks/archive?project_id="+private.ID, nil, viewer)
 	assertCode(t, archive, http.StatusNotFound)
 	assertNotContains(t, archive, secret.Title)
 	post(owner, task.ID, "archive", http.StatusNoContent)
-	for _, page := range []string{"/tasks/archive", "/tasks/sidebar"} {
-		path := page + "?project_id=" + models.AllProjectsID
-		ownerView := orgRequest(e, http.MethodGet, path, nil, owner)
-		assertCode(t, ownerView, http.StatusOK)
-		assertContains(t, ownerView, secret.Title)
-		viewerView := orgRequest(e, http.MethodGet, path, nil, viewer)
-		assertCode(t, viewerView, http.StatusOK)
-		assertContains(t, viewerView, task.Title)
-		assertNotContains(t, viewerView, secret.Title)
-	}
+	checkAllProjects("/tasks/archive", true)
+	checkAllProjects("/tasks/sidebar", false)
 	form := url.Values{"project_id": {models.AllProjectsID}, "task_id": {task.ID}, "view": {"archive"}}
 	assertCode(t, orgRequest(e, http.MethodPost, "/tasks/archive/trash", form, viewer), http.StatusForbidden)
 }
@@ -437,4 +445,46 @@ func testScheduleQueuedFollowup(t *testing.T, timing string) {
 			require.True(t, schedule.NextRun.Equal(*result.Schedule.NextRun))
 		})
 	}
+}
+
+func TestTaskLifecycleRemoteArchiveProjectLabels(t *testing.T) {
+	hub := &remote.Hub{}
+	t.Cleanup(hub.Shutdown)
+	local := teststores.New(t)
+	env := wireTestHandler(t, remote.Wrap(local.Stores, &remote.Router{Hub: hub}), testHandlerOptions{})
+	env.Handler.SetRemote(hub, nil)
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	p := createProject(t, owner, "Website")
+	for _, action := range []string{"archive", "trash"} {
+		task := createTask(t, owner, p.ID, "Remote "+action, backlog)
+		_, err := owner.taskRepo.SetTaskVisibility(targetOwnerContext(t), p.ID, task.ID, action)
+		require.NoError(t, err)
+	}
+	rec := httptest.NewRecorder()
+	env.Echo.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Mac Mini"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	assertCode(t, rec, http.StatusOK)
+	// Initial rendering uses the current catalog. Late arrivals are handled by the browser.
+	require.Eventually(t, func() bool {
+		for _, group := range env.Handler.remoteServerGroups(targetOwnerContext(t)) {
+			for _, project := range group.Projects {
+				if project.Name == p.Name {
+					return true
+				}
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond)
+	check := func(req *http.Request) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		env.Echo.ServeHTTP(rec, req)
+		assertCode(t, rec, http.StatusOK)
+
+		require.Equal(t, 2, strings.Count(rec.Body.String(), `data-label="Project">Website</td>`))
+		require.Equal(t, 2, strings.Count(rec.Body.String(), `data-label="Server">Mac Mini</td>`))
+	}
+	check(serversRequest(http.MethodGet, "/tasks/archive?project_id="+models.AllProjectsID, nil))
+	task := createTask(t, env.Handler, "default", "Local report", backlog)
+	postTaskLifecycle(t, env.Echo, task, "archive")
+	check(serversRequest(http.MethodPost, "/tasks/archive/restore", url.Values{"project_id": {models.AllProjectsID}, "task_id": {task.ID}, "view": {"archive"}}))
 }
