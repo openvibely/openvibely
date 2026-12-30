@@ -51,12 +51,16 @@ func TestTaskResourcePermissionMatrix(t *testing.T) {
 		{"POST", "/tasks/:taskId/goal", "/tasks/" + task.ID + "/goal", nil, authz.Edit},
 		{"GET", "/api/tasks/:id/swarm", "/api/tasks/" + task.ID + "/swarm", nil, authz.View},
 		{"POST", "/api/tasks/:id/swarm/rerun-merger", "/api/tasks/" + task.ID + "/swarm/rerun-merger", nil, authz.Manage},
-		{"POST", "/tasks/:taskId/worktree/merge", "/tasks/" + task.ID + "/worktree/merge", nil, authz.Manage},
+		{"POST", "/tasks/:taskId/worktree/merge", "/tasks/" + task.ID + "/worktree/merge", nil, authz.Edit},
+		{"POST", "/tasks/:taskId/worktree/pull-request", "/tasks/" + task.ID + "/worktree/pull-request", nil, authz.Edit},
+		{"POST", "/tasks/:taskId/worktree/auto-merge", "/tasks/" + task.ID + "/worktree/auto-merge", nil, authz.Edit},
+		{"POST", "/tasks/:taskId/worktree/rebase", "/tasks/" + task.ID + "/worktree/rebase", nil, authz.Manage},
+		{"POST", "/tasks/:taskId/worktree/cleanup", "/tasks/" + task.ID + "/worktree/cleanup", nil, authz.Manage},
 		{"PATCH", "/tasks/:taskId/details/property", "/tasks/" + task.ID + "/details/property", url.Values{"field": {"priority"}, "value": {"4"}}, authz.Edit},
-		{"PATCH", "/tasks/:taskId/details/property", "/tasks/" + task.ID + "/details/property", url.Values{"field": {"auto_merge"}, "value": {"true"}}, authz.Manage},
+		{"PATCH", "/tasks/:taskId/details/property", "/tasks/" + task.ID + "/details/property", url.Values{"field": {"auto_merge"}, "value": {"true"}}, authz.Edit},
 		{"PUT", "/tasks/:taskId", "/tasks/" + task.ID, url.Values{"auto_merge_present": {"1"}}, authz.Edit},
-		{"PUT", "/tasks/:taskId", "/tasks/" + task.ID, url.Values{"auto_merge_present": {"1"}, "auto_merge": {"true"}}, authz.Manage},
-		{"PUT", "/tasks/:taskId", "/tasks/" + task.ID, url.Values{"merge_target_branch": {"main"}}, authz.Manage},
+		{"PUT", "/tasks/:taskId", "/tasks/" + task.ID, url.Values{"auto_merge_present": {"1"}, "auto_merge": {"true"}}, authz.Edit},
+		{"PUT", "/tasks/:taskId", "/tasks/" + task.ID, url.Values{"merge_target_branch": {"main"}}, authz.Edit},
 		{"PUT", "/schedules/:id", "/schedules/" + schedule.ID, nil, authz.Edit},
 		{"POST", "/api/schedules/:id/toggle", "/api/schedules/" + schedule.ID + "/toggle", nil, authz.Edit},
 		{"GET", "/executions/:id", "/executions/" + execution.ID, nil, authz.View},
@@ -118,13 +122,18 @@ func TestTaskHTTPViewerCannotDeleteOrEnableAutoMerge(t *testing.T) {
 
 	deletion := orgRequest(e, http.MethodDelete, "/tasks/"+task.ID, nil, cookie)
 	require.Equal(t, http.StatusForbidden, deletion.Code)
-	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", bob.UserID, "editor"))
 	update := orgRequest(e, http.MethodPatch, "/tasks/"+task.ID+"/details/property?project_id=default", url.Values{"field": {"auto_merge"}, "value": {"true"}}, cookie)
 	require.Equal(t, http.StatusForbidden, update.Code)
 	saved, err := tc.stores.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.NotNil(t, saved)
 	require.False(t, saved.AutoMerge)
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", bob.UserID, "editor"))
+	update = orgRequest(e, http.MethodPatch, "/tasks/"+task.ID+"/details/property?project_id=default", url.Values{"field": {"auto_merge"}, "value": {"true"}}, cookie)
+	require.Equal(t, http.StatusOK, update.Code, update.Body.String())
+	saved, err = tc.stores.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.True(t, saved.AutoMerge)
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", bob.UserID, ""))
 	priority := orgRequest(e, http.MethodPatch, "/tasks/"+task.ID+"/details/property?project_id=default", url.Values{"field": {"priority"}, "value": {"4"}}, cookie)
 	require.Equal(t, http.StatusNotFound, priority.Code)

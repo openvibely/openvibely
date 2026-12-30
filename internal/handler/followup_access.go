@@ -139,7 +139,7 @@ func (h *Handler) requireFollowupAccess(ctx context.Context, params streamingRes
 		}
 	}
 	permission := authz.Edit
-	if task.HasGitAutomation() || task.CreatedVia == models.TaskOriginWebhook {
+	if task.CreatedVia == models.TaskOriginWebhook {
 		permission = authz.Manage
 	}
 	if params.AutomationContext != nil && (params.AutomationContext.OriginTask || len(params.AutomationContext.Bindings) > 0) {

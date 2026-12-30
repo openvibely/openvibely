@@ -199,6 +199,7 @@ type channelChatIngressOptions struct {
 	OnActiveLookupFailed                      func(context.Context)
 	OnQueueFailure                            func(context.Context)
 	OnQueued                                  func(context.Context)
+	OnTaskRouteError                          func(error)
 	OnDurableHandoff                          func()
 	FirstTurn                                 channelChatIngressFirstTurnOptions
 }

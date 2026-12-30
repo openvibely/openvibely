@@ -126,7 +126,7 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 		if ws.gitWorker != nil && (deferred || !trigger.goalTriggered) {
 			principalCtx, err := ws.gitWorker.executionPrincipalContext(ctx, *t, e.ID)
 			if errors.Is(err, persistence.ErrProjectDenied) {
-				return errors.New("Git automation requires Manage permission on this project.")
+				return errors.New("Git automation requires Edit permission on this project.")
 			}
 			if err != nil {
 				return errors.New("Check Git automation permissions.")
@@ -139,7 +139,7 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 				return errors.New("Task goal changed during Git finalization.")
 			}
 			if err = ws.taskGoalSvc.authorizeGoalRun(ctx, goal); err != nil {
-				return errors.New("Goal-triggered Git automation requires Manage permission for both the goal owner and the task runner.")
+				return errors.New("Goal-triggered Git automation requires Edit permission for both the goal owner and the task runner.")
 			}
 		}
 		if t.GitAutoAction == models.GitMerge {
@@ -477,7 +477,7 @@ func (e *gitPublicationError) Error() string {
 	case errors.Is(e.cause, context.DeadlineExceeded):
 		return e.message + " The operation timed out."
 	case errors.Is(e.cause, persistence.ErrProjectDenied):
-		return e.message + " OpenVibely denied access. Check that the task runner has Manage permission on this project."
+		return e.message + " OpenVibely denied access. Check that the task runner has Edit permission on this project."
 	case errors.As(e.cause, &response):
 		message := fmt.Sprintf("%s GitHub returned HTTP %d.", e.message, response.StatusCode)
 		switch response.StatusCode {

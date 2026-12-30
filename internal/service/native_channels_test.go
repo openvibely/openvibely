@@ -805,3 +805,38 @@ func TestNativeChannelGitHubAutomation(t *testing.T) {
 	require.NoError(t, env.Projects.Create(ctx, p))
 	check("")
 }
+
+func TestGitHubEditorChannelActions(t *testing.T) {
+	ctx, env, _, _, _, _, _, p, _, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	c := channel.Connection{ID: "11", Provider: "github", Scope: "github.com", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Account: "app:11", CredentialRef: "native:app", Enabled: true}
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, p.ID, c.ID, true, false, 0))
+	uid := discordTestMember(t, env, "contributor")
+	caller := models.WithPrincipal(ctx, models.Principal{UserID: uid, OrgID: models.DefaultOrgID})
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "editor"))
+	operations := []string{"create_issue", "comment", "labels", "close", "publish_pr", "publish_branch", "replace_branch"}
+	edits := []channel.Edit{nativeList("", "outbound.repository", "github.com/acme/repo"), nativeMode("actions.read", "allow"), nativeMode("actions.forward_feedback", "allow")}
+	for _, op := range operations {
+		edits = append(edits, nativeMode("actions."+op, "allow"))
+	}
+	nativePolicy(t, ctx, db, p.ID, "github", edits...)
+	origin, err := db.Resolve(caller, p.ID, "github", c.ID)
+	require.NoError(t, err)
+	origin.Principal = uid
+	check := func(op, target string) error {
+		return db.Authorize(caller, channel.Action{Origin: origin, Operation: op, Kind: "repository", Target: target, Body: `{}`})
+	}
+	const repo = "github.com/acme/repo"
+	for _, op := range operations {
+		require.NoError(t, check(op, repo), op)
+		require.ErrorIs(t, check(op, "github.com/acme/other"), channel.ErrUnavailable, op)
+	}
+	require.ErrorIs(t, check("forward_feedback", repo), channel.ErrUnavailable)
+	nativePolicy(t, ctx, db, p.ID, "github", nativeMode("actions.replace_branch", "off"), nativeMode("actions.comment", "ask"))
+	require.ErrorIs(t, check("replace_branch", repo), channel.ErrUnavailable)
+	require.ErrorIs(t, check("comment", repo), channel.ErrReview)
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "viewer"))
+	require.ErrorIs(t, check("publish_branch", repo), channel.ErrUnavailable)
+}

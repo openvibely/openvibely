@@ -1755,7 +1755,8 @@ func (x xDelayedProject) XCheck(ctx context.Context, a channel.Action) error {
 	return x.XStore.XCheck(ctx, a)
 }
 
-func TestXSharedMention(t *testing.T) {
+func setupSharedXMention(t *testing.T) (context.Context, *xRuntime, persistence.XGrant, channel.Origin, *models.Project) {
+	t.Helper()
 	ctx, r, _, g := setupXPoll(t)
 	db := r.db
 	o, err := db.Inbound(ctx, g.C.ID, "99", g.C.Account)
@@ -1768,6 +1769,72 @@ func TestXSharedMention(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.RecordMember(ctx, ob, "inbound.sender", channel.Member{ID: "77", RunAs: models.BootstrapUserID}, false))
 	nativePolicy(t, ctx, db, dest.ID, "x", nativeMode("inbound.account", "all"), nativeMode("inbound.sender", "all"))
+	return ctx, r, g, o, dest
+}
+
+func TestXEditorMentionCreatesAutoPRTask(t *testing.T) {
+	env := teststores.New(t)
+	owner, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	editor := discordTestMember(t, env, "x-editor")
+	require.NoError(t, env.ProjectAccess.SetMember(owner, models.BootstrapUserID, project.ID, editor, "editor"))
+	ctx, r, _, _ := setupXReceiver(t, env, base, project.ID, editor)
+	r.lease = "poll"
+	base.taskSvc = NewTaskService(env.Tasks, nil, nil)
+	base.channelMessageRouter.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	store := r.db.(projectChannels)
+	rows, err := store.ProjectChannels(ctx, project.ID, nil, true)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	rows[0].Routes = []models.ChannelRule{{Destination: "task", Auto: models.GitCreatePR, Branch: "develop", Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}}}
+	_, err = store.ProjectChannels(ctx, project.ID, rows, true)
+	require.NoError(t, err)
+	require.NoError(t, r.stageMention(ctx, xActivity{Payload: XTweet{ID: "110", AuthorID: "77", Text: "Fix the bug"}}))
+	require.NoError(t, r.processNextMention(ctx))
+	created, err := env.Tasks.ListByProject(ctx, project.ID, "")
+	require.NoError(t, err)
+	require.Len(t, created, 1)
+	require.Equal(t, models.GitCreatePR, created[0].GitAutoAction)
+	require.Equal(t, "develop", created[0].MergeTargetBranch)
+	user, err := env.RunIdentities.TaskUser(ctx, created[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, editor, user)
+}
+
+func TestXSharedMentionTaskRejection(t *testing.T) {
+	ctx, r, g, o, dest := setupSharedXMention(t)
+	r.lease = "poll"
+	r.base.taskSvc = NewTaskService(r.base.taskRepo, nil, nil)
+	setTestMessageRule(t, ctx, r.db, o.Project, g.C.ID, "task")
+	// An assigned agent disappears after a route was configured in project B.
+	store := r.db.(projectChannels)
+	rows, err := store.ProjectChannels(ctx, dest.ID, nil, true)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	rows[0].Routes = []models.ChannelRule{{Destination: "task", Agent: "removed-agent", Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}}}
+	_, err = store.ProjectChannels(ctx, dest.ID, rows, true)
+	require.NoError(t, err)
+	deliver := func(id string) {
+		require.NoError(t, r.stageMention(ctx, xActivity{Payload: XTweet{ID: id, AuthorID: "77", Text: "message " + id}}))
+		require.NoError(t, r.processNextMention(ctx))
+		m, err := r.db.XNextMention(ctx, g.C.ID, r.lease)
+		require.NoError(t, err)
+		require.Zero(t, m.Seq)
+	}
+	deliver("110")
+	setTestMessageRule(t, ctx, r.db, dest.ID, g.C.ID, "task")
+	deliver("111")
+	first, err := r.base.taskRepo.ListByProject(ctx, o.Project, "")
+	require.NoError(t, err)
+	require.Len(t, first, 2)
+	second, err := r.base.taskRepo.ListByProject(ctx, dest.ID, "")
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	require.Equal(t, "Handle message 111", second[0].Prompt)
+}
+
+func TestXSharedMention(t *testing.T) {
+	ctx, r, g, o, dest := setupSharedXMention(t)
+	db := r.db
 	require.NoError(t, r.base.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
 	r.base.channelChatRunner = func(context.Context, ChannelChatRunRequest) {}
 	r.lease = "poll"

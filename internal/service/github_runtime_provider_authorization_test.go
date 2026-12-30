@@ -29,7 +29,7 @@ func TestGitHubRuntimeMutationRechecksAfterRepositoryResolution(t *testing.T) {
 		resolveRepoFn: func(context.Context, string, string) (*GitHubRepoRef, error) {
 			resolutions++
 			if revoke {
-				require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "editor"))
+				require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "viewer"))
 			}
 			return &GitHubRepoRef{Owner: "example", Name: "runtime", FullName: "example/runtime", HTMLURL: f.project.RepoURL}, nil
 		},
@@ -41,7 +41,7 @@ func TestGitHubRuntimeMutationRechecksAfterRepositoryResolution(t *testing.T) {
 	for _, name := range []string{"github_comment_on_issue", "github_add_issue_labels", "github_close_issue"} {
 		t.Run(name, func(t *testing.T) {
 			for _, lateRevocation := range []bool{false, true} {
-				require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "maintainer"))
+				require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "editor"))
 				revoke = lateRevocation
 				beforeWrites, beforeReads := writes, resolutions
 				_, err := handlers[name](caller, json.RawMessage(`{"issue_number":1,"body":"review","labels":["reviewed"]}`))

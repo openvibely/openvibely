@@ -18,6 +18,9 @@ func guardGitHubRuntimeActions(handlers map[string]chatcontrol.RuntimeActionHand
 	}
 	for name, handler := range handlers {
 		permission := authz.Manage
+		if githubContributorTool(name) {
+			permission = authz.Edit
+		}
 		switch name {
 		case "github_get_issue", "github_get_project_inbox", "github_is_actor_authorized", "github_list_existing_automation_issues":
 			permission = authz.View

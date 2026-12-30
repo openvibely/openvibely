@@ -34,8 +34,9 @@ func TestBindTaskRechecksRequiredRoleTransactionally(t *testing.T) {
 			actor := models.WithPrincipal(ctx, models.Principal{UserID: "runner", Role: "owner"})
 			var before int
 			require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM project_audit_events WHERE target_id=? AND action='task.run_as'`, task.ID).Scan(&before))
-			if kind == "ordinary" {
+			if kind == "ordinary" || kind == "merge" || kind == "goal-merge" {
 				require.NoError(t, identities.BindTask(actor, task.ID))
+				require.NoError(t, identities.RequireGitTask(actor, task.ID, ""))
 				return
 			}
 			moves := []persistence.ActiveLaneTaskMove{{ID: task.ID, ExpectedCategory: task.Category, ExpectedStatus: task.Status}}
