@@ -3778,7 +3778,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] body > .drawer > .drawer-content { position: relative; }
 				html[data-shell-frame]:not(.task-list-collapsed) #task-list-divider { display: block; position: absolute; left: calc(var(--task-list-width) - 4px); top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; z-index: 5; }
 				html[data-shell-frame][data-layout="floating"]:not(.task-list-collapsed) #task-list-divider { left: calc(var(--task-list-width) + var(--shell-gap) / 2 - 4px); top: 0; bottom: var(--shell-gap); }
-                html[data-shell-frame] body:has(> .task-list-hovercard:not([hidden])) #task-list-divider { z-index: 61; }
+				/* Keep the divider draggable without painting its hover highlight over the preview. */
+				html[data-shell-frame] body:has(> .task-list-hovercard:not([hidden])) #task-list-divider { z-index: 61; }
+				body:has(> .task-list-hovercard:not([hidden])) #task-list-divider:not(:focus-visible) { opacity: 0; cursor: default; }
 				#task-list-divider::before { content: ""; position: absolute; left: 1px; top: 0; bottom: 0; width: 6px; background: linear-gradient(to right, transparent, currentColor 50%, transparent); -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); opacity: 0; transition: opacity .18s ease; pointer-events: none; }
 				#task-list-divider::after { content: ""; position: absolute; left: 3.5px; top: 0; bottom: 0; width: 1px; background: currentColor; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); opacity: 0; transition: opacity .18s ease; pointer-events: none; }
 				#task-list-divider:hover::before, html.task-list-resizing #task-list-divider::before { opacity: .055; }
