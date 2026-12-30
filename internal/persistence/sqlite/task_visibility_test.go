@@ -290,3 +290,33 @@ func TestDisablingChainPreservesHiddenChildren(t *testing.T) {
 		require.Equal(t, models.StatusBlocked, task.Status)
 	}
 }
+
+func TestReorderPreservesAutoArchiveEligibility(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewTaskRepo(db, nil)
+	ctx := persistence.WithServerMaintenance(t.Context())
+	var ids []string
+	for i, title := range []string{"First", "Middle", "Last"} {
+		task := &models.Task{Title: title, ProjectID: "default", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+		require.NoError(t, repo.Create(ctx, task))
+		_, err := db.Exec(`UPDATE tasks SET display_order=?, updated_at=datetime('now','-8 days'), completed_at=datetime('now','-8 days') WHERE id=?`, i, task.ID)
+		require.NoError(t, err)
+		ids = append(ids, task.ID)
+	}
+	check := func(want ...string) {
+		t.Helper()
+		rows, err := repo.ListByProject(ctx, "default", string(models.CategoryCompleted))
+		require.NoError(t, err)
+		require.Len(t, rows, len(want))
+		for i, id := range want {
+			require.Equal(t, id, rows[i].ID)
+		}
+		eligible, err := repo.ListAutoArchiveCandidates(ctx, time.Now().UTC().Add(-7*24*time.Hour))
+		require.NoError(t, err)
+		require.Len(t, eligible, len(ids), "both dragged and displaced tasks must remain eligible")
+	}
+	require.NoError(t, repo.ReorderTask(ctx, ids[2], 0))
+	check(ids[2], ids[0], ids[1])
+	require.NoError(t, repo.ReorderTaskRelative(ctx, ids[2], ids[1], false, "default"))
+	check(ids...)
+}
