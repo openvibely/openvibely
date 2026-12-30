@@ -283,14 +283,18 @@ func verifyWebhookAuth(req *http.Request, secret string, body []byte) bool {
 }
 
 func extractStringField(payload map[string]interface{}, keys ...string) string {
+	var firstBlank string
 	for _, key := range keys {
-		if v, ok := payload[key]; ok {
-			if s, ok := v.(string); ok && s != "" {
-				return s
-			}
+		s, _ := payload[key].(string)
+		if strings.TrimSpace(s) != "" {
+			return s
+		}
+		// Preserve the original prompt spacing if every candidate is blank.
+		if firstBlank == "" {
+			firstBlank = s
 		}
 	}
-	return ""
+	return firstBlank
 }
 
 // webhookPlaceholderRe matches template placeholders with optional whitespace

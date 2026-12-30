@@ -3764,7 +3764,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.task-list-more:hover { background: oklch(var(--bc) / .07); color: oklch(var(--bc) / .85); }
 				.task-list-hovercard { position: fixed; z-index: 60; width: 300px; padding: 10px 12px; border-radius: 10px; border: 1px solid oklch(var(--bc) / .14); box-shadow: 0 8px 24px rgba(0,0,0,.25); max-width: calc(100vw - 16px); pointer-events: auto; }
                 .task-list-hovercard[hidden], #task-list-groups [hidden] { display: none !important; }
-                .task-list-hovercard::before { content: ""; position: absolute; right: 100%; width: var(--bridge); top: var(--row-y); height: var(--row-height); }
                 .task-list-hovercard-head strong { flex: 1; overflow-wrap: anywhere; }
                 /* The model picker stylesheet only mounts with a composer. */
                 :where(.task-list-hovercard) .ov-mp-star { padding: 6px 8px; font-size: 18px; line-height: 1; color: #939aaa; flex-shrink: 0; cursor: pointer; }
@@ -3780,6 +3779,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] body > .drawer > .drawer-content { position: relative; }
 				html[data-shell-frame]:not(.task-list-collapsed) #task-list-divider { display: block; position: absolute; left: calc(var(--task-list-width) - 4px); top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; z-index: 5; }
 				html[data-shell-frame][data-layout="floating"]:not(.task-list-collapsed) #task-list-divider { left: calc(var(--task-list-width) + var(--shell-gap) / 2 - 4px); top: 0; bottom: var(--shell-gap); }
+                html[data-shell-frame] body:has(> .task-list-hovercard:not([hidden])) #task-list-divider { z-index: 61; }
 				#task-list-divider::before { content: ""; position: absolute; left: 1px; top: 0; bottom: 0; width: 6px; background: linear-gradient(to right, transparent, currentColor 50%, transparent); -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); opacity: 0; transition: opacity .18s ease; pointer-events: none; }
 				#task-list-divider::after { content: ""; position: absolute; left: 3.5px; top: 0; bottom: 0; width: 1px; background: currentColor; -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask); opacity: 0; transition: opacity .18s ease; pointer-events: none; }
 				#task-list-divider:hover::before, html.task-list-resizing #task-list-divider::before { opacity: .055; }

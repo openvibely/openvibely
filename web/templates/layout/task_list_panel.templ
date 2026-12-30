@@ -990,6 +990,7 @@ templ TaskListPanel(currentProjectID string) {
 			divider.addEventListener('pointerdown', function(e) {
 				if (e.button !== 0) return;
 				e.preventDefault();
+                hideHoverCard();
 				drag = { id: e.pointerId, x: e.clientX, width: panel.getBoundingClientRect().width };
 				divider.setPointerCapture(e.pointerId);
 				root.classList.add('task-list-resizing');
@@ -1149,20 +1150,36 @@ templ TaskListPanel(currentProjectID string) {
 			hoverCard.setAttribute('aria-label', 'Task preview');
 			hoverCard.hidden = true;
 			document.body.appendChild(hoverCard);
-			var hoverTimer = null, hoverRow = null;
-			function hideHoverCard() {
-                clearTimeout(hoverTimer);
+            var hoverDismissTimer = null, hoverRow = null, hoverGap = null;
+            function keepPreview() {
+                document.removeEventListener('mousemove', trackPreviewGap);
+                clearTimeout(hoverDismissTimer);
+                hoverDismissTimer = null;
+            }
+            function hideHoverCard() {
+                keepPreview();
                 hoverRow?.removeAttribute('data-peek');
                 hoverRow = null;
                 hoverCard.hidden = true;
             }
-            function leavePreview() {
-                if (hoverCard.hidden) { hideHoverCard(); return; }
-                clearTimeout(hoverTimer);
-                hoverTimer = setTimeout(hideHoverCard, 120);
+            function trackPreviewGap(event) {
+                if (hoverGap && event.clientX >= hoverGap.left && event.clientX <= hoverGap.right &&
+                    event.clientY >= hoverGap.top && event.clientY <= hoverGap.bottom) {
+                    clearTimeout(hoverDismissTimer);
+                    hoverDismissTimer = null;
+                } else if (hoverDismissTimer === null) {
+                    hoverDismissTimer = setTimeout(hideHoverCard, 100);
+                }
             }
-            hoverCard.addEventListener('mouseenter', function() { clearTimeout(hoverTimer); });
+            function leavePreview(event) {
+                if (hoverCard.hidden) return;
+                // Watch only while crossing between the row and card. Leave the controls clickable.
+                document.addEventListener('mousemove', trackPreviewGap, {passive: true});
+                trackPreviewGap(event);
+            }
+            hoverCard.addEventListener('mouseenter', keepPreview);
             hoverCard.addEventListener('mouseleave', leavePreview);
+            document.addEventListener('mouseleave', hideHoverCard);
             document.addEventListener('keydown', function(event) { if (event.key === 'Escape') hideHoverCard(); });
             window.addEventListener('resize', hideHoverCard);
             hoverCard.addEventListener('click', function(event) {
@@ -1214,13 +1231,15 @@ templ TaskListPanel(currentProjectID string) {
 				hoverCard.style.left = Math.max(8, Math.min(panelRect.right, innerWidth - hoverCard.offsetWidth - 8)) + 'px';
                 hoverCard.style.top = top + 'px';
                 var bounds = hoverCard.getBoundingClientRect();
-                hoverCard.style.setProperty('--bridge', Math.max(0, bounds.left - r.right + 2) + 'px');
-                hoverCard.style.setProperty('--row-y', (r.top - bounds.top - hoverCard.clientTop) + 'px');
-                hoverCard.style.setProperty('--row-height', r.height + 'px');
+                // The divider can overlap the card's left padding in the floating layout.
+                hoverGap = bounds.left >= r.right ? {
+                    left: Math.floor(r.right), right: Math.ceil(Math.max(bounds.left, divider.getBoundingClientRect().right)),
+                    top: Math.min(r.top, bounds.top), bottom: Math.max(r.bottom, bounds.bottom)
+                } : null;
 			}
             window.addEventListener('task-list-titles-changed', function() {
                 if (searchMode === 'tasks' && searchInput.value.trim()) filter();
-                if (!hoverRow || hoverCard.hidden) return;
+                if (!hoverRow) return;
                 if (hoverRow.hidden || !hoverRow.isConnected) hideHoverCard();
                 else showHoverCard(hoverRow);
             });
@@ -1228,18 +1247,14 @@ templ TaskListPanel(currentProjectID string) {
                 var row = e.target.closest('[data-task-list-row]');
                 syncSplitHover(row);
                 if (window.isDragging) { hideHoverCard(); return; }
-				if (!row) { leavePreview(); return; }
-                if (row === hoverRow) {
-                    if (!hoverCard.hidden) clearTimeout(hoverTimer);
-                    return;
-                }
-                clearTimeout(hoverTimer);
+				if (!row) { leavePreview(e); return; }
+                keepPreview();
+                if (row === hoverRow) return;
                 hoverRow?.removeAttribute('data-peek');
                 hoverRow = row;
-                if (!hoverCard.hidden) showHoverCard(row);
-				else hoverTimer = setTimeout(function() { if (hoverRow === row && row.isConnected) showHoverCard(row); }, 450);
+                showHoverCard(row);
 			});
-			groups.addEventListener('mouseleave', function() { syncSplitHover(null); leavePreview(); });
+			groups.addEventListener('mouseleave', function(e) { syncSplitHover(null); leavePreview(e); });
 			groups.addEventListener('scroll', function(e) {
                 hideHoverCard();
                 if (e.target.matches('.task-list-rows')) {
