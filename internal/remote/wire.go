@@ -106,6 +106,8 @@ func errorCode(err error) (string, string) {
 		return "", ""
 	case errors.As(err, &role):
 		return "role:" + role.Role + ":" + string(role.Permission), err.Error()
+	case errors.Is(err, persistence.ErrGitHubReviewerMismatch):
+		return "github_reviewer_mismatch", err.Error()
 	case errors.Is(err, persistence.ErrProjectDenied):
 		return "denied", err.Error()
 	case errors.Is(err, persistence.ErrNotFound):
@@ -120,6 +122,8 @@ func errorCode(err error) (string, string) {
 
 func resultError(r Result) error {
 	switch {
+	case r.Code == "github_reviewer_mismatch":
+		return persistence.ErrGitHubReviewerMismatch
 	case r.Code == "denied":
 		return persistence.ErrProjectDenied
 	case r.Code == "not_found":
