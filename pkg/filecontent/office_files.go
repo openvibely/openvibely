@@ -809,12 +809,11 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 					}
 				}
 			}
-			if token.Name.Local == "rPrChange" || token.Name.Local == "tcPrChange" {
-				// Formatting revisions contain previous properties, not the current preview state.
+			switch token.Name.Local {
+			case "rPrChange", "pPrChange", "trPrChange", "tcPrChange":
+				// Formatting revisions contain the properties from before the change.
 				skipDepth = depth
 				continue
-			}
-			switch token.Name.Local {
 			case "tbl":
 				if err := appendBlock(); err != nil {
 					return DocumentPreview{}, true, err
