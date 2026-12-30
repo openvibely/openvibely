@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
@@ -93,6 +93,10 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				}
 				if r.URL.Path == "/conversation/model-options" {
 					_ = components.ComposerModelOptions(agents, "test").Render(ctx, w)
+					return
+				}
+				if r.URL.Path == "/chat/attachments" {
+					fmt.Fprint(w, `{"session_id":"ready","attachments":[{"filename":"notes.txt","size":5}]}`)
 					return
 				}
 				if r.URL.Path != "/chat" {
@@ -299,6 +303,24 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.evaluate(`var input=document.getElementById('shared-chat-input');input.value='Review ';
                             input.dispatchEvent(new Event('input',{bubbles:true}));'reset'`)
 					}
+					return
+				}
+				if mode == "attachment-reload" {
+					b.evaluate(`document.querySelector('#shared-chat-input').focus();'ready'`)
+					b.typeText("Review the attached notes")
+					b.evaluate(`const files = new DataTransfer();
+                        files.items.add(new File(['hello'], 'notes.txt', {type:'text/plain'}));
+                        const input = document.querySelector('#shared-chat-form input[type=file]');
+                        input.files = files.files;
+                        input.dispatchEvent(new Event('change', {bubbles:true}));'attached'`)
+					b.waitFor("upload complete", `document.querySelector('#shared-chat-form').elements.attachment_session_id.value`, "ready")
+					b.reload()
+					b.waitFor("attachment restored", `document.querySelector('#shared-chat-form [data-pending-attachment]')?.dataset.pendingAttachmentFilename || ''`, "notes.txt")
+					b.waitFor("composer ready", `String(document.querySelector('#shared-chat-composer')?.inert === false && document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending === 'false')`, "true")
+					require.Equal(t, "Review the attached notes", b.evaluate(`document.querySelector('#shared-chat-input').value`))
+					b.evaluate(`const editor = document.querySelector('#shared-chat-input');editor.focus();editor.setSelectionRange(editor.value.length,editor.value.length);'ready'`)
+					b.typeText(" today")
+					require.Equal(t, "Review the attached notes today", b.evaluate(`sessionStorage.getItem('openvibely-chat-draft-local-one')`))
 					return
 				}
 				if mode == "empty" {
