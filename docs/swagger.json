@@ -4125,6 +4125,9 @@
                     "description": "Optional: LLM config (model) to use; uses default if nil",
                     "type": "string"
                 },
+                "archived_at": {
+                    "type": "string"
+                },
                 "auto_merge": {
                     "type": "boolean"
                 },
@@ -4213,6 +4216,9 @@
                     "description": "Optional: references parent task for chaining or swarm grouping",
                     "type": "string"
                 },
+                "pinned": {
+                    "type": "boolean"
+                },
                 "priority": {
                     "type": "integer"
                 },
@@ -4221,6 +4227,9 @@
                 },
                 "prompt": {
                     "type": "string"
+                },
+                "restored_active": {
+                    "type": "boolean"
                 },
                 "status": {
                     "$ref": "#/definitions/models.TaskStatus"
@@ -4267,6 +4276,9 @@
                 "title": {
                     "type": "string"
                 },
+                "trashed_at": {
+                    "type": "string"
+                },
                 "updated_at": {
                     "type": "string"
                 },
@@ -4286,7 +4298,9 @@
                 "backlog",
                 "scheduled",
                 "chat",
-                "page_chat"
+                "page_chat",
+                "archive",
+                "trash"
             ],
             "x-enum-comments": {
                 "CategoryChat": "Internal category for chat messages (not displayed in UI)",
@@ -4298,7 +4312,9 @@
                 "",
                 "",
                 "Internal category for chat messages (not displayed in UI)",
-                "Internal category for page side-chat history"
+                "Internal category for page side-chat history",
+                "",
+                ""
             ],
             "x-enum-varnames": [
                 "CategoryActive",
@@ -4306,7 +4322,9 @@
                 "CategoryBacklog",
                 "CategoryScheduled",
                 "CategoryChat",
-                "CategoryPageChat"
+                "CategoryPageChat",
+                "LocationArchive",
+                "LocationTrash"
             ]
         },
         "models.TaskStatus": {

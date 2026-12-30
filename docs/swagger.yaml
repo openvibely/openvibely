@@ -1230,6 +1230,8 @@ definitions:
       agent_id:
         description: 'Optional: LLM config (model) to use; uses default if nil'
         type: string
+      archived_at:
+        type: string
       auto_merge:
         type: boolean
       auto_merge_on_goal_achieved:
@@ -1294,12 +1296,16 @@ definitions:
       parent_task_id:
         description: 'Optional: references parent task for chaining or swarm grouping'
         type: string
+      pinned:
+        type: boolean
       priority:
         type: integer
       project_id:
         type: string
       prompt:
         type: string
+      restored_active:
+        type: boolean
       status:
         $ref: '#/definitions/models.TaskStatus'
       swarm_children:
@@ -1329,6 +1335,8 @@ definitions:
         type: integer
       title:
         type: string
+      trashed_at:
+        type: string
       updated_at:
         type: string
       worktree_branch:
@@ -1344,6 +1352,8 @@ definitions:
     - scheduled
     - chat
     - page_chat
+    - archive
+    - trash
     type: string
     x-enum-comments:
       CategoryChat: Internal category for chat messages (not displayed in UI)
@@ -1355,6 +1365,8 @@ definitions:
     - ""
     - Internal category for chat messages (not displayed in UI)
     - Internal category for page side-chat history
+    - ""
+    - ""
     x-enum-varnames:
     - CategoryActive
     - CategoryCompleted
@@ -1362,6 +1374,8 @@ definitions:
     - CategoryScheduled
     - CategoryChat
     - CategoryPageChat
+    - LocationArchive
+    - LocationTrash
   models.TaskStatus:
     enum:
     - pending

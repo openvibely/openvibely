@@ -4127,6 +4127,9 @@ const docTemplate = `{
                     "description": "Optional: LLM config (model) to use; uses default if nil",
                     "type": "string"
                 },
+                "archived_at": {
+                    "type": "string"
+                },
                 "auto_merge": {
                     "type": "boolean"
                 },
@@ -4215,6 +4218,9 @@ const docTemplate = `{
                     "description": "Optional: references parent task for chaining or swarm grouping",
                     "type": "string"
                 },
+                "pinned": {
+                    "type": "boolean"
+                },
                 "priority": {
                     "type": "integer"
                 },
@@ -4223,6 +4229,9 @@ const docTemplate = `{
                 },
                 "prompt": {
                     "type": "string"
+                },
+                "restored_active": {
+                    "type": "boolean"
                 },
                 "status": {
                     "$ref": "#/definitions/models.TaskStatus"
@@ -4269,6 +4278,9 @@ const docTemplate = `{
                 "title": {
                     "type": "string"
                 },
+                "trashed_at": {
+                    "type": "string"
+                },
                 "updated_at": {
                     "type": "string"
                 },
@@ -4288,7 +4300,9 @@ const docTemplate = `{
                 "backlog",
                 "scheduled",
                 "chat",
-                "page_chat"
+                "page_chat",
+                "archive",
+                "trash"
             ],
             "x-enum-comments": {
                 "CategoryChat": "Internal category for chat messages (not displayed in UI)",
@@ -4300,7 +4314,9 @@ const docTemplate = `{
                 "",
                 "",
                 "Internal category for chat messages (not displayed in UI)",
-                "Internal category for page side-chat history"
+                "Internal category for page side-chat history",
+                "",
+                ""
             ],
             "x-enum-varnames": [
                 "CategoryActive",
@@ -4308,7 +4324,9 @@ const docTemplate = `{
                 "CategoryBacklog",
                 "CategoryScheduled",
                 "CategoryChat",
-                "CategoryPageChat"
+                "CategoryPageChat",
+                "LocationArchive",
+                "LocationTrash"
             ]
         },
         "models.TaskStatus": {
