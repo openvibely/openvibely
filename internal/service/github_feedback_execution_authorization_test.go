@@ -37,13 +37,19 @@ func TestGitHubFeedbackRuntimeRechecksExecutionAfterFetch(t *testing.T) {
 				}
 			}
 			require.NoError(t, f.stores.TaskPullRequests.Upsert(owner, &models.TaskPullRequest{TaskID: f.task.ID, PRNumber: 42, PRURL: f.project.RepoURL + "/pull/42", PRState: "open"}))
+			// A sender eligible for issue scans without a Run as mapping must
+			// neither enqueue feedback nor prevent later mapped reviews.
+			require.NoError(t, f.stores.GitHubAuth.UpsertAuthorizedActor(owner, &models.GitHubAuthorizedActor{GitHubLogin: "unmapped", Permission: "triage", AddedBy: "test"}))
 			fetches, wakeups := 0, 0
 			provider := &fakeGitHubIssueRuntimeProvider{listPRFeedbackFn: func(context.Context, *GitHubRepoRef, int) ([]GitHubPullRequestFeedback, error) {
 				fetches++
 				if mode == "fetch" {
 					require.NoError(t, f.stores.SlackAuth.DeleteForProject(owner, f.project.ID, entry.ID))
 				}
-				return []GitHubPullRequestFeedback{{ID: "feedback", Kind: "issue_comment", AuthorLogin: "reviewer", AuthorUserID: 123, Body: "Please revise"}}, nil
+				return []GitHubPullRequestFeedback{
+					{ID: "unmapped", Kind: "issue_comment", AuthorLogin: "unmapped", AuthorUserID: 124, Body: "Ignore"},
+					{ID: "feedback", Kind: "issue_comment", AuthorLogin: "reviewer", AuthorUserID: 123, Body: "Please revise"},
+				}, nil
 			}}
 			opts := githubIssueRuntimeOptions{WorkerSvc: worker, ProjectID: f.project.ID, TaskID: f.task.ID, ExecutionID: execution.ID, TaskRepo: f.taskRepo, ProjectRepo: f.stores.Projects, TaskPullRequestRepo: f.stores.TaskPullRequests, GitHubPRFeedbackRepo: f.stores.GitHubPRFeedback, GitHubAuthRepo: f.stores.GitHubAuth, GitHub: provider, AfterPRFeedbackForwarded: func(string) { wakeups++ }}
 			if mode == "transaction" || mode == "reviewer removed" || mode == "reviewer rebound" {

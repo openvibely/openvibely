@@ -118,6 +118,23 @@ func resolveReviewerIdentity(ctx context.Context, tx sqlExecutor, projectID, hos
 		return nil, persistence.ErrProjectDenied
 	}
 	b := &models.GitHubReviewerIdentity{ProjectID: projectID, Host: host, ExternalUserID: externalID}
+	rule, scoped, err := githubSenderPolicy(ctx, tx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if scoped {
+		// A blanket sender grant never supplies an application identity. Resolve
+		// only the administrator's exact, provider-verified Run as mapping.
+		if rule.Mode == "list" || rule.Mode == "all" {
+			for _, m := range rule.Members {
+				if m.ID == "@"+persistence.NormalizeGitHubLogin(login) && m.GitHubScope == host && m.GitHubID == externalID && m.RunAs != "" {
+					b.ActorID, b.ApplicationUserID = m.ID, m.RunAs
+					return b, nil
+				}
+			}
+		}
+		return nil, persistence.ErrProjectDenied
+	}
 	if err := tx.QueryRowContext(ctx, `SELECT b.actor_id,b.application_user_id,b.verified_by FROM github_reviewer_identities b JOIN github_authorized_actors a ON a.id=b.actor_id WHERE b.project_id=? AND b.host=? AND b.external_user_id=? AND lower(a.github_login)=? AND b.verified_by<>''`, projectID, host, externalID, persistence.NormalizeGitHubLogin(login)).Scan(&b.ActorID, &b.ApplicationUserID, &b.VerifiedBy); err != nil {
 		return nil, persistence.ErrProjectDenied
 	}
@@ -154,11 +171,14 @@ func requireReviewerIdentities(ctx context.Context, tx sqlExecutor, id string, e
 		return err
 	}
 	for _, s := range snapshots {
-		var valid bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM github_reviewer_identities b JOIN tasks t ON t.project_id=b.project_id WHERE t.id=? AND b.project_id=? AND b.actor_id=? AND b.host=? AND b.external_user_id=? AND b.application_user_id=? AND b.verified_by<>'')`, s.task, s.b.ProjectID, s.b.ActorID, s.b.Host, s.b.ExternalUserID, s.b.ApplicationUserID).Scan(&valid); err != nil {
-			return err
+		// Older snapshots reference the global actor row. Scoped snapshots
+		// carry the canonical @login and never create a global authorization.
+		var login string
+		if err := tx.QueryRowContext(ctx, `SELECT CASE WHEN substr(?1,1,1)='@' THEN ?1 ELSE (SELECT github_login FROM github_authorized_actors WHERE id=?1) END FROM tasks WHERE id=?2 AND project_id=?3`, s.b.ActorID, s.task, s.b.ProjectID).Scan(&login); err != nil {
+			return persistence.ErrProjectDenied
 		}
-		if !valid {
+		live, err := resolveReviewerIdentity(ctx, tx, s.b.ProjectID, s.b.Host, s.b.ExternalUserID, login)
+		if err != nil || live.ApplicationUserID != s.b.ApplicationUserID || (live.ActorID != s.b.ActorID && live.ActorID != "@"+persistence.NormalizeGitHubLogin(login)) {
 			return persistence.ErrProjectDenied
 		}
 		if _, err := authorizeExecutionActor(ctx, tx, s.task, s.b.ApplicationUserID); err != nil {

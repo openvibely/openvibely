@@ -104,12 +104,19 @@ func setChannelSettingsViewport(b *composerFocusCDP, width int) {
 	b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 760, "deviceScaleFactor": 1, "mobile": width < 500}, nil)
 }
 
+// The shell switches navigation modes on resize. Wait for that layout before
+// measuring the Permissions toolbar or opening a sender popover.
+func setPermissionsViewport(b *composerFocusCDP, width int) {
+	setChannelSettingsViewport(b, width)
+	b.evaluateAwait(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve('resized'))))`)
+}
+
 func TestBrowserFunctional_ChannelPermissionsBulkLayout(t *testing.T) {
 	runComposerFocusCDP(t, chatNavigationChromePath(t), serveChannelSettingsFixture(t)+"/channels/permissions?project_id=first", "bulk-layout", func(b *composerFocusCDP) {
 		b.waitFor("permissions", `String(!!document.querySelector('.cp-field'))`, "true")
 		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(2)').click(); 'inbound'`)
 		for _, width := range []int{1280, 768, 375, 320} {
-			setChannelSettingsViewport(b, width)
+			setPermissionsViewport(b, width)
 			assert.Equal(t, "ok", b.evaluate(`(()=>{
 				const q=s=>document.querySelector('[data-permissions] '+s),box=()=>q('.cp-check').getBoundingClientRect(),initial=box();
 				q('.cp-check').click();

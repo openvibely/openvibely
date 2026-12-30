@@ -36,7 +36,7 @@ func requireInputProvenance(ctx context.Context, tx sqlExecutor, inputID string)
 	}
 	if models.RequiredReviewerIdentity(ctx) {
 		var missing bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM github_reviewer_input_provenance p WHERE p.input_id=? AND NOT EXISTS(SELECT 1 FROM github_reviewer_input_identities i JOIN github_authorized_actors a ON a.id=i.actor_id WHERE i.input_id=p.input_id AND lower(a.github_login)=p.reviewer_login))`, inputID).Scan(&missing)
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM github_reviewer_input_provenance p WHERE p.input_id=? AND NOT EXISTS(SELECT 1 FROM github_reviewer_input_identities i LEFT JOIN github_authorized_actors a ON a.id=i.actor_id WHERE i.input_id=p.input_id AND (lower(a.github_login)=p.reviewer_login OR i.actor_id='@'||p.reviewer_login)))`, inputID).Scan(&missing)
 		if err != nil {
 			return err
 		}
@@ -51,18 +51,7 @@ func requireInputProvenance(ctx context.Context, tx sqlExecutor, inputID string)
 	if err := requireSlackInput(ctx, tx, inputID); err != nil {
 		return err
 	}
-	var revoked bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
- SELECT 1 FROM github_reviewer_input_provenance f
- WHERE f.input_id=? AND NOT EXISTS (
- SELECT 1 FROM github_authorized_actors a WHERE lower(a.github_login)=f.reviewer_login
- ))`, inputID).Scan(&revoked); err != nil {
-		return err
-	}
-	if revoked {
-		return persistence.ErrProjectDenied
-	}
-	return nil
+	return requireGitHubSenders(ctx, tx, inputID, false)
 }
 
 // copyReviewerInput records all reviewers consumed by the execution independently
@@ -79,7 +68,7 @@ func copyReviewerInput(ctx context.Context, tx sqlExecutor, inputID, executionID
 func requireReviewerExecution(ctx context.Context, tx sqlExecutor, executionID string) error {
 	if models.RequiredReviewerIdentity(ctx) {
 		var missing bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM github_reviewer_execution_provenance p WHERE p.execution_id=? AND NOT EXISTS(SELECT 1 FROM github_reviewer_execution_identities i JOIN github_authorized_actors a ON a.id=i.actor_id WHERE i.execution_id=p.execution_id AND lower(a.github_login)=p.reviewer_login))`, executionID).Scan(&missing)
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM github_reviewer_execution_provenance p WHERE p.execution_id=? AND NOT EXISTS(SELECT 1 FROM github_reviewer_execution_identities i LEFT JOIN github_authorized_actors a ON a.id=i.actor_id WHERE i.execution_id=p.execution_id AND (lower(a.github_login)=p.reviewer_login OR i.actor_id='@'||p.reviewer_login)))`, executionID).Scan(&missing)
 		if err != nil {
 			return err
 		}
@@ -91,15 +80,40 @@ func requireReviewerExecution(ctx context.Context, tx sqlExecutor, executionID s
 	if err := requireReviewerIdentities(ctx, tx, executionID, true); err != nil {
 		return err
 	}
-	var revoked bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
- SELECT 1 FROM github_reviewer_execution_provenance p WHERE p.execution_id=? AND NOT EXISTS (
- SELECT 1 FROM github_authorized_actors a WHERE lower(a.github_login)=p.reviewer_login
- ))`, executionID).Scan(&revoked); err != nil {
+	return requireGitHubSenders(ctx, tx, executionID, true)
+}
+
+func requireGitHubSenders(ctx context.Context, tx sqlExecutor, id string, execution bool) error {
+	query := `SELECT i.project_id,p.reviewer_login FROM github_reviewer_input_provenance p JOIN thread_inputs i ON i.id=p.input_id WHERE p.input_id=?`
+	if execution {
+		query = `SELECT t.project_id,p.reviewer_login FROM github_reviewer_execution_provenance p JOIN executions e ON e.id=p.execution_id JOIN tasks t ON t.id=e.task_id WHERE p.execution_id=?`
+	}
+	rows, err := tx.QueryContext(ctx, query, id)
+	if err != nil {
 		return err
 	}
-	if revoked {
-		return persistence.ErrProjectDenied
+	var project string
+	var logins []string
+	for rows.Next() {
+		var login string
+		if err := rows.Scan(&project, &login); err != nil {
+			rows.Close()
+			return err
+		}
+		logins = append(logins, login)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, login := range logins {
+		_, ok, err := githubSender(ctx, tx, project, login)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return persistence.ErrProjectDenied
+		}
 	}
 	return nil
 }

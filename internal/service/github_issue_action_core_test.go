@@ -78,13 +78,13 @@ type fakeGitHubIssueAuthorizationStore struct {
 	authorized map[string]bool
 }
 
-func (fakeGitHubIssueAuthorizationStore) ListAuthorizedInboxAssignees(context.Context) ([]models.GitHubAuthorizedActor, error) {
+func (fakeGitHubIssueAuthorizationStore) ListAuthorizedInboxAssignees(context.Context, string) ([]models.GitHubAuthorizedActor, error) {
 	return []models.GitHubAuthorizedActor{{GitHubLogin: " Alice "}}, nil
 }
 func (fakeGitHubIssueAuthorizationStore) GetEnabledProjectInbox(context.Context, string) (*models.GitHubProjectInbox, error) {
 	return &models.GitHubProjectInbox{GitHubLogin: "legacy", Enabled: true}, nil
 }
-func (f fakeGitHubIssueAuthorizationStore) IsActorAuthorized(_ context.Context, login string) (bool, error) {
+func (f fakeGitHubIssueAuthorizationStore) IsProjectActorAuthorized(_ context.Context, _ string, login string) (bool, error) {
 	if f.authorized == nil {
 		return true, nil
 	}

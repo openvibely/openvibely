@@ -44,9 +44,9 @@ type GitHubIssueActionProvider interface {
 }
 
 type GitHubIssueAuthorizationStore interface {
-	ListAuthorizedInboxAssignees(ctx context.Context) ([]models.GitHubAuthorizedActor, error)
+	ListAuthorizedInboxAssignees(ctx context.Context, projectID string) ([]models.GitHubAuthorizedActor, error)
 	GetEnabledProjectInbox(ctx context.Context, projectID string) (*models.GitHubProjectInbox, error)
-	IsActorAuthorized(ctx context.Context, githubLogin string) (bool, error)
+	IsProjectActorAuthorized(ctx context.Context, projectID, githubLogin string) (bool, error)
 }
 
 type GitHubIssueActionDecoder func(input json.RawMessage, dst any) error
@@ -105,7 +105,7 @@ func (c *GitHubIssueActionCore) ExecuteGetProjectInbox(ctx context.Context, _ js
 	if c.auth == nil {
 		return "", fmt.Errorf("github auth repository unavailable")
 	}
-	actors, err := c.auth.ListAuthorizedInboxAssignees(ctx)
+	actors, err := c.auth.ListAuthorizedInboxAssignees(ctx, c.projectID)
 	if err != nil {
 		return "", err
 	}
@@ -134,7 +134,7 @@ func (c *GitHubIssueActionCore) ExecuteIsActorAuthorized(ctx context.Context, in
 	if login == "" {
 		return "", fmt.Errorf("github_login is required")
 	}
-	authorized, err := c.auth.IsActorAuthorized(ctx, login)
+	authorized, err := c.auth.IsProjectActorAuthorized(ctx, c.projectID, login)
 	if err != nil {
 		return "", err
 	}
@@ -353,7 +353,7 @@ func (c *GitHubIssueActionCore) requireAuthorizedAssignee(ctx context.Context, a
 	if c.auth == nil {
 		return fmt.Errorf("github auth repository unavailable")
 	}
-	authorized, err := c.auth.IsActorAuthorized(ctx, assignee)
+	authorized, err := c.auth.IsProjectActorAuthorized(ctx, c.projectID, assignee)
 	if err != nil {
 		return err
 	}

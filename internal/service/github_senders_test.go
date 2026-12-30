@@ -1,0 +1,156 @@
+package service
+
+import (
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/stretchr/testify/require"
+)
+
+func TestGitHubSenderPreviewSaveAndInheritance(t *testing.T) {
+	ctx, env, _, _, _, _, _, p, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	r.ConfigureConnections(db, nil, db.Authorize)
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	g := personalServiceForTest(t)
+	g.SetChannelMessageRouter(r)
+	r.OpenNative(nil, g, "")
+	answer := `{"login":"Jim","id":256}`
+	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		body, code := `{"login":"owner"}`, 200
+		switch req.URL.Path {
+		case "/user":
+		case "/user/emails":
+			body = `[]`
+		case "/users/jim":
+			require.Contains(t, []string{"Bearer synthetic", "Bearer second"}, req.Header.Get("Authorization"))
+			body = answer
+		case "/users/missing":
+			code = 404
+		default:
+			t.Fatalf("unexpected request %s", req.URL.Path)
+		}
+		return &http.Response{StatusCode: code, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	require.NoError(t, g.SaveGitHubChannel(ctx, GitHubChannel{Name: "eng", Mode: "pat"}, "synthetic", false))
+	c := g.GitHubChannels(ctx, p.ID)[0]
+	require.NoError(t, db.Assign(ctx, p.ID, c.ID, true, true, 0))
+	require.NoError(t, env.GitHubAuth.UpsertAuthorizedActor(ctx, &models.GitHubAuthorizedActor{GitHubLogin: "alice", DisplayName: "Alice"}))
+	const key = "inbound.sender"
+	version := ""
+	edit := func(save bool, edits ...channel.Edit) (channel.Snapshot, error) {
+		rows, err := r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github", Version: version, Edits: edits}}, save)
+		if err != nil {
+			return channel.Snapshot{}, err
+		}
+		return rows[0], nil
+	}
+	apply := func(save bool, edits ...channel.Edit) channel.Snapshot {
+		t.Helper()
+		row, err := edit(save, edits...)
+		require.NoError(t, err)
+		version = row.Version
+		return row
+	}
+	row := apply(false)
+	require.True(t, row.RequireRunAs)
+	require.Len(t, row.Accounts, 1)
+	require.Equal(t, []channel.Member{{ID: "@alice"}}, row.Defaults[key].Members)
+	add := channel.Edit{Field: key, Op: "add", IDs: []string{""}, Members: []channel.Member{{ID: "@Jim", RunAs: models.BootstrapUserID}}}
+	preview := apply(false, add)
+	require.Equal(t, int64(256), preview.Defaults[key].Members[1].GitHubID)
+	require.Equal(t, row.Version, preview.Version)
+	require.Equal(t, row.Defaults, apply(false).Defaults)
+	add.Members[0].GitHubID = 256
+	answer = `{"login":"jim","id":257}`
+	_, err := edit(true, add)
+	require.ErrorIs(t, err, channel.ErrConflict)
+	answer = `{"login":"other","id":256}`
+	_, err = edit(true, add)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	answer = `{"login":"jim","id":256}`
+	missing := channel.Edit{Field: key, Op: "add", IDs: []string{c.ID}, Members: []channel.Member{{ID: "missing"}}}
+	_, err = edit(true, add, missing)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	require.Equal(t, row.Version, apply(false).Version)
+	saved := apply(true, add)
+	require.Equal(t, saved.Version, apply(false).Version)
+	require.True(t, saved.Accounts[0].Values[key].InheritsList)
+	assignees, err := env.GitHubAuth.ListAuthorizedInboxAssignees(ctx, p.ID)
+	require.NoError(t, err)
+	require.Len(t, assignees, 2)
+	require.Equal(t, "Alice", assignees[0].DisplayName)
+	require.Equal(t, "jim", assignees[1].GitHubLogin)
+	check := func(login string, want bool) {
+		t.Helper()
+		ok, err := env.GitHubAuth.IsProjectActorAuthorized(ctx, p.ID, login)
+		require.NoError(t, err)
+		require.Equal(t, want, ok)
+	}
+	check("@JIM", true)
+	check("other", false)
+	change := channel.Edit{Field: key, Op: "mode", IDs: []string{c.ID}, Mode: "off"}
+	apply(true, change)
+	check("jim", false)
+	check("alice", false)
+	change.Mode = "all"
+	apply(true, change)
+	check("other", true)
+	change.Mode = ""
+	change.Op = "defaults"
+	apply(true, change)
+	check("jim", true)
+	check("other", false)
+	change.Op = "remove"
+	change.Members = []channel.Member{{ID: "alice"}}
+	apply(true, change)
+	check("alice", false)
+	change.Op = "reset_list"
+	change.Members = nil
+	apply(true, change)
+	check("alice", true)
+	// A second assignment changes the expected version. An explicit bulk
+	// replacement must be confirmed and validate against both credentials.
+	require.NoError(t, g.SaveGitHubChannel(ctx, GitHubChannel{Name: "QA", Mode: "pat"}, "second", false))
+	var second string
+	for _, account := range g.GitHubChannels(ctx, p.ID) {
+		if account.Name == "QA" {
+			second = account.ID
+		}
+	}
+	require.NotEmpty(t, second)
+	require.NoError(t, db.Assign(ctx, p.ID, second, true, false, 0))
+	_, err = edit(true, add)
+	require.ErrorIs(t, err, channel.ErrConflict)
+	require.Len(t, apply(false).Accounts, 2)
+	bulk := add
+	bulk.IDs = []string{c.ID, second}
+	bulk.Op = "replace"
+	_, err = edit(true, bulk)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	bulk.Confirm = true
+	result := apply(true, bulk)
+	for _, account := range result.Accounts {
+		require.Equal(t, 1, account.Values[key].Count)
+		require.False(t, account.Values[key].InheritsList)
+	}
+	check("alice", false)
+	apply(true, channel.Edit{IDs: bulk.IDs, Field: key, Op: "defaults"})
+	check("alice", true)
+	r.native.db.SetEmailAuthOff(true)
+	require.False(t, apply(false).RequireRunAs)
+	_, err = edit(true, add)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	add.Members[0].RunAs = ""
+	add.Op = "replace"
+	apply(true, add)
+	check("jim", true)
+	check("alice", false)
+	_, err = env.GitHubAuth.ResolveReviewerIdentity(ctx, p.ID, "github.com", 256, "jim")
+	require.Error(t, err)
+}
