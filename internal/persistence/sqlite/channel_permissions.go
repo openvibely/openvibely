@@ -177,6 +177,7 @@ func policyVersion(project string, s channel.Snapshot, all []channel.AccountPoli
 func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot, bindings string) error {
 	const key = "inbound.sender"
 	github := snap.Provider == "github"
+	managedX := snap.Provider == "x" && snap.DirectMembers
 	if snap.Provider == "email" || (channel.IsBot(snap.Provider) && snap.DirectMembers && !snap.RequireRunAs) {
 		return nil
 	}
@@ -201,7 +202,7 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 		v := a.Values[key]
 		// Prior X verification was independent of the configured access list.
 		// Show active Allow all identities so they can be removed in Permissions.
-		if snap.Provider == "x" && snap.DirectMembers && v.Mode == "all" {
+		if managedX && v.Mode == "all" {
 			v.Members = slices.Clip(v.Members)
 			for _, row := range rows {
 				if row[0] == a.ID && !slices.ContainsFunc(v.Members, func(m channel.Member) bool { return m.ID == row[1] }) {
@@ -235,7 +236,7 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 	}
 	// Defaults require verification on every account inheriting the list.
 	for _, m := range defaults.Members {
-		if (!inherited && !github) || staleDefaults[m.ID] {
+		if (!inherited && !github && !managedX) || staleDefaults[m.ID] {
 			defaults.UnverifiedIDs = append(defaults.UnverifiedIDs, m.ID)
 		}
 	}

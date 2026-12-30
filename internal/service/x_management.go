@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -372,6 +373,27 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		return m, x.db.RecordMember(ctx, o, in.Field, m, false)
 	}
 	return nil, channel.ErrUnavailable
+}
+
+func (x *XAccounts) validatePermissionUser(ctx context.Context, project string, a channel.AccountPolicy, field, id string, save bool) error {
+	if !xNumeric.MatchString(id) {
+		return channel.ErrInvalidPolicy
+	}
+	if save && !a.Enabled {
+		return fmt.Errorf("%w. Enable the X account %s before verifying users.", channel.ErrInvalidPolicy, a.XAccount)
+	}
+	// Add resolves handles once. Replaying a draft must not spend X API
+	// budget on every menu edit. Save checks the immutable ID again.
+	if save {
+		_, err := x.Manage(ctx, project, XManage{Operation: "lookup_member", Connection: a.ID, Revision: a.Revision, Field: field, Handle: id})
+		if errors.Is(err, channel.ErrConflict) {
+			return err
+		}
+		if err != nil {
+			return fmt.Errorf("%w. Could not verify X user %s. Check the account and its request limits.", channel.ErrInvalidPolicy, id)
+		}
+	}
+	return nil
 }
 
 // Rotation is explicit. Connecting a new account must never silently change

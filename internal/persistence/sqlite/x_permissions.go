@@ -59,6 +59,10 @@ func applyXList(ctx context.Context, q sqlExecutor, project string, s channel.Sn
 			continue
 		}
 		if len(targets) == 0 {
+			// A proof with no connection validates only the project default.
+			if id == "" && channel.HasBotProof(ctx, channel.BotProof{Field: e.Field, ID: m.ID, Revision: s.Revision}) {
+				continue
+			}
 			return fmt.Errorf("%w. Select an X account to verify this list.", channel.ErrInvalidPolicy)
 		}
 		for _, a := range targets {
