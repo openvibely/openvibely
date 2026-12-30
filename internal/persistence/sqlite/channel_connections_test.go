@@ -133,9 +133,13 @@ func TestChannelSenderSelectionIgnoresDisabledAccounts(t *testing.T) {
 	store := NewChannelStore(db)
 	add := func(id string, enabled, def bool) {
 		t.Helper()
-		c := channel.Connection{ID: id, Provider: "x", Account: id, Scope: "app", OwnerKind: "organization", OwnerID: "default", CredentialRef: "fixture", Enabled: enabled}
+		c := channel.Connection{ID: id, Provider: "x", Account: id, Scope: "app", OwnerKind: "organization", OwnerID: "default", CredentialRef: "fixture", Enabled: true}
 		require.NoError(t, store.Save(ctx, c, 0))
 		require.NoError(t, store.Assign(ctx, project.ID, id, true, def, 0))
+		if !enabled {
+			c.Enabled = false
+			require.NoError(t, store.Save(ctx, c, 1))
+		}
 	}
 	check := func(requested, want string) {
 		t.Helper()

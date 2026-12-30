@@ -94,7 +94,6 @@ type XStore interface {
 	XGap(context.Context, channel.Connection) error
 	XLimit(context.Context, string, string, string, int64) error
 	XLimits(context.Context, string, string) (map[string]int64, error)
-	XAssignedProjects(context.Context, string) ([]string, error)
 	XProblem(context.Context, XGrant, string) error
 	XReserveWrite(context.Context, channel.Connection, XWrite) error
 	XFinishWrite(context.Context, string, XWrite, string) error

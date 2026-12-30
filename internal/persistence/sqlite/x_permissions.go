@@ -79,14 +79,15 @@ func applyXList(ctx context.Context, q sqlExecutor, project string, s channel.Sn
 
 // A project identity can receive mentions on several accounts. Check the final
 // selection together so a bulk reassignment is an atomic change.
-func syncXLists(ctx context.Context, q sqlExecutor, project string, s channel.Snapshot, before, after channel.Document, audit map[string][]string, edits []channel.Edit, bindings string) error {
+func syncXLists(ctx context.Context, q sqlExecutor, project string, accounts []channel.AccountPolicy, before, after channel.Document, audit map[string][]string, edits []channel.Edit, bindings string) error {
 	var verified [][3]string
 	if err := json.Unmarshal([]byte(bindings), &verified); err != nil {
 		return err
 	}
 	touched := map[string]bool{}
-	for _, a := range s.Accounts {
-		for key, f := range s.Fields {
+	fields := channel.Fields("x")
+	for _, a := range accounts {
+		for key, f := range fields {
 			if !f.List {
 				continue
 			}
@@ -124,6 +125,9 @@ func syncXLists(ctx context.Context, q sqlExecutor, project string, s channel.Sn
 						touched[m.ID] = false
 					}
 				}
+			}
+			if !a.Enabled {
+				continue
 			}
 			for _, m := range current {
 				// The OAuth grant already establishes the only valid receiving and

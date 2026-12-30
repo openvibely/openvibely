@@ -83,6 +83,10 @@ func (h *Handler) manageNativeChannel(c echo.Context) error {
 		}
 	}
 	if err := h.channelMessageRouter.ManageNative(ctx, project, op); err != nil {
+		if errors.Is(err, service.ErrBotListVerification) {
+			setHTMXToastWithOptionsAndTriggers(c, err.Error(), "warning", "", "", "", "", "", map[string]any{channelsRefreshTrigger: true})
+			return c.NoContent(http.StatusOK)
+		}
 		if errors.Is(err, service.ErrMailboxPassword) || errors.Is(err, service.ErrMailboxInterval) || errors.Is(err, service.ErrMailboxSMTP) || errors.Is(err, service.ErrMailboxSettingsUnreadable) {
 			return c.String(http.StatusUnprocessableEntity, err.Error())
 		}

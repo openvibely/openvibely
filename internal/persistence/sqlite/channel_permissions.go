@@ -119,8 +119,8 @@ func channelRoleAllows(ctx context.Context, q sqlExecutor, project, user string,
 }
 
 func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, map[string]bool, error) {
-	// Disconnect keeps the assignment for reconnect but clears credentials.
-	// A paused account still has its grant and participates in inherited lists.
+	// Keep paused assignments in the version and ownership checks. Only live
+	// accounts participate in edits and provider lookups.
 	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id,c.scope,CASE WHEN c.provider='x' AND c.credential_ref='x_grants' THEN c.account ELSE '' END
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0
@@ -464,9 +464,12 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			// Keep every assignment in the version, but expose only editable rows.
 			var accounts []channel.AccountPolicy
 			for _, a := range all {
-				if !denied[a.ID] {
+				if a.Enabled && !denied[a.ID] {
 					accounts = append(accounts, a)
 				}
+			}
+			if len(accounts) == 0 {
+				return channel.ErrUnavailable
 			}
 			snap := channel.Snapshot{Provider: provider, CanEditDefaults: len(denied) == 0, Accounts: accounts, Revision: rev, Fields: channel.Fields(provider), Changed: []string{}}
 			var managedBot bool
@@ -554,7 +557,12 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			}
 			audit := map[string][]string{}
 			if managedX && len(change.Edits) > 0 {
-				if err := syncXLists(ctx, q, project, snap, before, d, audit, change.Edits, bindings); err != nil {
+				// Include paused accounts only for revocations inherited from Defaults.
+				syncAccounts := accounts
+				if snap.CanEditDefaults {
+					syncAccounts = all
+				}
+				if err := syncXLists(ctx, q, project, syncAccounts, before, d, audit, change.Edits, bindings); err != nil {
 					return err
 				}
 			}
