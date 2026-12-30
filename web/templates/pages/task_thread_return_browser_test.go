@@ -194,11 +194,13 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
  }
  async function switchTo(id){
   document.querySelector('[data-project-tab="'+id+'"]').click();
-  const deadline=performance.now()+5000;
+  let deadline=performance.now()+5000;
   while(new URLSearchParams(location.search).get('project_id')!==id||window.openVibelyProtectedProjectID){
    if(performance.now()>deadline)throw Error('Project switch did not finish: '+id);
    await paint();
   }
+  // Navigation and transcript hydration are separate asynchronous phases.
+  deadline=performance.now()+5000;
   while(!messages() || messages().hasAttribute('data-transcript-hydrating')){
    if(performance.now()>deadline)throw Error('Transcript did not become ready: '+id);
    await paint();
@@ -287,7 +289,7 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
    return renderVisible.apply(this,args);
   };
   document.querySelector('[data-project-tab="one"]').click();
-  const deadline=performance.now()+5000;
+  let deadline=performance.now()+5000;
   try {
    while(!document.querySelector('[data-thread-refresh-preview]')){
     if(performance.now()>deadline)throw Error('Missing preview during blocked hydration');
@@ -297,12 +299,14 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
    const departingRail=document.querySelector('[data-thread-rail-preview]');
    if(!` + earlierJS + `&&!departingRail)throw Error('Missing rail during blocked hydration');
    document.querySelector('[data-project-tab="two"]').click();
+   deadline=performance.now()+5000;
    while(new URLSearchParams(location.search).get('project_id')!=='two'||window.openVibelyProtectedProjectID){
     if(performance.now()>deadline)throw Error('Could not leave hydrating thread');
     await paint();
    }
    if(departingPreview.isConnected||departingRail?.isConnected)throw Error('Navigation retained stale preview');
   } finally {release();}
+  deadline=performance.now()+5000;
   while(document.querySelector('[data-thread-refresh-preview]')){
    if(performance.now()>deadline)throw Error('Destination preview did not finish');
    await paint();
