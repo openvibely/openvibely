@@ -134,45 +134,81 @@ func ChannelPermissionsContent(projects []models.Project, project string) templ.
 				}
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</select></label></div><template data-users>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</select></label></div><template data-x-users>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		for _, u := range models.SenderOptions(ctx).XUsers {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "<span data-user=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var6 string
+			templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(u.UserID).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/channel_permissions.templ`, Line: 79, Col: 30}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var7 string
+			templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinStringErrs(u.DisplayName + " (" + u.Username + ")")
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/channel_permissions.templ`, Line: 79, Col: 68}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var7))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "</span>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "</template><template data-users>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, u := range models.SenderOptions(ctx).Users {
 			if !u.Disabled {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "<span data-user=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<span data-user=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var6 string
-				templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(u.UserID).Resolve(ctx)
+				var templ_7745c5c3_Var8 string
+				templ_7745c5c3_Var8, templ_7745c5c3_Err = templruntime.NewAttributeExpression(u.UserID).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/channel_permissions.templ`, Line: 80, Col: 31}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/channel_permissions.templ`, Line: 85, Col: 31}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "\">")
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var8)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var7 string
-				templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinStringErrs(u.DisplayName + " (" + u.Username + ")")
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/channel_permissions.templ`, Line: 80, Col: 69}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var7))
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "</span>")
+				var templ_7745c5c3_Var9 string
+				templ_7745c5c3_Var9, templ_7745c5c3_Err = templ.JoinStringErrs(u.DisplayName + " (" + u.Username + ")")
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/channel_permissions.templ`, Line: 85, Col: 69}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var9))
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "</span>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "</template><div class=\"cp-tabs\" role=\"group\" aria-label=\"Category\"><button>Actions</button><button>Inbound</button><button>Outbound</button></div><div class=\"cp-tools\" data-normal><div class=\"join\" role=\"group\" aria-label=\"Permission view\"><button class=\"join-item btn btn-sm\">Accounts</button><button class=\"join-item btn btn-sm\">Defaults</button></div><input type=\"search\" class=\"input input-sm input-bordered\" aria-label=\"Search\"> <button class=\"btn btn-sm\" data-filters>Filters</button> <select class=\"select select-bordered select-sm\" aria-label=\"Sort\" data-sort><option>Name A–Z</option><option>Name Z–A</option><option>Channel type</option></select> <span data-count></span></div><div class=\"cp-tools\" role=\"group\" aria-label=\"Bulk editing\" data-bulk hidden></div><div data-table role=\"table\" aria-label=\"Permissions\"></div><div class=\"cp-line justify-end mt-3\" data-pages></div><div class=\"settings-footer\"><span role=\"alert\" class=\"text-error\"></span><span role=\"status\"></span><button class=\"btn btn-sm btn-ghost\" data-cancel hidden>Cancel</button><button class=\"btn btn-sm btn-primary\" data-save hidden>Save changes</button></div><div popover=\"auto\" class=\"cp-popup ov-menu\" role=\"dialog\" aria-label=\"Permission settings\"></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "</template><div class=\"cp-tabs\" role=\"group\" aria-label=\"Category\"><button>Actions</button><button>Inbound</button><button>Outbound</button></div><div class=\"cp-tools\" data-normal><div class=\"join\" role=\"group\" aria-label=\"Permission view\"><button class=\"join-item btn btn-sm\">Accounts</button><button class=\"join-item btn btn-sm\">Defaults</button></div><input type=\"search\" class=\"input input-sm input-bordered\" aria-label=\"Search\"> <button class=\"btn btn-sm\" data-filters>Filters</button> <select class=\"select select-bordered select-sm\" aria-label=\"Sort\" data-sort><option>Name A–Z</option><option>Name Z–A</option><option>Channel type</option></select> <span data-count></span></div><div class=\"cp-tools\" role=\"group\" aria-label=\"Bulk editing\" data-bulk hidden></div><div data-table role=\"table\" aria-label=\"Permissions\"></div><div class=\"cp-line justify-end mt-3\" data-pages></div><div class=\"settings-footer\"><span role=\"alert\" class=\"text-error\"></span><span role=\"status\"></span><button class=\"btn btn-sm btn-ghost\" data-cancel hidden>Cancel</button><button class=\"btn btn-sm btn-primary\" data-save hidden>Save changes</button></div><div popover=\"auto\" class=\"cp-popup ov-menu\" role=\"dialog\" aria-label=\"Permission settings\"></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -180,7 +216,7 @@ func ChannelPermissionsContent(projects []models.Project, project string) templ.
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

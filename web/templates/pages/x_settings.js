@@ -18,50 +18,6 @@
     generation = 0,
     selectedCard;
   const assignments = new Map();
-  const authors = $('[data-x-authors]'), authorForm = authors.querySelector('form'),
-    authorList = $('[data-x-author-list]'), savedAuthors = Array.from(authorList.children);
-  const added = new Map(), removed = new Set();
-  function drawAuthors() {
-    const rows = savedAuthors.filter((row) => row.dataset.xAuthorizedProjectId === project.value &&
-      !removed.has(row.dataset.xAuthorizedUserId));
-    for (const a of added.values()) {
-      const row = document.createElement('div');
-      row.className = 'flex flex-wrap items-center justify-between rounded-box bg-base-200 px-3 py-2';
-      row.dataset.xUserId = a.XUserID;
-      const label = document.createElement('span');
-      label.style.overflowWrap = 'anywhere';
-      label.textContent = (a.Username ? `@${a.Username} ` : '') + `ID ${a.XUserID}` +
-        (a.ApplicationUserID ? ` · Run as ${a.ApplicationUserID}` : '');
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'btn btn-ghost btn-xs text-error';
-      button.textContent = 'Delete';
-      row.append(label, button);
-      rows.push(row);
-    }
-    authorList.replaceChildren(...rows);
-    authors.querySelector('p').hidden = rows.length > 0;
-    updateSave();
-  }
-  authorForm.onsubmit = (event) => {
-    event.preventDefault();
-    const fields = authorForm.elements;
-    const id = fields.x_user_id.value;
-    if (Array.from(authorList.children).some((row) => row.dataset.xUserId === id))
-      return notify('This author is already listed.', true);
-    added.set(id, { XUserID: id, Username: fields.x_username.value.trim().replace(/^@/, ''),
-      ApplicationUserID: fields.application_user_id.value });
-    authorForm.reset();
-    notify('');
-    drawAuthors();
-  };
-  authorList.onclick = (event) => {
-    const row = event.target.closest('button')?.closest('[data-x-user-id]');
-    if (!row) return;
-    if (row.dataset.xAuthorizedUserId) removed.add(row.dataset.xAuthorizedUserId);
-    else added.delete(row.dataset.xUserId);
-    drawAuthors();
-  };
   const selection = (a) => `channel:x:${a.Connection.Revision}:${a.Connection.ID}:${a.AssignmentSetRevision}`;
   const op = (name) => $(`[data-op="${name}"]`);
   const params = () => '?project_id=' + encodeURIComponent(project.value);
@@ -90,11 +46,9 @@
   }
   async function run(fn) {
     const token = ++generation;
-    authors.disabled = true;
     fields.disabled = true;
     save.disabled = true;
     project.disabled = true;
-    op('verify').disabled = true;
     try {
       await fn(() => generation === token && modal.open && modal.isConnected);
     } catch (e) {
@@ -103,8 +57,7 @@
       if (token === generation) {
         project.disabled = project.options.length === 1 && !!project.value;
         fields.disabled = !project.value || (!current && !!account.value);
-        op('test').disabled = op('verify').disabled = !current?.Connection.Enabled;
-        authors.disabled = !current;
+        op('test').disabled = !current?.Connection.Enabled;
         updateSave();
       }
     }
@@ -121,8 +74,6 @@
     }
     const settings = {};
     if (edits.length) settings.Assignments = edits;
-    if (added.size) settings.AddAuthors = Array.from(added.values());
-    if (removed.size) settings.RemoveAuthors = Array.from(removed);
     if (f.Enabled.checked !== current.Connection.Enabled) settings.Enabled = f.Enabled.checked;
     if (Object.keys(settings).length) return settings;
   }
@@ -175,18 +126,14 @@
   }
   f.Client.oninput = app;
   function configure(a) {
-    added.clear();
-    removed.clear();
-    authorForm.reset();
     current = a;
     const off = !a || a.Problem === 'disconnected';
-    for (const name of ['controls', 'assignment', 'verify', 'authors']) $(`[data-x-${name}]`).hidden = off;
+    for (const name of ['controls', 'assignment']) $(`[data-x-${name}]`).hidden = off;
     f.destination.value = '';
     assignments.clear();
     f.Assigned.parentElement.hidden = true;
     for (const option of f.destination.options) option.hidden = option.value === project.value;
     $('[data-x-permissions]').href = '/channels/permissions' + params();
-    $('[data-x-verify] input').value = '';
     f.Client.readOnly = !!a;
     f.Client.value = a?.Connection.Scope || '';
     f.Secret.value = f.AppBearer.value = '';
@@ -199,7 +146,7 @@
     f.Default.checked = !!a?.Assignment.Default;
     f.Enabled.checked = !!a?.Connection.Enabled;
     originalAccount = JSON.stringify(accountSettings());
-    drawAuthors();
+    updateSave();
     $('[data-x-usage]').textContent = a ? `Account ${a.Used} · App ${a.AppUsed}` : '';
     const state = a?.Streaming
       ? 'Streaming'
@@ -303,7 +250,6 @@
       return notify('Responses require mentions, written approval and tweet.write.', true);
     run(async (active) => {
       const warnings = [];
-      if (removed.size) warnings.push(`Remove ${removed.size} mention author(s) across all X accounts in this project?`);
       if (limitChanged) warnings.push('Change the limit for every account using this app?');
       if (settings?.Enabled === false) warnings.push(`Disable @${current.Connection.DisplayName} for all projects?`);
       for (const edit of settings?.Assignments || []) {
@@ -378,29 +324,10 @@
       f.Assigned.parentElement.hidden = false;
     });
   };
-  for (const b of modal.querySelectorAll('[data-op]'))
-    b.onclick = () =>
-      run(async (active) => {
-        const operation = b.dataset.op;
-        let extra = {};
-        if (operation === 'verify')
-          extra = {
-            Field: $('[data-x-verify] select').value,
-            Handle: $('[data-x-verify] input').value.trim(),
-          };
-        const result = await manage(operation, extra);
-        if (!active()) return;
-        if (operation === 'test') return notify('Verified @' + current.Connection.DisplayName);
-        if (operation === 'verify')
-          return notify(
-            result.id +
-              (result.run_as
-                ? ' · Run as ' + result.run_as
-                : extra.Field === 'inbound.sender'
-                  ? ' · Bind sender and verify again'
-                  : ''),
-          );
-      });
+  op('test').onclick = () => run(async (active) => {
+    await manage('test');
+    if (active()) notify('Verified @' + current.Connection.DisplayName);
+  });
   let pending;
   try {
     pending = sessionStorage.getItem('ov-x-result');

@@ -314,7 +314,7 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 			return nil, nil // XSwitch validated the revision and kept the current listener.
 		}
 		return x.afterSwitch(ctx, project, g, in.Operation)
-	case "test", "verify":
+	case "test", "verify", "lookup_member":
 		g, t, err := x.token(ctx, g.C)
 		if err != nil {
 			return nil, err
@@ -339,22 +339,35 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 				m.ID = "me"
 			}
 		case "inbound.sender", "outbound.user", "outbound.public":
-			handle := strings.TrimPrefix(in.Handle, "@")
-			if !xHandle.MatchString(handle) {
-				return nil, channel.ErrInvalidPolicy
+			input := strings.TrimSpace(in.Handle)
+			path := "/users/" + input
+			numeric := in.Operation == "lookup_member" && xNumeric.MatchString(input)
+			if !numeric {
+				input = strings.TrimPrefix(input, "@")
+				if !xHandle.MatchString(input) {
+					return nil, channel.ErrInvalidPolicy
+				}
+				path = "/users/by/username/" + input
 			}
-			if err = x.request(ctx, g, t, "GET", "/users/by/username/"+handle, nil, &found, nil); err != nil || !strings.EqualFold(found.Data.Username, handle) || !xNumeric.MatchString(found.Data.ID) {
+			if err = x.request(ctx, g, t, "GET", path, nil, &found, nil); err != nil || !xHandle.MatchString(found.Data.Username) || !xNumeric.MatchString(found.Data.ID) || (numeric && input != found.Data.ID) || (!numeric && !strings.EqualFold(found.Data.Username, input)) {
 				return nil, channel.ErrUnavailable
 			}
 			m.ID = found.Data.ID
 			if in.Field == "inbound.sender" {
 				m.RunAs, err = x.base.authRepo.ResolveApplicationUser(ctx, project, m.ID)
-				if err != nil {
+				if err != nil && in.Operation == "lookup_member" && !errors.Is(err, persistence.ErrProjectDenied) {
+					return nil, err
+				}
+				if err != nil && in.Operation == "verify" {
 					return found.Data, nil
 				}
 			}
 		default:
 			return nil, channel.ErrInvalidPolicy
+		}
+		// Permissions lookups never authorize a sender or write a verification.
+		if in.Operation == "lookup_member" {
+			return m, nil
 		}
 		return m, x.db.RecordMember(ctx, o, in.Field, m, false)
 	}

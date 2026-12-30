@@ -548,9 +548,9 @@ func (r *ChannelMessageRouter) Permissions(ctx context.Context, project string, 
 	if r == nil || r.connections == nil || r.requireProject(ctx, project, authz.Manage) != nil {
 		return nil, authz.ErrDenied
 	}
-	if r.ManagedBots() {
+	if r.ManagedBots() || r.xAccounts != nil {
 		var err error
-		ctx, err = r.validateBots(ctx, project, changes)
+		ctx, err = r.validatePermissionMembers(ctx, project, changes, save)
 		if err != nil {
 			return nil, err
 		}

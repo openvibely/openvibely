@@ -147,6 +147,10 @@ func bindBotProof(ctx context.Context, q sqlExecutor, project string, a channel.
 	if !channel.HasBotProof(ctx, channel.BotProof{Connection: a.ID, Field: field, ID: m.ID, Revision: a.Revision}) {
 		return nil
 	}
+	return recordPermissionMember(ctx, q, project, a, field, m)
+}
+
+func recordPermissionMember(ctx context.Context, q sqlExecutor, project string, a channel.AccountPolicy, field string, m channel.Member) error {
 	return channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members SELECT project_id,connection_id,?,?,?,?,grant_revision FROM channel_assignments WHERE project_id=? AND connection_id=? AND active=1 ON CONFLICT DO UPDATE SET revision=excluded.revision,grant_revision=excluded.grant_revision,run_as=excluded.run_as`, field, m.ID, m.RunAs, a.Revision, project, a.ID))
 }
 

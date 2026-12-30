@@ -147,7 +147,7 @@ func (f *API) RoundTrip(req *http.Request) (*http.Response, error) {
 		return respond(200, "{}")
 	case "/2/users/me":
 		return respond(200, fmt.Sprintf(`{"data":{"id":%q,"username":"user%s"}}`, account, account))
-	case "/2/users/by/username/jimbob":
+	case "/2/users/by/username/jimbob", "/2/users/77":
 		return respond(200, `{"data":{"id":"77","username":"jimbob"}}`)
 	case "/2/tweets/101":
 		return respond(200, `{"data":{"id":"101","conversation_id":"99","author_id":"77"}}`)
