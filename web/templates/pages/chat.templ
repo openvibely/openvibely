@@ -1865,11 +1865,10 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 var checked = '';
                 // The shared page already owns the Chat click's history entry.
                 // Only a deliberate picker change starts a separate navigation.
-                var emptyProject = '';
                 var pickedProject = '';
                 var canOpen;
                 form._openChatDestination = function(project, usableDestination) {
-                    if (!emptyProject || project === destination.value) return false;
+                    if (!destination.value || project === destination.value) return false;
                     if (hasDraft()) {
                         // Independent replies keep their own editors. A transferable draft
                         // or pending uploads still follow the normal destination change.
@@ -1879,6 +1878,8 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         rememberDestination(project);
                         return true;
                     }
+                    // Offline recovery can show a draft before any conversation lookup.
+                    rememberDestination(destination.value);
                     pickedProject = project;
                     canOpen = usableDestination;
                     resumeConversation();
@@ -1964,7 +1965,6 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                                     destination.value = project;
                                     destination.dispatchEvent(new Event('change', {bubbles:true}));
                                 } else if (existing) return true;
-                                emptyProject = project;
                                 rememberDestination(project);
                                 showComposer();
                                 if (!restored && !window.restoreEmptyChat?.(root)) restoreDraft();

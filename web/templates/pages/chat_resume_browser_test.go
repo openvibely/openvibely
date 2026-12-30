@@ -338,6 +338,20 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.typeText(" today")
 					require.Equal(t, "Review the notes today", b.evaluate(`sessionStorage.getItem('openvibely-chat-draft-local-one')`))
 					require.Equal(t, "true", b.evaluate(`String(document.querySelector('#shared-chat-form .chat-send-button').disabled)`))
+
+					failCatalog.Store(false)
+					b.evaluate(`window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'updated'`)
+					b.waitFor("reconnected", `String(!document.querySelector('#shared-chat-form .chat-send-button').disabled)`, "true")
+					require.Equal(t, "Review the notes today", b.evaluate(`document.querySelector('#shared-chat-input').value`))
+					b.evaluate(`editor.value='';editor.dispatchEvent(new Event('input',{bubbles:true}));
+                        window.beforeSwitch=history.length;
+                        document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'}}));'selected'`)
+					b.waitFor("Cloud after reconnect", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
+					require.Equal(t, "1", b.evaluate(`String(history.length - beforeSwitch)`))
+					b.evaluate(`history.back();'back'`)
+					b.waitFor("Back restores Local", `document.querySelector('#shared-chat-project')?.value || ''`, "local-one")
+					b.evaluate(`history.forward();'forward'`)
+					b.waitFor("Forward restores Cloud", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
 					return
 				}
 				if mode == "attachment-reload" {
