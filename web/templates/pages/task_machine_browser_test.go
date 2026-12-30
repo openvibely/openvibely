@@ -35,10 +35,10 @@ func TestBrowserFunctional_TaskMachineTooltips(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TaskArchiveDuplicateServers(t *testing.T) {
+func TestBrowserFunctional_TaskArchiveRemoteFilters(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<!doctype html><html><body>`)
+		fmt.Fprint(w, `<!doctype html><html><meta charset="utf-8"><body>`)
 		machines := map[string]layout.TaskMachine{
 			"1111111111111111": {Name: "Mac Mini", Host: "192.168.1.10"},
 			"2222222222222222": {Name: "Mac Mini", Host: "192.168.1.20"},
@@ -48,15 +48,47 @@ func TestBrowserFunctional_TaskArchiveDuplicateServers(t *testing.T) {
 		var tasks []models.Task
 		for id := range machines {
 			project := remoteid.ID(id, "project")
-			tasks = append(tasks, models.Task{ID: remoteid.ID(id, "archive"), ProjectID: project, ArchivedAt: &now}, models.Task{ID: remoteid.ID(id, "trash"), ProjectID: project, TrashedAt: &now})
+			tasks = append(tasks, models.Task{ID: remoteid.ID(id, "archive"), Title: "Archive example", ProjectID: project, ArchivedAt: &now}, models.Task{ID: remoteid.ID(id, "trash"), Title: "Trash example", ProjectID: project, TrashedAt: &now})
 		}
 		_ = templateui.MenuStyles().Render(ctx, w)
-		_ = TaskArchiveContent(&models.Project{ID: models.AllProjectsID}, tasks, false, nil).Render(ctx, w)
+		_ = TaskArchiveContent(&models.Project{ID: models.AllProjectsID}, tasks, false).Render(ctx, w)
 		fmt.Fprint(w, `</body></html>`)
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "archive-duplicate-servers", func(b *composerFocusCDP) {
 		b.waitFor("filters ready", `String(!!document.querySelector('[data-task-archive]')?.archiveControls)`, "true")
+		if got := b.evaluate(`(() => {
+			const q = selector => document.querySelector(selector), shell = q('[data-archive-shell]');
+			const switchTo = view => shell.showArchive(new URL('/tasks/archive?project_id='+shell.dataset.archiveShell+'&view='+view,location.href));
+			const notify = options => window.dispatchEvent(new CustomEvent('openvibely-project-catalog-updated',{detail:{options}}));
+			const names = () => Array.from(q('#archive-project').options,o=>o.text).join('|');
+			if (names() !== 'All projects' || q('td[data-col=project]').textContent !== '—') return names() + q('td[data-col=project]').outerHTML;
+			const first = new Option('Website','r-1111111111111111-project');
+			const second = new Option('API','r-2222222222222222-project');
+			const search = q('[data-kanban-search-input]');
+			search.value = 'example';
+			search.dispatchEvent(new Event('input'));
+			q('[data-filters]').click();
+			notify([first]);
+			if (search.value !== 'example' || !q('#archive-filters').matches(':popover-open')) return 'search or popup reset';
+			switchTo('trash');
+			if (names() !== 'All projects|Website') return 'inactive tab';
+			const field = q('#archive-project');
+			field.value = 'Website';
+			field.dispatchEvent(new Event('change',{bubbles:true}));
+			q('[data-sort=project]').click();
+			q('[data-check=all]').click();
+			notify([first,second]);
+			if (field.value !== 'Website' || names() !== 'All projects|API|Website') return 'project filter';
+			if (q('tbody input:checked')?.closest('tr').dataset.id !== 'r-1111111111111111-trash' || q('[data-act=purge]').disabled) return 'selection';
+			if (q('tbody [data-col=project]').textContent !== 'API') return 'project sort';
+			field.value = '';
+			field.dispatchEvent(new Event('change',{bubbles:true}));
+			switchTo('archive');
+			return names();
+		})()`); got != "All projects|API|Website" {
+			t.Fatal(got)
+		}
 		got := b.evaluate(`(() => {
 			const q = selector => document.querySelector(selector), shell = q('[data-archive-shell]');
 			for (const view of ['archive','trash']) {

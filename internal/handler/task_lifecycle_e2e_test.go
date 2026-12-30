@@ -463,7 +463,17 @@ func TestTaskLifecycleRemoteArchiveProjectLabels(t *testing.T) {
 	rec := httptest.NewRecorder()
 	env.Echo.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Mac Mini"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	assertCode(t, rec, http.StatusOK)
-	require.Eventually(t, func() bool { return len(hub.Servers(models.BootstrapUserID)) == 1 }, 5*time.Second, 20*time.Millisecond)
+	// Initial rendering uses the current catalog. Late arrivals are handled by the browser.
+	require.Eventually(t, func() bool {
+		for _, group := range env.Handler.remoteServerGroups(targetOwnerContext(t)) {
+			for _, project := range group.Projects {
+				if project.Name == p.Name {
+					return true
+				}
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond)
 	check := func(req *http.Request) {
 		t.Helper()
 		rec := httptest.NewRecorder()

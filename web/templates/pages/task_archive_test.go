@@ -31,7 +31,7 @@ func TestTaskArchiveSeparatesTrashAndLinksToThread(t *testing.T) {
 		{true, []string{`href="/tasks/both?from=trash&amp;project_id=project%26a"`, `data-label="Deleted"`, `data-label="Expires"`, `data-filter="expires"`, `Automatically deleted after 14 days.`, `data-trashed-at="` + now.UTC().Format(time.RFC3339Nano) + `"`, `data-confirm-purge`, `hx-post="/tasks/archive/purge"`}, []string{`data-id="archived"`, `data-state=`}},
 	} {
 		var buf bytes.Buffer
-		if err := TaskArchiveContent(project, tasks, test.trash, nil).Render(context.Background(), &buf); err != nil {
+		if err := TaskArchiveContent(project, tasks, test.trash).Render(context.Background(), &buf); err != nil {
 			t.Fatal(err)
 		}
 		active, inactive, ok := strings.Cut(buf.String(), "<template data-other-view")
@@ -99,7 +99,7 @@ func TestTaskArchiveScopeColumns(t *testing.T) {
 	tasks := []models.Task{{ProjectID: remote, ArchivedAt: &now}, {ProjectID: remote, TrashedAt: &now}}
 	for _, scope := range []string{remote, models.SharedProjectID("repo"), models.AllProjectsID} {
 		var buf bytes.Buffer
-		if err := TaskArchiveContent(&models.Project{ID: scope}, tasks, false, nil).Render(ctx, &buf); err != nil {
+		if err := TaskArchiveContent(&models.Project{ID: scope}, tasks, false).Render(ctx, &buf); err != nil {
 			t.Fatal(err)
 		}
 		for _, view := range strings.Split(strings.Split(buf.String(), "</template>")[0], "<template data-other-view") {

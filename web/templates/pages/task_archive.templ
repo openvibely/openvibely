@@ -33,13 +33,13 @@ func archiveExpiry(deleted, now time.Time) (time.Time, string) {
 	return deadline, fmt.Sprintf("%d days", 1+(left-1)/(24*time.Hour))
 }
 
-templ TaskArchive(projects []models.Project, project *models.Project, tasks []models.Task, trash bool, fallback map[string]string) {
+templ TaskArchive(projects []models.Project, project *models.Project, tasks []models.Task, trash bool) {
 	@layout.Base(map[bool]string{true: "Trash", false: "Archive"}[trash], projects, getProjectID(project, nil)) {
-		@TaskArchiveContent(project, tasks, trash, fallback)
+		@TaskArchiveContent(project, tasks, trash)
 	}
 }
 
-templ TaskArchiveContent(project *models.Project, tasks []models.Task, trash bool, fallback map[string]string) {
+templ TaskArchiveContent(project *models.Project, tasks []models.Task, trash bool) {
 	{{ projectID := getProjectID(project, nil) }}
 	{{ counts := map[bool]int{} }}
 	for _, t := range tasks {
@@ -48,16 +48,16 @@ templ TaskArchiveContent(project *models.Project, tasks []models.Task, trash boo
 		}
 	}
 	<div data-archive-shell={ projectID } class="h-full min-h-0">
-		@archiveView(projectID, tasks, trash, counts, fallback)
+		@archiveView(projectID, tasks, trash, counts)
 		<template data-other-view>
-			@archiveView(projectID, tasks, !trash, counts, fallback)
+			@archiveView(projectID, tasks, !trash, counts)
 		</template>
 		@archiveStyles()
 		@archiveScript()
 	</div>
 }
 
-templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[bool]int, fallback map[string]string) {
+templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[bool]int) {
 	{{ boardURL := "/tasks?project_id=" + url.QueryEscape(projectID) }}
 	{{ label := map[bool]string{true: "Trash", false: "Archive"}[trash] }}
 	{{ view := strings.ToLower(label) }}
@@ -119,7 +119,7 @@ templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[
 						{{ now := time.Now() }}
 						for _, t := range tasks {
 							if (t.TrashedAt != nil || t.ArchivedAt != nil) && (t.TrashedAt != nil) == trash {
-								@archiveRow(t, projectID, view, now, fallback[t.ProjectID])
+								@archiveRow(t, projectID, view, now)
 							}
 						}
 					</tbody>
@@ -175,7 +175,7 @@ templ archiveHeading(label, key string) {
 	</th>
 }
 
-templ archiveRow(t models.Task, projectID, view string, now time.Time, fallback string) {
+templ archiveRow(t models.Task, projectID, view string, now time.Time) {
 	{{ date := t.ArchivedAt }}
 	if t.TrashedAt != nil {
 		{{ date = t.TrashedAt }}
@@ -191,7 +191,8 @@ templ archiveRow(t models.Task, projectID, view string, now time.Time, fallback 
 		<td><input type="checkbox" data-check={ t.ID } aria-label={ "Select " + t.Title }/></td>
 		<td><a href={ templ.URL(href) } hx-get={ href } hx-target="#main-content" hx-push-url="true">{ t.Title }</a></td>
 		if projectID == models.AllProjectsID {
-			<td data-col="project" data-label="Project">{ strings.TrimSuffix(cmp.Or(templateui.ProjectLabel(ctx, t.ProjectID), fallback, "Unknown project"), " · "+layout.TaskServerName(ctx, t.ProjectID)) }</td>
+			{{ name := strings.TrimSuffix(templateui.ProjectLabel(ctx, t.ProjectID), " · "+layout.TaskServerName(ctx, t.ProjectID)) }}
+			<td data-col="project" if name == "" { data-missing-project={ t.ProjectID } } data-label="Project">{ cmp.Or(name, "—") }</td>
 		}
 		if models.IsAggregateProject(projectID) {
 			{{ serverID, serverLabel := layout.TaskServerOption(ctx, t.ProjectID) }}
@@ -358,6 +359,27 @@ templ archiveScript() {
 			scheduleRefresh();
 			return true;
 		};
+		// The catalog may arrive before the fragment, or while either tab is inactive.
+		function resolveProjects(event) {
+			const options = event?.detail?.options ?? document.getElementById('project-selector')?.options;
+			if (!options) return;
+			const names = new Map(Array.from(options, option => [option.value, option.textContent]));
+			for (const view of [page,other.firstElementChild]) {
+				let changed = false;
+				for (const cell of view.querySelectorAll('[data-missing-project]')) {
+					const name = names.get(cell.dataset.missingProject);
+					if (!name) continue;
+					cell.textContent = name;
+					delete cell.dataset.missingProject;
+					changed = true;
+				}
+				if (changed) view.archiveControls?.projectsChanged();
+			}
+		}
+		if (page.querySelector('[data-missing-project]') || other.querySelector('[data-missing-project]')) {
+			resolveProjects();
+			window.addEventListener('openvibely-project-catalog-updated',resolveProjects);
+		}
 		init(page);
 
 		// Refresh both views together without interrupting a selection or confirmation.
@@ -396,6 +418,7 @@ templ archiveScript() {
 		shell.addEventListener('htmx:beforeCleanupElement',event => {
 			if (event.detail.elt !== shell) return;
 			clearTimeout(refreshTimer);
+			window.removeEventListener('openvibely-project-catalog-updated',resolveProjects);
 			window.removeEventListener('sse-task-event',invalidate);
 			document.body.removeEventListener('taskUpdated',invalidate);
 		});
@@ -423,18 +446,29 @@ templ archiveScript() {
 				const expires = Number(expiry?.dataset.expires);
 				if (expiry) expiry.title = new Date(expires).toLocaleString();
 				const server = row.querySelector('[data-col=server]');
+				const projectCell = row.querySelector('[data-col=project]');
 				return {row, check:row.querySelector('input'), task:row.querySelector('a').textContent,
-					project:row.querySelector('[data-col=project]')?.textContent,
+					get project() { return projectCell?.hasAttribute('data-missing-project') ? '' : projectCell?.textContent; },
 					server:server?.textContent, serverID:server?.dataset.serverId, date:+date, expires};
 			});
 			const filterValue = (item,key) => key === 'server' ? item.serverID : item[key];
-			for (const field of fields) {
+			function populate(field) {
 				const key = field.dataset.filter;
-				if (key !== 'project' && key !== 'server') continue;
-				const options = new Map(rows.map(item => [filterValue(item,key),item[key]]));
+				const previous = field.value;
+				field.options.length = 1;
+				const options = new Map(rows.filter(item => item[key]).map(item => [filterValue(item,key),item[key]]));
 				for (const [value,label] of [...options].sort((a,b)=>a[1].localeCompare(b[1]))) {
 					field.add(new Option(label,value));
 				}
+				field.value = previous;
+			}
+			for (const field of fields) {
+				if (['project','server'].includes(field.dataset.filter)) populate(field);
+			}
+			function projectsChanged() {
+				populate(find('#archive-project'));
+				if (key === 'project') sort();
+				filter({keepSelection:true});
 			}
 			const mobile = find('[data-mobile-sort]');
 			const menu = find('#archive-menu'), dialog = find('dialog');
@@ -489,12 +523,12 @@ templ archiveScript() {
 					find('[data-act=trash]').hidden = !n;
 				}
 			}
-			function filter() {
+			function filter({keepSelection = false} = {}) {
 				const term = search.value.trim().toLowerCase();
 				const now = Date.now(), start = new Date(now).setHours(0,0,0,0);
 				const active = fields.filter(field => field.value);
 				visible = rows.filter(item => {
-					item.check.checked = false;
+					if (!keepSelection) item.check.checked = false;
 					item.row.hidden = !item.task.toLowerCase().includes(term) || !active.every(({dataset,value}) => {
 						if (dataset.filter === 'expires') return item.expires-now <= Number(value)*day;
 						if (dataset.filter !== 'date') return filterValue(item,dataset.filter) === value;
@@ -632,7 +666,7 @@ templ archiveScript() {
 			});
 			sort();
 			filter();
-			page.archiveControls = {busy, filter};
+			page.archiveControls = {busy, filter, projectsChanged};
 		}
 	})();
 	</script>
