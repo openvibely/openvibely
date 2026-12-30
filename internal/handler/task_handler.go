@@ -850,11 +850,7 @@ type createdTask struct {
 }
 
 var actCreateTask = defineAction("task.create", func(h *Handler, ctx context.Context, a createTaskArgs) (string, authz.Permission, error) {
-	id, perm, err := editProject(h, ctx, a.ProjectID)
-	if a.AutoMerge || a.AutoMergeOnGoalAchieved || (a.GitAutoAction != "" && a.GitAutoAction != models.GitOff) {
-		perm = authz.Manage
-	}
-	return id, perm, err
+	return editProject(h, ctx, a.ProjectID)
 }, func(h *Handler, ctx context.Context, a createTaskArgs) (createdTask, error) {
 	defer removeStagedUploads(a.ProjectID, a.Files)
 	return h.createTask(ctx, a)
@@ -2300,7 +2296,6 @@ func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (stru
 		return struct{}{}, err
 	}
 	task.AgentDefinitionID = agentDefID
-	oldGit := *task
 	if a.AutoMerge != nil || a.AutoMergeOnGoalAchieved != nil {
 		task.GitAutoAction = ""
 		task.GitAutoTrigger = ""
@@ -2328,11 +2323,6 @@ func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (stru
 
 	if err := task.NormalizeGitSettings(); err != nil {
 		return struct{}{}, statusErr(http.StatusBadRequest, err.Error())
-	}
-	if h.projectAccessSvc != nil && (task.GitAutoAction != oldGit.GitAutoAction || task.GitAutoTrigger != oldGit.GitAutoTrigger || task.MergeTargetBranch != oldGit.MergeTargetBranch) {
-		if err := h.projectAccessSvc.Require(ctx, task.ProjectID, authz.Manage); err != nil {
-			return struct{}{}, err
-		}
 	}
 	applog.Infof("[handler] UpdateTask id=%s title=%q category=%s->%s tag=%s", taskID, task.Title, oldCategory, newCategory, task.Tag)
 	saveCtx := ctx

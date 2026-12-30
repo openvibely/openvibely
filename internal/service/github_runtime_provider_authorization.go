@@ -16,49 +16,49 @@ type authorizedGitHubRuntimeProvider struct {
 }
 
 func (p *authorizedGitHubRuntimeProvider) PublishBranch(ctx context.Context, repo *GitHubRepoRef, req GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
-	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Manage)
+	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Edit)
 	if err != nil {
 		return nil, err
 	}
 	return p.GitHubIssueRuntimeProvider.PublishBranch(ctx, repo, req)
 }
 func (p *authorizedGitHubRuntimeProvider) CreatePullRequest(ctx context.Context, repo *GitHubRepoRef, req GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
-	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Manage)
+	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Edit)
 	if err != nil {
 		return nil, err
 	}
 	return p.GitHubIssueRuntimeProvider.CreatePullRequest(ctx, repo, req)
 }
 func (p *authorizedGitHubRuntimeProvider) EnsureIssueLabels(ctx context.Context, repo *GitHubRepoRef, labels []string) error {
-	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Manage)
+	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Edit)
 	if err != nil {
 		return err
 	}
 	return p.GitHubIssueRuntimeProvider.EnsureIssueLabels(ctx, repo, labels)
 }
 func (p *authorizedGitHubRuntimeProvider) CreateIssue(ctx context.Context, repo *GitHubRepoRef, req GitHubCreateIssueRequest) (*GitHubIssue, error) {
-	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Manage)
+	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Edit)
 	if err != nil {
 		return nil, err
 	}
 	return p.GitHubIssueRuntimeProvider.CreateIssue(ctx, repo, req)
 }
 func (p *authorizedGitHubRuntimeProvider) CommentOnIssue(ctx context.Context, repo *GitHubRepoRef, number int, body string) error {
-	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Manage)
+	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Edit)
 	if err != nil {
 		return err
 	}
 	return p.GitHubIssueRuntimeProvider.CommentOnIssue(ctx, repo, number, body)
 }
 func (p *authorizedGitHubRuntimeProvider) AddLabelsToIssue(ctx context.Context, repo *GitHubRepoRef, number int, labels []string) error {
-	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Manage)
+	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Edit)
 	if err != nil {
 		return err
 	}
 	return p.GitHubIssueRuntimeProvider.AddLabelsToIssue(ctx, repo, number, labels)
 }
 func (p *authorizedGitHubRuntimeProvider) CloseIssue(ctx context.Context, repo *GitHubRepoRef, number int) error {
-	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Manage)
+	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Edit)
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ type authorizedGitHubBodyUpdater struct {
 }
 
 func (p authorizedGitHubBodyUpdater) UpdatePullRequestBody(ctx context.Context, repo *GitHubRepoRef, number int, body string) error {
-	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Manage)
+	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Edit)
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ type authorizedGitHubBranchReplacer struct {
 }
 
 func (p authorizedGitHubBranchReplacer) ReplaceBranchHead(ctx context.Context, repo *GitHubRepoRef, req GitHubReplaceBranchHeadRequest) (string, error) {
-	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Manage)
+	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Edit)
 	if err != nil {
 		return "", err
 	}
@@ -123,7 +123,7 @@ func (p authorizedGitHubBranchReplacer) ReplaceBranchHead(ctx context.Context, r
 }
 
 func (p *authorizedGitHubRuntimeProvider) PreparePublicationRepository(ctx context.Context, repo *GitHubRepoRef) (*GitHubRepoRef, error) {
-	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Manage)
+	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Edit)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func (p *authorizedGitHubRuntimeProvider) PreparePublicationRepository(ctx conte
 	return repo, nil
 }
 func (p *authorizedGitHubRuntimeProvider) ValidatePublicationRepository(ctx context.Context, repo, head *GitHubRepoRef) error {
-	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Manage)
+	ctx, err := authorizeGitHubRuntime(ctx, p.options, authz.Edit)
 	if err != nil {
 		return err
 	}

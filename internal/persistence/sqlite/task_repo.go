@@ -1026,7 +1026,7 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 		if err := authorizeSlackHandoff(ctx, exec, identity.EventKey); err != nil {
 			return err
 		}
-		if t.HasGitAutomation() || t.CreatedVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(t.CreatedVia) {
+		if persistence.TaskRunRequiresManage(t.CreatedVia) {
 			role, err := projectRole(ctx, exec, identity.UserID, t.ProjectID)
 			if err != nil {
 				return err
@@ -1233,8 +1233,7 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 		return fmt.Errorf("unsupported task property %q", field)
 	}
 	write := func(tx sqlExecutor) error {
-		manage := strings.HasPrefix(field, "git_") || strings.HasPrefix(field, "auto_merge") || field == "merge_target_branch"
-		if err := requireTaskEdit(ctx, tx, id, manage); err != nil {
+		if err := requireTaskEdit(ctx, tx, id); err != nil {
 			return err
 		}
 		if field == "agent_definition_id" && value != "" {
@@ -1484,15 +1483,6 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 		if t.ProjectID != identity.ProjectID {
 			return persistence.ErrProjectDenied
 		}
-		if t.HasGitAutomation() {
-			role, err := projectRole(ctx, tx, identity.UserID, identity.ProjectID)
-			if err != nil {
-				return err
-			}
-			if role != "maintainer" && role != "owner" {
-				return persistence.ErrProjectDenied
-			}
-		}
 		if err := apply(tx.ExecContext); err != nil {
 			return err
 		}
@@ -1618,7 +1608,7 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 func (r *TaskRepo) UpdateCategory(ctx context.Context, id string, category models.TaskCategory) error {
 	var task *models.Task
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
-		if err := requireTaskEdit(ctx, exec, id, false); err != nil {
+		if err := requireTaskEdit(ctx, exec, id); err != nil {
 			return err
 		}
 		if err := authorizeSwarmWrite(ctx, exec, id); err != nil {
@@ -1850,7 +1840,7 @@ func queueDeferredGoalGit(ctx context.Context, tx sqlExecutor, task *models.Task
 func (r *TaskRepo) updateStatus(ctx context.Context, id string, status models.TaskStatus, executionID string) error {
 	var task *models.Task
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
-		if err := requireTaskEdit(ctx, exec, id, false); err != nil {
+		if err := requireTaskEdit(ctx, exec, id); err != nil {
 			return err
 		}
 		if err := authorizeSwarmWrite(ctx, exec, id); err != nil {
@@ -2865,7 +2855,7 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 }
 
 func (r *TaskRepo) deleteTaskTx(ctx context.Context, tx sqlExecutor, id, projectID, category string, beforeDelete func(persistence.TaskDeletionManifest) error, notifications *[]events.TaskEvent, observed ...*models.Task) (manifest persistence.TaskDeletionManifest, deleted bool, err error) {
-	if err = requireTaskEdit(ctx, tx, id, false); err != nil {
+	if err = requireTaskEdit(ctx, tx, id); err != nil {
 		return manifest, false, err
 	}
 	// Release the matching transfer lock inside the deletion transaction so any
@@ -3173,7 +3163,7 @@ func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 	var project string
 	var deleted bool
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if err := requireTaskEdit(ctx, tx, id, false); err != nil {
+		if err := requireTaskEdit(ctx, tx, id); err != nil {
 			return err
 		}
 		if slack {
@@ -4109,7 +4099,7 @@ func (r *TaskRepo) UpdateAgentID(ctx context.Context, id, agentID string) error 
 		value = &agentID
 	}
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if err := requireTaskEdit(ctx, tx, id, false); err != nil {
+		if err := requireTaskEdit(ctx, tx, id); err != nil {
 			return err
 		}
 		if err := requireOwnedModel(ctx, tx, value); err != nil {
@@ -4129,7 +4119,7 @@ func (r *TaskRepo) UpdateAgentID(ctx context.Context, id, agentID string) error 
 // Keep the stored task's edit grant and its Git metadata change in one transaction.
 func (r *TaskRepo) writeGitMetadata(ctx context.Context, id, query string, args ...any) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if err := requireTaskEdit(ctx, tx, id, false); err != nil {
+		if err := requireTaskEdit(ctx, tx, id); err != nil {
 			return err
 		}
 		result, err := tx.ExecContext(ctx, query, append(args, id)...)
@@ -4201,7 +4191,7 @@ func (r *TaskRepo) ActiveMergeConflictOwner(ctx context.Context, projectID strin
 // to taskID, so one task cannot clear a newer task's conflict record.
 func (r *TaskRepo) ClearActiveMergeConflictOwner(ctx context.Context, taskID string) error {
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if err := requireTaskEdit(ctx, tx, taskID, false); err != nil {
+		if err := requireTaskEdit(ctx, tx, taskID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM project_merge_conflict_owners WHERE task_id = ?`, taskID)
@@ -4271,7 +4261,7 @@ func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoM
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
 	if !slack {
 		return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-			if err := requireTaskEdit(ctx, tx, id, true); err != nil {
+			if err := requireTaskEdit(ctx, tx, id); err != nil {
 				return err
 			}
 			return apply(tx.ExecContext)
@@ -4280,13 +4270,6 @@ func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoM
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		if err := authorizeSlackTaskMutation(ctx, tx, id); err != nil {
 			return err
-		}
-		role, err := projectRole(ctx, tx, identity.UserID, identity.ProjectID)
-		if err != nil {
-			return err
-		}
-		if role != "maintainer" && role != "owner" {
-			return persistence.ErrProjectDenied
 		}
 		if err := apply(tx.ExecContext); err != nil {
 			return err

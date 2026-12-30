@@ -266,7 +266,7 @@ func TestAutomaticGitPublicationAfterClosedPR(t *testing.T) {
 	}
 }
 
-func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
+func TestAutomaticGitPublicationRechecksEditAfterPush(t *testing.T) {
 	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Auto PR", RepoPath: createTestGitRepo(t), RepoURL: "https://github.com/openvibely/openvibely"}
@@ -276,7 +276,7 @@ func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
 	require.NoError(t, err)
 	user, err := org.Accept(ctx, invite, "auto-pr-user", "long-password-value", "")
 	require.NoError(t, err)
-	require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "maintainer"))
+	require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "editor"))
 	caller := models.WithPrincipal(ctx, user.Principal)
 	worker := NewWorkerService(nil, 1, db.Projects)
 	worker.SetRunAuthorization(db.RunIdentities, db.Organizations, db.ProjectAccess, false)
@@ -294,7 +294,7 @@ func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
 	github := &fakeGitHubIssueRuntimeProvider{
 		publishBranchFn: func(context.Context, *GitHubRepoRef, GitHubPublishBranchRequest) (*GitHubPublishBranchResult, error) {
 			pushed = true
-			require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "editor"))
+			require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "viewer"))
 			return &GitHubPublishBranchResult{HeadSHA: strings.TrimSpace(string(runGitTest(t, dir, "rev-parse", "HEAD")))}, nil
 		},
 		createPRFn: func(context.Context, *GitHubRepoRef, GitHubCreatePullRequestRequest) (*GitHubPullRequest, error) {
@@ -303,7 +303,7 @@ func TestAutomaticGitPublicationRechecksManageAfterPush(t *testing.T) {
 		},
 	}
 	ws.SetLLMService(&LLMService{execRepo: db.Executions, githubIssueRuntime: github, taskPullRequestRepo: db.TaskPullRequests})
-	const want = "Branch published, but PR creation failed. OpenVibely denied access. Check that the task runner has Manage permission on this project."
+	const want = "Branch published, but the new commit ID could not be saved locally. OpenVibely denied access. Check that the task runner has Edit permission on this project."
 	require.EqualError(t, ws.FinalizeGit(ctx, task.ID, e, nil), want)
 	fresh, err := db.Tasks.GetByID(ctx, task.ID)
 	require.NoError(t, err)
@@ -565,7 +565,7 @@ func TestAutoPRRestartAfterExecutionFailure(t *testing.T) {
 	require.Equal(t, reason, exec.ErrorMessage)
 }
 
-func TestDeferredGitReportsRevokedManagePermission(t *testing.T) {
+func TestDeferredGitReportsRevokedEditPermission(t *testing.T) {
 	ctx := testOrgContext(t)
 	db := teststores.New(t).Stores
 	p := &models.Project{Name: "Deferred Git", RepoPath: createTestGitRepo(t)}
@@ -587,7 +587,7 @@ func TestDeferredGitReportsRevokedManagePermission(t *testing.T) {
 	goals.SetGoalAchievedHandler(ws.AutoMergeOnGoalAchieved)
 	for _, action := range []string{models.GitCreatePR, models.GitMerge} {
 		t.Run(action, func(t *testing.T) {
-			require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "maintainer"))
+			require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "editor"))
 			task := &models.Task{ProjectID: p.ID, Title: action, Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, GitAutoAction: action, GitAutoTrigger: models.GitGoal}
 			require.NoError(t, db.Tasks.Create(caller, task))
 			_, _, err := ws.SetupWorktree(caller, task, p.RepoPath)
@@ -597,7 +597,7 @@ func TestDeferredGitReportsRevokedManagePermission(t *testing.T) {
 			e := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "test"}
 			require.NoError(t, db.Executions.Create(caller, e))
 			require.NoError(t, db.Tasks.CompleteManagedGitRun(caller, task.ID, e.ID))
-			require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "editor"))
+			require.NoError(t, db.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, user.UserID, "viewer"))
 			require.NoError(t, ws.ReconcileGoalAutoMerges(persistence.WithServerMaintenance(ctx)))
 			pending, err := db.Tasks.GetByID(owner, task.ID)
 			require.NoError(t, err)
@@ -608,7 +608,7 @@ func TestDeferredGitReportsRevokedManagePermission(t *testing.T) {
 			failed, err := db.Tasks.GetByID(owner, task.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.StatusFailed, failed.Status)
-			require.Contains(t, failed.GitAutoError, "Manage permission")
+			require.Contains(t, failed.GitAutoError, "Edit permission")
 			require.Empty(t, failed.GitAutoRun)
 		})
 	}

@@ -158,6 +158,14 @@ func TestWorkerSubmissionDenialPreservesIdentityAndQueue(t *testing.T) {
 		require.NoError(t, env.Tasks.Create(owner, &task))
 		worker := NewWorkerService(nil, 1, env.Projects)
 		worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", member.UserID, "editor"))
+		if kind == "merge" || kind == "goal-merge" {
+			require.NoError(t, worker.SubmitAs(editor, task), kind)
+			saved, err := env.RunIdentities.TaskUser(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, member.UserID, saved)
+			continue
+		}
 		require.ErrorIs(t, worker.SubmitAs(editor, task), authz.ErrDenied, kind)
 		require.Empty(t, worker.queue)
 		require.False(t, worker.pending[task.ID])

@@ -51,7 +51,7 @@ func TestGitHubRuntimeCurrentProjectAuthorization(t *testing.T) {
 		require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, role))
 		before := calls
 		_, err = handlers["github_comment_on_issue"](caller, write)
-		if role == "maintainer" {
+		if role == "editor" || role == "maintainer" {
 			require.NoError(t, err)
 			require.Greater(t, calls, before)
 		} else {
@@ -59,7 +59,7 @@ func TestGitHubRuntimeCurrentProjectAuthorization(t *testing.T) {
 			require.Equal(t, before, calls)
 		}
 	}
-	require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "editor"))
+	require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "viewer"))
 	before := calls
 	_, err = handlers["github_close_issue"](caller, json.RawMessage(`{}`))
 	require.ErrorIs(t, err, authz.ErrDenied, "runtime created before downgrade must recheck")

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/models"
@@ -40,8 +41,9 @@ func RuntimeToolPermission(name string) (authz.Permission, bool) {
 		}
 		return "", false
 	case chatcontrol.DomainGitHub:
-		// Specialized GitHub runtimes add maintainer checks for mutations and
-		// activity-recording reads; this is the uniform minimum before caching.
+		if githubContributorTool(name) {
+			return authz.Edit, true
+		}
 		if def.Access == chatcontrol.AccessRead {
 			return authz.View, true
 		}
@@ -60,6 +62,15 @@ func RuntimeToolPermission(name string) (authz.Permission, bool) {
 	}
 }
 
+func githubContributorTool(name string) bool {
+	switch name {
+	case "github_create_issue", "github_comment_on_issue", "github_add_issue_labels", "github_close_issue",
+		"github_open_pull_request", "github_replace_pull_request_branch":
+		return true
+	}
+	return false
+}
+
 // Channel ingress admits editors; tools needing a stronger role, or org-admin
 // configuration domains, are rechecked against the current role on each call.
 func requireRuntimeToolRole(ctx context.Context, access persistence.ProjectAccessStore, organizations persistence.OrganizationStore, projectID, name string, input json.RawMessage) error {
@@ -67,16 +78,16 @@ func requireRuntimeToolRole(ctx context.Context, access persistence.ProjectAcces
 	if !protected {
 		return nil
 	}
-	var merge struct {
-		GitAutoAction           string  `json:"git_auto_action,omitempty"`
-		GitAutoTrigger          string  `json:"git_auto_trigger,omitempty"`
-		AutoMerge               *bool   `json:"auto_merge"`
-		AutoMergeOnGoalAchieved *bool   `json:"auto_merge_on_goal_achieved"`
-		MergeTargetBranch       *string `json:"merge_target_branch"`
-	}
-	_ = json.Unmarshal(input, &merge)
-	if name == "merge_task" || merge.GitAutoAction != "" || merge.GitAutoTrigger != "" || merge.AutoMerge != nil || merge.AutoMergeOnGoalAchieved != nil || merge.MergeTargetBranch != nil {
-		permission = authz.Manage
+	if name == "merge_task" {
+		var args struct {
+			Action string `json:"action"`
+		}
+		if err := chatcontrol.DecodeRuntimeToolInput(input, &args); err != nil {
+			return err
+		}
+		if strings.EqualFold(strings.TrimSpace(args.Action), "rebase") {
+			permission = authz.Manage
+		}
 	}
 	if def := chatcontrol.Get(name); def != nil {
 		switch def.Domain {

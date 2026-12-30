@@ -32,11 +32,19 @@ func TestRuntimeToolRoleRechecksCurrentProjectRole(t *testing.T) {
 	}{
 		{"list_tasks", `{}`, authz.View},
 		{"create_task", `{"title":"t"}`, authz.Edit},
-		{"edit_task", `{"id":"x","auto_merge":true}`, authz.Manage},
-		{"merge_task", `{}`, authz.Manage},
+		{"edit_task", `{"id":"x","auto_merge":true}`, authz.Edit},
+		{"merge_task", `{}`, authz.Edit},
+		{"merge_task", `{"action":"rebase"}`, authz.Manage},
+		{"create_task", `{"git_auto_action":"create_pr","merge_target_branch":"develop"}`, authz.Edit},
 		{"pause_automation", `{}`, authz.Manage},
 		{"update_project_settings", `{}`, authz.Manage},
-		{"github_close_issue", `{}`, authz.Manage},
+		{"github_create_issue", `{}`, authz.Edit},
+		{"github_add_issue_labels", `{}`, authz.Edit},
+		{"github_comment_on_issue", `{}`, authz.Edit},
+		{"github_close_issue", `{}`, authz.Edit},
+		{"github_open_pull_request", `{}`, authz.Edit},
+		{"github_replace_pull_request_branch", `{}`, authz.Edit},
+		{"github_forward_pr_feedback_to_tasks", `{}`, authz.Manage},
 		{"github_get_issue", `{}`, authz.View},
 		{"send_message", `{}`, authz.Edit},
 	}
@@ -54,6 +62,9 @@ func TestRuntimeToolRoleRechecksCurrentProjectRole(t *testing.T) {
 		require.ErrorIs(t, check("view_settings", `{}`), authz.ErrDenied, role)
 	}
 	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	for _, tc := range cases {
+		require.NoError(t, requireRuntimeToolRole(owner, f.stores.ProjectAccess, f.stores.Organizations, f.project.ID, tc.name, json.RawMessage(tc.input)), tc.name)
+	}
 	require.NoError(t, requireRuntimeToolRole(owner, f.stores.ProjectAccess, f.stores.Organizations, f.project.ID, "view_settings", nil))
 	require.ErrorIs(t, requireRuntimeToolRole(ctx, f.stores.ProjectAccess, f.stores.Organizations, f.project.ID, "list_tasks", nil), authz.ErrDenied)
 	require.NoError(t, requireRuntimeToolRole(ctx, f.stores.ProjectAccess, f.stores.Organizations, f.project.ID, "create_project", nil))

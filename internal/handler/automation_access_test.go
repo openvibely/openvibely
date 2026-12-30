@@ -175,7 +175,7 @@ func TestProjectRuntimeToolsEnforceRoleBoundaries(t *testing.T) {
 	minimum := map[string]authz.Permission{
 		"project_info": authz.View, "get_current_project": authz.View,
 		"request_user_input": authz.Edit, "send_message": authz.Edit,
-		"update_project_settings": authz.Manage, "github_close_issue": authz.Manage, "github_open_pull_request": authz.Manage,
+		"update_project_settings": authz.Manage, "github_close_issue": authz.Edit, "github_open_pull_request": authz.Edit,
 	}
 	inputs := map[string]string{"send_message": `{"message":"hi"}`, "request_user_input": `{"question":"q"}`, "github_close_issue": `{"issue_number":1}`, "update_project_settings": `{"description":"changed"}`}
 	executor := h.chatActionExecutor(streamingResponseParams{ProjectID: project.ID}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceAPI)

@@ -114,13 +114,7 @@ func (h *Handler) authorizeTaskResource(c echo.Context) error {
 		if path == "/tasks/backlog/sort" || path == "/tasks/completed/sort" {
 			permission = authz.View
 		}
-		if err := h.projectAccessSvc.Require(ctx, projectID, permission); err != nil {
-			return err
-		}
-		if path == "/tasks" && c.Request().Method == http.MethodPost && ((c.FormValue("git_auto_action") != "" && c.FormValue("git_auto_action") != "off") || c.FormValue("merge_target_branch") != "" || formBoolEnabled(c, "auto_merge", false) || formBoolEnabled(c, "auto_merge_on_goal_achieved", false)) {
-			return h.projectAccessSvc.Require(ctx, projectID, authz.Manage)
-		}
-		return nil
+		return h.projectAccessSvc.Require(ctx, projectID, permission)
 	default:
 		return nil
 	}
@@ -134,36 +128,10 @@ func (h *Handler) authorizeTaskResource(c echo.Context) error {
 	if task == nil {
 		return authz.ErrDenied
 	}
-	// Check the ordinary permission before inspecting any submitted settings.
-	if err := h.projectAccessSvc.Require(ctx, task.ProjectID, permission); err != nil {
-		return err
-	}
-	if permission == authz.View {
-		return nil
-	}
-	switch {
-	case strings.Contains(path, "/worktree/"):
-		permission = authz.Manage
-	case strings.HasSuffix(path, "/swarm/rerun-merger"), strings.HasSuffix(path, "/swarm/rerun-integrator"):
-		permission = authz.Manage
-	case path == "/tasks/:taskId/details/property":
-		switch c.FormValue("field") {
-		case "git_auto_action", "git_auto_trigger", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
-			permission = authz.Manage
-		}
-	case path == "/tasks/:taskId" && c.Request().Method == http.MethodPut:
-		// The regular task edit form includes merge settings even when unchanged.
-		// Editors may save ordinary fields, but cannot alter the merge policy.
-		full, err := h.taskRepo.GetByID(ctx, taskID)
-		if err != nil {
-			return err
-		}
-		if full == nil {
-			return authz.ErrDenied
-		}
-		if (c.FormValue("git_auto_action") != "" && c.FormValue("git_auto_action") != full.GitAutoAction) || (c.FormValue("git_auto_trigger") != "" && c.FormValue("git_auto_trigger") != full.GitAutoTrigger) || (c.FormValue("auto_merge_present") != "" && formBoolEnabled(c, "auto_merge", false) != full.AutoMerge) ||
-			(c.FormValue("auto_merge_on_goal_achieved_present") != "" && formBoolEnabled(c, "auto_merge_on_goal_achieved", false) != full.AutoMergeOnGoalAchieved) ||
-			(c.FormValue("merge_target_branch") != "" && c.FormValue("merge_target_branch") != full.MergeTargetBranch) {
+	if permission == authz.Edit {
+		switch {
+		case strings.HasSuffix(path, "/worktree/cleanup"), strings.HasSuffix(path, "/worktree/rebase"),
+			strings.HasSuffix(path, "/swarm/rerun-merger"), strings.HasSuffix(path, "/swarm/rerun-integrator"):
 			permission = authz.Manage
 		}
 	}

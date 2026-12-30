@@ -32,7 +32,7 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	if o.Assignment == 0 {
 		return 0, nil
 	} // legacy router retains its original checks
-	if allowed, err := channelRoleAllows(ctx, q, o.Project, o.Principal, o.Provider == "webhook" || o.Provider == "github" && a.Operation != "read"); err != nil || !allowed {
+	if allowed, err := channelRoleAllows(ctx, q, o.Project, o.Principal, o.Provider == "webhook" || o.Provider == "github" && a.Operation == "forward_feedback"); err != nil || !allowed {
 		return 0, denied(err)
 	}
 	var eligible bool

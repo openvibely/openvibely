@@ -83,7 +83,7 @@ func (w *WorkerService) checkRunPermission(ctx context.Context, task models.Task
 		}
 	}
 	permission := authz.Edit
-	if task.HasGitAutomation() || task.CreatedVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
+	if persistence.TaskRunRequiresManage(task.CreatedVia) {
 		permission = authz.Manage
 	}
 	if automation, ok := AutomationContextFromContext(ctx); ok && (automation.OriginTask || len(automation.Bindings) > 0) {
