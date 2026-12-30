@@ -1407,7 +1407,7 @@
                 }
                 // New Task also resets attachments from outside the composer.
 				if (formId === 'task-thread-form') window[clearFuncName] = clearAttachments;
-				window.restoreChatPendingAttachmentState(form);
+				var restoredAttachments = window.restoreChatPendingAttachmentState(form);
                 function newUploadID() {
                     return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
                 }
@@ -1457,6 +1457,9 @@
                 };
                 if (uploadJobs.has(uploadKey)) {
                     form._renderConversationUpload(uploadJobs.get(uploadKey));
+                } else if (sharedChat && !restoredAttachments && (sessionInput.value || destinationAttachments.length)) {
+                    // History can still contain a file removed on a later visit.
+                    resetAttachments();
                 } else if (form.dataset.destinationAttachmentsPending === 'true' && (!retargetableDraft || sharedChat)) {
                     // History can retain upload rows without the File objects needed to retry.
                     setAttachmentsPending(false);

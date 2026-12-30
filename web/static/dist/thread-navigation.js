@@ -232,9 +232,13 @@
         trimRendered();
         const page = rendered.get(id);
         if (!page) return false;
-        // During initial resolution only the live form knows about a pending transfer.
         const resolving = root.hasAttribute('data-chat-resolving');
-        if (resolving && page.sharedForm?.dataset.destinationAttachmentsPending !== 'true') return false;
+        if (resolving && page.sharedForm?.dataset.destinationAttachmentsPending !== 'true') {
+            // Reuse the owner of a restored upload so clearing it also clears the
+            // form Back would restore. Otherwise wait for the conversation lookup.
+            const session = root.querySelector('[name=attachment_session_id]')?.value;
+            if (!session || page.sharedForm?.elements.attachment_session_id?.value !== session) return false;
+        }
         rendered.delete(id);
         if (destination && !resolving) parkOutgoing(main);
         htmx.swap(main, '', {swapStyle:'innerHTML', settleDelay:0});
