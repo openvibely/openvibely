@@ -91,6 +91,11 @@ func githubSender(ctx context.Context, q sqlExecutor, project, login string) (ch
 	return m, allowed, nil
 }
 
+// Only senders with a pinned account require more than a login match.
+func matchesGitHubAccount(sender channel.Member, host string, userID int64) bool {
+	return sender.GitHubID == 0 || sender.GitHubID == userID && strings.EqualFold(sender.GitHubScope, host)
+}
+
 func matchGitHubSender(rule channel.Rule, login string) (channel.Member, bool) {
 	if rule.Mode == "list" || rule.Mode == "all" {
 		for _, m := range rule.Members {

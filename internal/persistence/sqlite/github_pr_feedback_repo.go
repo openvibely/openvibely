@@ -98,7 +98,7 @@ func (r *GitHubPRFeedbackRepo) RecordForwardedAndQueue(ctx context.Context, feed
 		if !reviewerAllowed {
 			return persistence.ErrProjectDenied
 		}
-		if sender.GitHubID > 0 && (sender.GitHubID != feedback.AuthorUserID || !strings.EqualFold(sender.GitHubScope, feedback.ProviderHost)) {
+		if !matchesGitHubAccount(sender, feedback.ProviderHost, feedback.AuthorUserID) {
 			return persistence.ErrGitHubReviewerMismatch
 		}
 		var reviewer *models.GitHubReviewerIdentity
@@ -125,7 +125,8 @@ func (r *GitHubPRFeedbackRepo) RecordForwardedAndQueue(ctx context.Context, feed
 		if err := threadInputRepo.createQueuedWithExecutor(ctx, exec, input); err != nil {
 			return err
 		}
-		if _, err := exec.ExecContext(ctx, `INSERT INTO github_reviewer_input_provenance(input_id,reviewer_login) VALUES(?,?)`, input.ID, persistence.NormalizeGitHubLogin(feedback.AuthorLogin)); err != nil {
+		if _, err := exec.ExecContext(ctx, `INSERT INTO github_reviewer_input_provenance(input_id,reviewer_login,host,external_user_id)
+ VALUES(?,?,?,?)`, input.ID, persistence.NormalizeGitHubLogin(feedback.AuthorLogin), strings.ToLower(feedback.ProviderHost), feedback.AuthorUserID); err != nil {
 			return err
 		}
 		if reviewer != nil {

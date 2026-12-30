@@ -60,8 +60,8 @@ func copyReviewerInput(ctx context.Context, tx sqlExecutor, inputID, executionID
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO github_reviewer_execution_identities(execution_id,project_id,actor_id,host,external_user_id,application_user_id) SELECT ?,project_id,actor_id,host,external_user_id,application_user_id FROM github_reviewer_input_identities WHERE input_id=?`, executionID, inputID); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO github_reviewer_execution_provenance(execution_id,reviewer_login)
- SELECT ?,reviewer_login FROM github_reviewer_input_provenance WHERE input_id=?`, executionID, inputID)
+	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO github_reviewer_execution_provenance(execution_id,reviewer_login,host,external_user_id)
+ SELECT ?,reviewer_login,host,external_user_id FROM github_reviewer_input_provenance WHERE input_id=?`, executionID, inputID)
 	return err
 }
 
@@ -84,34 +84,40 @@ func requireReviewerExecution(ctx context.Context, tx sqlExecutor, executionID s
 }
 
 func requireGitHubSenders(ctx context.Context, tx sqlExecutor, id string, execution bool) error {
-	query := `SELECT i.project_id,p.reviewer_login FROM github_reviewer_input_provenance p JOIN thread_inputs i ON i.id=p.input_id WHERE p.input_id=?`
+	query := `SELECT i.project_id,p.reviewer_login,p.host,p.external_user_id FROM github_reviewer_input_provenance p JOIN thread_inputs i ON i.id=p.input_id WHERE p.input_id=?`
 	if execution {
-		query = `SELECT t.project_id,p.reviewer_login FROM github_reviewer_execution_provenance p JOIN executions e ON e.id=p.execution_id JOIN tasks t ON t.id=e.task_id WHERE p.execution_id=?`
+		query = `SELECT t.project_id,p.reviewer_login,p.host,p.external_user_id FROM github_reviewer_execution_provenance p JOIN executions e ON e.id=p.execution_id JOIN tasks t ON t.id=e.task_id WHERE p.execution_id=?`
 	}
 	rows, err := tx.QueryContext(ctx, query, id)
 	if err != nil {
 		return err
 	}
 	var project string
-	var logins []string
+	type reviewer struct {
+		login, host string
+		userID      sql.NullInt64
+	}
+	var reviewers []reviewer
 	for rows.Next() {
-		var login string
-		if err := rows.Scan(&project, &login); err != nil {
+		var r reviewer
+		if err := rows.Scan(&project, &r.login, &r.host, &r.userID); err != nil {
 			rows.Close()
 			return err
 		}
-		logins = append(logins, login)
+		reviewers = append(reviewers, r)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, login := range logins {
-		_, ok, err := githubSender(ctx, tx, project, login)
+	for _, r := range reviewers {
+		sender, ok, err := githubSender(ctx, tx, project, r.login)
 		if err != nil {
 			return err
 		}
-		if !ok {
+		// Pre-upgrade rows have no recorded ID. Their existing Run as checks
+		// still apply. A missing ID on new feedback is stored as zero.
+		if !ok || r.userID.Valid && !matchesGitHubAccount(sender, r.host, r.userID.Int64) {
 			return persistence.ErrProjectDenied
 		}
 	}

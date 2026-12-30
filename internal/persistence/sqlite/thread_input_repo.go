@@ -1187,9 +1187,7 @@ func (r *ThreadInputRepo) RecordProviderSteering(ctx context.Context, runExecuti
 			// The provider may already have accepted the instruction. Preserve its
 			// reviewer evidence even after revocation so the execution watcher can
 			// stop further work without hiding the provider outcome.
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO github_reviewer_execution_provenance(execution_id,reviewer_login)
- SELECT i.run_execution_id,p.reviewer_login FROM thread_inputs i
- JOIN github_reviewer_input_provenance p ON p.input_id=i.id WHERE i.id=?`, inputID); err != nil {
+			if err := copyReviewerInput(ctx, tx, inputID, runExecutionID); err != nil {
 				return fmt.Errorf("recording provider steering reviewer evidence: %w", err)
 			}
 			if deliveryState == ProviderSteeringAcceptedConfirmed {
