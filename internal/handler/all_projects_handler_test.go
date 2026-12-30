@@ -24,7 +24,9 @@ func TestAllProjectsViewsAndOwnership(t *testing.T) {
 	for _, p := range []*models.Project{first, second} {
 		task := models.Task{ProjectID: p.ID, Title: p.Name + " task", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
 		require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), &task))
-		schedule := models.Schedule{TaskID: task.ID, RunAt: time.Now().UTC(), RepeatType: models.RepeatOnce, RepeatInterval: 1}
+		trigger := models.Task{ProjectID: p.ID, Title: p.Name + " trigger", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+		require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), &trigger))
+		schedule := models.Schedule{TaskID: trigger.ID, RunAt: time.Now().UTC(), RepeatType: models.RepeatOnce, RepeatInterval: 1}
 		require.NoError(t, stores.Schedules.Create(targetOwnerContext(t), &schedule))
 		_, _, err := stores.Automations.PublishRegistered(t.Context(), models.AutomationRegisteredPublication{
 			ProjectID: p.ID, StableKey: "all-projects-test", Name: p.Name + " automation", AutomationType: "scheduled", AdapterKey: "custom", CreatedVia: "test",

@@ -194,6 +194,28 @@ definitions:
       queued_tasks:
         type: integer
     type: object
+  handler.changesRepositoryChoice:
+    properties:
+      default_branch:
+        type: string
+      name:
+        type: string
+      upstream:
+        type: boolean
+      url:
+        type: string
+    type: object
+  handler.gitTargets:
+    properties:
+      default_branch:
+        type: string
+      project_default:
+        type: string
+      repositories:
+        items:
+          $ref: '#/definitions/handler.changesRepositoryChoice'
+        type: array
+    type: object
   handler.pluginBridgeResponse:
     properties:
       error:
@@ -3333,6 +3355,28 @@ paths:
               type: string
             type: array
       summary: List local task target branches
+      tags:
+      - tasks
+  /api/tasks/git-targets:
+    get:
+      parameters:
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      - description: Task ID
+        in: query
+        name: task_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.gitTargets'
+      summary: List task Git target repositories and default branch
       tags:
       - tasks
   /api/tasks/reference-catalog:

@@ -5308,6 +5308,9 @@ func TestTaskRuntimeEditTask(t *testing.T) {
 	require.NoError(t, env.Tasks.Create(ctx, caller))
 	target := &models.Task{ProjectID: project.ID, Title: "Target", Prompt: "Original", Category: models.CategoryBacklog, Status: models.StatusPending}
 	require.NoError(t, env.Tasks.Create(ctx, target))
+	// Scheduling owns the category. Metadata edits must preserve the schedule.
+	schedule := &models.Schedule{TaskID: target.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, env.Schedules.Create(ctx, schedule))
 	foreign := &models.Task{ProjectID: foreignProject.ID, Title: "Foreign", Prompt: "Untouched", Category: models.CategoryBacklog, Status: models.StatusPending}
 	require.NoError(t, env.Tasks.Create(ctx, foreign))
 	model := ensureDefaultAgent(t, env.LLMConfigs)
@@ -5357,6 +5360,22 @@ func TestTaskRuntimeEditTask(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "task attachment", string(content))
 	require.Contains(t, updated.Prompt, attachments[0].FilePath)
+	saved, err := env.Schedules.GetByID(ctx, schedule.ID)
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	require.Equal(t, target.ID, saved.TaskID)
+	require.Nil(t, saved.LastRun)
+
+	require.NoError(t, env.Schedules.Delete(ctx, schedule.ID))
+	payload, err = json.Marshal(map[string]any{"id": target.ID, "category": "active"})
+	require.NoError(t, err)
+	out, handled, isErr, err = rt.Executor(ctx, "edit_task", payload)
+	require.NoError(t, err, out)
+	require.True(t, handled)
+	require.False(t, isErr, out)
+	updated, err = env.Tasks.GetByID(ctx, target.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.CategoryActive, updated.Category)
 
 	payload, err = json.Marshal(map[string]any{"id": foreign.ID, "title": "Must not change", "attachments": []string{attachment}})
 	require.NoError(t, err)

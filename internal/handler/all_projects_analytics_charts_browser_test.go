@@ -60,7 +60,10 @@ func TestAllProjectsEveryAnalyticsChartInChrome(t *testing.T) {
 					require.NoError(t, stores.SkillAnalytics.RecordEvent(ctx, &models.SkillAnalyticsEvent{ProjectID: project.ID, TaskID: task.ID, ExecutionID: run.ID, ThreadID: run.ID, AgentID: agent.ID, SkillScope: models.SkillScopeGlobal, SkillHandle: "audit", EventType: event, CreatedAt: started}))
 				}
 			}
-			schedule := &models.Schedule{TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1}
+			// A schedule moves its owner out of Completed, excluding it from cycle times.
+			trigger := &models.Task{ProjectID: project.ID, Title: task.Title + " trigger", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+			require.NoError(t, stores.Tasks.Create(ctx, trigger))
+			schedule := &models.Schedule{TaskID: trigger.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1}
 			require.NoError(t, stores.Schedules.Create(ctx, schedule))
 			definition, _, err := stores.Automations.PublishRegistered(ctx, models.AutomationRegisteredPublication{ProjectID: project.ID, StableKey: task.ID, Name: name + " automation", AutomationType: "scheduled", AdapterKey: "custom", CreatedVia: "test", Resources: []models.AutomationResourceBinding{{NodeKey: "trigger", ResourceType: "schedule", ResourceID: schedule.ID, Relation: "owned"}}, Nodes: []models.AutomationNodeSpec{{Key: "trigger", Name: "Trigger", Type: models.AutomationNodeTrigger, Role: "trigger"}}})
 			require.NoError(t, err)

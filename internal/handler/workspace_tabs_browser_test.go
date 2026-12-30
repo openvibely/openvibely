@@ -143,6 +143,17 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 		if r.URL.Path == "/test/background-input" {
 			var err error
 			switch r.URL.Query().Get("type") {
+			case "unschedule":
+				ctx := bootstrapRequest(r).Context()
+				schedules, err := owners[1].scheduleRepo.ListByTask(ctx, tasks[1].ID)
+				if err != nil || len(schedules) != 1 {
+					http.Error(w, "expected one schedule", 500)
+					return
+				}
+				if err := owners[1].scheduleRepo.Delete(ctx, schedules[0].ID); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
 			case "settings", "initial":
 				initial := r.URL.Query().Get("type") == "initial"
 				goal := "Updated goal"
@@ -667,6 +678,7 @@ const workspaceTabsRealBrowserScript = `
  const property=(i,field)=>root(i).querySelector('[data-detail-property="'+field+'"]');
  await wait(()=>openVibelyTasks.enabled&&!openVibelyTasks.tasks.has(refs[1].task_id),'independent inspector feed');
  for(const [field,value,label] of [['priority','4','Urgent'],['tag','bug','Bug'],['agent_id','','Auto'],['category','backlog','backlog']]) {
+  if(field==='category' && !(await fetch('/test/background-input?type=unschedule')).ok)throw Error('remove schedule');
   const other=property(0,field).dataset.value;
   if(field==='priority') {
    property(1,field).click();

@@ -243,6 +243,10 @@ func testSharedTabOffline(t *testing.T, page string) {
 				err = target.taskRepo.Delete(ctx, id)
 			} else {
 				_, err = actDeleteTask(target, ctx, TaskRef{TaskID: id})
+				if err == nil {
+					// Trashed tasks remain readable until permanently deleted.
+					err = target.taskSvc.PurgeTask(ctx, id)
+				}
 			}
 			if err != nil {
 				http.Error(w, err.Error(), 500)

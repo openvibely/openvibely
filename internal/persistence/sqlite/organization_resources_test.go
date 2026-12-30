@@ -252,9 +252,12 @@ func TestOrganizationResourceIsolation(t *testing.T) {
 	got, err := tasks.GetByID(shared, chat.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
+	waiting := &models.Task{ProjectID: task.ProjectID, Category: models.CategoryActive, Status: models.StatusPending, Title: "waiting", Priority: 2}
+	require.NoError(t, tasks.Create(shared, waiting))
 	rows, err := NewUpcomingRepo(db).ListWaitingActiveTasks(shared, models.AllProjectsID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
+	require.Equal(t, waiting.ID, rows[0].Task.ID)
 	require.ErrorIs(t, tasks.Create(a, &models.Task{Title: "foreign", Category: models.CategoryActive, ProjectID: "default", AgentID: &second.ID}), persistence.ErrProjectDenied)
 	_, err = db.Exec(`UPDATE tasks SET agent_id=? WHERE id=?`, first.ID, task.ID)
 	require.NoError(t, err)

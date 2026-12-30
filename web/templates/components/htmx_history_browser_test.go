@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -184,7 +185,11 @@ func TestBrowserFunctional_SidebarHostedIdentityPayloadIsInertInChrome(t *testin
 	if footerStart < 0 || scriptEndOffset < 0 {
 		t.Fatal("could not isolate rendered account footer")
 	}
-	accountFooter := rendered[footerStart : marker+scriptEndOffset+len("</script>")]
+	var menu bytes.Buffer
+	if err := templates.MenuStyles().Render(context.Background(), &menu); err != nil {
+		t.Fatal(err)
+	}
+	accountFooter := menu.String() + rendered[footerStart : marker+scriptEndOffset+len("</script>")]
 
 	payload := `</script><img src=x onerror="window.__identityPayloadExecuted=true"><script>window.__identityPayloadExecuted=true</script>javascript:alert(1);background:url(https://attacker.example/x)`
 	payloadJSON, err := json.Marshal(payload)
