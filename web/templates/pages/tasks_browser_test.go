@@ -2133,7 +2133,9 @@ func TestBrowserFunctional_TaskAndAutomationCardKebabMenuRowHeightParityAndDropZ
 		.dropdown-content { display: none; position: absolute; top: 100%; right: 0; width: 208px; min-height: 120px; padding: 4px; transform: translateX(16px); background: white; border: 1px solid #333; border-radius: 6px; z-index: 100; }
 		.dropdown:focus-within > .dropdown-content { display: block; }
 		.dropdown.dropdown-top > .dropdown-content { top: auto; bottom: 100%; }
-		[data-task-card-menu-trigger] + [data-kanban-menu-content] { overflow: visible; }
+		/* Exercise a menu taller than the drop zone regardless of font metrics. */
+		#kanban-board .category-drop-zone { max-height: 230px; }
+		[data-task-card-menu-trigger] + [data-kanban-menu-content] { height: 320px; overflow: visible; }
 		[data-task-card-local-submenu] > ul, [data-task-card-github-submenu] > ul { display: none; position: absolute; right: 0; top: 100%; width: 224px; height: 220px; padding: 4px; background: white; border: 1px solid #333; z-index: 110; }
 		[data-task-card-local-submenu] > ul { top: var(--task-card-local-submenu-top, 100%); max-height: var(--task-card-submenu-max-height, none); }
 		[data-task-card-github-submenu] > ul { top: var(--task-card-github-submenu-top, 100%); max-height: var(--task-card-submenu-max-height, none); }
