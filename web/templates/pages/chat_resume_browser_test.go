@@ -40,7 +40,11 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 			const groupID = "__repo_1234567890abcdef"
 			const remoteID = "r-1234567890abcdef-remote-one"
 			projects := []models.Project{{ID: "local-one", Name: "Project"}, {ID: remoteID, Name: "Project"}}
-			group := layout.SharedProject{ID: groupID, Name: "Project", Members: []layout.SharedMember{{ID: "local-one", Name: "Project", Machine: "Local"}, {ID: remoteID, Name: "Project", Machine: "Oldmac"}}}
+			remoteName := "Oldmac"
+			if mode == "cold-remote" {
+				remoteName = "Production Engineering Mac Studio" // Exceeds the Chat server button's width limit.
+			}
+			group := layout.SharedProject{ID: groupID, Name: "Project", Members: []layout.SharedMember{{ID: "local-one", Name: "Project", Machine: "Local"}, {ID: remoteID, Name: "Project", Machine: remoteName}}}
 			if mode == "cold-remote-only" {
 				projects[0].ID = "r-abcdefabcdefabcd-first"
 				group.Members[0].ID = projects[0].ID
@@ -67,7 +71,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				// Match the handler context used when refreshing the composer catalog.
 				ctx = templateui.WithProjectNames(ctx, projects)
 				if cold {
-					ctx = templateui.WithServerDisplay(ctx, func(string) templateui.ServerDisplay { return templateui.ServerDisplay{Name: "Oldmac"} })
+					ctx = templateui.WithServerDisplay(ctx, func(string) templateui.ServerDisplay { return templateui.ServerDisplay{Name: remoteName} })
 				}
 				if sidebar {
 					ctx = context.WithValue(ctx, layout.TaskPaneTemplateKey{}, TaskPaneTemplate())
