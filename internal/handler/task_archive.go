@@ -221,7 +221,11 @@ func (h *Handler) taskLifecycle(action string, bulk bool) echo.HandlerFunc {
 		}
 		if failed+cleanupFailed > 0 {
 			message := purgeOutcome(len(actions)-failed, failed, cleanupFailed)
-			setHTMXToastWithOptionsAndTriggers(c, message, "failed", "", "", "", "", "", map[string]any{"taskUpdated": map[string]string{"target": "body"}})
+			trigger, _ := json.Marshal(map[string]map[string]string{
+				"taskUpdated":     {"target": "body"},
+				"openvibelyToast": {"target": "body", "status": "failed", "message": message},
+			})
+			c.Response().Header().Set("HX-Trigger", string(trigger))
 			return h.TaskArchive(c)
 		}
 		if bulk {

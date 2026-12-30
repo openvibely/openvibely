@@ -38,6 +38,13 @@ func testTaskLifecycleNavigation(t *testing.T, chrome string, b *events.Broadcas
 	postTaskLifecycle(t, e, match, "archive")
 	postTaskLifecycle(t, e, other, "archive")
 	postTaskLifecycle(t, e, trashed, "trash")
+	busy := createTask(t, h, project.ID, "Busy draft", completed)
+	postTaskLifecycle(t, e, busy, "trash")
+	release, ok := h.reserveTaskDeletion(busy.ID)
+	if !ok {
+		t.Fatal("could not reserve busy task")
+	}
+	defer release()
 	runner := fmt.Sprintf(`<script>
 window.addEventListener('DOMContentLoaded', async () => {
  const active=%q, match=%q, other=%q, trashed=%q;
@@ -113,11 +120,16 @@ window.addEventListener('DOMContentLoaded', async () => {
    await until(()=>archive('[data-view="Archive"] span')?.textContent==='1','updated archive count in Trash');
    check(!visible(row(match))&&!visible(row(other)),'trash showed another location');
    await until(()=>!query('#main-content.htmx-settling'),'trash controls ready');
-   row(trashed).querySelector('[data-check]').click();
+   archive('[data-check=all]').click();
    archive('[data-act=purge]').click();
    check(visible(archive('dialog[open] [data-confirm-purge]'))&&visible(row(trashed)),'confirmation before purge');
    archive('[data-confirm-purge]').click();
-   await until(()=>archive('table')&&!row(trashed),'purge');
+   archive('[data-view=Archive]').click();
+   check(visible(row(other)),'return to Archive before purge response');
+   await until(()=>document.body.innerText.includes('1 task permanently deleted. 1 task could not be deleted.'),'partial deletion toast');
+   await until(()=>archive('[data-view=Trash] span')?.textContent==='1','updated Trash count');
+   archive('[data-view=Trash]').click();
+   check(!row(trashed)&&archive('tbody').textContent.includes('Busy draft'),'only busy task remains');
    query('[data-nav-base="/tasks"]').click();
    await until(()=>visible(card(match))&&visible(card(active)),'restored task on board');
    check(board===query('[data-tasks-view]'),'board replaced on return');
