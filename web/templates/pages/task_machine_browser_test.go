@@ -160,7 +160,10 @@ func TestBrowserFunctional_TaskArchiveDateRefresh(t *testing.T) {
 		now := time.Now().Truncate(time.Second)
 		soon := now.Add(-13*24*time.Hour + 30*time.Second)
 		due := now.Add(-14*24*time.Hour + 30*time.Second)
+		leaving := now.Add(-3*24*time.Hour + 30*time.Second)
 		tasks := []models.Task{
+			{ID: "leaving", Title: "Gamma", TrashedAt: &leaving},
+			{ID: "remaining", Title: "Delta", TrashedAt: &now},
 			{ID: "soon", Title: "Alpha", TrashedAt: &soon},
 			{ID: "due", Title: "Beta", TrashedAt: &due},
 			{ID: "archive", Title: "Archived", ArchivedAt: &now},
@@ -182,6 +185,21 @@ func TestBrowserFunctional_TaskArchiveDateRefresh(t *testing.T) {
 			const q = s => document.querySelector(s), shell = q('[data-archive-shell]');
 			const soon = q('[data-id=soon]'), expiry = soon.querySelector('[data-expires]');
 			const field = q('#archive-expires');
+			const date = q('#archive-date'), trigger = q('[data-id=leaving] [data-more]'), menu = q('#archive-menu');
+			date.value = '3';
+			date.dispatchEvent(new Event('change',{bubbles:true}));
+			trigger.click();
+			if (!menu.matches(':popover-open')) return 'menu did not open';
+			clock += 60000;
+			tick();
+			if (!q('[data-id=leaving]').hidden || menu.matches(':popover-open') || trigger.getAttribute('aria-expanded') !== 'false') return 'stale row menu';
+			q('[data-id=remaining] [data-more]').click();
+			q('[data-row-action=purge]').click();
+			q('[data-confirm-purge]').click();
+			if (q('[data-archive-request] input[name=task_id]')?.value !== 'remaining') return 'wrong purge target';
+
+			clock -= 60000;
+			date.value = '';
 			field.value = '1';
 			field.dispatchEvent(new Event('change',{bubbles:true}));
 			q('[data-sort=task]').click();

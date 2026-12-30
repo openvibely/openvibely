@@ -587,6 +587,7 @@ templ archiveScript() {
 					if (!keepSelection || item.row.hidden) item.check.checked = false;
 					return !item.row.hidden;
 				});
+				if (menuRow?.hidden && menu.matches(':popover-open')) menu.hidePopover();
 				find('[data-empty]').hidden = !!visible.length;
 				find('nav [aria-current] span').textContent = visible.length === rows.length ? rows.length : `${visible.length} of ${rows.length}`;
 				find('[data-kanban-search-status]').textContent = `${visible.length} matching tasks`;
