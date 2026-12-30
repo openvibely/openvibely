@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
@@ -147,6 +147,9 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				}
 				b.waitFor("seed page ready", `document.title`, "Seed conversation")
 				b.evaluate(fmt.Sprintf(`localStorage.setItem(%q, %q); 'seeded'`, "ov.composer.destination."+groupID, selected))
+				if mode == "independent-tabs" {
+					b.evaluate(`localStorage.setItem('chat-draft-local-one','unrelated saved text');'seeded'`)
+				}
 				if cold {
 					b.call("Page.navigate", map[string]any{"url": server.URL + "/start"}, nil)
 					b.waitFor("loading template ready", `String(!!document.getElementById('ov-chat-loading-header') && document.readyState === 'complete')`, "true")
@@ -241,6 +244,23 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				b.waitFor("empty destination selected", `document.getElementById('shared-chat-project')?.value || ''`, "local-one")
 				b.waitFor("catalog settled", `document.getElementById('shared-chat-form')?.dataset.destinationCatalogPending || ''`, "false")
 				b.waitFor("empty composer ready", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
+				if mode == "independent-tabs" {
+					require.Empty(t, b.evaluate(`document.querySelector('#shared-chat-input').value`))
+					// Start the second tab before typing. Both tabs share preferences only.
+					b.call("Runtime.evaluate", map[string]any{"expression": `window.peer = window.open(location.href, '_blank');`, "userGesture": true}, nil)
+					b.waitFor("second Chat ready", `String(window.peer?.document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
+					b.evaluate(`for (const [tab,text] of [[window,'first'],[peer,'second']]) {
+                        const input=tab.document.querySelector('#shared-chat-input');
+                        input.value=text;input.dispatchEvent(new tab.Event('input',{bubbles:true}));
+                    } window.peerInput=peer.document.querySelector('#shared-chat-input');peer.location.reload(); 'edited'`)
+					b.waitFor("independent reply after reload", `peerInput !== peer.document.querySelector('#shared-chat-input') && peer.document.querySelector('#shared-chat-input')?.value || ''`, "second")
+					require.Equal(t, "second", b.evaluate(`String(peer.sessionStorage.getItem('openvibely-chat-draft-local-one'))`))
+					b.evaluate(`peer.close();'closed'`)
+					b.reload()
+					b.waitFor("original reply after reload", `document.querySelector('#shared-chat-input')?.value || ''`, "first")
+					require.Equal(t, "unrelated saved text", b.evaluate(`String(localStorage.getItem('chat-draft-local-one'))`))
+					return
+				}
 				if mode == "mentions" {
 					b.evaluate(`document.getElementById('shared-chat-input').focus(); 'focused'`)
 					b.typeText("Review ")
@@ -288,25 +308,25 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				b.evaluate(`window.localForm=document.getElementById('shared-chat-form');window.beforeSwitch = history.length; 'ready'`)
 				if movingDraft || existingDraft {
 					if mode == "existing-conflict" {
-						b.evaluate(`localStorage.setItem('chat-draft-` + remoteID + `','Independent Cloud reply');'saved'`)
+						b.evaluate(`sessionStorage.setItem('openvibely-chat-draft-` + remoteID + `','Independent Cloud reply');'saved'`)
 					}
 					b.evaluate(`document.getElementById('shared-chat-input').focus();'ready'`)
 					b.typeText("Move my draft")
 					if mode == "existing-reload" {
-						// Simulate a second tab editing Local while this editor still shows the older text.
-						b.evaluate(`localStorage.setItem('chat-draft-local-one','Newer Local edit');'updated'`)
+						// Simulate a second view editing Local while this editor still shows the older text.
+						b.evaluate(`ovThreadDrafts.save(ovThreadDrafts.chat('local-one'),'Newer Local edit');'updated'`)
 					}
 					b.evaluate(`document.getElementById('shared-chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'}}));'selected'`)
 					b.waitFor("draft moved to Cloud", `document.getElementById('shared-chat-project').value`, remoteID)
 					require.Equal(t, "0", b.evaluate(`String(history.length-beforeSwitch)`))
 					if mode == "existing-reload" {
-						require.Equal(t, "Newer Local edit", b.evaluate(`String(localStorage.getItem('chat-draft-local-one'))`))
+						require.Equal(t, "Newer Local edit", b.evaluate(`String(sessionStorage.getItem('openvibely-chat-draft-local-one'))`))
 					} else if mode == "draft-reload" {
-						require.Equal(t, "null", b.evaluate(`String(localStorage.getItem('chat-draft-local-one'))`))
+						require.Equal(t, "null", b.evaluate(`String(sessionStorage.getItem('openvibely-chat-draft-local-one'))`))
 					}
 					if mode == "existing-conflict" {
 						require.Equal(t, "Independent Cloud reply", b.evaluate(`document.getElementById('shared-chat-input').value`))
-						require.Equal(t, "Move my draft", b.evaluate(`localStorage.getItem('chat-draft-local-one')`))
+						require.Equal(t, "Move my draft", b.evaluate(`sessionStorage.getItem('openvibely-chat-draft-local-one')`))
 					}
 					if mode != "draft-back" && mode != "existing-back" {
 						b.reload()
@@ -370,7 +390,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 							require.Equal(t, "true", b.evaluate(`String(document.getElementById('shared-chat-form')===localForm)`))
 							require.Equal(t, "Unsent Cloud message", b.evaluate(`cloudForm.querySelector('ov-editor').value`))
 							// A clear in another view must also survive live restoration.
-							b.evaluate(`localStorage.removeItem('chat-draft-` + remoteID + `');pickServer('` + remoteID + `');'selected'`)
+							b.evaluate(`ovThreadDrafts.save(ovThreadDrafts.chat('` + remoteID + `'),'');pickServer('` + remoteID + `');'selected'`)
 							b.waitFor("Cloud restored", `String(document.getElementById('shared-chat-form')===cloudForm)`, "true")
 							require.Empty(t, b.evaluate(`document.getElementById('shared-chat-input').value`))
 							return

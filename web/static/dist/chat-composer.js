@@ -1,29 +1,3 @@
-// Empty and established Chat share the concrete project's draft across navigation.
-window.ovChatDrafts = {
-    key(project) {
-        return project ? (window.openVibelyWorkspacePrefix || '') + 'chat-draft-' + project : '';
-    },
-    save(key, text) {
-        if (!key) return false;
-        try {
-            if (text.trim()) localStorage.setItem(key, text);
-            else localStorage.removeItem(key);
-            return true;
-        } catch (_) { return false; }
-    },
-    removeIfUnchanged(key, transferredText) {
-        // Another tab may have edited the source while this composer was open.
-        try {
-            if (localStorage.getItem(key) === transferredText) localStorage.removeItem(key);
-        } catch (_) { /* Keep the source if storage is unavailable. */ }
-    },
-    read(project) {
-        const key = this.key(project);
-        if (!key) return '';
-        try { return localStorage.getItem(key) || ''; } catch (_) { return ''; }
-    }
-};
-
 			// Shared, swap-safe composer focus lifecycle for Chat and task Threads.
 			if (!window._openVibelyComposerFocusReady) {
 				window._openVibelyComposerFocusReady = true;

@@ -1,3 +1,40 @@
+// Shared by ov-editor and server moves that arrive before an editor mounts.
+// Keep the existing task map and session keys. An empty string records a clear.
+window.ovThreadDrafts = {
+    task(id) { return id ? 'task-thread-draft-' + id : ''; },
+    chat(project) { return project ? 'chat-draft-' + project : ''; },
+    storageKey(key) { return (window.openVibelyWorkspacePrefix || '') + 'openvibely-' + key; },
+    read(key) {
+        if (!key) return;
+        const drafts = window._taskThreadDrafts ||= {};
+        if (drafts[key] === undefined) {
+            try {
+                const saved = sessionStorage.getItem(this.storageKey(key));
+                if (saved !== null) drafts[key] = saved;
+            } catch (_) { /* In-memory edits still work without session storage. */ }
+        }
+        return drafts[key];
+    },
+    save(key, text) {
+        if (!key) return false;
+        const drafts = window._taskThreadDrafts ||= {};
+        drafts[key] = text;
+        try {
+            if (text) sessionStorage.setItem(this.storageKey(key), text);
+            else sessionStorage.removeItem(this.storageKey(key));
+            return true;
+        } catch (_) { return false; }
+    },
+    // Retire a moved reply only after its destination was persisted.
+    removeIfUnchanged(key, ...expected) {
+        if (!key || !expected.includes(this.read(key))) return;
+        try {
+            sessionStorage.removeItem(this.storageKey(key));
+            delete window._taskThreadDrafts[key];
+        } catch (_) { /* Keep the source if storage is unavailable. */ }
+    }
+};
+
 // The editable DOM is the draft. Serialize badges only at text boundaries.
 // Keep the grammar in sync with internal/taskmention.
 (() => {
@@ -682,8 +719,6 @@
         }
         if (pasted !== null) {
             replace(input, input.selectionStart, input.selectionEnd, pasted);
-            // Capture stopped the paste before Chat's own listener could save it.
-            input._flushPendingDraft?.();
         }
     }, true);
     document.addEventListener('click', event => {

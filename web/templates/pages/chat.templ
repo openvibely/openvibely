@@ -341,108 +341,43 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						swap: 'outerHTML'
 					});
 				};
-					window._chatDraftSaveTimers = window._chatDraftSaveTimers || {};
-					window.chatDraftStorageKey = function(root) {
-						root = root || document.getElementById('chat-page-root');
-						var pid = root ? (root.getAttribute('data-project-id') || '') : '';
-						return window.ovChatDrafts.key(pid);
-					};
+					var drafts = window.ovThreadDrafts;
 					window.saveChatDraftState = function(root) {
 						root = root || document.getElementById('chat-page-root');
-						var key = window.chatDraftStorageKey(root);
-						var input = root ? root.querySelector('#message-input') : null;
-						if (!key || !input) return false;
-						if (window._chatDraftSaveTimers[key]) {
-							clearTimeout(window._chatDraftSaveTimers[key]);
-							delete window._chatDraftSaveTimers[key];
-						}
-						return window.ovChatDrafts.save(key, input.value);
+						var input = root?.querySelector('#message-input');
+						if (!input || input.value === input._chatDraftValue) return;
+						var key = drafts.chat(root.dataset.projectId);
+						if (!key || (!input.isConnected && drafts.read(key) !== input._chatDraftValue)) return;
+						input._chatDraftValue = input.value;
+						drafts.save(key, input.value);
 					};
-					window.restoreChatDraftState = function(root) {
-						root = root || document.getElementById('chat-page-root');
-						var key = window.chatDraftStorageKey(root);
-						var input = root ? root.querySelector('#message-input') : null;
-						if (!key || !input) return false;
-						var saved = window.ovChatDrafts.read(root.dataset.projectId);
-						if (saved.trim() !== '') {
+					function restoreChatDraft(root) {
+						var input = root?.querySelector('#message-input');
+						if (!input) return;
+						var saved = drafts.read(drafts.chat(root.dataset.projectId));
+						if (saved !== undefined && input.value !== saved) {
 							input.value = saved;
-							if (window.syncChatComposerHeight) window.syncChatComposerHeight(input);
+							window.syncChatComposerHeight?.(input);
 						}
-						return true;
-					};
-					window.clearChatDraftState = function(root) {
-						root = root || document.getElementById('chat-page-root');
-						var key = window.chatDraftStorageKey(root);
-						var input = root ? root.querySelector('#message-input') : null;
-						if (!key) return false;
-						if (window._chatDraftSaveTimers[key]) {
-							clearTimeout(window._chatDraftSaveTimers[key]);
-							delete window._chatDraftSaveTimers[key];
-						}
-						window.ovChatDrafts.save(key, '');
-						if (input) {
-							input.value = '';
-							if (window.syncChatComposerHeight) window.syncChatComposerHeight(input);
-						}
-						return true;
-					};
-
-					var draftKey = window.chatDraftStorageKey(chatRoot);
-					var messageInput = document.getElementById('message-input');
-					var chatForm = document.getElementById('chat-form');
-					if (!messageInput || !chatForm) return;
-
-					window.restoreChatDraftState(chatRoot);
-
-					// Keep typing debounced. A paste is a discrete edit, and leaving
-					// the editor can be the last chance to save before navigation.
-					var pendingDraft;
-					function flushPendingDraft() {
-						if (!pendingDraft || window._chatDraftSaveTimers[draftKey] !== pendingDraft) return;
-						// Settings can move this composer into a freshly loaded chat.
-						var currentRoot = messageInput.closest('#chat-page-root');
-						if (currentRoot && window.chatDraftStorageKey(currentRoot) === draftKey) {
-							window.saveChatDraftState(currentRoot);
-						}
+						input._chatDraftValue = input.value;
 					}
-					messageInput.addEventListener('input', function() {
-						if (window._chatDraftSaveTimers[draftKey]) clearTimeout(window._chatDraftSaveTimers[draftKey]);
-						pendingDraft = setTimeout(flushPendingDraft, 500);
-						window._chatDraftSaveTimers[draftKey] = pendingDraft;
+					restoreChatDraft(chatRoot);
+					// The shared composer emits input when an accepted send clears its text.
+					var messageInput = chatRoot.querySelector('#message-input');
+					messageInput?.addEventListener('input', function() {
+						var root = this.closest('#chat-page-root');
+						if (root) window.saveChatDraftState(root);
 					});
-					messageInput._flushPendingDraft = flushPendingDraft;
-					messageInput.addEventListener('blur', flushPendingDraft);
-					messageInput.addEventListener('paste', function() {
-						// The document paste handler inserts text after this listener.
-						setTimeout(flushPendingDraft, 0);
-					});
-
 					if (!window._chatDraftHistoryBound) {
 						window._chatDraftHistoryBound = true;
-						window.addEventListener('pagehide', function() {
-							document.querySelector('#chat-page-root #message-input')?._flushPendingDraft?.();
-						});
 						document.body.addEventListener('htmx:beforeHistorySave', function() {
-							if (window.saveChatDraftState) window.saveChatDraftState();
+							window.saveChatDraftState();
 						});
 						document.body.addEventListener('htmx:historyRestore', function() {
-							setTimeout(function() {
-								if (window.restoreChatDraftState) window.restoreChatDraftState();
-							}, 0);
+							restoreChatDraft(document.getElementById('chat-page-root'));
 						});
 					}
-
-					chatForm.addEventListener('htmx:afterRequest', function(event) {
-						if (!event.detail || event.detail.elt !== chatForm) return;
-						if (!event.detail.successful) return;
-						var xhr = event.detail.xhr;
-						var responseText = xhr ? (xhr.responseText || '') : '';
-						if (responseText.trim() !== '') {
-                            // The shared composer has cleared only the accepted snapshot.
-                            if (messageInput.value) window.saveChatDraftState(chatRoot);
-                            else window.clearChatDraftState(chatRoot);
-                        }
-					});			})();
+				})();
 			// Detect <proposed_plan> marker in raw assistant content.
 			// Checks raw XML tags only; does not match HTML-escaped variants
 			// (&lt;proposed_plan&gt;) since raw content is stored unescaped in
@@ -1861,15 +1796,16 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     composer.before(opening);
                 }
                 var editor = form.querySelector('#shared-chat-input');
-                var drafts = window.ovChatDrafts;
+                var drafts = window.ovThreadDrafts;
                 var savedKey;
                 var savedText = '';
                 function saveDraft() {
-                    var key = drafts.key(destination.value);
+                    var key = drafts.chat(destination.value);
                     var text = editor.value;
                     if (key === savedKey && text === savedText) return;
-                    if (!drafts.save(key, text)) return;
-                    if (savedKey && savedKey !== key) drafts.removeIfUnchanged(savedKey, text);
+                    if (!key || (!editor.isConnected && drafts.read(key) !== savedText)) return;
+                    var stored = drafts.save(key, text);
+                    if (stored && savedKey && savedKey !== key) drafts.removeIfUnchanged(savedKey, text);
                     savedKey = key;
                     savedText = text;
                 }
@@ -1877,9 +1813,9 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 // Leave unsaved edits alone if storage failed or is unavailable.
                 root._resumeChat = function() {
                     if (editor.value !== savedText) return;
-                    var key = drafts.key(destination.value);
+                    var key = drafts.chat(destination.value);
                     if (!key) return;
-                    try { var text = localStorage.getItem(key) || ''; } catch (_) { return; }
+                    var text = drafts.read(key) || '';
                     if (text === editor.value) return;
                     savedKey = key;
                     savedText = editor.value = text;
@@ -1887,16 +1823,16 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 };
                 editor.addEventListener('input', saveDraft);
                 destination.addEventListener('change', function() {
-                    if (editor.value && destination.value && savedKey !== drafts.key(destination.value)) {
+                    if (editor.value && destination.value && savedKey !== drafts.chat(destination.value)) {
                         if (!restoreDraft(true)) saveDraft();
                     }
                 });
                 function restoreDraft(switching = false) {
                     if (!switching && editor.value) return false;
-                    var text = drafts.read(destination.value);
+                    var text = drafts.read(drafts.chat(destination.value));
                     if (!text) return false;
                     // Keep the outgoing draft when the destination has its own reply.
-                    savedKey = drafts.key(destination.value);
+                    savedKey = drafts.chat(destination.value);
                     editor.value = text;
                     editor.dispatchEvent(new Event('input', {bubbles:true}));
                     return true;
@@ -1937,7 +1873,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     if (hasDraft()) {
                         // Independent replies keep their own editors. A transferable draft
                         // or pending uploads still follow the normal destination change.
-                        if (hasAttachments() || !drafts.read(project) ||
+                        if (hasAttachments() || !drafts.read(drafts.chat(project)) ||
                             !window.restoreEmptyChat?.(root, project)) return false;
                         try { localStorage.setItem('ov.composer.destination.' + root.dataset.projectId, project); } catch (_) {}
                         rememberDestination(project);

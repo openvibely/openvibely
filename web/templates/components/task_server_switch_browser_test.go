@@ -726,7 +726,7 @@ window.addEventListener('load',async()=>{try{
  if(warnings.length)throw Error('false warning: '+warnings.join(', '));
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
-</script>`, otherPath, switcher.String(), delayedSend, moved, moved, mode != "control", mode == "failedSelection" || mode == "deniedSelection" || mode == "failedSettings", mode == "failedSelection" || mode == "failedSettings")
+</script>`, otherPath, static.InlineChatScript("task-mentions.js")+switcher.String(), delayedSend, moved, moved, mode != "control", mode == "failedSelection" || mode == "deniedSelection" || mode == "failedSettings", mode == "failedSelection" || mode == "failedSettings")
 				default:
 					http.NotFound(w, r)
 				}
@@ -782,7 +782,7 @@ window.addEventListener('load',async()=>{try{
  if(warnings.length!==1||location.pathname!=='/tasks/%s')throw Error('retry failed to open final task');
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
-</script>`, switcher.String(), moved, final)
+</script>`, static.InlineChatScript("task-mentions.js")+switcher.String(), moved, final)
 		default:
 			http.NotFound(w, r)
 		}
