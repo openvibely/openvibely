@@ -1089,6 +1089,13 @@ func TestBrowserFunctional_TaskListPreviewPinning(t *testing.T) {
 					t.Fatalf("preview closed while crossing to the star at x=%v", x)
 				}
 			}
+			if got := b.evaluate(`(()=>{
+				const divider = document.getElementById('task-list-divider');
+				const style = getComputedStyle(divider);
+				return String(divider.matches(':hover') && style.opacity === '0' && style.cursor === 'default');
+			})()`); got != "true" {
+				t.Fatal("the divider should remain draggable without showing resize feedback over the preview")
+			}
 			b.click(button)
 			if pressed == "false" {
 				b.waitFor("pinned and Archive expansion preserved", `String(group('Pinned')?.open && !group('Completed') && group('Archive').open)`, "true")
