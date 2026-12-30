@@ -1783,10 +1783,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             } finally { picker.disabled = false; }
                         };
                     };
+                    const organizationNames = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
                     function renderOrganizations(data) {
                         window.populateOrganizationPicker(data);
                         const menu = data.org_menu || {};
-                        const memberships = menu.memberships || (data.org_name ? [{id:data.org_id, name:data.org_name, role:data.role}] : []);
+                        // Sort a copy because the account response puts the active organization first.
+                        const memberships = menu.memberships?.slice() || (data.org_name ? [{id:data.org_id, name:data.org_name, role:data.role}] : []);
+                        memberships.sort((a, b) => organizationNames.compare(a.name, b.name) || a.id.localeCompare(b.id));
                         // A query must never filter the only organization once search is hidden.
                         if (memberships.length < 2) search.value = '';
                         const state = organizations.snapshot();
