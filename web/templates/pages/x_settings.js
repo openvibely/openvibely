@@ -183,7 +183,7 @@
       if (callbackStatus === 'reload_failed') {
         notify('Account authorized, but the connection failed to start.', true);
       } else if (callbackStatus === 'sender_verification_failed') {
-        notify('X connected, but inherited senders could not be verified. Check Permissions → Inbound → Senders.', true);
+        notify('X connected, but some access list entries could not be verified. Review Inbound and Outbound in Permissions.', true);
       } else if (callbackStatus === 'connected' && a) {
         notify(a.Connection.Enabled ? 'Connected @' + a.Connection.DisplayName : `Saved @${a.Connection.DisplayName} · Disabled`);
       } else if (callbackStatus) {

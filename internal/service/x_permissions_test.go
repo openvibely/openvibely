@@ -405,3 +405,52 @@ func TestChannelAccessGlobalX(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, on)
 }
+
+func TestChannelAccessReenableCustomXLists(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, p, _ := setupXServiceTestWithStores(t, env)
+	ctx, x, api, g, _ := setupXGrant(t, env, base, p.ID, time.Hour)
+	r := x.router
+	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	id := g.C.ID
+	read := func() channel.Snapshot { return nativePolicy(t, ctx, env.ChannelConnections, p.ID, "x") }
+	keys := []string{"inbound.sender", "outbound.user", "outbound.public"}
+	edits := []channel.Edit{nativeMode("inbound.account", "all")}
+	for _, key := range keys {
+		edit := nativeList(id, key, "77")
+		if key == "inbound.sender" {
+			edit.Members[0].RunAs = models.BootstrapUserID
+		}
+		edits = append(edits, nativeMode(key, "list"), edit)
+	}
+	_, err := r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x", Version: read().Version, Edits: edits}}, true)
+	require.NoError(t, err)
+	before := read()
+	api.Hook = func(req *http.Request) (int, string) {
+		if req.URL.Path == "/2/users/77" {
+			return 404, `{}`
+		}
+		return 0, ""
+	}
+	require.Empty(t, toggleProjectAccess(t, ctx, r, p.ID, id, false))
+	require.Contains(t, toggleProjectAccess(t, ctx, r, p.ID, id, true), "could not be verified")
+	failed := read()
+	for _, key := range keys {
+		require.Equal(t, before.Accounts[0].Values[key].Rule, failed.Accounts[0].Values[key].Rule)
+		require.Contains(t, failed.Accounts[0].Values[key].UnverifiedIDs, "77")
+	}
+	api.Hook = nil
+	require.Empty(t, toggleProjectAccess(t, ctx, r, p.ID, id, false))
+	require.Empty(t, toggleProjectAccess(t, ctx, r, p.ID, id, true))
+	after := read()
+	require.Equal(t, before.Defaults, after.Defaults)
+	for _, key := range keys {
+		v := after.Accounts[0].Values[key]
+		require.False(t, v.InheritsList)
+		require.Empty(t, v.UnverifiedIDs, key)
+		require.Equal(t, before.Accounts[0].Values[key], v, key)
+	}
+	on, err := x.db.XListening(ctx, id)
+	require.NoError(t, err)
+	require.True(t, on)
+}

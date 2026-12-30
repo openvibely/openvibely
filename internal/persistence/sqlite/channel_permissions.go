@@ -397,14 +397,17 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 				}
 				continue
 			}
-			if runAs, found := existing[m.ID]; found {
+			runAs, found := existing[m.ID]
+			if found {
 				if m.RunAs != "" && m.RunAs != runAs {
 					return channel.ErrInvalidPolicy
 				}
-				continue
+				// A fresh bot check can restore a saved entry on a new grant.
+				// Keep the stored mapping even for ID-only requests.
+				m.RunAs = runAs
 			}
 			// New entries require a receiving installation to verify them.
-			if len(targets) == 0 {
+			if !found && len(targets) == 0 {
 				return channel.ErrInvalidPolicy
 			}
 			for _, a := range targets {
@@ -415,6 +418,8 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 					if err := bindBotProof(ctx, q, project, a, e.Field, m); err != nil {
 						return err
 					}
+				} else if found {
+					continue
 				}
 				var err error
 				m, err = verifiedMember(ctx, q, project, a.ID, e.Field, m)
