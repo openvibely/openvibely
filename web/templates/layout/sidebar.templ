@@ -2158,7 +2158,7 @@ templ ProjectCatalog(projects []models.Project, currentProjectID string) {
 }
 
 templ projectServerOptions() {
-	<select data-project-catalog-servers hidden>
+	<select data-project-catalog-servers data-has-saved-servers?={ RemoteServers(ctx) != nil } hidden>
 		for _, server := range RemoteServers(ctx) {
 			<option value={ server.ID }>{ server.Name }</option>
 		}

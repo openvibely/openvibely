@@ -687,6 +687,35 @@ func TestProjectTabTaskPaneInChrome(t *testing.T) {
 	require.Zero(t, historyLoads.Load(), "failed switch refetched the board")
 }
 
+func TestOfflineTaskDestinationPreviewInChrome(t *testing.T) {
+	chrome := handlerTestChromePath(t)
+	hub := &remote.Hub{}
+	t.Cleanup(hub.Shutdown)
+	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})
+	env := wireTestHandler(t, stores, testHandlerOptions{})
+	h := env.Handler
+	h.SetDesktopMode(true)
+	h.SetRemote(hub, nil)
+	srv, _, _ := fakeRemoteOV(t, "secret")
+	sid, _ := signInTwoUsers(t, h, env.Echo, srv.URL)
+	hub.Shutdown()
+	agent := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "local-specific" })
+	task := createTask(t, h, "default", "Offline destination", func(task *models.Task) { task.AgentID = &agent.ID })
+	ctx := preferenceOwnerContext(t)
+	require.NoError(t, h.settingsRepo.Set(ctx, taskServerKey(ctx, task.ID), sid))
+	runner := `<script>addEventListener('load',async()=>{
+ const id='` + task.ID + `', wait=async fn=>{for(let i=0;i<400;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)};
+ let result='pass';try{
+  await wait(()=>window.openVibelyLive?.taskPanes && openVibelyTasks.tasks.get(id)?.model==='local-specific');
+  document.querySelector('[data-task-list-row="'+id+'"]').click();
+  const slot=document.querySelector('[data-task-pane-slot="'+id+'"]');
+  if(!slot.querySelector('[inert] .chat-model-select[data-picker-skeleton]'))throw Error('local model flashed for offline destination');
+  await wait(()=>slot.querySelector('[data-composer-server]')?.dataset.currentValue==='` + sid + `' && slot.querySelector('.chat-model-select')?.innerText.trim()==='Server offline');
+ }catch(e){result=String(e)}await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
+}
+
 func TestSharedProjectTaskPaneInChrome(t *testing.T) {
 	t.Run("local", func(t *testing.T) { testSharedProjectTaskPane(t, false) })
 	t.Run("remote", func(t *testing.T) { testSharedProjectTaskPane(t, true) })
