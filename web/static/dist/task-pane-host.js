@@ -119,7 +119,7 @@
         if (owner) return {name:name(owner) || task?.machine};
         if (remoteAvailable) return {name:'Local'};
         // An offline saved destination can still override the owner's model.
-        if (server !== 'local' && document.querySelector('[data-project-catalog-servers][data-has-saved-servers]')) return {known:false};
+        if (server !== 'local' && document.querySelector('[data-project-catalog-servers][data-has-saved-servers]')) return {};
     }
     // The board badge alone may just be the default. Only trust a matching assignment.
     function taskModelLabel(task, id) {
