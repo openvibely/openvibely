@@ -232,7 +232,6 @@ const autoArchiveEligible = `category='completed' AND status='completed'
  AND max(julianday(updated_at),julianday(coalesce(completed_at,updated_at)))<=julianday(?)
  AND (merge_status='merged' OR (coalesce(merge_status,'')='' AND coalesce(worktree_branch,'')='' AND coalesce(worktree_path,'')=''))
  AND coalesce(git_auto_run,'')=''
- AND NOT EXISTS(SELECT 1 FROM task_pull_requests pr WHERE pr.task_id=tasks.id AND lower(trim(pr.pr_state))='open')
  AND NOT EXISTS(SELECT 1 FROM task_pins p WHERE p.task_id=tasks.id)
  AND NOT EXISTS(SELECT 1 FROM schedules s WHERE s.task_id=tasks.id)
  AND NOT EXISTS(SELECT 1 FROM schedule_dispatch_admissions a WHERE a.task_id=tasks.id)

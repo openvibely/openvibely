@@ -30,6 +30,10 @@ func TestSchedulerTaskRetention(t *testing.T) {
 		return task
 	}
 	completed := create("Completed")
+	// GitHub reports both draft and ready-for-review PRs as open.
+	require.NoError(t, env.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{
+		TaskID: completed, PRNumber: 42, PRURL: "https://github.com/example/repo/pull/42", PRState: "open",
+	}))
 	pinned := create("Pinned")
 	require.NoError(t, env.Tasks.SetTaskPinned(ctx, "default", pinned, true))
 	trash := create("Expired")
@@ -55,6 +59,10 @@ func TestSchedulerTaskRetention(t *testing.T) {
 			return err == nil && task != nil && task.ArchivedAt != nil
 		}, 5*time.Second, 10*time.Millisecond)
 	}()
+	pr, err := env.TaskPullRequests.GetByTaskID(ctx, completed)
+	require.NoError(t, err)
+	require.NotNil(t, pr)
+	require.Equal(t, "open", pr.PRState)
 	check(14*24*time.Hour - time.Minute)
 	require.NotNil(t, read(trash).TrashedAt)
 	check(14*24*time.Hour + time.Minute)
