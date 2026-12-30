@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"runtime"
@@ -286,9 +287,29 @@ func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X + 30, "y": point.Y + 30, "button": "left", "buttons": 1}, nil)
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": point.X + 30, "y": point.Y + 30, "button": "left", "clickCount": 1}, nil)
 		b.waitFor("image panned", `String(!document.querySelector('[data-gallery-image]').style.transform.startsWith('translate(0px, 0px)'))`, "true")
+		transform := b.evaluate(`document.querySelector('[data-gallery-image]').style.transform`)
+		fitLabel := `document.querySelector('[data-gallery-fit]').getAttribute('aria-label')`
+		wheel := func(dx, dy int) {
+			b.evaluate(fmt.Sprintf(`String(document.querySelector('[data-gallery-stage]').dispatchEvent(new WheelEvent('wheel', {deltaX:%d, deltaY:%d, bubbles:true, cancelable:true})))`, dx, dy))
+		}
+		for _, dx := range []int{40, -40, 0} {
+			wheel(dx, 0)
+			b.waitFor("horizontal wheel preserves pan and scale", `document.querySelector('[data-gallery-image]').style.transform`, transform)
+			b.waitFor("horizontal wheel preserves fit label", fitLabel, "Fit image (150%)")
+		}
+		wheel(0, -40)
+		b.waitFor("wheel zooms in", fitLabel, "Fit image (173%)")
+		wheel(0, 40)
+		b.waitFor("wheel zooms out", fitLabel, "Fit image (150%)")
+		for i := 0; i < 16; i++ {
+			wheel(0, -40)
+		}
+		b.waitFor("upper wheel zoom limit", fitLabel, "Fit image (800%)")
 		b.waitFor("panning does not select preview", `String(window.getSelection().isCollapsed && document.getElementById('image-gallery').open)`, "true")
 		b.click(`[data-gallery-fit]`)
 		b.waitFor("fit reset", `document.querySelector('[data-gallery-image]').style.transform`, "translate(0px, 0px) scale(1)")
+		wheel(0, 40)
+		b.waitFor("lower wheel zoom limit", fitLabel, "Fit image (100%)")
 		// A click spanning background and image is retargeted to their shared
 		// container. Neither direction should dismiss the preview.
 		var imagePoint struct {

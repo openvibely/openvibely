@@ -153,6 +153,7 @@ func TestBrowserFunctional_PublishedVideoTaskPreview(t *testing.T) {
 		b.click("#response a img")
 		b.waitFor("full video starts at beginning", `String((()=>{const v=document.querySelector('#image-gallery[open] video[controls]');return !!v && v.readyState>=1 && v.currentTime===0})())`, "true")
 		b.evaluate(`window.clip=document.querySelector('#image-gallery video');clip.loop=true;'ready'`)
+		b.waitFor("video wheel keeps native behavior", `String(clip.dispatchEvent(new WheelEvent('wheel', {deltaY:-40, bubbles:true, cancelable:true})) && clip.style.transform==='')`, "true")
 		pressSpace := func() {
 			for _, event := range []string{"keyDown", "keyUp"} {
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": " ", "code": "Space", "windowsVirtualKeyCode": 32}, nil)
