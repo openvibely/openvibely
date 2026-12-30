@@ -1399,8 +1399,11 @@
                     delete form.dataset.attachmentProject;
                 }
                 function clearAttachments() {
+                    const move = pendingChatMove;
                     resetAttachments();
                     if (attachmentStateKey) forgetAttachments(attachmentStateKey);
+                    // Without files the selected server can take ownership immediately.
+                    if (move) move.commit();
                 }
                 // New Task also resets attachments from outside the composer.
 				if (formId === 'task-thread-form') window[clearFuncName] = clearAttachments;
@@ -1411,6 +1414,7 @@
                 var destinationAttachmentController = null;
                 var destinationUploadID;
                 var pendingChatMove = null;
+                var committingMove = false;
                 function attachmentRows() {
                     return Array.from(listContainer?.querySelectorAll('[data-pending-attachment]') || [], row => ({
                         filename: row.dataset.pendingAttachmentFilename, size: Number(row.dataset.pendingAttachmentSize),
@@ -1429,7 +1433,7 @@
                 attachmentRetry.addEventListener('click', function() {
                     var job = uploadJobs.get(uploadKey);
                     if (job) uploadFiles(job);
-                    else transferDestinationAttachments(true);
+                    else transferDestinationAttachments(true, pendingChatMove?.failed ? pendingChatMove : null);
                 });
                 if (preview) preview.appendChild(attachmentRetry);
                 function setAttachmentsPending(pending) {
@@ -1469,6 +1473,14 @@
                 form.addEventListener('submit', function(event) {
                     if (form.dataset.destinationAttachmentsPending === 'true') {
                         event.preventDefault(); event.stopImmediatePropagation();
+                    } else if (pendingChatMove) {
+                        event.preventDefault(); event.stopImmediatePropagation();
+                        if (form._composerSendBlocked() || !pendingChatMove.ready()) return;
+                        const message = composerMessage();
+                        transferDestinationAttachments(false, pendingChatMove).then(transferred => {
+                            // Avoid sending edits made while the upload was in flight.
+                            if (transferred && form.getClientRects().length && composerMessage() === message && !form._composerSendBlocked()) safeSubmit();
+                        });
                     }
                 }, true);
                 // Mini submissions own a separate upload session and start with zero files.
@@ -1503,6 +1515,10 @@
                     return form._validateConversationFiles(files, existingCount + selectedFiles);
                 }
                 function addDestinationAttachments(files) {
+                    if (pendingChatMove && form.dataset.destinationAttachmentsPending === 'true') {
+                        window.showToast?.('Finish or clear the attachment transfer before adding files.', 'warning');
+                        return;
+                    }
                     if (!validateDraftFiles(files, destinationAttachments.length)) return;
                     files.forEach(function(file) {
                         var attachment = {filename: file.name, size: file.size, media_type: file.type, file: file};
@@ -1512,17 +1528,16 @@
                     if (preview) preview.classList.remove('hidden');
                     transferDestinationAttachments();
                 }
-                async function transferDestinationAttachments(retry) {
+                async function transferDestinationAttachments(retry, move) {
                     if (!destinationAttachments.length) return;
                     var generation = ++attachmentUploadGeneration;
                     if (destinationAttachmentController) destinationAttachmentController.abort();
                     var controller = destinationAttachmentController = new AbortController();
                     if (!retry) destinationUploadID = newUploadID();
                     var entries = destinationAttachments.slice();
-                    const move = pendingChatMove;
-                    var destination = move?.project || chosenProject();
+                    var destination = move?.project || projectInput.value;
                     const sourceKey = sharedChat && chatAttachmentKey(form.dataset.attachmentProject);
-                    const sourceSession = move?.session || sessionInput.value || entries[0]?.session_id;
+                    const sourceSession = sessionInput.value || entries[0]?.session_id || (move && savedAttachments(sourceKey)?.sessionID);
                     attachmentRetry.hidden = true;
                     setAttachmentsPending(true);
                     // Never submit the previous server's session, even while a transfer fails.
@@ -1568,8 +1583,10 @@
                             forgetAttachments(sourceKey);
                         }
                         setAttachmentsPending(false);
+                        return true;
                     } catch (error) {
                         if (generation !== attachmentUploadGeneration || !form.isConnected) return;
+                        if (move) move.failed = true;
                         attachmentRetry.textContent = move ? 'Attachment transfer failed — Retry' : 'Attachments unavailable — Retry';
                         attachmentRetry.hidden = false;
                         setAttachmentsPending(true);
@@ -1737,7 +1754,7 @@
             var recoveringDestination = false;
             var projectSendPending = false;
 			var switchingConversation = false;
-			function chosenProject() { return projectInput ? projectInput.value : ''; }
+			function chosenProject() { return pendingChatMove?.project || projectInput?.value || ''; }
 			function openProjectPicker() {
 				if (window._closeChatCustomSelectPanel) window._closeChatCustomSelectPanel();
 				if (window._openChatCustomSelectPanel) window._openChatCustomSelectPanel(serverSelect && !selectedServer ? serverSelect : projectSelect);
@@ -1795,7 +1812,7 @@
                             serverSelect.querySelector('.chat-custom-select-label').textContent = serverSelect.dataset.placeholder;
                         }
                     }
-					if (projectInput.value) window._setChatCustomSelectValue(projectSelect, projectInput.value);
+					if (chosenProject()) window._setChatCustomSelectValue(projectSelect, chosenProject());
 					else {
 						projectSelect.dataset.currentValue = '';
 						projectSelect.querySelector('.chat-custom-select-label').textContent = projectSelect.dataset.placeholder;
@@ -1909,7 +1926,7 @@
                     form.dataset.destinationOffline = String(destinationUnavailable());
                     setCatalogPending(form.dataset.destinationCatalogPending === 'true');
 					syncProjectLabel();
-                    if (projectSelect.getAttribute('data-project-send-url')) refreshProjectModels();
+                    if (projectSelect.getAttribute('data-project-send-url') && !committingMove) refreshProjectModels();
 					// Re-stage attachments on the new owner without discarding the draft.
                     if (projectInput.value && !missingDestination()) {
                         if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
@@ -1923,7 +1940,7 @@
                     return option && option.dataset.offline !== 'true' && (option.dataset.remote === 'true' || projectSelect.dataset.localEnabled !== 'false');
                 }
                 function destinationUnavailable() {
-                    if (projectInput.value) return !usableDestination(projectInput.value);
+                    if (chosenProject()) return !usableDestination(chosenProject());
                     return form.id === 'task-thread-form' && !Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]')).some(function(option) { return usableDestination(option.dataset.value); });
                 }
                 projectSelect.addEventListener('chat-select-change', async function(e) {
@@ -1949,10 +1966,7 @@
                         }
                         return;
                     }
-                    // An unfinished upload has no session to restore if the picker
-                    // opens an independent draft instead of transferring this one.
-                    if (sharedChat && form.dataset.destinationAttachmentsPending === 'true' &&
-                        e.detail.value !== projectInput.value && chatDraftAt(e.detail.value)) {
+                    if (sharedChat && form.dataset.destinationAttachmentsPending === 'true' && (attachmentRetry.hidden || !pendingChatMove?.failed)) {
                         syncProjectLabel();
                         window.showToast?.('Finish or clear the attachment upload before switching drafts.', 'warning');
                         return;
@@ -1965,23 +1979,31 @@
                     const project = e.detail.value;
                     const source = projectInput.value;
                     if (sharedChat && source && destinationAttachments.length) {
-                        if (!usableDestination(project) || project === source) {
+                        if (!usableDestination(project) || project === chosenProject()) {
                             syncProjectLabel();
-                            if (pendingChatMove && project === source) {
-                                pendingChatMove = null;
-                                transferDestinationAttachments();
-                            }
                             return;
                         }
-                        if (!chatDraftAt(project)) {
-                            // Keep the editor, URL and saved draft on the source until the
-                            // destination acknowledges every file. Retry uses the same target.
+                        if (pendingChatMove) {
+                            // Cancelling a failed move reuses the original upload.
+                            pendingChatMove = null;
+                            attachmentRetry.hidden = true;
+                            sessionInput.value = sessionInput.defaultValue = savedAttachments(attachmentStateKey)?.sessionID || '';
+                            setAttachmentsPending(false);
+                        }
+                        if (project !== source && !chatDraftAt(project)) {
+                            // The picker and model list follow the intended Send target.
+                            // Keep the draft and files on their owner until Send succeeds.
                             pendingChatMove = {
-                                project, session: pendingChatMove?.session || sessionInput.value,
+                                project,
                                 ready: () => projectInput.value === source && usableDestination(project) && !chatDraftAt(project),
-                                commit: () => selectDestination(project)
+                                commit: () => {
+                                    committingMove = true;
+                                    try { selectDestination(project); } finally { committingMove = false; }
+                                }
                             };
-                            transferDestinationAttachments();
+                            syncProjectLabel();
+                            form.dataset.destinationOffline = String(destinationUnavailable());
+                            refreshProjectModels();
                             return;
                         }
                     }
@@ -2242,7 +2264,7 @@
                 });
 				form.addEventListener('htmx:configRequest', function(event) {
 					if (event.detail.elt !== form || event.detail.path !== normalPostEndpoint) return;
-                    if (destinationBlocked()) { event.preventDefault(); return; }
+                    if (pendingChatMove || destinationBlocked()) { event.preventDefault(); return; }
 					if (!chosenProject()) {
 						event.preventDefault();
 						openProjectPicker();
