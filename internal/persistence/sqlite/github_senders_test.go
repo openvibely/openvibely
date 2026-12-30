@@ -74,10 +74,12 @@ func TestGitHubSenderUpgradeAndFeedback(t *testing.T) {
 	f.AuthorLogin = "reviewer"
 	f.AuthorUserID = 124
 	_, err := repo.RecordForwardedAndQueue(admission, f, input)
+	require.ErrorIs(t, err, persistence.ErrGitHubReviewerMismatch)
 	require.ErrorIs(t, err, persistence.ErrProjectDenied)
 	f.AuthorUserID = 123
 	f.ProviderHost = "different.example"
 	_, err = repo.RecordForwardedAndQueue(admission, f, input)
+	require.ErrorIs(t, err, persistence.ErrGitHubReviewerMismatch)
 	require.ErrorIs(t, err, persistence.ErrProjectDenied)
 	f.ProviderHost = "github.com"
 	recorded, err := repo.RecordForwardedAndQueue(admission, f, input)

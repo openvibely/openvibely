@@ -96,6 +96,33 @@ func TestGitHubSenderPreviewSaveAndInheritance(t *testing.T) {
 		require.Equal(t, want, ok)
 	}
 	check("@JIM", true)
+	t.Run("PR feedback skips mismatched identities without blocking later comments", func(t *testing.T) {
+		// No authenticated reviewer mapping is required, but the saved ID still applies.
+		task := &models.Task{ProjectID: p.ID, Title: "Review changes", Category: models.CategoryActive, Status: models.StatusPending}
+		require.NoError(t, env.Tasks.Create(ctx, task))
+		require.NoError(t, env.TaskPullRequests.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 42, PRURL: "https://github.com/acme/app/pull/42", PRState: "open"}))
+		provider := &fakePRFeedbackProvider{items: []GitHubPullRequestFeedback{
+			{ID: "wrong", Kind: "issue_comment", AuthorLogin: "jim", AuthorUserID: 257, Body: "Wrong account"},
+			{ID: "missing", Kind: "review", AuthorLogin: "Jim", Body: "No ID"},
+			{ID: "valid", Kind: "review_comment", AuthorLogin: "JIM", AuthorUserID: 256, Body: "Correct account"},
+			{ID: "later", Kind: "issue_comment", AuthorLogin: "alice", AuthorUserID: 7, Body: "Another reviewer"},
+		}}
+		forwarder := NewGitHubPRFeedbackForwarder(provider, env.TaskPullRequests, env.GitHubPRFeedback, env.GitHubAuth)
+		repo := &GitHubRepoRef{Owner: "acme", Name: "app", FullName: "acme/app"}
+		result, err := forwarder.ForwardAuthorizedFeedback(ctx, p.ID, repo)
+		require.NoError(t, err)
+		require.Equal(t, 2, result.SkippedUnauthorized)
+		require.Len(t, result.Forwarded, 2)
+		require.Equal(t, "valid", result.Forwarded[0].GitHubID)
+		require.Equal(t, "later", result.Forwarded[1].GitHubID)
+		retry, err := forwarder.ForwardAuthorizedFeedback(ctx, p.ID, repo)
+		require.NoError(t, err)
+		require.Equal(t, 2, retry.SkippedUnauthorized)
+		require.Equal(t, 2, retry.SkippedDuplicate)
+		pending, err := env.ThreadInputs.ListPendingForTask(ctx, task.ID)
+		require.NoError(t, err)
+		require.Len(t, pending, 2)
+	})
 	t.Run("assigned issue scans require the saved sender ID", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
