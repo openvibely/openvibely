@@ -32,7 +32,11 @@ onmessage = event => {
     const utf16be = bytes[0] === 0xfe && bytes[1] === 0xff;
     let text = null;
     if (utf16be || (bytes.length && !bytes.includes(0))) {
-      try { text = new TextDecoder(utf16be ? 'utf-16be' : 'utf-8', {fatal: true}).decode(bytes); } catch (_) { text = null; }
+      try {
+        text = new TextDecoder(utf16be ? 'utf-16be' : 'utf-8', {fatal: true}).decode(bytes);
+      } catch (_) {
+        if (utf16be) throw new Error('The file appears to be damaged or incomplete.');
+      }
     }
     // Without an explicit separator SheetJS guesses one, so commas inside TSV values create extra columns.
     // FS applies to every text path, including UTF-16LE and NUL-containing TSV that falls through to the array path.
