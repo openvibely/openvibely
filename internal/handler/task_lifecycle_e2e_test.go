@@ -306,7 +306,7 @@ func TestTaskLifecycleBulkPurgePartialToast(t *testing.T) {
 	defer release()
 	rec := htmxPost(e, "/tasks/archive/purge", taskPurgeForm(t, h, first, middle, last))
 	assertCode(t, rec, http.StatusOK)
-	require.JSONEq(t, `{"taskUpdated":{},"openvibelyToast":{"status":"failed","message":"2 tasks permanently deleted. 1 task could not be deleted."}}`, rec.Header().Get("HX-Trigger"))
+	require.JSONEq(t, `{"taskUpdated":{"target":"body"},"openvibelyToast":{"status":"failed","message":"2 tasks permanently deleted. 1 task could not be deleted."}}`, rec.Header().Get("HX-Trigger"))
 	require.Contains(t, rec.Body.String(), `data-id="`+middle.ID+`"`)
 	checkTaskLocation(t, e, first, "purged")
 	checkTaskLocation(t, e, middle, "trash")

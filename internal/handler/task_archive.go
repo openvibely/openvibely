@@ -221,11 +221,12 @@ func (h *Handler) taskLifecycle(action string, bulk bool) echo.HandlerFunc {
 		}
 		if failed+cleanupFailed > 0 {
 			message := purgeOutcome(len(actions)-failed, failed, cleanupFailed)
-			setHTMXToastWithOptionsAndTriggers(c, message, "failed", "", "", "", "", "", map[string]any{"taskUpdated": map[string]any{}})
+			setHTMXToastWithOptionsAndTriggers(c, message, "failed", "", "", "", "", "", map[string]any{"taskUpdated": map[string]string{"target": "body"}})
 			return h.TaskArchive(c)
 		}
 		if bulk {
-			c.Response().Header().Set("HX-Trigger", "taskUpdated")
+			// Switching tabs can detach the submitting form before the response arrives.
+			c.Response().Header().Set("HX-Trigger", `{"taskUpdated":{"target":"body"}}`)
 			return h.TaskArchive(c)
 		}
 		trigger, _ := json.Marshal(map[string]any{"taskUpdated": map[string]string{"project_id": actions[0].ProjectID, "task_id": ids[0]}})

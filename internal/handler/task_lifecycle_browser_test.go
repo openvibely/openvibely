@@ -106,10 +106,11 @@ window.addEventListener('DOMContentLoaded', async () => {
    row(match).querySelector('[data-check]').click();
    await until(()=>visible(archive('[data-act="restore"]')),'selection controls');
    archive('[data-act="restore"]').click();
-   await until(()=>!row(match)&&group('Completed')?.contains(inSidebar(match)),'restore');
-   await until(()=>!query('#main-content.htmx-settling'),'archive tabs ready');
+   // Detach the submitting form before the Restore response arrives.
    archive('[data-view="Trash"]').click();
-   await until(()=>visible(row(trashed)),'trash navigation');
+   check(visible(row(trashed)),'trash navigation');
+   await until(()=>group('Completed')?.contains(inSidebar(match))&&card(match),'restore in sidebar and retained board');
+   await until(()=>archive('[data-view="Archive"] span')?.textContent==='1','updated archive count in Trash');
    check(!visible(row(match))&&!visible(row(other)),'trash showed another location');
    await until(()=>!query('#main-content.htmx-settling'),'trash controls ready');
    row(trashed).querySelector('[data-check]').click();
