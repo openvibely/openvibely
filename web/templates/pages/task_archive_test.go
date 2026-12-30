@@ -73,7 +73,7 @@ func TestTaskArchiveCardAndListActions(t *testing.T) {
 	if err := components.TaskCard(task, "scope", "backlog", nil, nil).Render(context.Background(), &buf); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`hx-post="/tasks/task1/pin"`, `hx-post="/tasks/task1/archive?project_id=owner"`, `aria-label="Delete task"`, `hx-delete="/tasks/task1"`} {
+	for _, want := range []string{`hx-post="/tasks/task1/pin?project_id=owner"`, `hx-post="/tasks/task1/archive?project_id=owner"`, `aria-label="Delete task"`, `hx-delete="/tasks/task1"`} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("card missing %s", want)
 		}
@@ -83,7 +83,7 @@ func TestTaskArchiveCardAndListActions(t *testing.T) {
 	if err := taskstate.ListMenu(task).Render(context.Background(), &buf); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), `hx-post="/tasks/task1/unpin"`) {
+	if !strings.Contains(buf.String(), `hx-post="/tasks/task1/unpin?project_id=owner"`) {
 		t.Errorf("missing unpin: %s", buf.String())
 	}
 	if !strings.Contains(buf.String(), `hx-post="/tasks/task1/archive?project_id=owner"`) {
