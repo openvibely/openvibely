@@ -20,12 +20,13 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"cold-local", "cold-shared-local", "cold-remote", "local", "remote", "cached-local", "cached-remote", "empty", "offline-draft", "attachment-conflict", "attachment-only", "attachment-initial-retry", "attachment-initial-evicted", "attachment-failure", "attachment-failure-evicted", "attachment-clear", "attachment-cancel", "attachment-background", "attachment-background-reopen", "attachment-background-reopen-clear", "attachment-background-cleared", "attachment-background-evicted", "attachment-background-expired", "attachment-background-rejected", "attachment-reload", "independent-tabs", "mentions", "switch", "switch-html", "switch-evicted", "reconnect", "draft", "draft-reload", "draft-back", "existing-reload", "existing-back", "existing-conflict", "reopen", "reopen-evicted", "reopen-cloud", "reopen-empty-cloud", "reopen-cleared", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			cold := mode == "cold-local" || mode == "cold-shared-local" || mode == "cold-remote"
 			cached := mode == "cached-local" || mode == "cached-remote"
 			movingDraft := mode == "draft-reload" || mode == "draft-back"
 			existingDraft := mode == "existing-reload" || mode == "existing-back" || mode == "existing-conflict"
+			initialFailure := strings.HasPrefix(mode, "attachment-initial-")
 			background := strings.HasPrefix(mode, "attachment-background")
 			rejectUpload := mode == "attachment-background-rejected" || mode == "attachment-failure" || mode == "attachment-failure-evicted" || mode == "attachment-clear" || mode == "attachment-cancel"
 			var requests, uploads atomic.Int32
@@ -114,7 +115,10 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				if r.URL.Path == "/chat/attachments" {
-					uploads.Add(1)
+					if uploads.Add(1) == 1 && initialFailure {
+						http.Error(w, "Initial upload rejected", http.StatusServiceUnavailable)
+						return
+					}
 					if r.URL.Query().Get("project_id") == remoteID {
 						if background {
 							select {
@@ -368,7 +372,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("Forward restores Cloud", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
 					return
 				}
-				if rejectUpload || background || mode == "attachment-reload" || mode == "attachment-conflict" || mode == "attachment-only" {
+				if initialFailure || rejectUpload || background || mode == "attachment-reload" || mode == "attachment-conflict" || mode == "attachment-only" {
 					b.evaluate(`document.querySelector('#shared-chat-input').focus();'ready'`)
 					b.typeText("Review the attached notes")
 					if mode == "attachment-conflict" {
@@ -376,11 +380,33 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
                             const originalFetch=window.fetch;
                             window.fetch=(url,options)=>String(url).startsWith('/chat/attachments?') ? new Promise(resolve=>window.finishFile=()=>resolve(originalFetch(url,options))) : originalFetch(url,options);'paused'`)
 					}
-					b.evaluate(`const files = new DataTransfer();
+					const attachFile = `(() => {const files = new DataTransfer();
                         files.items.add(new File(['hello'], 'notes.txt', {type:'text/plain'}));
                         const input = document.querySelector('#shared-chat-form input[type=file]');
                         input.files = files.files;
-                        input.dispatchEvent(new Event('change', {bubbles:true}));'attached'`)
+                        input.dispatchEvent(new Event('change', {bubbles:true}));return 'attached'})()`
+					b.evaluate(attachFile)
+					if initialFailure {
+						const retry = `#shared-chat-form [data-attachment-retry]:not([hidden])`
+						b.waitFor("initial upload failed", `String(!!document.querySelector('`+retry+`'))`, "true")
+						b.evaluate(`window.openVibelyNavigate('/tasks/new?project_id=` + groupID + `').then(()=>window.left=true);'leaving'`)
+						b.waitFor("left Chat", `String(!!window.left)`, "true")
+						if mode == "attachment-initial-evicted" {
+							b.evaluate(`window.clearRenderedThreads();'evicted'`)
+						}
+						b.evaluate(`history.back();'back'`)
+						b.waitFor("draft restored", `document.querySelector('#shared-chat-input')?.value || ''`, "Review the attached notes")
+						if mode == "attachment-initial-evicted" {
+							require.Equal(t, "0", b.evaluate(`String(document.querySelectorAll('#shared-chat-form [data-pending-attachment]').length)`))
+							b.waitFor("Send unlocked", `String(!document.querySelector('#shared-chat-form .chat-send-button').disabled)`, "true")
+							b.evaluate(attachFile)
+						} else {
+							b.click(retry)
+						}
+						b.waitFor("replacement upload ready", `document.querySelector('#shared-chat-form').elements.attachment_session_id.value`, "ready")
+						require.Equal(t, int32(2), uploads.Load())
+						return
+					}
 					if mode == "attachment-conflict" {
 						b.waitFor("upload pending", `typeof window.finishFile`, "function")
 						require.Equal(t, "true", b.evaluate(`String(document.querySelector('#shared-chat-form .chat-send-button').disabled)`), "Send during upload")
