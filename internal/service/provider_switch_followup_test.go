@@ -16,7 +16,6 @@ import (
 )
 
 func TestAnthropicFollowupSwitchSendsToolsWithoutCompaction(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	const transcript = `{"messages":[
 		{"role":"assistant","content_blocks":[{"type":"thinking","thinking":"PRIVATE_THINKING","signature":"SIGNATURE"},{"type":"tool_use","id":"a","name":"read_file","input":{"path":"a"}},{"type":"tool_use","id":"b","name":"read_file","input":{"path":"b"}}]},
 		{"role":"user","content_blocks":[{"type":"tool_result","tool_use_id":"b","content":"file B"},{"type":"tool_result","tool_use_id":"a","content":"file A"}]},

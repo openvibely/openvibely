@@ -18,7 +18,6 @@ import (
 )
 
 func TestSummaryTrimmedImagesStayOutOfCompatibleProviderRequest(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	stores := teststores.New(t).Stores
 	task := &models.Task{ProjectID: "default", Title: "audit", Category: models.CategoryBacklog, Status: models.StatusCompleted}

@@ -92,7 +92,6 @@ func TestCheckpointFollowupMock(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "http", u.Scheme)
 	require.Equal(t, "127.0.0.1", u.Hostname())
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	protocol := os.Getenv("OV_CHECKPOINT_PROVIDER")
 	provider := models.LLMProvider(protocol)
 	if protocol == "openai-compatible" {
@@ -138,7 +137,6 @@ func TestCheckpointFollowupMock(t *testing.T) {
 	if provider == models.ProviderOpenAICompatible {
 		req.Agent.Model = "benchmark-compatible"
 		req.Agent.BaseURL = peer + "/v1"
-		req.Agent.CustomAuthConfigJSON = `{"allow_private_endpoints":true}`
 	}
 	req.Agent.ContextWindow = 100000000
 	req.Agent.ProviderContextWindow = 100000000

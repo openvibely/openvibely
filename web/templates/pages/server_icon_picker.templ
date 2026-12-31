@@ -68,7 +68,7 @@ templ ServerIconPicker() {
  };
  trigger.addEventListener('click',()=>picker.open(trigger));
  category.addEventListener('keydown',e=>e.stopPropagation());
- category.addEventListener('change',()=>popup.querySelector('input').dispatchEvent(new Event('input',{bubbles:true})));
+ category.addEventListener('change',picker.filter);
  popup.addEventListener('click',e=>{const option=e.target.closest('button[data-value]');if(!option)return;window.setServerIcon(option.dataset.value,machine);picker.close();picker.returnFocus(trigger);});
  document.getElementById('server_modal').addEventListener('close',()=>picker.close());
  })();

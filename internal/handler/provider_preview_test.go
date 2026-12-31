@@ -226,7 +226,6 @@ func TestProviderKeyPreviewRetainedUntilSaveOrEviction(t *testing.T) {
 }
 
 func TestProviderAPIKeyPreviewCustomEndpoint(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RequestURI() != "/v1/models" || r.Header.Get("Authorization") != "Bearer fixture-key" {
 			w.WriteHeader(http.StatusUnauthorized)

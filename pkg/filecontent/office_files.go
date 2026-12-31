@@ -36,6 +36,15 @@ type DocumentTableCell struct {
 	merge   string
 }
 
+// Keep plain cells as runs until a list or nested table needs block structure.
+func (c *DocumentTableCell) appendBlock(block DocumentBlock) {
+	if len(c.Runs) > 0 {
+		c.Blocks = append(c.Blocks, DocumentBlock{Kind: "paragraph", Runs: c.Runs})
+		c.Runs = nil
+	}
+	c.Blocks = append(c.Blocks, block)
+}
+
 type DocumentBlock struct {
 	Kind        string
 	List        bool
@@ -729,8 +738,8 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 			lastList = false
 		}
 		if table != nil && cell != nil {
-			if len(cell.Blocks) > 0 {
-				cell.Blocks = append(cell.Blocks, *block)
+			if block.List || len(cell.Blocks) > 0 {
+				cell.appendBlock(*block)
 				block = nil
 				return nil
 			}
@@ -760,11 +769,7 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 			if cell == nil {
 				return invalid("Nested Office table has no parent cell")
 			}
-			if len(cell.Runs) > 0 {
-				cell.Blocks = append(cell.Blocks, DocumentBlock{Kind: "paragraph", Runs: cell.Runs})
-				cell.Runs = nil
-			}
-			cell.Blocks = append(cell.Blocks, finished)
+			cell.appendBlock(finished)
 		} else {
 			if len(preview.Blocks) >= 200 {
 				return invalid("Office text exceeds preview limit")
@@ -809,12 +814,11 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 					}
 				}
 			}
-			if token.Name.Local == "rPrChange" {
-				// The nested rPr in a formatting revision is the formatting before the change; skip it.
+			switch token.Name.Local {
+			case "rPrChange", "pPrChange", "trPrChange", "tcPrChange":
+				// Formatting revisions contain the properties from before the change.
 				skipDepth = depth
 				continue
-			}
-			switch token.Name.Local {
 			case "tbl":
 				if err := appendBlock(); err != nil {
 					return DocumentPreview{}, true, err

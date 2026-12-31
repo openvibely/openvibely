@@ -162,7 +162,6 @@ func TestSummaryExhaustionAndNonContextErrors(t *testing.T) {
 }
 
 func TestSummaryStructuredHistoryReachesProviderWire(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	for _, route := range []struct {
 		provider models.LLMProvider
 		auth     models.AuthMethod

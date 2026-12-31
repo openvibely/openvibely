@@ -667,6 +667,14 @@ const workspaceTabsRealBrowserScript = `
  const property=(i,field)=>root(i).querySelector('[data-detail-property="'+field+'"]');
  await wait(()=>openVibelyTasks.enabled&&!openVibelyTasks.tasks.has(refs[1].task_id),'independent inspector feed');
  for(const [field,value,label] of [['priority','4','Urgent'],['tag','bug','Bug'],['agent_id','','Auto'],['category','backlog','backlog']]) {
+  if(field==='category') {
+   await reveal(1,'schedules','[data-schedule-delete]');
+   const schedule=root(1).querySelector('[data-schedule-delete]');
+   const endpoint=new URL(schedule.getAttribute('hx-delete'),location.href);
+   endpoint.searchParams.delete('from');
+   const removed=await fetch(endpoint,{method:'DELETE',headers:{'HX-Request':'true'}});
+   if(!removed.ok)throw Error('remove schedule: '+await removed.text());
+  }
   const other=property(0,field).dataset.value;
   if(field==='priority') {
    property(1,field).click();

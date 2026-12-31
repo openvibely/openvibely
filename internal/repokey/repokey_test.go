@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestNormalize(t *testing.T) {
@@ -15,6 +17,12 @@ func TestNormalize(t *testing.T) {
 		"git@github.com:acme/foo.git":          "github.com/acme/foo",
 		"ssh://git@GitHub.com:22/acme/foo.git": "github.com/acme/foo",
 		"git@gitlab.example.com:group/sub/foo": "gitlab.example.com/group/sub/foo",
+		"git@[2001:db8::1]:/team/app.git":      "2001:db8::1/team/app",
+		"ssh://git@[2001:db8::1]/team/app.git": "2001:db8::1/team/app",
+		"git@[2001:DB8::2]:/team/app.git":      "2001:db8::2/team/app",
+		"git@[2001:db8::1]:team/other.git":     "2001:db8::1/team/other",
+		"git@[2001:db8::1]team:app.git":        "",
+		"git@[2001:db8::1]]:team/app.git":      "",
 		"  https://github.com/acme/foo.git\n":  "github.com/acme/foo",
 		"/Users/me/src/foo":                    "",
 		"file:///Users/me/src/foo":             "",
@@ -25,6 +33,28 @@ func TestNormalize(t *testing.T) {
 		if got := Normalize(in); got != want {
 			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestIdentityFromIPv6Origin(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	for origin, want := range map[string]string{
+		"git@[2001:db8::1]:/team/app.git":      "2001:db8::1/team/app",
+		"ssh://git@[2001:db8::1]/team/app.git": "2001:db8::1/team/app",
+		"git@[2001:db8::1]:team/a:b.git":       "2001:db8::1/team/a:b",
+		"git@[2001:db8::1:/team/app.git":       "",
+	} {
+		t.Run(origin, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, exec.Command("git", "init", "-q", dir).Run())
+			require.NoError(t, exec.Command("git", "-C", dir, "remote", "add", "origin", origin).Run())
+			key, err := resolveIdentity("", dir)
+			require.NoError(t, err)
+			require.Equal(t, want, key)
+			require.Equal(t, want, For("", dir))
+		})
 	}
 }
 

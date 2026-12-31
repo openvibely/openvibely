@@ -29,7 +29,7 @@
   return true;
  }
  q('minus').onclick=()=>zoom(scale/1.5);q('plus').onclick=()=>zoom(scale*1.5);q('fit').onclick=()=>{x=0;y=0;zoom(1)};
- stage.addEventListener('wheel',e=>{if(image.tagName==='VIDEO')return;e.preventDefault();zoom(scale*(e.deltaY<0?1.15:1/1.15))},{passive:false});
+ stage.addEventListener('wheel',e=>{if(image.tagName==='VIDEO'||e.deltaY===0)return;e.preventDefault();zoom(scale*(e.deltaY<0?1.15:1/1.15))},{passive:false});
  stage.addEventListener('pointerdown',e=>{if(image.tagName==='VIDEO'||scale<=1||e.target!==image||e.button!==0)return;drag={id:e.pointerId,x:e.clientX,y:e.clientY};stage.setPointerCapture(e.pointerId)});
  stage.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;x+=e.clientX-drag.x;y+=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;transform()});
  stage.addEventListener('pointerup',()=>drag=null);stage.addEventListener('pointercancel',()=>drag=null);

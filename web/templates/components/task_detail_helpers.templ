@@ -1162,17 +1162,12 @@ templ TaskThreadDraftScript() {
   var view = composerEditor && composerEditor.closest(':is(#task-thread-view,[data-task-thread-view])');
   var taskID = view && view.getAttribute('data-task-id');
   if (!taskID) return;
-  var drafts = window._taskThreadDrafts = window._taskThreadDrafts || {};
-  var key = 'task-thread-draft-' + taskID;
+  var drafts = window.ovThreadDrafts;
+  var key = drafts.task(taskID);
   // A detached send may clear its accepted draft, but never newer edits.
-  if (!composerEditor.isConnected && drafts[key] !== composerEditor._taskDraftValue) return;
+  if (!composerEditor.isConnected && drafts.read(key) !== composerEditor._taskDraftValue) return;
   var previous = composerEditor._taskDraftValue;
-  drafts[key] = composerEditor.value;
-  var storageKey = (window.openVibelyWorkspacePrefix || '') + 'openvibely-' + key;
-  try {
-   if (drafts[key]) sessionStorage.setItem(storageKey, drafts[key]);
-   else sessionStorage.removeItem(storageKey);
-  } catch (_) { /* Keep the in-memory draft when storage is unavailable. */ }
+  drafts.save(key, composerEditor.value);
   composerEditor._taskDraftValue = composerEditor.value;
   if (!composerEditor.isConnected) {
    document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,[id^="task-message-input--"])').forEach(function(current) {
@@ -1183,12 +1178,12 @@ templ TaskThreadDraftScript() {
   }
  }
  function _restoreTaskThreadDraftToEditor(swapTarget) {
-  var drafts = window._taskThreadDrafts = window._taskThreadDrafts || {};
+  var drafts = window.ovThreadDrafts;
   document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,[id^="task-message-input--"])').forEach(function(composerEditor) {
    var view = composerEditor.closest(':is(#task-thread-view,[data-task-thread-view])');
    var taskID = view.dataset.taskId;
    if (!taskID) return;
-   var key = 'task-thread-draft-' + taskID;
+   var key = drafts.task(taskID);
    // Already bound composers own their current value. Mounting or refreshing
    // another pane must not reset their in-progress edits.
    if (composerEditor._taskDraftSyncBound) {
@@ -1199,14 +1194,9 @@ templ TaskThreadDraftScript() {
     }
     return;
    }
-   if (drafts[key] === undefined) {
-    try {
-     var saved = sessionStorage.getItem((window.openVibelyWorkspacePrefix || '') + 'openvibely-' + key);
-     if (saved !== null) drafts[key] = saved;
-    } catch (_) {}
-   }
-   if (drafts[key] !== undefined) {
-    composerEditor.value = drafts[key];
+   var text = drafts.read(key);
+   if (text !== undefined) {
+    composerEditor.value = text;
     window.syncChatComposerHeight?.(composerEditor);
    }
    composerEditor._taskDraftValue = composerEditor.value;

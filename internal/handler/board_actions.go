@@ -53,13 +53,13 @@ var actMoveCompleted = defineAction("board.move_completed", requiredBoardProject
 })
 
 var actDeleteCompleted = defineAction("board.delete_completed", boardProject, func(h *Handler, ctx context.Context, projectID string) (int, error) {
-	count, err := h.taskSvc.DeleteAllCompleted(ctx, projectID)
+	count, err := h.taskSvc.TrashByCategory(ctx, projectID, models.CategoryCompleted)
 	applog.Infof("[handler] DeleteAllCompletedTasks project=%s deleted=%d err=%v", projectID, count, err)
 	return count, err
 })
 
 var actDeleteBacklog = defineAction("board.delete_backlog", boardProject, func(h *Handler, ctx context.Context, projectID string) (int, error) {
-	count, err := h.taskSvc.DeleteAllBacklog(ctx, projectID)
+	count, err := h.taskSvc.TrashByCategory(ctx, projectID, models.CategoryBacklog)
 	applog.Infof("[handler] DeleteAllBacklogTasks project=%s deleted=%d err=%v", projectID, count, err)
 	return count, err
 })
@@ -85,6 +85,16 @@ type batchCategoryArgs struct {
 	ExpectedStates string
 }
 
+func boardMoveError(err error) error {
+	if errors.Is(err, persistence.ErrTaskEditConflict) {
+		return statusErr(http.StatusConflict, err.Error())
+	}
+	if errors.Is(err, service.ErrTaskHidden) {
+		return statusErr(http.StatusConflict, "The task is in Archive or Trash. Restore it before moving it.")
+	}
+	return err
+}
+
 var actBatchCategory = defineAction("board.batch_category", func(h *Handler, ctx context.Context, a batchCategoryArgs) (string, authz.Permission, error) {
 	return boardProject(h, ctx, a.ProjectID)
 }, func(h *Handler, ctx context.Context, a batchCategoryArgs) (struct{}, error) {
@@ -98,17 +108,11 @@ var actBatchCategory = defineAction("board.batch_category", func(h *Handler, ctx
 		if errors.Is(err, service.ErrTaskNotFoundInProject) {
 			return struct{}{}, statusErr(http.StatusBadRequest, "one or more selected tasks were not found in the selected project")
 		}
-		return struct{}{}, err
+		return struct{}{}, boardMoveError(err)
 	}
-	if a.Category == models.CategoryScheduled {
-		for _, id := range a.TaskIDs {
-			schedules, err := h.scheduleRepo.ListByTask(ctx, id)
-			if err != nil {
-				return struct{}{}, err
-			}
-			if len(schedules) == 0 {
-				return struct{}{}, statusErr(http.StatusBadRequest, "Cannot move tasks to Scheduled category: one or more tasks have no schedule")
-			}
+	for _, id := range a.TaskIDs {
+		if err := h.validateScheduleDestination(ctx, id, a.Category); err != nil {
+			return struct{}{}, err
 		}
 	}
 	if a.Category == models.CategoryActive {
@@ -132,7 +136,7 @@ var actBatchCategory = defineAction("board.batch_category", func(h *Handler, ctx
 	for _, id := range a.TaskIDs {
 		if err := h.taskSvc.UpdateCategory(ctx, id, a.Category); err != nil {
 			applog.Infof("[handler] BatchUpdateTaskCategory error task=%s: %v", id, err)
-			return struct{}{}, err
+			return struct{}{}, boardMoveError(err)
 		}
 	}
 	return struct{}{}, nil

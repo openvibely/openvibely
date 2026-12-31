@@ -2239,3 +2239,59 @@ func testScheduleTimezoneAfterMove(t *testing.T, repeat, newRepeat models.Repeat
 	following := localNine.Add(step)
 	require.Equal(t, &following, saved.ComputeNextRun(localEleven))
 }
+
+func TestAutomationSaveRestoresOnlySubmittedTasks(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		hide     []string
+		category models.TaskCategory
+		paused   bool
+	}{
+		{"archive", []string{"archive"}, models.CategoryActive, false},
+		{"trash", []string{"trash"}, models.CategoryActive, false},
+		{"trash from archive", []string{"archive", "trash"}, models.CategoryActive, false},
+		{"backlog", []string{"archive"}, models.CategoryBacklog, false},
+		{"paused", []string{"trash"}, models.CategoryActive, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newAutomationSaveStoreHarness(t, "Save hidden root "+tc.name)
+			ctx := testOrgContext(t)
+			recorder := &recordingAutomationTaskService{TaskService: NewTaskService(h.taskRepo, h.stores.Attachments, nil)}
+			h.compiler.taskSvc = recorder
+			req := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: customTaskOnlyCandidate("Root", "Original prompt", models.CategoryBacklog)}
+			first, err := h.compiler.Save(ctx, req)
+			require.NoError(t, err)
+			req.AutomationID = first.Definition.Automation.ID
+			id := automationResourceID(t, first.Definition, "root", "task")
+			for _, action := range tc.hide {
+				changed, err := h.taskRepo.SetTaskVisibility(ctx, h.project.ID, id, action)
+				require.NoError(t, err)
+				require.True(t, changed)
+			}
+			if tc.paused {
+				require.NoError(t, h.lifecycle.Pause(ctx, h.project.ID, req.AutomationID))
+			}
+			before, err := h.taskRepo.GetByID(ctx, id)
+			require.NoError(t, err)
+			req.Candidate = customTaskOnlyCandidate("Root", "Updated prompt", tc.category)
+			_, err = h.compiler.Save(ctx, req)
+			require.NoError(t, err)
+			saved, err := h.taskRepo.GetByID(ctx, id)
+			require.NoError(t, err)
+			require.Contains(t, saved.Prompt, "Updated prompt")
+			if tc.paused || tc.category == models.CategoryBacklog {
+				require.Empty(t, recorder.submitted)
+				require.Equal(t, before.ArchivedAt, saved.ArchivedAt)
+				require.Equal(t, before.TrashedAt, saved.TrashedAt)
+				return
+			}
+			require.Len(t, recorder.submitted, 1)
+			require.Equal(t, id, recorder.submitted[0].ID)
+			require.False(t, saved.Hidden())
+			require.Equal(t, models.CategoryActive, saved.Category)
+			claimed, err := h.taskRepo.ClaimTask(ctx, id)
+			require.NoError(t, err)
+			require.True(t, claimed)
+		})
+	}
+}

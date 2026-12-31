@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -394,6 +395,10 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		key("End")
 		b.waitFor("Delete reachable", `document.activeElement.textContent.trim().slice(0,100)`, "Delete")
 		key("ArrowUp")
+		b.waitFor("Archive reachable", `document.activeElement.textContent.trim()`, "Archive")
+		key("ArrowUp")
+		b.waitFor("Pin reachable", `document.activeElement.textContent.trim()`, "Pin")
+		key("ArrowUp")
 		b.waitFor("GitHub reachable", `document.activeElement.textContent.trim().slice(0,100)`, "GitHub")
 		key("ArrowRight")
 		b.waitFor("GitHub submenu entered", `document.activeElement.textContent.trim().slice(0,100)`, "Create PR")
@@ -464,7 +469,7 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		}
 		key("Escape")
 		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
-		b.waitFor("card groups", `Array.from(document.querySelectorAll('#task-menu-task [data-kanban-menu-content] > li'),li=>li.role==='separator'?'|':li.firstElementChild.textContent.trim()).join(',')`, "Open in new tab,Open in background tab,|,Run,Edit,Local merge,GitHub,|,Delete")
+		b.waitFor("card groups", `Array.from(document.querySelectorAll('#task-menu-task [data-kanban-menu-content] > li'),li=>li.role==='separator'?'|':li.firstElementChild.textContent.trim()).join(',')`, "Open in new tab,Open in background tab,|,Run,Edit,Local merge,GitHub,|,Pin,Archive,|,Delete")
 		b.click(`#task-menu-task [data-tab-action=background]`)
 		b.waitFor("background tab preserves board and uses actual owner", `String(window.openVibelyTaskTabs.task('task:menu-task')?.project_id==='owner' && document.querySelector('[data-project-tab][aria-selected=true]') && !!document.getElementById('task-menu-task'))`, "true")
 		b.click(`#task-menu-task [data-task-card-menu-trigger]`)
@@ -532,12 +537,25 @@ func TestBrowserFunctional_TaskListContextMenu(t *testing.T) {
 		b.evaluate(`updateMenuTask(3,'pending'); 'pending'`)
 		b.waitFor("Edit restored after running", liveMenus, "edit,edit")
 		b.waitFor("sidebar menu keeps tab actions when pending", visibleTabActions, "true")
+		b.evaluate(`window.changeLibrary=(sequence,fields)=>openVibelyTasks.accept({scope:'__all_projects__',sequence,
+			tasks:{live:{project_id:'owner',title:'Live task',category:'active',status:'pending',icon:'pending',...fields}}});
+			changeLibrary(4,{pinned:true}); 'pinned'`)
+		b.waitFor("pin moves the sole sidebar row and leaves its card on the board", `String(
+			document.querySelectorAll('[data-task-list-row="live"]').length===1 &&
+			!!document.querySelector('[data-task-list-group="Pinned"][open] [data-task-list-row="live"]') &&
+			!!document.querySelector('#task-live [data-task-pin][hx-post="/tasks/live/unpin?project_id=owner"]') &&
+			!!document.querySelector('[data-task-list-menu="live"]').content.querySelector('[hx-post="/tasks/live/unpin?project_id=owner"]'))`, "true")
+		b.evaluate(`changeLibrary(5,{archived_at:1000}); 'archived'`)
+		b.waitFor("archiving removes the card and sidebar row", `String(
+			!document.querySelector('#task-live, [data-task-list-group="Pinned"], [data-task-list-group="Archive"], [data-task-list-row="live"]'))`, "true")
+		b.evaluate(`changeLibrary(6,{}); 'restored'`)
+		b.waitFor("restoring returns live task to both views", liveMenus, "edit,edit")
 	})
 }
 
 func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	var moved, reordered, reject atomic.Bool
+	var moved, reordered, reject, pinnedA, pinnedB atomic.Bool
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -546,8 +564,8 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 		switch r.URL.Path {
 		case "/tasks/sidebar":
 			tasks := []models.Task{
-				{ID: "drag-a", ProjectID: "owner", Title: "First task", Category: models.CategoryBacklog, Status: models.StatusPending},
-				{ID: "drag-b", ProjectID: "other", Title: "Second task", Category: models.CategoryBacklog, Status: models.StatusPending},
+				{ID: "drag-a", ProjectID: "owner", Title: "First task", Category: models.CategoryBacklog, Status: models.StatusPending, Pinned: pinnedA.Load()},
+				{ID: "drag-b", ProjectID: "other", Title: "Second task", Category: models.CategoryBacklog, Status: models.StatusPending, Pinned: pinnedB.Load()},
 			}
 			if reordered.Load() {
 				tasks[0], tasks[1] = tasks[1], tasks[0]
@@ -566,6 +584,15 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 			if err := layout.TaskListPanelContent(models.AllProjectsID, layout.TaskListGroups(tasks), menus).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
+		case "/tasks/drag-a/pin", "/tasks/drag-b/pin":
+			owner, pinned := "owner", &pinnedA
+			if r.URL.Path == "/tasks/drag-b/pin" {
+				owner, pinned = "other", &pinnedB
+			}
+			if r.Method != http.MethodPost || r.URL.Query().Get("project_id") != owner || pinned.Swap(true) {
+				t.Errorf("unexpected pin request: %s %s", r.Method, r.URL)
+			}
+			w.WriteHeader(http.StatusNoContent)
 		case "/tasks/drag-a/reorder", "/tasks/drag-a/category":
 			requests.Add(1)
 			if r.Method != http.MethodPatch || r.URL.Query().Get("project_id") != models.AllProjectsID {
@@ -601,8 +628,23 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 		b.evaluate(`document.querySelector('[data-task-list-group="Backlog"]').open=true; 'open backlog'`)
 
 		b.waitFor("drag rows loaded", `String(!!document.querySelector('[data-task-list-row="drag-b"]'))`, "true")
-		b.evaluate(`document.querySelector('[data-task-list-row="drag-a"]').dispatchEvent(new MouseEvent('mouseover',{bubbles:true})); 'hover first'`)
-		b.waitFor("first preview opens", `document.querySelector('.task-list-hovercard:not([hidden]) strong')?.textContent || ''`, "First task")
+		// Check in the same event turn so a dwell timer cannot pass during a fast sweep.
+		if got := b.evaluate(`(() => {
+			document.querySelector('[data-task-list-row="drag-a"]').dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+			return document.querySelector('.task-list-hovercard:not([hidden]) strong')?.textContent || 'no preview';
+		})()`); got != "First task" {
+			t.Fatalf("preview immediately on entering the list = %q", got)
+		}
+		b.waitFor("interactive preview meets panel edge without covering the divider", `(()=>{
+			const card=document.querySelector('.task-list-hovercard');
+			const edge=document.querySelector('#task-list-panel').getBoundingClientRect().right;
+			const row=document.querySelector('[data-task-list-row="drag-a"]').getBoundingClientRect();
+			const divider=document.querySelector('#task-list-divider'), rect=divider.getBoundingClientRect();
+			return String(Math.abs(card.getBoundingClientRect().left-edge)<1 &&
+				document.elementFromPoint(rect.left+rect.width/2,row.top+row.height/2)===divider &&
+				!!card.querySelector('button.ov-mp-star[aria-label="Pin task"][aria-pressed="false"]') &&
+				!document.querySelector('#task-list-groups .ov-mp-star'));
+		})()`, "true")
 		if got := b.evaluate(`(() => {
 			const second = document.querySelector('[data-task-list-row="drag-b"]');
 			const over = el => el.dispatchEvent(new MouseEvent('mouseover', {bubbles:true}));
@@ -652,23 +694,37 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 		}
 		// Position the source lower down to exercise an upward panel without covering the reorder target.
-		b.evaluate(`document.getElementById('task-list-groups').style.paddingTop='260px';window.dragRowTop=document.querySelector('[data-task-list-row="drag-b"]').getBoundingClientRect().top; 'positioned'`)
+		b.evaluate(`document.getElementById('task-list-groups').style.paddingTop='315px';window.dragRowTop=document.querySelector('[data-task-list-row="drag-b"]').getBoundingClientRect().top; 'positioned'`)
 		mouse("mousePressed", `[data-task-list-row="drag-a"]`, false)
 		mouse("mouseMoved", `[data-task-list-row="drag-b"]`, false)
 		b.waitFor("drag exposes empty category targets", `String(!document.querySelector('.task-list-drop-targets').hidden && window.isDragging)`, "true")
 		b.waitFor("panel floats above original entry without shifting rows", `(()=>{var panel=document.querySelector('.task-list-drop-targets'),slot=document.querySelector('[data-pointer-drag-placeholder]');return String(panel.parentElement===document.body && panel.getBoundingClientRect().bottom < slot.getBoundingClientRect().top && Math.abs(document.querySelector('[data-task-list-row="drag-b"]').getBoundingClientRect().top-window.dragRowTop)<2)})()`, "true")
-		b.waitFor("stacked targets match dragged entry width", `(()=>{var targets=Array.from(document.querySelectorAll('[data-task-list-drop-category]')),row=document.querySelector('.task-list-dragging').getBoundingClientRect();return String(targets.every((t,i)=>t.getBoundingClientRect().width>=row.width-1 && (!i || t.getBoundingClientRect().top>=targets[i-1].getBoundingClientRect().bottom)) && targets.length===4 && document.querySelector('.task-list-drop-targets > .drop-heading').textContent==='Move to')})()`, "true")
+		b.waitFor("stacked targets match dragged entry width", `(()=>{var targets=Array.from(document.querySelectorAll('[data-task-list-drop-category]')),row=document.querySelector('.task-list-dragging').getBoundingClientRect();return String(targets.every((t,i)=>t.getBoundingClientRect().width>=row.width-1 && (!i || t.getBoundingClientRect().top>=targets[i-1].getBoundingClientRect().bottom)) && targets.length===5 && targets[0].textContent==='Pinned' && document.querySelector('.task-list-drop-targets > .drop-heading').textContent==='Move to')})()`, "true")
 		b.waitFor("actual row follows pointer", `String(document.querySelector('[data-task-list-row="drag-a"]').parentElement===document.body && document.querySelector('[data-task-list-row="drag-a"]').style.transform.includes('translate3d') && !!document.querySelector('#task-list-groups [data-pointer-drag-placeholder]'))`, "true")
 		b.evaluate(`document.querySelector('[data-task-list-row="drag-b"]').dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));window.openVibelyTooltip.show(document.querySelector('[data-task-list-row="drag-b"]'),'Task tooltip',false); 'hover during drag'`)
 		b.evaluateAwait(`new Promise(resolve=>setTimeout(()=>resolve('waited for hover delay'),550))`)
 		b.waitFor("task previews suppressed throughout drag", `String(document.querySelector('.task-list-hovercard').hidden && document.getElementById('ov-shared-tooltip').hidden)`, "true")
+		b.waitFor("only the row under the pointer is highlighted", `String(document.querySelector('.task-list-row.drop-hover')?.dataset.taskListRow === 'drag-b' && document.querySelectorAll('.drop-hover').length === 1)`, "true")
+		mouse("mouseMoved", `[data-task-list-drop-category="completed"]`, false)
+		b.waitFor("category replaces row highlight", `String(document.querySelector('.drop-hover')?.dataset.taskListDropCategory === 'completed' && document.querySelectorAll('.drop-hover').length === 1)`, "true")
+		// A lingering preview must not paint a second highlight during the drag.
+		if got := b.evaluate(`(()=>{
+			const row = document.querySelector('[data-task-list-row="drag-b"]');
+			const idle = getComputedStyle(row).backgroundColor;
+			row.setAttribute('data-peek', '');
+			const color = getComputedStyle(row).backgroundColor;
+			row.removeAttribute('data-peek');
+			return String(color === idle);
+		})()`); got != "true" {
+			t.Fatal("preview highlighted a row while dragging over a category")
+		}
 		mouse("mouseMoved", `[data-task-list-row="drag-b"]`, true)
 		mouse("mouseReleased", `[data-task-list-row="drag-b"]`, true)
 		b.waitFor("relative reorder persisted", `Array.from(document.querySelectorAll('[data-task-list-row]')).map(r=>r.dataset.taskListRow).join(',')`, "drag-b,drag-a")
 		if !reordered.Load() {
 			t.Fatal("reorder was not sent")
 		}
-		b.waitFor("drag cleanup", `String(!window.isDragging && !document.querySelector('.task-list-dragging') && !document.querySelector('[data-pointer-drag-placeholder]'))`, "true")
+		b.waitFor("drag cleanup", `String(!window.isDragging && !document.querySelector('.task-list-dragging, .drop-hover') && !document.querySelector('[data-pointer-drag-placeholder]'))`, "true")
 		b.waitFor("row appearance restored after drop", `String(document.querySelector('[data-task-list-row="drag-a"]').closest('#task-list-groups') !== null && !document.querySelector('[data-task-list-row="drag-a"]').hasAttribute('style'))`, "true")
 		b.evaluate(`document.getElementById('task-list-groups').style.paddingTop='';'reset position'`)
 		b.evaluate(start)
@@ -695,6 +751,20 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 		b.waitFor("move to previously empty category persisted", `document.querySelector('[data-task-list-row="drag-a"]').closest('[data-task-list-group]').dataset.taskListGroup`, "Completed")
 		if !moved.Load() {
 			t.Fatal("category move was not sent")
+		}
+		b.evaluate(start)
+		b.evaluate(strings.Replace(drop, `"completed"`, `"pinned"`, 1))
+		b.waitFor("popup pins without changing category", `String(!!document.querySelector('[data-task-list-group="Pinned"] [data-task-list-row="drag-a"][data-task-category="completed"]'))`, "true")
+		b.evaluate(start)
+		b.waitFor("already pinned target disabled", `document.querySelector('[data-task-list-drop-category="pinned"]').getAttribute('aria-disabled')`, "true")
+		b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'cancelled'`)
+		mouse("mousePressed", `[data-task-list-row="drag-b"]`, false)
+		mouse("mouseMoved", `[data-task-list-group="Pinned"] summary`, false)
+		b.waitFor("pinned group highlighted", `String(!!document.querySelector('[data-task-list-group="Pinned"].drop-hover'))`, "true")
+		mouse("mouseReleased", `[data-task-list-group="Pinned"] summary`, false)
+		b.waitFor("direct drop pins second task", `String(!!document.querySelector('[data-task-list-group="Pinned"] [data-task-list-row="drag-b"][data-task-category="backlog"]'))`, "true")
+		if requests.Load() != 3 {
+			t.Fatal("pinning sent an extra category or reorder request")
 		}
 		b.waitFor("drag did not navigate", `location.pathname`, "/")
 	})
@@ -846,6 +916,15 @@ func TestBrowserFunctional_TaskListAdaptivePreviews(t *testing.T) {
 		b.waitFor("four open categories share space", `String(previewCount('Active')<window.threeCount && previewCount('Scheduled')>=3 && document.getElementById('task-list-groups').scrollHeight<=document.getElementById('task-list-groups').clientHeight+1)`, "true")
 		b.evaluate(`window.previewHeight=groupFor('Active').getBoundingClientRect().height;groupFor('Active').querySelector('.task-list-more').click();'browse'`)
 		b.waitFor("browse preserves allocation", `String(groupFor('Active').hasAttribute('data-browsing') && Math.abs(groupFor('Active').getBoundingClientRect().height-window.previewHeight)<2)`, "true")
+		b.waitFor("scroll thumb remains clickable beside an open preview", `(()=>{
+			const group=groupFor('Active'), row=group.querySelector('[data-task-list-row]');
+			row.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+			const thumb=group.querySelector('.task-list-scroll-thumb'), rect=thumb.getBoundingClientRect();
+			const y=row.getBoundingClientRect().top+12;
+			return String(!document.querySelector('.task-list-hovercard').hidden &&
+				document.elementFromPoint(rect.left+rect.width/2,y)===thumb);
+		})()`, "true")
+		b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));'closed'`)
 		b.evaluate(`groupFor('Scheduled').querySelector('summary').click();groupFor('Backlog').querySelector('summary').click();'close other categories'`)
 		b.waitFor("space returns while browsing", `String(previewCount('Active')===window.initialCount && groupFor('Active').hasAttribute('data-browsing'))`, "true")
 		b.evaluate(`groupFor('Completed').querySelector('summary').click();'give active all available space'`)
@@ -987,5 +1066,78 @@ func TestBrowserFunctional_TaskListKeyboardRevealsNestedRow(t *testing.T) {
 		if got := b.evaluate(`String(document.getElementById('desktop-project-titlebar').getBoundingClientRect().top===0&&!document.body.scrollTop&&!document.documentElement.scrollTop)`); got != "true" {
 			t.Fatal("keyboard navigation moved the app shell")
 		}
+	})
+}
+
+func TestBrowserFunctional_TaskListPreviewPinning(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var pinned atomic.Bool
+	now := time.Now()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/tasks/sidebar":
+			tasks := []models.Task{
+				{ID: "star", ProjectID: "owner", Title: "Personal", Category: models.CategoryCompleted, Pinned: pinned.Load()},
+				{ID: "stored", ProjectID: "owner", Title: "Stored", Category: models.CategoryCompleted, ArchivedAt: &now},
+			}
+			_ = layout.TaskListPanelContent(models.AllProjectsID, layout.TaskListGroups(tasks)).Render(r.Context(), w)
+		case "/tasks/star/pin", "/tasks/star/unpin":
+			if r.Method != http.MethodPost || r.FormValue("project_id") != "owner" {
+				t.Errorf("unexpected mutation %s %s", r.Method, r.URL)
+			}
+			pinned.Store(r.URL.Path == "/tasks/star/pin")
+			w.Header().Set("HX-Trigger", "taskUpdated")
+			w.WriteHeader(http.StatusNoContent)
+		case "/":
+			_ = layout.Base("Tasks", []models.Project{{ID: "owner", Name: "Owner"}}, models.AllProjectsID).Render(r.Context(), w)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "task-list-preview-pinning", func(b *composerFocusCDP) {
+		b.evaluate(`window.group=name=>document.querySelector('[data-task-list-group="'+name+'"]');'helpers'`)
+		b.waitFor("initial sidebar", `String(!group('Archive') && !group('Pinned') && group('Completed')?.open)`, "true")
+		for _, pressed := range []string{"false", "true"} {
+			if pressed == "true" {
+				// Simulate a scrollbar that reserves 10px of layout space when crossing back to unpin.
+				b.evaluate(`document.getElementById('task-list-groups').style.borderRight='10px solid transparent';'widened gap'`)
+			}
+			var row struct{ X, Y, Gap, Divider float64 }
+			if err := json.Unmarshal([]byte(b.evaluate(`(()=>{
+				const r=document.querySelector('[data-task-list-row="star"]').getBoundingClientRect();
+				const d=document.querySelector('#task-list-divider').getBoundingClientRect();
+				return JSON.stringify({X:r.left+20,Y:r.top+r.height/2,Gap:r.right+5,Divider:d.left+d.width/2});
+			})()`)), &row); err != nil {
+				t.Fatal(err)
+			}
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": row.X, "y": row.Y}, nil)
+			button := `.task-list-hovercard:not([hidden]) [data-toggle-pin="star"][aria-pressed="` + pressed + `"]`
+			b.waitFor("hover star", `String(!!document.querySelector('`+button+`'))`, "true")
+			// Pause past the dismissal delay both in the gutter and on the resize handle.
+			for _, x := range []float64{row.Gap, row.Divider} {
+				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": row.Y}, nil)
+				if b.evaluateAwait(`new Promise(resolve=>setTimeout(()=>resolve(String(!!document.querySelector('`+button+`'))),180))`) != "true" {
+					t.Fatalf("preview closed while crossing to the star at x=%v", x)
+				}
+			}
+			if got := b.evaluate(`(()=>{
+				const divider = document.getElementById('task-list-divider');
+				const style = getComputedStyle(divider);
+				return String(divider.matches(':hover') && style.opacity === '0' && style.cursor === 'default');
+			})()`); got != "true" {
+				t.Fatal("the divider should remain draggable without showing resize feedback over the preview")
+			}
+			b.click(button)
+			if pressed == "false" {
+				b.waitFor("pinned group visible", `String(group('Pinned')?.open && !group('Completed'))`, "true")
+			} else {
+				b.waitFor("unpinned returns to Completed", `String(!group('Pinned') && group('Completed')?.open)`, "true")
+			}
+		}
+		b.waitFor("archived row omitted", `String(!document.querySelector('[data-task-list-row="stored"]'))`, "true")
 	})
 }

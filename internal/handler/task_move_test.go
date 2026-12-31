@@ -1281,7 +1281,7 @@ func TestTaskMoveDeleteInterruptedSource(t *testing.T) {
 	require.NoFileExists(t, path)
 	remaining, err := h.taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
-	require.Nil(t, remaining)
+	require.NotNil(t, remaining.TrashedAt)
 	lock, err := h.taskRepo.GetTaskMove(ctx, task.ID)
 	require.NoError(t, err)
 	require.Nil(t, lock)
@@ -1361,7 +1361,7 @@ func TestTaskMoveDeleteAbandonedImport(t *testing.T) {
 	require.Nil(t, env.reload(t, ref.TaskID))
 }
 
-func TestTaskMoveDeleteCleansArchiveAfterAttachmentFailure(t *testing.T) {
+func TestTaskMoveDeleteCleansArchiveAndRetainsAttachments(t *testing.T) {
 	previous := uploadsDir
 	uploadsDir = t.TempDir()
 	t.Cleanup(func() { uploadsDir = previous })
@@ -1381,8 +1381,9 @@ func TestTaskMoveDeleteCleansArchiveAfterAttachmentFailure(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
 	require.NoError(t, os.WriteFile(path, []byte("archive"), 0600))
 	_, err = actDeleteTask(env.h, env.ctx, ref)
-	require.ErrorContains(t, err, "task deleted but")
-	require.Nil(t, env.reload(t, task.ID))
+	require.NoError(t, err)
+	require.NotNil(t, env.reload(t, task.ID).TrashedAt)
+	require.FileExists(t, filepath.Join(dir, "child"))
 	require.NoFileExists(t, path)
 }
 
@@ -1417,13 +1418,13 @@ func TestTaskMoveBulkDeleteSkipsReadyImport(t *testing.T) {
 		n, res := runAction[int](t, env.h, env.ctx, "board.delete_completed", env.project.ID)
 		requireOK(t, res)
 		require.Equal(t, 1, n)
-		require.Nil(t, env.reload(t, other.ID))
+		require.NotNil(t, env.reload(t, other.ID).TrashedAt)
 		require.NotNil(t, env.reload(t, id))
 	}()
 	n, res := runAction[int](t, env.h, env.ctx, "board.delete_completed", env.project.ID)
 	requireOK(t, res)
 	require.Equal(t, 1, n)
-	require.Nil(t, env.reload(t, id))
+	require.NotNil(t, env.reload(t, id).TrashedAt)
 }
 
 func TestTaskMoveBulkDeleteSkipsReservedSource(t *testing.T) {
@@ -1442,7 +1443,7 @@ func TestTaskMoveBulkDeleteSkipsReservedSource(t *testing.T) {
 			defer release()
 			_, res := runAction[int](t, env.h, env.ctx, "board.delete_"+string(category), env.project.ID)
 			requireOK(t, res)
-			require.NotNil(t, env.reload(t, task.ID))
+			require.Nil(t, env.reload(t, task.ID).TrashedAt)
 		})
 	}
 }

@@ -37,6 +37,18 @@ func (r *RunIdentityRepo) TaskUser(ctx context.Context, taskID string) (string, 
 	return userID, nil
 }
 
+func requireTaskRunRole(ctx context.Context, tx sqlExecutor, userID, projectID, createdVia string, manageRequired bool) error {
+	role, err := projectRole(ctx, tx, userID, projectID)
+	if err != nil {
+		return err
+	}
+	manageRequired = manageRequired || createdVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(createdVia)
+	if role != "maintainer" && role != "owner" && (role != "editor" || manageRequired) {
+		return persistence.ErrProjectDenied
+	}
+	return nil
+}
+
 func (r *RunIdentityRepo) BindTask(ctx context.Context, taskID string) error {
 	p, ok := models.PrincipalFromContext(ctx)
 	if !ok || p.UserID == "" {
@@ -54,19 +66,14 @@ func (r *RunIdentityRepo) BindTask(ctx context.Context, taskID string) error {
 		}
 		var projectID, createdVia string
 		var manageRequired bool
-		if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via,((auto_merge OR git_auto_action='create_pr') OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &createdVia, &manageRequired); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via,((auto_merge OR git_auto_action IN ('merge','create_pr')) OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &createdVia, &manageRequired); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return persistence.ErrProjectDenied
 			}
 			return err
 		}
-		role, err := projectRole(ctx, tx, p.UserID, projectID)
-		if err != nil {
+		if err := requireTaskRunRole(ctx, tx, p.UserID, projectID, createdVia, manageRequired); err != nil {
 			return err
-		}
-		manageRequired = manageRequired || createdVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(createdVia)
-		if role != "maintainer" && role != "owner" && (role != "editor" || manageRequired) {
-			return persistence.ErrProjectDenied
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO task_run_identities(task_id,user_id) VALUES(?,?) ON CONFLICT(task_id) DO UPDATE SET user_id=excluded.user_id,updated_at=datetime('now')`, taskID, p.UserID); err != nil {
 			return err

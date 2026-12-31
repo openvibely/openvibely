@@ -46,3 +46,21 @@ func TestNewTaskConcreteProjectLabels(t *testing.T) {
 		t.Error("group name replaced a concrete project label")
 	}
 }
+
+func TestNewTaskStandaloneServerLabels(t *testing.T) {
+	ctx := templateui.WithServerDisplay(context.Background(), func(string) templateui.ServerDisplay {
+		return templateui.ServerDisplay{Name: "Cloud"}
+	})
+	for id, server := range map[string]string{"local": "Local", remoteid.ID("0123456789abcdef", "copy"): "Cloud"} {
+		project := models.Project{ID: id, Name: "Example"}
+		var html bytes.Buffer
+		if err := NewTaskContent(&project, nil, nil, project).Render(ctx, &html); err != nil {
+			t.Fatal(err)
+		}
+		_, picker, _ := strings.Cut(html.String(), `id="task-thread-form-project-select"`)
+		picker, _, _ = strings.Cut(picker, "</ul>")
+		if !strings.Contains(picker, `aria-label="Select a server"`) || !strings.Contains(picker, server) || strings.Contains(picker, project.Name) {
+			t.Errorf("expected server-only picker for %s, got %s", server, picker)
+		}
+	}
+}

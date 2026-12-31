@@ -166,7 +166,7 @@ templ TaskAutoMergePanel(task *models.Task) {
  </section>
 }
 
-templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definitions []persistence.AgentTaskUIOption) {
+templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definitions []persistence.AgentTaskUIOption, schedules ...models.Schedule) {
  @gitTargetsScript()
  @components.InspectorPicker(components.TaskPaneDOMID(ctx, task.ID, "task-property-picker"), taskTagCreateRow()) {
    if task.ID == "" {
@@ -198,7 +198,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      }
     }
    </div>
-   @taskClassificationOptions()
+   @taskClassificationOptions(task.DetailCategories(len(schedules)>0)...)
  }
  @components.InspectorDialog(components.TaskPaneDOMID(ctx, task.ID, "task-detail-text-editor"), "") {
    <form method="post">
@@ -225,7 +225,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    if (root._taskDetailEditors?.dispose === dispose) delete root._taskDetailEditors;
   }
   function cleanup(event) { if (event.detail?.elt === root || event.target === root) dispose(); }
-  root._taskDetailEditors = {dispose:dispose};
+  root._taskDetailEditors = {dispose,replaceModels,refreshOptions};
   on(root, 'htmx:beforeCleanupElement', cleanup);
   var picker = root.querySelector(':is(#task-property-picker,[id^="task-property-picker--"])'), dialog = root.querySelector(':is(#task-detail-text-editor,[id^="task-detail-text-editor--"])');
   var promptPreview = false;
@@ -259,16 +259,14 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     }
     tags.appendChild(options);
     tagsLoaded = true;
-    tagLoading.hidden = true;
-    tags.hidden = false;
-    search.dispatchEvent(new Event('input'));
    } catch (_) {
     if (disposed || request !== tagRequest || current !== row || !pickerOpen()) return;
-    tagLoading.hidden = true;
-    tags.hidden = false;
-    search.dispatchEvent(new Event('input'));
     picker.querySelector('[data-property-error]').textContent = 'Could not refresh project tags.';
    }
+   pickerUI.refresh(() => {
+    tagLoading.hidden = true;
+    tags.hidden = false;
+   }, {verifySaved:false});
   }
   // Reuse a text node so typing doesn't trigger document-wide child list observers.
   var tagActionLabel = document.createTextNode('');
@@ -292,19 +290,29 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   var pickerOpen = pickerUI.isOpen, hidePicker = pickerUI.close, returnToRow = pickerUI.returnFocus;
   var taskID = root.dataset.taskId, projectID = root.dataset.projectId;
   var destination = root.querySelector('#new-task-project');
-  on(root, 'composer-model-options-updated', function(event) {
-   if (!taskID || event.target !== window.taskPaneElement(root, 'task-thread-form-agent-select')) return;
-   var menu = picker.querySelector('[data-options="agent_id"]');
-   menu.replaceChildren(...event.detail.map(function(model) {
-    var option = document.createElement('button');
+  function refreshOptions(name, render) {
+   if (field === name && pickerOpen()) {
+    if (!current.hidden) return pickerUI.refresh(render);
+    hidePicker();
+   }
+   render();
+  }
+  function replaceModels(models, loading = false) {
+   const menu = picker.querySelector('[data-options="agent_id"]');
+   const render = () => menu.replaceChildren(...models.map(function(model) {
+    const option = document.createElement('button');
     option.type = 'button';
     option.className = 'ov-menu-option w-full';
     option.dataset.value = model.id === 'auto' ? '' : model.id;
     option.textContent = model.name;
-    if (field === 'agent_id' && pickerOpen()) option.setAttribute('aria-pressed', String(option.dataset.value === current.dataset.value));
+    option.disabled = loading;
     return option;
    }));
-   if (field === 'agent_id' && pickerOpen()) search.dispatchEvent(new Event('input'));
+   refreshOptions('agent_id', render);
+  }
+  on(root, 'composer-model-options-updated', function(event) {
+   if (!taskID || event.target !== window.taskPaneElement(root, 'task-thread-form-agent-select')) return;
+   replaceModels(event.detail);
   });
   function available(option) {
    if (option === createTag) {
@@ -342,9 +350,10 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
   }
   var originalPrompt;
-  async function save(name, value, action) {
+  async function save(name, value, action, originalCategory) {
    var path = name === 'goal' ? '/goal' + (action ? '/' + action : '') : '/details/property';
    var body = new URLSearchParams(name === 'goal' ? {goal:value} : {field:name,value:value});
+   if (name === 'category') body.set('original_category', originalCategory);
    if (name === 'prompt') body.set('original_prompt', originalPrompt);
    if (name === 'prompt' && window.ovTaskMentions) {
     var prompt = window.ovTaskMentions.forDestination(value, projectID);
@@ -385,7 +394,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     if (window.htmx) htmx.process(replacement);
    }
   }
-  const gitTargets=window.ovGitTargets({project:()=>destination?.value||projectID, row:propertyRow, picker,
+  const gitTargets=window.ovGitTargets({project:()=>destination?.value||projectID, row:propertyRow, picker, pickerUI,
    saved:()=>propertyRow('auto_pr_target').dataset.upstream, signal:requests.signal});
   gitTargets();
   on(root,'task-pane-visibility',()=>{
@@ -458,17 +467,17 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     var branches=await response.json();
     if(pendingBranches!==request||current!==row||!pickerOpen()) return;
     var source=root.querySelector('[data-worktree-branch]')?.textContent;
-    branches.filter(branch=>branch!==source).forEach(function(branch){
-     var item=document.createElement('button');
-     item.type='button';
-     item.className='ov-menu-option w-full';
-     item.dataset.value=branch;
-     item.textContent=branch;
-     item.setAttribute('aria-pressed',String(branch===row.dataset.value));
-     group.appendChild(item);
+    pickerUI.refresh(()=>{
+     for(const branch of branches){
+      if(branch===source) continue;
+      const item=document.createElement('button');
+      item.type='button';
+      item.className='ov-menu-option w-full';
+      item.dataset.value=branch;
+      item.textContent=branch;
+      group.appendChild(item);
+     }
     });
-    search.dispatchEvent(new Event('input'));
-    pickerUI.setOptionsState('ready');
    }catch(_){
     if(pendingBranches===request && current===row && pickerOpen()){
      pickerUI.setOptionsState('failed');
@@ -549,13 +558,14 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     }
    }
    clearTimeout(edit.timer);
+   var originalCategory = name === 'category' ? row.dataset.value : undefined;
    edit.choice = choice;
    var modelSave = composerSave || (name === 'agent_id' && window.ovModelPicker?.selectFromInspector?.(modelSelector(),choice.value || 'auto'));
    publish(name,choice);
    async function commit() {
     if (!modelSave && (edit.choice !== choice || edits.get(key) !== edit)) return;
     try {
-     await (modelSave || save(name,choice.replacement||choice.value));
+     await (modelSave || save(name,choice.replacement||choice.value,undefined,originalCategory));
      if (name==='git_auto_action' && choice.value==='off' && !edits.has(editKey('merge_target_branch')) && !root.querySelector('[data-worktree-branch]')) {
       publish('merge_target_branch',{value:'',label:'Default branch'});
      }
@@ -584,9 +594,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      edit.flush = null;
      edit.tail = edit.tail.then(commit);
     };
-    // Priority is a committed board choice, not typing. Keep the promise
+    // Priority and category are committed board choices. Keep the promise
     // chain so simultaneous choices coalesce and writes stay ordered.
-    if (name === 'priority') edit.flush();
+    if (name === 'priority' || name === 'category') edit.flush();
     else edit.timer = setTimeout(edit.flush,320);
    }
   }
@@ -607,6 +617,23 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    if (row && !row.disabled) {
     current = row; field = row.dataset.detailProperty;
+    if (field === 'category' && taskID) {
+     // A schedule can be created or removed after Details has mounted.
+     var panel = root.querySelector('[data-task-schedule-panel]');
+     var group = picker.querySelector('[data-options=category]');
+     if (panel && group) {
+      var hasSchedule = !panel.querySelector('[data-schedule-empty]');
+      if (hasSchedule !== !!group.querySelector('[data-value=scheduled]')) {
+       group.querySelectorAll('[data-value=active],[data-value=backlog],[data-value=completed],[data-value=scheduled]').forEach(option => option.remove());
+       var choices = hasSchedule ? ['scheduled'] : ['active','backlog','completed'];
+       choices.forEach(function(value) {
+        var option = group.querySelector('[data-value=archive]').cloneNode(false);
+        option.dataset.value = option.textContent = value;
+        group.querySelector('hr').before(option);
+       });
+      }
+     }
+    }
     picker.querySelectorAll('[data-options]').forEach(function(group) { group.hidden = group.dataset.options !== field; });
     tagLoading.hidden = field !== 'tag';
     if (field === 'tag') {
@@ -738,7 +765,8 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     const sameTarget = name!=='auto_pr_target' || choice.upstream===edit.choice.upstream;
     if ((choice.value === edit.choice.value && sameTarget) || (name === 'agent_id' && edit.choice.value === 'default')) edit.choice.observed = true;
    }
-   apply('category', task.category, task.category);
+   var location = task.trashed_at ? 'trash' : task.archived_at ? 'archive' : task.category;
+   apply('category', location, location);
    apply('priority', task.priority, ['', 'Low', 'Normal', 'High', 'Urgent'][task.priority] || 'Normal');
    var prompt = root.querySelector(':is(#task-prompt-panel,[id^="task-prompt-panel--"]) [data-detail-editor="prompt"]');
    if (prompt && typeof task.prompt_preview === 'boolean') {
@@ -806,9 +834,13 @@ templ taskGitOptions() {
    <div data-options="merge_target_branch"><button type="button" data-value="" class="ov-menu-option w-full">Default branch</button></div>
 }
 
-templ taskClassificationOptions() {
+templ taskClassificationOptions(categories ...models.TaskCategory) {
+   {{ if len(categories)==0 { categories=models.SelectableCategories } }}
    <div data-options="category">
-    for _, category := range models.SelectableCategories {
+    for _, category := range categories {
+     if category == models.LocationArchive {
+      <hr class="ov-menu-rule"/>
+     }
      <button type="button" data-value={ string(category) } class="ov-menu-option w-full">{ string(category) }</button>
     }
    </div>

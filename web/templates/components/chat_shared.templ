@@ -109,7 +109,7 @@ func jsStringLength(s string) int {
 // ChatInputFormConfig holds configuration for the shared chat input form.
 type ChatInputFormConfig struct {
 	FormID                 string
- DraftScope string // optional page identity for isolated drafts and message history
+ DraftScope string // optional page identity for isolated message history
 	InputID                string
 	PostEndpoint           string
 	TargetID               string
@@ -158,7 +158,8 @@ func chatMessageHistoryStorageKey(config ChatInputFormConfig) string {
 	return "openvibely-chat-message-history"
 }
 func chatAttachmentStateKey(config ChatInputFormConfig) string {
- if config.DraftScope != "" { return "openvibely-page-attachments-" + config.DraftScope }
+ // The shared Chat picker binds this key once it knows the project copy.
+ if config.FormID == "shared-chat-form" { return "" }
 	if config.DiscardDraftOnLeave {
 		return ""
 	}
@@ -1740,7 +1741,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			hx-target={ "#" + config.TargetID }
 			hx-swap="beforeend"
 			data-input-id={ config.InputID }
-			data-clear-func-name={ config.FormID + "ClearAttachments" }
+			if config.ProjectInputID == "new-task-project" {
+				data-clear-func-name={ config.FormID + "ClearAttachments" }
+			}
 			data-message-history-key={ chatMessageHistoryStorageKey(config) }
 			data-attachment-state-key={ chatAttachmentStateKey(config) }
 			data-steer-endpoint={ config.SteerEndpoint }
@@ -1774,7 +1777,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
  <input type="hidden" name="service_tier" value=""/>
 				<input type="hidden" id={ config.FormID + "-agent-id" } name="agent_id" value={ selectedAgentOrAuto(config.SelectedAgentID) }/>
 			}
-			if config.ShowModeSelector {
+			if config.ShowModeSelector || config.ChatMode != "" {
 				<input type="hidden" id={ config.FormID + "-chat-mode" } name="chat_mode" value={ chatModeOrDefault(config.ChatMode) }/>
 			}
 			if config.ProjectID != "" {
@@ -1791,7 +1794,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			<div id={ chatAttachmentPreviewID(config.FormID) } class="hidden border-b border-base-content/10 -mx-4 px-4 -mt-4 pt-2.5 pb-2.5 mb-3">
 				<div class="flex items-center justify-between mb-1.5">
 					<span class="text-xs font-medium opacity-70" data-attachment-label role="status">Attached Files</span>
-					<button type="button" class="btn btn-ghost btn-xs text-xs" data-clear-func={ config.FormID + "ClearAttachments" }>Clear All</button>
+					<button type="button" class="btn btn-ghost btn-xs text-xs" data-clear-func>Clear All</button>
 				</div>
 				<div id={ chatAttachmentListID(config.FormID) } class="space-y-1"></div>
 			</div>

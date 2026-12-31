@@ -585,24 +585,11 @@ func TestChatContent_FormDraftClearingIgnoresNestedHTMXControls(t *testing.T) {
 		t.Fatalf("render chat content: %v", err)
 	}
 	content := buf.String()
-	listener := "chatForm.addEventListener('htmx:afterRequest'"
+	listener := "form.addEventListener('htmx:afterRequest'"
 	idx := strings.Index(content, listener)
-	if idx == -1 {
-		t.Fatal("expected chat form draft-clearing HTMX listener")
-	}
-	branchEnd := strings.Index(content[idx:], "})();")
-	if branchEnd == -1 {
-		t.Fatal("expected end of chat draft persistence closure")
-	}
-	branch := content[idx : idx+branchEnd]
-	if !strings.Contains(branch, "event.detail.elt !== chatForm") {
-		t.Fatal("chat form draft clearing must ignore bubbled HTMX events from nested stop/queued controls")
-	}
-	if !strings.Contains(branch, "responseText.trim() !== ''") || !strings.Contains(branch, "window.clearChatDraftState(chatRoot)") {
-		t.Fatal("chat form draft clearing should cancel pending persistence and clear only after an accepted non-empty real send")
-	}
-	if !strings.Contains(content, "clearTimeout(window._chatDraftSaveTimers[key])") {
-		t.Fatal("successful send clearing must cancel a pending debounced draft write")
+	if idx == -1 || !strings.Contains(content[idx:], "event.detail.elt !== form") ||
+		!strings.Contains(content[idx:], "messageInput.value === submittedText") {
+		t.Fatal("only the submitting form may clear its accepted draft")
 	}
 }
 

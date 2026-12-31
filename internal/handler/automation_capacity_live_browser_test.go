@@ -102,13 +102,24 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				w.WriteHeader(http.StatusNoContent)
 			}
 			browserResult := make(chan string, 4)
-			runner := automationLiveBoardBrowserRunner(automationTask.ID, decoy.ID, ordinary.ID, failed.ID, cancelled.ID)
+			runner := automationLiveBoardBrowserRunner(automationTask.ID, decoy.ID, ordinary.ID, failed.ID, cancelled.ID, trigger == "manual")
 			e := echo.New()
+			// Another tab can change the startup project before the menu action.
+			if err := tc.handler.settingsRepo.Set(preferenceOwnerContext(t), uiPreferenceSelectedProjectIDKey, "default"); err != nil {
+				t.Fatal(err)
+			}
 			e.Use(bootstrapBrowserRequest)
 			e.GET("/events/ws", tc.handler.LiveWebSocket)
 			mux := http.NewServeMux()
 			mux.Handle(static.Prefix, static.Handler())
 			mux.Handle("/events/ws", e)
+			mux.HandleFunc("POST /purge-parent", func(w http.ResponseWriter, r *http.Request) {
+				if err := tc.handler.taskSvc.PurgeTask(ctx, cancelled.ID); err != nil {
+					http.Error(w, err.Error(), http.StatusConflict)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
 			mux.HandleFunc("/htmx-2.0.11.min.js", func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 				_, _ = w.Write(htmxJS)
@@ -120,9 +131,13 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			e.POST("/tasks/completed/sort", tc.handler.SetCompletedSort)
 			mux.Handle("/tasks/backlog/sort", e)
 			mux.Handle("/tasks/completed/sort", e)
+			for _, action := range []string{"pin", "unpin", "archive"} {
+				e.POST("/tasks/:taskId/"+action, tc.handler.taskLifecycle(action, false), tc.handler.taskProjectBoundary)
+				mux.Handle("/tasks/"+failed.ID+"/"+action, e)
+			}
 			e.POST("/tasks/:taskId/cancel", tc.handler.CancelTask)
 			mux.Handle("/tasks/"+failed.ID+"/cancel", e)
-			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask)
+			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask, tc.handler.taskProjectBoundary)
 			mux.Handle("/tasks/"+cancelled.ID, e)
 			mux.Handle("/tasks/"+sidebarTask.ID, e)
 			var optionLoads atomic.Int32
@@ -498,7 +513,7 @@ func createAutomationLiveBoardTask(t *testing.T, ctx context.Context, repo persi
 	return task
 }
 
-func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, failedID, cancelledID string) string {
+func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, failedID, cancelledID string, useCardMenu bool) string {
 	return fmt.Sprintf(`<script>
 (function() {
   var NativeWebSocket = window.WebSocket;
@@ -625,13 +640,25 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       const chained = () => document.getElementById('task-'+child)?.textContent.includes('Chained');
       if (!child || childRow() || !chained()) fail('expected a chained child hidden from the sidebar');
       const boardBeforeDelete = document.getElementById('kanban-board');
-      const deleteButton = document.getElementById('task-'+removed).querySelector('button[aria-label="Delete task"]');
+      // Exercise both menu surfaces across the two browser runs.
+      const useCardMenu = %t;
+      const openCardMenu = taskID => {
+        const card = document.getElementById('task-'+taskID);
+        card.querySelector('[data-task-card-menu-trigger]').click();
+        return card.querySelector('[data-kanban-menu-content]');
+      };
+      const deleteButton = useCardMenu ? openCardMenu(removed).querySelector('button[hx-delete]') :
+        document.getElementById('task-'+removed).querySelector('button[aria-label="Delete task"]');
       let deleteStatus;
       deleteButton.addEventListener('htmx:afterRequest', event => { deleteStatus = event.detail.xhr.status; }, {once:true});
       deleteButton.click();
       await waitFor(() => deleteStatus, 'board delete response');
       if (deleteStatus !== 204) fail('expected live delete acknowledgement, got '+deleteStatus);
       await waitFor(() => !store.tasks.has(removed) && !document.getElementById('task-'+removed), 'selected task deletion');
+      // Delete moves the parent to Trash. Only permanent deletion detaches its child.
+      if (store.tasks.get(child)?.parent !== removed || !chained()) fail('Trash detached the child');
+      const purge = await fetch('/purge-parent', {method:'POST'});
+      if (!purge.ok) fail('purge parent: '+await purge.text());
       await waitFor(() => childRow() && !chained(), 'detached child in sidebar and board');
       if (!boardBeforeDelete.isConnected) fail('delete replaced the entire board');
       if (selection.size !== 2 || !survivors.every(id => selection.has(id) && document.getElementById('task-'+id)?.classList.contains('task-selected'))) fail('selection after deletion: '+Array.from(selection));
@@ -684,9 +711,25 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
       await waitFor(() => menu.dataset.kanbanMenuOpen === 'true' && menu.querySelector('[hx-post$="/cancel"]'), 'sidebar cancel action');
       await cancel(menu, 'sidebar');
+      for (const label of ['Pin', 'Unpin', 'Archive']) {
+        const action = label.toLowerCase();
+        if (!useCardMenu) row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
+        const popup = useCardMenu ? openCardMenu(id) : menu;
+        const button = popup.querySelector('[hx-post^="/tasks/'+id+'/'+action+'?"]');
+        if (button?.textContent.trim() !== label) fail('expected '+label+' with explicit project');
+        let status;
+        button.addEventListener('htmx:afterRequest', event => { status = event.detail.xhr.status; }, {once:true});
+        button.click();
+        await waitFor(() => status, 'menu '+action+' response');
+        if (status !== 204) fail('menu '+action+' returned '+status);
+        if (action !== 'archive') {
+          await waitFor(() => row() && !!row().closest('[data-task-list-group="Pinned"]') === (action === 'pin'), 'sidebar row after '+action);
+        }
+      }
+      await waitFor(() => !row() && !document.getElementById('task-'+id), 'archived task removed from sidebar and board');
       await report('pass', '');
     })().catch(function(error) { report('fail', String(error && error.stack || error)); });
   });
 })();
-	</script>`, automationTaskID, decoyID, ordinaryID, failedID, cancelledID, decoyID, automationTaskID, decoyID, automationTaskID, cancelledID)
+	</script>`, automationTaskID, decoyID, ordinaryID, failedID, cancelledID, decoyID, automationTaskID, decoyID, automationTaskID, cancelledID, useCardMenu)
 }

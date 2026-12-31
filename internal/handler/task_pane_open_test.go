@@ -135,6 +135,9 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
 	var ids []string
 	for _, title := range []string{`First OV_TASK <b>`, "Second", "Delayed", "Fallback", "Retry"} {
 		task := createTask(t, h, "default", title, func(task *models.Task) { task.Category = models.CategoryBacklog })
+		if title == "Delayed" {
+			require.NoError(t, h.taskRepo.UpdateAgentID(targetOwnerContext(t), task.ID, models.TaskModelDefault))
+		}
 		if title == "Fallback" {
 			effort, tier := "high", "priority"
 			require.NoError(t, h.taskRepo.SetModelOverrides(targetOwnerContext(t), task.ID, *agent, &effort, &tier))
@@ -188,14 +191,23 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
   if(ref.task_id===c&&mode==='open')return response.then(data=>new Promise(resolve=>release=()=>resolve(data)));
   return response;
  };
- const shimmering=picker=>picker.hasAttribute('data-picker-skeleton')&&getComputedStyle(picker.querySelector('.chat-custom-select-label')).backgroundImage.includes('gradient')&&getComputedStyle(picker.querySelector('svg')).visibility==='hidden';
+ const shimmering=picker=>{
+  const bar=getComputedStyle(picker,'::after');
+  return picker.hasAttribute('data-picker-skeleton') && bar.backgroundImage.includes('gradient') &&
+   Math.abs(parseFloat(bar.width)-picker.clientWidth)<1 && getComputedStyle(picker.querySelector('svg')).visibility==='hidden';
+ };
  const opening=(id,title)=>{
   const slot=document.querySelector('[data-task-pane-slot="'+id+'"]:not([hidden])');
-  const spinner=slot.querySelector('.task-pane-loading'), editor=slot.querySelector('[name=message]'), crumb=slot.querySelector('[data-breadcrumb-title]');
+  const editor=slot.querySelector('[name=message]'), crumb=slot.querySelector('[data-breadcrumb-title]');
+  const spinner=editor.closest('.task-tab-panel').querySelector('.task-pane-loading');
   assert(calls.some(([task,mode])=>task===id&&mode==='open'),'request not started');
   assert(crumb?.textContent===title&&crumb.getBoundingClientRect().height,'immediate title '+title);
   assert(editor?.disabled&&editor.closest('[inert]')&&editor.form.getBoundingClientRect().height&&!editor.form._chatInputInitialized,'visible inert composer');
-  assert(shimmering(editor.form.querySelector('.chat-model-select')),'missing opening model shimmer');
+  const model=editor.form.querySelector('.chat-model-select');
+  if(id!==c){
+   const assigned=openVibelyTasks.tasks.get(id).model;
+   assert(assigned&&!model.hasAttribute('data-picker-skeleton')&&model.innerText.trim()===assigned,'missing assigned model '+assigned+' in '+model.outerHTML);
+  }else assert(shimmering(model),'missing opening model shimmer '+title);
   assert(spinner?.getBoundingClientRect().height&&spinner.getBoundingClientRect().bottom<=editor.form.getBoundingClientRect().top+1,'spinner above composer');
   const box=spinner.getBoundingClientRect(), form=editor.form.getBoundingClientRect();
   const top=crumb.closest('[data-page-header]').getBoundingClientRect().bottom;
@@ -206,12 +218,13 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  };
  localStorage.setItem('task-inspector-width','460');
  click(a);const firstEditor=opening(a,'First OV_TASK <b>'),loadingBox=firstEditor.form.getBoundingClientRect();await wait(()=>input(a)?.closest('form')._chatInputInitialized);
+ assert(!firstEditor.form.querySelector('[data-composer-server]').offsetWidth,'unexpected local-only picker');
  assert(firstEditor===input(a)&&!firstEditor.disabled&&!firstEditor.closest('[inert]')&&!root(a).querySelector('.task-pane-loading'),'first composer replaced');
  assert(Math.abs(firstEditor.form.getBoundingClientRect().bottom-loadingBox.bottom)<2,'composer moved after loading');
  assert(root(a).querySelector('ov-task-checklist').dataset.task===a,'checklist owner');
  const first=input(a).form, picker=first.querySelector('.chat-model-select');
  await wait(()=>resumeModels);
- assert(picker.disabled&&shimmering(picker),'missing catalog shimmer');
+ assert(picker.disabled&&!picker.hasAttribute('data-picker-skeleton')&&picker.innerText.trim()===openVibelyTasks.tasks.get(a).model,'lost known model during catalog load '+picker.outerHTML);
  assert(first.dataset.modelCatalogPending==='true'&&first.querySelector('[id$="-primary-action"] button[type=submit]').disabled,'cold catalog send lock');
  resumeModels();window.watchTaskCatalog=watch;
  await wait(()=>picker._ovModels&&!first.dataset.modelCatalogPending);
@@ -237,6 +250,7 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  const editor=input(a);editor.value='private draft';editor.dispatchEvent(new Event('input',{bubbles:true}));
  localStorage.setItem('task-inspector-open-'+b,'true');localStorage.setItem('task-inspector-tab-'+b,'schedules');
  click(b);const pendingB=opening(b,'Second'),before=pendingB.form.getBoundingClientRect();
+ assert(pendingB.closest('[inert]').querySelector('[data-deferred-panel=schedules] [aria-label="Add schedule"]:disabled')?.offsetWidth,'saved Schedule layout');
  assert(!calls.some(([id,mode])=>id===b&&mode==='inspector'),'premature panel request');
  await wait(()=>input(b)&&root(b).querySelector('[id^=task-schedule-panel]'));
  const after=input(b).form.getBoundingClientRect();
@@ -246,7 +260,10 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  const hasTranscript=()=>root(b)?.querySelector('[data-execution-pair]')?.innerHTML.includes('message.pdf');
  assert(hasTranscript(),'transcript attachment');
  assert(input(b).value!==editor.value && input(b).id!==editor.id,'composer isolation');
- const schedule=root(b).querySelector('[id^=task-schedule-panel]');root(b).querySelector('[data-tab=details]').click();await wait(()=>root(b).querySelector('[id^=task-detail-metrics]'));
+ const schedule=root(b).querySelector('[id^=task-schedule-panel]');root(b).querySelector('[data-tab=details]').click();
+ const pendingDetails=root(b).querySelector('[data-deferred-panel=details]');
+ assert(pendingDetails.querySelector('[inert] button:disabled').offsetWidth&&pendingDetails.textContent.includes('Priority'),'immediate Details');
+ await wait(()=>root(b).querySelector('[id^=task-detail-metrics]'));
  root(b).querySelector('[data-tab=schedules]').click();assert(schedule.isConnected,'remounted schedule');
  localStorage.setItem('task-inspector-open-'+c,'true');
  click(c);const delayed=opening(c,'Delayed');assert(delayed.form.getBoundingClientRect().width===after.width,'pending Details width');await wait(()=>release);assert(opening(c,'Delayed')===delayed,'changed while waiting');click(a);release();await wait(()=>input(a));assert(input(a)===editor&&editor.value==='private draft','lost editor');
@@ -305,6 +322,124 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
  split.mountComposer(root(b),{files:1,merge_status:'merged',composer_action:action});
  assert(!linked.isConnected&&root(b).querySelector('[data-composer-changes-action]').hidden,'merged controls');
  }catch(e){result=String(e.stack||e)+' '+location.href}await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
+}
+
+func TestDeferredInspectorTabsInChrome(t *testing.T) {
+	chrome := handlerTestChromePath(t)
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus, taskGoals: true})
+	h := env.Handler
+	h.SetDesktopMode(true)
+	createAgent(t, env.LLMConfigRepo)
+	first := createTask(t, h, "default", "First inspector", func(task *models.Task) { task.Prompt = "Private inspector prompt" })
+	second := createTask(t, h, "default", "Other inspector")
+	require.NoError(t, h.attachmentRepo.Create(targetOwnerContext(t), &models.Attachment{TaskID: first.ID, FileName: "private.pdf", FilePath: "/missing/private.pdf", MediaType: "application/pdf", FileSize: 1}))
+	runner := `<script>addEventListener('load',async()=>{
+ const a='` + first.ID + `',b='` + second.ID + `';
+ const wait=async fn=>{for(let i=0;i<400;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)};
+ const assert=(ok,label)=>{if(!ok)throw Error(label)};
+ const row=id=>document.querySelector('[data-task-list-row="'+id+'"]');
+ const root=id=>document.querySelector('[data-task-pane-slot="'+id+'"]:not([hidden]) [data-task-pane]');
+ let result='pass';try{
+ await wait(()=>window.openVibelyLive?.taskPanes && row(a) && row(b));
+ const names=['details','computer','schedules','chaining','attachments','lifecycle'];
+ const pane=document.getElementById('ov-task-pane-template').content;
+ assert(!pane.querySelector('[data-deferred-panel] > *,template[id^="ov-inspector-"]'),'eager pane children');
+ for(const name of names){
+  const templates=document.querySelectorAll('template#ov-inspector-'+name);
+  assert(templates.length===1,'global template '+name);
+  const content=templates[0].content;
+  assert(!content.querySelector('script,style,form,dialog,select,a,[id],[name],[src],[data-task-id],[data-project-id],:enabled'),'active template '+name);
+  assert(![...content.querySelectorAll('*')].some(el=>el.getAttributeNames().some(attr=>/^(hx-|on)/.test(attr))),'actions '+name);
+ }
+ const live=openVibelyLive,snapshot=live.paneSnapshot.bind(live),originalFetch=window.fetch;
+ const calls=[],held={},fallback=[];
+ let permission,connections=0;
+ live.computer=(project,task,params,{listeners})=>{
+  if(task)connections++;
+  else permission=enabled=>listeners.computer_status({data:JSON.stringify({project_id:project,enabled})});
+  return {close(){}};
+ };
+ // Hold actual server HTML after the read. A failed Workflow read also exercises HTTP and explicit retry.
+ live.paneSnapshot=async(ref,mode,options,signal)=>{
+  if(mode!=='inspector')return snapshot(ref,mode,options,signal);
+  const name=options.panel;
+  calls.push(ref.task_id+':'+name);
+  if(ref.task_id!==a)return snapshot(ref,mode,options,signal);
+  if(name==='chaining'&&!fallback.length)return null;
+  const reply=await snapshot(ref,mode,options,signal);
+  return new Promise(resolve=>held[name]=()=>{delete held[name];resolve(reply)});
+ };
+ window.fetch=(url,options)=>{
+  const name=options?.headers?.['X-OV-Inspector'];
+  if(name){fallback.push(name);return Promise.resolve(new Response('',{status:503}))}
+  return originalFetch(url,options);
+ };
+ row(a).click();await wait(()=>root(a)?.querySelector('[name=message]')?.form._chatInputInitialized);
+ const owner=root(a),ws=taskWorkspaceFor(owner),section=name=>taskPaneElement(owner,'tab-'+name);
+ const select=name=>owner.querySelector('[data-tab='+name+']').click();
+ const check=(name,label)=>{
+  const target=section(name),control=target.querySelector('[inert] button:disabled');
+  assert(target.getAttribute('aria-busy')==='true'&&target.querySelector('[role=status]')&&control?.offsetHeight&&target.textContent.includes(label),'missing layout '+name);
+  assert(!target.textContent.includes('Private inspector')&&!target.querySelector(':enabled,[data-workspace-role]'),'premature data '+name);
+  control.click();assert(!owner.querySelector('dialog[open]'),'inert action '+name);
+ };
+ const finish=async(name,selector)=>{
+  await wait(()=>held[name]);held[name]();await wait(()=>!section(name).dataset.deferredPanel);
+  assert(!section(name).hasAttribute('aria-busy')&&section(name).querySelector(selector),'real '+name);
+ };
+ assert(!calls.length&&!owner.querySelector('[data-deferred-panel] > *'),'eager inspector');
+ ws.openPanel('details');check('details','Priority');
+ assert(owner.querySelectorAll('[data-deferred-panel] > [inert]').length===1,'cloned extra tabs');
+ select('schedules');check('schedules','Schedule');select('details');select('schedules');
+ await finish('details','[data-detail-editor=prompt][data-value="Private inspector prompt"]');
+ assert(!section('details').offsetHeight&&section('schedules').offsetHeight,'late details stole selection');
+ await finish('schedules','[data-schedule-open]');
+ ws.openPanel('computer');
+ assert(section('computer').inert&&!calls.includes(a+':computer')&&!connections,'permission bypass');
+ const placeholder=section('computer').querySelector('.toggle-skeleton');
+ assert(!section('computer').querySelector('input')&&getComputedStyle(placeholder).backgroundImage.includes('gradient'),'expected neutral Computer shimmer');
+ const bounds=placeholder.getBoundingClientRect();
+ const status=owner.querySelector('[data-computer-permission-status][role=status]');
+ assert(status?.textContent&&!status.closest('[inert],[hidden]'),'inaccessible Computer permission status');
+ select('schedules');assert(!status.textContent,'permission status left on another tab');
+ ws.openPanel('computer');assert(status.textContent,'missing permission status on revisit');
+ permission(true);assert(!status.textContent,'permission status left after grant');
+ check('computer','Run tools in');await wait(()=>held.computer);
+ const stale=held.computer;permission(false);stale();await Promise.resolve();
+ assert(!section('computer').offsetHeight&&!section('computer').querySelector('[data-computer-task]')&&!connections,'revoked viewer');
+ permission(true);select('computer');check('computer','Chrome permissions');
+ await finish('computer','[data-computer-task="'+a+'"]');
+ const toggle=section('computer').querySelector('[data-task-computer-toggle]').getBoundingClientRect();
+ assert(bounds.width===toggle.width&&bounds.height===toggle.height&&!section('computer').querySelector('.toggle-skeleton'),'Computer toggle size changed');
+ select('chaining');check('chaining','Follow-up task');
+ await wait(()=>section('chaining').textContent.includes('Retry'));
+ section('chaining').querySelector('button').click();check('chaining','Follow-up task');
+ await finish('chaining','[data-chain-open]');
+ select('attachments');check('attachments','Attachments');await finish('attachments','[data-task-files="'+a+'"]');
+ assert(section('attachments').textContent.includes('private.pdf'),'missing file');
+ const files=section('attachments');
+ select('lifecycle');check('lifecycle','Lifecycle');await wait(()=>held.lifecycle);
+ localStorage.setItem('task-inspector-open-'+b,'true');localStorage.setItem('task-inspector-tab-'+b,'attachments');
+ row(b).click();await wait(()=>root(b)?.querySelector('[data-task-files]'));
+ assert(!root(b).textContent.includes('private.pdf')&&!root(b).textContent.includes('Private inspector prompt'),'leaked task data');
+ // Deliver A's response while B owns the inspector. Wait for the read to settle before switching back.
+ const other=root(b),otherFiles=taskPaneElement(other,'tab-attachments'),pending=section('lifecycle');
+ held.lifecycle();await wait(()=>!pending.hasAttribute('aria-busy'));
+ assert(root(b)===other&&otherFiles.offsetWidth&&other.querySelector('[data-tab=attachments][aria-selected=true]'),'late Lifecycle changed B selection');
+ assert(otherFiles.querySelector('[data-task-files="'+b+'"]')&&!other.querySelector('[data-lifecycle-scrollport]'),'late Lifecycle changed B content');
+ assert(section('lifecycle')===pending&&pending.dataset.deferredPanel==='lifecycle','parked task accepted late Lifecycle');
+ // A retries once on return. Keep that read in flight through another round trip.
+ row(a).click();await wait(()=>root(a)===owner&&held.lifecycle);
+ check('lifecycle','Lifecycle');row(b).click();await wait(()=>root(b)===other&&otherFiles.offsetWidth);
+ row(a).click();await wait(()=>root(a)===owner&&section('lifecycle').offsetWidth);
+ check('lifecycle','Lifecycle');await finish('lifecycle','[data-lifecycle-scrollport][data-task-id="'+a+'"]');
+ ws.closePanel();ws.openPanel('attachments');assert(section('attachments')===files,'recreated Files');
+ assert(calls.join()===['details','schedules','computer','computer','chaining','chaining','attachments','lifecycle'].map(name=>a+':'+name).concat(b+':attachments',a+':lifecycle').join()&&fallback.join()==='chaining','unexpected requests '+calls+' fallback '+fallback);
+ }catch(e){result=String(e)+' '+e.stack}await fetch('/browser-result',{method:'POST',body:result});
 });</script>`
 	runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
 }
@@ -675,6 +810,35 @@ func TestProjectTabTaskPaneInChrome(t *testing.T) {
 	require.Zero(t, historyLoads.Load(), "failed switch refetched the board")
 }
 
+func TestOfflineTaskDestinationPreviewInChrome(t *testing.T) {
+	chrome := handlerTestChromePath(t)
+	hub := &remote.Hub{}
+	t.Cleanup(hub.Shutdown)
+	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})
+	env := wireTestHandler(t, stores, testHandlerOptions{})
+	h := env.Handler
+	h.SetDesktopMode(true)
+	h.SetRemote(hub, nil)
+	srv, _, _ := fakeRemoteOV(t, "secret")
+	sid, _ := signInTwoUsers(t, h, env.Echo, srv.URL)
+	hub.Shutdown()
+	agent := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "local-specific" })
+	task := createTask(t, h, "default", "Offline destination", func(task *models.Task) { task.AgentID = &agent.ID })
+	ctx := preferenceOwnerContext(t)
+	require.NoError(t, h.settingsRepo.Set(ctx, taskServerKey(ctx, task.ID), sid))
+	runner := `<script>addEventListener('load',async()=>{
+ const id='` + task.ID + `', wait=async fn=>{for(let i=0;i<400;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)};
+ let result='pass';try{
+  await wait(()=>window.openVibelyLive?.taskPanes && openVibelyTasks.tasks.get(id)?.model==='local-specific');
+  document.querySelector('[data-task-list-row="'+id+'"]').click();
+  const slot=document.querySelector('[data-task-pane-slot="'+id+'"]');
+  if(!slot.querySelector('[inert] .chat-model-select[data-picker-skeleton]'))throw Error('local model flashed for offline destination');
+  await wait(()=>slot.querySelector('[data-composer-server]')?.dataset.currentValue==='` + sid + `' && slot.querySelector('.chat-model-select')?.innerText.trim()==='Server offline');
+ }catch(e){result=String(e)}await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
+}
+
 func TestSharedProjectTaskPaneInChrome(t *testing.T) {
 	t.Run("local", func(t *testing.T) { testSharedProjectTaskPane(t, false) })
 	t.Run("remote", func(t *testing.T) { testSharedProjectTaskPane(t, true) })
@@ -703,6 +867,9 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
 	require.Eventually(t, func() bool { return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 50*time.Millisecond)
 	scope := h.sharedProjects(ctx, h.remoteServerGroups(ctx))[0].ID
 	a := createTask(t, h, other.ID, "First")
+	agent := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "local-specific" })
+	preferred := createTask(t, h, other.ID, "Saved destination", func(task *models.Task) { task.AgentID = &agent.ID })
+	require.NoError(t, h.settingsRepo.Set(ctx, taskServerKey(ctx, preferred.ID), sid))
 	taskHost, projectID := h, local.ID
 	if onRemote {
 		taskHost, projectID = owner, cloud.ID
@@ -737,16 +904,57 @@ func testSharedProjectTaskPane(t *testing.T, onRemote bool) {
  const opened=async(id,label)=>{
   const input=editor(id);
   assert(input?.form.offsetHeight&&!pages&&!document.querySelector('[data-page-loading]'),label+' hid composer');
+  const modelLeft=()=>input.form.querySelector('.chat-model-select').getBoundingClientRect().left-input.form.getBoundingClientRect().left;
+  const initial=modelLeft();
   await wait(()=>input.form._chatInputInitialized);
+  assert(Math.abs(initial-modelLeft())<1,label+' shifted model '+initial+' to '+modelLeft());
   assert(editor(id)===input && input.form.getAttribute('hx-post')==='/tasks/'+id+'/thread?project_id='+owner,label+' wrong owner');
   assert(new URL(location.href).searchParams.get('project_id')===scope,label+' lost workspace');
   assert(new URL(location.href).searchParams.get('task_project')===owner,label+' lost saved owner');
   return input;
  };
- row(a).click();await wait(()=>editor(a)?.form._chatInputInitialized);
+ row(a).click();
+ const localForm=editor(a).form, server=localForm.querySelector('[data-composer-server]');
+ const left=()=>localForm.querySelector('.chat-model-select').getBoundingClientRect().left-localForm.getBoundingClientRect().left;
+ const loadingLeft=left();
+ assert(server.offsetWidth && server.hasAttribute('data-picker-skeleton'),'missing Local server placeholder');
+ await wait(()=>localForm._chatInputInitialized && server.dataset.currentValue==='local');
+ assert(Math.abs(loadingLeft-left())<1,'Local task model moved '+loadingLeft+' to '+left());
+ // Reopen without a pane snapshot, keeping only the sidebar and its known destination.
+ const preferred='` + preferred.ID + `', destination='` + sid + `';
+ const picker=()=>editor(preferred)?.form.querySelector('[data-composer-server]');
+ await wait(()=>openVibelyTasks.tasks.get(preferred)?.model==='local-specific');
+ const model=()=>editor(preferred).form.querySelector('.chat-model-select');
+ row(preferred).click();
+ assert(picker().hasAttribute('data-picker-skeleton') && model().hasAttribute('data-picker-skeleton'),'owner model shown before destination confirmed');
+ await wait(()=>picker()?.dataset.currentValue===destination);
+ const savedLabel=picker().innerText;
+ const preferredLeft=()=>picker().form.querySelector('.chat-model-select').getBoundingClientRect().left-picker().form.getBoundingClientRect().left;
+ const savedLeft=preferredLeft();
+ row(a).click();await wait(()=>editor(a));openVibelyTaskTabs.clearInactive();
+ openVibelyThreadCache.pages.clear();openVibelyThreadCache.invalidatePane();
+ row(preferred).click();
+ assert(!picker()?.hasAttribute('data-picker-skeleton') && picker().closest('[inert]') && picker().innerText===savedLabel,'lost saved server label: '+picker()?.innerText+' expected '+savedLabel);
+ assert(model().hasAttribute('data-picker-skeleton'),'owner model shown for remembered remote destination');
+ assert(Math.abs(savedLeft-preferredLeft())<1,'saved server shifted model');
+ await wait(()=>picker()?.dataset.currentValue===destination);
+ row(a).click();await wait(()=>editor(a));
  arrow('ArrowRight');const first=await opened(lead,'cold project');
  await wait(()=>openVibelyTasks.scope===scope&&openVibelyTasks.tasks.has(worker));
+ const live=openVibelyLive,read=live.paneSnapshot;
+ let releaseWorkflow,workflowReads=0;
+ live.paneSnapshot=async function(ref,mode,options,signal){
+  const reply=await read.call(this,ref,mode,options,signal);
+  if(ref.task_id!==lead||mode!=='inspector'||options.panel!=='chaining')return reply;
+  workflowReads++;
+  return new Promise(resolve=>releaseWorkflow=()=>resolve(reply));
+ };
  window.taskWorkspaceFor(slot(lead).querySelector('[data-task-pane]')).openPanel('chaining');
+ const pending=slot(lead).querySelector('[data-deferred-panel=chaining]');
+ assert(pending?.querySelector('[inert] button:disabled')?.offsetHeight&&!link(lead),'premature workflow data');
+ await wait(()=>releaseWorkflow);
+ assert(pending.offsetHeight&&workflowReads===1,'workflow replaced while pending');
+ live.paneSnapshot=read;releaseWorkflow();
  await wait(()=>link(lead)?.offsetWidth);
  const leadBox=first.form.getBoundingClientRect();
  link(lead).click();const pendingBox=editor(worker).form.getBoundingClientRect();

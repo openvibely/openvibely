@@ -650,6 +650,13 @@ type TaskModelSaver interface {
 
 // TaskStore persists tasks and their lifecycle state.
 type TaskStore interface {
+	ListHiddenTasks(ctx context.Context, projectID string, trash bool) ([]models.Task, error)
+	SetTaskVisibility(ctx context.Context, projectID, taskID, action string) (bool, error)
+	SetTaskPinned(ctx context.Context, projectID, taskID string, pinned bool) error
+	ListExpiredTrash(ctx context.Context, cutoff time.Time) ([]models.Task, error)
+	DeleteWithCleanupManifestIfTrashed(ctx context.Context, projectID, taskID string, cutoff time.Time, beforeDelete func(TaskDeletionManifest) error) (TaskDeletionManifest, bool, error)
+	ListAutoArchiveCandidates(ctx context.Context, cutoff time.Time) ([]models.Task, error)
+	AutoArchiveTask(ctx context.Context, projectID, taskID string, cutoff time.Time) (bool, error)
 	GetTaskChecklist(ctx context.Context, taskID string) (models.TaskChecklist, error)
 	SaveTaskChecklist(ctx context.Context, taskID string, state models.TaskChecklist) (models.TaskChecklist, bool, error)
 	GetTaskMove(ctx context.Context, taskID string) (*models.TaskMove, error)
@@ -669,6 +676,7 @@ type TaskStore interface {
 	TaskModelSettings(ctx context.Context, taskID, selectedID string) (*models.TaskModelSettings, error)
 	SetModelOverrides(ctx context.Context, taskID string, agent models.LLMConfig, effort, tier *string) error
 	ActivateAllBacklog(ctx context.Context, projectID string) (int, error)
+	ActivateBlockedChild(ctx context.Context, child *models.Task) error
 	ActivateAutomationChainedTask(ctx context.Context, parent models.Task, child *models.Task, event AutomationProjectionEvent) (*models.AutomationWorkItem, *models.AutomationActivity, bool, error)
 	ActiveMergeConflictOwner(ctx context.Context, projectID string) (string, error)
 	AdmitScheduledCalendarOccurrence(ctx context.Context, schedule models.Schedule, now time.Time, next *time.Time) (bool, error)
@@ -739,6 +747,7 @@ type TaskStore interface {
 	ReclaimStaleQueuedTask(ctx context.Context, id string, staleDuration time.Duration) (bool, error)
 	ReorderTask(ctx context.Context, taskID string, newPosition int, projectScope ...string) error
 	ReorderTaskRelative(ctx context.Context, taskID, anchorID string, before bool, projectScope string) error
+	ReserveScheduledRun(ctx context.Context, id string) (*ActiveLaneTaskAdmission, error)
 	ReserveCalendarPlanner(ctx context.Context, parentID string, makePlanner func(*models.Task) (*models.Task, error)) (*ActiveLaneTaskAdmission, error)
 	ResetOrphanedRunning(ctx context.Context) (int, error)
 	RestoreBoardState(ctx context.Context, task models.Task) error

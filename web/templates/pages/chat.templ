@@ -141,6 +141,23 @@ templ ChatTranscript(chatHistory []models.Execution, chatAttachments map[string]
 	</div>
 }
 
+templ ChatActionsTrigger() {
+	<button type="button" class="sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square" data-tooltip-disabled aria-label="More actions" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-actions-menu" onclick="toggleChatActionsDropdown(event)">
+		<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+			<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z"></path>
+		</svg>
+	</button>
+}
+
+templ ChatLoadingHeader() {
+	<div data-page-header class="mb-4 flex items-center justify-between">
+		<h2 class="text-2xl font-bold">Chat</h2>
+		<div class="dropdown dropdown-end" inert>
+			@ChatActionsTrigger()
+		</div>
+	</div>
+}
+
 // ChatContent renders just the chat content (for HTMX)
 templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, currentProjectID string, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, inputRequests []*events.ChatInputRequestEvent, latestPlanComplete bool, hasEarlier bool, windowLimit int, defaultAgentID ...string) {
 	<div id="chat-page-root" class="h-full flex flex-col min-w-0 max-w-full" data-project-id={ currentProjectID } data-chat-revision={ components.ChatTranscriptRevision(chatHistory, nil, currentProjectID) } data-message-authors={ fmt.Sprint(templateui.MessageAuthorsEnabled(ctx)) }>
@@ -150,11 +167,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 				<h2 class="text-2xl font-bold">Chat</h2>
 			</div>
 			<div class="dropdown dropdown-end" data-chat-actions-dropdown>
-				<button type="button" class="sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square" data-tooltip-disabled aria-label="More actions" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-actions-menu" onclick="toggleChatActionsDropdown(event)">
-					<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z"></path>
-					</svg>
-				</button>
+				@ChatActionsTrigger()
 				<ul id="chat-actions-menu" tabindex="0" role="menu" class="ov-menu ov-menu-actions ov-menu-scroll dropdown-content menu w-56 z-[100]">
 					<li>
 						<button
@@ -209,7 +222,6 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 			TargetID:               "chat-messages",
 			Agents:                 agents,
 			ShowModelSelector:      true,
-			ShowModeSelector:       true,
 			ChatMode:               models.ChatModeOrchestrate,
 			ProjectID:              currentProjectID,
 			DefaultAgentID:         chatDefaultAgentID(defaultAgentID),
@@ -329,110 +341,43 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						swap: 'outerHTML'
 					});
 				};
-					window._chatDraftSaveTimers = window._chatDraftSaveTimers || {};
-					window.chatDraftStorageKey = function(root) {
-						root = root || document.getElementById('chat-page-root');
-						var pid = root ? (root.getAttribute('data-project-id') || '') : '';
-						return pid ? (window.openVibelyWorkspacePrefix || '') + 'chat-draft-' + pid : '';
-					};
+					var drafts = window.ovThreadDrafts;
 					window.saveChatDraftState = function(root) {
 						root = root || document.getElementById('chat-page-root');
-						var key = window.chatDraftStorageKey(root);
-						var input = root ? root.querySelector('#message-input') : null;
-						if (!key || !input) return false;
-						if (window._chatDraftSaveTimers[key]) {
-							clearTimeout(window._chatDraftSaveTimers[key]);
-							delete window._chatDraftSaveTimers[key];
-						}
-						if (input.value.trim() !== '') localStorage.setItem(key, input.value);
-						else localStorage.removeItem(key);
-						return true;
+						var input = root?.querySelector('#message-input');
+						if (!input || input.value === input._chatDraftValue) return;
+						var key = drafts.chat(root.dataset.projectId);
+						if (!key || (!input.isConnected && drafts.read(key) !== input._chatDraftValue)) return;
+						input._chatDraftValue = input.value;
+						drafts.save(key, input.value);
 					};
-					window.restoreChatDraftState = function(root) {
-						root = root || document.getElementById('chat-page-root');
-						var key = window.chatDraftStorageKey(root);
-						var input = root ? root.querySelector('#message-input') : null;
-						if (!key || !input) return false;
-						var saved = localStorage.getItem(key) || '';
-						if (saved.trim() !== '') {
+					function restoreChatDraft(root) {
+						var input = root?.querySelector('#message-input');
+						if (!input) return;
+						var saved = drafts.read(drafts.chat(root.dataset.projectId));
+						if (saved !== undefined && input.value !== saved) {
 							input.value = saved;
-							if (window.syncChatComposerHeight) window.syncChatComposerHeight(input);
+							window.syncChatComposerHeight?.(input);
 						}
-						return true;
-					};
-					window.clearChatDraftState = function(root) {
-						root = root || document.getElementById('chat-page-root');
-						var key = window.chatDraftStorageKey(root);
-						var input = root ? root.querySelector('#message-input') : null;
-						if (!key) return false;
-						if (window._chatDraftSaveTimers[key]) {
-							clearTimeout(window._chatDraftSaveTimers[key]);
-							delete window._chatDraftSaveTimers[key];
-						}
-						localStorage.removeItem(key);
-						if (input) {
-							input.value = '';
-							if (window.syncChatComposerHeight) window.syncChatComposerHeight(input);
-						}
-						return true;
-					};
-
-					var draftKey = window.chatDraftStorageKey(chatRoot);
-					var messageInput = document.getElementById('message-input');
-					var chatForm = document.getElementById('chat-form');
-					if (!messageInput || !chatForm) return;
-
-					window.restoreChatDraftState(chatRoot);
-
-					// Keep typing debounced. A paste is a discrete edit, and leaving
-					// the editor can be the last chance to save before navigation.
-					var pendingDraft;
-					function flushPendingDraft() {
-						if (!pendingDraft || window._chatDraftSaveTimers[draftKey] !== pendingDraft) return;
-						// Settings can move this composer into a freshly loaded chat.
-						var currentRoot = messageInput.closest('#chat-page-root');
-						if (currentRoot && window.chatDraftStorageKey(currentRoot) === draftKey) {
-							window.saveChatDraftState(currentRoot);
-						}
+						input._chatDraftValue = input.value;
 					}
-					messageInput.addEventListener('input', function() {
-						if (window._chatDraftSaveTimers[draftKey]) clearTimeout(window._chatDraftSaveTimers[draftKey]);
-						pendingDraft = setTimeout(flushPendingDraft, 500);
-						window._chatDraftSaveTimers[draftKey] = pendingDraft;
+					restoreChatDraft(chatRoot);
+					// The shared composer emits input when an accepted send clears its text.
+					var messageInput = chatRoot.querySelector('#message-input');
+					messageInput?.addEventListener('input', function() {
+						var root = this.closest('#chat-page-root');
+						if (root) window.saveChatDraftState(root);
 					});
-					messageInput._flushPendingDraft = flushPendingDraft;
-					messageInput.addEventListener('blur', flushPendingDraft);
-					messageInput.addEventListener('paste', function() {
-						// The document paste handler inserts text after this listener.
-						setTimeout(flushPendingDraft, 0);
-					});
-
 					if (!window._chatDraftHistoryBound) {
 						window._chatDraftHistoryBound = true;
-						window.addEventListener('pagehide', function() {
-							document.querySelector('#chat-page-root #message-input')?._flushPendingDraft?.();
-						});
 						document.body.addEventListener('htmx:beforeHistorySave', function() {
-							if (window.saveChatDraftState) window.saveChatDraftState();
+							window.saveChatDraftState();
 						});
 						document.body.addEventListener('htmx:historyRestore', function() {
-							setTimeout(function() {
-								if (window.restoreChatDraftState) window.restoreChatDraftState();
-							}, 0);
+							restoreChatDraft(document.getElementById('chat-page-root'));
 						});
 					}
-
-					chatForm.addEventListener('htmx:afterRequest', function(event) {
-						if (!event.detail || event.detail.elt !== chatForm) return;
-						if (!event.detail.successful) return;
-						var xhr = event.detail.xhr;
-						var responseText = xhr ? (xhr.responseText || '') : '';
-						if (responseText.trim() !== '') {
-                            // The shared composer has cleared only the accepted snapshot.
-                            if (messageInput.value) window.saveChatDraftState(chatRoot);
-                            else window.clearChatDraftState(chatRoot);
-                        }
-					});			})();
+				})();
 			// Detect <proposed_plan> marker in raw assistant content.
 			// Checks raw XML tags only; does not match HTML-escaped variants
 			// (&lt;proposed_plan&gt;) since raw content is stored unescaped in
@@ -454,6 +399,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 				// Support both native <select> (legacy) and custom select button
 				var modeSelect = form.querySelector('[id$="-mode-select"]');
 				var modeInput = form.querySelector('input[name="chat_mode"]');
+				if (!modeSelect && modeInput) return modeInput.value;
 
 				var persistedMode = '';
 				var chatRoot = document.getElementById('chat-page-root');
@@ -734,10 +680,11 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 		</script>
 		<!-- Real-time chat updates via SSE (receives messages from Telegram, API, other tabs) -->
 		<script>
-			(function() {
+			(function bindChatEvents() {
 				var chatRoot = document.getElementById('chat-page-root');
 				if (!chatRoot) return;
 				var projectId = chatRoot.getAttribute('data-project-id');
+				chatRoot._resumeChat = bindChatEvents;
 
 				// Track exec IDs already displayed to avoid duplicates
 				window._chatKnownExecIds = window._chatKnownExecIds || {};
@@ -1800,21 +1747,19 @@ templ SharedChat(projects []models.Project, sharedID string, agents []models.LLM
 }
 
 templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []models.Project) {
-	<div id="shared-chat-root" class="relative h-full flex flex-col min-w-0 max-w-full" data-project-id={ sharedID }>
+	<div id="shared-chat-root" data-chat-resolving class="relative h-full flex flex-col min-w-0 max-w-full" data-project-id={ sharedID }>
 		@layout.PageTitle("Chat")
-		<div data-page-header class="mb-4 flex items-center justify-between">
-			<h2 class="text-2xl font-bold">Chat</h2>
-		</div>
+		@ChatLoadingHeader()
 		<div id="shared-chat-messages" class="relative flex-1 min-h-0 min-w-0">
 			@components.ChatEmptyStage("Choose which computer's copy to chat in, then send a message")
+			<div id="shared-chat-resolution" class="absolute inset-0 flex items-center justify-center gap-2" role="status">
+				<span data-chat-loading-spinner class="task-pane-loading" aria-hidden="true"></span>
+				<span data-chat-loading-message class="sr-only">Chat is loading...</span>
+				<button type="button" id="shared-chat-retry" hidden>Retry</button>
+			</div>
 		</div>
 		<input type="hidden" id="shared-chat-project" value={ newTaskDestinationValue(&models.Project{ID:sharedID}) }/>
-		<div id="shared-chat-resolution" class="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-base-100" role="status">
-            <span data-chat-loading-spinner class="loading loading-spinner loading-sm opacity-50" aria-hidden="true"></span>
-            <span data-chat-loading-message class="sr-only">Chat is loading...</span>
-            <button type="button" id="shared-chat-retry" hidden>Retry</button>
-        </div>
-		<div id="shared-chat-composer" style="display: none" inert>
+		<div id="shared-chat-composer" style="display: contents" inert>
 		@components.ChatInputForm(components.ChatInputFormConfig{
 			FormID:            "shared-chat-form",
 			InputID:           "shared-chat-input",
@@ -1823,7 +1768,6 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
 			TargetID:          "shared-chat-messages",
 			Agents:            agents,
 			ShowModelSelector: true,
-			ShowModeSelector:  true,
 			ChatMode:          models.ChatModeOrchestrate,
 			ProjectChoices:    choices,
             ProjectServerOnly: models.IsSharedProjectID(sharedID),
@@ -1843,14 +1787,70 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 var retry = document.getElementById('shared-chat-retry');
                 var spinner = status.querySelector('[data-chat-loading-spinner]');
                 var message = status.querySelector('[data-chat-loading-message]');
+                var root = form.closest('#shared-chat-root');
+                var stage = root.querySelector('[data-thread-empty-stage]');
+                stage.hidden = true;
+                var opening = window.ovTakeChatOpening?.(root) || root.querySelector('[data-chat-opening-gutter]');
+                if (opening) {
+                    composer.style.display = 'none';
+                    composer.before(opening);
+                }
+                var editor = form.querySelector('#shared-chat-input');
+                var drafts = window.ovThreadDrafts;
+                var savedKey;
+                var savedText = '';
+                function saveDraft() {
+                    var key = drafts.chat(destination.value);
+                    var text = editor.value;
+                    if (key === savedKey && text === savedText) return;
+                    if (!key || (!editor.isConnected && drafts.read(key) !== savedText)) return;
+                    var stored = drafts.save(key, text);
+                    if (stored && savedKey && savedKey !== key) drafts.removeIfUnchanged(savedKey, text);
+                    savedKey = key;
+                    savedText = text;
+                }
+                // Another view can edit or clear the reply while this form is parked.
+                // Leave unsaved edits alone if storage failed or is unavailable.
+                root._resumeChat = function() {
+                    if (editor.value !== savedText) return;
+                    var key = drafts.chat(destination.value);
+                    if (!key) return;
+                    var text = drafts.read(key) || '';
+                    if (text === editor.value) return;
+                    savedKey = key;
+                    savedText = editor.value = text;
+                    editor.dispatchEvent(new Event('input', {bubbles:true}));
+                };
+                editor.addEventListener('input', saveDraft);
+                destination.addEventListener('change', function() {
+                    if (editor.value && destination.value && savedKey !== drafts.chat(destination.value)) {
+                        if (!restoreDraft(true)) saveDraft();
+                    }
+                });
+                function restoreDraft(switching = false) {
+                    if (!switching && editor.value) return false;
+                    var text = drafts.read(drafts.chat(destination.value));
+                    if (!text) return false;
+                    // Keep the outgoing draft when the destination has its own reply.
+                    savedKey = drafts.chat(destination.value);
+                    editor.value = text;
+                    editor.dispatchEvent(new Event('input', {bubbles:true}));
+                    return true;
+                }
                 function showComposer() {
+                    opening?.remove();
+                    opening = null;
+                    root.removeAttribute('data-chat-resolving');
+                    stage.hidden = false;
+                    stage._ovStart?.();
                     status.hidden = true;
                     status.style.display = "none";
                     composer.style.display = 'contents';
                     composer.inert = false;
                 }
                 function showLoading() {
-                    composer.style.display = 'none';
+                    root.setAttribute('data-chat-resolving', '');
+                    stage.hidden = true;
                     composer.inert = true;
                     status.hidden = false;
                     status.style.display = 'flex';
@@ -1863,24 +1863,72 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 var navigating = false;
                 var generation = 0;
                 var checked = '';
+                // The shared page already owns the Chat click's history entry.
+                // Only a deliberate picker change starts a separate navigation.
+                var pickedProject = '';
+                var canOpen;
+                form._openChatDestination = function(project, usableDestination, chatDraftAt) {
+                    if (!destination.value || project === destination.value) return false;
+                    if (hasDraft()) {
+                        // Reuse independent drafts even when their only content is a file.
+                        if (!chatDraftAt(project) || !window.restoreEmptyChat?.(root, project)) return false;
+                        try { localStorage.setItem('ov.composer.destination.' + root.dataset.projectId, project); } catch (_) {}
+                        rememberDestination(project);
+                        return true;
+                    }
+                    // Offline recovery can show a draft before any conversation lookup.
+                    rememberDestination(destination.value);
+                    pickedProject = project;
+                    canOpen = usableDestination;
+                    resumeConversation();
+                    return true;
+                };
                 function hasDraft() {
-                    return !!form.querySelector('ov-editor')?.value.trim() ||
-                        !!form.querySelector('[data-pending-attachment]') ||
+                    return !!editor.value.trim() || hasAttachments();
+                }
+                function hasAttachments() {
+                    return !!form.querySelector('[data-pending-attachment]') ||
                         !!form.querySelector('[data-pasted-text-cards]')?.children.length ||
                         form.dataset.destinationAttachmentsPending === 'true';
                 }
+                function rememberDestination(project) {
+                    // Key empty history entries by copy just like the retained form.
+                    var current = new URL(location.href);
+                    if (current.pathname === '/chat' && current.searchParams.get('project_id') === root.dataset.projectId) {
+                        current.searchParams.set('chat_project', project);
+                        history.replaceState(history.state, '', current);
+                        try { sessionStorage.setItem('htmx-current-path-for-history', current.pathname + current.search); } catch (_) {}
+                    }
+                }
                 async function resumeConversation(event) {
-                    if (!form.isConnected) return;
+                    if (!form.isConnected || !root.getClientRects().length) return;
                     // Recheck a restored empty Chat without hiding the live composer.
                     var restored = event?.type === 'openvibely:workspace-restored';
                     if (restored && (composer.inert || navigating || hasDraft() || !form.getClientRects().length)) return;
-                    var navigation = window.openVibelyNavigationGeneration?.();
-                    var project = destination.value;
-                    if (!project || hasDraft() || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true') {
+                    if (form.closest('[data-retained-thread]')) return;
+                    // Moving a draft skips the conversation lookup, so update this entry here.
+                    if (event?.type === 'change' && destination.value && hasDraft()) rememberDestination(destination.value);
+                    var project = pickedProject || destination.value;
+                    if (project && root.hasAttribute('data-chat-resolving') && window.restoreEmptyChat?.(root, project)) {
+                        rememberDestination(project);
+                        return;
+                    }
+                    var offline = pickedProject ? !canOpen(project) : form.dataset.destinationOffline === 'true';
+                    // Refreshing the destination catalog can briefly mark the same
+                    // selection pending. Only a changed or unavailable owner cancels its read.
+                    if (navigating && project === checked && !hasDraft() && !offline) return;
+                    var catalogPending = form.dataset.destinationCatalogPending === 'true';
+                    if (!project || hasDraft() || catalogPending || offline) {
+                        if (hasDraft() || offline) pickedProject = '';
                         ++generation;
+                        navigating = false;
                         request?.abort();
                         checked = '';
-                        if (hasDraft() || form.dataset.destinationCatalogPending !== 'true') showComposer();
+                        // Restore the selected copy's text before editing, even when offline.
+                        if (!catalogPending) {
+                            if (destination.value) restoreDraft();
+                            showComposer();
+                        }
                         return;
                     }
                     if (!restored && checked === project) return;
@@ -1891,50 +1939,46 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     request = new AbortController();
                     var url = '/chat?project_id=' + encodeURIComponent(project);
                     try {
-                        var response = await fetch(url, {headers: {'HX-Request': 'true'}, signal: request.signal});
-                        if (!response.ok) throw new Error('Chat unavailable');
-                        var html = await response.text();
-                        if (token !== generation || !form.isConnected || destination.value !== project || hasDraft()) return;
-                        if (restored && (navigation !== window.openVibelyNavigationGeneration?.() || !form.getClientRects().length)) return;
-                        // Empty destinations render the shared composer again. Only resume
-                        // an existing conversation; never replace the draft with another draft.
-                        var doc = new DOMParser().parseFromString(html, 'text/html');
-                        if (doc.querySelector('#chat-page-root')) {
-                            // The navigation response can differ from the probe (for example,
-                            // history was cleared). Never mount another resolving shell: it
-                            // would start this operation again indefinitely.
-                            var stopEmptyNavigation = function(event) {
-                                var detail = event.detail;
-                                if (token !== generation || !form.isConnected || detail.target?.id !== 'main-content') return;
-                                var path = detail.requestConfig?.path || detail.xhr?.responseURL;
-                                if (!path) return;
-                                var responseURL = new URL(path, location.href);
-                                if (responseURL.pathname !== '/chat' || responseURL.searchParams.get('project_id') !== project) return;
-                                var result = new DOMParser().parseFromString(detail.xhr.responseText || '', 'text/html');
-                                if (!result.querySelector('#shared-chat-root') && !hasDraft()) return;
-                                event.preventDefault();
-                                ++generation;
-                                request.abort();
+                        // Inspect the navigation response itself. Empty destinations return
+                        // this same draft form and must never start another resolution.
+                        navigating = true;
+                        var invalid = false;
+                        await window.openVibelyNavigate(url, undefined, request.signal, undefined, {
+                            replaceHistory: restored || pickedProject !== project, preserveOnError: true,
+                            resolveChat: function(html) {
+                                if (token !== generation || !form.isConnected || (pickedProject || destination.value) !== project ||
+                                    !root.getClientRects().length) return false;
+                                if (hasDraft() || (pickedProject && !canOpen(project))) { pickedProject = ''; showComposer(); return false; }
+                                var doc = new DOMParser().parseFromString(html, 'text/html');
+                                var existing = doc.querySelector('#chat-page-root');
+                                if (!existing && !doc.querySelector('#shared-chat-root')) { invalid = true; return false; }
+                                if (pickedProject) {
+                                    try { localStorage.setItem('ov.composer.destination.' + root.dataset.projectId, project); } catch (_) {}
+                                    // Park the outgoing form with its original models and controls.
+                                    pickedProject = '';
+                                    checked = destination.value;
+                                    showComposer();
+                                    if (existing) return true;
+                                    if (window.restoreEmptyChat?.(root, project)) {
+                                        rememberDestination(project);
+                                        return false;
+                                    }
+                                    checked = project;
+                                    destination.value = project;
+                                    destination.dispatchEvent(new Event('change', {bubbles:true}));
+                                } else if (existing) return true;
+                                rememberDestination(project);
                                 showComposer();
-                            };
-                            document.body.addEventListener('htmx:beforeOnLoad', stopEmptyNavigation);
-                            try {
-                                navigating = true;
-                                await window.openVibelyNavigate(url, undefined, request.signal, undefined,
-                                    restored ? {replaceHistory: true, preserveOnError: true, refreshVisibleThread: true} : undefined);
-                            } finally {
-                                navigating = false;
-                                document.body.removeEventListener('htmx:beforeOnLoad', stopEmptyNavigation);
+                                if (!restored && !window.restoreEmptyChat?.(root)) restoreDraft();
+                                return false;
                             }
-                        } else if (doc.querySelector('#shared-chat-root')) {
-                            showComposer();
-                        } else {
-                            throw new Error('Unexpected Chat response');
-                        }
-                    } catch (_) {
+                        });
+                        if (invalid) throw new Error('Unexpected Chat response');
+                    } catch (error) {
                         if (token === generation && form.isConnected) {
                             if (restored) return;
                             checked = '';
+                            if (error?.name === 'AbortError') { pickedProject = ''; showComposer(); return; }
                             status.hidden = false;
                             status.style.display = 'flex';
                             spinner.style.display = "none";
@@ -1942,6 +1986,8 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                             message.textContent = 'Could not load conversation.';
                             retry.hidden = false;
                         }
+                    } finally {
+                        if (token === generation) navigating = false;
                     }
                 }
                 document.addEventListener('openvibely:workspace-restored', resumeConversation);
@@ -1949,7 +1995,6 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 destination.addEventListener('change', resumeConversation);
                 var observer = new MutationObserver(function() {
                     if (!form.isConnected) {
-                        if (!navigating) request?.abort();
                         observer.disconnect();
                         return;
                     }
@@ -1958,10 +2003,6 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 observer.observe(form, {attributes: true, attributeFilter: ['data-destination-catalog-pending', 'data-destination-offline']});
                 var cleanup = new MutationObserver(function() {
                     if (form.isConnected) return;
-                    // A cached conversation preview removes this shell before its
-                    // navigation finishes. Let the page navigator own cancellation
-                    // once navigation starts, or it rolls back and resumes forever.
-                    if (!navigating) request?.abort();
                     document.removeEventListener('openvibely:workspace-restored', resumeConversation);
                     observer.disconnect();
                     cleanup.disconnect();

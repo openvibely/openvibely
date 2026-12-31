@@ -483,10 +483,11 @@ func TestLiveWebSocketBrowserDynamicSwarmBoard(t *testing.T) {
  await wait('1 worker · 0/1 done · 1 running');
  details().querySelector('summary').click();
  await fetch('/test/done',{method:'POST'});
- await wait('1 worker · 1/1 done · 0 running');
+ await wait('1 worker · 1/1 done');
+ if(details().textContent.includes('0 running') || details().textContent.includes('0 waiting'))throw Error('unexpected zero counts '+details().textContent);
  if(!details('` + followup.ID + `')?.textContent.includes('1 worker · 0/1 done · 1 running'))throw Error('wrong chained swarm progress');
  if(!details().open || document.querySelectorAll('#kanban-board .card').length!==4)throw Error('lost grouping');
- if(document.querySelectorAll('[data-kanban-category="completed"] .card[data-task-id]').length!==2 || !details('` + completed.ID + `')?.querySelector('[role="img"][aria-label="completed"]'))throw Error('missing completed cards or worker status');
+ if(document.querySelectorAll('[data-kanban-category="completed"] .card[data-task-id]').length!==2 || !details('` + completed.ID + `')?.querySelector('[data-task-state-icon][data-task-state="completed"]'))throw Error('missing completed cards or worker status');
  const links=details().querySelectorAll('a');
  if(links.length!==1 || !links[0].href.includes('/tasks/` + child.ID + `?'))throw Error('expected only the worker conversation link');
  const worker='` + child.ID + `', lead='` + parent.ID + `';

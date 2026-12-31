@@ -21,7 +21,7 @@ func TestWorkerHandlerExactProjection(t *testing.T) {
 	c.SetEnabled(false)
 	assertWorkerCapacityProjectProjection(t, c)
 	require.Len(t, c.Statements(), 2)
-	require.Equal(t, "select project_id, count(*) from tasks where category = 'active' and status in ('pending', 'queued') group by project_id", strings.ToLower(strings.Join(strings.Fields(c.Statements()[1]), " ")))
+	require.Equal(t, "select project_id, count(*) from tasks where archived_at is null and trashed_at is null and category = 'active' and status in ('pending', 'queued') group by project_id", strings.ToLower(strings.Join(strings.Fields(c.Statements()[1]), " ")))
 }
 func assertWorkerCapacityProjectProjection(t *testing.T, counter *testutil.SQLStatementCounter) {
 	t.Helper()

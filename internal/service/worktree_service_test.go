@@ -5312,6 +5312,31 @@ func TestCleanupMergedWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A merged checkout in Archive or Trash is retained, never orphaned.
+	for _, action := range []string{"archive", "trash", "restore", "restore"} {
+		changed, err := taskRepo.SetTaskVisibility(ctx, project.ID, task.ID, action)
+		if err != nil || !changed {
+			t.Fatalf("%s: changed=%v err=%v", action, changed, err)
+		}
+		fresh, err := taskRepo.GetByID(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !fresh.Hidden() {
+			continue
+		}
+		maintenance := persistence.WithServerMaintenance(ctx)
+		if err := ws.CleanupMergedWorktrees(maintenance); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ws.CleanupOrphanedWorktrees(maintenance); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(wtPath); err != nil {
+			t.Fatalf("lost worktree after %s: %v", action, err)
+		}
+	}
+
 	// Run the cleanup scan
 	if err := ws.CleanupMergedWorktrees(persistence.WithServerMaintenance(ctx)); err != nil {
 		t.Errorf("CleanupMergedWorktrees failed: %v", err)

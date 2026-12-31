@@ -126,7 +126,8 @@ func (r *TaskRepo) reorderTaskInScope(ctx context.Context, taskID string, positi
 				continue
 			}
 			changed = append(changed, id)
-			if _, err := exec.ExecContext(ctx, `UPDATE tasks SET display_order=?, updated_at=datetime('now') WHERE id=?`, order, id); err != nil {
+			// Reordering must not restart the auto-archive timer for any shifted task.
+			if _, err := exec.ExecContext(ctx, `UPDATE tasks SET display_order=? WHERE id=?`, order, id); err != nil {
 				return err
 			}
 		}

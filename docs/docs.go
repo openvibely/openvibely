@@ -1806,6 +1806,40 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/tasks/git-targets": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "tasks"
+                ],
+                "summary": "List repository and branch defaults for task Git automation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Task ID",
+                        "name": "task_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.gitTargets"
+                        }
+                    }
+                }
+            }
+        },
         "/api/tasks/reference-catalog": {
             "get": {
                 "description": "Returns the complete compact task projection used to resolve terminal task references. Chat, non-visible scheduled, and nested swarm-child tasks are omitted because they are not top-level Kanban cards.",
@@ -2571,6 +2605,40 @@ const docTemplate = `{
                 },
                 "queued_tasks": {
                     "type": "integer"
+                }
+            }
+        },
+        "handler.changesRepositoryChoice": {
+            "type": "object",
+            "properties": {
+                "default_branch": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "upstream": {
+                    "type": "boolean"
+                },
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.gitTargets": {
+            "type": "object",
+            "properties": {
+                "default_branch": {
+                    "type": "string"
+                },
+                "project_default": {
+                    "type": "string"
+                },
+                "repositories": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.changesRepositoryChoice"
+                    }
                 }
             }
         },
@@ -4127,11 +4195,18 @@ const docTemplate = `{
                     "description": "Optional: LLM config (model) to use; uses default if nil",
                     "type": "string"
                 },
+                "archived_at": {
+                    "type": "string"
+                },
                 "auto_merge": {
                     "type": "boolean"
                 },
                 "auto_merge_on_goal_achieved": {
                     "type": "boolean"
+                },
+                "auto_pr_target_url": {
+                    "description": "Nil inherits, empty selects the project repository.",
+                    "type": "string"
                 },
                 "base_branch": {
                     "description": "Git branch this task should base its worktree on (from parent lineage)",
@@ -4211,6 +4286,9 @@ const docTemplate = `{
                     "description": "Optional: references parent task for chaining or swarm grouping",
                     "type": "string"
                 },
+                "pinned": {
+                    "type": "boolean"
+                },
                 "priority": {
                     "type": "integer"
                 },
@@ -4219,6 +4297,9 @@ const docTemplate = `{
                 },
                 "prompt": {
                     "type": "string"
+                },
+                "restored_active": {
+                    "type": "boolean"
                 },
                 "status": {
                     "$ref": "#/definitions/models.TaskStatus"
@@ -4265,6 +4346,9 @@ const docTemplate = `{
                 "title": {
                     "type": "string"
                 },
+                "trashed_at": {
+                    "type": "string"
+                },
                 "updated_at": {
                     "type": "string"
                 },
@@ -4284,7 +4368,9 @@ const docTemplate = `{
                 "backlog",
                 "scheduled",
                 "chat",
-                "page_chat"
+                "page_chat",
+                "archive",
+                "trash"
             ],
             "x-enum-comments": {
                 "CategoryChat": "Internal category for chat messages (not displayed in UI)",
@@ -4296,7 +4382,9 @@ const docTemplate = `{
                 "",
                 "",
                 "Internal category for chat messages (not displayed in UI)",
-                "Internal category for page side-chat history"
+                "Internal category for page side-chat history",
+                "",
+                ""
             ],
             "x-enum-varnames": [
                 "CategoryActive",
@@ -4304,7 +4392,9 @@ const docTemplate = `{
                 "CategoryBacklog",
                 "CategoryScheduled",
                 "CategoryChat",
-                "CategoryPageChat"
+                "CategoryPageChat",
+                "LocationArchive",
+                "LocationTrash"
             ]
         },
         "models.TaskStatus": {

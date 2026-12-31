@@ -9,11 +9,24 @@ import (
 	"unicode/utf16"
 )
 
+// Leave room for the viewer markup below browser HTML parser nesting limits.
+const maxJSONPreviewDepth = 256
+
 type jsonPreviewNode struct {
 	Label, Value, Kind string
 	Count              int
 	Children           []jsonPreviewNode
 	Branch             bool
+}
+
+// fileJSONObjectKeyLabel formats an object member name for display. Quoted JSON
+// preserves leading, trailing, and repeated spaces that HTML would collapse.
+func fileJSONObjectKeyLabel(key string) string {
+	quoted, err := json.Marshal(key)
+	if err != nil {
+		return key
+	}
+	return string(quoted)
 }
 
 // encoding/json replaces unpaired UTF-16 escapes with U+FFFD, making them
@@ -77,6 +90,10 @@ func fileJSONPreview(content string) (jsonPreviewNode, bool) {
 		if delimiter != '{' && delimiter != '[' {
 			return n, false
 		}
+		if depth >= maxJSONPreviewDepth {
+			// Browsers flatten deeply nested HTML. Show the whole source instead.
+			return n, false
+		}
 		n.Branch = true
 		n.Value = "Array"
 		if delimiter == '{' {
@@ -94,6 +111,7 @@ func fileJSONPreview(content string) (jsonPreviewNode, bool) {
 				if !ok {
 					return n, false
 				}
+				key = fileJSONObjectKeyLabel(key)
 			}
 			child, ok := read(key, depth+1)
 			if !ok {

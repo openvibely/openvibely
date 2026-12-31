@@ -8,6 +8,7 @@ templ TaskDetailPanel(taskIDs ...string) {
 	@components.SidePanel(components.TaskPaneDOMID(ctx, taskID, "task-details-panel"), components.TaskPaneDOMID(ctx, taskID, "task-panel-divider"), "Task details") {
         @components.InspectorTabs("inspector-tab-", "tab-", "Task details", []components.InspectorTab{{Key: "details", Label: "Details"}, {Key: "computer", Label: "Computer"}, {Key: "schedules", Label: "Schedule"}, {Key: "chaining", Label: "Workflow"}, {Key: "attachments", Label: "Files"}, {Key: "lifecycle", Label: "Lifecycle"}}, taskID)
 
+		<span role="status" class="sr-only" data-computer-permission-status></span>
 		<div id={ components.TaskPaneDOMID(ctx, taskID, "task-inspector-body") } data-workspace-role="task-inspector-body" class="inspector-body flex flex-col">
 			{ children... }
 		</div>
@@ -49,13 +50,16 @@ templ TaskDetailPanel(taskIDs ...string) {
 		:is(#tab-changes,[id^=tab-changes--]) .diff-file-header { top:0; }
 			:is(#task-detail-content,[id^=task-detail-content--])[data-inspector-overlay="true"] :is(#task-details-opener,[id^=task-details-opener--]) { position:fixed; top:var(--side-panel-top,0px); right:0; z-index:61; }
 
+		[data-deferred-panel]:not(.hidden):has(> .task-pane-loading) { display:flex; flex-direction:column; flex:1; }
 		/* Keep gutters local to each tab, independent of active-tab visibility.
 		   Existing Details owns a separate scrollport and applies its gutter there. */
 		:is(#task-inspector-body,[id^=task-inspector-body--]) { padding-inline:0; overflow-x:hidden; }
 		:is(#task-inspector-body,[id^=task-inspector-body--]) > .task-tab-panel { min-height:0; padding-inline:24px; }
 		:is(#task-inspector-body,[id^=task-inspector-body--]) > .task-details-scroll-panel { padding-inline:0; }
 		:is(#task-detail-view,[id^=task-detail-view--]), :is(#task-detail-edit,[id^=task-detail-edit--]) { min-width:0; padding-inline:24px; padding-bottom:16px; overflow-x:hidden; overflow-wrap:anywhere; }
-		:is(#tab-details,[id^=tab-details--]) { min-width:0; --inspector-label-width:5.25rem; --inspector-col-gap:8px; }
+		:is(#tab-lifecycle,[id^=tab-lifecycle--],[data-deferred-panel="lifecycle"]) .lifecycle-refresh { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; min-height:28px; padding:0; flex-shrink:0; }
+		:is(#tab-lifecycle,[id^=tab-lifecycle--],[data-deferred-panel="lifecycle"]) .lifecycle-refresh svg { width:16px; height:16px; flex-shrink:0; }
+		:is(#tab-details,[id^=tab-details--],[data-deferred-panel="details"]) { min-width:0; --inspector-label-width:5.25rem; --inspector-col-gap:8px; }
 		:is(#tab-details,[id^=tab-details--]) [data-tag-remove-error]:empty { display:none; }
 		:is(#tab-details,[id^=tab-details--]) :is(#task-auto-merge-panel,[data-workspace-role="task-auto-merge-panel"]) { margin-top:18px; }
 		:is(#tab-details,[id^=tab-details--]) .task-git-group { position:relative; margin-top:18px; }

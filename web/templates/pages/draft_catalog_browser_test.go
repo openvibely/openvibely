@@ -192,9 +192,9 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					b.waitFor("available destination remains selected", `document.getElementById(document.querySelector('[data-project-input]').dataset.projectInput).value`, want)
 				}
 				if attachmentCase {
-					b.waitFor("attachment draft migrated", `String(!!sessionStorage.getItem('openvibely-page-attachments-shared-chat-__repo_1234567890abcdef') && !sessionStorage.getItem('openvibely-page-attachments-shared-chat-local-one'))`, "true")
+					b.waitFor("attachment stays with Local", `String(!!sessionStorage.getItem('openvibely-chat-attachments-local-one') && !sessionStorage.getItem('openvibely-chat-attachments-__repo_1234567890abcdef'))`, "true")
 					b.call("Page.navigate", map[string]any{"url": server.URL + "/chat?project_id=" + group.ID}, nil)
-					b.waitFor("attachment restored after reopening", `String(!!document.querySelector('#shared-chat-form[data-attachment-state-key="openvibely-page-attachments-shared-chat-__repo_1234567890abcdef"] [data-pending-attachment-filename="screenshot.png"]'))`, "true")
+					b.waitFor("attachment restored after reopening", `String(!!document.querySelector('#shared-chat-form[data-attachment-state-key="openvibely-chat-attachments-local-one"] [data-pending-attachment-filename="screenshot.png"]'))`, "true")
 				}
 				if !chat {
 					b.waitFor("details updated", `String(!document.querySelector('[data-detail-property="destination_project"]').hidden && document.querySelector('[data-detail-property="destination_project"] span').textContent==='Server')`, "true")

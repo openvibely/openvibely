@@ -274,14 +274,18 @@ func TestBuildWebhookTaskTitle_NormalizesWhitespace(t *testing.T) {
 func TestWebhookInbound_NormalizesTitlesBeforeSuffixing(t *testing.T) {
 	tests := []struct {
 		name, template, payload, existingTitle string
+		wantPromptLine                         string
 		wantTitles                             []string
 	}{
-		{"missing fields", "{{event_type}} {{summary}}", `{"build":42}`, "", []string{"Ops", "Ops (2)"}},
-		{"event only collides", "{{event_type}} {{summary}}", `{"event_type":"alert"}`, "alert", []string{"alert (2)"}},
-		{"summary only", "{{event_type}} {{summary}}", `{"summary":"CPU high"}`, "", []string{"CPU high"}},
-		{"whitespace fields", "{{event_type}} {{summary}}", `{"event_type":" \t","summary":"\t  "}`, "", []string{"Ops", "Ops (2)"}},
-		{"default whitespace fields", "", `{"event_type":" \t","summary":"\t  "}`, "", []string{"Ops"}},
-		{"interior spacing", "{{event_type}}  \t {{summary}}", `{"event_type":"alert","summary":"CPU  high"}`, "", []string{"alert  \t CPU  high"}},
+		{"missing fields", "{{event_type}} {{summary}}", `{"build":42}`, "", "Event: ; Summary: ", []string{"Ops", "Ops (2)"}},
+		{"event only collides", "{{event_type}} {{summary}}", `{"event_type":"alert"}`, "alert", "Event: alert; Summary: ", []string{"alert (2)"}},
+		{"summary only", "{{event_type}} {{summary}}", `{"summary":"CPU high"}`, "", "Event: ; Summary: CPU high", []string{"CPU high"}},
+		{"whitespace fields", "{{event_type}} {{summary}}", `{"event_type":" \t","summary":"\t  "}`, "", "Event:  \t; Summary: \t  ", []string{"Ops", "Ops (2)"}},
+		{"default whitespace fields", "", `{"event_type":" \t","summary":"\t  "}`, "", "Event:  \t; Summary: \t  ", []string{"Ops"}},
+		{"interior spacing", "{{event_type}}  \t {{summary}}", `{"event_type":"alert","summary":"CPU  high"}`, "", "Event: alert; Summary: CPU  high", []string{"alert  \t CPU  high"}},
+		{"empty summary", "", `{"summary":"","message":"Build 42 failed"}`, "", "Event: ; Summary: Build 42 failed", []string{"Ops: Build 42 failed"}},
+		{"spaces before message", "", `{"summary":"  ","message":"Build 42 failed"}`, "", "Event: ; Summary: Build 42 failed", []string{"Ops: Build 42 failed"}},
+		{"blank aliases before meaningful fields", "", `{"event_type":" ","action":"failed","summary":"\t","description":"\u2003","message":"  Build 42 failed  ","title":"later"}`, "", "Event: failed; Summary:   Build 42 failed  ", []string{"Ops: failed: Build 42 failed"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -329,11 +333,7 @@ func TestWebhookInbound_NormalizesTitlesBeforeSuffixing(t *testing.T) {
 					if task.Title != want {
 						t.Errorf("saved title = %q, want %q", task.Title, want)
 					}
-					var payload map[string]interface{}
-					if err := json.Unmarshal([]byte(tt.payload), &payload); err != nil {
-						t.Fatal(err)
-					}
-					wantPrompt := "Event: " + extractStringField(payload, "event_type") + "; Summary: " + extractStringField(payload, "summary") + "\n\n"
+					wantPrompt := tt.wantPromptLine + "\n\n"
 					pretty, err := json.MarshalIndent(json.RawMessage(tt.payload), "", "  ")
 					if err != nil {
 						t.Fatal(err)

@@ -228,18 +228,11 @@
                 panel.setAttribute('aria-label', btn.getAttribute('aria-label') || 'Choose destination');
                 picker.open(btn);
                 window._composerDestinationPicker = picker;
-                if (btn.dataset.serverState) btn._refreshDestinations = function () {
-                    if (!picker.isOpen()) return;
+                btn._refreshDestinations = function () {
+                    // The project picker can now own this same panel.
+                    if (!picker.isOpen() || btn.getAttribute('aria-expanded') !== 'true') return;
                     if (btn.disabled || btn.parentElement.hidden) return picker.close();
-                    const search = panel.querySelector('input');
-                    const focused = panel.contains(document.activeElement) && document.activeElement.dataset.value;
-                    renderDestinations(btn, picker, panel, source);
-                    picker.setOptionsState('ready');
-                    search.dispatchEvent(new Event('input'));
-                    if (focused) {
-                        const target = panel.querySelector('button[data-value="' + CSS.escape(focused) + '"]');
-                        (target && !target.hidden ? target : search).focus({preventScroll:true});
-                    }
+                    picker.refresh(() => renderDestinations(btn, picker, panel, source));
                 };
             }
             function renderDestinations(btn, picker, panel, source) {
@@ -251,7 +244,7 @@
                     item.type = 'button';
                     item.className = 'ov-menu-option w-full';
                     item.dataset.value = option.dataset.value;
-                    item.setAttribute('aria-pressed', String(option.dataset.value === btn.dataset.currentValue));
+                    item.disabled = option.getAttribute('aria-disabled') === 'true';
                     var label = document.createElement('span');
                     label.className = 'min-w-0 break-words text-left';
                     label.textContent = option.textContent.trim();
@@ -425,6 +418,7 @@
 			// Bind once per DOM form so one drop cannot start multiple upload queues.
 			// Use a property, not an attribute: restored/cloned forms need fresh handlers.
 			if (form._chatInputInitialized) return;
+			if (form.id === 'chat-form' && window.ovBindChatOpening) form = window.ovBindChatOpening(form);
 			form._chatInputInitialized = true;
 			var formId = form.id;
 			var messageInput = form.querySelector('ov-editor[name="message"]');
@@ -451,16 +445,25 @@
 			}
 			// Pasted text is draft content, kept separate from uploaded files.
 			var workspacePrefix = window.openVibelyWorkspacePrefix || '';
+            var projectSelect = form.querySelector('[id$="-project-select"]');
+            var projectInput = projectSelect ? document.getElementById(projectSelect.getAttribute('data-project-input')) : null;
+            const sharedChat = formId === 'shared-chat-form';
+            function chatAttachmentKey(project) {
+                return project ? 'openvibely-chat-attachments-' + project : '';
+            }
+            if (sharedChat) form.dataset.attachmentStateKey = chatAttachmentKey(projectInput?.value);
             var pasteScope = form.getAttribute('data-attachment-state-key');
-			var pasteKey = pasteScope ? pasteScope + '-pasted-text' : '';
-			window._ovPasteDrafts = window._ovPasteDrafts || {};
-			var pastedTexts = pasteKey ? window._ovPasteDrafts[pasteKey] : [];
-			if (!pastedTexts) {
-				try { pastedTexts = JSON.parse(sessionStorage.getItem(workspacePrefix + pasteKey) || '[]'); } catch (_) {}
-				if (!Array.isArray(pastedTexts)) pastedTexts = [];
-				pastedTexts = pastedTexts.filter(function(item) { return item && typeof item.text === 'string' && typeof item.id === 'string'; });
-			}
-			if (pasteKey) window._ovPasteDrafts[pasteKey] = pastedTexts;
+            var pasteKey = pasteScope ? pasteScope + '-pasted-text' : '';
+            window._ovPasteDrafts = window._ovPasteDrafts || {};
+            function readPastes(key) {
+                if (!key) return [];
+                if (window._ovPasteDrafts[key]) return window._ovPasteDrafts[key];
+                var items;
+                try { items = JSON.parse(sessionStorage.getItem(workspacePrefix + key)); } catch (_) {}
+                return Array.isArray(items) ? items.filter(item => item && typeof item.text === 'string' && typeof item.id === 'string') : [];
+            }
+            var pastedTexts = readPastes(pasteKey);
+            if (pasteKey) window._ovPasteDrafts[pasteKey] = pastedTexts;
 			var pasteCards = form.querySelector('[data-pasted-text-cards]');
 			function composerMessage() {
 				return [messageInput.value].concat(pastedTexts.map(function(item) { return item.text; })).filter(function(text) { return text !== ''; }).join('\n\n');
@@ -681,7 +684,6 @@
 			var listContainer = form.querySelector('[id$="-attachments-list"]');
 			var dropOverlay = form.querySelector('[id$="-drop-overlay"]');
 			var clearBtn = form.querySelector('[data-clear-func]');
-			var clearFuncName = clearBtn ? clearBtn.getAttribute('data-clear-func') : (formId + 'ClearAttachments');
 				var agentSelect = form.querySelector('[id$="-agent-select"]');
 				var agentInput = agentSelect ? document.getElementById(agentSelect.getAttribute('data-agent-input')) : null;
 					var modeSelect = form.querySelector('[id$="-mode-select"]');
@@ -868,7 +870,7 @@
 							form.dispatchEvent(submitEvent);
 						}
 							function destinationBlocked() {
-								return form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
+								return switchingConversation || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
 							}
 							form._composerSendBlocked = function() {
 								return destinationBlocked() || form.dataset.modelCatalogPending === 'true';
@@ -1241,7 +1243,6 @@
 					return true;
 				}
 
-			var projectSelect = form.querySelector('[id$="-project-select"]');
 			var conversationNavigation = projectSelect?.dataset.projectNavigateUrl || "";
             var retargetableDraft = projectSelect && !conversationNavigation;
             // A conversation may outlive its current form. Only keep files in memory
@@ -1343,6 +1344,15 @@
 					return state;
 				};
 
+                function savedAttachments(key) {
+                    if (!key) return null;
+                    if (window._chatPendingAttachmentStates[key]) return window._chatPendingAttachmentStates[key];
+                    try { return JSON.parse(sessionStorage.getItem(workspacePrefix + key)); } catch (_) { return null; }
+                }
+                function forgetAttachments(key) {
+                    delete window._chatPendingAttachmentStates[key];
+                    try { sessionStorage.removeItem(workspacePrefix + key); } catch (_) {}
+                }
 				window.restoreChatPendingAttachmentState = function(formOrID) {
 					var targetForm = typeof formOrID === 'string' ? document.getElementById(formOrID) : formOrID;
 					if (!targetForm) return false;
@@ -1352,14 +1362,8 @@
                         targetForm._renderConversationUpload(uploads.get(key));
                         return true;
                     }
-                    var state = window._chatPendingAttachmentStates[key] || null;
-					if (!state) {
-						try {
-							var stored = sessionStorage.getItem(workspacePrefix + key);
-							state = stored ? JSON.parse(stored) : null;
-						} catch (_) { state = null; }
-					}
-					if (!state || !state.sessionID) return false;
+                    var state = savedAttachments(key);
+                    if (!state || !state.sessionID) return false;
 					var targetSession = targetForm.querySelector('input[name="attachment_session_id"]');
 					var targetPreview = targetForm.querySelector('[id$="-attachments-preview"]');
 					var targetList = targetForm.querySelector('[id$="-attachments-list"]');
@@ -1374,13 +1378,14 @@
 					return true;
 				};
 
-			// Clear attachments function (registered on window for onclick handlers)
-				window[clearFuncName] = function() {
+				// Retained Chat forms can share an ID. Clear only this composer's session.
+				function resetAttachments() {
 					attachmentUploadGeneration++;
                     uploadJobs.get(uploadKey)?.controller?.abort();
                     uploadJobs.delete(uploadKey);
                     if (destinationAttachmentController) destinationAttachmentController.abort();
                     destinationAttachments = [];
+                    pendingChatMove = null;
                     attachmentRetry.hidden = true;
                     setAttachmentsPending(false);
 					if (preview) preview.classList.add('hidden');
@@ -1390,21 +1395,32 @@
 						sessionInput.setAttribute('value', '');
 					}
 					if (fileInput) fileInput.value = '';
-					if (attachmentStateKey) {
-						delete window._chatPendingAttachmentStates[attachmentStateKey];
-						try { sessionStorage.removeItem(workspacePrefix + attachmentStateKey); } catch (_) {}
-					}
-				};
-				window.restoreChatPendingAttachmentState(form);
+                    delete form.dataset.attachmentProject;
+                }
+                function clearAttachments() {
+                    const move = pendingChatMove;
+                    resetAttachments();
+                    if (attachmentStateKey) forgetAttachments(attachmentStateKey);
+                    // Without files the selected server can take ownership immediately.
+                    if (move) move.commit();
+                }
+                // New Task also resets attachments from outside the composer.
+				if (form.dataset.clearFuncName) window[form.dataset.clearFuncName] = clearAttachments;
+				var restoredAttachments = window.restoreChatPendingAttachmentState(form);
                 function newUploadID() {
                     return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
                 }
                 var destinationAttachmentController = null;
                 var destinationUploadID;
-                var destinationAttachments = Array.from(listContainer ? listContainer.querySelectorAll('[data-pending-attachment]') : []).map(function(row) {
-                    return {filename: row.dataset.pendingAttachmentFilename, size: Number(row.dataset.pendingAttachmentSize), media_type: row.dataset.pendingAttachmentMediaType,
-                        session_id: row.dataset.pendingAttachmentSession || sessionInput.value};
-                });
+                var pendingChatMove = null;
+                var committingMove = false;
+                function attachmentRows() {
+                    return Array.from(listContainer?.querySelectorAll('[data-pending-attachment]') || [], row => ({
+                        filename: row.dataset.pendingAttachmentFilename, size: Number(row.dataset.pendingAttachmentSize),
+                        media_type: row.dataset.pendingAttachmentMediaType, session_id: row.dataset.pendingAttachmentSession || sessionInput.value
+                    }));
+                }
+                var destinationAttachments = attachmentRows();
                 // History snapshots may contain an inert copy of the old retry button.
                 preview?.querySelector('[data-attachment-retry]')?.remove();
                 var attachmentRetry = document.createElement('button');
@@ -1416,7 +1432,7 @@
                 attachmentRetry.addEventListener('click', function() {
                     var job = uploadJobs.get(uploadKey);
                     if (job) uploadFiles(job);
-                    else transferDestinationAttachments(true);
+                    else transferDestinationAttachments(true, pendingChatMove?.failed ? pendingChatMove : null);
                 });
                 if (preview) preview.appendChild(attachmentRetry);
                 function setAttachmentsPending(pending) {
@@ -1440,10 +1456,14 @@
                 };
                 if (uploadJobs.has(uploadKey)) {
                     form._renderConversationUpload(uploadJobs.get(uploadKey));
-                } else if (form.dataset.destinationAttachmentsPending === 'true' && !retargetableDraft) {
-                    // A cached page can still show an upload that finished while away.
+                } else if (sharedChat && !restoredAttachments && (sessionInput.value || destinationAttachments.length)) {
+                    // History can still contain a file removed on a later visit.
+                    resetAttachments();
+                } else if (form.dataset.destinationAttachmentsPending === 'true' && (!retargetableDraft || sharedChat)) {
+                    // History can retain upload rows without the File objects needed to retry.
                     setAttachmentsPending(false);
                     if (!sessionInput.value) {
+                        destinationAttachments = [];
                         listContainer.replaceChildren();
                         preview.classList.add('hidden');
                     }
@@ -1456,6 +1476,14 @@
                 form.addEventListener('submit', function(event) {
                     if (form.dataset.destinationAttachmentsPending === 'true') {
                         event.preventDefault(); event.stopImmediatePropagation();
+                    } else if (pendingChatMove) {
+                        event.preventDefault(); event.stopImmediatePropagation();
+                        if (form._composerSendBlocked() || !pendingChatMove.ready()) return;
+                        const message = composerMessage();
+                        transferDestinationAttachments(false, pendingChatMove).then(transferred => {
+                            // Avoid sending edits made while the upload was in flight.
+                            if (transferred && form.getClientRects().length && composerMessage() === message && !form._composerSendBlocked()) safeSubmit();
+                        });
                     }
                 }, true);
                 // Mini submissions own a separate upload session and start with zero files.
@@ -1490,6 +1518,10 @@
                     return form._validateConversationFiles(files, existingCount + selectedFiles);
                 }
                 function addDestinationAttachments(files) {
+                    if (pendingChatMove && form.dataset.destinationAttachmentsPending === 'true') {
+                        window.showToast?.('Finish or clear the attachment transfer before adding files.', 'warning');
+                        return;
+                    }
                     if (!validateDraftFiles(files, destinationAttachments.length)) return;
                     files.forEach(function(file) {
                         var attachment = {filename: file.name, size: file.size, media_type: file.type, file: file};
@@ -1499,14 +1531,17 @@
                     if (preview) preview.classList.remove('hidden');
                     transferDestinationAttachments();
                 }
-                async function transferDestinationAttachments(retry) {
+                async function transferDestinationAttachments(retry, move) {
                     if (!destinationAttachments.length) return;
                     var generation = ++attachmentUploadGeneration;
                     if (destinationAttachmentController) destinationAttachmentController.abort();
                     var controller = destinationAttachmentController = new AbortController();
                     if (!retry) destinationUploadID = newUploadID();
                     var entries = destinationAttachments.slice();
-                    var destination = chosenProject();
+                    var destination = move?.project || projectInput.value;
+                    const sourceProject = form.dataset.attachmentProject;
+                    const sourceKey = sharedChat && chatAttachmentKey(sourceProject);
+                    const sourceSession = sessionInput.value || entries[0]?.session_id || (move && savedAttachments(sourceKey)?.sessionID);
                     attachmentRetry.hidden = true;
                     setAttachmentsPending(true);
                     // Never submit the previous server's session, even while a transfer fails.
@@ -1530,6 +1565,14 @@
                         if (!response.ok) throw new Error('Could not upload attachments');
                         var result = await response.json();
                         if (generation !== attachmentUploadGeneration || !form.isConnected) return;
+                        if (move) {
+                            if (!result.session_id || result.attachments?.length !== entries.length || !move.ready()) {
+                                throw new Error('Attachment move could not be confirmed');
+                            }
+                            pendingChatMove = null;
+                            uploadedForProject = destination;
+                            move.commit();
+                        }
                         destinationAttachments = result.attachments.map(function(attachment, index) {
                             attachment.file = files[index];
                             return attachment;
@@ -1539,9 +1582,20 @@
                         listContainer.innerHTML = '';
                         destinationAttachments.forEach(function(attachment) { appendPendingAttachmentRow(listContainer, attachment); });
                         window.saveChatPendingAttachmentState(form);
+                        if (sourceKey && sourceKey !== attachmentStateKey && sourceSession &&
+                            savedAttachments(sourceKey)?.sessionID === sourceSession) {
+                            forgetAttachments(sourceKey);
+                        }
+                        if (move) window.rememberChatHandoff?.(form, sourceProject, destination, result.session_id);
                         setAttachmentsPending(false);
+                        return true;
                     } catch (error) {
                         if (generation !== attachmentUploadGeneration || !form.isConnected) return;
+                        if (move) {
+                            move.failed = true;
+                            window.rememberChatHandoff?.(form, sourceProject, sourceProject, sourceSession);
+                        }
+                        attachmentRetry.textContent = move ? 'Attachment transfer failed — Retry' : 'Attachments unavailable — Retry';
                         attachmentRetry.hidden = false;
                         setAttachmentsPending(true);
                     }
@@ -1564,7 +1618,7 @@
 				}
 			// Wire up the Clear All button
 			if (clearBtn) {
-				clearBtn.addEventListener('click', window[clearFuncName]);
+				clearBtn.addEventListener('click', clearAttachments);
 			}
 
 						// Keyboard submission and message history navigation
@@ -1700,7 +1754,6 @@
 				}
 
 			// Aggregate workspaces send to one chosen project; Send opens the picker until then.
-			var projectInput = projectSelect ? document.getElementById(projectSelect.getAttribute('data-project-input')) : null;
 			var serverSelect = form.querySelector('[data-composer-server]');
             if (serverSelect && form.querySelector('[data-task-server-switch]')) window._initChatCustomSelect(serverSelect);
             var newTask = projectInput?.id === 'new-task-project';
@@ -1709,7 +1762,7 @@
             var recoveringDestination = false;
             var projectSendPending = false;
 			var switchingConversation = false;
-			function chosenProject() { return projectInput ? projectInput.value : ''; }
+			function chosenProject() { return pendingChatMove?.project || projectInput?.value || ''; }
 			function openProjectPicker() {
 				if (window._closeChatCustomSelectPanel) window._closeChatCustomSelectPanel();
 				if (window._openChatCustomSelectPanel) window._openChatCustomSelectPanel(serverSelect && !selectedServer ? serverSelect : projectSelect);
@@ -1767,7 +1820,7 @@
                             serverSelect.querySelector('.chat-custom-select-label').textContent = serverSelect.dataset.placeholder;
                         }
                     }
-					if (projectInput.value) window._setChatCustomSelectValue(projectSelect, projectInput.value);
+					if (chosenProject()) window._setChatCustomSelectValue(projectSelect, chosenProject());
 					else {
 						projectSelect.dataset.currentValue = '';
 						projectSelect.querySelector('.chat-custom-select-label').textContent = projectSelect.dataset.placeholder;
@@ -1840,15 +1893,50 @@
                         }
                     }
                 }
+                function chatDraftAt(project) {
+                    const key = chatAttachmentKey(project);
+                    const text = window.ovThreadDrafts.read(window.ovThreadDrafts.chat(project));
+                    const pastes = readPastes(key + '-pasted-text');
+                    if (text || pastes.length || savedAttachments(key)?.sessionID || uploads.has(key)) return {text, pastes};
+                }
+                // Empty and established Chat share one attachment key per project copy.
+                // Bind before the draft listener decides whether to open a conversation.
+                if (sharedChat) projectInput.addEventListener('change', function() {
+                    const project = projectInput.value;
+                    const key = chatAttachmentKey(project);
+                    if (!key || key === attachmentStateKey) return;
+                    const oldPasteKey = pasteKey;
+                    const independent = chatDraftAt(project);
+                    // Reset only the outgoing view, never the destination's pending upload.
+                    if (independent) resetAttachments();
+                    attachmentStateKey = uploadKey = pasteScope = form.dataset.attachmentStateKey = key;
+                    pasteKey = key + '-pasted-text';
+                    if (independent) {
+                        window.restoreChatPendingAttachmentState(form);
+                        destinationAttachments = attachmentRows();
+                        uploadedForProject = project;
+                        window._ovPasteDrafts[pasteKey] = pastedTexts = independent.pastes;
+                        if (messageInput.value && !independent.text) {
+                            messageInput.value = '';
+                            messageInput.dispatchEvent(new Event('input', {bubbles:true}));
+                        }
+                    } else if (oldPasteKey && pastedTexts.length) {
+                        savePastes();
+                        delete window._ovPasteDrafts[oldPasteKey];
+                        try { sessionStorage.removeItem(workspacePrefix + oldPasteKey); } catch (_) {}
+                    }
+                    renderPastes();
+                }, true);
 				var uploadedForProject = form.dataset.attachmentProject || projectInput.value;
-                if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
+                // An unresolved picker is not a move. Keep the restored session until a destination is selected.
+                if (projectInput.value && uploadedForProject !== projectInput.value) transferDestinationAttachments();
 				projectInput.addEventListener('change', function() {
                     form.dataset.destinationOffline = String(destinationUnavailable());
                     setCatalogPending(form.dataset.destinationCatalogPending === 'true');
 					syncProjectLabel();
-                    if (projectSelect.getAttribute('data-project-send-url')) refreshProjectModels();
+                    if (projectSelect.getAttribute('data-project-send-url') && !committingMove) refreshProjectModels();
 					// Re-stage attachments on the new owner without discarding the draft.
-                    if (!missingDestination()) {
+                    if (projectInput.value && !missingDestination()) {
                         if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
                         uploadedForProject = projectInput.value;
                     }
@@ -1860,7 +1948,7 @@
                     return option && option.dataset.offline !== 'true' && (option.dataset.remote === 'true' || projectSelect.dataset.localEnabled !== 'false');
                 }
                 function destinationUnavailable() {
-                    if (projectInput.value) return !usableDestination(projectInput.value);
+                    if (chosenProject()) return !usableDestination(chosenProject());
                     return form.id === 'task-thread-form' && !Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]')).some(function(option) { return usableDestination(option.dataset.value); });
                 }
                 projectSelect.addEventListener('chat-select-change', async function(e) {
@@ -1872,10 +1960,9 @@
                         try {
                             if (!form.isConnected) return;
                             window.saveChatDraftState?.(form.closest('#chat-page-root'));
-                            // Let navigation snapshot the unlocked composer before disabling it.
-                            const navigation = window.openVibelyNavigateProject(conversationNavigation + encodeURIComponent(destination));
-                            form.inert = true;
-                            await navigation;
+                            // Keep the editor usable when history saves the outgoing form.
+                            form._refreshComposerSend();
+                            await window.openVibelyNavigateProject(conversationNavigation + encodeURIComponent(destination));
                             if (destinationStorageKey) {
                                 try { localStorage.setItem(destinationStorageKey, destination); } catch (_) {}
                             }
@@ -1883,16 +1970,60 @@
                             window.showToast?.('Could not open that server’s conversation. Try again.', 'error');
                         } finally {
                             switchingConversation = false;
-                            form.inert = false;
+                            form._refreshComposerSend();
                         }
                         return;
                     }
-                    if (newTask && !serverSelect) rememberProjectServer(e.detail.value);
-                    if (destinationStorageKey && usableDestination(e.detail.value)) {
-                        try { localStorage.setItem(destinationStorageKey, e.detail.value); } catch (_) {}
+                    if (sharedChat && form.dataset.destinationAttachmentsPending === 'true' && (attachmentRetry.hidden || !pendingChatMove?.failed)) {
+                        syncProjectLabel();
+                        window.showToast?.('Finish or clear the attachment upload before switching drafts.', 'warning');
+                        return;
+                    }
+                    // Keep the outgoing empty conversation intact while resolving a picker change.
+                    if (!projectSendPending && usableDestination(e.detail.value) && form._openChatDestination?.(e.detail.value, usableDestination, chatDraftAt)) {
+                        syncProjectLabel();
+                        return;
+                    }
+                    const project = e.detail.value;
+                    const source = projectInput.value;
+                    if (sharedChat && source && destinationAttachments.length) {
+                        if (!usableDestination(project) || project === chosenProject()) {
+                            syncProjectLabel();
+                            return;
+                        }
+                        if (pendingChatMove) {
+                            // Cancelling a failed move reuses the original upload.
+                            pendingChatMove = null;
+                            attachmentRetry.hidden = true;
+                            sessionInput.value = sessionInput.defaultValue = savedAttachments(attachmentStateKey)?.sessionID || '';
+                            setAttachmentsPending(false);
+                        }
+                        if (project !== source && !chatDraftAt(project)) {
+                            // The picker and model list follow the intended Send target.
+                            // Keep the draft and files on their owner until Send succeeds.
+                            pendingChatMove = {
+                                project,
+                                ready: () => projectInput.value === source && usableDestination(project) && !chatDraftAt(project),
+                                commit: () => {
+                                    committingMove = true;
+                                    try { selectDestination(project); } finally { committingMove = false; }
+                                }
+                            };
+                            syncProjectLabel();
+                            form.dataset.destinationOffline = String(destinationUnavailable());
+                            refreshProjectModels();
+                            return;
+                        }
+                    }
+                    selectDestination(project);
+                });
+                function selectDestination(project) {
+                    if (newTask && !serverSelect) rememberProjectServer(project);
+                    if (destinationStorageKey && usableDestination(project)) {
+                        try { localStorage.setItem(destinationStorageKey, project); } catch (_) {}
                     }
                     recoveringDestination = false;
-                    projectInput.value = e.detail.value;
+                    projectInput.value = project;
 					projectInput.dispatchEvent(new Event('change', {bubbles: true}));
 					if (!projectSendPending) return;
 					projectSendPending = false;
@@ -1906,17 +2037,26 @@
                     }
                     readyObserver.observe(form, {attributes:true, attributeFilter:['data-destination-catalog-pending', 'data-destination-models-pending', 'data-destination-attachments-pending']});
                     resumeDestinationSend();
-				});
+                }
                 function rememberProjectServer(value) {
                     var server = projectSelect.parentElement.querySelector('li[data-value="' + CSS.escape(value) + '"]')?.dataset.destinationServer;
                     if (server && usableDestination(value)) window.saveTaskServer?.('', server);
                 }
                 // Run after page-specific destination listeners and draft restoration are installed.
                 function applyDefaultDestination() {
-                    if (!form.isConnected || projectInput.value) return;
+                    if (!form.isConnected) return;
+                    if (projectInput.value) {
+                        // History HTML has no live request to finish a pending model load.
+                        if (form.id === 'shared-chat-form' && !modelRequest && form.dataset.destinationModelsPending === 'true') refreshProjectModels();
+                        return;
+                    }
                     var savedDestination = '';
                     try { if (destinationStorageKey) savedDestination = localStorage.getItem(destinationStorageKey) || ''; } catch (_) {}
                     var destination = usableDestination(savedDestination) ? savedDestination : projectSelect.dataset.defaultDestination;
+                    if (form.id === 'shared-chat-form') {
+                        var previous = new URLSearchParams(location.search).get('chat_project');
+                        if (previous && usableDestination(previous)) destination = previous;
+                    }
                     if (newTask && projectSelect.dataset.preferredServer !== preferredServer) {
                         preferredServer = projectSelect.dataset.preferredServer;
                         if (serverSelect && serverSelect.parentElement.querySelector('li[data-value="' + CSS.escape(preferredServer) + '"]')) {
@@ -1972,12 +2112,19 @@
                     projectSelect.dataset.localEnabled = 'false';
                     projectSelect.dataset.defaultDestination = '';
                     var root = form.closest(':is(#task-detail-content,[id^=task-detail-content--])');
-                    root?.querySelector('[data-options="destination_project"]')?.replaceChildren();
+                    root?._taskDetailEditors?.refreshOptions('destination_project', () => root.querySelector('[data-options="destination_project"]').replaceChildren());
                     projectInput.value = '';
                     projectInput.dispatchEvent(new Event('change', {bubbles:true}));
                 }
+                // Retained forms stay connected. Coalesce catalog updates until restoration.
+                var catalogDeferred = false;
+                function catalogHidden() {
+                    return form.closest('[data-retained-thread], #settings-retained-workspace');
+                }
                 async function updateDraftDestinations() {
                     if (!form.isConnected) return;
+                    catalogDeferred = !!catalogHidden();
+                    if (catalogDeferred) return;
                     var currentScope = projectSelect.dataset.destinationScope;
                     var scope = window.openVibelyProjectTab?.(currentScope) || currentScope;
                     if (!scope) return;
@@ -2024,39 +2171,6 @@
                         // available. Keep an offline owner visible for recovery.
                         projectSelect.parentElement.hidden = !offline && (conversationNavigation ? options.querySelectorAll('li[data-value]').length <= 1 : source.parentElement.hidden);
                         ['placeholder','defaultDestination','localEnabled'].forEach(function(key) { projectSelect.dataset[key] = source.dataset[key]; });
-                        // A blank Chat draft follows the grouped workspace across reopening.
-                        // Update both the DOM key and the keys captured by save/clear handlers.
-                        if (form.id === 'shared-chat-form' && scope !== currentScope) {
-                            var oldAttachmentKey = attachmentStateKey;
-                            var oldPasteKey = pasteKey;
-                            attachmentStateKey = 'openvibely-page-attachments-shared-chat-' + scope;
-                            form.setAttribute('data-attachment-state-key', attachmentStateKey);
-                            // An in-flight upload clears the form's submit session. Keep the
-                            // last completed upload as the recoverable draft until it finishes.
-                            var savedAttachments = readPendingAttachmentState(form) || window._chatPendingAttachmentStates[oldAttachmentKey];
-                            if (!savedAttachments) {
-                                try { savedAttachments = JSON.parse(sessionStorage.getItem(workspacePrefix + oldAttachmentKey) || 'null'); } catch (_) {}
-                            }
-                            var attachmentsStored = false;
-                            if (savedAttachments && savedAttachments.sessionID) {
-                                window._chatPendingAttachmentStates[attachmentStateKey] = savedAttachments;
-                                try {
-                                    sessionStorage.setItem(workspacePrefix + attachmentStateKey, JSON.stringify(savedAttachments));
-                                    attachmentsStored = true;
-                                } catch (_) {}
-                            }
-                            pasteScope = attachmentStateKey;
-                            pasteKey = pasteScope + '-pasted-text';
-                            savePastes();
-                            if (oldAttachmentKey && oldAttachmentKey !== attachmentStateKey) {
-                                if (attachmentsStored) {
-                                    delete window._chatPendingAttachmentStates[oldAttachmentKey];
-                                    try { sessionStorage.removeItem(workspacePrefix + oldAttachmentKey); } catch (_) {}
-                                }
-                                delete window._ovPasteDrafts[oldPasteKey];
-                                try { sessionStorage.removeItem(workspacePrefix + oldPasteKey); } catch (_) {}
-                            }
-                        }
                         projectSelect.dataset.destinationScope = scope;
                         destinationStorageKey = 'ov.composer.destination.' + scope;
                         projectSelect.setAttribute('aria-label', source.getAttribute('aria-label'));
@@ -2071,13 +2185,17 @@
                             if (caption) caption.textContent = sourceRow.querySelector('span').textContent;
                             var detailOptions = root.querySelector('[data-options="destination_project"]');
                             var previousDetail = Array.from(detailOptions.querySelectorAll('[data-value]')).find(function(item) { return item.dataset.value === projectInput.value; });
-                            detailOptions.innerHTML = doc.querySelector('[data-options="destination_project"]').innerHTML;
-                            if (offline && previousDetail) {
-                                var retainedDetail = previousDetail.cloneNode(true);
-                                retainedDetail.disabled = true;
-                                if (!wasOffline) retainedDetail.appendChild(document.createTextNode(' (Offline)'));
-                                detailOptions.appendChild(retainedDetail);
-                            }
+                            const renderProjects = () => {
+                                detailOptions.innerHTML = doc.querySelector('[data-options="destination_project"]').innerHTML;
+                                if (offline && previousDetail) {
+                                    var retainedDetail = previousDetail.cloneNode(true);
+                                    retainedDetail.disabled = true;
+                                    if (!wasOffline) retainedDetail.appendChild(document.createTextNode(' (Offline)'));
+                                    detailOptions.appendChild(retainedDetail);
+                                }
+                            };
+                            if (root._taskDetailEditors) root._taskDetailEditors.refreshOptions('destination_project', renderProjects);
+                            else renderProjects();
                             var endpoint = new URL(normalPostEndpoint, location.href);
                             endpoint.searchParams.set('project_id', scope);
                             endpoint.searchParams.delete('destination_project');
@@ -2121,22 +2239,48 @@
                                 root.querySelector('[data-detail-property="destination_project"] [data-property-label]').textContent = selected ? selected.textContent.trim() : source.dataset.placeholder;
                             }
                         }
+                        // Refresh the open picker after syncProjectLabel has applied server visibility.
+                        serverSelect?._refreshDestinations?.();
+                        projectSelect._refreshDestinations?.();
                         form.dataset.destinationOffline = String(destinationUnavailable());
                     } catch (_) {
                         // Preserve the draft during transient failures, but do not send to an
                         // unverified destination. A later successful refresh restores availability.
                         if (token === catalogRequest && form.isConnected) form.dataset.destinationOffline = 'true';
                     }
-                    finally { if (token === catalogRequest && form.isConnected) setCatalogPending(false); }
+                    finally {
+                        if (token === catalogRequest && form.isConnected) {
+                            if (conversationNavigation && projectSelect.getAttribute('aria-busy') === 'true') {
+                                window.ovMenuController.updatePickerLoading(projectSelect, {loading:false});
+                                syncProjectLabel();
+                            }
+                            setCatalogPending(false);
+                        }
+                    }
                 }
                 window.addEventListener('openvibely-project-catalog-updated', updateDraftDestinations);
                 var catalogObserver = new MutationObserver(function() {
-                    if (form.isConnected) return;
+                    if (form.isConnected) {
+                        if (catalogDeferred && !catalogHidden()) updateDraftDestinations();
+                        return;
+                    }
                     window.removeEventListener('openvibely-project-catalog-updated', updateDraftDestinations);
                     catalogObserver.disconnect();
                     ++catalogRequest;
                 });
                 catalogObserver.observe(document.body, {childList:true, subtree:true});
+                // A conversation fragment may list only its owner. Keep the server
+                // slot from the workspace catalog until the full choices arrive.
+                if (conversationNavigation && projectSelect.parentElement.hidden) {
+                    const scope = window.openVibelyProjectTab?.(projectInput.value);
+                    const copies = window.openVibelySharedProjectMachines?.[scope];
+                    const owner = copies?.find(copy => copy.ID === projectInput.value);
+                    if (owner?.Machine && copies.length > 1) {
+                        projectSelect.parentElement.hidden = false;
+                        projectSelect.querySelector('.chat-custom-select-label').textContent = owner.Machine;
+                        window.ovMenuController.updatePickerLoading(projectSelect, {loading:true, known:true});
+                    }
+                }
                 setTimeout(updateDraftDestinations);
 				// Cancel a waiting Send only after both destination pickers close. Choosing
                 // a server opens the project picker synchronously, preserving that handoff.
@@ -2148,7 +2292,7 @@
                 });
 				form.addEventListener('htmx:configRequest', function(event) {
 					if (event.detail.elt !== form || event.detail.path !== normalPostEndpoint) return;
-                    if ((form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) { event.preventDefault(); return; }
+                    if (pendingChatMove || destinationBlocked()) { event.preventDefault(); return; }
 					if (!chosenProject()) {
 						event.preventDefault();
 						openProjectPicker();
@@ -2809,7 +2953,7 @@
 										refreshPrimaryActionForInput();
 									}
 									acceptSubmittedPastes(request._chatSubmittedPayload);
-									if (!request._chatSubmittedPayload?.mini && sessionInput && sessionInput.value === submittedAttachmentSession && window[clearFuncName]) window[clearFuncName]();
+									if (!request._chatSubmittedPayload?.mini && sessionInput && sessionInput.value === submittedAttachmentSession) clearAttachments();
 								}
 						} else if (completedIntent === 'steer' && !request._chatSubmittedFallbackFromSteer && submittedMessage.trim() !== '' && request.status === 409) {
 							replayAsNormal = true;

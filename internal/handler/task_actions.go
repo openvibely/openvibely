@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
@@ -58,6 +59,9 @@ var actRunTask = defineAction("task.run", ownTaskRef[TaskRef], func(h *Handler, 
 	if err != nil {
 		return struct{}{}, err
 	}
+	if task.Hidden() {
+		return struct{}{}, statusErr(http.StatusConflict, service.ErrTaskHidden.Error())
+	}
 	if task.LegacySwarmParent() {
 		if h.swarmSvc == nil {
 			return struct{}{}, statusErr(http.StatusInternalServerError, "swarm service unavailable")
@@ -84,7 +88,11 @@ var actRunTask = defineAction("task.run", ownTaskRef[TaskRef], func(h *Handler, 
 			return struct{}{}, err
 		}
 	}
-	return struct{}{}, h.taskSvc.RunTask(ctx, a.TaskID)
+	err = h.taskSvc.RunTask(ctx, a.TaskID)
+	if err == nil && task.Category == models.CategoryScheduled && h.broadcaster != nil {
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, TaskID: task.ID, ProjectID: task.ProjectID, ActorUserID: models.ActorUserID(ctx)})
+	}
+	return struct{}{}, err
 })
 
 type cancelTaskArgs struct {
@@ -168,6 +176,15 @@ func (h *Handler) reserveTaskDeletion(id string) (func(), bool) {
 	return func() { h.taskTransfers.Delete(id) }, true
 }
 
+func (h *Handler) stopHiddenTaskInputs(ctx context.Context, id string, cutoff int64) error {
+	if h.threadInputRepo != nil {
+		if err := h.threadInputRepo.CancelPendingForTask(ctx, id); err != nil {
+			return err
+		}
+	}
+	return h.stopExecutionsThrough(ctx, id, cutoff)
+}
+
 // Explicit deletion may discard an interrupted transfer. Other edits remain frozen.
 var actDeleteTask = defineAction("task.delete", func(h *Handler, ctx context.Context, a TaskRef) (string, authz.Permission, error) {
 	return a.checkProject(h.taskActionOwner(ctx, a.TaskID, authz.Edit))
@@ -188,7 +205,17 @@ var actDeleteTask = defineAction("task.delete", func(h *Handler, ctx context.Con
 	if move != nil && ((move.State != "preparing" && move.State != "receiving") || move.TargetTaskID != "") {
 		return "", statusErr(http.StatusConflict, "This task has moved. Open its destination to continue.")
 	}
-	deleted, err := h.taskSvc.DeleteWithResult(persistence.WithTaskDeletionSelection(ctx, a.TaskID, move), a.TaskID)
+	ctx = persistence.WithTaskDeletionSelection(ctx, a.TaskID, move)
+	var deleted bool
+	if move != nil && move.State == "receiving" {
+		// An unfinished import is a partial copy of the source task.
+		deleted, err = h.taskSvc.DeleteWithResult(ctx, a.TaskID)
+	} else {
+		deleted, err = h.taskSvc.TrashObservedTask(ctx, task)
+	}
+	if err == nil && !deleted && task.TrashedAt == nil {
+		return "", statusErr(http.StatusConflict, "The task changed. Refresh the task before deleting it.")
+	}
 	if errors.Is(err, persistence.ErrTaskMoveChanged) {
 		return "", statusErr(http.StatusConflict, "The transfer changed. Refresh the task before deleting it.")
 	}
@@ -209,14 +236,15 @@ func (a taskCategoryArgs) ref() TaskRef { return a.TaskRef }
 
 var actUpdateTaskCategory = defineAction("task.category", ownTaskRef[taskCategoryArgs], func(h *Handler, ctx context.Context, a taskCategoryArgs) (string, error) {
 	defer persistence.LockTaskSettings(a.TaskID)()
-	if a.Category == models.CategoryScheduled {
-		schedules, err := h.scheduleRepo.ListByTask(ctx, a.TaskID)
-		if err != nil {
-			return "", err
-		}
-		if len(schedules) == 0 {
-			return "", statusErr(http.StatusBadRequest, "Cannot move task to Scheduled category: task has no schedule. Create a schedule first.")
-		}
+	task, err := h.loadTask(ctx, a.TaskID)
+	if err != nil {
+		return "", err
+	}
+	if task.Hidden() {
+		return "", boardMoveError(service.ErrTaskHidden)
+	}
+	if err := h.validateScheduleDestination(ctx, a.TaskID, a.Category); err != nil {
+		return "", err
 	}
 	if a.Category == models.CategoryActive {
 		hasModels, err := h.llmConfigRepo.HasAny(ctx)
@@ -226,10 +254,6 @@ var actUpdateTaskCategory = defineAction("task.category", ownTaskRef[taskCategor
 		if !hasModels {
 			return "", errNoModels
 		}
-	}
-	task, err := h.loadTask(ctx, a.TaskID)
-	if err != nil {
-		return "", err
 	}
 	if a.Category == models.CategoryActive && a.TargetStatus != "" {
 		moves, err := h.activeLaneTaskMoves(ctx, []string{a.TaskID}, a.ExpectedStates)
@@ -244,7 +268,7 @@ var actUpdateTaskCategory = defineAction("task.category", ownTaskRef[taskCategor
 		}
 		return task.ProjectID, nil
 	}
-	return task.ProjectID, h.taskSvc.UpdateCategory(ctx, a.TaskID, a.Category)
+	return task.ProjectID, boardMoveError(h.taskSvc.UpdateCategory(ctx, a.TaskID, a.Category))
 })
 
 type taskStatusArgs struct {

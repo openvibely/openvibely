@@ -29,7 +29,7 @@ func filterByCategory(tasks []models.Task, cat models.TaskCategory) []models.Tas
 }
 
 // filterActiveColumn returns tasks for the active column: all active-category tasks,
-// scheduled-category tasks that are currently running, and scheduled Automation tasks
+// scheduled-category tasks that are currently running, and scheduled tasks
 // whose occurrence is queued for worker capacity.
 func filterActiveColumn(tasks []models.Task) []models.Task {
 	var result []models.Task
@@ -39,21 +39,15 @@ func filterActiveColumn(tasks []models.Task) []models.Task {
 		}
 		if taskstate.BoardCategory(t) == models.CategoryActive {
 			result = append(result, t)
-		} else if taskstate.BoardCategory(t) == models.CategoryScheduled &&
-			isAutomationTask(t) && (t.Status == models.StatusPending || t.Status == models.StatusQueued) {
-			// Scheduled Automation tasks are normally managed on the Schedule page,
-			// but a capacity-queued occurrence is runnable work and belongs in the
-			// board's pending dropzone while it waits for worker admission.
-			result = append(result, t)
-		} else if taskstate.BoardCategory(t) == models.CategoryScheduled && t.Status == models.StatusRunning {
-			result = append(result, t)
+		} else if taskstate.BoardCategory(t) == models.CategoryScheduled {
+			// Pending alone means waiting for the timer. A reservation means work is due.
+			if t.Status == models.StatusRunning || t.Status == models.StatusQueued ||
+				(t.Status == models.StatusPending && (t.AutomationCapacityQueued || t.WorkerCapacityQueued)) {
+				result = append(result, t)
+			}
 		}
 	}
 	return result
-}
-
-func isAutomationTask(task models.Task) bool {
-	return task.AutomationCapacityQueued
 }
 
 func activeBoardStatus(task models.Task) models.TaskStatus {
@@ -86,7 +80,12 @@ func filterRunningTasks(tasks []models.Task) []models.Task {
 func filterPendingTasks(tasks []models.Task) []models.Task {
 	var pending []models.Task
 	for _, task := range tasks {
-		// Include only genuinely active queued/pending work. Terminal failed/cancelled
+		// Restored stopped tasks were explicitly returned to their previous lane.
+		if task.RestoredActive {
+			pending = append(pending, task)
+			continue
+		}
+		// Other terminal failed/cancelled
 		// tasks are normalized out of Active by finalization and should not render
 		// under the Queued dropzone if a stale row still has category=active.
 		switch activeBoardStatus(task) {
@@ -100,6 +99,10 @@ func filterPendingTasks(tasks []models.Task) []models.Task {
 func countActiveDisplayedTasks(tasks []models.Task) int {
 	count := 0
 	for _, task := range tasks {
+		if task.RestoredActive {
+			count++
+			continue
+		}
 		switch activeBoardStatus(task) {
 		case models.StatusRunning, models.StatusPending, models.StatusQueued, models.StatusBlocked:
 			count++
@@ -170,7 +173,6 @@ templ KanbanColumn(tasks []models.Task, projectID string, category models.TaskCa
 					@KanbanColumnMenu(projectID, category, backlogSort, completedSort, len(tasks) > 0)
 				}
 			</div>
-
 		</div>
 		<div data-kanban-progress class="text-sm mb-2" aria-live="polite"></div>
 		if category != models.CategoryActive {

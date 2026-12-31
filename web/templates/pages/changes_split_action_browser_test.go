@@ -220,6 +220,56 @@ func TestBrowserFunctional_ChangesSplitActionBranchDropdown(t *testing.T) {
 	})
 }
 
+func TestBrowserFunctional_ChangesSplitActionBranchSearch(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-branch-search", func(b *composerFocusCDP) {
+		b.waitFor("settings ready", `String(!!document.querySelector('[data-changes-settings-toggle]:enabled'))`, "true")
+		b.evaluate(`window.openVibelyJSON=async(mode,path,options)=>{
+			if(mode!=='git_branches')return fetch(path,options);
+			if(new URL(path,location.href).searchParams.get('page')==='1'){
+				return Response.json({branches:['main','topic.one-more','Topic.one','topicXone'],has_more:true});
+			}
+			await new Promise(resolve=>window.releaseBranches=resolve);
+			return Response.json({branches:['Topic.one','topic.one'],has_more:false});
+		};window.branchMenu=document.querySelector('#changes-split-settings .ov-changes-options');
+		window.branchSearch=branchMenu.querySelector('input');window.branchList=branchMenu.querySelector('[data-options]');'ready'`)
+		b.click(`[data-changes-settings-toggle]`)
+		b.click(`#changes-target-branch`)
+		b.waitFor("search focused while paging", `String(document.activeElement===branchSearch && !!window.releaseBranches)`, "true")
+		b.pressMenuKey("Tab", 9)
+		b.waitFor("Tab enters the results", `String(document.activeElement===branchList.firstElementChild)`, "true")
+		for _, event := range []string{"keyDown", "keyUp"} {
+			b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": 8}, nil)
+		}
+		b.waitFor("Shift+Tab returns to branch search", `String(document.activeElement===branchSearch)`, "true")
+		b.typeText("topic.one")
+		b.waitFor("literal matches without a case-sensitive exact match", `String(branchList.childElementCount===2 && !branchList.querySelector('[data-active]'))`, "true")
+		b.pressMenuKey("Enter", 13)
+		b.waitFor("Enter waits for remaining pages", `String(document.activeElement===branchSearch && document.querySelector('[data-changes-branch]').value==='main')`, "true")
+		b.pressMenuKey("ArrowUp", 38)
+		b.waitFor("wrap to last available branch", `document.activeElement.value`, "Topic.one")
+		b.evaluate(`releaseBranches();'released'`)
+		b.waitFor("next page preserves focus and query without duplicates", `String(branchList.childElementCount===3 && document.activeElement.value==='Topic.one' && branchSearch.value==='topic.one')`, "true")
+		b.pressMenuKey("ArrowDown", 40)
+		b.waitFor("new result is keyboard accessible", `String(document.activeElement===branchList.lastElementChild)`, "true")
+		b.pressMenuKey("ArrowDown", 40)
+		b.waitFor("wrap to search restores exact highlight", `String(document.activeElement===branchSearch && branchList.querySelector('[data-active]')?.value==='topic.one')`, "true")
+		b.pressMenuKey("Enter", 13)
+		b.waitFor("exact branch selected", `String(document.activeElement.id==='changes-target-branch' && document.querySelector('[data-changes-branch]').value==='topic.one')`, "true")
+		b.click(`#changes-target-repo`)
+		b.waitFor("repository picker clears hidden search and focuses selection", `String(!branchSearch.value && !branchSearch.checkVisibility() && document.activeElement===branchList.querySelector('[aria-pressed="true"]'))`, "true")
+		b.pressMenuKey("ArrowUp", 38)
+		b.waitFor("hidden search skipped on wrap", `String(document.activeElement===branchList.lastElementChild)`, "true")
+		b.pressMenuKey("Tab", 9)
+		b.waitFor("Tab out closes options", `String(branchMenu.hidden && !branchMenu.contains(document.activeElement))`, "true")
+		b.click(`#changes-target-repo`)
+		b.pressMenuKey("Escape", 27)
+		b.waitFor("Escape returns to parent menu", `String(document.activeElement.id==='changes-target-repo' && branchMenu.hidden && document.querySelector('#changes-split-settings').matches(':popover-open'))`, "true")
+	})
+}
+
 func TestBrowserFunctional_ChangesSplitActionRunningSettings(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, surface := range []string{"toolbar", "composer"} {
@@ -319,7 +369,9 @@ func TestBrowserFunctional_ChangesSplitActionInitialLoadingDisabled(t *testing.T
  const el=document.querySelector('[data-changes-primary]'), toggle=document.querySelector('[data-changes-settings-toggle]');
  const shimmer=el.querySelector('.composer-action-skeleton');
  return String(document.querySelector('[data-changes-split]')!==window.oldSplit&&typeof window.releaseSettings==='function'&&
-  shimmer?.getBoundingClientRect().width>0&&getComputedStyle(shimmer).backgroundImage.includes('gradient')&&
+  shimmer?.matches('[role="status"][aria-label="Loading Git action"]')&&getComputedStyle(shimmer).visibility==='visible'&&
+  shimmer.getBoundingClientRect().width>0&&getComputedStyle(el.parentElement,'::after').backgroundImage.includes('gradient')&&
+  Math.abs(parseFloat(getComputedStyle(el.parentElement,'::after').width)-el.parentElement.clientWidth)<1&&
   getComputedStyle(toggle.querySelector('svg')).visibility==='hidden'&&el.disabled&&toggle.disabled&&
   el.getAttribute('aria-disabled')==='true'&&el.getAttribute('aria-busy')==='true'&&
   getComputedStyle(el).backgroundColor===getComputedStyle(toggle).backgroundColor);

@@ -23,6 +23,9 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 	release := make(chan struct{})
 	var once sync.Once
 	var history atomic.Bool
+	waiting := make(chan struct{}, 1)
+	resume := make(chan struct{})
+	var hold atomic.Bool
 	unblock := func() { once.Do(func() { close(release) }) }
 	defer unblock()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +57,14 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 					return
 				}
 				if history.Load() && r.URL.Query().Get("project_id") == "local-one" {
+					if hold.Swap(false) {
+						waiting <- struct{}{}
+						select {
+						case <-resume:
+						case <-r.Context().Done():
+							return
+						}
+					}
 					executions := []models.Execution{{ID: "exec-1", Status: models.ExecCompleted, PromptSent: "Hello", Output: "New reply"}}
 					_ = ChatContent(nil, executions, "local-one", nil, nil, nil, false, false, 20).Render(ctx, w)
 					return
@@ -74,7 +85,7 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 	}))
 	defer func() { unblock(); server.Close() }()
 	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+"/chat?project_id="+groupID, "chat-dither-ready", func(b *composerFocusCDP) {
-		b.waitFor("composer resolving", `String(document.getElementById('shared-chat-composer')?.style.display==='none' && document.querySelector('[data-thread-empty-stage]')?._ovInit===true)`, "true")
+		b.waitFor("composer resolving", `String(document.getElementById('shared-chat-composer')?.inert && !!document.getElementById('shared-chat-form').offsetWidth && document.querySelector('[data-thread-empty-stage]')?._ovInit===true)`, "true")
 		// Let the avatar load and animation frames run while the conversation lookup is held.
 		b.evaluateAwait(`(async function(){var image=new Image();image.src=document.querySelector('[data-thread-empty-stage]').dataset.src;await image.decode();await new Promise(resolve=>setTimeout(resolve,250));return 'ready';})()`)
 		if got := b.evaluate(`String(ditherFrames.length)`); got != "0" {
@@ -101,20 +112,18 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 
 		// Hold the refresh while the user starts a draft in the restored composer.
 		history.Store(true)
-		b.evaluate(`window.originalFetch=window.fetch;window.fetch=async function(url,options){
-            const response=await originalFetch(url,options);
-            if(String(url)==='/chat?project_id=local-one') {
-                window.fetch=originalFetch;
-                await new Promise(resolve=>window.releaseChat=resolve);
-            }
-            return response;
-        };'ready'`)
+		hold.Store(true)
 		returnFromSettings()
-		b.waitFor("background conversation lookup", `typeof window.releaseChat`, "function")
+		select {
+		case <-waiting:
+		case <-b.ctx.Done():
+			t.Fatal("background lookup missing")
+		}
 		checkComposer("")
 		b.evaluate(`document.getElementById('shared-chat-input').focus();'focused'`)
 		b.typeText("Keep this draft")
-		b.evaluateAwait(`(async()=>{releaseChat();await new Promise(resolve=>setTimeout(resolve,200));return 'done'})()`)
+		close(resume)
+		b.evaluateAwait(`(async()=>{await new Promise(resolve=>setTimeout(resolve,200));return 'done'})()`)
 		checkComposer("Keep this draft")
 		returnFromSettings()
 		checkComposer("Keep this draft")

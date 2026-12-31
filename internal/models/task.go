@@ -273,6 +273,10 @@ type Task struct {
 	StartsNewContext         bool         `json:"-"`                               // Runtime-only: this dispatch starts a new model replay context
 	CreatedAt                time.Time    `json:"created_at"`
 	UpdatedAt                time.Time    `json:"updated_at"`
+	ArchivedAt               *time.Time   `json:"archived_at,omitempty"`
+	TrashedAt                *time.Time   `json:"trashed_at,omitempty"`
+	RestoredActive           bool         `json:"restored_active,omitempty"`
+	Pinned                   bool         `json:"pinned,omitempty"`
 	CompletedAt              *time.Time   `json:"completed_at,omitempty"`
 }
 
@@ -295,7 +299,10 @@ func TaskIsUserCancellable(task *Task) bool {
 	if task == nil {
 		return false
 	}
-	return task.Status == StatusRunning || task.Status == StatusQueued || (task.Status == StatusPending && task.Category == CategoryActive) || (task.SwarmRole == SwarmRoleParent && task.Status == StatusBlocked && task.Category == CategoryActive)
+	if task.Status == StatusPending {
+		return task.Category == CategoryActive || (task.Category == CategoryScheduled && (task.WorkerCapacityQueued || task.AutomationCapacityQueued))
+	}
+	return task.Status == StatusRunning || task.Status == StatusQueued || (task.SwarmRole == SwarmRoleParent && task.Status == StatusBlocked && task.Category == CategoryActive)
 }
 
 // ChainConfiguration defines the chaining behavior for tasks
@@ -364,4 +371,33 @@ func (t Task) LegacySwarmParent() bool {
 }
 func (t Task) ReservesWorkerSlot() bool {
 	return t.Status == StatusRunning || t.Status == StatusQueued || (t.Status == StatusPending && t.Category == CategoryActive)
+}
+
+func (t Task) Hidden() bool { return t.ArchivedAt != nil || t.TrashedAt != nil }
+
+// These locations are derived from timestamps and never stored in category.
+const (
+	LocationArchive TaskCategory = "archive"
+	LocationTrash   TaskCategory = "trash"
+)
+
+func (t *Task) Location() TaskCategory {
+	if t.TrashedAt != nil {
+		return LocationTrash
+	}
+	if t.ArchivedAt != nil {
+		return LocationArchive
+	}
+	return t.Category
+}
+
+func (t *Task) DetailCategories(hasSchedule bool) []TaskCategory {
+	if t.ID == "" {
+		return SelectableCategories
+	}
+	categories := []TaskCategory{CategoryActive, CategoryBacklog, CategoryCompleted}
+	if hasSchedule {
+		categories = []TaskCategory{CategoryScheduled}
+	}
+	return append(categories, LocationArchive, LocationTrash)
 }

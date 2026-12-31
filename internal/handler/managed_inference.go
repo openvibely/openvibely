@@ -60,7 +60,7 @@ func (h *Handler) ManagedInferenceAccount(c echo.Context) error {
 
 // Shared by the model settings page and the account usage scheduler.
 func (h *Handler) managedInferenceBalance(ctx context.Context, agent *models.LLMConfig) (map[string]any, error) {
-	return h.managedInferenceBalanceWithClient(ctx, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+	return h.managedInferenceBalanceWithClient(ctx, agent, llmcustomauth.NewHTTPClient(10*time.Second))
 }
 
 func (h *Handler) managedInferenceBalanceWithClient(ctx context.Context, agent *models.LLMConfig, client *http.Client) (map[string]any, error) {

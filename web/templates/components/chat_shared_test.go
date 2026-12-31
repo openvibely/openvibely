@@ -1906,7 +1906,7 @@ func TestChatInputForm_MobileControlsStayContained(t *testing.T) {
 	if !strings.Contains(content, formClass) {
 		t.Fatalf("chat composer shell should fill the shadow gutter without clipping; missing %q", formClass)
 	}
-	if !strings.Contains(content, `var form = wrapper ? wrapper.querySelector('form.chat-input-container') : null;`) {
+	if !strings.Contains(content, `form = form || (wrapper ? wrapper.querySelector('form.chat-input-container') : null);`) {
 		t.Fatal("chat composer script must find the nested form inside the shadow gutter wrapper")
 	}
 	if strings.Contains(content, `chat-input-container rounded-xl p-4 relative w-full`) {
@@ -2410,8 +2410,10 @@ func TestChatInputForm_PersistsPendingAttachmentsAcrossNavigation(t *testing.T) 
 		"document.body.addEventListener('htmx:beforeHistorySave'",
 		"document.querySelectorAll('form[data-attachment-state-key]').forEach(function(restoredForm)",
 		"window.saveChatPendingAttachmentState(form);",
-		"delete window._chatPendingAttachmentStates[attachmentStateKey];",
-		"sessionStorage.removeItem(workspacePrefix + attachmentStateKey);",
+		"if (attachmentStateKey) forgetAttachments(attachmentStateKey);",
+		"function forgetAttachments(key)",
+		"delete window._chatPendingAttachmentStates[key];",
+		"sessionStorage.removeItem(workspacePrefix + key);",
 	} {
 		if !strings.Contains(content, required) {
 			t.Fatalf("pending attachment navigation persistence is missing %q", required)

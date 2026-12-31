@@ -15,6 +15,7 @@
     (scope || document).querySelectorAll('[data-chat-input-request-id]').forEach(function(card) {
       if (card._chatInputInitialized) return;
       card._chatInputInitialized = true;
+      card.querySelectorAll('[data-project-picker]').forEach(projectSearchMenu);
       showChatInputQuestion(card, applyChatInputDraft(card));
     });
   }
@@ -129,12 +130,12 @@
     if (!card || !fieldset || card.getAttribute('data-completed') === 'true' || card.getAttribute('data-submitted') === 'true') return;
     var isCustom = button.hasAttribute('data-chat-input-custom-option');
     markChatInputSelection(fieldset, button);
-                            if (fieldset.dataset.chatInputQuestionKind === 'projects') {
-                                showChatInputQuestion(card, Number(card.dataset.currentQuestionIndex || 0));
-                                if (button.dataset.optionLabel === 'Specific projects') { fieldset.querySelector('[data-project-search]').focus(); projectSearchMenu(fieldset.querySelector('[data-project-picker]')).open(); }
-                                return;
-                            }
-                            var status = card.querySelector('[role="status"]');
+    if (fieldset.dataset.chatInputQuestionKind === 'projects') {
+      showChatInputQuestion(card, Number(card.dataset.currentQuestionIndex || 0));
+      if (button.dataset.optionLabel === 'Specific projects') projectSearchMenu(fieldset.querySelector('[data-project-picker]')).open();
+      return;
+    }
+    var status = card.querySelector('[role="status"]');
     if (status) status.classList.add('hidden');
     showChatInputQuestion(card, Number(card.getAttribute('data-current-question-index') || 0));
     if (isCustom) {
@@ -291,48 +292,64 @@ function submitChatInputRequest(button, overrideAnswers) {
 	});
 }
 
+  const projectSearchMenus = new WeakMap();
+  function projectSearchMenu(picker) {
+    if (projectSearchMenus.has(picker)) return projectSearchMenus.get(picker);
+    const search = picker.querySelector('[data-project-search]');
+    const list = picker.querySelector('[data-project-results]');
+    const ui = window.ovMenuController.searchable({
+      search, list, options: () => list.querySelectorAll('[data-project-choice]'),
+      empty: list.querySelector('[data-project-empty]'),
+    });
+    const filter = () => ui.filter(button => button.dataset.projectName);
+    const menu = window.ovMenuController.create({
+      trigger: search, panels: [picker],
+      isOpen: () => !list.closest('[hidden], .hidden'),
+      open(event) {
+        list.classList.remove('hidden');
+        // Typing into the still-focused field after dismissal starts a search.
+        ui.open({reset: event?.type !== 'input'});
+        filter();
+      },
+      escape() { search.value = ''; },
+      close: () => list.classList.add('hidden'),
+    });
+    search.addEventListener('click', menu.open);
+    search.addEventListener('input', event => menu.isOpen() ? filter() : menu.open(event));
+    picker.addEventListener('keydown', event => {
+      if (event.target !== search && !list.contains(event.target)) return;
+      if (!menu.isOpen()) {
+        if (event.isComposing || event.keyCode === 229 || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        menu.open(event);
+      }
+      ui.keydown(event);
+    });
+    projectSearchMenus.set(picker, menu);
+    return menu;
+  }
+
   function bindChatInputRequestControls() {
-  if (!window._chatInputRequestClickBound) {
+    if (window._chatInputRequestClickBound) return;
     window._chatInputRequestClickBound = true;
-                            const projectSearchMenus=new WeakMap();
-                            window.projectSearchMenu=function(picker) {
-                                let menu=projectSearchMenus.get(picker);
-                                if(!menu) {
-                                    const results=picker.querySelector('[data-project-results]');
-                                    menu=window.ovMenuController.create({trigger:()=>picker.querySelector('[data-project-search]'),panels:[picker],isOpen:()=>!results.classList.contains('hidden')&&!picker.closest('[hidden],.hidden'),open:()=>results.classList.remove('hidden'),close:()=>results.classList.add('hidden')});
-                                    projectSearchMenus.set(picker,menu);
-                                }
-                                return menu;
-                            };
-                            document.body.addEventListener('click',function(event) {
-                                if(event.target.matches('[data-project-search]'))projectSearchMenu(event.target.closest('[data-project-picker]')).open(event);
-                            });
-                            document.body.addEventListener('keydown',function(event) {
-                                if(event.target.matches('[data-project-search]') && event.key==='ArrowDown') {event.preventDefault();projectSearchMenu(event.target.closest('[data-project-picker]')).open(event);}
-                            });
-                            document.body.addEventListener('input', function(event) {
-                                if (!event.target.matches('[data-project-search]')) return;
-                                var picker = event.target.closest('[data-project-picker]'), query = event.target.value.toLowerCase().trim(), count = 0;
-                                projectSearchMenu(picker).open();
-                                picker.querySelectorAll('[data-project-choice]').forEach(function(button) { var match = button.dataset.projectName.toLowerCase().includes(query); button.classList.toggle('hidden', !match); if (match) count++; });
-                                picker.querySelector('[data-project-empty]').classList.toggle('hidden', count !== 0);
-                            });
-                            document.body.addEventListener('click', function(event) {
-                                var choice = event.target.closest('[data-project-choice], [data-project-remove]');
-                                if (choice) {
-                                    event.preventDefault();
-                                    var group = choice.closest('[data-chat-input-question-id]'), card = group.closest('[data-chat-input-request-id]');
-                                    if (card.dataset.submitted === 'true' || card.dataset.completed === 'true') return;
-                                    var id = choice.dataset.projectChoice || choice.dataset.projectRemove;
-                                    var button = Array.from(group.querySelectorAll('[data-project-choice]')).find(function(button) { return button.dataset.projectChoice === id; });
-                                    button.setAttribute('aria-pressed', String(!choice.dataset.projectRemove && button.getAttribute('aria-pressed') !== 'true'));
-                                    renderProjectQuestionChips(group);
-                                    showChatInputQuestion(card, Number(card.dataset.currentQuestionIndex || 0));
-                                    group.querySelector('[data-project-search]').focus();
-                                    projectSearchMenu(group.querySelector('[data-project-picker]')).open();
-                                    return;
-                                }
-                                var navigationButton = event.target && event.target.closest ? event.target.closest('[data-chat-input-nav]') : null;
+    document.body.addEventListener('click', function(event) {
+      const choice = event.target.closest('[data-project-choice], [data-project-remove]');
+      if (choice) {
+        event.preventDefault();
+        const group = choice.closest('[data-chat-input-question-id]');
+        const card = group.closest('[data-chat-input-request-id]');
+        if (card.dataset.submitted === 'true' || card.dataset.completed === 'true') return;
+        const button = choice.dataset.projectRemove
+          ? Array.from(group.querySelectorAll('[data-project-choice]')).find(row => row.dataset.projectChoice === choice.dataset.projectRemove)
+          : choice;
+        button.setAttribute('aria-pressed', String(button === choice && button.getAttribute('aria-pressed') !== 'true'));
+        renderProjectQuestionChips(group);
+        showChatInputQuestion(card, Number(card.dataset.currentQuestionIndex || 0));
+        const menu = projectSearchMenu(group.querySelector('[data-project-picker]'));
+        menu.open();
+        menu.trigger().focus();
+        return;
+      }
+      var navigationButton = event.target.closest('[data-chat-input-nav]');
       if (navigationButton) {
         event.preventDefault();
         navigateChatInputRequest(navigationButton);
@@ -355,7 +372,6 @@ function submitChatInputRequest(button, overrideAnswers) {
       var card = input.closest('[data-chat-input-request-id]');
       if (card) showChatInputQuestion(card, Number(card.getAttribute('data-current-question-index') || 0));
     });
-  }
   }
   if (document.body) bindChatInputRequestControls();
   else document.addEventListener('DOMContentLoaded', bindChatInputRequestControls);

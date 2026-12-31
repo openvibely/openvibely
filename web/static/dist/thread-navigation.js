@@ -183,8 +183,9 @@
             restore() {
                 main.append(...slot.childNodes);
                 host.remove();
+                main.querySelector('#chat-page-root, #shared-chat-root')?._resumeChat?.();
                 restorePositions(main);
-                window._initThreadStreaming?.();
+                if (!main.querySelector('#chat-page-root')) window._initThreadStreaming?.();
                 main.querySelectorAll('[data-task-workspace-root]').forEach(root => root.dispatchEvent(new Event('task-pane-visibility')));
             },
             dispose() {
@@ -209,21 +210,65 @@
             drop(id);
         }
     }
+    // A shared empty draft belongs to a specific copy, never the unresolved
+    // workspace URL. Fresh workspace visits must still follow the latest preference.
+    function chatKey(main, destination) {
+        const view = main.querySelector(':scope > #chat-page-root, :scope > #shared-chat-root');
+        if (!view || (!destination && view.hasAttribute('data-chat-resolving'))) return null;
+        const url = new URL('/chat', location.origin);
+        url.searchParams.set('project_id', view.dataset.projectId);
+        if (view.id === 'shared-chat-root') {
+            const project = destination || view.querySelector('#shared-chat-project')?.value;
+            if (!project) return null;
+            url.searchParams.set('chat_project', project);
+        }
+        return key(url);
+    }
+    // The generic Chat URL has no owner until the destination check finishes.
+    window.restoreEmptyChat = function(root, destination) {
+        const main = root.parentElement;
+        if (main?.id !== 'main-content') return false;
+        const id = chatKey(main, destination);
+        trimRendered();
+        const page = rendered.get(id);
+        if (!page) return false;
+        const resolving = root.hasAttribute('data-chat-resolving');
+        if (resolving && page.sharedForm?.dataset.destinationAttachmentsPending !== 'true') {
+            // Reuse the owner of a restored upload so clearing it also clears the
+            // form Back would restore. Otherwise wait for the conversation lookup.
+            const session = root.querySelector('[name=attachment_session_id]')?.value;
+            if (!session || page.sharedForm?.elements.attachment_session_id?.value !== session) return false;
+        }
+        rendered.delete(id);
+        if (destination && !resolving) parkOutgoing(main);
+        htmx.swap(main, '', {swapStyle:'innerHTML', settleDelay:0});
+        page.restore();
+        window.openVibelyRequestComposerFocus?.({root:main, reason:'history-restore', force:true});
+        return true;
+    };
     function parkOutgoing(main, saveHistory = false) {
         if (main.querySelector(':scope > [data-workspace-tab-host]')) {
             if (saveHistory) keepOutgoingHistory(main);
             window.parkWorkspaceTabs?.(main, park);
             return;
         }
-        const view = main.querySelector('#task-thread-view');
-        const id = key(activeURL);
-        if (!view || !id || window.openVibelyTaskTabs?.ownsPane?.(view.dataset.taskId) || new URL(id, location.href).pathname !== '/tasks/' + encodeURIComponent(view.dataset.taskId) ||
+        const chat = chatKey(main);
+        const view = chat ? main.querySelector('#chat-page-root, #shared-chat-root') : main.querySelector('#task-thread-view');
+        const id = chat || key(activeURL);
+        if (!view || !id || (!chat && (window.openVibelyTaskTabs?.ownsPane?.(view.dataset.taskId) || new URL(id, location.href).pathname !== '/tasks/' + encodeURIComponent(view.dataset.taskId))) ||
             invalidatedViews.has(view) || view.closest('#settings-retained-workspace') ||
             main.querySelector('[data-transcript-hydrating], [data-prompt-history], dialog[open], [aria-busy=true].chat-input-container')) return;
+        if (view.id === 'chat-page-root') {
+            window.saveChatTranscriptScrollState?.('chat-scroll-' + view.dataset.projectId, view.querySelector('#chat-messages'), window._chatPageTracker);
+            window.saveChatDraftState?.(view);
+        } else if (chat) save(main);
         if (saveHistory) keepOutgoingHistory(main);
         drop(id);
-        const threadKey = cache?.threadKey(view.dataset.projectId, view.dataset.taskId) || id;
-        rendered.set(id, {...park(main), threadKey, time:Date.now()});
+        const project = view.querySelector('#shared-chat-project')?.value || view.dataset.projectId;
+        const threadKey = cache?.threadKey(project, chat ? 'chat' : view.dataset.taskId) || id;
+        const sharedForm = view.querySelector('#shared-chat-form');
+        const chatPicker = view.querySelector('#chat-form-project-select');
+        rendered.set(id, {...park(main), sharedForm, chatPicker, threadKey, time:Date.now()});
         trimRendered();
     }
     setInterval(trimRendered, 60000);
@@ -237,18 +282,114 @@
         rendered.forEach((_, id) => drop(id));
         window.openVibelyTaskTabs?.clearInactive?.();
     };
+    // A parked form may finish a move after history captured its pending upload.
+    // A completed move changes the owner even if the user later removes the file.
+    function handoffKey(group, source) {
+        return (window.openVibelyWorkspacePrefix || '') + 'chat-handoff-' + JSON.stringify([group, source]);
+    }
+    window.rememberChatHandoff = function(form, source, project, sessionID) {
+        const group = form.closest('#shared-chat-root')?.dataset.projectId;
+        const slot = form.closest('[data-retained-thread]');
+        if (!group || !source || !sessionID || !slot) return;
+        try { sessionStorage.setItem(handoffKey(group, source), JSON.stringify({project, sessionID})); } catch (_) { return; }
+        if (source !== project) {
+            const id = chatKey(slot, source);
+            entries.delete(id);
+            drop(id);
+        }
+    };
+    function takeChatHandoff(target) {
+        const source = target.searchParams.get('chat_project');
+        if (!source) return;
+        const key = handoffKey(target.searchParams.get('project_id'), source);
+        try {
+            const move = JSON.parse(sessionStorage.getItem(key));
+            if (!move) return;
+            sessionStorage.removeItem(key);
+            const prefix = (window.openVibelyWorkspacePrefix || '') + 'openvibely-chat-attachments-';
+            if (source !== move.project && (sessionStorage.getItem(prefix + source) ||
+                window.ovThreadDrafts?.read(window.ovThreadDrafts.chat(source)))) return source;
+            if (source !== move.project) return move.project;
+            const saved = JSON.parse(sessionStorage.getItem(prefix + move.project));
+            if (saved?.sessionID === move.sessionID) return move.project;
+        } catch (_) {}
+    }
+    // HTMX has saved the outgoing history entry by this point. Prefer its
+    // live counterpart even if the session-storage copy has been evicted.
+    function restoreChatHistory(event) {
+        const {historyElt:main, path} = event.detail;
+        if (event.defaultPrevented || main?.id !== 'main-content') return;
+        const id = key(path);
+        const target = new URL(path, location.href);
+        const chat = id && target.pathname === '/chat';
+        if (chat) { forgetExpired(); trimRendered(); }
+        const owner = chat && takeChatHandoff(target);
+        if (owner) target.searchParams.set('chat_project', owner);
+        const pageID = owner ? key(target) : id;
+        const page = chat && rendered.get(pageID);
+        if (owner && !page) {
+            // Rebuild from the saved draft, never from the in-flight HTML snapshot.
+            event.preventDefault();
+            entries.delete(id);
+            const next = target.pathname + target.search + location.hash;
+            window.openVibelyNavigate(next, next, undefined, undefined, {replaceHistory:true})
+                .catch(error => { if (error.name !== 'AbortError') window.showToast?.('Could not restore Chat.', 'error'); });
+            return;
+        }
+        const entry = chat && (target.searchParams.has('chat_project') || event.type === 'htmx:historyCacheMiss') && entries.get(pageID);
+        if (!page && !entry) {
+            if (event.type !== 'htmx:historyCacheMiss' && chatKey(main)) parkOutgoing(main);
+            return;
+        }
+        event.preventDefault();
+        if (page) rendered.delete(pageID);
+        if (chatKey(main) || main.querySelector(':scope > [data-workspace-tab-host]')) parkOutgoing(main);
+        restoringEntry = entry || page;
+        try {
+            htmx.swap(main, page ? '' : entry.html, {swapStyle:'innerHTML', settleDelay:0});
+            page?.restore();
+        } finally { restoringEntry = null; }
+        // A transfer can change the draft owner while the live form is parked.
+        // Update only the entry being restored, preserving Forward navigation.
+        const restored = page && target.searchParams.has('chat_project') && chatKey(main);
+        if (restored && restored !== id) {
+            history.replaceState(history.state, '', restored + location.hash);
+            event.detail.path = restored;
+        }
+        try { sessionStorage.setItem('htmx-current-path-for-history', event.detail.path); } catch (_) {}
+        htmx.trigger(document.body, 'htmx:historyRestore', event.detail);
+    }
+    document.addEventListener('htmx:historyCacheHit', restoreChatHistory);
+    document.addEventListener('htmx:historyCacheMiss', restoreChatHistory);
+    document.addEventListener('htmx:historyCacheMissLoad', event => {
+        const main = event.detail.historyElt;
+        if (main?.id === 'main-content' && chatKey(main)) parkOutgoing(main);
+    });
     document.addEventListener('htmx:historyRestore', () => drop(key(location.href)));
-    document.addEventListener('workspace-task-removed', event => {
-        const task = event.detail?.task_id;
+    // Scope by task path so project, aggregate, pane and origin URLs all
+    // expire together. Keep the mounted editor and its upload session intact.
+    function expireTaskPages(task, project) {
         if (!task) return;
         const path = '/tasks/' + encodeURIComponent(task);
+        const owner = project && cache?.threadKey(project, task);
         for (const id of new Set([...rendered.keys(), ...entries.keys()])) {
             if (new URL(id, location.href).pathname !== path) continue;
+            const saved = entries.get(id) || rendered.get(id);
+            if (owner && saved?.threadKey && owner !== saved.threadKey) continue;
             drop(id);
             entries.delete(id);
         }
         const view = document.getElementById('task-thread-view');
-        if (view?.dataset.taskId === task) invalidatedViews.add(view);
+        if (view?.dataset.taskId === task && (!project || view.dataset.projectId === project)) {
+            invalidatedViews.add(view);
+            view.setAttribute('hx-history', 'false');
+        }
+        if (pending?.cached && (!owner || pending.threadKey === owner) && new URL(pending.url, location.href).pathname === path) pending.superseded = true;
+    }
+    document.addEventListener('workspace-task-removed', event => expireTaskPages(event.detail?.task_id));
+    window.addEventListener('sse-task-event', event => {
+        const data = event.detail;
+        if (data?.type === 'task_board_updated' || data?.type === 'task_deleted') expireTaskPages(data.task_id, data.project_id);
     });
 
     window.openVibelyDisplayedURL = function () {
@@ -276,7 +417,7 @@
     function key(url) {
         if (window.openVibelyWorkspaceURL) url = window.openVibelyWorkspaceURL(url);
         const parsed = new URL(url, location.href);
-        if (parsed.origin !== location.origin) return null;
+        if (parsed.origin !== location.origin || parsed.pathname === '/tasks/archive') return null;
         if (parsed.pathname !== '/chat' && !/^\/tasks\/[^/]+$/.test(parsed.pathname)) return null;
         // Unscoped Chat URLs resolve through server-side current-project state.
         if (parsed.pathname === '/chat' && !parsed.searchParams.get('project_id')) return null;
@@ -341,14 +482,18 @@
         clearRefreshPreview?.();
         if (!pending && !historySnapshot) activeURL = location.pathname + location.search;
         const view = main.querySelector('#task-thread-view');
-        if (view && new URL(activeURL, location.href).pathname === '/tasks/' + encodeURIComponent(view.dataset.taskId)) { save(main); parkOutgoing(main); }
+        if (chatKey(main) || (view && new URL(activeURL, location.href).pathname === '/tasks/' + encodeURIComponent(view.dataset.taskId))) {
+            if (transcript(main)) save(main);
+            parkOutgoing(main);
+        }
         restoreSource(pending);
         pending = null;
         releaseHistorySnapshot();
     };
     function save(main) {
-        const id = key(activeURL);
-        const thread = transcript(main);
+        const shared = main.querySelector(':scope > #shared-chat-root');
+        const id = shared ? chatKey(main) : key(activeURL);
+        const thread = shared || transcript(main);
         if (!id || !thread || invalidatedViews.has(thread)) return;
         if (thread.querySelector('[data-prompt-history]')) { entries.delete(id); return; }
         // A half-rendered shell has no usable viewport. Keep the last complete
@@ -488,8 +633,8 @@
         let bytes = overhead;
         strings.forEach(text => { bytes += text.length * 2; });
         entries.delete(id);
-        const project = thread.getAttribute('data-project-id') || main.querySelector('[data-project-id]')?.getAttribute('data-project-id') || document.getElementById('project-selector')?.value || '';
-        const task = thread.id === 'chat-page-root' ? 'chat' : thread.getAttribute('data-task-id');
+        const project = shared?.querySelector('#shared-chat-project')?.value || thread.getAttribute('data-project-id') || main.querySelector('[data-project-id]')?.getAttribute('data-project-id') || document.getElementById('project-selector')?.value || '';
+        const task = shared || thread.id === 'chat-page-root' ? 'chat' : thread.getAttribute('data-task-id');
         if (cache || bytes <= maxBytes) entries.set(id, { html: html, sources: sources, virtual: virtual, bytes: bytes, time: Date.now(),
             threadKey: cache && task ? cache.threadKey(project, task) : id, executionIDs: Array.from(retained),
             runKeys: sources.filter(source => source.liveKey).map(source => source.liveKey) });
@@ -538,6 +683,26 @@
         detail.shouldSwap = true;
         setTimeout(() => target.remove(), 0);
     }
+    // The sidebar links to the workspace, while live conversations belong to
+    // individual copies. Resolve a warm link before HTMX chooses its request URL.
+    document.addEventListener('htmx:configRequest', ({detail}) => {
+        if (detail.verb !== 'get' || detail.elt?.dataset.navBase !== '/chat' || detail.target?.id !== 'main-content') return;
+        const url = new URL(detail.path, location.href);
+        const scope = url.searchParams.get('project_id');
+        const copies = window.openVibelySharedProjects?.[scope];
+        if (!copies || url.searchParams.has('chat_project')) return;
+        let selected;
+        try { selected = localStorage.getItem('ov.composer.destination.' + scope); } catch (_) { return; }
+        trimRendered();
+        for (const copy of copies) {
+            url.searchParams.set('project_id', copy);
+            const picker = rendered.get(key(url))?.chatPicker;
+            if (!picker || picker.dataset.destinationScope !== scope || (selected || picker.dataset.defaultDestination) !== copy) continue;
+            if (picker.form.dataset.destinationOffline === 'true') return;
+            detail.path = url.pathname + url.search;
+            return;
+        }
+    });
     window.showCachedThreadNavigation = function (detail) {
         if (detail.requestConfig?.verb !== 'get') return;
         const main = detail.target;
@@ -554,7 +719,7 @@
             if (view?.id === 'task-thread-view') detail.xhr.setRequestHeader('X-OpenVibely-Thread-Refresh', 'true');
             return true;
         }
-        if (!main.querySelector(':scope > [data-workspace-tab-host]')) save(main);
+        if (!main.querySelector(':scope > [data-workspace-tab-host], :scope > #shared-chat-root')) save(main);
         forgetExpired();
         trimRendered();
         const entry = id && entries.get(id);
@@ -588,12 +753,24 @@
             if (page) {
                 if (main.childNodes.length) htmx.swap(main, '', {swapStyle:'innerHTML', settleDelay:0});
                 page.restore();
-                window.openVibelyTaskWorkspaces?.activate(main.querySelector('[data-task-workspace-root]'));
+                const workspace = main.querySelector('[data-task-workspace-root]');
+                if (workspace) window.openVibelyTaskWorkspaces?.activate(workspace);
                 // An existing transcript has already been positioned. Skip fresh-open pinning.
                 swap._ovThreadRefresh = true;
                 htmx.trigger(main, 'htmx:afterSwap', swap);
-                const input = main.querySelector('#task-thread-form [name=message]');
-                input?.focus({preventScroll:true});
+                const chat = main.querySelector('#chat-page-root');
+                const editor = chat?.querySelector('#chat-form [name=message]');
+                if (editor) {
+                    // A fast refresh can cancel this request and preserve the editor.
+                    // Let afterSettle retry until focus or a user action consumes it.
+                    delete editor.dataset.composerFocusInitialized;
+                    window.openVibelyRequestComposerFocus?.({
+                        root: chat, reason: 'cached-chat',
+                        trigger: document.activeElement?.closest('[data-nav-base="/chat"]')
+                    });
+                } else {
+                    main.querySelector('#task-thread-form [name=message]')?.focus({preventScroll:true});
+                }
             } else {
                 htmx.swap(main, entry.html, {swapStyle:'innerHTML', settleDelay:0}, {eventInfo:swap});
             }
@@ -668,6 +845,7 @@
         view.setAttribute('hx-history', 'false');
         return cache.threadKey(view.dataset.projectId, view.dataset.taskId);
     }
+    window.releaseChatThread = project => invalidatePages(cache.threadKey(project, 'chat'));
     function invalidatePages(threadKey) {
         rendered.forEach((page, id) => { if (!threadKey || page.threadKey === threadKey) drop(id); });
         if (!threadKey) entries.clear();
@@ -725,6 +903,10 @@
     // its controllers. Settings owns a separate retained workspace.
     document.addEventListener('htmx:beforeSwap', event => {
         const detail = event.detail;
+        if (detail.xhr?._ovResolvingChat && detail.shouldSwap && !event.defaultPrevented && chatKey(detail.target)) {
+            parkOutgoing(detail.target, true);
+            return;
+        }
         if (!pending || pending.cached || pending.xhr !== detail.xhr || detail._ovCachedPreview ||
             detail.target?.id !== 'main-content' || !detail.shouldSwap || detail.xhr.status !== 200 ||
             event.defaultPrevented ||

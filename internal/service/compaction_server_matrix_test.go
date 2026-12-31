@@ -100,7 +100,6 @@ func compactionUserImage(body map[string]any) (string, []byte, error) {
 }
 
 func runCompactionServerSummaryMatrix(t *testing.T, streamError bool) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderOpenAICompatible, models.ProviderGemini} {
 		if streamError && provider != models.ProviderOpenAICompatible {
 			continue

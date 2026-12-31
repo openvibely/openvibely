@@ -228,10 +228,10 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 		if authURL == "" || tokenEndpoint == "" {
 			return echo.NewHTTPError(http.StatusBadRequest, "custom OAuth authorize and token URLs are required")
 		}
-		if _, validateErr := llmcustomauth.ValidateEndpoint(authURL, cfg.AllowPrivateEndpoints); validateErr != nil {
+		if _, validateErr := llmcustomauth.ValidateEndpoint(authURL); validateErr != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, "invalid custom OAuth authorize URL: "+validateErr.Error())
 		}
-		if _, validateErr := llmcustomauth.ValidateEndpoint(tokenEndpoint, cfg.AllowPrivateEndpoints); validateErr != nil {
+		if _, validateErr := llmcustomauth.ValidateEndpoint(tokenEndpoint); validateErr != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, "invalid custom OAuth token URL: "+validateErr.Error())
 		}
 	} else if agent.Provider == models.ProviderGemini {
@@ -430,7 +430,7 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 	// Build the authorization URL
 	var authURLFull string
 	if agent.Provider == models.ProviderOpenAICompatible {
-		cfg, _ := llmcustomauth.ParseConfig(agent.CustomAuthConfigJSON)
+		cfg := customOAuthConfig
 		u, parseErr := url.Parse(authURL)
 		if parseErr != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, "invalid custom OAuth authorize URL")
@@ -947,10 +947,10 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 			req.Header.Set(name, value)
 		}
 	}
-	if _, err := llmcustomauth.ValidateEndpoint(flow.TokenURL, cfg.AllowPrivateEndpoints); err != nil {
+	if _, err := llmcustomauth.ValidateEndpoint(flow.TokenURL); err != nil {
 		return 0, fmt.Errorf("invalid custom OAuth token URL: %w", err)
 	}
-	customHTTPClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout, cfg.AllowPrivateEndpoints)
+	customHTTPClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout)
 	if h.managedAccountClient != nil && flow.TokenURL == managedinference.Origin+"/oauth/token" {
 		customHTTPClient = h.managedAccountClient
 	}
@@ -976,7 +976,7 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 		if err := h.ensureCustomOAuthFlowCurrent(ctx, flow); err != nil {
 			return 0, err
 		}
-		if _, err := llmcustomauth.ValidateEndpoint(cfg.ProfileURL, cfg.AllowPrivateEndpoints); err != nil {
+		if _, err := llmcustomauth.ValidateEndpoint(cfg.ProfileURL); err != nil {
 			return 0, fmt.Errorf("invalid custom OAuth profile URL: %w", err)
 		}
 		profileReq, reqErr := http.NewRequest(http.MethodGet, cfg.ProfileURL, nil)
