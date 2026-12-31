@@ -704,6 +704,67 @@ func TestFilterChatHistory_ExcludesMultipleRunning(t *testing.T) {
 	}
 }
 
+func TestProcessStreamingResponse_ChatFailureMessage(t *testing.T) {
+	limit := fmt.Errorf("adapter: %w", llmcontracts.NewCategorizedError(llmcontracts.ErrorOutputTokenLimitReached, "stream", errors.New("length")))
+	for _, tc := range []struct {
+		name   string
+		err    error
+		output string
+	}{
+		{"length without output", limit, ""},
+		{"length with partial output", limit, "First task created"},
+		{"unrelated error", errors.New("provider unavailable"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, configs := setupStreamingHandler(t)
+			mock := testutil.NewMockLLMCaller()
+			mock.Response, mock.TextOnly, mock.Err = tc.output, tc.output, tc.err
+			h.llmSvc.SetLLMCaller(mock)
+			agent := createAgent(t, configs)
+			project := createProject(t, h, "Chat failure")
+			task := createTask(t, h, project.ID, "Chat", func(task *models.Task) {
+				task.Category = models.CategoryChat
+				task.Status = models.StatusRunning
+				task.AgentID = &agent.ID
+			})
+			exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+				ex.Status = models.ExecRunning
+				ex.PromptSent = "Create two tasks sharing an API contract"
+			})
+			h.SetExecutionStreamHub(events.NewExecutionStreamHub())
+			sub, unsubscribe, err := h.executionStreamHub.Subscribe(exec.ID)
+			require.NoError(t, err)
+			defer unsubscribe()
+
+			h.processStreamingResponse(streamingResponseParams{
+				ExecID: exec.ID, TaskID: task.ID, ProjectID: project.ID,
+				Message: exec.PromptSent, Agent: *agent, ChatMode: models.ChatModeOrchestrate,
+			})
+
+			require.Equal(t, 1, mock.CallCount())
+			saved, err := h.execRepo.GetByID(targetOwnerContext(t), exec.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecFailed, saved.Status)
+			require.Equal(t, tc.output, saved.Output)
+			require.Equal(t, exec.PromptSent, saved.PromptSent)
+			if tc.err == limit {
+				require.Contains(t, saved.ErrorMessage, "response length limit")
+				require.Contains(t, saved.ErrorMessage, "Check for any tasks")
+				require.Contains(t, saved.ErrorMessage, "retry with one smaller request")
+				require.NotContains(t, saved.ErrorMessage, "output_token_limit_reached")
+			} else {
+				require.Equal(t, tc.err.Error(), saved.ErrorMessage)
+			}
+			var terminal events.ExecutionStreamEvent
+			for len(sub) > 0 {
+				terminal = <-sub
+			}
+			require.Equal(t, events.ExecutionStreamError, terminal.Type)
+			require.Equal(t, saved.ErrorMessage, terminal.Error)
+		})
+	}
+}
+
 func TestProcessStreamingResponse_InteractiveChatAlreadyCancelledBeforeCallbackDoesNotCallModel(t *testing.T) {
 	h, _, llmConfigRepo := setupStreamingHandler(t)
 	ctx := targetOwnerContext(t)

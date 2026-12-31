@@ -1132,15 +1132,17 @@ modelLoop:
 		h.recordStreamingUsage(ctx, params, result, status, err.Error(), durationMs)
 		finalizeLifecycle(err, result.ChatContext)
 		applog.Infof("[handler] processStreamingResponse exec=%s task=%s LLM call failed after %dms: %v", params.ExecID, params.TaskID, durationMs, err)
-		// When max_tokens is hit, partial output is returned. Preserve it in the
-		// execution so the user can see what work was done before the limit.
+		errorMessage := err.Error()
+		if !params.IsTaskFollowup && llmcontracts.ErrorIs(err, llmcontracts.ErrorOutputTokenLimitReached) {
+			errorMessage = "The model reached its response length limit before finishing. Check for any tasks created or changes made. Then shorten your original prompt and retry with one smaller request."
+		}
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			h.completeWithCancellation(ctx, params.ExecID, params.TaskID, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
 		} else if output != "" {
-			applog.Infof("[handler] processStreamingResponse exec=%s max_tokens failure, preserving partial output (%d bytes)", params.ExecID, len(output))
-			h.completeWithFailureAndOutput(ctx, params.ExecID, params.TaskID, err.Error(), output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
+			applog.Infof("[handler] processStreamingResponse exec=%s preserving partial output (%d bytes)", params.ExecID, len(output))
+			h.completeWithFailureAndOutput(ctx, params.ExecID, params.TaskID, errorMessage, output, tokensUsed, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
 		} else {
-			h.completeWithFailure(ctx, params.ExecID, params.TaskID, err.Error(), durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
+			h.completeWithFailure(ctx, params.ExecID, params.TaskID, errorMessage, durationMs, params.TelegramInitialAckMessageID, params.ChannelReply)
 		}
 		h.finalizeStreamingTurn(params, output)
 		return
