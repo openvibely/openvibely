@@ -127,10 +127,10 @@ func NormalizeStandaloneSkillPackage(content, packageName, scope string) (*Skill
 		}, content, nil
 	}
 	var standard struct {
-		Name         string                  `yaml:"name"`
-		Description  string                  `yaml:"description"`
-		Kind         string                  `yaml:"kind"`
-		Enabled      *bool                   `yaml:"enabled"`
+		Name         string                 `yaml:"name"`
+		Description  string                 `yaml:"description"`
+		Kind         string                 `yaml:"kind"`
+		Enabled      *bool                  `yaml:"enabled"`
 		Dependencies []skilldeps.Dependency `yaml:"dependencies"`
 	}
 	if yamlErr := yaml.Unmarshal([]byte(front), &standard); yamlErr != nil {
@@ -549,6 +549,7 @@ func inferSkillName(packageName, content string) string {
 }
 
 func firstMarkdownParagraph(content string) string {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
 	for _, para := range strings.Split(strings.TrimSpace(content), "\n\n") {
 		para = strings.TrimSpace(para)
 		if para == "" || strings.HasPrefix(para, "#") {
