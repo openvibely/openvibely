@@ -1940,6 +1940,17 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			return
 		}
 		if splitMenu {
+			before := b.evaluate(`JSON.stringify(openVibelyTaskTabs.snapshot())`)
+			for _, modifiers := range []int{0, 8} {
+				b.evaluate(`document.querySelector('.workspace-paired-tab').focus();'focused'`)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "F10", "code": "F10", "windowsVirtualKeyCode": 121, "modifiers": 8}, nil)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "F10", "code": "F10", "windowsVirtualKeyCode": 121, "modifiers": 8}, nil)
+				b.waitFor("keyboard opens split menu", `String(!!document.activeElement.closest('[data-menu-open]') && document.querySelector('.workspace-paired-tab').getAttribute('aria-expanded')==='true')`, "true")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": modifiers}, nil)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": modifiers}, nil)
+				b.waitFor("Tab dismisses split menu", `String(!document.querySelector('[data-menu-open]') && document.querySelector('.workspace-paired-tab').getAttribute('aria-expanded')==='false' && !document.activeElement.closest('[role=menu]'))`, "true")
+				require.Equal(t, before, b.evaluate(`JSON.stringify(openVibelyTaskTabs.snapshot())`))
+			}
 			b.evaluate(`window.editor=document.createElement('div');editor.dataset.automationYamlBuilder='';editor.hasUnsavedAutomationChanges=()=>true;document.getElementById('main-content').appendChild(editor);'ready'`)
 			choose := func(label string) {
 				t.Helper()
