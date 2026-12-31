@@ -431,6 +431,53 @@ func TestChannelAccessRoutingUnchangedUnavailableRule(t *testing.T) {
 	}
 }
 
+func TestChannelAccessRoutingHiddenModelBrowser(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" || testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	h, e, repo, env := setupTestHandlerWithStores(t)
+	ctx := targetOwnerContext(t)
+	actor, _ := models.PrincipalFromContext(ctx)
+	project := createProject(t, h, "Studio").ID
+	db := env.ChannelConnections
+	r := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	r.ConfigureConnections(db, nil, db.Authorize)
+	h.SetChannelMessageRouter(r)
+	require.NoError(t, db.Save(ctx, channel.Connection{ID: "first", DisplayName: "first", Provider: "slack", Scope: "app", Account: "first", CredentialRef: "ref", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}, 0))
+	require.NoError(t, db.Assign(ctx, project, "first", true, false, 0))
+	hidden := &models.LLMConfig{Name: "Saved model", Provider: models.ProviderOpenAI, Model: "saved", AuthMethod: models.AuthMethodAPIKey, APIKey: "test-key"}
+	provider, err := repo.CreateProviderConnection(ctx, hidden, "Work")
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, provider.ID, []models.DiscoveredModel{{ID: hidden.Model, Visible: false}, {ID: "other", Visible: true}}, "live"))
+	base := strings.Split(permissionBrowserCommon, "click('Inbound');")[0]
+	for _, destination := range []string{"off", "chat"} {
+		t.Run(destination, func(t *testing.T) {
+			rows, _, err := r.ProjectChannels(ctx, project, nil, true)
+			require.NoError(t, err)
+			rows[0].Routes = []models.ChannelRule{
+				{Destination: destination, Priority: 2, Defaults: models.WebhookTaskDefaults{AgentID: hidden.ID}},
+				{Source: "C456", Destination: "task", Priority: 2},
+			}
+			_, _, err = r.ProjectChannels(ctx, project, rows, true)
+			require.NoError(t, err)
+			checkChannelEditorBrowser(t, chrome, e, actor, project, "/channels/routing", base+`
+ const field=(label,other)=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.querySelector('small').textContent===label && b.parentElement.textContent.includes('C456')===other);
+ const model=()=>Array.from(root.querySelectorAll('.cp-popup label')).find(l=>l.querySelector('span').textContent==='Model').querySelector('select');
+ field('Destination',false).click();click('Task');field('Task',false).click();
+ const saved=model().selectedOptions[0];
+ assert(saved.value==='`+hidden.ID+`' && saved.disabled && saved.text==='Saved model','wrong saved model label: '+saved.text);
+ click('Done');field('Task',true).click();
+ assert(!Array.from(model().options).some(o=>o.value===saved.value),'hidden model offered on another rule');
+ click('Done');click('Save changes');await wait(()=>q('[data-save]').hidden);`)
+			rows, _, err = r.ProjectChannels(ctx, project, nil, true)
+			require.NoError(t, err)
+			require.Equal(t, "task", rows[0].Routes[0].Destination)
+			require.Equal(t, hidden.ID, rows[0].Routes[0].Defaults.AgentID)
+		})
+	}
+}
+
 func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
