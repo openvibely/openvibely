@@ -24,12 +24,6 @@
         document.getElementById('ov-task-stream').content.querySelector('script')?.remove();
         paneTemplate = root;
     }
-    function showInspectorLayout(section) {
-        if (section.querySelector(':scope > [inert]')) return;
-        const template = document.getElementById('ov-inspector-' + section.dataset.deferredPanel);
-        if (template) section.replaceChildren(template.content.cloneNode(true));
-        else section.textContent = 'Loading…';
-    }
     function control(name) {
         return document.getElementById('ov-task-' + name).content.firstElementChild.cloneNode(true);
     }
@@ -269,7 +263,7 @@
         return !!exec && !!pane.element.querySelector('[data-execution-pair][data-exec-id="' + CSS.escape(exec) + '"]');
     }
     window.openVibelyTaskPaneHost = {
-        prepare, showInspectorLayout, showOpeningPickers, taskModelLabel,
+        prepare, showOpeningPickers, taskModelLabel,
         handlesLiveEvent(data, type) {
             if (executionQuestion(data, type)) return Array.from(notifications.values()).some(pane => matches(pane, data, type));
             const pane = notifications.get(data.task_id);
@@ -378,10 +372,9 @@
                     } catch (_) { return; }
                 }
                 const section = panel.querySelector('[data-deferred-panel="' + tab.dataset.tab + '"]');
-                tab.setAttribute('aria-selected', 'true');
                 tab.classList.add('tab-active');
                 section.classList.remove('hidden');
-                showInspectorLayout(section);
+                section.textContent = 'Loading…';
                 panel.hidden = false;
                 const layout = window.createSidePanel({root, panel, storageKey:'task-inspector-width'});
                 pane.releasePanel = () => {
@@ -389,7 +382,6 @@
                     panel.hidden = true;
                     section.textContent = '';
                     section.classList.add('hidden');
-                    tab.setAttribute('aria-selected', 'false');
                     tab.classList.remove('tab-active');
                 };
             }
