@@ -1013,6 +1013,7 @@ func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
             window.blockedDuringSwitch = originalForm._composerSendBlocked() && originalForm.querySelector('button[type=submit]').disabled;
             'selected'`)
 		b.waitFor("Cloud open", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
+		b.waitFor("Cloud navigation settled before Back", `String(!document.querySelector('.htmx-settling') && document.querySelector('#chat-form')?.dataset.destinationCatalogPending === 'false')`, "true")
 		b.evaluate(`history.back();'back'`)
 		b.waitFor("Local restored", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, "local-one")
 		require.Equal(t, "true", b.evaluate(`String(document.querySelector('#chat-form') !== originalForm && !document.querySelector('#chat-form').inert)`))
