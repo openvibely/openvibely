@@ -150,6 +150,34 @@ func taskRouteRejection(err error) string {
 	}
 }
 
+// ValidateChannelRouteSource checks the ID used for inbound matching without
+// contacting the provider. An empty source is the account's fallback rule.
+func ValidateChannelRouteSource(provider, source string) error {
+	if source == "" {
+		return nil
+	}
+	switch provider {
+	case "slack":
+		// Direct messages match the sender, not the D-prefixed conversation.
+		isChannel := slackNativeTargetPattern.MatchString(source) && !strings.HasPrefix(source, "D")
+		if !isChannel && !slackUserTargetPattern.MatchString(source) {
+			return errors.New("Enter a Slack channel ID (C or G) or a user ID (U) for direct messages.")
+		}
+	case "discord":
+		if !discordID(source) {
+			return errors.New("Enter a numeric Discord channel or user ID.")
+		}
+	case "telegram":
+		chat, topic, hasTopic := strings.Cut(source, ":")
+		if _, _, err := telegramDestination(chat, topic); err != nil || hasTopic && topic == "" {
+			return errors.New("Enter a numeric Telegram chat ID, optionally followed by a topic ID (e.g. -1001234567890:42).")
+		}
+	default:
+		return errors.New("This connection only supports the default routing source.")
+	}
+	return nil
+}
+
 // Return handled separately from successful handoff. A refused Task route
 // must never fall through to Chat.
 func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channel.Event) (bool, bool) {

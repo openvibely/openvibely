@@ -190,6 +190,9 @@ func TestChannelAccessRoutingBrowser(t *testing.T) {
  assert(!root.querySelector('input[aria-label="third"]'),'disabled rule');
  click('Add rule');click('first');
  const input=(selector,value)=>{const node=q('.cp-popup '+selector);node.value=value;node.dispatchEvent(new Event('input'))};
+ input('input','#bugs');click('Done');
+ assert(q('.cp-popup [role=alert]').textContent.includes('Slack channel ID'),'missing source validation');
+ assert(q('.cp-popup input').value==='#bugs' && q('[data-save]').hidden,'invalid source staged or input lost');
  input('input','C123');click('Done');
  const field=label=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.querySelector('small').textContent===label && b.parentElement.textContent.includes('C123'));
  field('Destination').click();click('Task');
@@ -276,6 +279,61 @@ func (tc *webhookTestContext) saveRoutingRule(t *testing.T, project string, row 
 	tc.echo.ServeHTTP(res, req)
 	require.Equal(t, want, res.Code, res.Body.String())
 	return res.Body.String()
+}
+
+func TestChannelAccessRoutingSourceIDs(t *testing.T) {
+	for _, test := range []struct {
+		provider       string
+		valid, invalid []string
+	}{
+		{"slack", []string{"C123", "G456", "U789"}, []string{"#bugs", "bugs", "D123", "C123!"}},
+		{"discord", []string{"123456789012345678"}, []string{"#bugs", "0", "0123", "-123", "18446744073709551616"}},
+		{"telegram", []string{"123", "-1001234567890", "-1001234567890:42"}, []string{"@mygroup", "0", "-012", "123:4", "-123:", "-123:0", "-123:2:3"}},
+	} {
+		t.Run(test.provider, func(t *testing.T) {
+			tc := newWebhookTestContext(t)
+			ctx := targetOwnerContext(t)
+			project := tc.CreateProject().WithName("Studio").Build().ID
+			db := tc.stores.ChannelConnections
+			r := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.stores.Settings)
+			r.ConfigureConnections(db, nil, db.Authorize)
+			tc.handler.SetChannelMessageRouter(r)
+			require.NoError(t, db.Save(ctx, channel.Connection{ID: "first", DisplayName: "first", Provider: test.provider, Scope: "app", Account: "first", CredentialRef: "ref", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}, 0))
+			require.NoError(t, db.Assign(ctx, project, "first", true, false, 0))
+			load := func() models.ChannelAccess {
+				rows, _, err := r.ProjectChannels(ctx, project, nil, true)
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				return rows[0]
+			}
+			row := load()
+			row.Routes = []models.ChannelRule{{Destination: "chat"}, {Destination: "off"}}
+			for i, source := range test.invalid {
+				row.Routes[1] = models.ChannelRule{Source: source, Destination: []string{"off", "chat", "task"}[i%3], Priority: 2}
+				require.Contains(t, tc.saveRoutingRule(t, project, row, 400), "ID", source)
+			}
+			row.Routes = row.Routes[:1]
+			for _, source := range test.valid {
+				row.Routes = append(row.Routes, models.ChannelRule{Source: source, Destination: "off"})
+			}
+			tc.saveRoutingRule(t, project, row, 200)
+			require.Equal(t, row.Routes, load().Routes)
+
+			// An old invalid source must not prevent editing another rule.
+			row = load()
+			row.Routes[1].Source = test.invalid[0]
+			_, _, err := r.ProjectChannels(ctx, project, []models.ChannelAccess{row}, true)
+			require.NoError(t, err)
+			row = load()
+			row.Routes[0].Destination = "off"
+			tc.saveRoutingRule(t, project, row, 200)
+			row = load()
+			row.Routes[1].Destination = "chat"
+			tc.saveRoutingRule(t, project, row, 400)
+			row.Routes[1].Source = test.valid[0]
+			tc.saveRoutingRule(t, project, row, 200)
+		})
+	}
 }
 
 func TestChannelAccessRoutingTaskWhitespace(t *testing.T) {

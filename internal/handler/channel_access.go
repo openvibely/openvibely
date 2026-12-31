@@ -46,19 +46,26 @@ func (h *Handler) channelAccess(c echo.Context) error {
 				seen := map[string]bool{}
 				for i := range a.Routes {
 					r := &a.Routes[i]
-					r.Source = strings.TrimSpace(r.Source)
-					if seen[r.Source] || len(r.Source) > 256 || r.Source != "" && !channel.IsBot(a.Provider) || r.Destination != "off" && r.Destination != "task" && (r.Destination != "chat" || a.Provider == "webhook") {
-						return echo.NewHTTPError(400, "Choose a unique source and a supported destination")
+					source := strings.TrimSpace(r.Source)
+					if seen[source] || len(source) > 256 || (source == "" && r.Source != "") {
+						return echo.NewHTTPError(400, "Choose a unique source ID")
 					}
-					seen[r.Source] = true
+					if r.Destination != "off" && r.Destination != "task" && (r.Destination != "chat" || a.Provider == "webhook") {
+						return echo.NewHTTPError(400, "Choose a supported destination")
+					}
+					r.Source = source
+					seen[source] = true
+					if reflect.DeepEqual(saved[routeKey{a.ID, source}], *r) {
+						continue
+					}
+					if err := service.ValidateChannelRouteSource(a.Provider, source); err != nil {
+						return echo.NewHTTPError(400, err.Error())
+					}
 					if r.Destination != "task" {
 						continue
 					}
 					if r.Priority < 1 || r.Priority > 4 || a.Provider != "webhook" && (r.Defaults.Swarm != nil || r.Defaults.DelegateWorkers) {
 						return echo.NewHTTPError(400, "Invalid task settings")
-					}
-					if reflect.DeepEqual(saved[routeKey{a.ID, r.Source}], *r) {
-						continue
 					}
 					r.Title = strings.TrimSpace(r.Title)
 					r.Prompt = strings.TrimSpace(r.Prompt)
