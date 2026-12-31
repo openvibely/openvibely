@@ -152,7 +152,7 @@ func TestBaseCardSearchHonorsServerRenderedInitialValue(t *testing.T) {
 		t.Fatalf("render base: %v", err)
 	}
 	html := buf.String()
-	start := strings.Index(html, "function cardSearchStorageKey")
+	start := strings.Index(html, "// Shared card search/filter helper.")
 	end := strings.Index(html[start:], "})();")
 	if start < 0 || end < 0 {
 		t.Fatal("could not extract card search helper")
