@@ -242,17 +242,17 @@
     var elt = event.detail && event.detail.elt;
     if (!elt || (elt.id !== 'task-thread-form' && elt.id !== 'chat-form' && elt.id !== 'shared-chat-form')) return;
     var stage = stageFor(elt);
-    if (stage) stage.hidden = true;
+    if (!stage || stage.hidden) return;
+    event.detail.xhr._ovEmptyStage = stage;
+    stage.hidden = true;
   });
   document.addEventListener('htmx:afterRequest', function(event) {
     var detail = event.detail || {};
-    var elt = detail.elt;
-    if (!elt || (elt.id !== 'task-thread-form' && elt.id !== 'chat-form' && elt.id !== 'shared-chat-form')) return;
     var xhr = detail.xhr;
-    // A 204 is the server's model-setup guard: nothing was sent.
-    if (detail.successful && xhr && xhr.status !== 204) return;
-    var stage = stageFor(elt);
-    if (!stage || !stage.isConnected) return;
+    // Live steering also returns 204. Only undo a hide made by this request.
+    var stage = xhr && xhr._ovEmptyStage;
+    if (!stage || !stage.isConnected || (detail.successful && xhr.status !== 204)) return;
+    if (host(stage).querySelector('[data-execution-pair], [data-thread-input-id], [data-chat-input-request-id]')) return;
     stage.hidden = false;
     if (stage._ovStart) stage._ovStart();
     else drawStatic(stage);
