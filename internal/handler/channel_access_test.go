@@ -208,6 +208,60 @@ func TestChannelAccessRoutingBrowser(t *testing.T) {
 	require.Equal(t, "develop", specific.Branch)
 }
 
+func TestChannelAccessRoutingBulkGitBrowser(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" || testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	h, e, _, env := setupTestHandlerWithStores(t)
+	project := createProject(t, h, "Studio").ID
+	actor := models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID}
+	ctx := models.WithPrincipal(context.Background(), actor)
+	db := env.ChannelConnections
+	r := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	r.ConfigureConnections(db, nil, db.Authorize)
+	h.SetChannelMessageRouter(r)
+	require.NoError(t, db.Save(ctx, channel.Connection{ID: "first", DisplayName: "first", Provider: "slack", Scope: "app", Account: "first", CredentialRef: "ref", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}, 0))
+	require.NoError(t, db.Assign(ctx, project, "first", true, false, 0))
+	rows, _, err := r.ProjectChannels(ctx, project, nil, true)
+	require.NoError(t, err)
+	defaults := models.WebhookTaskDefaults{Goal: "Tests pass", GitAutoTrigger: models.GitCompletion}
+	rows[0].Routes = []models.ChannelRule{
+		{Destination: "task", Priority: 2, Auto: models.GitCreatePR, Branch: "develop", Defaults: defaults},
+		{Source: "C123", Destination: "task", Priority: 2, Auto: models.GitMerge, Branch: "main", Defaults: defaults},
+	}
+	_, _, err = r.ProjectChannels(ctx, project, rows, true)
+	require.NoError(t, err)
+	base := strings.Split(permissionBrowserCommon, "click('Inbound');")[0]
+	checkChannelEditorBrowser(t, chrome, e, actor, project, "/channels/routing", base+`
+	 const selectAll=()=>q('input[aria-label="Select all"]').click();
+	 const draft=()=>JSON.parse(root.permissionDraftForCopy())[0].Routes;
+	 const setGoal=()=>{const trigger=q('.cp-popup select');trigger.value='goal_achieved';trigger.dispatchEvent(new Event('change'))};
+	 selectAll();click('Git');click('Done');
+	 assert(q('[data-save]').hidden,'Done changed mixed Git settings without an edit');
+	 click('Git');
+	 assert(!q('.cp-popup .btn-active'),'mixed actions shown as a single action');
+	 assert(q('.cp-popup input').value==='' && q('.cp-popup input').placeholder.includes('Mixed'),'mixed branches shown as a single branch');
+	 click('Auto-merge');click('Done');
+	 assert(draft().every(r=>r.Auto==='merge') && draft()[0].Branch==='develop' && draft()[1].Branch==='main','action edit changed targets');
+	 click('Cancel');
+	 Array.from(root.querySelectorAll('.cp-field')).find(b=>b.querySelector('small').textContent==='Git').click();setGoal();click('Done');
+	 selectAll();click('Git');
+	 assert(q('.cp-popup select').selectedOptions[0].text==='Mixed','mixed triggers shown as a single trigger');
+	 const target=q('.cp-popup input');target.value='release';target.dispatchEvent(new Event('input'));click('Done');
+	 assert(draft().every(r=>r.Branch==='release') && draft()[0].Auto==='create_pr' && draft()[1].Auto==='merge','target edit changed actions');
+	 assert(draft()[0].Defaults.git_auto_trigger==='goal_achieved' && draft()[1].Defaults.git_auto_trigger==='completion','target edit changed triggers');
+	 click('Cancel');selectAll();click('Git');setGoal();click('Done');click('Save changes');await wait(()=>q('[data-save]').hidden);`)
+	updated, _, err := r.ProjectChannels(ctx, project, nil, true)
+	require.NoError(t, err)
+	require.Len(t, updated[0].Routes, 2)
+	for i, rule := range updated[0].Routes {
+		require.Equal(t, models.GitGoal, rule.Defaults.GitAutoTrigger)
+		require.Equal(t, rows[0].Routes[i].Auto, rule.Auto)
+		require.Equal(t, rows[0].Routes[i].Branch, rule.Branch)
+	}
+}
+
 func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
