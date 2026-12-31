@@ -60,6 +60,9 @@ func (h *Handler) channelAccess(c echo.Context) error {
 					if reflect.DeepEqual(saved[routeKey{a.ID, r.Source}], *r) {
 						continue
 					}
+					r.Title = strings.TrimSpace(r.Title)
+					r.Prompt = strings.TrimSpace(r.Prompt)
+					r.Defaults.Goal = strings.TrimSpace(r.Defaults.Goal)
 					if err = h.validateWebhookModel(ctx, r.Defaults.AgentID); err != nil {
 						return echo.NewHTTPError(400, "Choose an available model")
 					}
