@@ -520,13 +520,7 @@
     const modes = { ...dest };
     if (list.some(({ a }) => a.Provider === "webhook")) delete modes.chat;
     menu(b, modes, list.length === 1 ? list[0].r.Destination : "", (v) => {
-      for (const { r } of list) {
-        r.Destination = v;
-        if (v !== "task") {
-          r.Auto = "off";
-          r.Branch = "";
-        }
-      }
+      for (const { r } of list) r.Destination = v;
     });
   }
   function canEditAccess(a) {
