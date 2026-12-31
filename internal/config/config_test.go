@@ -16,7 +16,7 @@ func TestResolveEnableLocalRepoPath(t *testing.T) {
 	}{
 		{name: "explicit true", explicit: "true", want: true},
 		{name: "explicit false", explicit: "false", want: false},
-		{name: "unset defaults false", explicit: "", want: false},
+		{name: "unset defaults true", explicit: "", want: true},
 		{name: "invalid defaults false", explicit: "maybe", want: false},
 		{name: "numeric true", explicit: "1", want: true},
 		{name: "numeric false", explicit: "0", want: false},
@@ -153,8 +153,8 @@ func TestLoadWithMode_ServerDefaults(t *testing.T) {
 	if filepath.Base(cfg.AppDataDir) != ".openvibely" {
 		t.Fatalf("expected server AppDataDir to default to ~/.openvibely-style path, got %s", cfg.AppDataDir)
 	}
-	if cfg.EnableLocalRepoPath {
-		t.Fatal("expected server default EnableLocalRepoPath=false")
+	if !cfg.EnableLocalRepoPath {
+		t.Fatal("expected server default EnableLocalRepoPath=true")
 	}
 }
 
@@ -292,11 +292,20 @@ func TestConfigNormalizeForMode_FillsAppStorageDefaults(t *testing.T) {
 		if cfg.ProjectRepoRoot != filepath.Join(cfg.AppDataDir, "repos") {
 			t.Fatalf("%s ProjectRepoRoot=%q want app-data repos under %q", mode, cfg.ProjectRepoRoot, cfg.AppDataDir)
 		}
-		if mode == ModeDesktop && !cfg.EnableLocalRepoPath {
-			t.Fatal("desktop normalization should enable local repo paths by default")
+		if !cfg.EnableLocalRepoPath {
+			t.Fatalf("%s normalization should enable local repo paths by default", mode)
 		}
-		if mode == ModeServer && cfg.EnableLocalRepoPath {
-			t.Fatal("server normalization should not enable local repo paths by default")
+	}
+}
+
+func TestLocalRepoPathOverrides(t *testing.T) {
+	t.Setenv("OPENVIBELY_APP_DATA_DIR", t.TempDir())
+	for _, mode := range []RuntimeMode{ModeServer, ModeDesktop} {
+		for value, want := range map[string]bool{"true": true, "false": false, "invalid": false} {
+			t.Setenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH", value)
+			if got := LoadWithMode(mode).NormalizeForMode().EnableLocalRepoPath; got != want {
+				t.Errorf("%s local paths with %q = %v, want %v", mode, value, got, want)
+			}
 		}
 	}
 }

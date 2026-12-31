@@ -120,7 +120,7 @@ If both configured GitHub auth and the local git fallback are unavailable or fai
 
 ### Option B: Local Path
 
-Use this when you already have a local repository folder.
+Local Path is enabled by default and uses folders on the machine running OpenVibely. On shared servers, set `OPENVIBELY_ENABLE_LOCAL_REPO_PATH=false` and restart OpenVibely to disable this option.
 
 1. Select `Local Path`.
 2. Enter an absolute path in `Repository Path`, or click `Choose Folder`.

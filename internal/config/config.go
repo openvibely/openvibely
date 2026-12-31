@@ -98,11 +98,6 @@ func LoadWithMode(mode RuntimeMode) *Config {
 	appDataDir := getEnv("OPENVIBELY_APP_DATA_DIR", defaults.AppDataDir)
 	defaultDBPath, defaultRepoRoot := defaultStoragePaths(appDataDir)
 
-	enableLocalRepo := ResolveEnableLocalRepoPath(os.Getenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH"))
-	if mode == ModeDesktop && os.Getenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH") == "" {
-		enableLocalRepo = defaults.EnableLocalRepoPath
-	}
-
 	environmentRaw, environmentSet := os.LookupEnv("ENVIRONMENT")
 	hostedRaw, hostedSet := os.LookupEnv("OPENVIBELY_HOSTED_SSO_ENABLED")
 	hostedEnabled, hostedOK := parseStrictBool(hostedRaw)
@@ -164,7 +159,6 @@ func LoadWithMode(mode RuntimeMode) *Config {
 		AppBaseURL:                 appBaseURL,
 		ProjectRepoRoot:            getEnv("PROJECT_REPO_ROOT", defaultRepoRoot),
 		AppDataDir:                 appDataDir,
-		EnableLocalRepoPath:        enableLocalRepo,
 		AuthEnabled:                localAuthEnabled,
 		AuthMode:                   authMode,
 		AuthUsername:               getEnv("AUTH_USERNAME", ""),
@@ -216,19 +210,18 @@ func (c *Config) NormalizeForMode() *Config {
 	if c.ProjectRepoRoot == "" {
 		c.ProjectRepoRoot = defaultRepoRoot
 	}
-	if c.Mode == ModeDesktop && os.Getenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH") == "" {
-		c.EnableLocalRepoPath = true
+	if !c.EnableLocalRepoPath {
+		c.EnableLocalRepoPath = ResolveEnableLocalRepoPath(os.Getenv("OPENVIBELY_ENABLE_LOCAL_REPO_PATH"))
 	}
 	c.normalizeUpdateDefaults()
 	return c
 }
 
 type modeDefaults struct {
-	Port                string
-	AppDataDir          string
-	DatabasePath        string
-	ProjectRepoRoot     string
-	EnableLocalRepoPath bool
+	Port            string
+	AppDataDir      string
+	DatabasePath    string
+	ProjectRepoRoot string
 }
 
 func defaultsForMode(mode RuntimeMode) modeDefaults {
@@ -239,7 +232,6 @@ func defaultsForMode(mode RuntimeMode) modeDefaults {
 	}
 	if mode == ModeDesktop {
 		appDataDir = desktopDataDir()
-		defaults.EnableLocalRepoPath = true
 	}
 	defaults.AppDataDir = appDataDir
 	defaults.DatabasePath, defaults.ProjectRepoRoot = defaultStoragePaths(appDataDir)
@@ -634,8 +626,11 @@ func isASCII(value string) bool {
 
 // ResolveEnableLocalRepoPath resolves local repository-path enablement from
 // OPENVIBELY_ENABLE_LOCAL_REPO_PATH only.
-// Unset or invalid values default to false.
+// Local paths are enabled by default. Invalid non-empty values fail closed.
 func ResolveEnableLocalRepoPath(explicitValue string) bool {
+	if explicitValue == "" {
+		return true
+	}
 	if v, ok := parseEnvBool(explicitValue); ok {
 		return v
 	}
