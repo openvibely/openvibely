@@ -55,10 +55,19 @@ func (h *Handler) globalWebhook(c echo.Context) error {
 		if err != nil {
 			return echo.NewHTTPError(500)
 		}
-		_, count, _ := h.deliverWebhookTasks(ctx, targets, "test", "Webhook test", `{"event_type":"test"}`)
-		message := "Test tasks created: " + strconv.Itoa(count)
-		if len(targets) > 1 {
-			message += ". Failed: " + strconv.Itoa(len(targets)-count) + "."
+		result, _ := h.deliverWebhookTasks(ctx, targets, "test", "Webhook test", `{"event_type":"test"}`)
+		if len(targets) == 1 && result.failedToStart == 1 {
+			return c.HTML(http.StatusOK, webhookTestStartupWarning)
+		}
+		message := "Test tasks created: " + strconv.Itoa(result.created)
+		if result.failedToStart > 0 {
+			message += ". " + strconv.Itoa(result.failedToStart) + " failed to start"
+		}
+		if failed := len(targets) - result.created; failed > 0 {
+			message += ". " + strconv.Itoa(failed) + " could not be created"
+		}
+		if result.failedToStart > 0 || result.created < len(targets) {
+			return c.HTML(http.StatusOK, `<div class="text-error">`+message+`.</div>`)
 		}
 		return c.String(http.StatusOK, message)
 	}
