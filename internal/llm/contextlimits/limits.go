@@ -137,16 +137,14 @@ func Resolve(agent models.LLMConfig) Resolved {
 		effectiveOut = minPositive(providerOut, agent.DefaultMaxTokens)
 	}
 
-	// A provider maximum is a ceiling, not a default reservation. Use a bounded
-	// default, while preserving explicit budgets that leave space for input.
 	if agent.Provider == models.ProviderOpenAICompatible {
-		automaticOutput := minPositive(providerOut, DefaultReservedOutputTokens)
-		if effectiveIn < 32768 {
-			automaticOutput = minPositive(automaticOutput, max(1, effectiveIn/4))
+		// Hosted advertises the intended automatic budget. Other compatible
+		// providers may advertise a ceiling that leaves too little input space.
+		hostedBudget := agent.PresetSlug == "openvibely" && agent.ProviderMaxOutputTokens > 0
+		if (agent.DefaultMaxTokens <= 0 && !hostedBudget) || effectiveOut >= effectiveIn-max(1024, effectiveIn/50) {
+			effectiveOut = minPositive(providerOut, DefaultReservedOutputTokens)
 		}
-		if agent.DefaultMaxTokens <= 0 || effectiveOut >= effectiveIn-max(1024, effectiveIn/50) {
-			effectiveOut = automaticOutput
-		} else if effectiveIn < 32768 {
+		if effectiveIn < 32768 {
 			effectiveOut = minPositive(effectiveOut, max(1, effectiveIn/4))
 		}
 	}
