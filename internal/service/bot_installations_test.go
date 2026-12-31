@@ -455,6 +455,24 @@ func TestBotInstallationDelegation(t *testing.T) {
 			require.Equal(t, actor, values["inbound.sender"].Members[0].RunAs)
 			require.Empty(t, values["inbound."+o.TargetKind].UnverifiedIDs)
 			require.Empty(t, values[field].UnverifiedIDs)
+
+			// Reverify the same sender after restoring their role, then use the
+			// returned version for another edit without reloading Permissions.
+			require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project, actor, "editor"))
+			inactive := nativePolicy(t, ctx, db, project, provider)
+			add.Op, add.Rebind = "add", true
+			repair := []channel.Changes{{Provider: provider, Version: inactive.Version, Edits: []channel.Edit{add}}}
+			preview, err = r.Permissions(ctx, project, repair, false)
+			require.NoError(t, err)
+			require.Equal(t, inactive.Version, preview[0].Version)
+			saved, err = r.Permissions(ctx, project, repair, true)
+			require.NoError(t, err)
+			require.Empty(t, saved[0].Accounts[0].Values["inbound.sender"].UnverifiedIDs)
+			require.Equal(t, inactive.Revision, saved[0].Revision)
+			_, err = r.Permissions(ctx, project, repair, true)
+			require.ErrorIs(t, err, channel.ErrConflict, "the pre-repair version must now be stale")
+			_, err = r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: saved[0].Version, Edits: []channel.Edit{nativeMode("actions.reply", "off")}}}, true)
+			require.NoError(t, err)
 		})
 	}
 }

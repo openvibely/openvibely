@@ -651,7 +651,6 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 						bindings = string(raw)
 					}
 				}
-				snap.Version = policyVersion(project, snap, all, bindings)
 				raw, _ := json.Marshal(d)
 				delta, _ := json.Marshal(audit)
 				if _, err := q.ExecContext(ctx, `INSERT INTO channel_permissions VALUES(?,?,?,?) ON CONFLICT(project_id,provider) DO UPDATE SET revision=excluded.revision,rules=excluded.rules`, project, provider, rev+1, string(raw)); err != nil {
@@ -670,6 +669,11 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 						return err
 					}
 				}
+			}
+			// A repair can change sender bindings without changing the policy revision.
+			// Previews keep the original version so the same edits can be saved.
+			if save && len(change.Edits) > 0 {
+				snap.Version = policyVersion(project, snap, all, bindings)
 			}
 			// Add stores verified identities with an empty, version-checked change set.
 			if save && len(channel.VerifiedIdentities(ctx)) > 0 {
