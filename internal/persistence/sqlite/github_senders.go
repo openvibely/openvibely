@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -186,8 +187,8 @@ func checkPersonalGitHubSenders(actor string, before, defaults, after channel.Ef
 	return nil
 }
 
-// The client may echo a previewed ID as a precondition. Only the adapter's
-// current lookup, tied to a server-owned connection revision, can attest it.
+// Login edits always require a fresh adapter lookup. Organization admins may
+// also reference an already verified account by permanent ID and host alone.
 func applyGitHubSender(ctx context.Context, q sqlExecutor, project string, s channel.Snapshot, d channel.Document, id string, e channel.Edit) error {
 	if e.RunAs != "" {
 		return channel.ErrInvalidPolicy
@@ -198,6 +199,16 @@ func applyGitHubSender(ctx context.Context, q sqlExecutor, project string, s cha
 	}
 	e.Members = slices.Clone(e.Members)
 	for i, m := range e.Members {
+		byID := m.ID == "" && m.GitHubID > 0 && m.GitHubScope != "" && !s.OwnSendersOnly && (e.Op == "add" || e.Op == "replace")
+		if byID {
+			err := q.QueryRowContext(ctx, `SELECT username FROM channel_identities WHERE org_id=`+memberOrgSQL(ctx)+` AND provider='github' AND scope=? AND external_id=?`, m.GitHubScope, strconv.FormatInt(m.GitHubID, 10)).Scan(&m.ID)
+			if err == sql.ErrNoRows {
+				return channel.ErrInvalidPolicy
+			}
+			if err != nil {
+				return err
+			}
+		}
 		login := persistence.NormalizeGitHubLogin(m.ID)
 		if login == "" || m.RunAs != "" && (e.Op == "remove" || !s.RequireRunAs || !canChannelAct(ctx, q, project, m.RunAs, false)) {
 			return channel.ErrInvalidPolicy
@@ -209,6 +220,9 @@ func applyGitHubSender(ctx context.Context, q sqlExecutor, project string, s cha
 					continue
 				}
 				uid := channel.GitHubLookupID(ctx, channel.GitHubLookup{Connection: a.ID, Revision: a.Revision, Login: login})
+				if byID && a.Scope == m.GitHubScope {
+					uid = m.GitHubID
+				}
 				if uid <= 0 {
 					return channel.ErrInvalidPolicy
 				}

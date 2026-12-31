@@ -297,6 +297,7 @@ func discordGuildMember(ctx context.Context, sess *discordgo.Session, guild, use
 	if err != nil || json.Unmarshal(raw, &m) != nil || m.User == nil || m.User.ID != user || m.User.Bot || m.Pending || m.GuildID != "" && m.GuildID != guild {
 		return discordLookupError(err)
 	}
+	channel.CaptureProfile(ctx, m.User.Username, m.User.GlobalName)
 	return nil
 }
 

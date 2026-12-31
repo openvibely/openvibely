@@ -81,13 +81,14 @@ type Snapshot struct {
 	Changed         []string                `json:"changed_ids"`
 }
 type Edit struct {
-	RunAs   string   `json:"run_as,omitempty"`
-	IDs     []string `json:"ids"`
-	Field   string   `json:"field"`
-	Op      string   `json:"op"`
-	Mode    string   `json:"mode,omitempty"`
-	Members []Member `json:"members"`
-	Confirm bool     `json:"confirm,omitempty"`
+	RefreshIDs []string `json:"refresh_ids,omitempty"`
+	RunAs      string   `json:"run_as,omitempty"`
+	IDs        []string `json:"ids"`
+	Field      string   `json:"field"`
+	Op         string   `json:"op"`
+	Mode       string   `json:"mode,omitempty"`
+	Members    []Member `json:"members"`
+	Confirm    bool     `json:"confirm,omitempty"`
 }
 type Changes struct {
 	Provider string `json:"provider"`

@@ -163,6 +163,7 @@ func xAppRevision(g persistence.XGrant) string {
 }
 
 type XManage struct {
+	profile                              *channel.IdentityProfile
 	Settings                             *persistence.XSettings
 	Client                               string
 	Project                              string
@@ -355,10 +356,26 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 				}
 				path = "/users/by/username/" + input
 			}
-			if err = x.request(ctx, g, t, "GET", path, nil, &found, nil); err != nil || !xHandle.MatchString(found.Data.Username) || !xNumeric.MatchString(found.Data.ID) || (numeric && input != found.Data.ID) || (!numeric && !strings.EqualFold(found.Data.Username, input)) {
-				return nil, channel.ErrUnavailable
+			// The editor can reuse a saved ID. Save already checked the directory
+			// in bulk and reaches this path only for new IDs or explicit refreshes.
+			if numeric && in.profile == nil {
+				known, err := x.db.KnownChannelIdentities(ctx, project, "x", []string{input})
+				if err != nil {
+					return nil, err
+				}
+				if known[channel.ExternalIdentity("x", "", input)] {
+					m.ID = input
+				}
 			}
-			m.ID = found.Data.ID
+			if m.ID == "" {
+				if err = x.request(ctx, g, t, "GET", path, nil, &found, nil); err != nil || !xHandle.MatchString(found.Data.Username) || !xNumeric.MatchString(found.Data.ID) || (numeric && input != found.Data.ID) || (!numeric && !strings.EqualFold(found.Data.Username, input)) {
+					return nil, channel.ErrUnavailable
+				}
+				if in.profile != nil {
+					*in.profile = channel.IdentityProfile{Username: found.Data.Username, DisplayName: found.Data.Name}
+				}
+				m.ID = found.Data.ID
+			}
 			if in.Field == "inbound.sender" {
 				m.RunAs, err = x.base.authRepo.ResolveApplicationUser(ctx, project, m.ID)
 				if err != nil && in.Operation == "lookup_member" && !errors.Is(err, persistence.ErrProjectDenied) {
@@ -380,13 +397,13 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 	return nil, channel.ErrUnavailable
 }
 
-func (x *XAccounts) verifyPermissionMember(ctx context.Context, project string, a channel.AccountPolicy, proof channel.BotProof, save bool, proofs map[channel.BotProof]bool) error {
+func (x *XAccounts) verifyPermissionMember(ctx context.Context, project string, a channel.AccountPolicy, proof channel.BotProof, save bool, proofs map[channel.BotProof]bool, known map[channel.IdentityKey]bool) error {
 	if a.XAccount == "" || proofs[proof] {
 		return nil
 	}
 	// Account fields are verified against the OAuth subject in the transaction.
 	if proof.Field != "inbound.account" && proof.Field != "outbound.account" {
-		if err := x.validatePermissionUser(ctx, project, a, proof.Field, proof.ID, save); err != nil {
+		if err := x.validatePermissionUser(ctx, project, a, proof.Field, proof.ID, save, known); err != nil {
 			return err
 		}
 	}
@@ -394,23 +411,27 @@ func (x *XAccounts) verifyPermissionMember(ctx context.Context, project string, 
 	return nil
 }
 
-func (x *XAccounts) validatePermissionUser(ctx context.Context, project string, a channel.AccountPolicy, field, id string, save bool) error {
+func (x *XAccounts) validatePermissionUser(ctx context.Context, project string, a channel.AccountPolicy, field, id string, save bool, known map[channel.IdentityKey]bool) error {
 	if !xNumeric.MatchString(id) {
 		return channel.ErrInvalidPolicy
 	}
 	if save && !a.Enabled {
 		return fmt.Errorf("%w. Enable the X account %s before verifying users.", channel.ErrInvalidPolicy, a.XAccount)
 	}
-	// Add resolves handles once. Replaying a draft must not spend X API
-	// budget on every menu edit. Save checks the immutable ID again.
-	if save {
-		_, err := x.Manage(ctx, project, XManage{Operation: "lookup_member", Connection: a.ID, Revision: a.Revision, Field: field, Handle: id})
+	// The editor resolves handles live. Save verifies a new permanent ID once,
+	// even when it occurs in several fields or on several accounts.
+	key := channel.ExternalIdentity("x", "", id)
+	if save && !known[key] {
+		var profile channel.IdentityProfile
+		_, err := x.Manage(ctx, project, XManage{profile: &profile, Operation: "lookup_member", Connection: a.ID, Revision: a.Revision, Field: field, Handle: id})
 		if errors.Is(err, channel.ErrConflict) {
 			return err
 		}
 		if err != nil {
 			return fmt.Errorf("%w. Could not verify X user %s. Check the account and its request limits.", channel.ErrInvalidPolicy, id)
 		}
+		known[key] = true
+		channel.VerifiedIdentities(ctx)[key] = profile
 	}
 	return nil
 }

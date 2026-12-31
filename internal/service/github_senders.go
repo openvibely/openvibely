@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -59,6 +60,11 @@ func (r *ChannelMessageRouter) validateGitHubSenders(ctx context.Context, projec
 					return ctx, channel.ErrConflict
 				}
 				for _, m := range e.Members {
+					// An ID-only edit must match a saved identity on this host in the
+					// permissions transaction. Never interpret a numeric login as an ID.
+					if m.ID == "" && m.GitHubID > 0 && m.GitHubScope == a.Scope && !snap.OwnSendersOnly {
+						continue
+					}
 					login := persistence.NormalizeGitHubLogin(m.ID)
 					if !githubSenderLogin.MatchString(login) {
 						return ctx, channel.ErrInvalidPolicy
@@ -67,11 +73,16 @@ func (r *ChannelMessageRouter) validateGitHubSenders(ctx context.Context, projec
 					if proofs[key] != 0 {
 						continue
 					}
-					uid, err := r.native.github.lookupSender(ctx, accounts[idx], login)
+					// A login is mutable. Even a previewed numeric ID is only a
+					// precondition, never evidence that this login still owns it.
+					var profile channel.IdentityProfile
+					uid, err := r.native.github.lookupSender(channel.WithIdentityProfile(ctx, &profile), accounts[idx], login)
 					if err != nil {
 						return ctx, fmt.Errorf("%w. Could not verify @%s on GitHub. Check the username and connection.", channel.ErrInvalidPolicy, login)
 					}
 					proofs[key] = uid
+					identity := channel.ExternalIdentity("github", a.Scope, strconv.FormatInt(uid, 10))
+					channel.VerifiedIdentities(ctx)[identity] = profile
 				}
 			}
 		}
@@ -131,11 +142,12 @@ func (s *GitHubService) lookupSender(ctx context.Context, c channel.Connection, 
 		return 0, err
 	}
 	var user struct {
-		ID    int64
-		Login string
+		ID          int64
+		Login, Name string
 	}
 	if err = s.doGitHubJSON(req, &user); err != nil || user.ID <= 0 || persistence.NormalizeGitHubLogin(user.Login) != login {
 		return 0, channel.ErrInvalidPolicy
 	}
+	channel.CaptureProfile(ctx, user.Login, user.Name)
 	return user.ID, nil
 }

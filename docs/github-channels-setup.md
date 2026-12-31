@@ -71,7 +71,7 @@ Select a GitHub connection for the project. In **Channels → Permissions**, sel
 2. To forward PR feedback with authentication enabled, choose the corresponding OpenVibely user under **Run as**. Check that the account belongs to that person before saving. The user needs permission to instruct the target task. Issue scanning alone needs no Run as selection.
 3. Click **Done**, then **Save changes**. **Cancel** discards pending edits.
 
-**Defaults** apply to GitHub connections in the selected project. **Accounts** lets you override the mode or list for a connection. **Use defaults** restores both. **Reset list to default** keeps the mode override. If you switch GitHub servers, verify senders on the new server by removing and re-adding them. Numeric user IDs belong to the server that issued them.
+**Defaults** apply to GitHub connections in the selected project. **Accounts** lets you override the mode or list for a connection. **Use defaults** restores both. **Reset list to default** keeps the mode override. If you switch GitHub servers, verify senders on the new server by removing and re-adding them. OpenVibely groups verified user IDs by organization and GitHub server. Entering a username always triggers a fresh lookup because the account behind that name can change. Each project manages its own access and **Run as** mappings.
 
 - **Off** blocks sender-based scans and incoming PR feedback.
 - **Access list** permits only listed logins.

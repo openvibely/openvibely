@@ -81,9 +81,31 @@ func TestGitHubSenderPreviewSaveAndInheritance(t *testing.T) {
 	_, err = edit(true, add, missing)
 	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
 	require.Equal(t, row.Version, apply(false).Version)
+	known, err := db.KnownChannelIdentities(ctx, p.ID, "github", []string{"256", "257"})
+	require.NoError(t, err)
+	require.Empty(t, known, "previews and failed edits must not populate the directory")
 	saved := apply(true, add)
+	known, err = db.KnownChannelIdentities(ctx, p.ID, "github", []string{"256", "257"})
+	require.NoError(t, err)
+	require.Equal(t, map[channel.IdentityKey]bool{channel.ExternalIdentity("github", "github.com", "256"): true}, known)
 	require.Equal(t, saved.Version, apply(false).Version)
 	require.True(t, saved.Accounts[0].Values[key].InheritsList)
+	// An explicit permanent-ID reference works across projects even if live
+	// login lookup is unavailable. The new project still needs its own mapping.
+	other := &models.Project{Name: "Project 2"}
+	require.NoError(t, env.Projects.Create(ctx, other))
+	require.NoError(t, db.Assign(ctx, other.ID, c.ID, true, true, 0))
+	otherRow := nativePolicy(t, ctx, db, other.ID, "github")
+	answer = `{}`
+	bind := func(id int64, host string) error {
+		_, err := r.Permissions(ctx, other.ID, []channel.Changes{{Provider: "github", Version: otherRow.Version, Edits: []channel.Edit{{Field: key, Op: "add", IDs: []string{c.ID}, Members: []channel.Member{{GitHubID: id, GitHubScope: host, RunAs: models.BootstrapUserID}}}}}}, true)
+		return err
+	}
+	require.Error(t, bind(256, "enterprise.example.org"))
+	require.Error(t, bind(257, "github.com"))
+	require.NoError(t, bind(256, "github.com"))
+	require.Contains(t, nativePolicy(t, ctx, db, other.ID, "github").Accounts[0].Values[key].Members, channel.Member{ID: "@jim", GitHubID: 256, GitHubScope: "github.com", RunAs: models.BootstrapUserID})
+	answer = `{"login":"jim","id":256}`
 	assignees, err := env.GitHubAuth.ListAuthorizedInboxAssignees(ctx, p.ID)
 	require.NoError(t, err)
 	require.Len(t, assignees, 2)

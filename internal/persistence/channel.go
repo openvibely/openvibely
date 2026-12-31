@@ -18,6 +18,7 @@ type AlertUploads interface {
 type ChannelStore interface {
 	channel.Ownership
 	ChannelPermissions
+	KnownChannelIdentities(context.Context, string, string, []string) (map[channel.IdentityKey]bool, error)
 	Save(context.Context, channel.Connection, int64) error
 	Desired(context.Context) ([]channel.Connection, error)
 	AssignedProjects(context.Context, string, bool) ([]string, error)

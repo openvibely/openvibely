@@ -247,7 +247,10 @@ func testXHTTP(t *testing.T, origin, failure string) {
 			{IDs: []string{""}, Field: "inbound.sender", Op: "mode", Mode: "list"},
 			{IDs: []string{""}, Field: "inbound.sender", Op: "add", Members: []channel.Member{{ID: "77", RunAs: models.BootstrapUserID}}},
 		}
-		_, err = router.Permissions(ctx, p.ID, changes, true)
+		// An older connection can have a binding without a shared identity.
+		a := rows[0].Accounts[0]
+		proof := channel.BotProof{Connection: a.ID, Field: "inbound.sender", ID: "77", Revision: a.Revision}
+		_, err = env.ChannelConnections.Permissions(channel.WithBotProofs(ctx, map[channel.BotProof]bool{proof: true}), p.ID, changes, true)
 		require.NoError(t, err)
 		connect("22", "", requested)
 		accounts, err := h.xAccounts.List(ctx, p.ID)

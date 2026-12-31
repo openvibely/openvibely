@@ -12,6 +12,14 @@ A globally disabled connection stays visible in **Connections** and **Permission
 
 Re-enabling restores saved rules for assigned projects. Slack, Discord, Telegram and X verify new entries inherited while the connection was disabled. This includes entries in lists set to **Off**. Those lists stay off. X lookups count toward your spending limits. If verification fails, review inactive entries under **Inbound** and **Outbound**.
 
+## Verified identities
+
+OpenVibely remembers verified Telegram, Discord, Slack, X and GitHub user IDs within your OpenVibely organization. Slack IDs are specific to a workspace and GitHub IDs to a GitHub server. OpenVibely checks GitHub logins and X handles with the provider when you enter them because names can change hands.
+
+For example, if a second Telegram bot inherits 100 verified senders from the project's Defaults, OpenVibely can reuse their IDs without looking up those 100 users again. This also works while **Senders** is **Off**. That setting stays off until you change it. Each project controls access and **Run as** separately. Connections still check destinations and required membership when handling messages.
+
+Removing someone from a list removes that list's grant. The verified identity remains available in the organization. To request a fresh check for a bot or X user, remove and re-add the ID in the same list before choosing **Done**, then **Save changes**.
+
 ## Decide who can do what
 
 | Tab | What to check |
