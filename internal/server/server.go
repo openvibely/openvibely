@@ -1009,6 +1009,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	emailSvc.SetChatBroadcaster(chatBroadcaster)
 	emailSvc.SetExecutionStreamHub(executionStreamHub)
 	emailSvc.SetThreadInputRepo(stores.ThreadInputs)
+	emailSvc.SetAlertService(alertSvc)
 	emailSvc.SetEmailInboundReceiptRepo(stores.EmailInboundReceipts)
 	emailSvc.SetAgentRepo(agentRepo)
 	discordSvc := service.NewDiscordService(
