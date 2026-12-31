@@ -7,11 +7,14 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
@@ -70,7 +73,58 @@ func runChannelPermissionsBrowser(t *testing.T, checks string) channel.Snapshot 
 	return snapshots[0]
 }
 
-func TestBrowserFunctional_EmailPermissionSenderBrowser(t *testing.T) {
+func TestGitHubPermissionSenderBrowser(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" || testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	var calls atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch req.URL.Path {
+		case "/users/alice":
+			fmt.Fprint(w, `{"login":"Alice","id":123}`)
+		case "/users/bob":
+			fmt.Fprint(w, `{"login":"bob","id":456}`)
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	defer api.Close()
+	h, e, _, env := setupTestHandlerWithStores(t)
+	p := createProject(t, h, "Review")
+	actor := models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID}
+	ctx := models.WithPrincipal(t.Context(), actor)
+	db := env.ChannelConnections
+	router := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	router.ConfigureConnections(db, nil, db.Authorize)
+	router.SetProjectAuthorization(service.NewProjectAccessService(env.ProjectAccess), true)
+	gh := service.NewGitHubService(env.Settings, "", "", "", "")
+	gh.SetChannelMessageRouter(router)
+	router.OpenNative(nil, gh, "")
+	h.SetChannelMessageRouter(router)
+	c := channel.Connection{ID: "review", Provider: "github", OwnerKind: "user", OwnerID: actor.UserID, Scope: "github.com", Account: "pat:review", DisplayName: "Review", Enabled: true, Config: fmt.Sprintf(`{"API":%q,"Named":1}`, api.URL)}
+	require.NoError(t, db.(*sqlite.ChannelStore).SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: c, Secret: "synthetic"}))
+	require.NoError(t, db.Assign(ctx, p.ID, c.ID, true, true, 0))
+	checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
+ const add=async name=>{
+   q('.cp-popup input').value=name;click('Add');
+   await wait(()=>q('[aria-label="Remove @'+name+'"]') || q('.cp-popup [role=alert]'));
+   assert(!q('.cp-popup [role=alert]'),q('.cp-popup').textContent);
+   click('Done');await wait(()=>!root.inert);
+ };
+ click('Defaults');q('.cp-field').click();await add('alice');
+ q('.cp-field').click();await add('bob');
+ click('Save changes');await wait(()=>q('[data-save]').hidden);
+ `)
+	require.EqualValues(t, 2, calls.Load(), "one lookup per Add, none on Done or Save")
+	rows, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github"}}, false)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []channel.Member{{ID: "@alice", GitHubID: 123, GitHubScope: c.Scope}, {ID: "@bob", GitHubID: 456, GitHubScope: c.Scope}}, rows[0].Defaults["inbound.sender"].Members)
+}
+
+func TestEmailPermissionSenderBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
@@ -159,7 +213,7 @@ func checkChannelEditorBrowser(t *testing.T, chrome string, e http.Handler, acto
 
 }
 
-func TestBrowserFunctional_ChannelPermissionsBrowser(t *testing.T) {
+func TestChannelPermissionsBrowser(t *testing.T) {
 	snapshot := runChannelPermissionsBrowser(t, permissionBrowserChecks)
 	for _, a := range snapshot.Accounts {
 		v := a.Values["inbound.sender"]
@@ -289,7 +343,7 @@ const permissionBrowserEnd = `
  }catch(e){result.textContent=String(e.stack);}
 })();</script>`
 
-func TestBrowserFunctional_ChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
+func TestChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
 	for _, both := range []bool{false, true} {
 		t.Run(fmt.Sprintf("automation=%t", both), func(t *testing.T) {
 			runChannelPermissionsBrowser(t, fmt.Sprintf(`
@@ -327,7 +381,7 @@ func TestBrowserFunctional_ChannelPermissionsBrowserOrganizationChanged(t *testi
 	}
 }
 
-func TestBrowserFunctional_ChannelPermissionsBrowserFilteredBulk(t *testing.T) {
+func TestChannelPermissionsBrowserFilteredBulk(t *testing.T) {
 	snapshot := runChannelPermissionsBrowser(t, `
   q('.cp-check').click();pick('Operation','reset_list');await wait(()=>!root.inert);
   assert(q('[data-count]').textContent==='0 of 24','expected no matches');
@@ -368,7 +422,7 @@ func TestBrowserFunctional_ChannelPermissionsBrowserFilteredBulk(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
+func TestBotInstallationPermissionsBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")

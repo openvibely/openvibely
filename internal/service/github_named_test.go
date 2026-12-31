@@ -381,7 +381,14 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 		apply := func(save bool, edits ...channel.Edit) ([]channel.Snapshot, error) {
 			return r.Permissions(other, p.ID, []channel.Changes{{Provider: "github", Version: read[0].Version, Edits: edits}}, save)
 		}
-		add := channel.Edit{Field: field, IDs: []string{own}, Op: "add", Members: []channel.Member{{ID: "@sarah", RunAs: uid}}}
+		lookup := channel.BotUserLookup{Provider: "github", Field: field, Version: read[0].Version, Connections: []string{""}, ID: "@sarah"}
+		_, err = r.VerifyGitHubSender(other, p.ID, lookup)
+		require.ErrorIs(t, err, persistence.ErrProjectDenied)
+		lookup.Connections = []string{own}
+		verified, err := r.VerifyGitHubSender(other, p.ID, lookup)
+		require.NoError(t, err)
+		verified.RunAs = uid
+		add := channel.Edit{Field: field, IDs: lookup.Connections, Op: "add", Members: []channel.Member{verified}}
 		mode := channel.Edit{Field: field, IDs: add.IDs, Op: "mode", Mode: "list"}
 		_, err = apply(true, mode)
 		require.ErrorIs(t, err, persistence.ErrProjectDenied, "cannot enable a disabled delegation to someone else")
@@ -394,7 +401,7 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 			require.Error(t, err, "private edits cannot change project defaults or the App")
 		}
 		for _, op := range []string{"add", "replace"} {
-			_, err = apply(true, channel.Edit{Field: field, IDs: add.IDs, Op: op, Members: []channel.Member{{ID: "sarah", RunAs: models.BootstrapUserID}}})
+			_, err = apply(true, channel.Edit{Field: field, IDs: add.IDs, Op: op, Members: []channel.Member{{ID: "sarah", GitHubID: verified.GitHubID, GitHubScope: verified.GitHubScope, RunAs: models.BootstrapUserID}}})
 			require.ErrorIs(t, err, persistence.ErrProjectDenied, "maintainers cannot delegate to another user")
 		}
 		allowed, err := env.GitHubAuth.IsProjectActorAuthorized(other, p.ID, "sarah")

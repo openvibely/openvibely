@@ -187,8 +187,8 @@ func checkPersonalGitHubSenders(actor string, before, defaults, after channel.Ef
 	return nil
 }
 
-// Login edits always require a fresh adapter lookup. Organization admins may
-// also reference an already verified account by permanent ID and host alone.
+// Login-only edits need a live lookup. Pinned edits must match the identity
+// verified on Add. Only organization admins can omit the login entirely.
 func applyGitHubSender(ctx context.Context, q sqlExecutor, project string, s channel.Snapshot, d channel.Document, id string, e channel.Edit) error {
 	if e.RunAs != "" {
 		return channel.ErrInvalidPolicy
@@ -199,15 +199,23 @@ func applyGitHubSender(ctx context.Context, q sqlExecutor, project string, s cha
 	}
 	e.Members = slices.Clone(e.Members)
 	for i, m := range e.Members {
-		byID := m.ID == "" && m.GitHubID > 0 && m.GitHubScope != "" && !s.OwnSendersOnly && (e.Op == "add" || e.Op == "replace")
-		if byID {
-			err := q.QueryRowContext(ctx, `SELECT username FROM channel_identities WHERE org_id=`+memberOrgSQL(ctx)+` AND provider='github' AND scope=? AND external_id=?`, m.GitHubScope, strconv.FormatInt(m.GitHubID, 10)).Scan(&m.ID)
+		pinned := m.GitHubID > 0 && m.GitHubScope != "" && (e.Op == "add" || e.Op == "replace")
+		if pinned {
+			if m.ID == "" && s.OwnSendersOnly {
+				return channel.ErrInvalidPolicy
+			}
+			var username string
+			err := q.QueryRowContext(ctx, `SELECT username FROM channel_identities WHERE org_id=`+memberOrgSQL(ctx)+` AND provider='github' AND scope=? AND external_id=?`, m.GitHubScope, strconv.FormatInt(m.GitHubID, 10)).Scan(&username)
 			if err == sql.ErrNoRows {
 				return channel.ErrInvalidPolicy
 			}
 			if err != nil {
 				return err
 			}
+			if m.ID != "" && persistence.NormalizeGitHubLogin(m.ID) != persistence.NormalizeGitHubLogin(username) {
+				return channel.ErrConflict
+			}
+			m.ID = username
 		}
 		login := persistence.NormalizeGitHubLogin(m.ID)
 		if login == "" || m.RunAs != "" && (e.Op == "remove" || !s.RequireRunAs || !canChannelAct(ctx, q, project, m.RunAs, false)) {
@@ -220,7 +228,7 @@ func applyGitHubSender(ctx context.Context, q sqlExecutor, project string, s cha
 					continue
 				}
 				uid := channel.GitHubLookupID(ctx, channel.GitHubLookup{Connection: a.ID, Revision: a.Revision, Login: login})
-				if byID && a.Scope == m.GitHubScope {
+				if pinned && a.Scope == m.GitHubScope {
 					uid = m.GitHubID
 				}
 				if uid <= 0 {

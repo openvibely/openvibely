@@ -11,9 +11,46 @@ import (
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
 var githubSenderLogin = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(?:\[bot\])?$`)
+
+// VerifyGitHubSender resolves a login on Add. The version-checked write stores
+// the identity only. Run as and the access list remain part of the draft.
+func (r *ChannelMessageRouter) VerifyGitHubSender(ctx context.Context, project string, lookup channel.BotUserLookup) (channel.Member, error) {
+	var member channel.Member
+	if r == nil || r.connections == nil || r.requireProject(ctx, project, authz.Manage) != nil {
+		return member, authz.ErrDenied
+	}
+	if lookup.Provider != "github" || lookup.Field != "inbound.sender" || len(lookup.Connections) == 0 {
+		return member, channel.ErrInvalidPolicy
+	}
+	profiles := map[channel.IdentityKey]channel.IdentityProfile{}
+	ctx = channel.WithVerifiedIdentities(ctx, profiles)
+	change := channel.Changes{Provider: "github", Version: lookup.Version, Edits: []channel.Edit{{
+		Field: lookup.Field, Op: "add", IDs: lookup.Connections, Members: []channel.Member{{ID: lookup.ID}},
+	}}}
+	ctx, err := r.validateGitHubSenders(ctx, project, change)
+	if err != nil {
+		return member, err
+	}
+	// A single sender cannot represent different accounts or GitHub hosts.
+	if len(profiles) != 1 {
+		return member, channel.ErrInvalidPolicy
+	}
+	for key, profile := range profiles {
+		member.ID = "@" + persistence.NormalizeGitHubLogin(profile.Username)
+		member.GitHubID, err = strconv.ParseInt(key.ID, 10, 64)
+		if err != nil || key.Scope == "" {
+			return channel.Member{}, channel.ErrInvalidPolicy
+		}
+		member.GitHubScope = key.Scope
+	}
+	change.Edits = nil
+	_, err = r.connections.Permissions(ctx, project, []channel.Changes{change}, true)
+	return member, err
+}
 
 // Resolve outside the database transaction. The store verifies ownership,
 // policy version and connection revision again when applying the edits.
@@ -23,6 +60,12 @@ func (r *ChannelMessageRouter) validateGitHubSenders(ctx context.Context, projec
 	proofs := map[channel.GitHubLookup]int64{}
 	for _, e := range change.Edits {
 		if e.Field != "inbound.sender" || (e.Op != "add" && e.Op != "replace") || len(e.Members) == 0 {
+			continue
+		}
+		// The store checks pinned IDs, hosts and logins against the organization
+		// directory in the same transaction as the permission change.
+		needsLookup := func(m channel.Member) bool { return m.GitHubID <= 0 || m.GitHubScope == "" }
+		if !slices.ContainsFunc(e.Members, needsLookup) {
 			continue
 		}
 		if snap == nil {
@@ -49,6 +92,9 @@ func (r *ChannelMessageRouter) validateGitHubSenders(ctx context.Context, projec
 			if id == "" && (!snap.CanEditDefaults || snap.OwnSendersOnly) {
 				return ctx, persistence.ErrProjectDenied
 			}
+			if id != "" && !slices.ContainsFunc(snap.Accounts, func(a channel.AccountPolicy) bool { return a.ID == id }) {
+				return ctx, channel.ErrInvalidPolicy
+			}
 			for _, a := range snap.Accounts {
 				if id != "" && id != a.ID {
 					continue
@@ -60,9 +106,7 @@ func (r *ChannelMessageRouter) validateGitHubSenders(ctx context.Context, projec
 					return ctx, channel.ErrConflict
 				}
 				for _, m := range e.Members {
-					// An ID-only edit must match a saved identity on this host in the
-					// permissions transaction. Never interpret a numeric login as an ID.
-					if m.ID == "" && m.GitHubID > 0 && m.GitHubScope == a.Scope && !snap.OwnSendersOnly {
+					if !needsLookup(m) {
 						continue
 					}
 					login := persistence.NormalizeGitHubLogin(m.ID)
@@ -73,8 +117,7 @@ func (r *ChannelMessageRouter) validateGitHubSenders(ctx context.Context, projec
 					if proofs[key] != 0 {
 						continue
 					}
-					// A login is mutable. Even a previewed numeric ID is only a
-					// precondition, never evidence that this login still owns it.
+					// A bare login always requires a live lookup.
 					var profile channel.IdentityProfile
 					uid, err := r.native.github.lookupSender(channel.WithIdentityProfile(ctx, &profile), accounts[idx], login)
 					if err != nil {

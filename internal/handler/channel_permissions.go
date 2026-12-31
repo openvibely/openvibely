@@ -87,7 +87,13 @@ func (h *Handler) channelPermissions(c echo.Context) error {
 		return c.JSON(200, out)
 	}
 	var snapshots []channel.Snapshot
-	if req.VerifyUser != nil {
+	if req.VerifyUser != nil && req.VerifyUser.Provider == "github" {
+		var member channel.Member
+		member, err = h.channelMessageRouter.VerifyGitHubSender(ctx, project, *req.VerifyUser)
+		if err == nil {
+			return c.JSON(http.StatusOK, member)
+		}
+	} else if req.VerifyUser != nil {
 		err = h.channelMessageRouter.VerifyBotUser(ctx, project, *req.VerifyUser)
 		if err == nil {
 			return c.JSON(http.StatusOK, map[string]bool{"verified": true})

@@ -24,13 +24,15 @@ func TestGitHubSenderPreviewSaveAndInheritance(t *testing.T) {
 	g.SetChannelMessageRouter(r)
 	r.OpenNative(nil, g, "")
 	answer := `{"login":"Jim","id":256}`
+	lookups := 0
 	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		body, code := `{"login":"owner"}`, 200
 		switch req.URL.Path {
 		case "/user":
 		case "/user/emails":
 			body = `[]`
-		case "/users/jim":
+		case "/users/jim", "/users/renamed":
+			lookups++
 			require.Contains(t, []string{"Bearer synthetic", "Bearer second"}, req.Header.Get("Authorization"))
 			body = answer
 		case "/users/missing":
@@ -84,7 +86,46 @@ func TestGitHubSenderPreviewSaveAndInheritance(t *testing.T) {
 	known, err := db.KnownChannelIdentities(ctx, p.ID, "github", []string{"256", "257"})
 	require.NoError(t, err)
 	require.Empty(t, known, "previews and failed edits must not populate the directory")
-	saved := apply(true, add)
+	// Add verifies one login without granting access. A cancelled draft leaves
+	// the identity available, and entering the login again rechecks it live.
+	lookup := channel.BotUserLookup{Provider: "github", Version: version, Field: key, Connections: add.IDs, ID: "@Jim"}
+	before := lookups
+	verified, err := r.VerifyGitHubSender(ctx, p.ID, lookup)
+	require.NoError(t, err)
+	require.Equal(t, channel.Member{ID: "@jim", GitHubID: 256, GitHubScope: "github.com"}, verified)
+	require.Equal(t, row.Defaults, apply(false).Defaults)
+	require.Equal(t, row.Version, version)
+	known, err = db.KnownChannelIdentities(ctx, p.ID, "github", []string{"256"})
+	require.NoError(t, err)
+	require.True(t, known[channel.ExternalIdentity("github", "github.com", "256")])
+	pinned := func(m channel.Member) channel.Edit {
+		m.RunAs = models.BootstrapUserID
+		return channel.Edit{Field: key, Op: "add", IDs: add.IDs, Members: []channel.Member{m}}
+	}
+	for _, invalid := range []channel.Member{
+		{ID: "@alice", GitHubID: 256, GitHubScope: "github.com"},
+		{ID: "@jim", GitHubID: 257, GitHubScope: "github.com"},
+		{ID: "@jim", GitHubID: 256, GitHubScope: "enterprise.example.org"},
+	} {
+		_, err = edit(true, pinned(invalid))
+		require.Error(t, err)
+	}
+	require.Equal(t, before+1, lookups)
+	lookup.ID = "renamed"
+	answer = `{"login":"renamed","id":256}`
+	_, err = r.VerifyGitHubSender(ctx, p.ID, lookup)
+	require.NoError(t, err)
+	_, err = edit(true, pinned(verified))
+	require.ErrorIs(t, err, channel.ErrConflict, "the saved login changed after Add")
+	lookup.ID = "jim"
+	answer = `{"login":"Jim","id":256}`
+	verified, err = r.VerifyGitHubSender(ctx, p.ID, lookup)
+	require.NoError(t, err)
+	answer = `{"login":"Jim","id":257}`
+	apply(false, pinned(verified))
+	saved := apply(true, pinned(verified))
+	require.Equal(t, before+3, lookups, "only explicit Adds look up usernames")
+	require.Contains(t, saved.Defaults[key].Members, pinned(verified).Members[0])
 	known, err = db.KnownChannelIdentities(ctx, p.ID, "github", []string{"256", "257"})
 	require.NoError(t, err)
 	require.Equal(t, map[channel.IdentityKey]bool{channel.ExternalIdentity("github", "github.com", "256"): true}, known)
