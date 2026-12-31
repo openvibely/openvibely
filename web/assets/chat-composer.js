@@ -705,20 +705,29 @@
 							function shortcutModifierPressed(event) {
 							return usesAppleShortcuts ? event.metaKey : event.ctrlKey;
 						}
-						function shortcutHint() {
+						function shortcutHint(taskAction) {
+							if (taskAction) return taskAction + ' (Enter)';
 							return usesAppleShortcuts
 								? '⏎ sends or queues, ⌘+⏎ steers'
 								: 'Enter sends or queues, Ctrl+Enter steers';
 						}
 						window.refreshChatComposerShortcutHint = function(editor) {
 							if (!editor) return;
-							editor.setAttribute('placeholder', shortcutHint());
+							var taskAction = editor.dataset.taskAction;
+							editor.setAttribute('placeholder', shortcutHint(taskAction));
+							if (taskAction) {
+								var button = editor.closest('form').querySelector('button[type="submit"]');
+								if (button) {
+									button.title = taskAction;
+									button.setAttribute('aria-label', taskAction);
+								}
+							}
 						};
 						window.refreshChatComposerShortcutHint(messageInput);
 								function currentSubmitButton() {
 									return form.querySelector('button[type="submit"]');
 								}
-								function buildPrimaryActionButton(kind, stopEndpoint) {
+								function buildPrimaryActionButton(kind, stopEndpoint, label) {
 									var button = document.createElement('button');
 									button.className = 'btn btn-primary btn-sm' + (kind === 'stop' ? '' : ' chat-send-button') + ' rounded-full min-h-0 h-8 w-8 p-0 flex-shrink-0';
 									if (kind === 'stop') {
@@ -734,8 +743,8 @@
 									}
 									button.type = 'submit';
 									button.disabled = form._composerSendBlocked?.() || checklistUploadPending();
-									button.title = 'Send message';
-									button.setAttribute('aria-label', 'Send message');
+									button.title = label;
+									button.setAttribute('aria-label', label);
 									button.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 3l20 9-20 9 5-9-5-9z"></path></svg>';
 									return button;
 								}
@@ -754,7 +763,7 @@
 									var hasContent = !!(messageInput && composerMessage().trim() !== '');
 									var stopEndpoint = primaryActionStopEndpoint(action);
 									var wantStop = running && !hasContent && !!stopEndpoint;
-									var wantLabel = wantStop ? 'Stop response' : 'Send message';
+									var wantLabel = wantStop ? 'Stop response' : messageInput?.dataset.taskAction || 'Send message';
 									var currentButton = action.querySelector('button');
 									if (currentButton && currentButton.getAttribute('aria-label') === wantLabel) {
 										if (!wantStop && checklistUploadPending()) currentButton.disabled = true;
@@ -762,7 +771,7 @@
 										return;
 									}
 									action.innerHTML = '';
-									action.appendChild(buildPrimaryActionButton(wantStop ? 'stop' : 'send', stopEndpoint));
+									action.appendChild(buildPrimaryActionButton(wantStop ? 'stop' : 'send', stopEndpoint, wantLabel));
 									if (typeof htmx !== 'undefined') htmx.process(action);
 									updatePrimaryActionModifierVisual();
 								}

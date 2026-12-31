@@ -876,6 +876,27 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.typeText("New task draft")
 		b.click(`[name="message"]`)
 		b.typeText("Implement this feature")
+		checkAction := func(action string) {
+			b.waitFor(action, `(() => {
+				const hint = document.querySelector('[data-task-action-hint]');
+				const button = document.querySelector('#task-thread-form button[type="submit"]');
+				return [hint?.offsetWidth && hint.textContent, document.querySelector('#task-message-input')?.getAttribute('placeholder'), button?.ariaLabel].join('|');
+			})()`, action+" (Enter)|"+action+" (Enter)|"+action)
+		}
+		checkAction("Create and run")
+		b.evaluate(`document.querySelector('#task-thread-form').addEventListener('submit', e => {
+			e.preventDefault(); e.stopImmediatePropagation();
+			window.submittedCategory = new FormData(e.target).get('category');
+		}, {capture:true, once:true}); 'ready'`)
+		b.click(`[data-new-task-options] [data-detail-property="category"]`)
+		b.click(`#task-property-picker:popover-open [data-options="category"] [data-value="backlog"]`)
+		checkAction("Save to backlog")
+		b.waitFor("ready to submit", `String(!document.querySelector('#task-thread-form button[type="submit"]').disabled)`, "true")
+		b.click(`#task-thread-form button[type="submit"]`)
+		b.waitFor("click saves", `window.submittedCategory || ''`, "backlog")
+		b.click(`[data-new-task-options] [data-detail-property="category"]`)
+		b.click(`#task-property-picker:popover-open [data-options="category"] [data-value="active"]`)
+		checkAction("Create and run")
 		b.click("#task-details-opener")
 		b.waitFor("draft inspector", `document.getElementById('task-details-opener').getAttribute('aria-expanded')`, "true")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1100, "height": 760, "deviceScaleFactor": 1, "mobile": false}, nil)
