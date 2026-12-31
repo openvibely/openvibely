@@ -133,7 +133,12 @@
       missing.disabled = !!missingLabel;
       s.add(missing);
     }
-    s.value = current;
+    if (current === undefined) {
+      const mixed = new Option("Mixed");
+      mixed.disabled = true;
+      s.prepend(mixed);
+      s.selectedIndex = 0;
+    } else s.value = current;
     s.onchange = () => update(s.value);
     return s;
   }
@@ -365,8 +370,16 @@
     show(b, ...nodes);
   }
   function gitEditor(b, rules) {
-    let { Auto: action, Branch: branch } = rules[0],
-      trigger = rules[0].Defaults.git_auto_trigger || "completion";
+    // Undefined means mixed. An empty branch explicitly selects the project default.
+    function shared(read) {
+      const first = read(rules[0]);
+      return rules.every((r) => read(r) === first) ? first : undefined;
+    }
+    const getAction = (r) => r.Auto || "off",
+      getTrigger = (r) => r.Defaults.git_auto_trigger || "completion";
+    let action = shared(getAction),
+      branch = shared((r) => r.Branch),
+      trigger = shared(getTrigger);
     function render() {
       const nodes = Object.entries(actions).map(([k, v]) =>
         button(
@@ -378,6 +391,8 @@
           "btn btn-sm btn-ghost w-full " + (action === k ? "btn-active" : ""),
         ),
       );
+      if (action === undefined)
+        nodes.unshift(el("small", "Mixed actions", "opacity-70"));
       if (action !== "off") {
         nodes.push(
           line(
@@ -409,18 +424,34 @@
           );
         else {
           const i = el("input", null, "input input-sm input-bordered");
-          i.value = branch;
-          i.placeholder = "Project default";
-          i.oninput = () => (branch = i.value.trim());
+          i.value = branch ?? "";
+          i.placeholder =
+            branch === undefined ? "Mixed targets" : "Project default";
+          i.oninput = () => {
+            branch = i.value.trim();
+            i.placeholder = "Project default";
+          };
           nodes.push(line("Target", i));
+          if (branch === undefined)
+            nodes.push(
+              button("Use project default", () => {
+                branch = "";
+                render();
+              }),
+            );
         }
       }
       nodes.push(
         stage(() => {
           for (const r of rules) {
-            r.Auto = action;
-            r.Branch = action === "off" ? "" : branch;
-            r.Defaults.git_auto_trigger = trigger;
+            if (action !== undefined && action !== getAction(r)) {
+              r.Auto = action;
+              if (action === "off") r.Branch = "";
+            }
+            if (getAction(r) === "off") continue;
+            if (branch !== undefined) r.Branch = branch;
+            if (trigger !== undefined && trigger !== getTrigger(r))
+              r.Defaults.git_auto_trigger = trigger;
           }
         }),
       );
