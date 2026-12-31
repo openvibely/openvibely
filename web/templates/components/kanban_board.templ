@@ -144,6 +144,14 @@ func isSortActive(sortBy, option string) string {
 
 templ KanbanBoard(tasks []models.Task, projectID string, backlogSort string, completedSort string, llmModels []models.LLMConfig, agentDefs []persistence.AgentTaskUIOption, menuStates ...map[string]TaskCardMergeMenuState) {
 	<div id="kanban-board" class="grid grid-cols-1 gap-4 h-full overflow-x-hidden overflow-y-auto md:grid-cols-2 lg:grid-cols-3 lg:overflow-y-hidden">
+		<style>
+			#kanban-board:has(.card[data-task-id]) [data-kanban-empty],
+			[data-tasks-view]:not(:has(#kanban-board .card[data-task-id])) [aria-label="Add Task"],
+			#kanban-board:not(:has(.card[data-task-id])) [data-kanban-drop-hint],
+			.category-drop-zone:has(> .card[data-task-id]) > [data-kanban-drop-hint] { display: none; }
+			#kanban-board :is([data-kanban-drop-hint], [data-kanban-empty], [data-kanban-no-results]) { text-align: center; color: #bec3cd; }
+			[data-theme="light"] #kanban-board :is([data-kanban-drop-hint], [data-kanban-empty], [data-kanban-no-results]) { color: #505561; }
+		</style>
 		for _, cat := range models.AllCategories {
 			if cat == models.CategoryActive {
 				@KanbanColumn(filterActiveColumn(tasks), projectID, cat, backlogSort, completedSort, llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates))
@@ -176,7 +184,7 @@ templ KanbanColumn(tasks []models.Task, projectID string, category models.TaskCa
 		</div>
 		<div data-kanban-progress class="text-sm mb-2" aria-live="polite"></div>
 		if category != models.CategoryActive {
-			<div data-kanban-no-results hidden class="text-center py-8 opacity-50 text-sm flex-shrink-0">No matching tasks</div>
+			<div data-kanban-no-results hidden class="py-8 text-sm flex-shrink-0">No matching tasks</div>
 		}
 		if category == models.CategoryActive {
 			<div class="flex-1 flex flex-col min-h-0">
@@ -189,13 +197,17 @@ templ KanbanColumn(tasks []models.Task, projectID string, category models.TaskCa
 				data-category={ string(category) }
 				data-project-id={ projectID }
 			>
-				if len(tasks) > 0 {
-					for _, task := range tasks {
-						@TaskCard(task, projectID, "", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates))
-					}
-				} else {
-					<div class="text-center py-8 opacity-30 text-sm">Drop tasks here</div>
+				for _, task := range tasks {
+					@TaskCard(task, projectID, "", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates))
 				}
+				if category == models.CategoryBacklog {
+					{{ newTaskURL := "/tasks/new?project_id=" + projectID }}
+					<div data-kanban-empty class="py-8 text-sm">
+						<p>No tasks yet</p>
+						<a class="inline-block mt-2 font-semibold underline" href={ templ.URL(newTaskURL) } hx-get={ newTaskURL } hx-target="#main-content" hx-push-url="true">New task</a>
+					</div>
+				}
+				<div data-kanban-drop-hint class="py-8 text-sm">Drop tasks here</div>
 			</div>
 		}
 	</div>
@@ -216,14 +228,11 @@ templ activeColumnContent(tasks []models.Task, projectID string, llmModels []mod
 			data-category="active"
 			data-project-id={ projectID }
 		>
-			<div data-kanban-no-results hidden class="text-center py-4 opacity-50 text-sm">No matching tasks</div>
-			if len(filterRunningTasks(tasks)) > 0 {
-				for _, task := range filterRunningTasks(tasks) {
-					@TaskCard(task, projectID, "active", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates))
-				}
-			} else {
-				<div data-kanban-drop-hint class="text-center py-4 opacity-30 text-sm">Drop tasks here</div>
+			<div data-kanban-no-results hidden class="py-4 text-sm">No matching tasks</div>
+			for _, task := range filterRunningTasks(tasks) {
+				@TaskCard(task, projectID, "active", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates))
 			}
+			<div data-kanban-drop-hint class="py-4 text-sm">Drop tasks here</div>
 		</div>
 	</div>
 	<!-- Queued (includes pending + completed/failed tasks awaiting auto-move) -->
