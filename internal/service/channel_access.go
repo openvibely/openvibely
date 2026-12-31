@@ -259,8 +259,12 @@ func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channe
 	if errors.Is(err, channel.ErrAlreadyReceived) {
 		err = nil
 	}
-	if err == nil && opts.OnDurableHandoff != nil {
-		opts.OnDurableHandoff()
+	if err == nil {
+		if rule.Destination == "off" && opts.OnRouteSkipped != nil {
+			opts.OnRouteSkipped()
+		} else if opts.OnDurableHandoff != nil {
+			opts.OnDurableHandoff()
+		}
 	}
 	return true, err == nil
 }
