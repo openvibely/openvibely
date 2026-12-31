@@ -83,6 +83,7 @@ type Snapshot struct {
 	Changed         []string                `json:"changed_ids"`
 }
 type Edit struct {
+	Rebind     bool     `json:"rebind,omitempty"` // Reapply a previously checked identity without another provider lookup.
 	RefreshIDs []string `json:"refresh_ids,omitempty"`
 	RunAs      string   `json:"run_as,omitempty"`
 	IDs        []string `json:"ids"`

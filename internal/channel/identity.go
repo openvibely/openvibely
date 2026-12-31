@@ -22,7 +22,7 @@ type IdentityProfile struct {
 	Username, DisplayName string
 }
 
-// Adapter observations are committed with the permission edit. They contain
+// Adapter observations can be saved before a permission edit. They contain
 // no project assignment, Run as mapping or authorization to send messages.
 type verifiedIdentitiesKey struct{}
 
@@ -81,4 +81,15 @@ func VerifyBotMember(ctx context.Context, known map[IdentityKey]bool, c Connecti
 	known[key] = true
 	VerifiedIdentities(ctx)[key] = profile
 	return nil
+}
+
+// BotUserLookup checks one external user for the selected installations.
+// The server derives the identity scope from each installation.
+type BotUserLookup struct {
+	Provider    string   `json:"provider"`
+	Version     string   `json:"version"`
+	Connections []string `json:"connections"`
+	Field       string   `json:"field"`
+	ID          string   `json:"id"`
+	Refresh     bool     `json:"refresh"`
 }

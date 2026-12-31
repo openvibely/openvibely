@@ -628,7 +628,7 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			// list is unchanged. Do not create a policy override or revision.
 			if !save && (managedBot || managedX) {
 				for _, e := range change.Edits {
-					if e.Op == "add" && len(e.RefreshIDs) > 0 {
+					if e.Op == "add" && (len(e.RefreshIDs) > 0 || managedBot && e.Rebind) {
 						for _, id := range e.IDs {
 							if !slices.Contains(snap.Changed, id) {
 								snap.Changed = append(snap.Changed, id)
@@ -671,7 +671,8 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 					}
 				}
 			}
-			if save && len(change.Edits) > 0 {
+			// Add stores verified identities with an empty, version-checked change set.
+			if save && len(channel.VerifiedIdentities(ctx)) > 0 {
 				if err := saveChannelIdentities(ctx, q, provider, p.UserID); err != nil {
 					return err
 				}

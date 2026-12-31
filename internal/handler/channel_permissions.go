@@ -48,14 +48,16 @@ func (h *Handler) channelPermissions(c echo.Context) error {
 		return echo.NewHTTPError(400, "project required")
 	}
 	req := struct {
-		Changes []channel.Changes `json:"changes"`
-		Preview bool              `json:"preview"`
+		VerifyUser *channel.BotUserLookup `json:"verify_user"`
+		Changes    []channel.Changes      `json:"changes"`
+		Preview    bool                   `json:"preview"`
 	}{}
 	save := c.Request().Method == http.MethodPost
 	if save {
 		dec := json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 4<<20))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF || len(req.Changes) == 0 {
+		if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF ||
+			(req.VerifyUser == nil && len(req.Changes) == 0) || (req.VerifyUser != nil && (req.Preview || len(req.Changes) != 0)) {
 			return echo.NewHTTPError(400, "invalid change set")
 		}
 		save = !req.Preview
@@ -84,7 +86,15 @@ func (h *Handler) channelPermissions(c echo.Context) error {
 		}
 		return c.JSON(200, out)
 	}
-	snapshots, err := h.channelMessageRouter.Permissions(ctx, project, req.Changes, save)
+	var snapshots []channel.Snapshot
+	if req.VerifyUser != nil {
+		err = h.channelMessageRouter.VerifyBotUser(ctx, project, *req.VerifyUser)
+		if err == nil {
+			return c.JSON(http.StatusOK, map[string]bool{"verified": true})
+		}
+	} else {
+		snapshots, err = h.channelMessageRouter.Permissions(ctx, project, req.Changes, save)
+	}
 	switch {
 	case errors.Is(err, channel.ErrConflict):
 		return echo.NewHTTPError(409, err.Error())
