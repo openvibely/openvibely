@@ -551,6 +551,7 @@ func TestBotConnectionAuthenticationAlerts(t *testing.T) {
 			}
 			restart(channel.ErrAuthentication)
 			first := check("authentication_failed", "Authentication failed", 1)
+			require.Equal(t, first[0], first[1])
 			restart(channel.ErrAuthentication)
 			require.Equal(t, first, check("authentication_failed", "Authentication failed", 1))
 			restart(channel.ErrUnavailable)

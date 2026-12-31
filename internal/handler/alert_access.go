@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
@@ -45,6 +46,13 @@ func (h *Handler) authorizeAlertResource(c echo.Context) error {
 			return err
 		}
 		if alert == nil {
+			return authz.ErrDenied
+		}
+		if alert.Scope == models.AlertScopeOrganization {
+			// The scoped lookup above checked the current connection grants.
+			if path == "/alerts/:id/read" || path == "/alerts/:id/details" {
+				return nil
+			}
 			return authz.ErrDenied
 		}
 		if err := h.projectAccessSvc.Require(c.Request().Context(), alert.ProjectID, permission); err != nil {

@@ -73,6 +73,7 @@ func TestXRefreshFailureClassification(t *testing.T) {
 			if tc.name == "revoked" {
 				require.Len(t, alerts, 1)
 				require.Equal(t, xReconnect, alerts[0].Source)
+				require.Equal(t, models.AlertScopeOrganization, alerts[0].Scope)
 			} else {
 				require.Empty(t, alerts)
 			}

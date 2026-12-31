@@ -32,6 +32,7 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 	<div
 		class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
 		style="overflow-wrap:anywhere"
+		id={ "connection-" + c.ID }
 		data-channel-type={ c.Provider }
 		data-card-sort-name={ name }
 		if view.NativeAvailable || collection || a.GitHub!=nil {

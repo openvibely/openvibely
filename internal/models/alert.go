@@ -16,6 +16,7 @@ const (
 type AlertScope string
 
 const AlertScopeProject AlertScope = "project"
+const AlertScopeOrganization AlertScope = "organization"
 
 // AlertAutomationProvenanceMetadataKey identifies server-owned Automation routing metadata.
 // Runtime creation overwrites any model-supplied value at this key.

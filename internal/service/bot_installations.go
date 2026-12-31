@@ -357,6 +357,9 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 	if err != nil {
 		return err
 	}
+	if !c.Enabled {
+		r.alerts.notifyConnectionAccess(ctx)
+	}
 	if n.mail != nil && n.mail.startAllowed() {
 		if err := r.ReloadConnections(ctx); err != nil {
 			return err
