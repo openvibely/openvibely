@@ -284,17 +284,17 @@ func TestModelEndpointPolicy(t *testing.T) {
 		{"http://192.168.1.5/v1", true},
 		{"http://10.0.0.5/models", true},
 		{"http://172.16.0.1/token", true},
-		{"http://100.63.255.255", false},
+		{"http://100.63.255.255", true},
 		{"http://100.64.0.0", true},
 		{"http://100.85.42.10:11434", true},
 		{"https://100.85.42.10/v1", true},
 		{"http://100.127.255.255", true},
-		{"http://100.128.0.0", false},
+		{"http://100.128.0.0", true},
 		{"http://[fd00::1]/token", true},
 		{"https://[fd00::1]/token", true},
 		{"https://api.example.test/token", true},
-		{"http://8.8.8.8/token", false},
-		{"http://[2606:4700:4700::1111]", false},
+		{"http://8.8.8.8/token", true},
+		{"http://[2606:4700:4700::1111]", true},
 		{"http://169.254.169.254", false},
 		{"http://0.0.0.0", false},
 		{"http://[ff02::1]", false},
@@ -313,9 +313,10 @@ func TestModelEndpointPolicy(t *testing.T) {
 		{"localhost", "192.168.1.5", false},
 		{"model.test", "192.168.1.5", true},
 		{"model.test", "100.85.42.10", true},
-		{"model.test", "8.8.8.8", false},
+		{"model.test", "8.8.8.8", true},
+		{"model.test", "169.254.169.254", false},
 	} {
-		if err := validateAddress(tc.host, net.ParseIP(tc.ip), true); (err == nil) != tc.ok {
+		if err := validateAddress(tc.host, net.ParseIP(tc.ip)); (err == nil) != tc.ok {
 			t.Errorf("HTTP to %s resolving to %s: want allowed=%t, got %v", tc.host, tc.ip, tc.ok, err)
 		}
 	}

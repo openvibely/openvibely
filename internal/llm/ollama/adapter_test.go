@@ -242,8 +242,8 @@ func assertOllamaEmptyToolMessages(t *testing.T, raw string) {
 	require.Equal(t, map[string]string{"call_1": "skill_view", "call_2": "view_image"}, seen)
 }
 
-func TestSavedOllamaRejectsPublicHTTP(t *testing.T) {
-	req := contracts.AgentRequest{Operation: contracts.OperationDirect, Message: "hello", Agent: config("http://8.8.8.8:11434")}
+func TestSavedOllamaRejectsUnspecifiedAddress(t *testing.T) {
+	req := contracts.AgentRequest{Operation: contracts.OperationDirect, Message: "hello", Agent: config("http://0.0.0.0:11434")}
 	_, err := New(nil, nil).Call(t.Context(), req, t.TempDir(), nil)
-	require.ErrorContains(t, err, "must use https")
+	require.ErrorContains(t, err, "special-use address")
 }
