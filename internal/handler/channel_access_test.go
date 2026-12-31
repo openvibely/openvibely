@@ -210,7 +210,14 @@ func TestChannelAccessRoutingBrowser(t *testing.T) {
  field('Task').click();input('input','  Bug {{message}}  ');input('textarea','  \n  ');click('Done');
  field('Git').click();click('Create PR');input('input','develop');click('Done');
  click('Save changes');await wait(()=>q('[data-save]').hidden);
- assert(field('Git').textContent.includes('develop'),'saved target');`)
+ assert(field('Git').textContent.includes('develop'),'saved target');
+ field('Destination').click();click('Chat');
+ assert(!field('Git'),'Git should be inactive in Chat');
+ field('Destination').click();click('Task');
+ assert(q('[data-save]').hidden,'switching back from Chat changed the rule');
+ field('Git').click();click('Off');click('Done');
+ const disabled=JSON.parse(root.permissionDraftForCopy())[0].Routes.find(r=>r.Source==='C123');
+ assert(disabled.Auto==='off' && disabled.Branch==='','explicit Git Off retained the action or target');click('Cancel');`)
 	rows, _, err = r.ProjectChannels(ctx, p.ID, nil, false)
 	require.NoError(t, err)
 	require.Len(t, rows[0].Routes, 2)
@@ -269,11 +276,17 @@ func TestChannelAccessRoutingBulkGitBrowser(t *testing.T) {
 	 const target=q('.cp-popup input');target.value='release';target.dispatchEvent(new Event('input'));click('Done');
 	 assert(draft().every(r=>r.Branch==='release') && draft()[0].Auto==='create_pr' && draft()[1].Auto==='merge','target edit changed actions');
 	 assert(draft()[0].Defaults.git_auto_trigger==='goal_achieved' && draft()[1].Defaults.git_auto_trigger==='completion','target edit changed triggers');
-	 click('Cancel');selectAll();click('Git');setGoal();click('Done');click('Save changes');await wait(()=>q('[data-save]').hidden);`)
+	 click('Cancel');selectAll();click('Git');setGoal();click('Done');click('Save changes');await wait(()=>q('[data-save]').hidden);
+	 selectAll();click('Destination');click('Off');click('Save changes');await wait(()=>q('[data-save]').hidden);`)
+	checkChannelEditorBrowser(t, chrome, e, actor, project, "/channels/routing", base+`
+	 q('input[aria-label="Select all"]').click();
+	 assert(!q('[data-bulk]').textContent.includes('Git'),'Git should be inactive while Off');
+	 click('Destination');click('Task');click('Save changes');await wait(()=>q('[data-save]').hidden);`)
 	updated, _, err := r.ProjectChannels(ctx, project, nil, true)
 	require.NoError(t, err)
 	require.Len(t, updated[0].Routes, 2)
 	for i, rule := range updated[0].Routes {
+		require.Equal(t, "task", rule.Destination)
 		require.Equal(t, models.GitGoal, rule.Defaults.GitAutoTrigger)
 		require.Equal(t, rows[0].Routes[i].Auto, rule.Auto)
 		require.Equal(t, rows[0].Routes[i].Branch, rule.Branch)
