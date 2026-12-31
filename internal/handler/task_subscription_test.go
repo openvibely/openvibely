@@ -73,7 +73,7 @@ func TestTaskSubscriptionViewerAccess(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 }
 
-func TestTaskSubscriptionBreadcrumbInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskSubscriptionBreadcrumbInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -279,7 +279,7 @@ func TestTaskSubscriptionCreatorAndViewer(t *testing.T) {
 	require.Contains(t, viewerCards[0].Title, "failed")
 }
 
-func TestTaskSubscriptionToastsInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskSubscriptionToastsInChrome(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("Chrome regression")

@@ -20,7 +20,7 @@ import (
 // Exercise the real shell across ordinary page swaps. A tall child makes the
 // scroll contract independent of how much fixture data each page contains.
 // The shell reaches the viewport bottom; the page, not the document, scrolls.
-func TestOrdinaryPagesKeepViewportScrollAndBottomInsetInChrome(t *testing.T) {
+func TestBrowserFunctional_OrdinaryPagesKeepViewportScrollAndBottomInsetInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

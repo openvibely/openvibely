@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestOneCopyRepoUsesOneTabInChrome(t *testing.T) {
+func TestBrowserFunctional_OneCopyRepoUsesOneTabInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -94,7 +94,7 @@ func TestOneCopyRepoUsesOneTabInChrome(t *testing.T) {
 	}
 }
 
-func TestOpenPageFollowsRemoteServerInChrome(t *testing.T) {
+func TestBrowserFunctional_OpenPageFollowsRemoteServerInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -192,7 +192,7 @@ func TestOpenPageFollowsRemoteServerInChrome(t *testing.T) {
 	}
 }
 
-func TestRemoteTextLinksGetServerOnClickInChrome(t *testing.T) {
+func TestBrowserFunctional_RemoteTextLinksGetServerOnClickInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

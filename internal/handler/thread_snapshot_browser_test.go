@@ -18,7 +18,7 @@ import (
 
 // Use the production snapshot owner with a controlled transport. No rendering is
 // mounted: background output, retention and view lifetimes must be independent.
-func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
+func TestBrowserFunctional_ThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -415,17 +415,17 @@ func TestThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
 
 // Exercise task resume streaming through the real lazy thread endpoint, including
 // final output received with no mounted page and a cached return before HTTP.
-func TestTaskBackgroundSnapshotNavigationInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskBackgroundSnapshotNavigationInChrome(t *testing.T) {
 	testTaskBackgroundSnapshotNavigation(t, false, false)
 }
 
-func TestTaskEvictedSnapshotNavigationInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskEvictedSnapshotNavigationInChrome(t *testing.T) {
 	testTaskBackgroundSnapshotNavigation(t, true, false)
 }
 
 // Keep deltas arriving faster than the renderer's quiet period. Cached history
 // must become visible without waiting for the run (or its HTTP refresh) to finish.
-func TestTaskRunningSnapshotNavigationInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskRunningSnapshotNavigationInChrome(t *testing.T) {
 	testTaskBackgroundSnapshotNavigation(t, false, true)
 }
 

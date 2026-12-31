@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestProjectSharingPanelInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectSharingPanelInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -198,7 +198,7 @@ func TestProjectSharingPanelInChrome(t *testing.T) {
 	}
 }
 
-func TestProjectSharingTransferPreservesModalInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectSharingTransferPreservesModalInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -303,7 +303,7 @@ await fetch('/browser-result',{method:'POST',headers:{'X-Browser-Status':Math.ab
 	}
 }
 
-func TestProjectSettingsSaveAcrossTabsInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectSettingsSaveAcrossTabsInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

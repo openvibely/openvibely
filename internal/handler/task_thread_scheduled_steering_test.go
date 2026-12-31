@@ -203,7 +203,7 @@ func TestHandler_PromoteQueuedTaskThreadInputAfterScheduledCompletion(t *testing
 	}, 2*time.Second, 10*time.Millisecond, "promoted scheduled follow-up did not reach a terminal success")
 }
 
-func TestTaskThreadScheduledSteeringFallsBackToNormalFollowupInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskThreadScheduledSteeringFallsBackToNormalFollowupInChrome(t *testing.T) {
 	chrome := handlerTestChromePath(t)
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := targetOwnerContext(t)

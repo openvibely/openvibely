@@ -14,7 +14,7 @@ import (
 
 // With every non-local host unresolvable, the app shell and login page must still load
 // their framework styles and scripts, and must not request anything off the server.
-func TestAppAndLoginPagesLoadWithoutExternalNetworkInChrome(t *testing.T) {
+func TestBrowserFunctional_AppAndLoginPagesLoadWithoutExternalNetworkInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

@@ -17,8 +17,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPageSideChatAnswersQuestion(t *testing.T)          { testPageSideChatQuestion(t, false) }
-func TestPageSideChatDiscoversAnalyzeQuestion(t *testing.T) { testPageSideChatQuestion(t, true) }
+func TestBrowserFunctional_PageSideChatAnswersQuestion(t *testing.T) {
+	testPageSideChatQuestion(t, false)
+}
+func TestBrowserFunctional_PageSideChatDiscoversAnalyzeQuestion(t *testing.T) {
+	testPageSideChatQuestion(t, true)
+}
 func testPageSideChatQuestion(t *testing.T, analyze bool) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")

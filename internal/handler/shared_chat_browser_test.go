@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSharedProjectChatPickerInChrome(t *testing.T) {
+func TestBrowserFunctional_SharedProjectChatPickerInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

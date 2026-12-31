@@ -20,27 +20,27 @@ import (
 
 // Loading older history leaves the latest execution offscreen. A fast warm
 // response must not preserve its serialized placeholders before hydration finishes.
-func TestTaskPagedCachedNavigationInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskPagedCachedNavigationInChrome(t *testing.T) {
 	testTaskPagedCachedNavigation(t, "cache")
 }
 
-func TestTaskBoundedCachedHistoryInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskBoundedCachedHistoryInChrome(t *testing.T) {
 	testTaskPagedCachedNavigation(t, "bounded")
 }
 
-func TestTaskPagedScrollStabilityInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskPagedScrollStabilityInChrome(t *testing.T) {
 	testTaskPagedCachedNavigation(t, "scroll")
 }
 
-func TestTaskHiddenPagedScrollStabilityInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskHiddenPagedScrollStabilityInChrome(t *testing.T) {
 	testTaskPagedCachedNavigation(t, "hidden")
 }
 
-func TestTaskHiddenLargeRowScrollStabilityInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskHiddenLargeRowScrollStabilityInChrome(t *testing.T) {
 	testTaskPagedCachedNavigation(t, "hidden-row")
 }
 
-func TestTaskCompactPagingInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskCompactPagingInChrome(t *testing.T) {
 	for _, mode := range []string{"cache", "bounded", "scroll", "hidden", "hidden-row", "fold"} {
 		t.Run(mode, func(t *testing.T) { testTaskPagedCachedNavigation(t, mode, "compact") })
 	}

@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestProjectTabsRegroupWhileServerModalOpen(t *testing.T) {
+func TestBrowserFunctional_ProjectTabsRegroupWhileServerModalOpen(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

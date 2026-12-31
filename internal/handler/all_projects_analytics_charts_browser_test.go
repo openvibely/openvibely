@@ -18,7 +18,7 @@ import (
 )
 
 // Exercise real chart instances against real HTTP handlers and two-project data.
-func TestAllProjectsEveryAnalyticsChartInChrome(t *testing.T) {
+func TestBrowserFunctional_AllProjectsEveryAnalyticsChartInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

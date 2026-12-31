@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPageSharedHistoryAndSteeringBrowser(t *testing.T) {
+func TestBrowserFunctional_PageSharedHistoryAndSteeringBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAllProjectsNavigationInChrome(t *testing.T) {
+func TestBrowserFunctional_AllProjectsNavigationInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -392,7 +392,7 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 	}
 }
 
-func TestAllProjectsDesktopRestoresSavedLocationInChrome(t *testing.T) {
+func TestBrowserFunctional_AllProjectsDesktopRestoresSavedLocationInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

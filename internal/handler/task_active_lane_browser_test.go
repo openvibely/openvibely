@@ -146,7 +146,7 @@ func freeTCPPortForActiveLaneBrowser(t *testing.T) int {
 	return port
 }
 
-func TestActiveLaneGroupedDragUsesRealHandlerPersistenceAndRollbackInChrome(t *testing.T) {
+func TestBrowserFunctional_ActiveLaneGroupedDragUsesRealHandlerPersistenceAndRollbackInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

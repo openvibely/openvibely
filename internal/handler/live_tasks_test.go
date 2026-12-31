@@ -489,7 +489,7 @@ func TestLiveBoardNavigationRequiresMatchingSnapshot(t *testing.T) {
 	}
 }
 
-func TestLiveTasksComposerSettingsInChrome(t *testing.T) {
+func TestBrowserFunctional_LiveTasksComposerSettingsInChrome(t *testing.T) {
 	for _, scenario := range []string{"switch and reset", "controls only", "pending local edit", "Details and Send recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			bus := events.NewBroadcaster()
@@ -571,7 +571,7 @@ func TestLiveTasksComposerSettingsInChrome(t *testing.T) {
 	}
 }
 
-func TestLiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
+func TestBrowserFunctional_LiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
 	bus := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
@@ -607,7 +607,7 @@ func TestLiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
 	runTaskModelScenario(t, e, path, setup+`checkAuto();`)
 }
 
-func TestLiveTasksDeletedModelReplacementInChrome(t *testing.T) {
+func TestBrowserFunctional_LiveTasksDeletedModelReplacementInChrome(t *testing.T) {
 	bus := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
@@ -656,7 +656,7 @@ func TestLiveTasksMentionPreview(t *testing.T) {
 	require.Equal(t, task.Prompt, stored.Prompt)
 }
 
-func TestBlockedSwarmGroupingInChrome(t *testing.T) {
+func TestBrowserFunctional_BlockedSwarmGroupingInChrome(t *testing.T) {
 	for _, category := range []models.TaskCategory{models.CategoryActive, models.CategoryBacklog} {
 		t.Run(string(category), func(t *testing.T) {
 			testBlockedSwarmGrouping(t, category)

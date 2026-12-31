@@ -18,7 +18,7 @@ import (
 
 // Model-menu interactions do not trigger transcript reloads. Exercise them
 // separately from explicit HTMX swaps, which previously dropped question cards.
-func TestChatInputRequestBrowserPreservesProgressAcrossTranscriptSwaps(t *testing.T) {
+func TestBrowserFunctional_ChatInputRequestBrowserPreservesProgressAcrossTranscriptSwaps(t *testing.T) {
 	for _, resolution := range []string{"event", "submit", "swap", "swap-completed", "next-question"} {
 		t.Run(resolution, func(t *testing.T) { runChatInputRequestProgressBrowser(t, resolution) })
 	}

@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestChatResponseBrowserScrollsWithoutPaging(t *testing.T) {
+func TestBrowserFunctional_ChatResponseBrowserScrollsWithoutPaging(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

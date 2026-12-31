@@ -33,7 +33,7 @@ func bootstrapBrowserRequest(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *testing.T) {
+func TestBrowserFunctional_AutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -272,7 +272,7 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 	}
 }
 
-func TestAutomationRunNowSupersedesFailedLiveStateAcrossRefreshAndReloadInChrome(t *testing.T) {
+func TestBrowserFunctional_AutomationRunNowSupersedesFailedLiveStateAcrossRefreshAndReloadInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

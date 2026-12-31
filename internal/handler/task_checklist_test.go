@@ -44,7 +44,7 @@ func TestTaskChecklistValidation(t *testing.T) {
 	require.False(t, validChecklist(state))
 }
 
-func TestTaskChecklistBrowser(t *testing.T) {
+func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

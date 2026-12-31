@@ -19,7 +19,7 @@ import (
 
 // Replaces the retired individual-model editor/browser contracts with the
 // provider account form: authentication and endpoint controls are provider owned.
-func TestProvidersBrowserAccountForm(t *testing.T) {
+func TestBrowserFunctional_ProvidersBrowserAccountForm(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

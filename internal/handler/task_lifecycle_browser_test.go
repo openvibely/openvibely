@@ -10,7 +10,7 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
-func TestTaskLifecycleNavigationInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskLifecycleNavigationInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -180,7 +180,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 	runLiveBoardBrowser(t, chrome, e, project.ID, runner)
 }
 
-func TestTaskDetailCategoryPickerInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDetailCategoryPickerInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

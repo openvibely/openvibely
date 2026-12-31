@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLiveWebSocketBrowserCachedProjectNavigation(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserCachedProjectNavigation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -172,7 +172,7 @@ window.addEventListener('load',async()=>{
 	}
 }
 
-func TestLiveWebSocketBrowserTaskLossSingleSnapshot(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserTaskLossSingleSnapshot(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -231,7 +231,7 @@ func TestLiveWebSocketBrowserTaskLossSingleSnapshot(t *testing.T) {
 	require.Equal(t, int32(1), reads.lists.Load())
 }
 
-func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -321,7 +321,7 @@ func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
 	require.Zero(t, reads.lists.Load(), "navigation reloaded the board")
 }
 
-func TestLiveWebSocketBrowserDynamicSwarmPromotion(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserDynamicSwarmPromotion(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -354,7 +354,7 @@ func TestLiveWebSocketBrowserDynamicSwarmPromotion(t *testing.T) {
 	runLiveProjectBrowser(t, chrome, app, "/tasks/"+parent.ID, parent.ProjectID, runner)
 }
 
-func TestLiveWebSocketBrowserSwarmWorkflow(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserSwarmWorkflow(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -429,7 +429,7 @@ func TestLiveWebSocketBrowserSwarmWorkflow(t *testing.T) {
 	runLiveProjectBrowser(t, chrome, app, "/tasks/"+parent.ID, parent.ProjectID, runner)
 }
 
-func TestLiveWebSocketBrowserDynamicSwarmBoard(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserDynamicSwarmBoard(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -515,7 +515,7 @@ func TestLiveWebSocketBrowserDynamicSwarmBoard(t *testing.T) {
 	runLiveBoardBrowser(t, chrome, app, project.ID, runner)
 }
 
-func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserSwarmExpansion(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -779,7 +779,7 @@ func liveChatWithPendingEdits(t *testing.T) (string, *TestContext, *models.Execu
 	return chrome, tc, first, queued, steering
 }
 
-func TestLiveWebSocketBrowserChatMessageAuthor(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserChatMessageAuthor(t *testing.T) {
 	for _, test := range []struct {
 		enabled        bool
 		source, author string
@@ -849,7 +849,7 @@ func TestLiveWebSocketBrowserChatMessageAuthor(t *testing.T) {
 	}
 }
 
-func TestLiveWebSocketBrowserChatSteering(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserChatSteering(t *testing.T) {
 	chrome, tc, _, queued, _ := liveChatWithPendingEdits(t)
 	runner := `<script>window.addEventListener('load',async()=>{` + `const releaseSave=window.releaseUIAck;` + `
  const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
@@ -877,7 +877,7 @@ func TestLiveWebSocketBrowserChatSteering(t *testing.T) {
 	runLiveProjectBrowser(t, chrome, tc.echo, "/chat", "default", runner)
 }
 
-func TestLiveWebSocketBrowserChatSaveOverlap(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserChatSaveOverlap(t *testing.T) {
 	chrome, tc, _, queued, steering := liveChatWithPendingEdits(t)
 	tc.echo.POST("/later", func(c echo.Context) error {
 		ctx := c.Request().Context()
@@ -928,7 +928,7 @@ func TestLiveWebSocketBrowserChatSaveOverlap(t *testing.T) {
 	runLiveProjectBrowser(t, chrome, tc.echo, "/chat", "default", runner)
 }
 
-func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
 	chrome, tc, first, queued, steering := liveChatWithPendingEdits(t)
 	out := make(chan string, 1)
 	ready := make(chan struct{}, 1)
@@ -1015,7 +1015,7 @@ func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
 	}
 }
 
-func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -1109,7 +1109,7 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
 	runLiveProjectBrowser(t, chrome, app, path, task.ProjectID, runner)
 }
 
-func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserTaskPanels(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -1201,7 +1201,7 @@ func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {
 	runLiveProjectBrowser(t, chrome, delayLiveSave(app), path, task.ProjectID, runner)
 }
 
-func TestLiveWebSocketBrowserReviewComments(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserReviewComments(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -1265,7 +1265,7 @@ func TestLiveWebSocketBrowserReviewComments(t *testing.T) {
 	runLiveProjectBrowser(t, chrome, app, path, task.ProjectID, runner)
 }
 
-func TestLiveWebSocketBrowserAgentChanges(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserAgentChanges(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

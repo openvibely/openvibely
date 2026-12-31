@@ -249,7 +249,7 @@ func TestOrganizationAuthOffSelection(t *testing.T) {
 	require.Equal(t, 200, orgRequest(e, "POST", "/organization/switch", url.Values{"org_id": {"default"}}, cookie).Code)
 }
 
-func TestOrganizationSwitchBrowser(t *testing.T) {
+func TestBrowserFunctional_OrganizationSwitchBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

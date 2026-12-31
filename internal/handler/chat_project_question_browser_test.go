@@ -17,8 +17,10 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestProjectQuestionPickerInChrome(t *testing.T) { testProjectQuestionPickerInChrome(t, false) }
-func TestAllProjectsChatQuestionPickerInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectQuestionPickerInChrome(t *testing.T) {
+	testProjectQuestionPickerInChrome(t, false)
+}
+func TestBrowserFunctional_AllProjectsChatQuestionPickerInChrome(t *testing.T) {
 	testProjectQuestionPickerInChrome(t, true)
 }
 func testProjectQuestionPickerInChrome(t *testing.T, all bool) {

@@ -58,11 +58,11 @@ func TestHandler_GetTaskCachedRefreshIncludesBoundedThread(t *testing.T) {
 }
 
 // Exercise the real task endpoint rather than a fixture-built navigation response.
-func TestTaskLazyCachedNavigationInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskLazyCachedNavigationInChrome(t *testing.T) {
 	testTaskCachedNavigationRefresh(t, true)
 }
 
-func TestTaskCompactCachedNavigationInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskCompactCachedNavigationInChrome(t *testing.T) {
 	for _, large := range []bool{false, true} {
 		t.Run(fmt.Sprintf("large=%t", large), func(t *testing.T) { testTaskCachedNavigationRefresh(t, large, "compact") })
 	}

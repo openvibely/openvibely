@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestViewerPermissionToastsInChrome(t *testing.T) {
+func TestBrowserFunctional_ViewerPermissionToastsInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

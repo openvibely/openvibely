@@ -118,7 +118,7 @@ func TestLiveWebSocketFirstTaskPane(t *testing.T) {
 	}
 }
 
-func TestTaskPaneFirstOpenInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskPaneFirstOpenInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -326,7 +326,7 @@ func TestTaskPaneFirstOpenInChrome(t *testing.T) {
 	runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
 }
 
-func TestDeferredInspectorTabsInChrome(t *testing.T) {
+func TestBrowserFunctional_DeferredInspectorTabsInChrome(t *testing.T) {
 	chrome := handlerTestChromePath(t)
 	bus := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
@@ -456,7 +456,7 @@ func (s *transientPaneCatalogStore) ListPickerOptions(ctx context.Context) ([]mo
 	return s.LLMConfigStore.ListPickerOptions(ctx)
 }
 
-func TestTaskPaneCatalogRetryInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskPaneCatalogRetryInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -514,7 +514,7 @@ func TestTaskPaneCatalogRetryInChrome(t *testing.T) {
 	}
 }
 
-func TestTaskPaneLiveModelBeforeDetailsInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskPaneLiveModelBeforeDetailsInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -642,7 +642,7 @@ func TestTaskPaneLiveModelBeforeDetailsInChrome(t *testing.T) {
 	}
 }
 
-func TestTaskPaneLiveModelControlsInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskPaneLiveModelControlsInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -719,7 +719,7 @@ func TestTaskPaneLiveModelControlsInChrome(t *testing.T) {
 	}
 }
 
-func TestProjectTabTaskPaneInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectTabTaskPaneInChrome(t *testing.T) {
 	chrome := handlerTestChromePath(t)
 	bus := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
@@ -810,7 +810,7 @@ func TestProjectTabTaskPaneInChrome(t *testing.T) {
 	require.Zero(t, historyLoads.Load(), "failed switch refetched the board")
 }
 
-func TestOfflineTaskDestinationPreviewInChrome(t *testing.T) {
+func TestBrowserFunctional_OfflineTaskDestinationPreviewInChrome(t *testing.T) {
 	chrome := handlerTestChromePath(t)
 	hub := &remote.Hub{}
 	t.Cleanup(hub.Shutdown)
@@ -839,7 +839,7 @@ func TestOfflineTaskDestinationPreviewInChrome(t *testing.T) {
 	runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
 }
 
-func TestSharedProjectTaskPaneInChrome(t *testing.T) {
+func TestBrowserFunctional_SharedProjectTaskPaneInChrome(t *testing.T) {
 	t.Run("local", func(t *testing.T) { testSharedProjectTaskPane(t, false) })
 	t.Run("remote", func(t *testing.T) { testSharedProjectTaskPane(t, true) })
 }

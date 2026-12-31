@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func TestProviderModalBrowserLayout(t *testing.T) {
+func TestBrowserFunctional_ProviderModalBrowserLayout(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestProjectRelatedModalClosePositionStaysStationaryInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectRelatedModalClosePositionStaysStationaryInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -161,7 +161,7 @@ func TestProjectRelatedModalClosePositionStaysStationaryInChrome(t *testing.T) {
 	}
 }
 
-func TestProjectSelectorSearchesOnProductionRenderedPageInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectSelectorSearchesOnProductionRenderedPageInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

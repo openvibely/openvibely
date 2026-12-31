@@ -18,13 +18,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTaskProjectReturnIgnoresLateFragmentInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskProjectReturnIgnoresLateFragmentInChrome(t *testing.T) {
 	testTaskProjectReturn(t, "fragment")
 }
-func TestTaskProjectReturnIgnoresLateHTTPFragmentInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskProjectReturnIgnoresLateHTTPFragmentInChrome(t *testing.T) {
 	testTaskProjectReturn(t, "http-fragment")
 }
-func TestTaskProjectReturnIgnoresLatePollInChrome(t *testing.T) { testTaskProjectReturn(t, "poll") }
+func TestBrowserFunctional_TaskProjectReturnIgnoresLatePollInChrome(t *testing.T) {
+	testTaskProjectReturn(t, "poll")
+}
 
 func testTaskProjectReturn(t *testing.T, mode string) {
 	if testing.Short() {
