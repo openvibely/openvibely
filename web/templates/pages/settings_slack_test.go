@@ -156,7 +156,7 @@ func TestSettingsContent_RendersProjectScopedInboundAuthorizationCopy(t *testing
 		"Authorized Telegram users are scoped to this project.",
 		"Authorized Slack users are scoped to this project.",
 		"Authorized Discord users are scoped to this project.",
-		`href="/channels/permissions?project_id=project-1">Permissions</a>`,
+		`href="/channels/permissions?view=access&amp;project_id=project-1">Permissions</a>`,
 	} {
 		if !strings.Contains(out, expected) {
 			t.Fatalf("expected rendered settings to contain %q", expected)
