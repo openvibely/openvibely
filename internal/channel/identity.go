@@ -83,9 +83,10 @@ func VerifyBotMember(ctx context.Context, known map[IdentityKey]bool, c Connecti
 	return nil
 }
 
-// BotUserLookup checks one external user for the selected installations.
+// BotUserLookup checks one user or destination for the selected installations.
 // The server derives the identity scope from each installation.
 type BotUserLookup struct {
+	Draft       string   `json:"draft,omitempty"`
 	Provider    string   `json:"provider"`
 	Version     string   `json:"version"`
 	Connections []string `json:"connections"`
