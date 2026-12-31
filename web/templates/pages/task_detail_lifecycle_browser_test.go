@@ -268,6 +268,7 @@ window.addEventListener('DOMContentLoaded', function() {
     var retry = list().querySelector('[data-lifecycle-retry="refresh"]');
     if (!retry) fail('initial lifecycle error did not expose retry');
     retry.click();
+    if (!list().querySelector('[data-lifecycle-loading] [role="status"]') || list().querySelector('.task-pane-loading')) fail('retry must show an inspector status without marking the conversation as loading');
     await waitFor(function() { return list().querySelector('[data-lifecycle-execution-id="event-4"]'); }, 'initial lifecycle page');
     if (!list().querySelector('[data-lifecycle-execution-id="event-3"]')) fail('initial lifecycle rows missing');
     var entry = list().querySelector('[data-lifecycle-execution-id="event-4"]');

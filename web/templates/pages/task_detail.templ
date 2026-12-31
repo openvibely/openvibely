@@ -456,7 +456,7 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 						var states = window._taskLifecycleActivityStates = window._taskLifecycleActivityStates || {};
 						var root = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');
 						if (!root) return;
-						var loadingMarkup = root.querySelector('[data-lifecycle-loading]').outerHTML;
+						var loadingMarkup = root.querySelector('[data-lifecycle-loading]')?.outerHTML || '';
 						var handlers = window._taskLifecycleActivityHandlers;
 						if (!(handlers instanceof Map)) handlers = window._taskLifecycleActivityHandlers = new Map();
 						var previousHandlers = handlers.get(root);

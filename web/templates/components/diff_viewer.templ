@@ -657,7 +657,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
             function element(id) { return window.diffElement(viewer,id); }
             function diffFileStateBucket() { return window.diffFileStateBucket(viewer); }
 
-			function toggleDiffFile(idx, deferRefresh) {
+			function toggleDiffFile(idx, deferRefresh, alignHeader) {
 				var inlineBody = element('diff-body-' + idx);
 				var splitBody = element('diff-body-split-' + idx);
 				var chevron = element('diff-chevron-' + idx);
@@ -673,7 +673,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 				// Pre-scroll the page so the card's top aligns with the
 				// scroller top before hiding the body so the header
 				// stays put while the body collapses in place.
-				if (!newState) {
+				if (!newState && alignHeader !== false) {
 					var card = null;
 					[
 						element('diff-file-' + idx),
@@ -718,8 +718,14 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, omittedFiles int, 
 
                 if (!viewer) return;
                 var count = parseInt(viewer.dataset.fileCount || '0');
+                // Only the first changed header can move the scroll position up.
+                // Measuring later cards would force layout after each collapse.
+                var alignHeader = true;
+                var state = diffFileStateBucket();
                 for (var i=0; i<count; i++) {
-                    if ((diffFileStateBucket()[i] !== false) !== expand) toggleDiffFile(i,true);
+                    if ((state[i] !== false) === expand) continue;
+                    toggleDiffFile(i, true, alignHeader);
+                    alignHeader = false;
                 }
                 if (window._refreshDiffPerformance) window._refreshDiffPerformance(viewer);
             }
