@@ -663,6 +663,18 @@ func (s *EmailService) admitMailboxHeaders(ctx context.Context, p mailboxPoll, i
 	if len(failed) > 0 {
 		return nil, channel.ErrUnavailable
 	}
+	// Email has one route per assignment. Check it once per batch so an Off
+	// route can be ignored without downloading the message or attachments.
+	routes, routed := s.channelMessageRouter.connections.(projectChannels)
+	routeOff := make(map[string]bool, len(origins))
+	if routed {
+		for _, o := range origins {
+			rule, _, err := routes.IncomingRule(inventory, o)
+			if err == nil {
+				routeOff[o.Project] = rule.Destination == "off"
+			}
+		}
+	}
 	allowed := candidates[:0]
 	for _, c := range candidates {
 		if c.MessageKey == "" {
@@ -676,24 +688,29 @@ func (s *EmailService) admitMailboxHeaders(ctx context.Context, p mailboxPoll, i
 				c.delivered = true
 				continue
 			}
+			off, known := routeOff[o.Project]
+			if routed && !known {
+				c.pending = true
+				continue
+			}
 			var err error
-			if s.requiresVerifiedEmailIdentity() {
+			if !off && s.requiresVerifiedEmailIdentity() {
 				var actor context.Context
 				actor, err = s.emailActor(ctx, o, c.Sender)
 				if err == nil {
 					principal, _ := models.PrincipalFromContext(actor)
 					o.Principal = principal.UserID
 				}
-			} else {
+			} else if !off {
 				_, err = s.mailEvent(context.WithValue(ctx, mailDestinationKey{}, o), p, EmailInboundMessage{FromAddress: c.Sender}, c.MessageKey)
 			}
 			switch {
-			case err == nil:
-				c.destinations = append(c.destinations, o)
-			case errors.Is(err, channel.ErrEmailSenderDenied):
+			case off || errors.Is(err, channel.ErrEmailSenderDenied):
 				if err := s.emailInboundReceiptStore.Record(ctx, identity, c.projectKey(o.Project, true)); err != nil {
 					return nil, err
 				}
+			case err == nil:
+				c.destinations = append(c.destinations, o)
 			default:
 				c.pending = true
 			}
@@ -1402,6 +1419,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		OnModelSelectionFailed:     func(context.Context, error) { applog.Infof("[email] model selection failed") },
 		OnActiveLookupFailed:       func(context.Context) { applog.Infof("[email] active chat check failed") },
 		OnDurableHandoff:           func() { handedOff = true },
+		OnRouteSkipped:             func() { denied = true }, // Routing changed to Off during the fetch.
 		OnTaskRouteError:           func(err error) { taskRouteErr = err },
 		FirstTurn: channelChatIngressFirstTurnOptions{
 			Task:                   &models.Task{Title: fmt.Sprintf("Email %s: %s", time.Now().Format("15:04:05.000"), util.Truncate(msg.Subject, 47)), CreatedVia: models.TaskOriginEmail},

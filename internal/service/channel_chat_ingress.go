@@ -200,6 +200,7 @@ type channelChatIngressOptions struct {
 	OnQueueFailure                            func(context.Context)
 	OnQueued                                  func(context.Context)
 	OnTaskRouteError                          func(error)
+	OnRouteSkipped                            func()
 	OnDurableHandoff                          func()
 	FirstTurn                                 channelChatIngressFirstTurnOptions
 }
