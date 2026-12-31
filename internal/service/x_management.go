@@ -356,9 +356,7 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 				}
 				path = "/users/by/username/" + input
 			}
-			// The editor can reuse a saved ID. Save already checked the directory
-			// in bulk and reaches this path only for new IDs or explicit refreshes.
-			var identityOnly []channel.Changes
+			// Only numeric IDs can be reused. Resolve handles live on every Add.
 			if numeric && in.profile == nil {
 				known, err := x.db.KnownChannelIdentities(ctx, project, "x", []string{input})
 				if err != nil {
@@ -366,7 +364,11 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 				}
 				if known[channel.ExternalIdentity("x", "", input)] {
 					m.ID = input
-				} else {
+				}
+			}
+			if m.ID == "" {
+				var identityOnly []channel.Changes
+				if in.Operation == "lookup_member" && in.profile == nil {
 					// Pin the assignment before the metered lookup. An empty edit set
 					// saves only the identity if the policy is still current.
 					identityOnly = []channel.Changes{{Provider: "x"}}
@@ -381,8 +383,6 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 					}
 					identityOnly[0].Version = rows[0].Version
 				}
-			}
-			if m.ID == "" {
 				if err = x.request(ctx, g, t, "GET", path, nil, &found, nil); err != nil || !xHandle.MatchString(found.Data.Username) || !xNumeric.MatchString(found.Data.ID) || (numeric && input != found.Data.ID) || (!numeric && !strings.EqualFold(found.Data.Username, input)) {
 					return nil, channel.ErrUnavailable
 				}

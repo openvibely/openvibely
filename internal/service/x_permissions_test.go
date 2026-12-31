@@ -15,6 +15,14 @@ import (
 )
 
 func TestXPermissionNumericAddReusesIdentity(t *testing.T) {
+	testXPermissionAddReusesIdentity(t, "77")
+}
+
+func TestXPermissionHandleAddReusesIdentity(t *testing.T) {
+	testXPermissionAddReusesIdentity(t, "@jimbob")
+}
+
+func testXPermissionAddReusesIdentity(t *testing.T, input string) {
 	env := teststores.New(t)
 	_, base, _, auth, p, _ := setupXServiceTestWithStores(t, env)
 	ctx, x, api, g, _ := setupXGrant(t, env, base, p.ID, time.Hour)
@@ -23,10 +31,10 @@ func TestXPermissionNumericAddReusesIdentity(t *testing.T) {
 	initial, err := x.router.Permissions(ctx, p.ID, changes, false)
 	require.NoError(t, err)
 	changes[0].Version = initial[0].Version
-	lookup := XManage{Operation: "lookup_member", Connection: g.C.ID, Revision: g.C.Revision, Field: "inbound.sender", Handle: "77"}
+	lookup := XManage{Operation: "lookup_member", Connection: g.C.ID, Revision: g.C.Revision, Field: "inbound.sender", Handle: input}
 	var calls atomic.Int32
 	api.Hook = func(req *http.Request) (int, string) {
-		if req.URL.Path == "/2/users/77" {
+		if req.URL.Path == "/2/users/77" || req.URL.Path == "/2/users/by/username/jimbob" {
 			calls.Add(1)
 		}
 		return 0, ""
@@ -43,6 +51,7 @@ func TestXPermissionNumericAddReusesIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, initial[0].Version, current[0].Version)
 	require.Empty(t, current[0].Accounts[0].Values[lookup.Field].Members)
+	lookup.Handle = "77"
 	again, err := x.Manage(ctx, p.ID, lookup)
 	require.NoError(t, err)
 	require.Equal(t, member, again)
@@ -62,12 +71,20 @@ func TestXPermissionNumericAddReusesIdentity(t *testing.T) {
 }
 
 func TestXPermissionNumericAddRejectsStaleLookup(t *testing.T) {
+	testXPermissionAddRejectsStaleLookup(t, "77", "/2/users/77")
+}
+
+func TestXPermissionHandleAddRejectsStaleLookup(t *testing.T) {
+	testXPermissionAddRejectsStaleLookup(t, "@jimbob", "/2/users/by/username/jimbob")
+}
+
+func testXPermissionAddRejectsStaleLookup(t *testing.T, input, path string) {
 	env := teststores.New(t)
 	_, base, _, _, p, _ := setupXServiceTestWithStores(t, env)
 	ctx, x, api, g, _ := setupXGrant(t, env, base, p.ID, time.Hour)
-	lookup := XManage{Operation: "lookup_member", Connection: g.C.ID, Revision: g.C.Revision, Field: "outbound.user", Handle: "77"}
+	lookup := XManage{Operation: "lookup_member", Connection: g.C.ID, Revision: g.C.Revision, Field: "outbound.user", Handle: input}
 	api.Hook = func(req *http.Request) (int, string) {
-		if req.URL.Path == "/2/users/77" {
+		if req.URL.Path == path {
 			a, err := x.db.Assignment(ctx, p.ID, g.C.ID)
 			require.NoError(t, err)
 			require.NoError(t, x.db.Assign(ctx, p.ID, g.C.ID, false, false, a.Revision))
@@ -135,11 +152,14 @@ func TestXPermissionSenderLifecycle(t *testing.T) {
 	check("", false, false)
 	require.Equal(t, initial.Version, read().Version)
 	api.Hook = func(req *http.Request) (int, string) { return 200, `{"data":{"id":"99","username":"unexpected"}}` }
-	require.Error(t, apply(initial, true, receive, allow, add))
+	// A direct edit with an unknown ID still needs a matching provider response.
+	unknown := add
+	unknown.Members = []channel.Member{{ID: "88", RunAs: models.BootstrapUserID}}
+	require.Error(t, apply(initial, true, receive, allow, unknown))
 	check("", false, false)
 	require.Equal(t, initial.Version, read().Version)
-	api.Hook = nil
 	require.NoError(t, apply(initial, true, receive, allow, add))
+	api.Hook = nil
 	check(models.BootstrapUserID, true, true)
 	require.ErrorIs(t, apply(initial, true, allow), channel.ErrConflict)
 	out, err = x.Manage(ctx, p.ID, lookup)
