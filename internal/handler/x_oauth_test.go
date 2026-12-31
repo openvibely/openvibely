@@ -509,10 +509,11 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.Contains(t, rows[0].Title, "@user11")
 		select {
 		case ev := <-sub:
-			require.Equal(t, "x_reauthorize", ev.AlertSource)
-			require.Equal(t, "warning", ev.AlertSeverity)
+			require.Equal(t, events.AlertCreated, ev.Type)
+			require.Equal(t, models.DefaultOrgID, ev.AudienceOrgID)
+			require.Empty(t, ev.AlertTitle)
 		case <-time.After(time.Second):
-			t.Fatal("missing reconnect toast")
+			t.Fatal("missing reconnect invalidation")
 		}
 		require.Empty(t, sub)
 		req := httptest.NewRequest("GET", "/channels"+query, nil).WithContext(ctx)
@@ -520,6 +521,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		rec := httptest.NewRecorder()
 		require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
 		require.Equal(t, 1, strings.Count(rec.Body.String(), `badge badge-error">Reconnect required`))
+		require.Contains(t, rec.Body.String(), `id="connection-`+id+`"`)
 		require.Contains(t, saved, "offline.access")
 		connect("11", id, saved)
 		call("oauth/start"+query, `{"Client":"app","Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":["offline.access","unsupported"]}`, nil, 403)

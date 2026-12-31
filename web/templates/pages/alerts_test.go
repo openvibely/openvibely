@@ -525,3 +525,20 @@ func TestPublicationReviewInvalidContentRequiresEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestOrganizationAlertCard(t *testing.T) {
+	for _, role := range []string{"admin", "owner", "member"} {
+		t.Run(role, func(t *testing.T) {
+			p := models.Principal{UserID: "user", OrgID: "default", Role: role}
+			a := models.AlertSummary{ID: "org-failure", Scope: models.AlertScopeOrganization, Source: "channel_auth", IdempotencyKey: "channel_auth:support", Title: "Support bot", DecisionState: models.AlertDecisionNotRequired, ProcessingState: models.AlertProcessingNotApplicable}
+			var buf bytes.Buffer
+			if err := alertRow(a, models.AllProjectsID, CardListState{}).Render(models.WithPrincipal(t.Context(), p), &buf); err != nil {
+				t.Fatal(err)
+			}
+			html := buf.String()
+			if !strings.Contains(html, ">Organization<") || !strings.Contains(html, "Mark as read") || strings.Contains(html, "Project scoped") || strings.Contains(html, "data-alert-delete") || !strings.Contains(html, `data-card-select-eligible="false"`) || strings.Contains(html, "/channels#connection-support") != p.IsOrgAdmin() {
+				t.Fatal(html)
+			}
+		})
+	}
+}

@@ -80,7 +80,7 @@ func (r *ChannelMessageRouter) OpenNative(mail *EmailService, github *GitHubServ
 	r.native = n
 	if alerts := r.alerts; alerts != nil && r.manager != nil {
 		r.manager.SetAuthenticationHandler(func(ctx context.Context, c channel.Connection, failed bool) {
-			alerts.nativeAuthentication(ctx, db, c, failed)
+			alerts.connectionAuthentication(ctx, c, failed)
 		})
 	}
 	if raw, err := base64.StdEncoding.DecodeString(key); err == nil && len(raw) == 32 && mail != nil && r.manager != nil {
@@ -395,6 +395,9 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 	if err != nil {
 		return err
 	}
+	if !c.Enabled {
+		r.alerts.notifyConnectionAccess(ctx)
+	}
 	if c.Provider == "email" && n.mail.startAllowed() {
 		return r.ReloadConnections(ctx)
 	}
@@ -518,6 +521,9 @@ func (r *ChannelMessageRouter) DeleteNativeChannels(ctx context.Context, project
 	commit := func(disconnects []persistence.XDisconnect) error {
 		if err := r.native.db.RemoveNativeChannels(ctx, project, accounts, resets, webhooks, discord, disconnects...); err != nil {
 			return err
+		}
+		if len(accounts) > 0 {
+			r.alerts.notifyConnectionAccess(ctx)
 		}
 		for _, c := range accounts {
 			if r.manager != nil {

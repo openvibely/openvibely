@@ -148,21 +148,27 @@ func (r *AlertRepo) markPersonalAlertsRead(ctx context.Context, projectID string
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		predicate := analyticsProjectPredicate(ctx, "project_id", projectID) + ` AND ` + alertAudience(ctx)
 		args := []any{projectID}
+		org := organizationAlertAudience(ctx, projectID)
 		if !all {
 			if len(ids) == 0 {
 				return fmt.Errorf("at least one alert is required")
 			}
-			predicate += ` AND id IN (` + strings.TrimRight(strings.Repeat("?,", len(ids)), ",") + `)`
+			selected := ` AND id IN (` + strings.TrimRight(strings.Repeat("?,", len(ids)), ",") + `)`
+			predicate += selected
+			org += selected
 			for _, id := range ids {
 				args = append(args, id)
 			}
 			var count int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts WHERE `+predicate, args...).Scan(&count); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM alerts WHERE `+predicate+`)+(SELECT COUNT(*) FROM organization_alerts oa WHERE `+org+`)`, append(args, args[1:]...)...).Scan(&count); err != nil {
 				return err
 			}
 			if count != len(ids) {
 				return persistence.ErrAlertNotFound
 			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO organization_alert_reads(alert_id,user_id) SELECT id,`+user+` FROM organization_alerts oa WHERE `+org, args[1:]...); err != nil {
+			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO alert_reads(alert_id,user_id) SELECT id,`+user+` FROM alerts WHERE `+predicate, args...)
 		return err

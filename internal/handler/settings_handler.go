@@ -1178,16 +1178,12 @@ func (h *Handler) xAccountCards(ctx context.Context, projectID string) []pages.X
 	if h.xAccounts != nil {
 		accounts, _ := h.xConfiguredAccounts(ctx, projectID)
 		for _, a := range accounts {
-			var targetID string
-			if a.Connection.Enabled && !a.RequiresReconnect() {
-				targetID = a.Connection.ID
-			}
 			xCards = append(xCards, pages.XAccountCard{
-				TargetConnectionID: targetID,
-				Disabled:           !a.Connection.Enabled,
-				HealthLabel:        service.ConnectionHealthLabel(a.Health),
-				Selection:          pages.XAccountSelection(a.Connection.ID, a.Connection.Revision, a.AssignmentSetRevision),
-				RequiresReconnect:  a.RequiresReconnect(),
+				ConnectionID:      a.Connection.ID,
+				Disabled:          !a.Connection.Enabled,
+				HealthLabel:       service.ConnectionHealthLabel(a.Health),
+				Selection:         pages.XAccountSelection(a.Connection.ID, a.Connection.Revision, a.AssignmentSetRevision),
+				RequiresReconnect: a.RequiresReconnect(),
 				Status: service.XConnectionStatus{
 					Configured: true, Connected: a.Connected(), Username: a.Connection.DisplayName,
 					Streaming: a.Streaming, Polling: a.PollHealthy, LastError: a.Problem,

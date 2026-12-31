@@ -527,6 +527,9 @@ func (x *XAccounts) afterSwitch(ctx context.Context, project string, g persisten
 	}
 	if op != "enable" {
 		if op == "disable" {
+			if g.Problem == "reauthorize" {
+				x.alerts.notifyConnectionAccess(ctx)
+			}
 			if x.alerts != nil {
 				_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamAuth, false)
 			}
@@ -574,7 +577,10 @@ func (x *XAccounts) finishDisconnect(ctx context.Context, g persistence.XGrant) 
 	// deadline so closing the browser cannot interrupt revocation.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	x.assignedAlerts(ctx, g.C, false, xReconnect, xStreamAuth)
+	if g.Problem == "reauthorize" {
+		x.alerts.notifyConnectionAccess(ctx)
+	}
+	x.assignedAlerts(ctx, g.C, false, xStreamAuth)
 	var t xToken
 	if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
 		return nil, channel.ErrTerminal

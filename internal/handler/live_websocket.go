@@ -1386,6 +1386,18 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if !ok {
 				return
 			}
+			if ev.Type == events.AlertCreated && ev.AudienceOrgID != "" {
+				p, ok := models.PrincipalFromContext(h.projectRuntimePrincipalContext(ctx))
+				if ok && cmd.AlertBadge && !cmd.LocalOnly && liveOrg(p.OrgID) == ev.AudienceOrgID && (ev.AudienceUserID == "" || ev.AudienceUserID == p.UserID) {
+					cmd.signalBadge()
+					// No alert fields cross the socket. The list and badge
+					// reload under the subscriber's current permissions.
+					if !send(liveFrame{Event: string(ev.Type), Data: map[string]string{"project_id": cmd.ProjectID}}) {
+						return
+					}
+				}
+				continue
+			}
 			if ev.Type == events.AgentsChanged && ev.ProjectID == "" {
 				// Global agents belong to this instance. Don't relay them to peers.
 				if !cmd.LocalOnly && !send(liveFrame{Event: string(ev.Type), Data: struct{}{}}) {

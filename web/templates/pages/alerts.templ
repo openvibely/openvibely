@@ -682,7 +682,7 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 		data-alert-scroll-anchor={ alert.ID }
 		class={ "card bg-base-100 shadow-sm border border-base-300 hover:border-primary/40 hover:shadow-md transition-all w-full min-w-0 max-w-full", templ.KV("opacity-60", alert.IsRead), templ.KV("cursor-pointer", alert.TaskID != nil), templ.KV("focus:outline-none focus-visible:ring-1 focus-visible:ring-base-content/50 focus-visible:ring-inset", alert.TaskID != nil) }
 		data-card-select-id={ alert.ID }
-		data-card-select-eligible="true"
+		data-card-select-eligible={ fmt.Sprint(alert.Scope != models.AlertScopeOrganization) }
 		data-search-card
 		data-search-text={ alertSearchText(alert) }
 		if alert.TaskID != nil {
@@ -722,10 +722,14 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 						{ alert.Title }
 					</p>
 					<div class="mt-2 flex min-w-0 flex-wrap gap-2">
-						@components.ProjectBadge(alert.ProjectID, true)
-                        if templateui.ProjectLabel(ctx, alert.ProjectID) == "" {
-                            <span class="badge badge-outline badge-sm">Project scoped</span>
-                        }
+						if alert.Scope == models.AlertScopeOrganization {
+							<span class="badge badge-outline badge-sm">Organization</span>
+						} else {
+							@components.ProjectBadge(alert.ProjectID, true)
+							if templateui.ProjectLabel(ctx, alert.ProjectID) == "" {
+								<span class="badge badge-outline badge-sm">Project scoped</span>
+							}
+						}
 						<span class="badge badge-ghost badge-sm">{ string(alert.Type) }</span>
 						if alert.DecisionState != models.AlertDecisionNotRequired {
 							<span class={ "badge badge-sm", templ.KV("badge-warning", alert.DecisionState == models.AlertDecisionPending), templ.KV("badge-success", alert.DecisionState == models.AlertDecisionApproved), templ.KV("badge-error", alert.DecisionState == models.AlertDecisionRejected || alert.DecisionState == models.AlertDecisionDismissed) }>{ string(alert.DecisionState) }</span>
@@ -760,6 +764,9 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 					</div>
 					if alert.ProcessingError != "" {
 						<p class="mt-2 text-sm text-error break-words">{ alert.ProcessingError }</p>
+					}
+					if p, ok := models.PrincipalFromContext(ctx); alert.Scope == models.AlertScopeOrganization && ok && p.IsOrgAdmin() {
+						<a class="btn btn-link btn-xs mt-2 px-0" href={ "/channels#connection-" + url.PathEscape(strings.TrimPrefix(alert.IdempotencyKey, alert.Source+":")) }>Open connection</a>
 					}
 					if alert.Source == "skill_dependency_approval" && strings.HasPrefix(alert.IdempotencyKey,"skill-dependency:") {
  <a class="btn btn-link btn-xs mt-2 px-0" href={ templ.SafeURL("/chat/input-requests/"+strings.TrimPrefix(alert.IdempotencyKey,"skill-dependency:")+"/open?project_id="+alert.ProjectID) }>Review external tools</a>
@@ -803,17 +810,19 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 							</svg>
 						</button>
 					}
-					<button
-						class="btn btn-ghost btn-xs text-error"
-						data-alert-delete
-						aria-label={ "Delete alert " + alert.Title }
-						data-delete-url={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s", alert.ID), state) }
-						onclick="event.preventDefault(); event.stopPropagation(); return deleteAlertsFromDataset(this)"
-					>
-						<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-							<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
-						</svg>
-					</button>
+					if alert.Scope != models.AlertScopeOrganization {
+						<button
+							class="btn btn-ghost btn-xs text-error"
+							data-alert-delete
+							aria-label={ "Delete alert " + alert.Title }
+							data-delete-url={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s", alert.ID), state) }
+							onclick="event.preventDefault(); event.stopPropagation(); return deleteAlertsFromDataset(this)"
+						>
+							<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+								<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+							</svg>
+						</button>
+					}
 				</div>
 			</div>
 		</div>

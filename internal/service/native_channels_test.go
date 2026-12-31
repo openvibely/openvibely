@@ -671,7 +671,7 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 	check("authentication_failed", "Authentication failed")
 	require.Eventually(t, func() bool {
 		rows, err := h.env.Alerts.ListByProject(ctx, project, 10)
-		return err == nil && len(rows) == 1 && strings.Contains(rows[0].Title, cfg.Address)
+		return err == nil && len(rows) == 1 && rows[0].Scope == models.AlertScopeOrganization && strings.Contains(rows[0].Title, cfg.Address)
 	}, time.Second, time.Millisecond)
 	require.True(t, m.Status(id, 0).LastSuccess.IsZero())
 	results <- nil

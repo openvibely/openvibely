@@ -32,7 +32,7 @@ const (
 
 // Posting-only accounts can be assigned to projects without an inbound route.
 func (x *XAccounts) reconnectAlert(ctx context.Context, c channel.Connection, active bool) {
-	x.assignedAlerts(ctx, c, active, xReconnect)
+	x.alerts.connectionAuthentication(ctx, c, active)
 }
 
 // Project assignments remain available after disconnect, even when inbound routes are disabled.
@@ -84,10 +84,7 @@ func (s *AlertService) xAccountAlert(ctx context.Context, project string, c chan
 	a := &models.Alert{ProjectID: project, Source: source, IdempotencyKey: key, Severity: models.SeverityWarning,
 		Title:   "X denied streaming access for " + name + ". Mention polling may incur charges.",
 		Message: "OpenVibely switched to polling mentions every 60 seconds, subject to rate limits and spending caps. Check the app bearer token and X Activity permissions. Streaming will retry automatically."}
-	if source == xReconnect {
-		a.Title = "X account " + name + " requires reconnection."
-		a.Message = "X rejected this account’s authorization. Reconnect the account to resume posting and scheduled sends."
-	} else if source == xStreamBudget {
+	if source == xStreamBudget {
 		a.Title = "X charges may continue for " + name + ". Subscription removal failed."
 		a.Message = "Mention intake is paused, but X has not confirmed removal of the mention subscription. OpenVibely retries temporary failures automatically. If X rejects the request, check the app credentials and reconnect the account or remove the subscription directly in X."
 	}
