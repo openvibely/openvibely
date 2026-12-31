@@ -3336,6 +3336,31 @@ func TestUpdateModel_SwitchAwayFromOpenAICompatibleClearsEndpointFields(t *testi
 	}
 }
 
+func TestUpdateModel_OllamaOfflineHost(t *testing.T) {
+	_, e, repo := setupTestHandler(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	agent := &models.LLMConfig{Name: "Offline Ollama", Provider: models.ProviderOllama, Model: "llama3.1:8b", OllamaBaseURL: "http://offline.invalid:11434"}
+	if err := repo.Create(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"provider": {"ollama"}, "name": {agent.Name}, "model": {"mistral:7b"}, "ollama_base_url": {agent.OllamaBaseURL}}
+	req := httptest.NewRequest(http.MethodPut, "/models/"+agent.ID, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update returned %d: %s", rec.Code, rec.Body.String())
+	}
+	saved, err := repo.GetByID(ctx, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Model != "mistral:7b" || saved.OllamaBaseURL != agent.OllamaBaseURL {
+		t.Fatalf("unexpected saved model %q or URL %q", saved.Model, saved.OllamaBaseURL)
+	}
+}
+
 func TestUpdateModel_OllamaBaseURL(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
