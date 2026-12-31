@@ -921,12 +921,13 @@ func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, ag
 	applyModelOAuthForm(c, agent, opts.mode)
 
 	if agent.Provider == models.ProviderOllama {
-		agent.OllamaBaseURL = strings.TrimSpace(c.FormValue("ollama_base_url"))
-		if agent.OllamaBaseURL != "" {
-			if _, err := llmcustomauth.ValidateEndpoint(agent.OllamaBaseURL); err != nil {
+		endpoint := strings.TrimSpace(c.FormValue("ollama_base_url"))
+		if endpoint != "" && (opts.mode == modelFormCreate || endpoint != agent.OllamaBaseURL) {
+			if _, err := llmcustomauth.ValidateEndpoint(endpoint); err != nil {
 				return fmt.Errorf("Ollama base URL: %w", err)
 			}
 		}
+		agent.OllamaBaseURL = endpoint
 		if customModel := strings.TrimSpace(c.FormValue("ollama_custom_model")); customModel != "" {
 			agent.Model = customModel
 		}
