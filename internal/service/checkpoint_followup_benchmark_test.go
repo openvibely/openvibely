@@ -137,7 +137,6 @@ func TestCheckpointFollowupMock(t *testing.T) {
 	if provider == models.ProviderOpenAICompatible {
 		req.Agent.Model = "benchmark-compatible"
 		req.Agent.BaseURL = peer + "/v1"
-		req.Agent.CustomAuthConfigJSON = `{"allow_private_endpoints":true}`
 	}
 	req.Agent.ContextWindow = 100000000
 	req.Agent.ProviderContextWindow = 100000000

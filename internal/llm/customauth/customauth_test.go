@@ -273,29 +273,43 @@ func TestCoordinatedRefreshDistributedCoalescesDifferentProcesses(t *testing.T) 
 }
 
 func TestModelEndpointPolicy(t *testing.T) {
-	for _, allow := range []bool{false, true} {
-		for _, tc := range []struct {
-			url string
-			ok  bool
-		}{
-			{"http://localhost:1234/v1", true}, {"http://127.0.0.1:11434", true}, {"http://[::1]:8000/v1", true},
-			{"https://127.0.0.1/token", true}, {"http://192.168.1.5/v1", allow}, {"https://[fd00::1]/token", allow},
-			{"https://api.example.test/token", true}, {"http://8.8.8.8/token", false}, {"http://[2606:4700:4700::1111]", false},
-			{"http://user:secret@localhost", false}, {"ftp://localhost", false}, {"http://:8080", false},
-		} {
-			if _, err := ValidateEndpoint(tc.url, allow); (err == nil) != tc.ok {
-				t.Errorf("%s private=%t: want allowed=%t, got %v", tc.url, allow, tc.ok, err)
-			}
+	for _, tc := range []struct {
+		url string
+		ok  bool
+	}{
+		{"http://localhost:1234/v1", true},
+		{"http://127.0.0.1:11434", true},
+		{"http://[::1]:8000/v1", true},
+		{"https://127.0.0.1/token", true},
+		{"http://192.168.1.5/v1", true},
+		{"http://10.0.0.5/models", true},
+		{"http://172.16.0.1/token", true},
+		{"http://[fd00::1]/token", true},
+		{"https://[fd00::1]/token", true},
+		{"https://api.example.test/token", true},
+		{"http://8.8.8.8/token", false},
+		{"http://[2606:4700:4700::1111]", false},
+		{"http://169.254.169.254", false},
+		{"http://0.0.0.0", false},
+		{"http://[ff02::1]", false},
+		{"http://user:secret@localhost", false},
+		{"ftp://localhost", false},
+		{"http://:8080", false},
+	} {
+		if _, err := ValidateEndpoint(tc.url); (err == nil) != tc.ok {
+			t.Errorf("%s: want allowed=%t, got %v", tc.url, tc.ok, err)
 		}
 	}
 	for _, tc := range []struct {
 		host, ip string
-		private  bool
+		ok       bool
 	}{
-		{"localhost", "192.168.1.5", true}, {"alias.test", "127.0.0.1", false}, {"alias.test", "8.8.8.8", true},
+		{"localhost", "192.168.1.5", false},
+		{"model.test", "192.168.1.5", true},
+		{"model.test", "8.8.8.8", false},
 	} {
-		if validateAddress(tc.host, net.ParseIP(tc.ip), tc.private, true) == nil {
-			t.Errorf("allowed HTTP to %s resolving to %s", tc.host, tc.ip)
+		if err := validateAddress(tc.host, net.ParseIP(tc.ip), true); (err == nil) != tc.ok {
+			t.Errorf("HTTP to %s resolving to %s: want allowed=%t, got %v", tc.host, tc.ip, tc.ok, err)
 		}
 	}
 }
@@ -317,7 +331,7 @@ func TestHTTPClientDoesNotFollowRedirectsWithCustomHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("X-Provider-Secret", "secret")
-	resp, err := NewHTTPClient(time.Second, false).Do(req)
+	resp, err := NewHTTPClient(time.Second).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +413,7 @@ func TestRefreshSupportsGenericClientParametersAndHeaders(t *testing.T) {
 		RefreshHeaders:          map[string]string{"X-Refresh-Header": "refresh-value"},
 		RefreshParameters:       map[string]string{"audience": "custom-api"},
 	}
-	tokens, err := Refresh(retrytest.Context(), NewHTTPClient(time.Second, cfg.AllowPrivateEndpoints), cfg, "old-refresh", RefreshOptions{
+	tokens, err := Refresh(retrytest.Context(), NewHTTPClient(time.Second), cfg, "old-refresh", RefreshOptions{
 		ClientID: "client-id", ClientSecret: "client-secret",
 	})
 	if err != nil {
@@ -500,7 +514,7 @@ func TestRefreshClassifiesOnlyPermanentGrantFailures(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
-			_, err := Refresh(retrytest.Context(), NewHTTPClient(time.Second, true), Config{RefreshURL: srv.URL, AllowPrivateEndpoints: true}, "secret-token")
+			_, err := Refresh(retrytest.Context(), NewHTTPClient(time.Second), Config{RefreshURL: srv.URL}, "secret-token")
 			if err == nil || errors.Is(err, ErrReauthenticationRequired) != tc.permanent {
 				t.Fatalf("classification: %v", err)
 			}
@@ -521,7 +535,7 @@ func TestModelHTTPClientIPv6Loopback(t *testing.T) {
 	server.Listener = listener
 	server.Start()
 	defer server.Close()
-	resp, err := NewHTTPClient(time.Second, false).Get(server.URL)
+	resp, err := NewHTTPClient(time.Second).Get(server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
