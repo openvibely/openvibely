@@ -510,7 +510,9 @@ func releaseServer(cfg models.MCPServerConfig) {
 func serverConfigKey(cfg models.MCPServerConfig) string {
 	name := strings.TrimSpace(strings.ToLower(cfg.Name))
 	kind := strings.TrimSpace(strings.ToLower(cfg.Type))
-	url := strings.TrimSpace(strings.ToLower(cfg.URL))
+	// Keep the URL's case: paths and queries are case-sensitive, so
+	// "/TeamA" and "/teama" address different workspaces.
+	url := strings.TrimSpace(cfg.URL)
 	cmd := strings.Join(trimmedSlice(cfg.Command), "\x1f")
 	env := canonicalMap(cfg.Env)
 	headers := canonicalMap(cfg.Headers)
