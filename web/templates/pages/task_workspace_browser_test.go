@@ -2378,3 +2378,50 @@ func TestBrowserFunctional_TaskPanelHoverDivider(t *testing.T) {
 		}
 	})
 }
+
+func TestBrowserFunctional_EmptyTaskDetails(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	task := &models.Task{ID: "empty", ProjectID: "project", Title: "Backlog task", Prompt: "Saved prompt", Status: models.StatusPending, Category: models.CategoryBacklog}
+	var runs atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/tasks/empty":
+			thread := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
+			if err := TaskDetailPage(nil, task, nil, nil, nil, nil, nil, nil, "chat", nil, thread).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		case "/tasks/empty/run":
+			runs.Add(1)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/empty?project_id=project", "empty-task", func(b *composerFocusCDP) {
+		b.waitFor("collapsed details", `String(document.readyState==='complete' && document.querySelector('#task-details-panel')?.hidden)`, "true")
+		b.evaluate(`if(!document.querySelector('.sidebar-aside.sidebar-collapsed')) document.getElementById('sidebar-collapse-btn').click(); 'collapse'`)
+		b.waitFor("collapsed sidebar", `String(!!document.querySelector('.sidebar-aside.sidebar-collapsed'))`, "true")
+		b.evaluate(`document.querySelector('[data-chat-empty-state] button').focus(); 'focus'`)
+		for _, event := range []string{"keyDown", "keyUp"} {
+			b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": "Enter", "code": "Enter", "text": "\r", "windowsVirtualKeyCode": 13}, nil)
+		}
+		b.waitFor("Details tab focused", `String(document.activeElement.dataset.tab)`, "details")
+		b.click(`[data-detail-editor="prompt"]`)
+		b.waitFor("saved prompt visible", `document.querySelector('#task-detail-text-editor[open] ov-editor')?.value || ''`, task.Prompt)
+		b.pressMenuKey("Escape", 27)
+		b.waitFor("prompt closed", `String(document.querySelector('#task-detail-text-editor').open)`, "false")
+		b.waitFor("visible Run label", `document.querySelector('#task-detail-actions button:enabled').innerText.trim()`, "Run")
+		if runs.Load() != 0 {
+			t.Fatal("opening Details ran the task")
+		}
+		b.evaluate(`document.querySelector('#task-detail-actions button').focus(); 'focus'`)
+		b.pressMenuKey(" ", 32)
+		b.waitFor("run request", `String(performance.getEntriesByType('resource').some(e=>e.name.includes('/tasks/empty/run')))`, "true")
+		if runs.Load() != 1 {
+			t.Fatalf("got %d runs", runs.Load())
+		}
+	})
+}

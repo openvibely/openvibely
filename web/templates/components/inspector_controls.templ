@@ -39,6 +39,8 @@ templ InspectorStyles() {
  .inspector-header-icon-btn { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:6px; border:0; background:transparent; color:inherit; opacity:.6; cursor:pointer; transition:color .11s ease, background-color .11s ease, opacity .11s ease; }
  [data-ov-theme-layer="custom"] .inspector-header-icon-btn { color:var(--ov-text-muted); opacity:.85; }
  .inspector-header-icon-btn:hover:not(:disabled) { background:var(--ov-hover-subtle); background:var(--ov-shell-row-hover, var(--ov-hover-subtle)); opacity:1; }
+ .inspector-header-icon-btn.is-play { width:auto; padding:0 6px; gap:4px; font-weight:600; }
+ .inspector-header-icon-btn.is-play:enabled { color:inherit; opacity:1; }
  .inspector-header-icon-btn.is-play:hover:not(:disabled) { color:var(--ov-link, var(--ov-primary-action-color, oklch(var(--p)))); }
  .inspector-header-icon-btn.is-danger:hover:not(:disabled) { color:var(--ov-error, oklch(var(--er))); }
  .inspector-header-icon-btn:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:2px; }
