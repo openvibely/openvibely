@@ -231,6 +231,7 @@ func TestBrowserFunctional_TaskThreadLiveFailureProductionWiringInChrome(t *test
 			t.Fatalf("stream first task-thread partial output: %s", got)
 		}
 		browser.waitFor("first long task-thread output render", `document.getElementById('streaming-message-`+runningOne.ID+`').getAttribute('data-raw-content')===`+longOutputJS+`?'ready':'waiting'`, "ready")
+		browser.waitFor("inline status during task output gap", `document.getElementById('chat-execution-`+runningOne.ID+`').querySelector('[data-stream-wait] [role=status]')?.innerText`, "Waiting for output")
 		if got := browser.evaluate(`(function(){var messages=document.getElementById('task-thread-messages');messages.scrollTop=messages.scrollHeight;return 'pinned';})()`); got != "pinned" {
 			t.Fatalf("pin first task-thread turn: %s", got)
 		}
@@ -241,6 +242,7 @@ func TestBrowserFunctional_TaskThreadLiveFailureProductionWiringInChrome(t *test
 		releaseTerminalBrowserRender(browser, "first task-thread failed render")
 		awaitTerminalBrowserTransition(browser, runningOne.ID, "first task-thread terminal transition")
 		browser.waitFor("first task-thread terminal alert ordering and visibility", `(function(){var messages=document.getElementById('task-thread-messages'),pair=document.getElementById('chat-execution-`+runningOne.ID+`'),out=pair&&pair.querySelector('[data-raw-content]'),err=pair&&pair.querySelector('[data-terminal-error="true"]');return String(!!(out&&err&&(out.compareDocumentPosition(err)&Node.DOCUMENT_POSITION_FOLLOWING)&&err.getAttribute('role')==='alert'&&err.textContent==='Error: first terminal failure <unsafe>'&&err.innerHTML.indexOf('<unsafe>')===-1&&pair.querySelectorAll('[data-terminal-error="true"]').length===1&&(messages.scrollHeight-messages.scrollTop-messages.clientHeight)<=2));})()`, "true")
+		browser.waitFor("failed task cleared wait status", `String(!!document.getElementById('chat-execution-`+runningOne.ID+`')?.querySelector('[data-stream-wait]'))`, "false")
 
 		if got := browser.evaluate(`(function(){window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_thread_execution_started',task_id:'` + task.ID + `',exec_id:'` + runningTwo.ID + `'}}));return 'sent';})()`); got != "sent" {
 			t.Fatalf("dispatch second task-thread live event: %s", got)
@@ -400,10 +402,12 @@ func TestBrowserFunctional_ChatLiveCreatedFailureProductionWiringInChrome(t *tes
 			t.Fatalf("dispatch production Chat live event: %s", got)
 		}
 		browser.waitFor("page-level createStreamingBubble path", `Boolean(document.getElementById('chat-execution-`+execID+`'))+':'+Boolean(window.__terminalStreamFor('`+execID+`'))`, "true:true")
+		browser.waitFor("inline status before first chat output", `String(/Waiting for output · .*s elapsed/.test(document.getElementById('chat-execution-`+execID+`').querySelector('[data-stream-wait]')?.innerText))`, "true")
 		if got := browser.evaluate(`(function(){window.__terminalStreamFor('` + execID + `').emit('message',` + longOutputJS + `);return 'streamed';})()`); got != "streamed" {
 			t.Fatalf("stream page-level Chat partial output: %s", got)
 		}
 		browser.waitFor("long page-level Chat output render", `document.getElementById('streaming-message-`+execID+`').getAttribute('data-raw-content')===`+longOutputJS+`?'ready':'waiting'`, "ready")
+		browser.waitFor("chat output cleared status", `document.getElementById('chat-execution-`+execID+`').querySelector('[data-stream-wait]').textContent`, "")
 		releaseTerminalBrowserRender(browser, "initial page-level Chat render")
 		browser.waitFor("initial long page-level Chat render settled", `window.__terminalRenderSettled>=1?'ready':'waiting'`, "ready")
 		if got := browser.evaluate(`(function(){var messages=document.getElementById('chat-messages');messages.scrollTop=messages.scrollHeight;return 'pinned';})()`); got != "pinned" {

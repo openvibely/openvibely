@@ -95,3 +95,61 @@ assert(controller.render===window.renderLiveChatContent&&controller.restore===wi
 		t.Fatalf("controller lifecycle: %v\n%s", err, output)
 	}
 }
+
+func TestThreadControllerWaitingForOutput(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node required")
+	}
+	var buf bytes.Buffer
+	if err := ThreadControllerScript().Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	html := buf.String()
+	source := html[strings.Index(html, "<script>")+len("<script>") : strings.LastIndex(html, "</script>")]
+	harness := `
+const assert = require('node:assert/strict');
+let now = 100000, timers = new Map(), announcements = 0, row;
+Date.now = () => now;
+global.setTimeout = (fn, ms) => { timers.set(fn, now + ms); return fn; };
+global.clearTimeout = fn => timers.delete(fn);
+function advance(ms) {
+    now += ms;
+    for (const [fn, due] of timers) if (due <= now) { timers.delete(fn); fn(); }
+}
+global.document = {addEventListener(){}, createElement(){return {
+    dataset:{}, setAttribute(k,v){this[k]=v}, append(...children){this.children=children},
+    remove(){this.isConnected=false; row=null},
+    get textContent(){return this.text || ''},
+    set textContent(v){if(this.role==='status' && v) announcements++; this.text=v}
+}}};
+global.window = {addEventListener(){}, openVibelyLive:{execution(){return {
+    addEventListener(name,fn){this[name]=fn}, close(){}
+}}}};
+`
+	checks := `
+const c = window.openVibelyThreadController;
+const bubble = {querySelector(){return row}, appendChild(el){row=el; el.isConnected=true}};
+const pair = {dataset:{startedAt:new Date(now-60000).toISOString()}};
+const view = {dataset:{},parentElement:bubble,closest:()=>pair};
+const attach = () => c.attach('id','project','',view,0);
+let stream = attach();
+advance(4999); stream.message({data:'quick'}); stream.close(); advance(5000);
+assert.equal(announcements,0); assert.equal(timers.size,0);
+stream = attach(); advance(5000);
+const [label, clock] = row.children;
+assert.equal(label.textContent,'Waiting for output');
+assert.equal(clock['aria-hidden'],'true'); assert.equal(clock.textContent,' · 1m 14s elapsed');
+advance(1000); assert.equal(clock.textContent,' · 1m 15s elapsed'); assert.equal(announcements,1);
+stream.message({data:'tool'}); assert.equal(label.textContent+clock.textContent,'');
+advance(4000); stream.message({data:'result'}); advance(1000); assert.equal(announcements,1);
+advance(4000); assert.equal(announcements,2);
+stream = attach(); assert.equal(row.children[0].textContent,''); assert.equal(timers.size,1);
+advance(5000); assert.equal(row.children[1].textContent,' · 1m 29s elapsed');
+stream.reset({data:'new output'}); assert.equal(row.children[0].textContent,'');
+advance(5000); c.detach(view); assert.equal(row,null); assert.equal(timers.size,0);
+`
+	if output, err := exec.Command(node, "-e", harness+source+checks).CombinedOutput(); err != nil {
+		t.Fatalf("stream waiting status: %v\n%s", err, output)
+	}
+}

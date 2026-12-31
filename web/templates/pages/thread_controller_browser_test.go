@@ -63,5 +63,18 @@ func TestBrowserFunctional_ChatLiveCreatedViewCleanupInChrome(t *testing.T) {
 		})()`); got != "background héllo" {
 			t.Fatalf("detaching view must preserve background updates: %s", got)
 		}
+
+		for _, status := range []string{"completed", "cancelled"} {
+			browser.evaluate(`window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{type:'chat_new_message',project_id:'controller-chat',exec_id:'` + status + `',message:'test',source:'api'}}));'sent'`)
+			row := `document.querySelector('#chat-execution-` + status + ` [data-stream-wait]')`
+			browser.waitFor("quiet start", row+`?.textContent`, "")
+			if status == "cancelled" {
+				browser.waitFor("waiting before cancellation", row+`?.firstChild.textContent`, "Waiting for output")
+			} else {
+				browser.evaluate(`window.__terminalStreamFor('completed').emit('message','quick reply');'sent'`)
+			}
+			browser.evaluate(`window.__terminalStreamFor('` + status + `').emit('done','` + status + `');'sent'`)
+			browser.waitFor(status+" cleared wait status", `String(!!`+row+`)`, "false")
+		}
 	})
 }
