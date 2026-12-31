@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -93,12 +94,44 @@ func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project,
 				change.Edits = append(change.Edits, channel.Edit{Field: field, IDs: []string{id}, Op: "add", Members: missing})
 			}
 		}
+		return r.verifySavedMembers(ctx, project, a, change)
 	}
+	return nil
+}
+
+// Automatic checks only rebind existing entries. Keep failed members on their
+// saved lists without granting them a proof. Commit the successes together
+// against the original policy version so a concurrent edit wins.
+func (r *ChannelMessageRouter) verifySavedMembers(ctx context.Context, project string, a channel.AccountPolicy, change channel.Changes) error {
 	if len(change.Edits) == 0 {
 		return nil
 	}
-	_, err = r.Permissions(ctx, project, []channel.Changes{change}, true)
-	return err
+	if r.requireProject(ctx, project, authz.Manage) != nil {
+		return authz.ErrDenied
+	}
+	ctx = channel.WithVerifiedIdentities(ctx, map[channel.IdentityKey]channel.IdentityProfile{})
+	ctx, err := r.validatePermissionMembers(ctx, project, []channel.Changes{change}, true, true)
+	if err != nil {
+		return err
+	}
+	var warning error
+	for i := range change.Edits {
+		e := &change.Edits[i]
+		e.Members = slices.DeleteFunc(e.Members, func(m channel.Member) bool {
+			if channel.HasBotProof(ctx, channel.BotProof{Connection: a.ID, Field: e.Field, ID: m.ID, Revision: a.Revision}) {
+				return false
+			}
+			warning = channel.ErrInvalidPolicy
+			return true
+		})
+	}
+	change.Edits = slices.DeleteFunc(change.Edits, func(e channel.Edit) bool { return len(e.Members) == 0 })
+	if len(change.Edits) > 0 {
+		if _, err := r.connections.Permissions(ctx, project, []channel.Changes{change}, true); err != nil {
+			return err
+		}
+	}
+	return warning
 }
 
 // Only explicit denials and validation failures are permanent. Unknown errors,

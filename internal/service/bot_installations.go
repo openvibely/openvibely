@@ -370,7 +370,7 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 
 // Validate outside the SQLite writer. The transaction checks the snapshot
 // version and installation revision before consuming the results.
-func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, project string, changes []channel.Changes, save bool) (context.Context, error) {
+func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, project string, changes []channel.Changes, save, restoring bool) (context.Context, error) {
 	proofs := map[channel.BotProof]bool{}
 	for _, change := range changes {
 		isX := change.Provider == "x" && r.xAccounts != nil
@@ -442,6 +442,7 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 				}
 				staged[a.ID][field] = own
 			}
+			failedUsers := map[string]bool{}
 			checkInbound := false
 			for i, e := range change.Edits {
 				f := s.Fields[e.Field]
@@ -488,24 +489,41 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 					if proofs[proof] {
 						continue
 					}
-					if isX {
-						if err := r.xAccounts.verifyPermissionMember(ctx, project, a, proof, save, proofs, known); err != nil {
-							return ctx, err
-						}
+					if err := ctx.Err(); err != nil {
+						return ctx, err
+					}
+					// A saved user can appear in multiple lists. Avoid repeating a
+					// failed identity lookup, especially for metered X requests.
+					user := channel.UserIdentityField(change.Provider, e.Field, m.ID)
+					if restoring && (user && failedUsers[m.ID] || slices.Contains(a.Values[e.Field].IneligibleSenderIDs, m.ID)) {
 						continue
 					}
-					c := byID[a.ID]
-					if c.Revision != a.Revision {
-						return ctx, channel.ErrConflict
+					var err error
+					if isX {
+						err = r.xAccounts.verifyPermissionMember(ctx, project, a, proof, save, proofs, known)
+					} else {
+						c := byID[a.ID]
+						if c.Revision != a.Revision {
+							return ctx, channel.ErrConflict
+						}
+						if channel.VerifyBotMember(ctx, known, c, e.Field, m.ID, validate) != nil {
+							err = channel.ErrInvalidPolicy
+						} else {
+							proofs[proof] = true
+						}
 					}
-					err := channel.VerifyBotMember(ctx, known, c, e.Field, m.ID, validate)
 					if err != nil {
-						return ctx, channel.ErrInvalidPolicy
+						if !restoring || !errors.Is(err, channel.ErrInvalidPolicy) {
+							return ctx, err
+						}
+						if user {
+							failedUsers[m.ID] = true
+						}
 					}
-					proofs[proof] = true
 				}
 			}
-			if checkInbound {
+			// Automatic verification already includes the pending senders.
+			if checkInbound && !restoring {
 				receiver := staged.Resolve(a.ID, "inbound.account", s.Fields["inbound.account"])
 				senders := staged.Resolve(a.ID, "inbound.sender", s.Fields["inbound.sender"])
 				for _, e := range inheritedXChecks(a, receiver, senders) {
