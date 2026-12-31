@@ -114,13 +114,13 @@ func (h *Handler) channelAccess(c echo.Context) error {
 					configs[m.ID] = m.Name
 				}
 			}
-			// Hidden models can still be used by saved rules. Show their names
-			// without offering them for new selections.
+			// Off and Chat retain task settings too. Show saved hidden model
+			// names without offering those models for new selections.
 			saved := map[string]string{}
 			for _, account := range rows {
 				for _, rule := range account.Routes {
 					id := rule.Defaults.AgentID
-					if rule.Destination != "task" || seen[id] {
+					if seen[id] {
 						continue
 					}
 					seen[id] = true
