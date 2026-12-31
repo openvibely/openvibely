@@ -628,7 +628,7 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			// list is unchanged. Do not create a policy override or revision.
 			if !save && (managedBot || managedX) {
 				for _, e := range change.Edits {
-					if e.Op == "add" && (len(e.RefreshIDs) > 0 || managedBot && e.Rebind) {
+					if e.Op == "add" && (len(e.RefreshIDs) > 0 || e.Rebind) {
 						for _, id := range e.IDs {
 							if !slices.Contains(snap.Changed, id) {
 								snap.Changed = append(snap.Changed, id)

@@ -520,7 +520,7 @@
     const original = multi ? [] : v.members || [];
     const members = original.map((m) => ({ ...m }));
     const rebind = new Set();
-    const refresh = new Set();
+    const refresh = new Map();
     function validXActors() {
       if (!managedX || !senderActors) return true;
       for (const select of popup.querySelectorAll('select[aria-label^="Run as for "]')) {
@@ -547,9 +547,9 @@
           const edit = { ids: [a.id], field: key, op: operation, members: delta };
           if (operation === 'add' && refresh.size) {
             const ids = delta.map(m => m.id).filter(id => refresh.has(id));
-            // Bot users were refreshed at Add. Only the project binding is pending.
-            if (ids.some(botUser)) edit.rebind = true;
-            edit.refresh_ids = ids.filter(id => !botUser(id));
+            // Reuse live Add lookups. Only cached IDs still need a provider refresh.
+            if (ids.some(id => refresh.get(id) === 'add')) edit.rebind = true;
+            edit.refresh_ids = ids.filter(id => refresh.get(id) === 'save');
           }
           edits.push({ p, edit });
         }
@@ -820,7 +820,8 @@
           // Removing and re-adding a saved ID explicitly refreshes it. Editing Run as alone does not.
           if (!multi && p.direct_members && !githubSenders && original.some((m) => m.id === entry.id)) {
             rebind.add(entry.id);
-            refresh.add(entry.id);
+            const resolvedHandle = managedX && entry.id !== id;
+            refresh.set(entry.id, verifyBot || resolvedHandle ? 'add' : 'save');
           }
           members.push(entry);
         }
