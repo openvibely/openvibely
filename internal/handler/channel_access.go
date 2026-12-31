@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/labstack/echo/v4"
@@ -28,6 +29,19 @@ func (h *Handler) channelAccess(c echo.Context) error {
 			return echo.NewHTTPError(400, "Invalid changes")
 		}
 		if routing {
+			// The editor submits every rule on a changed account. Compare against
+			// saved rules so an unavailable model or agent only blocks edits to its rule.
+			current, _, err := h.channelMessageRouter.ProjectChannels(ctx, project, nil, true)
+			if err != nil {
+				return echo.NewHTTPError(403, "Cannot manage these connections")
+			}
+			type routeKey struct{ account, source string }
+			saved := make(map[routeKey]models.ChannelRule)
+			for _, a := range current {
+				for _, r := range a.Routes {
+					saved[routeKey{a.ID, r.Source}] = r
+				}
+			}
 			for _, a := range changes {
 				seen := map[string]bool{}
 				for i := range a.Routes {
@@ -42,6 +56,9 @@ func (h *Handler) channelAccess(c echo.Context) error {
 					}
 					if r.Priority < 1 || r.Priority > 4 || a.Provider != "webhook" && (r.Defaults.Swarm != nil || r.Defaults.DelegateWorkers) {
 						return echo.NewHTTPError(400, "Invalid task settings")
+					}
+					if reflect.DeepEqual(saved[routeKey{a.ID, r.Source}], *r) {
+						continue
 					}
 					if err = h.validateWebhookModel(ctx, r.Defaults.AgentID); err != nil {
 						return echo.NewHTTPError(400, "Choose an available model")
