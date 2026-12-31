@@ -630,6 +630,14 @@ func (s *LLMService) taskControlRuntimeTools(task models.Task) *llmcontracts.Run
 				if err := requireRuntimeToolRole(ctx, worker.runAccess, worker.runOrganizations, task.ProjectID, name, input); err != nil {
 					return "", err
 				}
+				if executionID, _ := ctx.Value(runExecutionKey{}).(string); name == "execute_tasks" && executionID != "" {
+					// The execution belongs to the caller. Validate it here, then let
+					// each target authorize the same principal for a separate run.
+					if err := worker.checkRunPermission(ctx, task); err != nil {
+						return "", err
+					}
+					ctx = context.WithValue(ctx, runExecutionKey{}, "")
+				}
 				return handler(ctx, input)
 			}
 		}
