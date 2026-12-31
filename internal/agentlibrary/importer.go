@@ -1712,13 +1712,19 @@ func appendAgentSkillIndexEntry(body, agentKey string, decl *SkillDeclaration) s
 	return fmt.Sprintf("%s## %s\n\n%s\n", trimmed, handle, line)
 }
 
-func appendSkillIndexEntry(body string, decl *SkillDeclaration) string {
+func appendSkillIndexEntry(index string, decl *SkillDeclaration) string {
 	handle := decl.Handle()
 	if handle == "" {
-		return body
+		return index
+	}
+	// Keep YAML comments out of section matching and preserve the original delimiters.
+	_, body, _ := SplitFrontmatter(index)
+	header := strings.TrimSuffix(index, body)
+	if header != "" && !strings.HasSuffix(header, "\n") {
+		header += "\n"
 	}
 	section := renderSkillIndexSection(decl)
-	return upsertIndexSection(body, handle, section, "# Standalone Skills")
+	return header + upsertIndexSection(body, handle, section, "# Standalone Skills")
 }
 
 func upsertIndexSection(body, handle, section, defaultHeading string) string {
