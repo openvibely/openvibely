@@ -1265,6 +1265,10 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					max-width: 100%;
 					box-sizing: border-box;
 				}
+				.toast-message-container {
+					max-width: 100%;
+					overflow-wrap: anywhere;
+				}
 				.toast-notification .toast-action-link {
 					align-self: flex-start;
 					display: inline-flex;
@@ -6266,7 +6270,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					toast.innerHTML = icon +
 						'<div class="toast-message-container flex flex-col gap-0 min-w-0 flex-1 overflow-hidden">' +
 							'<span class="font-semibold text-xs uppercase tracking-wider opacity-80">' + escapeToastHtml(statusLabel) + '</span>' +
-							'<span class="text-sm break-words">' + escapeToastHtml(displayTitle) + '</span>' +
+							'<span class="text-sm">' + escapeToastHtml(displayTitle) + '</span>' +
 						'</div>' +
 						'<button type="button" class="toast-close btn btn-ghost btn-circle" aria-label="Dismiss notification" onclick="event.stopPropagation(); dismissToast(this.parentElement)">' +
 							'<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>' +
@@ -6561,7 +6565,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						'<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>' +
 						'<div class="toast-message-container flex flex-col gap-1 min-w-0 flex-1 overflow-hidden">' +
 							'<span class="font-semibold text-xs uppercase tracking-wider opacity-80">Update available</span>' +
-							'<span class="text-sm break-words">OpenVibely ' + escapeToastHtml(version) + ' is ready to install.</span>' +
+							'<span class="text-sm">OpenVibely ' + escapeToastHtml(version) + ' is ready to install.</span>' +
 						'</div>' +
 						'<button type="button" class="toast-close btn btn-ghost btn-circle" aria-label="Dismiss update notification" data-system-update-dismiss>' +
 							'<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>' +
