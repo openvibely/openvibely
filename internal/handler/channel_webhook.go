@@ -55,6 +55,9 @@ func (h *Handler) globalWebhook(c echo.Context) error {
 		if err != nil {
 			return echo.NewHTTPError(500)
 		}
+		if len(targets) == 0 {
+			return c.HTML(http.StatusOK, `<div class="text-error">No active task destinations. Check Permissions → Access and Routing.</div>`)
+		}
 		result, _ := h.deliverWebhookTasks(ctx, targets, "test", "Webhook test", `{"event_type":"test"}`)
 		if len(targets) == 1 && result.failedToStart == 1 {
 			return c.HTML(http.StatusOK, webhookTestStartupWarning)
