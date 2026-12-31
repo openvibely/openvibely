@@ -34,6 +34,17 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 		require.Equal(t, want, res.Code, res.Body.String())
 		return res.Body.String()
 	}
+	testWebhook := func() string {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/channels/endpoints/"+hook.ID+"/test", nil).WithContext(ctx)
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+		tc.echo.ServeHTTP(rec, req)
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		return rec.Body.String()
+	}
+	const noTargets = "No active task destinations. Check Permissions → Access and Routing."
+	require.Contains(t, testWebhook(), noTargets)
 	send(hook, 403)
 	access := func(p string) models.ChannelAccess {
 		rows, _, e := r.ProjectChannels(ctx, p, nil, false)
@@ -93,21 +104,13 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 	for _, private := range []string{hook.Secret, hook.PathToken, "ping", a.ID} {
 		require.NotContains(t, failed[0].Message, private)
 	}
-	testWebhook := func() string {
-		t.Helper()
-		req := httptest.NewRequest("POST", "/channels/endpoints/"+hook.ID+"/test", nil).WithContext(ctx)
-		req.Header.Set("HX-Request", "true")
-		rec := httptest.NewRecorder()
-		tc.echo.ServeHTTP(rec, req)
-		require.Equal(t, 200, rec.Code, rec.Body.String())
-		return rec.Body.String()
-	}
 	require.Contains(t, testWebhook(), "Test tasks created: 1. 1 could not be created.")
 	require.Len(t, alerts(b.ID), 1)
 	setModel(a.ID, "missing-model")
 	require.JSONEq(t, `{"error":"failed to create task"}`, send(hook, 500))
 	require.Len(t, alerts(a.ID), 1)
 	require.Len(t, alerts(b.ID), 1)
+	require.Contains(t, testWebhook(), "Test tasks created: 0. 2 could not be created.")
 	setInbound(a.ID, "off")
 	setInbound(b.ID, "off")
 	require.JSONEq(t, `{"error":"endpoint access revoked"}`, send(hook, 403))
@@ -148,6 +151,14 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 	setModel(a.ID, "")
 	require.Contains(t, testWebhook(), "Test tasks created: 2. 1 failed to start.")
 	require.JSONEq(t, `{"accepted":2,"failed":0}`, send(hook, 202))
+	for _, project := range []string{a.ID, b.ID} {
+		row := access(project)
+		row.Routes[0].Destination = "off"
+		_, _, err = r.ProjectChannels(ctx, project, []models.ChannelAccess{row}, true)
+		require.NoError(t, err)
+	}
+	require.Contains(t, testWebhook(), noTargets)
+	send(hook, 403)
 	tc.handler.workerSvc.SetRunAuthorization(tc.stores.RunIdentities, tc.stores.Organizations, tc.stores.ProjectAccess, true)
 	legacy := tc.createEndpoint(t, tc.CreateProject().WithName("Original").Build().ID, "Original", true)
 	send(legacy, 202)
