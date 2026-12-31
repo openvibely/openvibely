@@ -90,11 +90,16 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 	for _, private := range []string{hook.Secret, hook.PathToken, "ping", a.ID} {
 		require.NotContains(t, failed[0].Message, private)
 	}
-	req := httptest.NewRequest("POST", "/channels/endpoints/"+hook.ID+"/test", nil).WithContext(ctx)
-	rec := httptest.NewRecorder()
-	tc.echo.ServeHTTP(rec, req)
-	require.Equal(t, 200, rec.Code, rec.Body.String())
-	require.Equal(t, "Test tasks created: 1. Failed: 1.", rec.Body.String())
+	testWebhook := func() string {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/channels/endpoints/"+hook.ID+"/test", nil).WithContext(ctx)
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+		tc.echo.ServeHTTP(rec, req)
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		return rec.Body.String()
+	}
+	require.Contains(t, testWebhook(), "Test tasks created: 1. 1 could not be created.")
 	require.Len(t, alerts(b.ID), 1)
 	setModel(a.ID, "missing-model")
 	require.JSONEq(t, `{"error":"failed to create task"}`, send(hook, 500))
@@ -123,6 +128,24 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 	tasks, e = tc.taskRepo.ListByProject(ctx, b.ID, "")
 	require.NoError(t, e)
 	require.Len(t, tasks, 2)
+	// A worker can fail after the task was saved. A backlog task does not
+	// attempt startup, and a missing model prevents creation altogether.
+	tc.handler.workerSvc.SetRunAuthorization(failingWebhookBinding{tc.stores.RunIdentities}, tc.stores.Organizations, tc.stores.ProjectAccess, true)
+	row = access(b.ID)
+	row.Routes[0].Defaults.Category = models.CategoryActive
+	_, _, err = r.ProjectChannels(ctx, b.ID, []models.ChannelAccess{row}, true)
+	require.NoError(t, err)
+	require.Contains(t, testWebhook(), "Test task saved but failed to start. See the task for details.")
+	row = access(a.ID)
+	row.Active = true
+	_, _, err = r.ProjectChannels(ctx, a.ID, []models.ChannelAccess{row}, false)
+	require.NoError(t, err)
+	setInbound(a.ID, "enabled")
+	require.Contains(t, testWebhook(), "Test tasks created: 1. 1 failed to start. 1 could not be created.")
+	setModel(a.ID, "")
+	require.Contains(t, testWebhook(), "Test tasks created: 2. 1 failed to start.")
+	require.JSONEq(t, `{"accepted":2,"failed":0}`, send(hook, 202))
+	tc.handler.workerSvc.SetRunAuthorization(tc.stores.RunIdentities, tc.stores.Organizations, tc.stores.ProjectAccess, true)
 	legacy := tc.createEndpoint(t, tc.CreateProject().WithName("Original").Build().ID, "Original", true)
 	send(legacy, 202)
 }

@@ -91,7 +91,7 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 			return c.NoContent(500)
 		}
 	}
-	task, accepted, err := h.deliverWebhookTasks(c.Request().Context(), targets, eventType, summary, string(body))
+	result, err := h.deliverWebhookTasks(c.Request().Context(), targets, eventType, summary, string(body))
 	if errors.Is(err, authz.ErrDenied) {
 		return c.JSON(http.StatusForbidden, map[string]string{"error": "endpoint access revoked"})
 	}
@@ -100,8 +100,9 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 	}
 
 	if len(targets) > 1 {
-		return c.JSON(http.StatusAccepted, map[string]int{"accepted": accepted, "failed": len(targets) - accepted})
+		return c.JSON(http.StatusAccepted, map[string]int{"accepted": result.created, "failed": len(targets) - result.created})
 	}
+	task := result.task
 	return c.JSON(http.StatusAccepted, map[string]interface{}{
 		"task_id":     task.ID,
 		"title":       task.Title,
@@ -112,11 +113,16 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 	})
 }
 
+type webhookDeliveryResult struct {
+	task          *models.Task // Details for the single-project response.
+	created       int
+	failedToStart int // Already saved, so still counted as created.
+}
+
 // Each project commits independently. A failed delivery must not invite a
 // retry of tasks already created in other projects.
-func (h *Handler) deliverWebhookTasks(ctx context.Context, targets []*models.WebhookEndpoint, eventType, summary, raw string) (*models.Task, int, error) {
-	var task *models.Task
-	accepted := 0
+func (h *Handler) deliverWebhookTasks(ctx context.Context, targets []*models.WebhookEndpoint, eventType, summary, raw string) (webhookDeliveryResult, error) {
+	var result webhookDeliveryResult
 	failure := authz.ErrDenied
 	for _, target := range targets {
 		t, err := h.createWebhookTaskFromEndpoint(ctx, target, eventType, summary, raw)
@@ -129,13 +135,16 @@ func (h *Handler) deliverWebhookTasks(ctx context.Context, targets []*models.Web
 			}
 			continue
 		}
-		task = t
-		accepted++
+		result.task = t
+		result.created++
+		if t.Status == models.StatusFailed {
+			result.failedToStart++
+		}
 	}
-	if accepted == 0 {
-		return nil, 0, failure
+	if result.created == 0 {
+		return result, failure
 	}
-	return task, accepted, nil
+	return result, nil
 }
 
 func (h *Handler) reportWebhookFailure(ctx context.Context, target *models.WebhookEndpoint, cause error) {
@@ -649,6 +658,8 @@ func (h *Handler) HandleWebhookRotateSecret(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]string{"secret": newSecret})
 }
 
+const webhookTestStartupWarning = `<div class="text-error">Test task saved but failed to start. See the task for details.</div>`
+
 func (h *Handler) HandleWebhookTest(c echo.Context) error {
 	if h.webhookRepo == nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "webhook repository not configured")
@@ -666,7 +677,7 @@ func (h *Handler) HandleWebhookTest(c echo.Context) error {
 
 	if task.Status == models.StatusFailed {
 		if isHTMX(c) {
-			return c.HTML(http.StatusOK, `<div class="text-error">Test task saved but failed to start. See the task for details.</div>`)
+			return c.HTML(http.StatusOK, webhookTestStartupWarning)
 		}
 		return c.JSON(http.StatusAccepted, map[string]string{"task_id": task.ID, "status": string(task.Status)})
 	}
