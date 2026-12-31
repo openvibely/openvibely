@@ -2466,7 +2466,6 @@ func (h *Handler) RunTask(c echo.Context) error {
 	// Return no content for HTMX requests — the dialog close handler on each page
 	// will refresh relevant content (e.g., kanban board on tasks page)
 	if isHTMX(c) {
-		setHTMXToast(c, "Task queued to run now", "success")
 		if isSchedulePageMutation(c) {
 			task, err := h.loadTask(c.Request().Context(), taskID)
 			if err != nil {
