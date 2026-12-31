@@ -84,11 +84,12 @@ func (h *Handler) channelAccess(c echo.Context) error {
 	if routing && len(changes) == 0 {
 		agents, configs := map[string]string{}, map[string]string{}
 		if h.agentRepo != nil {
-			items, e := h.agentRepo.ListSelectableForProject(ctx, project, 500)
-			if e == nil {
-				for _, a := range items {
-					agents[a.ID] = a.Name
-				}
+			items, e := h.agentRepo.ListTaskUIOptions(ctx)
+			if e != nil {
+				return echo.NewHTTPError(http.StatusServiceUnavailable, "Agent catalog unavailable")
+			}
+			for _, a := range selectableTaskAgentDefinitionsForProject(items, project) {
+				agents[a.ID] = a.Name
 			}
 		}
 		if h.llmConfigRepo != nil {
