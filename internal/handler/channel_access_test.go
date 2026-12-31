@@ -95,8 +95,11 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 	tc.echo.ServeHTTP(rec, req)
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Equal(t, "Test tasks created: 1. Failed: 1.", rec.Body.String())
+	require.Len(t, alerts(b.ID), 1)
 	setModel(a.ID, "missing-model")
 	require.JSONEq(t, `{"error":"failed to create task"}`, send(hook, 500))
+	require.Len(t, alerts(a.ID), 1)
+	require.Len(t, alerts(b.ID), 1)
 	setInbound(a.ID, "off")
 	setInbound(b.ID, "off")
 	require.JSONEq(t, `{"error":"endpoint access revoked"}`, send(hook, 403))
@@ -106,6 +109,13 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 	row.Active = false
 	_, _, err = r.ProjectChannels(ctx, a.ID, []models.ChannelAccess{row}, false)
 	require.NoError(t, err)
+	before := len(alerts(b.ID))
+	setModel(b.ID, "missing-again")
+	for range 100 {
+		send(hook, 500)
+	}
+	require.Len(t, alerts(b.ID), before+1)
+	setModel(b.ID, "")
 	require.Contains(t, send(hook, 202), `"task_id"`)
 	tasks, e := tc.taskRepo.ListByProject(ctx, a.ID, "")
 	require.NoError(t, e)
@@ -195,7 +205,7 @@ func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
 	rows, _, err := r.ProjectChannels(ctx, project, nil, true)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	rows[0].Routes = []models.ChannelRule{{Destination: "task", Agent: agent.ID, Priority: 3, Auto: models.GitOff}}
+	rows[0].Routes = []models.ChannelRule{{Destination: "task", Agent: agent.ID, Priority: 3, Auto: models.GitOff, Defaults: models.WebhookTaskDefaults{AgentID: "removed-model"}}}
 	_, _, err = r.ProjectChannels(ctx, project, rows, true)
 	require.NoError(t, err)
 	require.NoError(t, tc.agentRepo.Delete(ctx, agent.ID))
@@ -205,17 +215,25 @@ func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
  const task=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.querySelector('small').textContent==='Task');
  const editor=()=>{task().click();return Array.from(root.querySelectorAll('.cp-popup label')).find(l=>l.querySelector('span').textContent==='Agent').querySelector('select')};
  assert(task().textContent.includes('Unavailable · High'),'missing agent shown as '+task().textContent);
+ const model=()=>Array.from(root.querySelectorAll('.cp-popup label')).find(l=>l.querySelector('span').textContent==='Model').querySelector('select');
  const missing=editor().selectedOptions[0];
+ const unavailable=model().selectedOptions[0];
+ assert(unavailable.value==='removed-model' && unavailable.text==='Unavailable' && unavailable.disabled,'deleted model not marked unavailable');
  assert(missing.value && missing.text==='Unavailable' && missing.disabled,'missing agent must be shown but unavailable');
  click('Done');assert(q('[data-save]').hidden,'opening the editor changed the saved agent');
  for(const name of ['Reviewer','Default']){
    const s=editor();s.value=Array.from(s.options).find(o=>o.text===name).value;s.dispatchEvent(new Event('change'));
+   if(name==='Reviewer'){
+     assert(model().value==='removed-model','missing selection was discarded');
+     model().value='';model().dispatchEvent(new Event('change'));
+   }else assert(model().selectedOptions[0].text==='Default','model not reset');
    click('Done');click('Save changes');await wait(()=>q('[data-save]').hidden);
    assert(task().textContent.includes(name+' · High'),'wrong saved agent');
  }`)
 	rows, _, err = r.ProjectChannels(ctx, project, nil, true)
 	require.NoError(t, err)
 	require.Empty(t, rows[0].Routes[0].Agent)
+	require.Empty(t, rows[0].Routes[0].Defaults.AgentID)
 }
 
 func TestChannelAccessWebhookBrowser(t *testing.T) {

@@ -83,6 +83,7 @@ type outboundTelegramAuthorizedUserStore interface {
 }
 
 type ChannelMessageRouter struct {
+	alerts          *AlertService
 	inboundNow      func() time.Time
 	issueStore      persistence.AutomationStore
 	native          *NativeAccounts
@@ -161,6 +162,7 @@ func NewChannelMessageRouter(targets channelTargetStore, settings persistence.Se
 	return &ChannelMessageRouter{targets: targets, settings: settings, newID: persistence.NewID}
 }
 
+func (r *ChannelMessageRouter) SetAlertService(svc *AlertService)             { r.alerts = svc }
 func (r *ChannelMessageRouter) SetSlackService(svc outboundSlackSender)       { r.slack = svc }
 func (r *ChannelMessageRouter) SetTelegramService(svc outboundTelegramSender) { r.telegram = svc }
 func (r *ChannelMessageRouter) SetDiscordService(svc outboundDiscordSender)   { r.discord = svc }

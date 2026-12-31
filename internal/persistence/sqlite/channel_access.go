@@ -158,14 +158,18 @@ func routeFor(data, source string) (models.ChannelRule, error) {
 	}
 	return fallback, nil
 }
-func readRoute(ctx context.Context, q sqlExecutor, o channel.Origin) (models.ChannelRule, error) {
+func readRoute(ctx context.Context, q sqlExecutor, o channel.Origin) (models.ChannelRule, models.ChannelAccess, error) {
 	var data string
-	if err := q.QueryRowContext(ctx, `SELECT routes FROM channel_assignments WHERE project_id=? AND connection_id=? AND active=1 AND grant_revision=?`, o.Project, o.ConnectionID, o.Assignment).Scan(&data); err != nil {
-		return models.ChannelRule{}, err
+	account := models.ChannelAccess{ID: o.ConnectionID, Provider: o.Provider}
+	if err := q.QueryRowContext(ctx, `SELECT a.routes, c.display_name, a.revision
+		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+		WHERE a.project_id=? AND a.connection_id=? AND a.active=1 AND a.grant_revision=?`, o.Project, o.ConnectionID, o.Assignment).Scan(&data, &account.Name, &account.Revision); err != nil {
+		return models.ChannelRule{}, models.ChannelAccess{}, err
 	}
-	return routeFor(data, o.AdmissionTarget)
+	rule, err := routeFor(data, o.AdmissionTarget)
+	return rule, account, err
 }
-func (s *ChannelStore) IncomingRule(ctx context.Context, o channel.Origin) (models.ChannelRule, error) {
+func (s *ChannelStore) IncomingRule(ctx context.Context, o channel.Origin) (models.ChannelRule, models.ChannelAccess, error) {
 	return readRoute(ctx, s.db, o)
 }
 
@@ -241,7 +245,7 @@ func (s *ChannelStore) AcceptRoute(ctx context.Context, tx persistence.Tx, e cha
 	if err != nil {
 		return err
 	}
-	live, err := readRoute(ctx, q, e.Origin)
+	live, _, err := readRoute(ctx, q, e.Origin)
 	if err != nil || !reflect.DeepEqual(live, rule) {
 		return channel.ErrConflict
 	}

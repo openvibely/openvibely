@@ -9,6 +9,7 @@ import (
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
@@ -271,7 +272,7 @@ func TestBotTaskRouteFailure(t *testing.T) {
 			process := func() bool {
 				return r.processInbound(t.Context(), c.ID, msg.lease, func(ctx context.Context, e channel.Event, body []byte) bool {
 					return runChannelChatIngress(ctx, channelChatIngressOptions{
-						Router: r, Platform: provider, Source: provider, ProjectID: project, Message: string(body), TaskSvc: svc,
+						Router: r, Platform: provider, Source: provider, ProjectID: project, Message: string(body), TaskSvc: svc, LLMConfigRepo: env.LLMConfigs,
 					})
 				})
 			}
@@ -332,6 +333,142 @@ func TestBotTaskRouteFailure(t *testing.T) {
 				prompts = append(prompts, task.Prompt)
 			}
 			require.ElementsMatch(t, []string{"Handle second", "Handle third", "Handle fourth"}, prompts)
+
+			r.SetAlertService(NewAlertService(env.Alerts, nil))
+			setTestRouteModel(t, ctx, env.ChannelConnections, project, "removed-model")
+			for _, id := range []string{"model-first", "model-second"} {
+				emit(id)
+				require.True(t, process())
+			}
+			rows, err = r.InboundMessages(ctx, project)
+			require.NoError(t, err)
+			require.Len(t, rows, 4)
+			for _, row := range rows[2:] {
+				require.Equal(t, "failed", row.Status)
+				require.Equal(t, ErrRouteModelUnavailable.Error(), row.Reason)
+				require.False(t, row.Retryable)
+			}
+			alerts, err := env.Alerts.ListByProject(ctx, project, 10)
+			require.NoError(t, err)
+			require.Len(t, alerts, 1)
+			require.Contains(t, alerts[0].Message, "Routing")
+			replacement := &models.LLMConfig{Name: "Replacement", Provider: models.ProviderTest, Model: "test"}
+			require.NoError(t, env.LLMConfigs.Create(ctx, replacement))
+			setTestRouteModel(t, ctx, env.ChannelConnections, project, replacement.ID)
+			emit("corrected")
+			require.True(t, process())
+			tasks, err = env.Tasks.ListByProject(ctx, project, "")
+			require.NoError(t, err)
+			require.Len(t, tasks, 4)
+			for _, task := range tasks {
+				if task.Prompt == "corrected" {
+					require.Equal(t, &replacement.ID, task.AgentID)
+					return
+				}
+			}
+			t.Fatal("corrected route did not create a task")
 		})
+	}
+}
+
+func setTestRouteModel(t *testing.T, ctx context.Context, store any, project, id string) {
+	t.Helper()
+	db := store.(projectChannels)
+	rows, err := db.ProjectChannels(ctx, project, nil, true)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	rows[0].Routes = []models.ChannelRule{{Destination: "task", Priority: 2, Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog, AgentID: id}}}
+	_, err = db.ProjectChannels(ctx, project, rows, true)
+	require.NoError(t, err)
+}
+
+func TestEmailTaskRouteDeletedModel(t *testing.T) {
+	h, ctx, p, cfg := newMailboxPollFixture(t)
+	h.svc.SetAlertService(NewAlertService(h.env.Alerts, nil))
+	h.svc.channelMessageRouter.SetAlertService(h.svc.alertSvc)
+	db, project := h.env.ChannelConnections, h.project.ID
+	nativePolicy(t, ctx, db, project, "email", nativeMode("inbound.sender", "all"))
+	model := &models.LLMConfig{Name: "Selected", Provider: models.ProviderTest, Model: "test"}
+	require.NoError(t, h.env.LLMConfigs.Create(ctx, model))
+	setTestRouteModel(t, ctx, db, project, model.ID)
+	require.NoError(t, h.env.LLMConfigs.Delete(ctx, model.ID))
+	client := newFakeEmailIMAPClient(testIMAPMessageWithBody(1, "private subject", "private@example.com", "private body"), testIMAPMessageWithBody(2, "private second", "private@example.com", "private body"))
+	h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
+	poll := func(n int) {
+		t.Helper()
+		require.NoError(t, h.svc.pollOnce(context.WithValue(ctx, mailboxKey{}, p), cfg))
+		tasks, err := h.taskRepo.ListByProject(ctx, project, "")
+		require.NoError(t, err)
+		require.Len(t, tasks, n)
+	}
+	poll(0)
+	poll(0)
+	require.Equal(t, [][]uint32{{1, 2}}, client.fullBodyFetchIDs)
+	alerts, err := h.env.Alerts.ListByProject(ctx, project, 10)
+	require.NoError(t, err)
+	require.Len(t, alerts, 1)
+	require.Contains(t, alerts[0].Message, "model is unavailable")
+	require.NotContains(t, fmt.Sprint(alerts), "private")
+	setTestMessageRule(t, ctx, db, project, p.c.ID, "task")
+	poll(0)
+	client.setMessage(testIMAPMessageWithBody(3, "new request", "private@example.com", "fresh message"))
+	poll(1)
+}
+
+func TestXTaskRouteDeletedModel(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx, r, _, g := setupXReceiver(t, env, base, project.ID, models.BootstrapUserID)
+	base.channelMessageRouter.SetAlertService(NewAlertService(env.Alerts, nil))
+	base.taskSvc = NewTaskService(env.Tasks, nil, nil)
+	r.lease = "poll"
+	setTestRouteModel(t, ctx, r.db, project.ID, "removed-model")
+	for _, id := range []string{"100", "101", "102"} {
+		require.NoError(t, r.stageMention(ctx, xActivity{Payload: XTweet{ID: id, AuthorID: "77", Text: "event " + id}}))
+	}
+	require.NoError(t, r.processNextMention(ctx))
+	require.NoError(t, r.processNextMention(ctx))
+	alerts, err := env.Alerts.ListByProject(ctx, project.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, alerts, 1)
+	setTestMessageRule(t, ctx, r.db, project.ID, g.C.ID, "task")
+	require.NoError(t, r.processNextMention(ctx))
+	tasks, err := env.Tasks.ListByProject(ctx, project.ID, "")
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	require.Equal(t, "Handle event 102", tasks[0].Prompt)
+}
+
+func TestRouteModelCatalog(t *testing.T) {
+	env := teststores.New(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	repo := env.LLMConfigs
+	providers := repo.(persistence.ProviderConnectionStore)
+	cfg := &models.LLMConfig{Name: "Local test", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodAPIKey, APIKey: "fake", Model: "selected"}
+	provider, err := providers.CreateProviderConnection(ctx, cfg, cfg.Name)
+	require.NoError(t, err)
+	update := func(lifecycle string, visible bool) {
+		t.Helper()
+		require.NoError(t, providers.SaveProviderCatalog(ctx, provider.ID, []models.DiscoveredModel{{ID: "selected", Lifecycle: lifecycle, Visible: visible}, {ID: "other", Visible: true}}, "live"))
+	}
+	update("active", true)
+	m, err := RouteModel(ctx, repo, cfg.ID)
+	require.NoError(t, err)
+	require.Equal(t, cfg.ID, m.ID)
+	update("deprecated", false)
+	require.NoError(t, providers.SetProviderDiscoveryError(ctx, provider.ID, "timeout"))
+	_, err = RouteModel(ctx, repo, cfg.ID)
+	require.NoError(t, err)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = RouteModel(cancelled, repo, cfg.ID)
+	require.Error(t, err)
+	require.Empty(t, taskRouteRejection(err))
+	update("retired", false)
+	_, err = RouteModel(ctx, repo, cfg.ID)
+	require.ErrorIs(t, err, ErrRouteModelUnavailable)
+	for _, id := range []string{"", models.TaskModelDefault, models.TaskModelAuto} {
+		_, err = RouteModel(ctx, nil, id)
+		require.NoError(t, err)
 	}
 }
