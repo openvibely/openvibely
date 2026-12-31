@@ -1301,7 +1301,7 @@ templ TaskListPanel(currentProjectID string) {
                 dropTargets.style.top = (above >= 8 ? above : Math.max(8, Math.min(origin.bottom + 10, innerHeight - height - 8))) + 'px';
             }
             function clearRowDropIndicators() {
-                groups.querySelector('[data-task-list-group="Pinned"].drop-hover')?.classList.remove('drop-hover');
+                groups.querySelector('.drop-hover')?.classList.remove('drop-hover');
                 dropTargets.querySelectorAll('.drop-hover').forEach(function(target) { target.classList.remove('drop-hover'); });
             }
             function rowDropAt(x, y) {
@@ -1324,6 +1324,7 @@ templ TaskListPanel(currentProjectID string) {
                     group.classList.add('drop-hover');
                     return {category: category};
                 }
+                hit.closest('[data-task-list-row]')?.classList.add('drop-hover');
                 var rows = Array.from(group.querySelectorAll('[data-task-list-row]')).filter(function(row) {
                     return row !== rowDrag.row && row.getClientRects().length && getComputedStyle(row).display !== 'none';
                 });

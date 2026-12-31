@@ -704,13 +704,27 @@ func TestBrowserFunctional_TaskListDragDrop(t *testing.T) {
 		b.evaluate(`document.querySelector('[data-task-list-row="drag-b"]').dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));window.openVibelyTooltip.show(document.querySelector('[data-task-list-row="drag-b"]'),'Task tooltip',false); 'hover during drag'`)
 		b.evaluateAwait(`new Promise(resolve=>setTimeout(()=>resolve('waited for hover delay'),550))`)
 		b.waitFor("task previews suppressed throughout drag", `String(document.querySelector('.task-list-hovercard').hidden && document.getElementById('ov-shared-tooltip').hidden)`, "true")
+		b.waitFor("only the row under the pointer is highlighted", `String(document.querySelector('.task-list-row.drop-hover')?.dataset.taskListRow === 'drag-b' && document.querySelectorAll('.drop-hover').length === 1)`, "true")
+		mouse("mouseMoved", `[data-task-list-drop-category="completed"]`, false)
+		b.waitFor("category replaces row highlight", `String(document.querySelector('.drop-hover')?.dataset.taskListDropCategory === 'completed' && document.querySelectorAll('.drop-hover').length === 1)`, "true")
+		// A lingering preview must not paint a second highlight during the drag.
+		if got := b.evaluate(`(()=>{
+			const row = document.querySelector('[data-task-list-row="drag-b"]');
+			const idle = getComputedStyle(row).backgroundColor;
+			row.setAttribute('data-peek', '');
+			const color = getComputedStyle(row).backgroundColor;
+			row.removeAttribute('data-peek');
+			return String(color === idle);
+		})()`); got != "true" {
+			t.Fatal("preview highlighted a row while dragging over a category")
+		}
 		mouse("mouseMoved", `[data-task-list-row="drag-b"]`, true)
 		mouse("mouseReleased", `[data-task-list-row="drag-b"]`, true)
 		b.waitFor("relative reorder persisted", `Array.from(document.querySelectorAll('[data-task-list-row]')).map(r=>r.dataset.taskListRow).join(',')`, "drag-b,drag-a")
 		if !reordered.Load() {
 			t.Fatal("reorder was not sent")
 		}
-		b.waitFor("drag cleanup", `String(!window.isDragging && !document.querySelector('.task-list-dragging') && !document.querySelector('[data-pointer-drag-placeholder]'))`, "true")
+		b.waitFor("drag cleanup", `String(!window.isDragging && !document.querySelector('.task-list-dragging, .drop-hover') && !document.querySelector('[data-pointer-drag-placeholder]'))`, "true")
 		b.waitFor("row appearance restored after drop", `String(document.querySelector('[data-task-list-row="drag-a"]').closest('#task-list-groups') !== null && !document.querySelector('[data-task-list-row="drag-a"]').hasAttribute('style'))`, "true")
 		b.evaluate(`document.getElementById('task-list-groups').style.paddingTop='';'reset position'`)
 		b.evaluate(start)
