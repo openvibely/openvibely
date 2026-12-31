@@ -13,7 +13,7 @@ import (
 
 type projectChannels interface {
 	ProjectChannels(context.Context, string, []models.ChannelAccess, bool) ([]models.ChannelAccess, error)
-	IncomingRule(context.Context, channel.Origin) (models.ChannelRule, error)
+	IncomingRule(context.Context, channel.Origin) (models.ChannelRule, models.ChannelAccess, error)
 	AcceptRoute(context.Context, persistence.Tx, channel.Event, models.ChannelRule, string) error
 }
 
@@ -105,6 +105,8 @@ func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project,
 // including concurrent route changes, must remain eligible for retry.
 func taskRouteRejection(err error) string {
 	switch {
+	case errors.Is(err, ErrRouteModelUnavailable):
+		return ErrRouteModelUnavailable.Error()
 	case errors.Is(err, persistence.ErrProjectDenied):
 		return "access denied for the project or a configured resource"
 	case errors.Is(err, ErrTaskTitleRequired), errors.Is(err, ErrTaskPromptRequired), errors.Is(err, ErrInvalidTaskPriority),
@@ -123,7 +125,7 @@ func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channe
 	if !ok || e.Origin.Assignment == 0 {
 		return false, false
 	}
-	rule, err := store.IncomingRule(ctx, e.Origin)
+	rule, account, err := store.IncomingRule(ctx, e.Origin)
 	if err != nil {
 		return true, false
 	}
@@ -179,6 +181,12 @@ func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channe
 			prompt = text
 		}
 		d := rule.Defaults
+		if _, err := RouteModel(ctx, opts.LLMConfigRepo, d.AgentID); err != nil {
+			if errors.Is(err, ErrRouteModelUnavailable) {
+				r.alerts.ReportUnavailableRouteModel(ctx, opts.ProjectID, account, rule.Source, d.AgentID)
+			}
+			return failed(err)
+		}
 		task := &models.Task{Title: title, Prompt: prompt, ProjectID: opts.ProjectID, Priority: rule.Priority, Category: d.Category, Tag: d.Tag, CreatedVia: opts.Source, GitAutoAction: rule.Auto, GitAutoTrigger: d.GitAutoTrigger, MergeTargetBranch: rule.Branch}
 		if rule.Agent != "" {
 			task.AgentDefinitionID = &rule.Agent

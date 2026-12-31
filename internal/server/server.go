@@ -979,6 +979,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	channelMessageRouter.ConfigureConnections(stores.ChannelConnections, channelManager, stores.ChannelConnections.Authorize)
 	channelMessageRouter.SetIssueAutomations(automationRepo)
 	alertSvc.SetChannelMessageRouter(channelMessageRouter)
+	channelMessageRouter.SetAlertService(alertSvc)
 	channelMessageRouter.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
 	inventory, inventoryErr := stores.ChannelConnections.Desired(persistence.WithServerMaintenance(ctx))
 	existingMail := inventoryErr != nil

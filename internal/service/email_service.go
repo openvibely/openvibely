@@ -531,13 +531,15 @@ func (s *EmailService) pollInbox(ctx context.Context, cfg EmailRuntimeConfig, st
 					for _, o := range candidate.destinations {
 						destCtx := context.WithValue(ctx, mailDestinationKey{}, o)
 						outcome := s.processIncomingMessageWithNormalizedSelfAddress(destCtx, fetched.Message, mailboxIdentity, cfg.InboxGeneration+messageKey, selfAddress)
+						rejection := taskRouteRejection(outcome.taskRouteErr)
 						switch {
-						case outcome.denied || outcome.taskRejection != "":
+						case outcome.denied || rejection != "":
 							// Stop retrying only this destination. Leave the message unread
 							// if no project accepted it, as for other ignored mail.
 							key := candidate.projectKey(o.Project, true)
-							if outcome.taskRejection != "" {
-								s.reportEmailTaskRejection(ctx, o, candidate.UID, mailboxIdentity, key, outcome.taskRejection)
+							// Missing models already have one alert per rule.
+							if rejection != "" && !errors.Is(outcome.taskRouteErr, ErrRouteModelUnavailable) {
+								s.reportEmailTaskRejection(ctx, o, candidate.UID, mailboxIdentity, key, rejection)
 							}
 							if err := s.emailInboundReceiptStore.Record(ctx, mailboxIdentity, key); err != nil {
 								return err
@@ -1228,7 +1230,7 @@ func firstNonEmpty(a, b string) string {
 }
 
 type emailIncomingProcessResult struct {
-	taskRejection   string
+	taskRouteErr    error
 	denied          bool
 	handled         bool
 	receiptRecorded bool
@@ -1300,7 +1302,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	}
 	handedOff := false
 	denied := false
-	var rejection string
+	var taskRouteErr error
 	// The policy can change during attachment staging or before the transaction.
 	accept := func(ctx context.Context, kind string, id *string, fn func(persistence.Tx) error) (bool, error) {
 		ok, err := s.acceptMail(ctx, event, kind, id, fn)
@@ -1400,7 +1402,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		OnModelSelectionFailed:     func(context.Context, error) { applog.Infof("[email] model selection failed") },
 		OnActiveLookupFailed:       func(context.Context) { applog.Infof("[email] active chat check failed") },
 		OnDurableHandoff:           func() { handedOff = true },
-		OnTaskRouteError:           func(err error) { rejection = taskRouteRejection(err) },
+		OnTaskRouteError:           func(err error) { taskRouteErr = err },
 		FirstTurn: channelChatIngressFirstTurnOptions{
 			Task:                   &models.Task{Title: fmt.Sprintf("Email %s: %s", time.Now().Format("15:04:05.000"), util.Truncate(msg.Subject, 47)), CreatedVia: models.TaskOriginEmail},
 			CreateDurableFirstTurn: durable,
@@ -1437,7 +1439,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 			FilterChatHistory: filterEmailChatHistory,
 		},
 	})
-	return emailIncomingProcessResult{handled: handedOff, receiptRecorded: receiptRecorded, denied: denied, taskRejection: rejection}
+	return emailIncomingProcessResult{handled: handedOff, receiptRecorded: receiptRecorded, denied: denied, taskRouteErr: taskRouteErr}
 }
 
 // emailUploadsDir returns the configured uploads root, defaulting to "uploads"

@@ -21,7 +21,6 @@ import (
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
-	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
@@ -125,7 +124,7 @@ func (h *Handler) deliverWebhookTasks(ctx context.Context, targets []*models.Web
 			if !errors.Is(err, authz.ErrDenied) {
 				failure = err
 			}
-			if len(targets) > 1 {
+			if len(targets) > 1 && !errors.Is(err, service.ErrRouteModelUnavailable) {
 				h.reportWebhookFailure(ctx, target, err)
 			}
 			continue
@@ -142,13 +141,10 @@ func (h *Handler) deliverWebhookTasks(ctx context.Context, targets []*models.Web
 func (h *Handler) reportWebhookFailure(ctx context.Context, target *models.WebhookEndpoint, cause error) {
 	// Keep request data and provider errors out of project alerts and logs.
 	reason := "Task creation failed. Check the task settings in Channels → Routing."
-	var status *remote.StatusError
 	var httpErr *echo.HTTPError
 	switch {
 	case errors.Is(cause, authz.ErrDenied):
 		reason = "Access denied. Check the webhook's inbound permissions and Run as user."
-	case errors.As(cause, &status) && target.TaskDefaults.AgentID != "":
-		reason = "Check that the selected model is available in Channels → Routing."
 	case errors.As(cause, &httpErr) && target.AgentDefinitionID != nil:
 		reason = "Check that the selected agent is available to this project in Channels → Routing."
 	}
@@ -214,7 +210,12 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		return nil, authz.ErrDenied
 	}
 	defaults := endpoint.TaskDefaults
-	if err := h.validateWebhookModel(ctx, defaults.AgentID); err != nil {
+	if _, err := service.RouteModel(ctx, h.llmConfigRepo, defaults.AgentID); err != nil {
+		if errors.Is(err, service.ErrRouteModelUnavailable) {
+			applog.Infof("[webhook] configured model unavailable endpoint=%s project=%s", endpoint.ID, endpoint.ProjectID)
+			account := models.ChannelAccess{Provider: "webhook", ID: endpoint.ID, Name: endpoint.Name, Revision: endpoint.RouteRevision}
+			h.alertSvc.ReportUnavailableRouteModel(ctx, endpoint.ProjectID, account, "", defaults.AgentID)
+		}
 		return nil, err
 	}
 	if defaults.Category == "" {
@@ -786,12 +787,9 @@ func (h *Handler) validateWebhookModel(ctx context.Context, id string) error {
 	if h.llmConfigRepo == nil {
 		return statusErr(http.StatusServiceUnavailable, "Model catalog unavailable.")
 	}
-	ok, err := h.llmConfigRepo.ExistsByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !ok {
+	_, err := service.RouteModel(ctx, h.llmConfigRepo, id)
+	if errors.Is(err, service.ErrRouteModelUnavailable) {
 		return statusErr(http.StatusBadRequest, "Unknown webhook model.")
 	}
-	return nil
+	return err
 }
