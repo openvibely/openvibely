@@ -78,7 +78,8 @@ func TestGitHubPermissionSenderBrowser(t *testing.T) {
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
 	}
-	var calls atomic.Int32
+	var calls, bobID atomic.Int32
+	bobID.Store(456)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
@@ -86,7 +87,7 @@ func TestGitHubPermissionSenderBrowser(t *testing.T) {
 		case "/users/alice":
 			fmt.Fprint(w, `{"login":"Alice","id":123}`)
 		case "/users/bob":
-			fmt.Fprint(w, `{"login":"bob","id":456}`)
+			fmt.Fprintf(w, `{"login":"bob","id":%d}`, bobID.Load())
 		default:
 			http.NotFound(w, req)
 		}
@@ -122,6 +123,35 @@ func TestGitHubPermissionSenderBrowser(t *testing.T) {
 	rows, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github"}}, false)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []channel.Member{{ID: "@alice", GitHubID: 123, GitHubScope: c.Scope}, {ID: "@bob", GitHubID: 456, GitHubScope: c.Scope}}, rows[0].Defaults["inbound.sender"].Members)
+
+	bobID.Store(789) // The login now belongs to a different GitHub account.
+	h.SetOrganizationService(service.NewOrganizationService(env.Organizations, "secret"))
+	router.SetProjectAuthorization(service.NewProjectAccessService(env.ProjectAccess), false)
+	router.OpenNative(nil, gh, "")
+	checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
+ const save=async()=>{await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden)};
+ click('Defaults');q('.cp-field').click();pick('Run as for @alice','local-owner');click('Access list');await save();
+ const recheck=async name=>{
+   q('.cp-field').click();const remove='[aria-label="Remove @'+name+'"]';q(remove).click();
+   q('.cp-popup input').value=name;click('Add');await wait(()=>q(remove));
+ };
+ click('Accounts');await recheck('alice');
+ assert(q('[aria-label="Run as for @alice"]').value==='local-owner','refresh lost Run as');
+ click('Done');await wait(()=>!root.inert);
+ assert(q('[data-save]').hidden,'unchanged refresh staged an account override');
+ await recheck('bob');click('Done');await wait(()=>!root.inert);
+ assert(q('.cp-field').getAttribute('aria-description').includes('List overridden'),'new GitHub ID should override Defaults');
+ click('Cancel');click('Defaults');q('.cp-field').click();q('[aria-label="Remove @bob"]').click();click('Done');await save();
+ click('Accounts');q('.cp-field').click();assert(!q('[aria-label="Remove @bob"]'),'account stopped inheriting Defaults');
+ pick('Run as for @alice','');click('Done');await wait(()=>!root.inert);
+ assert(q('.cp-field').getAttribute('aria-description').includes('List overridden'),'changed Run as should override Defaults');
+ `)
+	require.EqualValues(t, 4, calls.Load(), "one lookup per explicit refresh")
+	rows, err = db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github"}}, false)
+	require.NoError(t, err)
+	senders := rows[0].Accounts[0].Values["inbound.sender"]
+	require.True(t, senders.InheritsList)
+	require.Equal(t, []channel.Member{{ID: "@alice", GitHubID: 123, GitHubScope: c.Scope, RunAs: actor.UserID}}, senders.Members)
 }
 
 func TestEmailPermissionSenderBrowser(t *testing.T) {

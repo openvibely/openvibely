@@ -536,10 +536,15 @@
       for (const [operation, from, to] of [['remove', before, after], ['add', after, before]]) {
         const delta = [...from].filter((id) => {
           if (!to.has(id)) return true;
-          // A refresh with the same Run as must keep an inherited list inherited.
-          if (refresh.has(id) && original.find(m => m.id === id)?.run_as === members.find(m => m.id === id)?.run_as)
-            return operation === 'add';
-          return rebind.has(id);
+          if (!rebind.has(id)) return false;
+          const saved = original.find(m => m.id === id);
+          const current = members.find(m => m.id === id);
+          if ((saved.run_as || '') !== (current.run_as || '')) return true;
+          // GitHub already verified the login on Add. Replacing an identical
+          // binding would turn an inherited sender list into an account override.
+          if (githubSenders)
+            return saved.github_id !== current.github_id || saved.github_scope !== current.github_scope;
+          return !refresh.has(id) || operation === 'add';
         }).map((id) =>
           operation === 'add' && (senderActors || githubSenders) ? members.find((m) => m.id === id) : { id },
         );
