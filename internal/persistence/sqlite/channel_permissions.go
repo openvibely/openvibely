@@ -192,8 +192,12 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 		}
 	}
 	verified := make(map[[3]string]bool, len(rows))
+	xActors := map[string]string{}
 	for _, row := range rows {
 		verified[row] = true
+		if managedX {
+			xActors[row[1]] = row[2]
+		}
 	}
 	actor, _ := models.PrincipalFromContext(ctx)
 	eligible := map[string]bool{}
@@ -241,6 +245,11 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 			}
 			if verifiedHere && eligible[m.RunAs] {
 				continue
+			}
+			// Keep these entries inactive during automatic verification. X also
+			// requires a single Run as user across the project's accounts.
+			if !eligible[m.RunAs] || managedX && (m.ID == a.XAccount || xActors[m.ID] != "" && xActors[m.ID] != m.RunAs) {
+				v.IneligibleSenderIDs = append(v.IneligibleSenderIDs, m.ID)
 			}
 			v.UnverifiedIDs = append(v.UnverifiedIDs, m.ID)
 			if v.InheritsList {

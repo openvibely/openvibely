@@ -445,6 +445,16 @@ func TestBotInstallationDelegation(t *testing.T) {
 			require.NoError(t, err)
 			action.Origin = o
 			require.NoError(t, db.Authorize(fresh, action))
+
+			// Losing the Run as role must not prevent unrelated lists from resuming.
+			require.Empty(t, toggleProjectAccess(t, ctx, r, project, o.ConnectionID, false))
+			require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project, actor, "viewer"))
+			require.Contains(t, toggleProjectAccess(t, ctx, r, project, o.ConnectionID, true), "could not be verified")
+			values := nativePolicy(t, ctx, db, project, provider).Accounts[0].Values
+			require.Equal(t, []string{o.Sender}, values["inbound.sender"].UnverifiedIDs)
+			require.Equal(t, actor, values["inbound.sender"].Members[0].RunAs)
+			require.Empty(t, values["inbound."+o.TargetKind].UnverifiedIDs)
+			require.Empty(t, values[field].UnverifiedIDs)
 		})
 	}
 }
