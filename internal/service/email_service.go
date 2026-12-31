@@ -228,6 +228,7 @@ type EmailService struct {
 	workerSvc                  *WorkerService
 
 	emailTaskContextRepo     persistence.EmailTaskContextStore
+	alertSvc                 *AlertService
 	emailInboundReceiptStore emailInboundReceiptStore
 
 	threadInputRepo          persistence.ThreadInputStore
@@ -329,6 +330,7 @@ func (s *EmailService) SetChannelChatRunner(runner ChannelChatRunner) { s.channe
 func (s *EmailService) SetChannelMessageRouter(router *ChannelMessageRouter) {
 	s.channelMessageRouter = router
 }
+func (s *EmailService) SetAlertService(svc *AlertService) { s.alertSvc = svc }
 func (s *EmailService) SetEmailInboundReceiptRepo(repo persistence.EmailInboundReceiptStore) {
 	s.emailInboundReceiptStore = repo
 }
@@ -530,8 +532,14 @@ func (s *EmailService) pollInbox(ctx context.Context, cfg EmailRuntimeConfig, st
 						destCtx := context.WithValue(ctx, mailDestinationKey{}, o)
 						outcome := s.processIncomingMessageWithNormalizedSelfAddress(destCtx, fetched.Message, mailboxIdentity, cfg.InboxGeneration+messageKey, selfAddress)
 						switch {
-						case outcome.denied:
-							if err := s.emailInboundReceiptStore.Record(ctx, mailboxIdentity, candidate.projectKey(o.Project, true)); err != nil {
+						case outcome.denied || outcome.taskRejection != "":
+							// Stop retrying only this destination. Leave the message unread
+							// if no project accepted it, as for other ignored mail.
+							key := candidate.projectKey(o.Project, true)
+							if outcome.taskRejection != "" {
+								s.reportEmailTaskRejection(ctx, o, candidate.UID, mailboxIdentity, key, outcome.taskRejection)
+							}
+							if err := s.emailInboundReceiptStore.Record(ctx, mailboxIdentity, key); err != nil {
 								return err
 							}
 						case outcome.handled:
@@ -588,6 +596,24 @@ func (s *EmailService) pollInbox(ctx context.Context, cfg EmailRuntimeConfig, st
 		}
 	}
 	return pollErr
+}
+
+func (s *EmailService) reportEmailTaskRejection(ctx context.Context, o channel.Origin, uid uint32, mailbox, key, reason string) {
+	// Only use the shared classifier's safe reason. The receipt contains the
+	// sender and Message-ID, so use its digest for deduplication across retries.
+	applog.Infof("[email] task rejected connection=%s project=%s uid=%d reason=%s", o.ConnectionID, o.Project, uid, reason)
+	if s.alertSvc == nil {
+		return
+	}
+	alert := &models.Alert{
+		ProjectID: o.Project, Type: models.AlertCustom, Severity: models.SeverityError,
+		Source: "email", Title: "Email task creation rejected",
+		Message:        fmt.Sprintf("OpenVibely could not create a task from email UID %d (%s). Check the agent in Channels → Routing and the sender’s Run as permissions. After correcting the problem, send a new email to try again.", uid, reason),
+		IdempotencyKey: fmt.Sprintf("email-task-rejection:%x", sha256.Sum256([]byte(mailbox+"\x00"+key))),
+	}
+	if err := s.alertSvc.Create(ctx, alert); err != nil {
+		applog.Infof("[email] could not save rejection alert connection=%s project=%s uid=%d: %v", o.ConnectionID, o.Project, uid, err)
+	}
 }
 
 // Normal receipts cause IMAP acknowledgement. Ignored receipts must leave mail unread.
@@ -1202,6 +1228,7 @@ func firstNonEmpty(a, b string) string {
 }
 
 type emailIncomingProcessResult struct {
+	taskRejection   string
 	denied          bool
 	handled         bool
 	receiptRecorded bool
@@ -1273,6 +1300,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	}
 	handedOff := false
 	denied := false
+	var rejection string
 	// The policy can change during attachment staging or before the transaction.
 	accept := func(ctx context.Context, kind string, id *string, fn func(persistence.Tx) error) (bool, error) {
 		ok, err := s.acceptMail(ctx, event, kind, id, fn)
@@ -1372,6 +1400,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		OnModelSelectionFailed:     func(context.Context, error) { applog.Infof("[email] model selection failed") },
 		OnActiveLookupFailed:       func(context.Context) { applog.Infof("[email] active chat check failed") },
 		OnDurableHandoff:           func() { handedOff = true },
+		OnTaskRouteError:           func(err error) { rejection = taskRouteRejection(err) },
 		FirstTurn: channelChatIngressFirstTurnOptions{
 			Task:                   &models.Task{Title: fmt.Sprintf("Email %s: %s", time.Now().Format("15:04:05.000"), util.Truncate(msg.Subject, 47)), CreatedVia: models.TaskOriginEmail},
 			CreateDurableFirstTurn: durable,
@@ -1408,7 +1437,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 			FilterChatHistory: filterEmailChatHistory,
 		},
 	})
-	return emailIncomingProcessResult{handled: handedOff, receiptRecorded: receiptRecorded, denied: denied}
+	return emailIncomingProcessResult{handled: handedOff, receiptRecorded: receiptRecorded, denied: denied, taskRejection: rejection}
 }
 
 // emailUploadsDir returns the configured uploads root, defaulting to "uploads"

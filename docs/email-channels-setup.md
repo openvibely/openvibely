@@ -35,6 +35,8 @@ The Email channel also supports prompt-initiated outbound messages from Chat thr
 
 ## Behavior
 
-OpenVibely polls unread inbox messages, ignores self-sent messages, and skips common automated/list messages. Authorized messages become Email-origin Chat turns, and task completion or failure replies are sent back to the original email thread when `Send task completion/failure replies by email` is enabled.
+OpenVibely polls unread inbox messages, ignores self-sent messages, and skips common automated/list messages. Authorized messages go to Project Chat by default. Choose **Task** under **Channels → Routing** to create a task directly. Enable `Send task completion/failure replies by email` to send task results back to the original thread.
+
+If a task cannot be created because of invalid settings or denied access, the affected project receives an alert. OpenVibely stops retrying that message for that project. Check the routing rule and the sender’s **Run as** permissions, then send a new message to try again. Temporary failures retry automatically. In a shared mailbox, each project handles the message independently. If no project accepts it, the message stays unread.
 
 Threaded replies preserve `In-Reply-To`, `References`, and a single `Re:` subject prefix. The first implementation sends plain-text UTF-8 replies.
