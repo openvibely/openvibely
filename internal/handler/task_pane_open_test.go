@@ -425,10 +425,19 @@ func TestDeferredInspectorTabsInChrome(t *testing.T) {
  localStorage.setItem('task-inspector-open-'+b,'true');localStorage.setItem('task-inspector-tab-'+b,'attachments');
  row(b).click();await wait(()=>root(b)?.querySelector('[data-task-files]'));
  assert(!root(b).textContent.includes('private.pdf')&&!root(b).textContent.includes('Private inspector prompt'),'leaked task data');
+ // Deliver A's response while B owns the inspector. Wait for the read to settle before switching back.
+ const other=root(b),otherFiles=taskPaneElement(other,'tab-attachments'),pending=section('lifecycle');
+ held.lifecycle();await wait(()=>!pending.hasAttribute('aria-busy'));
+ assert(root(b)===other&&otherFiles.offsetWidth&&other.querySelector('[data-tab=attachments][aria-selected=true]'),'late Lifecycle changed B selection');
+ assert(otherFiles.querySelector('[data-task-files="'+b+'"]')&&!other.querySelector('[data-lifecycle-scrollport]'),'late Lifecycle changed B content');
+ assert(section('lifecycle')===pending&&pending.dataset.deferredPanel==='lifecycle','parked task accepted late Lifecycle');
+ // A retries once on return. Keep that read in flight through another round trip.
+ row(a).click();await wait(()=>root(a)===owner&&held.lifecycle);
+ check('lifecycle','Lifecycle');row(b).click();await wait(()=>root(b)===other&&otherFiles.offsetWidth);
  row(a).click();await wait(()=>root(a)===owner&&section('lifecycle').offsetWidth);
- check('lifecycle','Lifecycle');await finish('lifecycle','[data-lifecycle-scrollport]');
+ check('lifecycle','Lifecycle');await finish('lifecycle','[data-lifecycle-scrollport][data-task-id="'+a+'"]');
  ws.closePanel();ws.openPanel('attachments');assert(section('attachments')===files,'recreated Files');
- assert(calls.join()===['details','schedules','computer','computer','chaining','chaining','attachments','lifecycle'].map(name=>a+':'+name).concat(b+':attachments').join()&&fallback.join()==='chaining','unexpected requests '+calls+' fallback '+fallback);
+ assert(calls.join()===['details','schedules','computer','computer','chaining','chaining','attachments','lifecycle'].map(name=>a+':'+name).concat(b+':attachments',a+':lifecycle').join()&&fallback.join()==='chaining','unexpected requests '+calls+' fallback '+fallback);
  }catch(e){result=String(e)+' '+e.stack}await fetch('/browser-result',{method:'POST',body:result});
 });</script>`
 	runLiveBoardBrowser(t, chrome, env.Echo, "default", runner)
