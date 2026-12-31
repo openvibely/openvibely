@@ -316,7 +316,7 @@ func newMailboxPollFixture(t *testing.T) (*emailPollReceiptTestHarness, context.
 }
 
 func TestEmailMailboxDeniedBeforeBodyFetch(t *testing.T) {
-	for _, scenario := range []string{"off", "excluded", "timeout", "revoked during fetch", "revoked before commit"} {
+	for _, scenario := range []string{"off", "routing off", "routing off during fetch", "excluded", "timeout", "revoked during fetch", "revoked before commit"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, ctx, p, cfg := newMailboxPollFixture(t)
 			db, a, r := h.env.ChannelConnections, h.project.ID, h.svc.channelMessageRouter
@@ -331,6 +331,18 @@ func TestEmailMailboxDeniedBeforeBodyFetch(t *testing.T) {
 			switch scenario {
 			case "off":
 				off()
+			case "routing off", "routing off during fetch":
+				allow()
+				if scenario == "routing off" {
+					setTestMessageRule(t, ctx, db, a, p.c.ID, "off")
+				} else {
+					client.afterUIDFetch = func(full bool) {
+						if full {
+							setTestMessageRule(t, ctx, db, a, p.c.ID, "off")
+						}
+					}
+				}
+				restore = func() { setTestMessageRule(t, ctx, db, a, p.c.ID, "task") }
 			case "excluded":
 				nativePolicy(t, ctx, db, a, "email", nativeMode("inbound.sender", "list"), nativeList("", "inbound.sender", "other@example.com"))
 			case "timeout":
@@ -371,7 +383,7 @@ func TestEmailMailboxDeniedBeforeBodyFetch(t *testing.T) {
 			}
 			poll(0)
 			require.Empty(t, client.seenIDs())
-			if scenario != "revoked during fetch" && scenario != "revoked before commit" {
+			if scenario != "revoked during fetch" && scenario != "revoked before commit" && scenario != "routing off during fetch" {
 				require.Zero(t, client.fullBodyFetches)
 			}
 			restore()
@@ -390,7 +402,7 @@ func TestEmailMailboxDeniedBeforeBodyFetch(t *testing.T) {
 }
 
 func TestEmailSharedMailbox(t *testing.T) {
-	for _, mode := range []string{"both", "A", "B", "neither", "timeout"} {
+	for _, mode := range []string{"both", "A", "B", "A routing off", "A routing off with timeout", "neither", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
 			h, ctx, p, cfg := newMailboxPollFixture(t)
 			db, a, r := h.env.ChannelConnections, h.project.ID, h.svc.channelMessageRouter
@@ -405,6 +417,10 @@ func TestEmailSharedMailbox(t *testing.T) {
 				} else {
 					nativePolicy(t, ctx, db, id, "email", nativeMode("inbound.sender", "list"), nativeList("", "inbound.sender", sender))
 				}
+			}
+			off := mode == "A routing off" || mode == "A routing off with timeout"
+			if off {
+				setTestMessageRule(t, ctx, db, a, p.c.ID, "off")
 			}
 			client := newFakeEmailIMAPClient(testIMAPMessageWithBody(1, "shared", sender, "shared request"))
 			h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
@@ -421,7 +437,7 @@ func TestEmailSharedMailbox(t *testing.T) {
 				require.NoError(t, err)
 				require.Empty(t, pending)
 			}
-			if mode == "timeout" {
+			if mode == "timeout" || mode == "A routing off with timeout" {
 				old := r.policy
 				r.policy = func(ctx context.Context, act channel.Action) error {
 					if act.Origin.Project == b.ID {
@@ -431,9 +447,13 @@ func TestEmailSharedMailbox(t *testing.T) {
 				}
 				poll()
 				require.Empty(t, client.seenIDs())
-				check(a, true)
+				check(a, !off)
 				check(b.ID, false)
 				r.policy = old
+				if off {
+					// Only B should retry this message, even if A is enabled now.
+					setTestMessageRule(t, ctx, db, a, p.c.ID, "task")
+				}
 			}
 			poll()
 			if mode == "neither" {
@@ -446,7 +466,7 @@ func TestEmailSharedMailbox(t *testing.T) {
 				nativePolicy(t, ctx, db, id, "email", nativeMode("inbound.sender", "all"))
 			}
 			poll()
-			check(a, mode != "neither" && mode != "B")
+			check(a, mode != "neither" && mode != "B" && !off)
 			check(b.ID, mode != "neither" && mode != "A")
 		})
 	}
