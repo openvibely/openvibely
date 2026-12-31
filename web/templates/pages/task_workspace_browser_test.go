@@ -1513,6 +1513,10 @@ func TestBrowserFunctional_TaskScheduleModal(t *testing.T) {
 		b.evaluate(`window.detailsHeading=document.querySelector('#task-detail-metrics h3').getBoundingClientRect().top; window.detailsRow=document.querySelector('.task-property-row').getBoundingClientRect().top; 'measured'`)
 		b.click("#inspector-tab-schedules")
 		b.waitFor("schedule vertical alignment matches Details", `(function(){return String(Math.abs(document.querySelector('#task-schedule-panel h3').getBoundingClientRect().top-window.detailsHeading)<1 && Math.abs(document.querySelector('.inspector-summary').getBoundingClientRect().top-window.detailsRow)<1)})()`, "true")
+		b.waitFor("saved schedule title matches empty schedule spacing", `String(Math.abs(
+			document.querySelector('#task-schedule-panel [data-summary-title]').getBoundingClientRect().top -
+			document.querySelector('#task-schedule-panel h3').getBoundingClientRect().bottom - 12
+		) < 1)`, "true")
 
 		b.click(`[data-schedule-open="task-schedule-saved"]`)
 		b.waitFor("schedule modal open", `String(document.getElementById('task-schedule-saved').open)`, "true")

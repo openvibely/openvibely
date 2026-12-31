@@ -45,6 +45,7 @@ templ InspectorStyles() {
  .inspector-header-icon-btn[hidden] { display:none !important; }
  .inspector-header-icon-btn:disabled { opacity:.3; cursor:not-allowed; }
  .inspector-summary { display:grid; grid-template-columns:minmax(0,1fr) 1rem; align-items:center; gap:12px; text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:4px 12px; border-radius:8px; }
+ [data-task-schedule-panel] .inspector-summary { padding-block:6px; }
  .inspector-summary:disabled { cursor:default; }
  .inspector-picker { position:fixed; display:none; margin:0; width:280px; max-width:calc(100vw - 24px); }
  .inspector-picker:popover-open { display:block; }
