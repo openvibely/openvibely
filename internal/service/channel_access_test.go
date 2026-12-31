@@ -335,11 +335,23 @@ func TestBotTaskRouteFailure(t *testing.T) {
 			require.ElementsMatch(t, []string{"Handle second", "Handle third", "Handle fourth"}, prompts)
 
 			r.SetAlertService(NewAlertService(env.Alerts, nil))
-			setTestRouteModel(t, ctx, env.ChannelConnections, project, "removed-model")
-			for _, id := range []string{"model-first", "model-second"} {
-				emit(id)
-				require.True(t, process())
+			accounts, _, err = r.ProjectChannels(ctx, project, nil, true)
+			require.NoError(t, err)
+			accounts[0].Routes = []models.ChannelRule{
+				{Source: msg.target, Destination: "task", Priority: 2, Defaults: models.WebhookTaskDefaults{AgentID: "removed-model"}},
+				{Destination: "task", Priority: 2},
 			}
+			accounts, _, err = r.ProjectChannels(ctx, project, accounts, true)
+			require.NoError(t, err)
+			emit("model-first")
+			require.True(t, process())
+
+			// Changing the fallback rule must not reissue the source's model alert.
+			accounts[0].Routes[1].Priority++
+			accounts, _, err = r.ProjectChannels(ctx, project, accounts, true)
+			require.NoError(t, err)
+			emit("model-second")
+			require.True(t, process())
 			rows, err = r.InboundMessages(ctx, project)
 			require.NoError(t, err)
 			require.Len(t, rows, 4)
@@ -352,6 +364,25 @@ func TestBotTaskRouteFailure(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, alerts, 1)
 			require.Contains(t, alerts[0].Message, "Routing")
+			require.Contains(t, alerts[0].Message, msg.target)
+
+			accounts[0].Routes[0].Defaults.AgentID = "another-removed-model"
+			_, _, err = r.ProjectChannels(ctx, project, accounts, true)
+			require.NoError(t, err)
+			emit("different-model")
+			require.True(t, process())
+			alerts, err = env.Alerts.ListByProject(ctx, project, 10)
+			require.NoError(t, err)
+			require.Len(t, alerts, 2)
+
+			// The same model on the fallback rule is a separate problem.
+			setTestRouteModel(t, ctx, env.ChannelConnections, project, "another-removed-model")
+			emit("fallback-model")
+			require.True(t, process())
+			alerts, err = env.Alerts.ListByProject(ctx, project, 10)
+			require.NoError(t, err)
+			require.Len(t, alerts, 3)
+
 			replacement := &models.LLMConfig{Name: "Replacement", Provider: models.ProviderTest, Model: "test"}
 			require.NoError(t, env.LLMConfigs.Create(ctx, replacement))
 			setTestRouteModel(t, ctx, env.ChannelConnections, project, replacement.ID)
