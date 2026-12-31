@@ -69,7 +69,7 @@ Select a GitHub connection for the project. In **Channels → Permissions**, sel
 
 1. Choose **Access list**. Enter `alice` or `@alice` in **External ID** and click **Add**. OpenVibely looks up the account using the connection’s configured GitHub server and credentials.
 2. To forward PR feedback with authentication enabled, choose the corresponding OpenVibely user under **Run as**. Check that the account belongs to that person before saving. The user needs permission to instruct the target task. Issue scanning alone needs no Run as selection.
-3. Click **Done**, then **Save changes**. **Cancel** discards pending edits.
+3. Click **Done**, then **Save changes**. Both steps check the username, numeric ID and GitHub server against the identity verified on **Add** without contacting GitHub again. **Cancel** discards pending permissions and keeps the verified identity.
 
 **Defaults** apply to GitHub connections in the selected project. **Accounts** lets you override the mode or list for a connection. **Use defaults** restores both. **Reset list to default** keeps the mode override. If you switch GitHub servers, verify senders on the new server by removing and re-adding them. OpenVibely groups verified user IDs by organization and GitHub server. Entering a username always triggers a fresh lookup because the account behind that name can change. Each project manages its own access and **Run as** mappings.
 

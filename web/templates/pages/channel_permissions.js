@@ -678,11 +678,6 @@
         const values = a.id
           ? preview.accounts.filter((account) => ids.has(account.id)).map((account) => account.values)
           : [preview.defaults];
-        if (githubSenders) {
-          const ids = new Set(values.map((v) => v[key].members.find((m) => m.id === id)?.github_id));
-          if (ids.size !== 1 || ![...ids][0]) throw Error('Check the GitHub username and account selection.');
-          return [...ids][0];
-        }
         if (values.some((v) => v[key].unverified_ids?.includes(id))) return 'Unverified';
         const users = new Set(values.map((v) => v[key].members.find((m) => m.id === id).run_as));
         return users.size === 1 ? userLabel([...users][0]) : 'Varies by account';
@@ -795,7 +790,14 @@
                   return;
                 }
                 if (senderActors && op !== 'remove' && result.run_as) entry.run_as = result.run_as;
-              } else entry.github_id = await resolveBinding(id);
+              } else if (githubSenders) {
+                const connections = subset.map(r => r.a.id);
+                const verified = await request({ verify_user: { provider: p.provider, version: p.version, connections, field: key, id } });
+                if (verified.id !== id || !verified.github_id || !verified.github_scope) throw Error('Check the GitHub username and account selection.');
+                entry.github_id = verified.github_id;
+                entry.github_scope = verified.github_scope;
+                if (previous?.github_id === entry.github_id && previous.github_scope === entry.github_scope && previous.run_as) entry.run_as = previous.run_as;
+              }
               if (!input.isConnected || !popup.matches(':popover-open')) return;
             } catch (e) {
               if (!input.isConnected) return;
