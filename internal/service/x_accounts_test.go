@@ -1785,7 +1785,8 @@ func TestXEditorMentionCreatesAutoPRTask(t *testing.T) {
 	rows, err := store.ProjectChannels(ctx, project.ID, nil, true)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	rows[0].Routes = []models.ChannelRule{{Destination: "task", Auto: models.GitCreatePR, Branch: "develop", Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}}}
+	upstream := "https://github.com/maintainer/original"
+	rows[0].Routes = []models.ChannelRule{{Destination: "task", Auto: models.GitCreatePR, Branch: "develop", Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog, AutoPRTargetURL: &upstream}}}
 	_, err = store.ProjectChannels(ctx, project.ID, rows, true)
 	require.NoError(t, err)
 	require.NoError(t, r.stageMention(ctx, xActivity{Payload: XTweet{ID: "110", AuthorID: "77", Text: "Fix the bug"}}))
@@ -1795,6 +1796,7 @@ func TestXEditorMentionCreatesAutoPRTask(t *testing.T) {
 	require.Len(t, created, 1)
 	require.Equal(t, models.GitCreatePR, created[0].GitAutoAction)
 	require.Equal(t, "develop", created[0].MergeTargetBranch)
+	require.Equal(t, &upstream, created[0].AutoPRTargetURL)
 	user, err := env.RunIdentities.TaskUser(ctx, created[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, editor, user)

@@ -184,9 +184,9 @@ OpenVibely pushes the task branch to `you/app` and opens the PR against `team/ap
 
 ### Choose a repository for one webhook
 
-In **Channels**, edit the webhook, open **Git**, and set **Auto** to **Create PR**. Under **Repository**, choose one of these options and save.
+In **Channels → Routing**, find the webhook’s Task rule. Open **Git**, select **Create PR**, choose a **Repository** and save.
 
-- **Project default** uses the project's Auto-PR repository when the task publishes. Existing webhooks use this option.
+- **Project default** uses the project's Auto-PR repository when the task publishes. This applies when the rule has no repository override.
 - **Project repository** opens the PR in your fork even if the project default points upstream.
 - **Upstream parent** opens the PR in the verified parent while keeping the task branch on your fork.
 

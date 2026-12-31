@@ -59,6 +59,7 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 		_, err = db.Permissions(ctx, p, []channel.Changes{{Provider: "webhook", Version: snap[0].Version, Edits: []channel.Edit{{IDs: []string{row.ID}, Field: "inbound.endpoint", Op: "mode", Mode: mode}}}}, true)
 		require.NoError(t, err)
 	}
+	upstream := "https://github.com/maintainer/original"
 	for _, p := range []string{a.ID, b.ID} {
 		row := access(p)
 		require.False(t, row.Active)
@@ -67,7 +68,8 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 		require.NoError(t, err)
 		row = access(p)
 		require.True(t, row.Active)
-		row.Routes = []models.ChannelRule{{Destination: "task", Title: p + " {{summary}}", Priority: 3, Auto: models.GitOff, Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}}}
+		row.Routes = []models.ChannelRule{{Destination: "task", Title: p + " {{summary}}", Priority: 3, Auto: models.GitCreatePR,
+			Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog, AutoPRTargetURL: &upstream}}}
 		_, _, err = r.ProjectChannels(ctx, p, []models.ChannelAccess{row}, true)
 		require.NoError(t, err)
 		setInbound(p, "enabled")
@@ -79,6 +81,7 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 		require.Len(t, tasks, 1)
 		require.Equal(t, p+" ping", tasks[0].Title)
 		require.Equal(t, models.CategoryBacklog, tasks[0].Category)
+		require.Equal(t, &upstream, tasks[0].AutoPRTargetURL)
 	}
 	// The second project's model is no longer available. The first task must
 	// still be created and only the failed project should receive an alert.
@@ -131,6 +134,14 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 	tasks, e := tc.taskRepo.ListByProject(ctx, a.ID, "")
 	require.NoError(t, e)
 	require.Len(t, tasks, 3)
+	for _, task := range tasks {
+		if task.Title == a.ID+" Webhook test" {
+			require.False(t, task.HasGitAutomation())
+			require.Nil(t, task.AutoPRTargetURL)
+		} else {
+			require.Equal(t, &upstream, task.AutoPRTargetURL)
+		}
+	}
 	tasks, e = tc.taskRepo.ListByProject(ctx, b.ID, "")
 	require.NoError(t, e)
 	require.Len(t, tasks, 2)
@@ -672,4 +683,127 @@ func TestChannelAccessDisabledConnection(t *testing.T) {
 	require.ErrorIs(t, save(a, false), channel.ErrConflict)
 	require.ErrorIs(t, db.Assign(ctx, project, c.ID, true, false, a.Revision), channel.ErrConflict)
 	require.False(t, read(false)[0].Active)
+}
+
+func TestChannelAccessWebhookAutoPRRepository(t *testing.T) {
+	tc := newWebhookTestContext(t)
+	ctx := targetOwnerContext(t)
+	project := tc.CreateProject().WithName("Fork").Build()
+	project.RepoURL = "https://github.com/contributor/fork"
+	require.NoError(t, tc.handler.projectSvc.UpdateSettings(ctx, project))
+	db := tc.stores.ChannelConnections
+	r := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.stores.Settings)
+	r.ConfigureConnections(db, nil, db.Authorize)
+	tc.handler.SetChannelMessageRouter(r)
+	upstream := "https://github.com/maintainer/original"
+	hook := &models.WebhookEndpoint{ProjectID: project.ID, Name: "Deploy", Enabled: true, DefaultPriority: 2,
+		GitAutoAction: models.GitCreatePR, MergeTargetBranch: "develop", TaskDefaults: models.WebhookTaskDefaults{AutoPRTargetURL: &upstream}}
+	require.NoError(t, tc.webhookRepo.Create(ctx, hook))
+	load := func() models.ChannelAccess {
+		t.Helper()
+		rows, _, err := r.ProjectChannels(ctx, project.ID, nil, true)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Len(t, rows[0].Routes, 1)
+		return rows[0]
+	}
+	row := load()
+	require.Equal(t, &upstream, row.Routes[0].Defaults.AutoPRTargetURL)
+	row.Routes[0].Priority = 3
+	tc.saveRoutingRule(t, project.ID, row, 200)
+	row = load()
+	require.Equal(t, &upstream, row.Routes[0].Defaults.AutoPRTargetURL)
+	res := tc.jsonRequest("POST", "/webhooks/inbound/"+hook.PathToken, `{"event_type":"test","summary":"Build","auto_pr_target":"project"}`, map[string]string{"X-Webhook-Secret": hook.Secret})
+	require.Equal(t, 202, res.Code, res.Body.String())
+	task := tc.expectSubmittedTasks(t, 1)[0]
+	require.Equal(t, &upstream, task.AutoPRTargetURL)
+	require.Equal(t, "develop", task.MergeTargetBranch)
+	require.Equal(t, 3, task.Priority)
+
+	// The form can select a repository, but it cannot assign an arbitrary URL.
+	other := "https://github.com/other/repo"
+	row.Routes[0].Defaults.AutoPRTargetURL = &other
+	row.Routes[0].Destination = "off"
+	tc.saveRoutingRule(t, project.ID, row, 200)
+	row = load()
+	require.Equal(t, &upstream, row.Routes[0].Defaults.AutoPRTargetURL)
+	row.Routes[0].Destination = "task"
+	row.Routes[0].AutoPRTarget = other
+	tc.saveRoutingRule(t, project.ID, row, 400)
+	row.Routes[0].AutoPRTarget = "project"
+	tc.saveRoutingRule(t, project.ID, row, 200)
+	row = load()
+	require.Empty(t, row.Routes[0].AutoPRTarget)
+	require.Equal(t, "", *row.Routes[0].Defaults.AutoPRTargetURL)
+	row.Routes[0].AutoPRTarget = "inherit"
+	tc.saveRoutingRule(t, project.ID, row, 200)
+	require.Nil(t, load().Routes[0].Defaults.AutoPRTargetURL)
+}
+
+func TestBrowserFunctional_ChannelRoutingAutoPRRepository(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if testing.Short() || chrome == "" {
+		t.Skip("requires Chrome")
+	}
+	tc := newWebhookTestContext(t)
+	ctx := targetOwnerContext(t)
+	actor, _ := models.PrincipalFromContext(ctx)
+	project := tc.CreateProject().WithName("Fork").Build()
+	project.RepoURL = "https://github.com/contributor/fork"
+	require.NoError(t, tc.handler.projectSvc.UpdateSettings(ctx, project))
+	provider := &changesGitHubProvider{fakeGitHubService: &fakeGitHubService{resolveRepoFn: func(_ context.Context, raw, path string) (*service.GitHubRepoRef, error) {
+		ref, err := service.ParseGitHubRepoURL(raw)
+		return &ref, err
+	}}}
+	tc.handler.SetGitHubService(provider)
+	db := tc.stores.ChannelConnections
+	r := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.stores.Settings)
+	r.ConfigureConnections(db, nil, db.Authorize)
+	tc.handler.SetChannelMessageRouter(r)
+	tc.createEndpoint(t, project.ID, "Build", true)
+	base := strings.Split(permissionBrowserCommon, "click('Inbound');")[0] + `
+ const git=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.querySelector('small').textContent==='Git').click();
+ const repo=()=>Array.from(root.querySelectorAll('.cp-popup label')).find(l=>l.querySelector('span')?.textContent==='Repository')?.querySelector('select');
+ const choose=value=>{repo().value=value;repo().dispatchEvent(new Event('change'))};
+ const save=async()=>{click('Done');click('Save changes');await wait(()=>q('[data-save]').hidden)};
+ git();`
+	checkChannelEditorBrowser(t, chrome, tc.echo, actor, project.ID, "/channels/routing", base+`
+ assert(!repo(),'repository visible while Git is off');click('Create PR');
+ assert(repo().value==='inherit','new rule must inherit');
+ await wait(()=>repo().textContent.includes('maintainer/original'));
+ choose('upstream:maintainer/original');await save();`)
+	provider.parentURL = "https://github.com/maintainer/renamed"
+	checkChannelEditorBrowser(t, chrome, tc.echo, actor, project.ID, "/channels/routing", base+`
+ await wait(()=>repo().textContent.includes('maintainer/renamed'));
+ assert(repo().value==='upstream' && repo().selectedOptions[0].text==='maintainer/original','parent change replaced saved upstream');
+ click('Done');assert(q('[data-save]').hidden,'unchanged repository staged');
+ git();await wait(()=>repo().textContent.includes('maintainer/renamed'));choose('upstream:maintainer/renamed');await save();`)
+	rows, _, err := r.ProjectChannels(ctx, project.ID, nil, true)
+	require.NoError(t, err)
+	require.Equal(t, &provider.parentURL, rows[0].Routes[0].Defaults.AutoPRTargetURL)
+
+	// Bulk task edits must leave each rule's Git settings alone.
+	local := ""
+	other := &models.WebhookEndpoint{ProjectID: project.ID, Name: "Other", Enabled: true, DefaultPriority: 2,
+		GitAutoAction: models.GitCreatePR, TaskDefaults: models.WebhookTaskDefaults{AutoPRTargetURL: &local}}
+	require.NoError(t, tc.webhookRepo.Create(ctx, other))
+	checkChannelEditorBrowser(t, chrome, tc.echo, actor, project.ID, "/channels/routing", strings.TrimSuffix(base, "git();")+`
+ q('input[aria-label="Select all"]').click();click('Git');
+ await wait(()=>repo().textContent.includes('maintainer/renamed'));
+ assert(repo().selectedOptions[0].text==='Mixed','mixed repositories displayed as a single target');
+ click('Done');assert(q('[data-save]').hidden,'unchanged mixed targets staged');
+ window.confirm=()=>true;click('Task');
+ const priority=Array.from(root.querySelectorAll('.cp-popup label')).find(l=>l.querySelector('span')?.textContent==='Priority').querySelector('select');
+ priority.value='4';priority.dispatchEvent(new Event('change'));await save();`)
+	rows, _, err = r.ProjectChannels(ctx, project.ID, nil, true)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	for _, row := range rows {
+		require.Equal(t, 4, row.Routes[0].Priority)
+		want := &provider.parentURL
+		if row.Name == other.Name {
+			want = &local
+		}
+		require.Equal(t, want, row.Routes[0].Defaults.AutoPRTargetURL)
+	}
 }

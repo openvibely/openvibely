@@ -2332,6 +2332,15 @@ func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (stru
 	if err := task.NormalizeGitSettings(); err != nil {
 		return struct{}{}, statusErr(http.StatusBadRequest, err.Error())
 	}
+	if task.GitAutoAction == models.GitCreatePR && a.AutoPRTarget != "" && a.AutoPRTarget != task.AutoPRTarget() {
+		if a.SettingsHash == "" {
+			return struct{}{}, statusErr(http.StatusConflict, persistence.ErrTaskEditConflict.Error())
+		}
+		task.AutoPRTargetURL, err = h.resolveAutoPRTarget(ctx, task.ProjectID, a.AutoPRTarget, nil)
+		if err != nil {
+			return struct{}{}, err
+		}
+	}
 	applog.Infof("[handler] UpdateTask id=%s title=%q category=%s->%s tag=%s", taskID, task.Title, oldCategory, newCategory, task.Tag)
 	saveCtx := ctx
 	if a.SettingsHash != "" {

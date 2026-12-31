@@ -271,6 +271,12 @@
       if (r) {
         // A specific source never replaces the default for other conversations.
         if (!r.Source && value) a.Routes.unshift(structuredClone(r));
+        // A different source is a new rule on the server. Submit the choice,
+        // never a URL, so a copied upstream is checked against the current fork.
+        if (value !== r.Source && r.Auto === "create_pr" && !r.AutoPRTarget) {
+          const saved = r.Defaults.auto_pr_target_url;
+          r.AutoPRTarget = saved ? "upstream:" + saved.split("/").slice(-2).join("/") : repositoryChoice(r);
+        }
         r.Source = value;
       } else a.Routes.push(newRule(a, value));
       close();
@@ -369,7 +375,7 @@
     nodes.push(
       stage(() => {
         for (const x of rules) {
-          const trigger = x.Defaults.git_auto_trigger;
+          const { git_auto_trigger, auto_pr_target_url } = x.Defaults;
           for (const key of [
             "Title",
             "Prompt",
@@ -379,11 +385,17 @@
             "Defaults",
           ])
             x[key] = structuredClone(r[key]);
-          x.Defaults.git_auto_trigger = trigger;
+          x.Defaults.git_auto_trigger = git_auto_trigger;
+          x.Defaults.auto_pr_target_url = auto_pr_target_url;
         }
       }),
     );
     show(b, ...nodes);
+  }
+  function repositoryChoice(rule) {
+    if (rule.AutoPRTarget) return rule.AutoPRTarget;
+    const saved = rule.Defaults.auto_pr_target_url;
+    return saved == null ? "inherit" : saved === "" ? "project" : "upstream";
   }
   function gitEditor(b, rules) {
     // Undefined means mixed. An empty branch explicitly selects the project default.
@@ -393,6 +405,9 @@
     }
     const getAction = (r) => r.Auto || "off",
       getTrigger = (r) => r.Defaults.git_auto_trigger || "completion";
+    const pinned = shared((r) => r.Defaults.auto_pr_target_url || "");
+    let repository = shared(repositoryChoice);
+    if (repository === "upstream" && !pinned) repository = undefined;
     let action = shared(getAction),
       branch = shared((r) => r.Branch),
       trigger = shared(getTrigger);
@@ -423,11 +438,28 @@
             ),
           ),
         );
+        if (action === "create_pr") {
+          const choices = {
+            inherit: "Project default",
+            project: "Project repository",
+            upstream: "Upstream parent",
+          };
+          if (repository?.startsWith("upstream:"))
+            choices[repository] = repository.slice("upstream:".length);
+          const picker = select(choices, repository, (v) => (repository = v));
+          nodes.push(line("Repository", picker));
+          window.ovGitTargets({
+            project: () => project.value,
+            select: picker,
+            saved: () => pinned,
+            signal: controller.signal,
+          })();
+        }
         const branches = catalog.branches || [];
         if (branches.length)
           nodes.push(
             line(
-              "Target",
+              "Branch",
               select(
                 {
                   "": "Project default",
@@ -447,7 +479,7 @@
             branch = i.value.trim();
             i.placeholder = "Project default";
           };
-          nodes.push(line("Target", i));
+          nodes.push(line("Branch", i));
           if (branch === undefined)
             nodes.push(
               button("Use project default", () => {
@@ -463,8 +495,14 @@
             if (action !== undefined && action !== getAction(r)) {
               r.Auto = action;
               if (action === "off") r.Branch = "";
+              if (action !== "create_pr") {
+                delete r.AutoPRTarget;
+                delete r.Defaults.auto_pr_target_url;
+              } else r.AutoPRTarget = repository ?? "inherit";
             }
             if (getAction(r) === "off") continue;
+            if (action === "create_pr" && repository !== undefined && repository !== repositoryChoice(r))
+              r.AutoPRTarget = repository;
             if (branch !== undefined) r.Branch = branch;
             if (trigger !== undefined && trigger !== getTrigger(r))
               r.Defaults.git_auto_trigger = trigger;
