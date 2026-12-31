@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -327,7 +328,13 @@ func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
 	actor, _ := models.PrincipalFromContext(ctx)
 	project := tc.CreateProject().WithName("Studio").Build().ID
 	agent := tc.createProjectAgent(t, project, "Developer")
+	// Keep Reviewer beyond the automation query's maximum page size.
+	for i := range 101 {
+		tc.createProjectAgent(t, project, "Agent "+strconv.Itoa(i))
+	}
 	tc.createProjectAgent(t, project, "Reviewer")
+	other := tc.CreateProject().WithName("Other").Build()
+	tc.createProjectAgent(t, other.ID, "Other project agent")
 	db := tc.stores.ChannelConnections
 	r := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.stores.Settings)
 	r.ConfigureConnections(db, nil, db.Authorize)
@@ -348,7 +355,11 @@ func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
  const editor=()=>{task().click();return Array.from(root.querySelectorAll('.cp-popup label')).find(l=>l.querySelector('span').textContent==='Agent').querySelector('select')};
  assert(task().textContent.includes('Unavailable · High'),'missing agent shown as '+task().textContent);
  const model=()=>Array.from(root.querySelectorAll('.cp-popup label')).find(l=>l.querySelector('span').textContent==='Model').querySelector('select');
- const missing=editor().selectedOptions[0];
+ const agents=editor();
+ const options=Array.from(agents.options, o=>o.text);
+ assert(options.includes('Reviewer'),'missing eligible agent beyond first 100');
+ assert(!options.includes('Other project agent'),'agent from another project offered');
+ const missing=agents.selectedOptions[0];
  const unavailable=model().selectedOptions[0];
  assert(unavailable.value==='removed-model' && unavailable.text==='Unavailable' && unavailable.disabled,'deleted model not marked unavailable');
  assert(missing.value && missing.text==='Unavailable' && missing.disabled,'missing agent must be shown but unavailable');
@@ -359,7 +370,9 @@ func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
  other().click();click('Task');click('Save changes');await wait(()=>q('[data-save]').hidden);
  assert(other().textContent.includes('Task') && task().textContent.includes('Unavailable'),'saving another source changed the broken rule');
  for(const name of ['Reviewer','Default']){
-   const s=editor();s.value=Array.from(s.options).find(o=>o.text===name).value;s.dispatchEvent(new Event('change'));
+   const s=editor();
+   if(name==='Default') assert(s.selectedOptions[0].text==='Reviewer','saved agent missing on reopen');
+   s.value=Array.from(s.options).find(o=>o.text===name).value;s.dispatchEvent(new Event('change'));
    if(name==='Reviewer'){
      assert(model().value==='removed-model','missing selection was discarded');
      model().value='';model().dispatchEvent(new Event('change'));
