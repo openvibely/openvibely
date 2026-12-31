@@ -409,8 +409,14 @@ func TestTaskChecklistBrowser(t *testing.T) {
  selectLines();sendQuote();
  check(/^> Quoted context\n> Old value: 10\n> New value: 20\n(> \n)?> End\n\ncompare$/.test(quoted),'partial quote '+quoted);
  form._submitQuotedMessage=submitQuote;
- selectLines();$('.ov-spark').click();choose('Add to checklist');
+ selectLines();
+ const spark=$('.ov-spark');
+ spark.style.top=(innerHeight-32)+'px';
+ spark.click();choose('Add to checklist');
  const resizeDraft=$('.ov-mini ov-editor');
+ const popupBottom=$('.ov-mini').getBoundingClientRect().bottom;
+ resizeDraft.value='One\nTwo\nThree\nFour\nFive\nSix';
+ check(Math.abs($('.ov-mini').getBoundingClientRect().bottom-popupBottom)<1,'growing draft pushed controls down');
  resizeDraft.value='Verify totals\nSecond line';
  const beforeResizeRequests=requests;
  // The headless fixture cannot reliably resize its own outer window.
