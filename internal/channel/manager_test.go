@@ -179,6 +179,50 @@ func TestChannelManagerTerminalAndLimits(t *testing.T) {
 	require.True(t, stopped.SafeToRetry)
 }
 
+type pollingFake struct{ *fake }
+
+func (*pollingFake) ReadyOnPulse() bool { return true }
+
+func TestChannelManagerAuthenticationSignals(t *testing.T) {
+	m := NewManager(1, nil)
+	defer m.Shutdown(t.Context())
+	c := Connection{ID: "mailbox", Provider: "email", Account: "test", Enabled: true, CredentialRef: "fixture"}
+	generations := make(chan Generation, 2)
+	var active, recoveries atomic.Int32
+	m.Register(c.Provider, func(_ context.Context, c Connection) (Runtime, error) {
+		active.Add(1)
+		return &pollingFake{&fake{c, &active, generations}}, nil
+	})
+	m.SetAuthenticationHandler(func(_ context.Context, conn Connection, failed bool) {
+		if failed || conn != c {
+			t.Error("unexpected authentication failure or account")
+		}
+		recoveries.Add(1)
+	})
+	start := func() Generation {
+		t.Helper()
+		select {
+		case g := <-generations:
+			return g
+		case <-time.After(time.Second):
+			t.Fatal("listener did not start")
+			return Generation{}
+		}
+	}
+	require.NoError(t, m.Reload([]Connection{c}))
+	first := start()
+	require.Zero(t, recoveries.Load())
+	require.True(t, first.Pulse())
+	require.True(t, first.PulseWithWarning("poll notice"))
+	require.Equal(t, int32(1), recoveries.Load())
+	require.NoError(t, m.Reconnect(c.ID))
+	second := start()
+	require.False(t, first.Pulse())
+	require.Equal(t, int32(1), recoveries.Load())
+	require.True(t, second.Pulse())
+	require.Equal(t, int32(2), recoveries.Load())
+}
+
 type intermittentRuntime struct {
 	*fake
 	pollOK bool

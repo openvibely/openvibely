@@ -27,6 +27,8 @@ type Manager struct {
 	backoff    time.Duration
 	limits     map[string]Limit
 	deliveries chan struct{}
+
+	onAuthentication func(ctx context.Context, c Connection, failed bool)
 }
 type slot struct {
 	conn       Connection
@@ -52,19 +54,32 @@ func (g Generation) Pulse() bool { return g.PulseWithWarning("") }
 func (g Generation) PulseWithWarning(warning string) bool {
 	m, s := g.manager, g.slot
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.slots[s.conn.ID] != s || s.ctx.Err() != nil || s.health.Generation != g.attempt || s.runtime == nil || s.attemptCtx.Err() != nil {
+		m.mu.Unlock()
 		return false
 	}
+	first, notify := s.health.State != "ready", m.onAuthentication
 	s.health.State = "ready"
 	s.health.Warning = warning
 	s.health.LastSuccess = time.Now()
 	// Opening alone does not prove the listener can process events.
 	s.health.Retries = 0
+	m.mu.Unlock()
+	if first && notify != nil {
+		notify(s.ctx, s.conn, false)
+	}
 	return true
 }
 func NewManager(limit int, owner Ownership) *Manager {
 	return &Manager{limits: map[string]Limit{}, deliveries: make(chan struct{}, max(1, limit)), pool: make(chan struct{}, max(1, limit)), owner: owner, slots: map[string]*slot{}, factories: map[string]Factory{}, backoff: time.Second}
+}
+
+// SetAuthenticationHandler reports credential rejection and the first ready
+// signal of each attempt. Callbacks run outside the manager lock.
+func (m *Manager) SetAuthenticationHandler(handler func(context.Context, Connection, bool)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onAuthentication = handler
 }
 
 // Limit applies shared provider/app budgets and independent account windows.
@@ -277,7 +292,11 @@ func (m *Manager) loop(s *slot, f Factory) {
 		m.mu.Lock()
 		if errors.Is(err, ErrAuthentication) {
 			s.health.State = "authentication_failed"
+			notify := m.onAuthentication
 			m.mu.Unlock()
+			if notify != nil {
+				notify(s.ctx, s.conn, true)
+			}
 			return
 		}
 		// Idle grant recovery can outlast the normal startup retry window.
@@ -348,7 +367,11 @@ func (m *Manager) attempt(s *slot, f Factory) error {
 		s.health.LastSuccess = time.Now()
 	}
 	g := Generation{m, s, token, s.health.Generation}
+	notify := m.onAuthentication
 	m.mu.Unlock()
+	if !waitForPulse && notify != nil {
+		notify(s.ctx, s.conn, false)
+	}
 	err = r.Run(ctx, g)
 	cancel()
 	m.mu.Lock()

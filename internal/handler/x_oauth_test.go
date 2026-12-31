@@ -519,7 +519,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
 		require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
-		require.Equal(t, 1, strings.Count(rec.Body.String(), `badge badge-warning">Reconnect required`))
+		require.Equal(t, 1, strings.Count(rec.Body.String(), `badge badge-error">Reconnect required`))
 		require.Contains(t, saved, "offline.access")
 		connect("11", id, saved)
 		call("oauth/start"+query, `{"Client":"app","Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":["offline.access","unsupported"]}`, nil, 403)

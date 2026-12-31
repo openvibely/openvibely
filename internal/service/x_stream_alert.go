@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -76,17 +75,7 @@ func (r *xRuntime) streamAlert(ctx context.Context, source string, active bool) 
 func (s *AlertService) xAccountAlert(ctx context.Context, project string, c channel.Connection, source string, active bool) error {
 	key := source + ":" + c.ID
 	if !active {
-		a, err := s.alertRepo.GetByIdempotencyKey(ctx, project, key)
-		if errors.Is(err, persistence.ErrAlertNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if a == nil || a.Source != source {
-			return nil
-		}
-		return s.Delete(ctx, project, a.ID)
+		return s.clearOperationalAlert(ctx, project, key, source)
 	}
 	name := "@" + c.DisplayName
 	if !xHandle.MatchString(c.DisplayName) {
