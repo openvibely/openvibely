@@ -14,6 +14,74 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestXPermissionNumericAddReusesIdentity(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, auth, p, _ := setupXServiceTestWithStores(t, env)
+	ctx, x, api, g, _ := setupXGrant(t, env, base, p.ID, time.Hour)
+	x.router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	changes := []channel.Changes{{Provider: "x"}}
+	initial, err := x.router.Permissions(ctx, p.ID, changes, false)
+	require.NoError(t, err)
+	changes[0].Version = initial[0].Version
+	lookup := XManage{Operation: "lookup_member", Connection: g.C.ID, Revision: g.C.Revision, Field: "inbound.sender", Handle: "77"}
+	var calls atomic.Int32
+	api.Hook = func(req *http.Request) (int, string) {
+		if req.URL.Path == "/2/users/77" {
+			calls.Add(1)
+		}
+		return 0, ""
+	}
+	// Leave enough budget for exactly one metered lookup.
+	require.NoError(t, x.db.XReserve(ctx, g, g.Cap-g.Estimate))
+	member, err := x.Manage(ctx, p.ID, lookup)
+	require.NoError(t, err)
+	require.Equal(t, channel.Member{ID: "77"}, member)
+	require.EqualValues(t, 1, calls.Load())
+
+	// Cancel the draft, then add the same ID again.
+	current, err := x.router.Permissions(ctx, p.ID, changes, false)
+	require.NoError(t, err)
+	require.Equal(t, initial[0].Version, current[0].Version)
+	require.Empty(t, current[0].Accounts[0].Values[lookup.Field].Members)
+	again, err := x.Manage(ctx, p.ID, lookup)
+	require.NoError(t, err)
+	require.Equal(t, member, again)
+	require.EqualValues(t, 1, calls.Load())
+
+	changes[0].Edits = []channel.Edit{{IDs: []string{g.C.ID}, Field: lookup.Field, Op: "add", Members: []channel.Member{{ID: "77", RunAs: models.BootstrapUserID}}}}
+	_, err = x.router.Permissions(ctx, p.ID, changes, false)
+	require.NoError(t, err)
+	_, err = auth.ResolveApplicationUser(ctx, p.ID, "77")
+	require.ErrorIs(t, err, persistence.ErrProjectDenied, "Add and Done must not grant access")
+	_, err = x.router.Permissions(ctx, p.ID, changes, true)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, calls.Load(), "Save must reuse the ID verified on Add")
+	user, err := auth.ResolveApplicationUser(ctx, p.ID, "77")
+	require.NoError(t, err)
+	require.Equal(t, models.BootstrapUserID, user)
+}
+
+func TestXPermissionNumericAddRejectsStaleLookup(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, p, _ := setupXServiceTestWithStores(t, env)
+	ctx, x, api, g, _ := setupXGrant(t, env, base, p.ID, time.Hour)
+	lookup := XManage{Operation: "lookup_member", Connection: g.C.ID, Revision: g.C.Revision, Field: "outbound.user", Handle: "77"}
+	api.Hook = func(req *http.Request) (int, string) {
+		if req.URL.Path == "/2/users/77" {
+			a, err := x.db.Assignment(ctx, p.ID, g.C.ID)
+			require.NoError(t, err)
+			require.NoError(t, x.db.Assign(ctx, p.ID, g.C.ID, false, false, a.Revision))
+			require.NoError(t, x.db.Assign(ctx, p.ID, g.C.ID, true, false, a.Revision+1))
+		}
+		return 0, ""
+	}
+	_, err := x.Manage(ctx, p.ID, lookup)
+	require.ErrorIs(t, err, channel.ErrConflict)
+	known, err := x.db.KnownChannelIdentities(ctx, p.ID, "x", []string{"77"})
+	require.NoError(t, err)
+	require.Empty(t, known)
+}
+
 func TestXPermissionSenderLifecycle(t *testing.T) {
 	env := teststores.New(t)
 	_, base, _, auth, p, _ := setupXServiceTestWithStores(t, env)
