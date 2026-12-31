@@ -637,7 +637,7 @@ func TestLocalHTTPProviderSetupToInference(t *testing.T) {
 			require.Equal(t, "live", providers[0].CatalogSource)
 			path := "/providers/" + providers[0].ID
 			form.Set("endpoint_changed", "true")
-			form.Set("base_url", "http://0.0.0.0/v1")
+			form.Set("base_url", "ftp://localhost/v1")
 			require.Equal(t, http.StatusBadRequest, postForm(e, path+"/settings", form).Code)
 			form.Set("base_url", strings.Replace(endpoint, "127.0.0.1", "localhost", 1))
 			rec = postForm(e, path+"/settings", form)

@@ -3381,7 +3381,7 @@ func TestUpdateModel_OllamaBaseURL(t *testing.T) {
 	form.Set("name", "Update Ollama Test")
 	form.Set("provider", "ollama")
 	form.Set("model", "mistral:7b")
-	form.Set("ollama_base_url", "http://192.168.1.101:11434")
+	form.Set("ollama_base_url", "http://remote-server:11434")
 	form.Set("max_tokens", "4096")
 	form.Set("temperature", "0.8")
 
@@ -3399,8 +3399,8 @@ func TestUpdateModel_OllamaBaseURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get error: %v", err)
 	}
-	if updated.OllamaBaseURL != "http://192.168.1.101:11434" {
-		t.Errorf("ollama_base_url = %q, want %q", updated.OllamaBaseURL, "http://192.168.1.101:11434")
+	if updated.OllamaBaseURL != "http://remote-server:11434" {
+		t.Errorf("ollama_base_url = %q, want %q", updated.OllamaBaseURL, "http://remote-server:11434")
 	}
 	if updated.Model != "mistral:7b" {
 		t.Errorf("model = %q, want %q", updated.Model, "mistral:7b")

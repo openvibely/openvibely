@@ -295,29 +295,17 @@ func TestModelEndpointPolicy(t *testing.T) {
 		{"https://api.example.test/token", true},
 		{"http://8.8.8.8/token", true},
 		{"http://[2606:4700:4700::1111]", true},
-		{"http://169.254.169.254", false},
-		{"http://0.0.0.0", false},
-		{"http://[ff02::1]", false},
+		{"http://offline.invalid:11434", true},
+		{"https://192.0.2.1", true},
+		{"http://169.254.169.254", true},
+		{"http://0.0.0.0", true},
+		{"http://[ff02::1]", true},
 		{"http://user:secret@localhost", false},
 		{"ftp://localhost", false},
 		{"http://:8080", false},
 	} {
 		if _, err := ValidateEndpoint(tc.url); (err == nil) != tc.ok {
 			t.Errorf("%s: want allowed=%t, got %v", tc.url, tc.ok, err)
-		}
-	}
-	for _, tc := range []struct {
-		host, ip string
-		ok       bool
-	}{
-		{"localhost", "192.168.1.5", false},
-		{"model.test", "192.168.1.5", true},
-		{"model.test", "100.85.42.10", true},
-		{"model.test", "8.8.8.8", true},
-		{"model.test", "169.254.169.254", false},
-	} {
-		if err := validateAddress(tc.host, net.ParseIP(tc.ip)); (err == nil) != tc.ok {
-			t.Errorf("HTTP to %s resolving to %s: want allowed=%t, got %v", tc.host, tc.ip, tc.ok, err)
 		}
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -454,24 +453,6 @@ func CoordinatedRefreshDistributed(
 	return refreshGroup.Refresh(ctx, strings.TrimSpace(key), oauthrefresh.Grant[TokenSet]{Store: store, ID: configID, Observe: observe, Rotate: refresh})
 }
 
-func loopbackHost(host string) bool {
-	return strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") || net.ParseIP(host).IsLoopback()
-}
-
-// Check every address at validation and dial time, including after DNS changes.
-func validateAddress(host string, ip net.IP) error {
-	if loopbackHost(host) && !ip.IsLoopback() {
-		return fmt.Errorf("loopback endpoint %q resolved to a non-loopback address", host)
-	}
-	if ip.IsLoopback() {
-		return nil
-	}
-	if !ip.IsGlobalUnicast() || isSpecialUseIPv4(ip) {
-		return fmt.Errorf("endpoint %q resolves to a special-use address", host)
-	}
-	return nil
-}
-
 func ValidateEndpoint(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -487,61 +468,14 @@ func ValidateEndpoint(raw string) (*url.URL, error) {
 	if u.User != nil {
 		return nil, fmt.Errorf("endpoint URL must not include credentials")
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if err := validateAddress(host, ip); err != nil {
-			return nil, err
-		}
-	} else if u.Scheme == "http" {
-		ips, err := resolveEndpointIPs(host)
-		if err != nil {
-			return nil, fmt.Errorf("resolve HTTP endpoint host: %w", err)
-		}
-		for _, ip := range ips {
-			if err := validateAddress(host, ip); err != nil {
-				return nil, err
-			}
-		}
-	}
 	return u, nil
 }
 
-// NewHTTPClient returns a client that re-checks resolved addresses at dial time
-// and refuses redirects.
+// NewHTTPClient connects directly and refuses redirects.
 func NewHTTPClient(timeout time.Duration) *http.Client {
-	transport := httpclient.NewDirectTransport()
-	dialer := httpclient.NewDialer()
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		ctx, cancel := context.WithTimeout(ctx, httpclient.ConnectTimeout)
-		defer cancel()
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		for _, resolved := range ips {
-			if err := validateAddress(host, resolved.IP); err != nil {
-				return nil, err
-			}
-		}
-		if len(ips) == 0 {
-			return nil, fmt.Errorf("custom provider endpoint %q did not resolve", host)
-		}
-		// localhost may resolve to both ::1 and 127.0.0.1 with only one listener.
-		for _, resolved := range ips {
-			var conn net.Conn
-			conn, err = dialer.DialContext(ctx, network, net.JoinHostPort(resolved.IP.String(), port))
-			if err == nil {
-				return conn, nil
-			}
-		}
-		return nil, err
-	}
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: endpointGuardTransport{base: transport},
+		Transport: endpointGuardTransport{base: httpclient.NewDirectTransport()},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -557,36 +491,6 @@ func (t endpointGuardTransport) RoundTrip(req *http.Request) (*http.Response, er
 		return nil, err
 	}
 	return t.base.RoundTrip(req)
-}
-
-func resolveEndpointIPs(host string) ([]net.IP, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	resolved, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	if len(resolved) == 0 {
-		return nil, fmt.Errorf("host did not resolve")
-	}
-	ips := make([]net.IP, 0, len(resolved))
-	for _, address := range resolved {
-		ips = append(ips, address.IP)
-	}
-	return ips, nil
-}
-
-func isSpecialUseIPv4(ip net.IP) bool {
-	v4 := ip.To4()
-	if v4 == nil {
-		return false
-	}
-	return (v4[0] == 192 && v4[1] == 0 && v4[2] == 0) ||
-		(v4[0] == 192 && v4[1] == 0 && v4[2] == 2) ||
-		(v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)) ||
-		(v4[0] == 198 && v4[1] == 51 && v4[2] == 100) ||
-		(v4[0] == 203 && v4[1] == 0 && v4[2] == 113) ||
-		v4[0] >= 240
 }
 
 func Refresh(ctx context.Context, client *http.Client, cfg Config, refreshToken string, options ...RefreshOptions) (TokenSet, error) {
