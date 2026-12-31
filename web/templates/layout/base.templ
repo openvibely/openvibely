@@ -6683,6 +6683,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					// The helper filters cards, shows/hides a no-results message, and
 					// persists the search term in sessionStorage per page key.
 
+					var initializedCardSearchInputs = new WeakSet();
+
 					function cardSearchStorageKey(pageKey) {
 						return 'ov_card_search_' + pageKey;
 					}
@@ -6727,7 +6729,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							}
 						}
 
-							if (!input.dataset.cardSearchInit) {
+							if (!initializedCardSearchInputs.has(input)) {
 								// A server-rendered query is authoritative on direct navigation and HTMX refreshes.
 								var initial = input.getAttribute('data-card-search-initial');
 								try {
@@ -6745,7 +6747,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									}
 								}
 								input.addEventListener('input', applyFilter);
-								input.dataset.cardSearchInit = 'true';
+								initializedCardSearchInputs.add(input);
 							}
 
 						// Apply on init/re-init (for restored term or HTMX re-swap)
@@ -6791,6 +6793,11 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						if (evt.detail && evt.detail.elt) {
 							initAllCardSearches(evt.detail.elt);
 						}
+					});
+
+					// History cache restores markup into new nodes, without their listeners.
+					document.body.addEventListener('htmx:historyRestore', function(evt) {
+						initAllCardSearches((evt.detail && evt.detail.historyElt) || document.getElementById('main-content') || document);
 					});
 				})();
 				</script>
