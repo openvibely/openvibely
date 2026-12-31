@@ -713,6 +713,14 @@ templ TaskWorkspaceScript() {
         function applyInspectorState(task) {
             var previous = previousTask;
             previousTask = task;
+            // Update the notice independently of the transcript and any unsent draft.
+            const notice = root.querySelector('[data-goal-progress]');
+            if (notice && notice.textContent !== (task.goal_progress || '')) {
+                notice.textContent = task.goal_progress || '';
+                root.querySelectorAll('[data-failure-label]').forEach(label => {
+                    label.textContent = task.goal_progress ? 'Attempt failed' : 'Task failed';
+                });
+            }
             var view = root.querySelector(':is(#task-thread-view,[data-task-thread-view])');
             var metrics = root.querySelector(':is(#task-detail-metrics,[data-workspace-role=task-detail-metrics])');
             var changed = previous ? ['category','model_id','agent_id'].some(key => previous[key] !== task[key]) :

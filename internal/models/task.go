@@ -264,6 +264,7 @@ type Task struct {
 	LineageDepth             int          `json:"lineage_depth"`                   // Depth in chain: 0 = root, 1 = child, 2 = grandchild, etc.
 	CreatedVia               string       `json:"created_via"`                     // Origin: "web", "telegram", etc.
 	TelegramChatID           int64        `json:"telegram_chat_id"`                // Telegram chat ID for sending completion notifications
+	GoalProgress             string       `json:"goal_progress,omitempty"` // Derived from live goal evaluation and continuation records.
 	HasGoal                  bool         `json:"has_goal,omitempty"`              // Derived: task has a non-cleared persisted goal
 	HasOpenPullRequest       bool         `json:"has_open_pull_request,omitempty"` // Derived from the linked PR record
 	GoalMet                  bool         `json:"goal_met,omitempty"`              // Derived: task's persisted goal is achieved

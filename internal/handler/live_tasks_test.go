@@ -858,3 +858,36 @@ func TestLiveTasksPaneInspectorLocation(t *testing.T) {
 	fields = client.next(t, "pane", "task_inspector").Data.(map[string]any)
 	require.NotZero(t, fields["trashed_at"])
 }
+
+func TestLiveTasksFailedGoalEvaluation(t *testing.T) {
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus)).Stores
+	h := wireTestHandler(t, stores, testHandlerOptions{taskGoals: true, broadcaster: bus}).Handler
+	ctx := targetOwnerContext(t)
+	task := createTask(t, h, "default", "Tests and guide", func(task *models.Task) {
+		task.Category = models.CategoryBacklog
+		task.Status = models.StatusFailed
+	})
+	require.NoError(t, stores.TaskGoals.CreateOrReplace(ctx, &models.TaskGoal{TaskID: task.ID, GoalID: "goal", Objective: "Pass tests"}))
+	_, next := watchTaskState(t, h, task.ProjectID)
+	require.Empty(t, next().Tasks[task.ID].GoalProgress)
+	hook := &models.LifecycleExecution{TaskID: task.ID, When: models.LifecycleAfterComplete, SkillKey: "evaluate_task_goal", Status: models.LifecycleExecRunning}
+	require.NoError(t, stores.Lifecycle.CreateExecution(ctx, hook))
+	change := events.TaskEvent{Type: events.TaskLifecycleExecutionChanged, TaskID: task.ID, ProjectID: task.ProjectID, ExecID: hook.ID}
+	bus.Publish(change)
+	card := next().Tasks[task.ID]
+	require.Equal(t, models.StatusFailed, card.Status)
+	require.Equal(t, models.CategoryBacklog, card.Category)
+	require.Contains(t, card.GoalProgress, "may resume automatically")
+	snapshot, err := h.readTaskSnapshot(ctx, liveCommand{Mode: "open", TaskPane: true, ProjectID: task.ProjectID, TaskID: task.ID})
+	require.NoError(t, err)
+	require.NotNil(t, snapshot.Pane)
+	require.Contains(t, snapshot.Pane.Indicator, "Attempt failed")
+	require.Equal(t, card.GoalProgress, snapshot.Pane.GoalProgress)
+	hook.Status = models.LifecycleExecCompleted
+	require.NoError(t, stores.Lifecycle.UpdateExecution(ctx, hook))
+	bus.Publish(change)
+	card = next().Tasks[task.ID]
+	require.Equal(t, models.StatusFailed, card.Status)
+	require.Empty(t, card.GoalProgress)
+}

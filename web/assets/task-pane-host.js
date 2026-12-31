@@ -190,6 +190,7 @@
         Object.assign(view.dataset, {taskStatus:p.status, taskCategory:p.category, taskAgent:p.model,
             taskAgentDefinition:p.agent, threadRevision:p.revision});
         const messages = view.querySelector('[data-chat-transcript]');
+        view.querySelector('[data-goal-progress]').textContent = p.goalProgress || '';
         if (p.messages.length || p.pending || p.indicator) {
             messages.innerHTML = p.header || '';
             for (const m of p.messages) appendMessage(view, messages, m);

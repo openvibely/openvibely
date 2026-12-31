@@ -68,6 +68,7 @@ type liveTask struct {
 	Parent         string              `json:"parent,omitempty"`
 	Chain          bool                `json:"chain,omitempty"`
 	Goal           bool                `json:"goal,omitempty"`
+	GoalProgress   string              `json:"goal_progress,omitempty"`
 	GoalMet        bool                `json:"goal_met,omitempty"`
 	Capacity       bool                `json:"capacity,omitempty"`
 	WorkerQueued   bool                `json:"worker_queued,omitempty"`
@@ -224,6 +225,7 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 			TagClass:       components.TagBadgeClass(t.Tag),
 			Icon:           taskstate.Display(t).Key,
 			Goal:           t.HasGoal,
+			GoalProgress:   components.GoalProgressMessage(t),
 			GoalMet:        t.GoalMet,
 			Capacity:       t.AutomationCapacityQueued,
 			WorkerQueued:   t.WorkerCapacityQueued,
@@ -387,7 +389,8 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 			if t, ok := last[cmd.TaskID]; ok && len(p.Tasks)+len(p.Positions) > 0 {
 				fields := map[string]any{
 					"task_id": cmd.TaskID, "project_id": t.Project, "status": t.Status, "category": t.Category, "priority": t.Priority,
-					"archived_at": t.ArchivedAt, "trashed_at": t.TrashedAt,
+					"goal_progress": t.GoalProgress,
+					"archived_at":   t.ArchivedAt, "trashed_at": t.TrashedAt,
 					"model_id": t.ModelID, "model_auto": t.ModelAuto, "model": t.Model, "agent_id": t.AgentID, "agent": t.Agent,
 					"reasoning_effort": t.ModelEffort, "service_tier": t.ModelTier,
 					"tag_value": t.TagValue, "tag": t.Tag, "tag_class": t.TagClass,
