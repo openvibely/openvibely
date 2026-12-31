@@ -5519,3 +5519,57 @@ func TestTaskRepo_CreateSkipsUnsupportedModels(t *testing.T) {
 	check("supported fallback", `INSERT INTO agent_configs(id,name,provider,model) VALUES ('ok','B','test','ok')`, "ok")
 	check("stale project default", `UPDATE projects SET default_agent_config_id='old' WHERE id='default'`, "ok")
 }
+
+func TestGoalProgressForFailedAttempt(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewTaskRepo(db, nil)
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	task := &models.Task{ProjectID: "default", Title: "Tests and guide", Category: models.CategoryBacklog, Priority: 2, Status: models.StatusFailed}
+	if err := repo.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		for name, read := range map[string]func(context.Context, string) (*models.Task, error){
+			"thread": repo.GetByID,
+			"poll":   repo.GetThreadRenderMetadata,
+			"board": func(ctx context.Context, id string) (*models.Task, error) {
+				return repo.GetBoardTaskForProject(ctx, "default", id)
+			},
+		} {
+			got, err := read(ctx, task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got == nil || got.GoalProgress != want || got.Status != models.StatusFailed || got.Category != models.CategoryBacklog {
+				t.Fatalf("%s: wanted failed backlog with progress %q, got %+v", name, want, got)
+			}
+		}
+	}
+	exec(`INSERT INTO lifecycle_executions(id,task_id,when_slot,skill_key,status) VALUES('evaluation',?,'after_complete','evaluate_task_goal','running')`, task.ID)
+	check("")
+	exec(`INSERT INTO task_goals(task_id,goal_id,objective,status) VALUES(?,'goal','Pass tests','paused')`, task.ID)
+	check("")
+	exec(`UPDATE task_goals SET status='active' WHERE goal_id='goal'`)
+	check("evaluating")
+	exec(`INSERT INTO thread_inputs(id,scope,project_id,task_id,input_mode,input_status,content,queue_position) VALUES('reply','task_thread','default',?,'queued','pending','retry',1)`, task.ID)
+	check("evaluating")
+	exec(`UPDATE thread_inputs SET source='system_agent',origin_agent='goal',goal_id='goal' WHERE id='reply'`)
+	check("queued")
+	exec(`UPDATE lifecycle_executions SET status='completed' WHERE id='evaluation'`)
+	check("queued")
+	exec(`UPDATE thread_inputs SET input_status='applied' WHERE id='reply'`)
+	exec(`INSERT INTO executions(id,task_id,status) VALUES('next',?,'queued')`, task.ID)
+	exec(`INSERT INTO execution_run_identities(execution_id,user_id,goal_id,goal_continuation) VALUES('next','owner','goal',1)`)
+	check("queued")
+	exec(`UPDATE executions SET status='running' WHERE id='next'`)
+	check("running")
+	exec(`UPDATE executions SET status='failed' WHERE id='next'`)
+	check("")
+}

@@ -39,6 +39,7 @@ type paneBootstrap struct {
 	Messages        []components.PaneMessage        `json:"messages"`
 	Header          string                          `json:"header,omitempty"`
 	Pending         string                          `json:"pending,omitempty"`
+	GoalProgress    string                          `json:"goalProgress,omitempty"`
 	Indicator       string                          `json:"indicator,omitempty"`
 }
 
@@ -84,6 +85,7 @@ func (h *Handler) openTaskPane(ctx context.Context, task *models.Task) (taskSnap
 	}
 	p.Model = optionalString(effective.AgentID)
 	p.Revision = components.TaskThreadRevision(effective, rows)
+	p.GoalProgress = components.GoalProgressMessage(*task)
 	var header []templ.Component
 	if p.Agent != "" && h.agentRepo != nil {
 		agent, _ := h.agentRepo.GetByID(ctx, p.Agent)

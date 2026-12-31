@@ -333,7 +333,10 @@
             const badge = (text, classes='badge-outline') => { if(text) label(badges,'span',text,'badge badge-sm '+classes); };
             if (task.parent) badge('Chained','badge-secondary');
             if (task.chain) badge('Chain','badge-accent');
-            if (task.goal) badge('Goal','badge-primary badge-outline');
+            if (task.goal_progress) {
+                const failure = task.status === 'failed' ? 'Attempt failed. ' : '';
+                label(badges, 'span', failure + task.goal_progress, 'text-xs text-primary');
+            } else if (task.goal) badge('Goal','badge-primary badge-outline');
             if (task.swarm === 'swarm_parent') label(badges,'span','Swarm','badge badge-sm badge-accent badge-outline hidden').hidden = true;
             badge(task.model); badge(task.agent);
             badge(task.tag,task.tag === 'Bug' ? 'badge-error' : 'badge-primary');

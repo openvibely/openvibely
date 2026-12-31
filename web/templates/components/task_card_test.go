@@ -930,3 +930,31 @@ func TestTaskCard_RendersPriorityBadgeLabels(t *testing.T) {
 		})
 	}
 }
+
+func TestGoalProgressThreadAndBoard(t *testing.T) {
+	for _, tc := range []struct{ progress, failure, message string }{
+		{"evaluating", "Attempt failed", "Work may resume automatically"},
+		{"queued", "Attempt failed", "next attempt is queued automatically"},
+		{"", "Task failed", ""},
+	} {
+		task := models.Task{ID: "attempt", ProjectID: "default", Category: models.CategoryBacklog, Status: models.StatusFailed, HasGoal: true, GoalProgress: tc.progress}
+		var thread, card bytes.Buffer
+		if err := TaskThreadView(&task, []models.Execution{{ID: "run", Status: models.ExecFailed}}, nil, nil, nil, nil, false, 30).Render(context.Background(), &thread); err != nil {
+			t.Fatal(err)
+		}
+		if err := TaskCard(task, "default", "backlog", nil, nil).Render(context.Background(), &card); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(thread.String(), tc.failure) {
+			t.Errorf("missing %q", tc.failure)
+		}
+		for _, markup := range []string{thread.String(), card.String()} {
+			if tc.progress != "" && (!strings.Contains(markup, tc.message) || !strings.Contains(markup, "Attempt failed")) {
+				t.Errorf("missing failure or %q", tc.message)
+			}
+			if tc.progress == "" && strings.Contains(markup, "Work may resume automatically") {
+				t.Error("terminal failure suggests continuation")
+			}
+		}
+	}
+}

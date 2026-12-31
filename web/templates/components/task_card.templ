@@ -427,7 +427,14 @@ templ TaskCard(task models.Task, projectID string, viewingCategory string, llmMo
 								Chain
 							</span>
 						}
-							if task.HasGoal {
+							if message := GoalProgressMessage(task); message != "" {
+                                <span class="text-xs text-primary">
+                                    if task.Status == models.StatusFailed {
+                                        <strong class="text-error">Attempt failed. </strong>
+                                    }
+                                    { message }
+                                </span>
+                            } else if task.HasGoal {
 								<span class="badge badge-sm badge-primary badge-outline inline-flex items-center">Goal</span>
 							}
 							if task.SwarmRole == models.SwarmRoleParent {

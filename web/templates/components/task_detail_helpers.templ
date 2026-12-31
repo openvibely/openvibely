@@ -18,7 +18,7 @@ func derefString(v *string) string {
 }
 
 func TaskThreadRevision(task *models.Task, executions []models.Execution) string {
-    return ChatTranscriptRevision(executions, nil, fmt.Sprintf("%s|%s|%s|%s", task.Status, task.Category, derefString(task.AgentID), derefString(task.AgentDefinitionID)))
+    return ChatTranscriptRevision(executions, nil, fmt.Sprintf("%s|%s|%s|%s|%s", task.Status, task.Category, derefString(task.AgentID), derefString(task.AgentDefinitionID), task.GoalProgress))
 }
 
 // The action is swapped out of band even if the send response already appended the pair.
@@ -113,6 +113,18 @@ func TaskLatestDuration(executions []models.Execution) string {
 	return ""
 }
 
+func GoalProgressMessage(task models.Task) string {
+    switch task.GoalProgress {
+    case "evaluating":
+        return "Checking the goal. Work may resume automatically."
+    case "queued":
+        return "The next attempt is queued automatically. No retry needed."
+    case "running":
+        return "Work resumed automatically. Sending a retry will queue another message."
+    }
+    return ""
+}
+
 // TaskThreadStatusIndicator renders a failure indicator at the bottom of thread messages.
 templ TaskThreadStatusIndicator(task *models.Task, executions []models.Execution) {
 	if task.Status == models.StatusFailed {
@@ -121,7 +133,13 @@ templ TaskThreadStatusIndicator(task *models.Task, executions []models.Execution
 				<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
 				</svg>
-				<span>Task failed</span>
+				<span data-failure-label>
+					if task.GoalProgress != "" {
+						Attempt failed
+					} else {
+						Task failed
+					}
+				</span>
 				if dur := TaskLatestDuration(executions); dur != "" {
 					<span class="opacity-60">({ dur })</span>
 				}
@@ -222,6 +240,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 			</div>
 			@ChatLatestMessageButton(TaskPaneDOMID(ctx, task.ID, "task-thread-messages"), "scrollTracker_task-thread-messages")
 		</div>
+		<div role="status" data-goal-progress class="text-sm text-center text-primary shrink-0">{ GoalProgressMessage(*task) }</div>
 		<!-- Message Input Form (shared component with model selector) -->
         if keepComposer {
             <div id={ "task-thread-composer-" + task.ID } class="contents" hx-preserve="true"></div>
@@ -556,7 +575,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							}
 							var messages = threadElement('task-thread-messages');
 							if (status !== 'failed' && status !== 'cancelled') return;
-							if (!messages || threadElement('task-thread-terminal-status')) return;
+							if (!messages || threadElement('task-thread-terminal-status') || messages.querySelector('[data-task-terminal-status]')) return;
 							var wrap = document.createElement('div');
 							wrap.id = 'task-thread-terminal-status' + (messages.closest('[data-task-thread-view]')?.dataset.threadIdSuffix || '');
 							wrap.className = 'flex items-center justify-center gap-2 py-2';
@@ -568,6 +587,10 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							icon.textContent = status === 'failed' ? '✕' : (status === 'cancelled' ? '■' : '✓');
 							var text = document.createElement('span');
 							text.textContent = 'Task ' + (status === 'failed' ? 'failed' : (status === 'cancelled' ? 'cancelled' : 'completed'));
+							if (status === 'failed') {
+								text.dataset.failureLabel = '';
+								if (currentTaskThreadView()?.querySelector('[data-goal-progress]')?.textContent) text.textContent = 'Attempt failed';
+							}
 							inner.appendChild(icon);
 							inner.appendChild(text);
 							wrap.appendChild(inner);

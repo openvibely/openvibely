@@ -47,6 +47,23 @@ const activeTaskAdmissionQuery = `SELECT ` + activeTaskAdmissionSelectColumns + 
 		 AND NOT ` + taskThreadInputOwnsAdmissionPredicate + `
 		 ORDER BY priority DESC, display_order ASC, created_at ASC`
 
+// Only a live Goal Agent hook or a goal-originated follow-up signals automatic
+// work. A saved active goal can outlive a terminal failure. Prefer an admitted
+// continuation over its still-finishing after_complete hook.
+const goalProgressColumn = `, COALESCE((SELECT COALESCE(
+    (SELECT 'queued' FROM thread_inputs i WHERE i.task_id=g.task_id
+        AND i.input_status='pending' AND i.input_mode='queued' AND i.source='system_agent'
+        AND i.origin_agent='goal' AND (i.goal_id='' OR i.goal_id=g.goal_id) LIMIT 1),
+    (SELECT e.status FROM executions e JOIN execution_run_identities r ON r.execution_id=e.id
+        WHERE e.task_id=g.task_id AND e.status IN ('queued','running') AND r.goal_continuation=1
+        AND (r.goal_id='' OR r.goal_id=g.goal_id) ORDER BY e.started_at DESC,e.rowid DESC LIMIT 1),
+    CASE WHEN tasks.status='failed' AND (SELECT l.status FROM lifecycle_executions l
+        WHERE l.task_id=g.task_id AND l.when_slot='after_complete' AND l.skill_key='evaluate_task_goal'
+        ORDER BY l.started_at DESC,l.rowid DESC LIMIT 1)='running' THEN 'evaluating' END
+    ) FROM task_goals g WHERE g.task_id=tasks.id AND g.status='active'), '') AS goal_progress`
+
+var boardGoalProgressColumn = strings.ReplaceAll(goalProgressColumn, "tasks.", "t.")
+
 const taskThreadRenderMetadataColumns = `id, project_id, category, status, agent_id, model_selection, agent_definition_id`
 
 const taskDetailActionMetadataColumns = `id, status`
@@ -660,9 +677,9 @@ func (r *TaskRepo) GetBoardTaskForProject(ctx context.Context, projectID, taskID
 func (r *TaskRepo) readTaskRows(ctx context.Context, board bool, projectID, category, backlogSort, completedSort, taskID string) ([]models.Task, error) {
 	// Read the assigned model's controls in the same snapshot as the task.
 	// Non-board lists don't need the model joins.
-	base := `SELECT ` + taskSelectColumnsWithGoal + viewerPinColumn(ctx, "t.id") + `, '', '' FROM tasks t`
+	base := `SELECT ` + taskSelectColumnsWithGoal + boardGoalProgressColumn + viewerPinColumn(ctx, "t.id") + `, '', '' FROM tasks t`
 	if board {
-		base = `SELECT ` + taskBoardSelectColumnsWithGoal + viewerPinColumn(ctx, "t.id") + `,
+		base = `SELECT ` + taskBoardSelectColumnsWithGoal + boardGoalProgressColumn + viewerPinColumn(ctx, "t.id") + `,
 			COALESCE(own.effort,inherited.effort,''), COALESCE(own.service_tier,inherited.service_tier,'')
 			FROM tasks t LEFT JOIN projects p ON p.id=t.project_id
 			LEFT JOIN agent_configs a ON a.id=CASE WHEN t.model_selection='default' THEN
@@ -703,7 +720,7 @@ func (r *TaskRepo) readTaskRows(ctx context.Context, board bool, projectID, cate
 	for rows.Next() {
 		var t models.Task
 		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Category,
-			&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.ModelSelection, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.GitAutoAction, &t.GitAutoTrigger, &t.GitAutoRun, &t.GitAutoError, &t.AutoPRTargetURL, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.HasGoal, &t.GoalMet, &t.HasOpenPullRequest, &t.AutomationCapacityQueued, &t.WorkerCapacityQueued, &t.BoardExecutionID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.ArchivedAt, &t.TrashedAt, &t.RestoredActive, &t.Pinned, &t.BoardModelEffort, &t.BoardModelTier); err != nil {
+			&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.ModelSelection, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.GitAutoAction, &t.GitAutoTrigger, &t.GitAutoRun, &t.GitAutoError, &t.AutoPRTargetURL, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.HasGoal, &t.GoalMet, &t.HasOpenPullRequest, &t.AutomationCapacityQueued, &t.WorkerCapacityQueued, &t.BoardExecutionID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.ArchivedAt, &t.TrashedAt, &t.RestoredActive, &t.GoalProgress, &t.Pinned, &t.BoardModelEffort, &t.BoardModelTier); err != nil {
 			return nil, fmt.Errorf("scanning task: %w", err)
 		}
 		if board && strings.Contains(t.Prompt, "[") {
@@ -757,9 +774,9 @@ func (r *TaskRepo) MissingFromProject(ctx context.Context, projectID, candidateI
 func (r *TaskRepo) GetThreadRenderMetadata(ctx context.Context, id string) (*models.Task, error) {
 	var t models.Task
 	err := r.db.QueryRowContext(ctx,
-		`SELECT `+taskThreadRenderMetadataColumns+`
+		`SELECT `+taskThreadRenderMetadataColumns+goalProgressColumn+`
 			 FROM tasks WHERE id = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), id).
-		Scan(&t.ID, &t.ProjectID, &t.Category, &t.Status, &t.AgentID, &t.ModelSelection, &t.AgentDefinitionID)
+		Scan(&t.ID, &t.ProjectID, &t.Category, &t.Status, &t.AgentID, &t.ModelSelection, &t.AgentDefinitionID, &t.GoalProgress)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -846,11 +863,11 @@ func taskScanFields(t *models.Task) []any {
 }
 
 func viewerTaskFields(t *models.Task) []any {
-	return append(taskScanFields(t), &t.Pinned)
+	return append(taskScanFields(t), &t.Pinned, &t.GoalProgress)
 }
 
 func viewerTaskColumns(ctx context.Context) string {
-	return taskSelectColumns + viewerPinColumn(ctx, "tasks.id")
+	return taskSelectColumns + viewerPinColumn(ctx, "tasks.id") + goalProgressColumn
 }
 
 func (r *TaskRepo) getOne(ctx context.Context, query string, args ...any) (*models.Task, error) {

@@ -1931,7 +1931,7 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "live-project", Name: "Live"}
 	started := time.Now().Add(2 * time.Minute) // Simulate a remote owner with a faster clock.
-	var finished, followup, failNext, modelChanged atomic.Bool
+	var finished, followup, failNext, modelChanged, evaluating atomic.Bool
 	choices := []models.LLMConfig{{ID: "model-a", Name: "Model A"}, {ID: "model-b", Name: "Model B"}}
 	var snapshots, connections, priority, startRequests atomic.Int32
 	priority.Store(2)
@@ -1965,6 +1965,10 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 				}
 				if finished.Load() {
 					current.Status = models.StatusCompleted
+				}
+				if evaluating.Load() {
+					current.Status = models.StatusFailed
+					current.GoalProgress = "evaluating"
 				}
 				if panel := workspacePanelSnapshot(cmd["mode"], &current); panel != nil {
 					if err := panel.Render(r.Context(), &body); err != nil {
@@ -2136,6 +2140,15 @@ window.taskThreadSnapshot=(view,mode,...args)=>mode==='thread'?null:window.saved
 		b.waitFor("unsent draft", `String(document.querySelector('#task-message-input')===window.savedDraft && window.savedDraft.value==='retain me')`, "true")
 		b.waitFor("composer stopped", `document.querySelector('#task-thread-form-primary-action')?.dataset.composerRunning`, "false")
 		assertQuiet()
+		evaluating.Store(true)
+		goalUpdate := func(status, progress string) {
+			t.Helper()
+			message := components.GoalProgressMessage(models.Task{GoalProgress: progress})
+			b.evaluate(fmt.Sprintf(`window.dispatchEvent(new CustomEvent('live-task-state',{detail:{tasks:{'live-task':{project_id:'live-project',priority:4,model_id:'model-b',model:'Model B',title:'Live task',category:'active',status:%q,goal_progress:%q}}}}));'updated'`, status, message))
+			b.waitFor("goal progress "+progress, `document.querySelector('[data-goal-progress]').textContent`, message)
+		}
+		goalUpdate("failed", "evaluating")
+		b.waitFor("failed snapshot", `document.querySelector('#task-thread-view').dataset.taskStatus`, "failed")
 		// A reopened failure comes from the server, while a live failure uses an ID.
 		var failure bytes.Buffer
 		if err := components.TaskThreadStatusIndicator(&models.Task{Status: models.StatusFailed}, nil).Render(context.Background(), &failure); err != nil {
@@ -2144,7 +2157,12 @@ window.taskThreadSnapshot=(view,mode,...args)=>mode==='thread'?null:window.saved
 		const terminalCount = `String(document.querySelectorAll('#task-thread-messages [data-task-terminal-status], #task-thread-messages #task-thread-terminal-status').length)`
 		b.evaluate(fmt.Sprintf(`document.querySelector('#task-thread-messages').insertAdjacentHTML('beforeend', %q); 'ready'`, failure.String()+`<div id="task-thread-terminal-status">Task failed</div>`))
 		b.waitFor("both failure indicators mounted", terminalCount, "2")
+		b.evaluate(`window.savedDraft.focus();window.savedDraft.value='retry tests';window.savedDraft.dispatchEvent(new Event('input',{bubbles:true}));'typing'`)
+		goalUpdate("failed", "queued")
+		b.waitFor("attempt label", `document.querySelector('[data-failure-label]').textContent.trim()`, "Attempt failed")
+		evaluating.Store(false)
 		followup.Store(true)
+		goalUpdate("running", "running")
 		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"running"}`
 		events <- `{"type":"task_thread_execution_started","task_id":"live-task","project_id":"live-project","exec_id":"followup"}`
 		events <- fmt.Sprintf(`{"type":"task_timing","task_id":"live-task","status":"running","status_label":"Running","started":%d,"elapsed_ms":26000}`, started.UnixMilli())
@@ -2157,7 +2175,8 @@ window.taskThreadSnapshot=(view,mode,...args)=>mode==='thread'?null:window.saved
 		if count := b.evaluate(terminalCount); count != "0" {
 			t.Fatalf("follow-up left %s stale failure indicators", count)
 		}
-		b.waitFor("follow-up keeps draft", `document.querySelector('#task-message-input').value`, "retain me")
+		b.waitFor("follow-up keeps draft", `String(document.querySelector('#task-message-input')===window.savedDraft && window.savedDraft.value==='retry tests')`, "true")
+		b.waitFor("warning visible beside draft", `String(document.querySelector('[data-goal-progress]').textContent.includes('queue another message'))`, "true")
 		b.waitFor("start updates conversation revision", `document.querySelector('#task-thread-view').dataset.taskStatus`, "running")
 		events <- `{"type":"task_thread_input_applied","task_id":"live-task","project_id":"live-project","exec_id":"followup"}`
 		time.Sleep(250 * time.Millisecond)
