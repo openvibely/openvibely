@@ -358,6 +358,7 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 			}
 			// The editor can reuse a saved ID. Save already checked the directory
 			// in bulk and reaches this path only for new IDs or explicit refreshes.
+			var identityOnly []channel.Changes
 			if numeric && in.profile == nil {
 				known, err := x.db.KnownChannelIdentities(ctx, project, "x", []string{input})
 				if err != nil {
@@ -365,16 +366,37 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 				}
 				if known[channel.ExternalIdentity("x", "", input)] {
 					m.ID = input
+				} else {
+					// Pin the assignment before the metered lookup. An empty edit set
+					// saves only the identity if the policy is still current.
+					identityOnly = []channel.Changes{{Provider: "x"}}
+					rows, err := x.db.Permissions(ctx, project, identityOnly, false)
+					if err != nil {
+						return nil, err
+					}
+					if !slices.ContainsFunc(rows[0].Accounts, func(a channel.AccountPolicy) bool {
+						return a.ID == id && a.Revision == in.Revision
+					}) {
+						return nil, channel.ErrConflict
+					}
+					identityOnly[0].Version = rows[0].Version
 				}
 			}
 			if m.ID == "" {
 				if err = x.request(ctx, g, t, "GET", path, nil, &found, nil); err != nil || !xHandle.MatchString(found.Data.Username) || !xNumeric.MatchString(found.Data.ID) || (numeric && input != found.Data.ID) || (!numeric && !strings.EqualFold(found.Data.Username, input)) {
 					return nil, channel.ErrUnavailable
 				}
-				if in.profile != nil {
-					*in.profile = channel.IdentityProfile{Username: found.Data.Username, DisplayName: found.Data.Name}
-				}
 				m.ID = found.Data.ID
+				profile := channel.IdentityProfile{Username: found.Data.Username, DisplayName: found.Data.Name}
+				if in.profile != nil {
+					*in.profile = profile
+				} else if identityOnly != nil {
+					key := channel.ExternalIdentity("x", "", m.ID)
+					verified := channel.WithVerifiedIdentities(ctx, map[channel.IdentityKey]channel.IdentityProfile{key: profile})
+					if _, err := x.db.Permissions(verified, project, identityOnly, true); err != nil {
+						return nil, err
+					}
+				}
 			}
 			if in.Field == "inbound.sender" {
 				m.RunAs, err = x.base.authRepo.ResolveApplicationUser(ctx, project, m.ID)
@@ -388,7 +410,7 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		default:
 			return nil, channel.ErrInvalidPolicy
 		}
-		// Permissions lookups never authorize a sender or write a verification.
+		// Looking up an identity never grants project access or binds a sender.
 		if in.Operation == "lookup_member" {
 			return m, nil
 		}
