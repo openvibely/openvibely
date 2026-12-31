@@ -208,8 +208,9 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 	// Resolve OAuth endpoints and credentials based on provider + callback mode.
 	var authURL, clientID, clientSecret, tokenEndpoint, scope string
 	var customOAuthConfig llmcustomauth.Config
+	var flowConfig string
 	if agent.Provider == models.ProviderOpenAICompatible {
-		cfg, cfgErr := llmcustomauth.ParseConfig(agent.CustomAuthConfigJSON)
+		cfg, cfgErr := llmcustomauth.ProviderConfig(*agent)
 		if cfgErr != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, cfgErr.Error())
 		}
@@ -225,6 +226,7 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 		clientSecret = strings.TrimSpace(agent.OAuthClientSecret)
 		scope = strings.TrimSpace(agent.OAuthScopes)
 		customOAuthConfig = cfg
+		flowConfig = llmcustomauth.MarshalConfig(cfg)
 		if authURL == "" || tokenEndpoint == "" {
 			return echo.NewHTTPError(http.StatusBadRequest, "custom OAuth authorize and token URLs are required")
 		}
@@ -417,7 +419,7 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 		ProjectID:         c.QueryParam("project_id"),
 		CloudProject:      strings.TrimSpace(c.FormValue("gemini_cloud_project")),
 		GeminiAccountType: geminiAccountType,
-		CustomConfig:      agent.CustomAuthConfigJSON,
+		CustomConfig:      flowConfig,
 		ConfigRevision:    agent.OAuthConfigRevision,
 	}
 	oauthFlowsMu.Unlock()
@@ -430,7 +432,7 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 	// Build the authorization URL
 	var authURLFull string
 	if agent.Provider == models.ProviderOpenAICompatible {
-		cfg, _ := llmcustomauth.ParseConfig(agent.CustomAuthConfigJSON)
+		cfg := customOAuthConfig
 		u, parseErr := url.Parse(authURL)
 		if parseErr != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, "invalid custom OAuth authorize URL")

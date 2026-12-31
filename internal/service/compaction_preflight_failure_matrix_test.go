@@ -19,7 +19,6 @@ import (
 )
 
 func TestConnectedSummaryPreflightFailureSwitchMatrix(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	providers := []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderOpenAICompatible, models.ProviderGemini}
 	for _, p := range providers {
 		for _, target := range providers {

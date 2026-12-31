@@ -197,7 +197,7 @@ func runBinaryUpdateE2E(t *testing.T, releaseVersion, replacementVersion, wantSt
 		"OPENVIBELY_DISABLE_INSTALL_ID=1",
 	)
 	if approval != nil {
-		cmd.Env = append(cmd.Env, "AUTH_ENABLED=false", "OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS=true")
+		cmd.Env = append(cmd.Env, "AUTH_ENABLED=false")
 	}
 	cmd.Stdout = stdoutLog
 	cmd.Stderr = stderrLog

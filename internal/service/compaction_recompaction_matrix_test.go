@@ -19,7 +19,6 @@ import (
 // Recompacting a restored summary must retain its execution boundary, or advance
 // it when newer runs are included. Exercise real adapters, SQLite, and reloads.
 func TestConnectedSummaryRecompactionBoundaryMatrix(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	providers := []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderOpenAICompatible, models.ProviderGemini}
 	for _, from := range providers {
 		for _, to := range providers {

@@ -31,6 +31,12 @@ For lower cost, use `gpt-5.6-terra`; for efficient high-volume work, use `gpt-5.
 
 Use **Refresh models** on the provider card to reload its catalog. Give additional connections to the same provider distinct names so you can distinguish accounts in the model picker.
 
+### Local model servers
+
+Desktop and the standalone web server accept HTTP on `localhost`, `127.0.0.1`, and `[::1]` without extra configuration. Try `http://localhost:11434` for Ollama, `http://127.0.0.1:1234/v1` for LM Studio, or `http://[::1]:8000/v1` for vLLM listening on IPv6. Custom OpenAI-compatible providers can use the same loopback addresses.
+
+Loopback refers to the machine or container running OpenVibely. Other private addresses require a local provider preset or the provider’s private endpoint permission. Public endpoints require HTTPS. Enter the final URL directly because OpenVibely does not follow provider redirects.
+
 ## OpenVibely Account Access
 
 The built-in OpenVibely provider offers guest access where available. Sign in to use your OpenVibely account and its model credit. Account usage meters show the available balance; insufficient credit stops work with an error instead of repeatedly retrying it. You can also connect your own provider accounts or local inference server.

@@ -131,7 +131,6 @@ func TestRequestUserInputRuntimeRejectsTaskThreadFollowupEvenWhenProviderCallsHi
 }
 
 func TestRequestUserInputAnswerResumesProviderToolLoopAndAllowsAffirmativeCreateTask(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, e, _ := setupTestHandler(t)
 	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Interactive continuation")

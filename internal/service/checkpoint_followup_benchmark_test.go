@@ -92,7 +92,6 @@ func TestCheckpointFollowupMock(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "http", u.Scheme)
 	require.Equal(t, "127.0.0.1", u.Hostname())
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	protocol := os.Getenv("OV_CHECKPOINT_PROVIDER")
 	provider := models.LLMProvider(protocol)
 	if protocol == "openai-compatible" {

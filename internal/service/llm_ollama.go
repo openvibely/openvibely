@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/openvibely/openvibely/internal/httpclient"
 	"github.com/openvibely/openvibely/internal/httpretry"
+	"github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/modeldiscovery"
 )
 
@@ -44,7 +44,7 @@ type OllamaModelDetails struct {
 
 // OllamaHTTPClient is an interface for making HTTP requests to Ollama.
 // Can be overridden in tests.
-var OllamaHTTPClient HTTPDoer = httpclient.New(ModelDiscoveryTimeout)
+var OllamaHTTPClient HTTPDoer = customauth.NewHTTPClient(ModelDiscoveryTimeout, true)
 
 // HTTPDoer is an interface for making HTTP requests.
 type HTTPDoer interface {

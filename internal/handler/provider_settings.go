@@ -246,7 +246,11 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 			return echo.NewHTTPError(400, "This provider has a fixed endpoint")
 		}
 		endpoint := strings.TrimSpace(c.FormValue("base_url"))
-		if _, err = llmcustomauth.ValidateEndpoint(endpoint, true); err != nil {
+		auth, err := llmcustomauth.ProviderConfig(*cfg)
+		if err != nil {
+			return echo.NewHTTPError(400, err.Error())
+		}
+		if _, err = llmcustomauth.ValidateEndpoint(endpoint, auth.AllowPrivateEndpoints); err != nil {
 			return echo.NewHTTPError(400, err.Error())
 		}
 		cfg.BaseURL = endpoint
