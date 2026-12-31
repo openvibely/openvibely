@@ -459,22 +459,15 @@ func loopbackHost(host string) bool {
 }
 
 // Check every address at validation and dial time, including after DNS changes.
-func validateAddress(host string, ip net.IP, plainHTTP bool) error {
+func validateAddress(host string, ip net.IP) error {
 	if loopbackHost(host) && !ip.IsLoopback() {
 		return fmt.Errorf("loopback endpoint %q resolved to a non-loopback address", host)
 	}
-	// Shared address space (100.64.0.0/10), used by networks such as Tailscale,
-	// is outside the ranges recognized by IP.IsPrivate.
-	v4 := ip.To4()
-	shared := v4 != nil && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127
-	if ip.IsLoopback() || ip.IsPrivate() || shared {
+	if ip.IsLoopback() {
 		return nil
 	}
 	if !ip.IsGlobalUnicast() || isSpecialUseIPv4(ip) {
 		return fmt.Errorf("endpoint %q resolves to a special-use address", host)
-	}
-	if plainHTTP {
-		return fmt.Errorf("public endpoint URLs must use https")
 	}
 	return nil
 }
@@ -495,7 +488,7 @@ func ValidateEndpoint(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("endpoint URL must not include credentials")
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if err := validateAddress(host, ip, u.Scheme == "http"); err != nil {
+		if err := validateAddress(host, ip); err != nil {
 			return nil, err
 		}
 	} else if u.Scheme == "http" {
@@ -504,7 +497,7 @@ func ValidateEndpoint(raw string) (*url.URL, error) {
 			return nil, fmt.Errorf("resolve HTTP endpoint host: %w", err)
 		}
 		for _, ip := range ips {
-			if err := validateAddress(host, ip, true); err != nil {
+			if err := validateAddress(host, ip); err != nil {
 				return nil, err
 			}
 		}
@@ -528,9 +521,8 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 		if err != nil {
 			return nil, err
 		}
-		scheme, _ := ctx.Value(endpointSchemeContextKey{}).(string)
 		for _, resolved := range ips {
-			if err := validateAddress(host, resolved.IP, scheme == "http"); err != nil {
+			if err := validateAddress(host, resolved.IP); err != nil {
 				return nil, err
 			}
 		}
@@ -556,8 +548,6 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-type endpointSchemeContextKey struct{}
-
 type endpointGuardTransport struct {
 	base *http.Transport
 }
@@ -566,8 +556,7 @@ func (t endpointGuardTransport) RoundTrip(req *http.Request) (*http.Response, er
 	if _, err := ValidateEndpoint(req.URL.String()); err != nil {
 		return nil, err
 	}
-	ctx := context.WithValue(req.Context(), endpointSchemeContextKey{}, strings.ToLower(req.URL.Scheme))
-	return t.base.RoundTrip(req.Clone(ctx))
+	return t.base.RoundTrip(req)
 }
 
 func resolveEndpointIPs(host string) ([]net.IP, error) {

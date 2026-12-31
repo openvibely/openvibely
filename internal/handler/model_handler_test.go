@@ -2188,7 +2188,7 @@ func TestCreateModel_OpenAICompatibleRejectsInvalidBaseURL(t *testing.T) {
 	}
 }
 
-func TestCreateModel_OpenAICompatibleRejectsPublicHTTPBaseURL(t *testing.T) {
+func TestCreateModel_OpenAICompatibleAllowsPublicHTTPBaseURL(t *testing.T) {
 	_, e, _ := setupTestHandler(t)
 
 	form := url.Values{}
@@ -2196,7 +2196,7 @@ func TestCreateModel_OpenAICompatibleRejectsPublicHTTPBaseURL(t *testing.T) {
 	form.Set("provider", "openai_compatible")
 	form.Set("model", "model")
 	form.Set("api_key", "sk-test")
-	form.Set("base_url", "http://example.com/v1")
+	form.Set("base_url", "http://8.8.8.8/v1")
 	form.Set("temperature", "0")
 
 	req := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(form.Encode()))
@@ -2204,8 +2204,8 @@ func TestCreateModel_OpenAICompatibleRejectsPublicHTTPBaseURL(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -2265,10 +2265,10 @@ func TestCreateModel_OpenAICompatibleAllowsLocalHTTPBaseURL(t *testing.T) {
 	t.Fatal("created model not found")
 }
 
-func TestCreateModel_OpenAICompatibleRejectsPublicHTTPForLocalPreset(t *testing.T) {
+func TestCreateModel_OpenAICompatibleAllowsPublicHTTPForLocalPreset(t *testing.T) {
 	_, e, _ := setupTestHandler(t)
 	form := url.Values{
-		"name":        {"Blocked Public HTTP"},
+		"name":        {"Public HTTP preset"},
 		"provider":    {"openai_compatible"},
 		"model":       {"local-model"},
 		"base_url":    {"http://8.8.8.8:8000/v1"},
@@ -2278,8 +2278,8 @@ func TestCreateModel_OpenAICompatibleRejectsPublicHTTPForLocalPreset(t *testing.
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
