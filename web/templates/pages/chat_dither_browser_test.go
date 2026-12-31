@@ -85,7 +85,7 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 	}))
 	defer func() { unblock(); server.Close() }()
 	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+"/chat?project_id="+groupID, "chat-dither-ready", func(b *composerFocusCDP) {
-		b.waitFor("composer resolving", `String(document.getElementById('shared-chat-composer')?.inert && !!document.getElementById('shared-chat-form').offsetWidth && document.querySelector('[data-thread-empty-stage]')?._ovInit===true)`, "true")
+		b.waitFor("composer resolving", `String(document.getElementById('shared-chat-composer')?.inert && !!document.getElementById('shared-chat-form')?.offsetWidth && document.querySelector('[data-thread-empty-stage]')?._ovInit===true)`, "true")
 		// Let the avatar load and animation frames run while the conversation lookup is held.
 		b.evaluateAwait(`(async function(){var image=new Image();image.src=document.querySelector('[data-thread-empty-stage]').dataset.src;await image.decode();await new Promise(resolve=>setTimeout(resolve,250));return 'ready';})()`)
 		if got := b.evaluate(`String(ditherFrames.length)`); got != "0" {
