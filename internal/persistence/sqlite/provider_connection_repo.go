@@ -335,12 +335,24 @@ func (r *LLMConfigRepo) saveProviderCatalogTx(ctx context.Context, tx *manualTx,
 			continue
 		}
 		seen[m.ID] = true
-		metadata, _ := json.Marshal(m)
-		var modelID string
-		err = tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT id FROM agent_configs WHERE provider_connection_id=? AND model=? ORDER BY is_default DESC,created_at,id LIMIT 1`, id, m.ID).Scan(&modelID)
+		retired := m.Retired()
+		var modelID, previous string
+		err = tx.QueryRowContext(ctx, catalogScope(ctx)+`SELECT id, CASE WHEN ? THEN discovered_model_json ELSE '' END FROM agent_configs WHERE provider_connection_id=? AND model=? ORDER BY is_default DESC,created_at,id LIMIT 1`, retired, id, m.ID).Scan(&modelID, &previous)
 		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
+		// Keep one alert identity across refreshes until the catalog confirms recovery.
+		// Older retired records with no ID keep their original alert key.
+		m.RetirementID = ""
+		if retired {
+			var old models.DiscoveredModel
+			if json.Unmarshal([]byte(previous), &old) == nil && old.ID == m.ID && old.Retired() {
+				m.RetirementID = old.RetirementID
+			} else {
+				m.RetirementID = persistence.NewID()
+			}
+		}
+		metadata, _ := json.Marshal(m)
 		if err == sql.ErrNoRows {
 			// Hidden/internal catalog entries are metadata only, never new selections.
 			if !m.Visible {

@@ -470,6 +470,54 @@ func TestXTaskRouteDeletedModel(t *testing.T) {
 	require.Equal(t, "Handle event 102", tasks[0].Prompt)
 }
 
+func TestRouteModelAlertAfterRecovery(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	ctx, r, _, _ := setupXReceiver(t, env, base, project.ID, models.BootstrapUserID)
+	base.channelMessageRouter.SetAlertService(NewAlertService(env.Alerts, nil))
+	base.taskSvc = NewTaskService(env.Tasks, nil, nil)
+	r.lease = "poll"
+	catalog := env.LLMConfigs.(persistence.ProviderConnectionStore)
+	admin := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	cfg := &models.LLMConfig{Name: "Selected", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodAPIKey, APIKey: "fake", Model: "selected"}
+	provider, err := catalog.CreateProviderConnection(admin, cfg, cfg.Name)
+	require.NoError(t, err)
+	setTestRouteModel(t, ctx, r.db, project.ID, cfg.ID)
+	refresh := func(lifecycle string) {
+		t.Helper()
+		require.NoError(t, catalog.SaveProviderCatalog(admin, provider.ID, []models.DiscoveredModel{{ID: cfg.Model, Lifecycle: lifecycle, Visible: lifecycle == "active"}, {ID: "other", Visible: true}}, "live"))
+	}
+	deliver := func(id string, wantAlerts, wantTasks int) []models.Alert {
+		t.Helper()
+		require.NoError(t, r.stageMention(ctx, xActivity{Payload: XTweet{ID: id, AuthorID: "77", Text: "event " + id}}))
+		require.NoError(t, r.processNextMention(ctx))
+		alerts, err := env.Alerts.ListByProject(ctx, project.ID, 10)
+		require.NoError(t, err)
+		require.Len(t, alerts, wantAlerts)
+		tasks, err := env.Tasks.ListByProject(ctx, project.ID, "")
+		require.NoError(t, err)
+		require.Len(t, tasks, wantTasks)
+		return alerts
+	}
+	refresh("retired")
+	first := deliver("100", 1, 0)[0]
+	require.NoError(t, env.Alerts.MarkRead(ctx, project.ID, first.ID))
+	refresh("retired")
+	require.NoError(t, catalog.SetProviderDiscoveryError(admin, provider.ID, "timeout"))
+	deliver("101", 1, 0)
+	refresh("active")
+	deliver("102", 1, 1)
+	refresh("retired")
+	deliver("103", 2, 1)
+	refresh("retired")
+	deliver("104", 2, 1)
+
+	// A confirmed recovery between messages counts even if the route was idle.
+	refresh("active")
+	refresh("retired")
+	deliver("105", 3, 1)
+}
+
 func TestRouteModelCatalog(t *testing.T) {
 	env := teststores.New(t)
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
