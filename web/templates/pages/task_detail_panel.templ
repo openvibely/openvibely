@@ -50,6 +50,7 @@ templ TaskDetailPanel(taskIDs ...string) {
 		:is(#tab-changes,[id^=tab-changes--]) .diff-file-header { top:0; }
 			:is(#task-detail-content,[id^=task-detail-content--])[data-inspector-overlay="true"] :is(#task-details-opener,[id^=task-details-opener--]) { position:fixed; top:var(--side-panel-top,0px); right:0; z-index:61; }
 
+		[data-deferred-panel]:not(.hidden):has(> .task-pane-loading) { display:flex; flex-direction:column; flex:1; }
 		/* Keep gutters local to each tab, independent of active-tab visibility.
 		   Existing Details owns a separate scrollport and applies its gutter there. */
 		:is(#task-inspector-body,[id^=task-inspector-body--]) { padding-inline:0; overflow-x:hidden; }

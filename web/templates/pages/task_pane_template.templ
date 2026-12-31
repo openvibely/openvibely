@@ -79,7 +79,7 @@ templ taskInspectorTemplates() {
  <template id="ov-inspector-attachments">@pendingInspectorList("Attachments", "Add attachments", "Loading files…", "mb-3")</template>
  <template id="ov-inspector-lifecycle">
   @lifecycleHeader(nil)
-  <p role="status" class="text-sm opacity-50">Loading lifecycle activity…</p>
+  @inspectorSpinner("Loading lifecycle activity…")
  </template>
 }
 
@@ -88,7 +88,11 @@ templ pendingInspectorList(title, action, status, spacing string) {
   <h3 class="text-sm font-semibold">{ title }</h3>
   <span class="inspector-header-actions"><button type="button" disabled class="inspector-header-icon-btn" aria-label={ action }>@components.InspectorPlusIcon()</button></span>
  </div>
- <p role="status" class="text-sm opacity-60">{ status }</p>
+ @inspectorSpinner(status)
+}
+
+templ inspectorSpinner(status string) {
+ <div class="task-pane-loading flex-1 min-h-0" role="status"><span class="sr-only">{ status }</span></div>
 }
 
 templ pendingDetailSection(title string, labels ...string) {

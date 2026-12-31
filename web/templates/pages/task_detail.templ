@@ -430,6 +430,7 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 							@lifecycleHeader(task)
 							<style>
                             :is(#lifecycle-activity-scroll,[id^=lifecycle-activity-scroll--]) { box-sizing:border-box; width:calc(100% + 24px); margin-inline:-12px; padding:0 16px 0 12px; }
+                            [data-lifecycle-scrollport] > :has(> [data-lifecycle-loading]) { height:100%; }
                             .lifecycle-entry summary { box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:12px; list-style:none; cursor:pointer; padding:4px 12px; width:calc(100% + 12px); margin-left:-12px; margin-right:0; border-radius:8px; }
                             .lifecycle-entry summary::-webkit-details-marker { display:none; }
                             .lifecycle-entry summary:hover { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 5%,transparent); }
@@ -444,7 +445,7 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
                         </style>
                         <div id={ components.TaskPaneDOMID(ctx, task.ID, "lifecycle-activity-scroll") } data-task-id={ task.ID } data-project-id={ task.ProjectID } data-lifecycle-scrollport="true" tabindex="0" aria-label="Lifecycle activity" class="flex-1 min-h-0 overflow-y-auto pr-1">
 							<div id={ components.TaskPaneDOMID(ctx, task.ID, "lifecycle-activity-list") } data-task-id={ task.ID } data-project-id={ task.ProjectID } class="space-y-2">
-								<p class="text-sm opacity-50">Loading lifecycle activity...</p>
+								<div data-lifecycle-loading class="h-full">@inspectorSpinner("Loading lifecycle activity…")</div>
 							</div>
 						</div>
 					</div>
@@ -455,6 +456,7 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 						var states = window._taskLifecycleActivityStates = window._taskLifecycleActivityStates || {};
 						var root = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');
 						if (!root) return;
+						var loadingMarkup = root.querySelector('[data-lifecycle-loading]').outerHTML;
 						var handlers = window._taskLifecycleActivityHandlers;
 						if (!(handlers instanceof Map)) handlers = window._taskLifecycleActivityHandlers = new Map();
 						var previousHandlers = handlers.get(root);
@@ -673,7 +675,7 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 							var html = '';
 							if (state.order.length === 0) {
 								if (state.initialLoading) {
-									html = '<p data-lifecycle-loading class="text-sm opacity-50">Loading lifecycle activity...</p>';
+									html = loadingMarkup;
 												} else if (state.refreshLoading) {
 													html = '<p data-lifecycle-refresh-loading class="text-sm opacity-50">Refreshing lifecycle activity...</p>';
 												} else if (state.refreshError) {									html = '<p data-lifecycle-error class="text-sm text-error">' + escapeText(state.refreshError) + ' <button type="button" data-lifecycle-retry="refresh" class="btn btn-ghost btn-xs">Retry</button></p>';
