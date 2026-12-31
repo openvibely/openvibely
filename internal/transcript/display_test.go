@@ -143,6 +143,21 @@ func TestParseDisplayThinkingCodeClosers(t *testing.T) {
 	}
 }
 
+func TestParseDisplayThinkingParagraphWithLoneBacktick(t *testing.T) {
+	const opening = "[Thinking]\n"
+	const closer = "[/Thinking]\n"
+	const answer = "Run `go test`."
+	for _, body := range []string{"Check the ` character.\n\n", "Check the character.\n\n"} {
+		assertDisplayItems(t, opening+body+closer+answer, []DisplayItem{
+			{Type: "thinking", Prefix: opening, Text: body, Suffix: closer, Complete: true},
+			{Type: "text", Text: answer, Complete: true},
+		})
+		assertDisplayItems(t, opening+body+answer, []DisplayItem{
+			{Type: "thinking", Prefix: opening, Text: body + answer, Complete: false},
+		})
+	}
+}
+
 func TestParseDisplayThinkingOrdinaryCloser(t *testing.T) {
 	for _, newline := range []string{"\n", "\r\n"} {
 		prefix := "Earlier café" + newline
