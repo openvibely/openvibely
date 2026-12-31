@@ -615,6 +615,7 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 	r := NewChannelMessageRouter(h.env.ChannelTargets, h.env.Settings)
 	r.SetProjectAuthorization(NewProjectAccessService(h.env.ProjectAccess), true)
 	r.ConfigureConnections(db, m, db.Authorize)
+	r.SetAlertService(NewAlertService(h.env.Alerts, nil))
 	h.svc.SetChannelMessageRouter(r)
 	r.OpenNative(h.svc, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	results := make(chan error, 1)
@@ -652,6 +653,9 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 	check("starting", "Connecting")
 	results <- emailLoginError(io.ErrUnexpectedEOF)
 	check("backoff", "Reconnecting")
+	rows, err := h.env.Alerts.ListByProject(ctx, project, 10)
+	require.NoError(t, err)
+	require.Empty(t, rows)
 	require.True(t, m.Status(id, 0).LastSuccess.IsZero())
 	results <- nil // An empty inbox is a successful poll.
 	check("ready", "")
@@ -665,10 +669,18 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 	results <- emailLoginError(errors.New("Invalid credentials"))
 	require.NoError(t, m.Reconnect(id))
 	check("authentication_failed", "Authentication failed")
+	require.Eventually(t, func() bool {
+		rows, err := h.env.Alerts.ListByProject(ctx, project, 10)
+		return err == nil && len(rows) == 1 && strings.Contains(rows[0].Title, cfg.Address)
+	}, time.Second, time.Millisecond)
 	require.True(t, m.Status(id, 0).LastSuccess.IsZero())
 	results <- nil
 	require.NoError(t, m.Reconnect(id))
 	check("ready", "")
+	require.Eventually(t, func() bool {
+		rows, err := h.env.Alerts.ListByProject(ctx, project, 10)
+		return err == nil && len(rows) == 0
+	}, time.Second, time.Millisecond)
 }
 
 func TestNativeChannelMailboxDisconnectRequiresOriginalKey(t *testing.T) {
