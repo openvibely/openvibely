@@ -535,23 +535,24 @@
     }
     function listEdits() {
       // Leave unchanged members and their verified assignments untouched.
-      const before = new Set(original.map((m) => m.id));
-      const after = new Set(members.map((m) => m.id));
+      const before = new Map(original.map((m) => [m.id, m]));
+      const after = new Map(members.map((m) => [m.id, m]));
       const edits = [];
       for (const [operation, from, to] of [['remove', before, after], ['add', after, before]]) {
-        const delta = [...from].filter((id) => {
+        const delta = [...from.keys()].filter((id) => {
           if (!to.has(id)) return true;
+          const saved = before.get(id);
+          const current = after.get(id);
+          // Compare the final selection independently of explicit sender rechecks.
+          if (senderActors && (saved.run_as || '') !== (current.run_as || '')) return true;
           if (!rebind.has(id)) return false;
-          const saved = original.find(m => m.id === id);
-          const current = members.find(m => m.id === id);
-          if ((saved.run_as || '') !== (current.run_as || '')) return true;
           // GitHub already verified the login on Add. Replacing an identical
           // binding would turn an inherited sender list into an account override.
           if (githubSenders)
             return saved.github_id !== current.github_id || saved.github_scope !== current.github_scope;
           return !refresh.has(id) || operation === 'add';
         }).map((id) =>
-          operation === 'add' && (senderActors || githubSenders) ? members.find((m) => m.id === id) : { id },
+          operation === 'add' && (senderActors || githubSenders) ? after.get(id) : { id },
         );
         if (delta.length) {
           const edit = { ids: [a.id], field: key, op: operation, members: delta };
@@ -719,11 +720,11 @@
               binding.setAttribute('aria-label', name);
               row.append('Run as', binding);
             } else {
-              if (githubSenders || (managedX && !multi && original.some((old) => old.id === m.id) && !rebind.has(m.id))) actor.required = false;
+              const savedX = managedX && !rebind.has(m.id) && original.find(old => old.id === m.id);
+              if (githubSenders || savedX) actor.required = false;
               actor.onchange = () => {
-                if (managedX) actor.required = true;
+                if (managedX) actor.required = !savedX || !!savedX.run_as;
                 m.run_as = actor.value;
-                if (!multi && original.some((old) => old.id === m.id)) rebind.add(m.id);
               };
               row.append('Run as', actor);
             }
