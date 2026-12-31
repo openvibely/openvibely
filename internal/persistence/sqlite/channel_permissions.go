@@ -615,6 +615,19 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			if err := markUnverifiedSenders(ctx, q, project, snap, bindings); err != nil {
 				return err
 			}
+			// A requested identity refresh needs a Save even when the access
+			// list is unchanged. Do not create a policy override or revision.
+			if !save && (managedBot || managedX) {
+				for _, e := range change.Edits {
+					if e.Op == "add" && len(e.RefreshIDs) > 0 {
+						for _, id := range e.IDs {
+							if !slices.Contains(snap.Changed, id) {
+								snap.Changed = append(snap.Changed, id)
+							}
+						}
+					}
+				}
+			}
 			snap.Index()
 			if save && len(audit) > 0 {
 				snap.Revision++
@@ -647,6 +660,11 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 					if err := files.recheckX(ctx, q, project, "", 0, rev+1); err != nil {
 						return err
 					}
+				}
+			}
+			if save && len(change.Edits) > 0 {
+				if err := saveChannelIdentities(ctx, q, provider, p.UserID); err != nil {
+					return err
 				}
 			}
 			out = append(out, snap)

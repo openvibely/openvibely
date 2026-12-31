@@ -396,6 +396,9 @@ func TestBotInstallationPermissionsBrowser(t *testing.T) {
 			checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
  const id='`+id+`';Array.from(root.querySelectorAll('.cp-field')).find(b=>b.textContent.includes('Senders')).click();q('.cp-popup input').value=id;click('Add');
  pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
+ Array.from(root.querySelectorAll('.cp-field')).find(b=>b.textContent.includes('Senders')).click();
+ q('[aria-label="Remove '+id+'"]').click();q('.cp-popup input').value=id;click('Add');pick('Run as for '+id,'local-owner');click('Done');
+ await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
  `)
 			rows, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: provider}}, false)
 			require.NoError(t, err)

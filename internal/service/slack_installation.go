@@ -397,6 +397,7 @@ func (s *SlackService) validateSlackMember(ctx context.Context, field, id string
 				return nil
 			}
 			if err == nil && u.ID == id && u.TeamID == i.team && !u.Deleted && !u.IsBot {
+				channel.CaptureProfile(ctx, u.Name, u.RealName)
 				return nil
 			}
 		}
