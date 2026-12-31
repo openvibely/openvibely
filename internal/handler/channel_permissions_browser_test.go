@@ -483,14 +483,29 @@ func TestBotInstallationPermissionsBrowser(t *testing.T) {
 			policy, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: provider}}, false)
 			require.NoError(t, err)
 			verified := channel.WithVerifiedIdentities(ctx, map[channel.IdentityKey]channel.IdentityProfile{channel.ExternalIdentity(provider, "app", id): {}})
-			_, err = db.Permissions(verified, p.ID, []channel.Changes{{Provider: provider, Version: policy[0].Version}}, true)
+			destination := "inbound.channel"
+			if provider == "telegram" {
+				destination = "inbound.chat"
+			}
+			_, err = db.Permissions(verified, p.ID, []channel.Changes{{Provider: provider, Version: policy[0].Version, Edits: []channel.Edit{
+				{IDs: []string{"bot"}, Field: destination, Op: "replace", Members: []channel.Member{}},
+			}}}, true)
 			require.NoError(t, err)
 			checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
  const id='`+id+`',openSenders=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.textContent.includes('Senders')).click();
  const add=val=>{q('.cp-popup input').value=val;click('Add');};
  const added=()=>q('[aria-label="Run as for '+id+'"]');
- const destination='`+provider+`'==='telegram'?'inbound.chat':'inbound.channel';
- const openDestination=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>JSON.parse(b.dataset.fieldId)[2]===destination).click();
+ const openDestination=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>JSON.parse(b.dataset.fieldId)[2]==='`+destination+`').click();
+ // Reset starts a draft even if no destination has been added in this editor.
+ const fetchBeforeReset=window.fetch, drafts=[];
+ window.fetch=(url,options)=>{
+   if(options?.body) drafts.push(JSON.parse(options.body).changes[0].draft);
+   return fetchBeforeReset(url,options);
+ };
+ openDestination();click('Reset list to default (0)');await wait(()=>!q('[data-save]').hidden);
+ click('Save changes');await wait(()=>q('[data-save]').hidden);
+ assert(drafts.length===2 && drafts[0] && drafts[0]===drafts[1],'reset and Save must share a draft');
+ window.fetch=fetchBeforeReset;
  click('Defaults');openDestination();add('invalid');await wait(()=>q('.cp-popup [role=alert]'));
  assert(q('.cp-popup input').value==='invalid' && !q('[aria-label="Remove invalid"]'),'failed destination staged');
  q('.cp-popup').hidePopover();openSenders();add('invalid');await wait(()=>q('.cp-popup [role=alert]'));
