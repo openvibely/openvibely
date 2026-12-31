@@ -41,7 +41,8 @@ func RouteModel(ctx context.Context, repo persistence.LLMConfigStore, id string)
 	return cfg, nil
 }
 
-// Use the saved rule's source, never an incoming sender, subject or payload.
+// The alert store scopes keys to the project. Use the saved source and model
+// without the account revision, which changes when any sibling rule is edited.
 func (s *AlertService) ReportUnavailableRouteModel(ctx context.Context, project string, account models.ChannelAccess, source, modelID string) {
 	if s == nil {
 		return
@@ -61,7 +62,7 @@ func (s *AlertService) ReportUnavailableRouteModel(ctx context.Context, project 
 		ProjectID: project, Type: models.AlertCustom, Severity: models.SeverityError,
 		Source: account.Provider, Title: "Channel task creation failed",
 		Message:        fmt.Sprintf("%s — The configured model is unavailable. Choose another model or Default in Channels → Routing. Rejected messages will not be replayed automatically.", label),
-		IdempotencyKey: fmt.Sprintf("channel-model:%x:%d", key, account.Revision),
+		IdempotencyKey: fmt.Sprintf("channel-model:%x", key),
 	}
 	if err := s.createOperationalAlert(persistence.WithServerMaintenance(ctx), a, account.Provider, "/alerts"); err != nil {
 		applog.Infof("[channels] could not save model alert project=%s: %v", project, err)
