@@ -399,6 +399,9 @@ func TestDeferredInspectorTabsInChrome(t *testing.T) {
  await finish('schedules','[data-schedule-open]');
  ws.openPanel('computer');
  assert(section('computer').inert&&!calls.includes(a+':computer')&&!connections,'permission bypass');
+ const placeholder=section('computer').querySelector('.toggle-skeleton');
+ assert(!section('computer').querySelector('input')&&getComputedStyle(placeholder).backgroundImage.includes('gradient'),'expected neutral Computer shimmer');
+ const bounds=placeholder.getBoundingClientRect();
  const status=owner.querySelector('[data-computer-permission-status][role=status]');
  assert(status?.textContent&&!status.closest('[inert],[hidden]'),'inaccessible Computer permission status');
  select('schedules');assert(!status.textContent,'permission status left on another tab');
@@ -409,6 +412,8 @@ func TestDeferredInspectorTabsInChrome(t *testing.T) {
  assert(!section('computer').offsetHeight&&!section('computer').querySelector('[data-computer-task]')&&!connections,'revoked viewer');
  permission(true);select('computer');check('computer','Chrome permissions');
  await finish('computer','[data-computer-task="'+a+'"]');
+ const toggle=section('computer').querySelector('[data-task-computer-toggle]').getBoundingClientRect();
+ assert(bounds.width===toggle.width&&bounds.height===toggle.height&&!section('computer').querySelector('.toggle-skeleton'),'Computer toggle size changed');
  select('chaining');check('chaining','Follow-up task');
  await wait(()=>section('chaining').textContent.includes('Retry'));
  section('chaining').querySelector('button').click();check('chaining','Follow-up task');

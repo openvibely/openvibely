@@ -133,7 +133,7 @@ func taskInspectorTemplates() templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "</div></template><template id=\"ov-inspector-computer\"><span role=\"status\" class=\"sr-only\">Loading computer…</span><div inert class=\"flex flex-col gap-2 text-sm\"><h3 class=\"text-sm font-semibold\">Computer</h3><label class=\"flex items-center gap-3 text-sm\"><input type=\"checkbox\" disabled class=\"toggle toggle-sm toggle-primary shrink-0\">Use computer for this task</label><div class=\"inspector-section\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "</div></template><template id=\"ov-inspector-computer\"><span role=\"status\" class=\"sr-only\">Loading computer…</span><div inert class=\"flex flex-col gap-2 text-sm\"><h3 class=\"text-sm font-semibold\">Computer</h3><div class=\"flex items-center gap-3 text-sm\"><span class=\"toggle-skeleton w-8 h-5 shrink-0\"></span>Use computer for this task</div><div class=\"inspector-section\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
