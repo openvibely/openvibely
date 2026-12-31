@@ -55,13 +55,25 @@ func (h *Handler) channelAccess(c echo.Context) error {
 					}
 					r.Source = source
 					seen[source] = true
-					if reflect.DeepEqual(saved[routeKey{a.ID, source}], *r) {
+					previous := saved[routeKey{a.ID, source}]
+					if reflect.DeepEqual(previous, *r) {
 						continue
 					}
 					if err := service.ValidateChannelRouteSource(a.Provider, source); err != nil {
 						return echo.NewHTTPError(400, err.Error())
 					}
+					// Only a saved rule or the project's verified parent can supply a URL.
+					// Off and Chat may retain a pending Git edit without validating the task.
+					choice := r.AutoPRTarget
+					r.AutoPRTarget = ""
 					if r.Destination != "task" {
+						r.Defaults.AutoPRTargetURL = nil
+						if r.Auto == models.GitCreatePR {
+							r.Defaults.AutoPRTargetURL, err = h.resolveAutoPRTarget(ctx, project, choice, previous.Defaults.AutoPRTargetURL)
+							if err != nil {
+								return echo.NewHTTPError(400, err.Error())
+							}
+						}
 						continue
 					}
 					if r.Priority < 1 || r.Priority > 4 || a.Provider != "webhook" && (r.Defaults.Swarm != nil || r.Defaults.DelegateWorkers) {
@@ -73,8 +85,8 @@ func (h *Handler) channelAccess(c echo.Context) error {
 					if err = h.validateWebhookModel(ctx, r.Defaults.AgentID); err != nil {
 						return echo.NewHTTPError(400, "Choose an available model")
 					}
-					w := models.WebhookEndpoint{ProjectID: project}
-					if err = h.applyWebhookEndpointForm(ctx, &w, webhookEndpointForm{AgentDefinitionID: r.Agent, TaskDefaults: r.Defaults, GitAutoAction: r.Auto, MergeTargetBranch: r.Branch}); err != nil {
+					w := models.WebhookEndpoint{ProjectID: project, TaskDefaults: previous.Defaults}
+					if err = h.applyWebhookEndpointForm(ctx, &w, webhookEndpointForm{AgentDefinitionID: r.Agent, TaskDefaults: r.Defaults, GitAutoAction: r.Auto, AutoPRTarget: choice, MergeTargetBranch: r.Branch}); err != nil {
 						return echo.NewHTTPError(400, err.Error())
 					}
 					r.Defaults, r.Auto, r.Branch = w.TaskDefaults, w.GitAutoAction, w.MergeTargetBranch

@@ -246,6 +246,9 @@ func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channe
 			return failed(err)
 		}
 		task := &models.Task{Title: title, Prompt: prompt, ProjectID: opts.ProjectID, Priority: rule.Priority, Category: d.Category, Tag: d.Tag, CreatedVia: opts.Source, GitAutoAction: rule.Auto, GitAutoTrigger: d.GitAutoTrigger, MergeTargetBranch: rule.Branch}
+		if rule.Auto == models.GitCreatePR {
+			task.AutoPRTargetURL = d.AutoPRTargetURL
+		}
 		if rule.Agent != "" {
 			task.AgentDefinitionID = &rule.Agent
 		}

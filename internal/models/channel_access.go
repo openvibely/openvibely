@@ -16,6 +16,8 @@ type ChannelRule struct {
 	Agent                       string
 	Defaults                    WebhookTaskDefaults
 	Auto, Branch                string
+	// An explicit picker edit. Only the resolved TaskDefaults value is persisted.
+	AutoPRTarget string `json:"AutoPRTarget,omitempty"`
 }
 
 func (r ChannelRule) Apply(w *WebhookEndpoint) {

@@ -49,6 +49,8 @@ For example, to turn Slack bug reports into tasks while keeping other conversati
 
 Slack, Discord and Telegram support rules for individual channels or chats. Email, X and webhooks each have one rule per account in each project. For automatic Git actions, open **Git** on a Task row, choose **Auto-merge** or **Create PR**, then select the trigger and target branch. Git automation starts **Off** for new routes.
 
+For **Create PR**, choose a **Repository**. **Project default** follows Project Settings when each task publishes. **Project repository** always targets the project itself. For a fork, you can select the upstream parent reported by GitHub. The task branch stays on the fork. Changing a rule's priority or branch preserves its repository selection.
+
 When a webhook attempts delivery to multiple projects, HTTP 202 means at least one task was created. Check both counts in the response. For example, `{"accepted":1,"failed":1}` means one project created a task and another failed. Open **Alerts** in the affected project to check the reason. Replaying the whole request can duplicate tasks in projects that already succeeded. The **Test** action in Connections also shows both counts.
 
 ## Provider checklist

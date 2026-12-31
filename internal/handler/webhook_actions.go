@@ -95,11 +95,8 @@ var actWebhookTest = defineAction("webhook.test", ownWebhookMutation, func(h *Ha
 		return nil, statusErr(http.StatusNotFound, "webhook not found")
 	}
 
-	// Synthetic deliveries must not trigger automatic merges or pull requests.
-	testEndpoint := *endpoint
-	testEndpoint.GitAutoAction = models.GitOff
 	testPayload := `{"event_type":"test","summary":"Test webhook event","source":"openvibely_test"}`
-	task, err := h.createWebhookTaskFromEndpoint(ctx, &testEndpoint, "test", "Test webhook event", testPayload)
+	task, err := h.createWebhookTaskFromEndpoint(ctx, endpoint, webhookEvent{eventType: "test", summary: "Test webhook event", raw: testPayload, synthetic: true})
 	if err != nil {
 		return nil, statusErr(http.StatusInternalServerError, "failed to create test task: "+err.Error())
 	}
