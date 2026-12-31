@@ -1188,8 +1188,15 @@ templ TaskListPanel(currentProjectID string) {
 				hoverCard.replaceChildren();
 				var head = document.createElement('div'); head.className = 'task-list-hovercard-head';
 				var icon = row.querySelector('[data-task-state-icon]');
-				if (icon) head.appendChild(icon.cloneNode(true));
-				var title = document.createElement('strong'); title.textContent = row.getAttribute('data-task-list-title') || '';
+				if (icon) {
+					var iconWrap = document.createElement('span');
+					iconWrap.className = 'task-list-hovercard-icon';
+					iconWrap.appendChild(icon.cloneNode(true));
+					head.appendChild(iconWrap);
+				}
+				var title = document.createElement('strong');
+				var titleEl = row.querySelector('.task-list-title');
+				title.textContent = (titleEl ? titleEl.textContent : row.getAttribute('data-task-list-title')) || '';
 				head.appendChild(title);
                 row.setAttribute('data-peek', '');
                 var group = row.closest('[data-task-list-group]').dataset.taskListGroup;
@@ -1201,7 +1208,7 @@ templ TaskListPanel(currentProjectID string) {
                 button.setAttribute('aria-label', button.title);
                 button.setAttribute('aria-pressed', String(pinned));
                 button.dataset.togglePin = row.dataset.taskListRow;
-                button.textContent = pinned ? '★' : '☆';
+                button.innerHTML = '<svg class="task-list-hovercard-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>';
                 head.appendChild(button);
 				hoverCard.appendChild(head);
 				var prompt = row.querySelector('template[data-task-list-prompt]');
@@ -1210,9 +1217,27 @@ templ TaskListPanel(currentProjectID string) {
 					hoverCard.appendChild(p);
 				}
 				var meta = document.createElement('div'); meta.className = 'task-list-hovercard-meta';
+				var metaLeft = document.createElement('span'); metaLeft.className = 'task-list-hovercard-meta-left';
 				var state = icon ? (icon.getAttribute('aria-label') || '').replace(/^Task state:\s*/, '') : '';
 				const age = row.dataset.taskUpdated ? window.openVibelyTasks.age(Number(row.dataset.taskUpdated)) : row.dataset.taskListAge;
-                meta.textContent = (state ? state + ' · ' : '') + 'Updated ' + (age || '') + (age === 'now' ? '' : ' ago');
+                var ageText = age ? (age === 'now' ? 'now' : age + ' ago') : '';
+                metaLeft.textContent = state && ageText ? state + ' · ' + ageText : (state || ageText);
+                meta.appendChild(metaLeft);
+                var projectBadge = row.querySelector('[data-task-list-project]');
+                var machineBadge = row.querySelector('.task-machine-badge');
+                var projectLabel = projectBadge ? projectBadge.textContent.trim() : '';
+                var machineLabel = machineBadge ? (machineBadge.getAttribute('aria-label') || machineBadge.dataset.tip || '').trim() : '';
+                var sourceLabel = projectLabel && machineLabel ? projectLabel + ' · ' + machineLabel : (projectLabel || machineLabel);
+                if (sourceLabel) {
+                    var metaRight = document.createElement('span');
+                    metaRight.className = 'task-list-hovercard-meta-right';
+                    var machineIcon = machineBadge && machineBadge.querySelector('svg');
+                    if (machineIcon) metaRight.appendChild(machineIcon.cloneNode(true));
+                    var labelSpan = document.createElement('span');
+                    labelSpan.textContent = sourceLabel;
+                    metaRight.appendChild(labelSpan);
+                    meta.appendChild(metaRight);
+                }
 				hoverCard.appendChild(meta);
 				hoverCard.hidden = false;
 				var r = row.getBoundingClientRect(), panelRect = panel.getBoundingClientRect();
