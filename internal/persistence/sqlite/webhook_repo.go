@@ -57,7 +57,10 @@ func scanWebhookEndpoint(row interface{ Scan(dest ...any) error }) (*models.Webh
 	return &w, nil
 }
 
-const webhookColumns = `id, coalesce(project_id,''), name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id`
+const webhookColumns = `id, coalesce(project_id,''), name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at,
+ coalesce((SELECT a.webhook_actor FROM channel_assignments a WHERE a.project_id=webhook_endpoints.project_id
+ AND a.connection_id='legacy:webhook:'||webhook_endpoints.id AND a.active),''),
+ git_auto_action, merge_target_branch, task_defaults, agent_definition_id`
 const webhookCardColumns = `id, project_id, name, enabled, path_token, default_priority, created_at, updated_at`
 
 func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) error {
@@ -101,16 +104,20 @@ func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) err
 			}
 		}
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO webhook_endpoints (project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO webhook_endpoints (project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, git_auto_action, merge_target_branch, task_defaults, agent_definition_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 RETURNING id, created_at, updated_at`,
 			w.ProjectID, w.Name, enabled, w.PathToken, w.Secret,
-			w.SystemInstructions, w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.RunAsUserID, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.AgentDefinitionID,
+			w.SystemInstructions, w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.AgentDefinitionID,
 		).Scan(&w.ID, &w.CreatedAt, &w.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("creating webhook endpoint: %w", err)
 		}
 		if w.RunAsUserID != "" {
+			// The project endpoint insert trigger created this grant in the same transaction.
+			if err := channelChange(tx.ExecContext(ctx, `UPDATE channel_assignments SET webhook_actor=? WHERE project_id=? AND connection_id=? AND active`, w.RunAsUserID, w.ProjectID, "legacy:webhook:"+w.ID)); err != nil {
+				return err
+			}
 			return projectAudit(ctx, tx, w.ProjectID, w.RunAsUserID, "webhook.run_as", w.ID, `{}`)
 		}
 		return nil
