@@ -57,6 +57,7 @@ type DiscoveredModel struct {
 	SupportsStructuredOutputs *bool              `json:"supports_structured_outputs,omitempty"`
 	SupportsParallelTools     *bool              `json:"supports_parallel_tools,omitempty"`
 	Lifecycle                 string             `json:"lifecycle,omitempty"`
+	RetirementID              string             `json:"retirement_id,omitempty"` // Local to one continuous retirement in saved model metadata.
 	MinimumClientVersion      string             `json:"minimum_client_version,omitempty"`
 }
 
