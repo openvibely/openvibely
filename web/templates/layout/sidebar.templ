@@ -1269,6 +1269,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				<li>
 					<a
 						data-nav-base="/chat"
+						aria-label="Chat"
 						href={ templ.SafeURL(fmt.Sprintf("/chat?project_id=%s", currentProjectID)) }
 						hx-get={ fmt.Sprintf("/chat?project_id=%s", currentProjectID) }
 						hx-target="#main-content"
@@ -1284,6 +1285,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				<li>
 					<a
 						data-nav-base="/tasks"
+						aria-label="Tasks"
 						href={ templ.SafeURL(fmt.Sprintf("/tasks?project_id=%s", currentProjectID)) }
 						hx-get={ fmt.Sprintf("/tasks?project_id=%s", currentProjectID) }
 						hx-target="#main-content"
@@ -1298,6 +1300,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 					<li>
 						<a
 							data-nav-base="/automations"
+							aria-label="Automations"
 							href={ templ.SafeURL(fmt.Sprintf("/automations?project_id=%s", currentProjectID)) }
 							hx-get={ fmt.Sprintf("/automations?project_id=%s", currentProjectID) }
 							hx-target="#main-content"
@@ -1310,6 +1313,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 					</li>					<li>
 						<a
 							data-nav-base="/schedule"
+							aria-label="Schedule"
 						href={ templ.SafeURL(fmt.Sprintf("/schedule?project_id=%s", currentProjectID)) }
 						hx-get={ fmt.Sprintf("/schedule?project_id=%s", currentProjectID) }
 						hx-target="#main-content"

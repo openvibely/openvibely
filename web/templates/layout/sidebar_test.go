@@ -294,9 +294,10 @@ func TestSidebar_NavigationHeadingHiddenAndLinksPreserved(t *testing.T) {
 		}
 	}
 	requiredLinks := []string{
-		`data-nav-base="/chat"`,
-		`data-nav-base="/tasks"`,
-		`data-nav-base="/schedule"`,
+		`data-nav-base="/chat" aria-label="Chat"`,
+		`data-nav-base="/tasks" aria-label="Tasks"`,
+		`data-nav-base="/automations" aria-label="Automations"`,
+		`data-nav-base="/schedule" aria-label="Schedule"`,
 		`data-nav-base="/upcoming"`,
 		`data-nav-base="/history"`,
 		`data-nav-base="/analytics"`,
