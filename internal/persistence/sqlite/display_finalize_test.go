@@ -12,6 +12,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCompleteThinkingParagraphWithLoneBacktick(t *testing.T) {
+	_, repo, owner := conversationTestRepo(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	const raw = "[Thinking]\nCheck the ` character.\n\n[/Thinking]\nRun `go test`."
+	require.NoError(t, repo.Complete(ctx, owner.ExecutionID, models.ExecCompleted, raw, "", 0, 0))
+
+	execution, err := repo.GetByID(ctx, owner.ExecutionID)
+	require.NoError(t, err)
+	require.Equal(t, raw, execution.Output)
+	page, err := repo.ReadConversationPage(ctx, owner, models.ConversationDisplay, 0, -1, "", 10)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2)
+	want := []transcript.DisplayItem{
+		{Type: "thinking", Prefix: "[Thinking]\n", Text: "Check the ` character.\n\n", Suffix: "[/Thinking]\n", Complete: true},
+		{Type: "text", Text: "Run `go test`.", Complete: true},
+	}
+	for i, record := range page.Items {
+		var got transcript.DisplayItem
+		require.NoError(t, json.Unmarshal(record.Payload, &got))
+		require.Equal(t, want[i], got)
+	}
+}
+
 func TestFinalizeOutputThinkingCodeClosers(t *testing.T) {
 	for _, newline := range []string{"\n", "\r\n"} {
 		for _, fence := range []string{"~~~", "```"} {
