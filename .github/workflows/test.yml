@@ -178,7 +178,7 @@ jobs:
       - name: Run unit tests with coverage
         env:
           OPENVIBELY_SKIP_BROWSER_TESTS: "1"
-        run: go test ./... -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
+        run: go test ./... -skip '^TestBrowser(Functional|Performance)_' -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
 
       - name: Compile and test the Linux GTK3 desktop path
         run: go test -tags gtk3 ./cmd/desktop -count=1 -timeout 120s
