@@ -247,7 +247,7 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 			FormID: "task-thread-form", InputID: "task-message-input",
 			PostEndpoint: newTaskPostURL(ctx, project.ID),
 			TargetID:     "main-content", DiscardDraftOnLeave: true, SelectedAgentID: "default", RememberTaskModel: true, TaskModelUnknown: true, DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
-			ProjectServerOnly:   models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)),
+			ProjectServerOnly:   layout.WorkspaceProjectID(ctx, project.ID) != models.AllProjectsID,
 			DestinationScope:    layout.WorkspaceProjectID(ctx, project.ID),
 			ProjectSetupID:      layout.WorkspaceProjectID(ctx, project.ID),
 			ProjectDestinations: newTaskProjectDestinations(ctx, project),
