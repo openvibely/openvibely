@@ -108,6 +108,16 @@ func TestLiveTasksPaneInspectorSettings(t *testing.T) {
 	require.Equal(t, models.GitCreatePR, fields["git_auto_action"])
 	require.Equal(t, models.GitGoal, fields["git_auto_trigger"])
 	require.Equal(t, "release", fields["merge_target_branch"])
+	require.Equal(t, "inherit", fields["auto_pr_target"])
+	require.NoError(t, tc.taskRepo.UpdateDetailProperty(actor, task.ID, "auto_pr_target", ""))
+	fields = client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.Equal(t, "project", fields["auto_pr_target"])
+	for _, parent := range []string{"https://github.com/team/original", "https://github.com/team/renamed"} {
+		require.NoError(t, tc.taskRepo.UpdateDetailProperty(actor, task.ID, "auto_pr_target", parent))
+		fields = client.next(t, "pane", "task_inspector").Data.(map[string]any)
+		require.Equal(t, "upstream", fields["auto_pr_target"])
+		require.Equal(t, parent, fields["auto_pr_target_url"])
+	}
 
 	task.Prompt = "Review [Tab expansion](ov://task/task_123)"
 	task.GitAutoAction, task.GitAutoTrigger, task.MergeTargetBranch = models.GitOff, models.GitCompletion, ""

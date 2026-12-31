@@ -612,6 +612,28 @@ func TestBrowserFunctional_ChangesSplitActionLinkedPRPrecedence(t *testing.T) {
 	})
 }
 
+func TestBrowserFunctional_ChangesSplitActionLinkedPRNewTarget(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	task := &models.Task{ID: "layer-task", Status: models.StatusCompleted, WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending}
+	pr := &models.TaskPullRequest{PRNumber: 42, PRURL: "https://github.com/upstream/repo/pull/42", PRState: "open", BaseBranch: "main"}
+	server := worktreeActionsFixtureWithPR(t, "", nil, task, pr, nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "linked-pr-target", func(b *composerFocusCDP) {
+		b.waitFor("latest PR visible", `String(document.querySelector('#composer-changes-action [data-linked-pr-action][aria-disabled="false"]')?.checkVisibility())`, "true")
+		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
+		b.click(`#composer-changes-target-repo`)
+		b.click(`.ov-changes-options:popover-open button[value="https://github.com/me/repo"]`)
+		b.click(`#composer-changes-target-branch`)
+		b.waitFor("branches available after linking", `String(!!document.querySelector('.ov-changes-options:popover-open button[value="develop"]'))`, "true")
+		b.click(`.ov-changes-options:popover-open button[value="develop"]`)
+		b.clickMenuBackdrop(`#composer-changes-action [data-changes-settings-toggle]`)
+		b.waitFor("create action for the selected destination", `String(document.querySelector('#composer-changes-action [data-changes-primary][aria-disabled="false"]:not([hidden])')?.textContent==='Create PR')`, "true")
+		b.evaluate(`document.addEventListener('htmx:afterRequest',()=>fetch('/fixture-state').then(r=>r.json()).then(s=>window.actionState=s));'ok'`)
+		b.click(`#composer-changes-action [data-changes-primary]`)
+		b.waitFor("manual PR sent to fork", `String(window.actionState?.actions.length===1&&window.actionState.actions[0].base==='develop'&&window.actionState.actions[0].target_repo==='https://github.com/me/repo')`, "true")
+	})
+}
+
 func TestBrowserFunctional_ChangesSplitActionLinkedPRNavigation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{ID: "layer-task", Status: models.StatusCompleted, WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending}

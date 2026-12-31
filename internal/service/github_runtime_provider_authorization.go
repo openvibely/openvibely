@@ -142,3 +142,26 @@ func (p *authorizedGitHubRuntimeProvider) ValidatePublicationRepository(ctx cont
 	}
 	return fmt.Errorf("GitHub integration cannot verify the publication fork")
 }
+
+// Forward read-only PR target checks through the runtime guard. Publication
+// and PR mutations still go through the authorization checks above.
+func (p *authorizedGitHubRuntimeProvider) RepositoryOptions(ctx context.Context, repo *GitHubRepoRef) (*GitHubRepositoryOptions, error) {
+	if provider, ok := p.GitHubIssueRuntimeProvider.(pullRequestRepositoryReader); ok {
+		return provider.RepositoryOptions(ctx, repo)
+	}
+	return nil, fmt.Errorf("GitHub integration cannot verify the upstream repository")
+}
+
+func (p *authorizedGitHubRuntimeProvider) ValidatePullRequestBase(ctx context.Context, repo *GitHubRepoRef, base string) error {
+	if provider, ok := p.GitHubIssueRuntimeProvider.(pullRequestBaseValidator); ok {
+		return provider.ValidatePullRequestBase(ctx, repo, base)
+	}
+	return fmt.Errorf("GitHub integration cannot verify the target branch")
+}
+
+func (p *authorizedGitHubRuntimeProvider) FindPullRequestForTarget(ctx context.Context, repo *GitHubRepoRef, head, headRepo, base string) (*GitHubPullRequest, error) {
+	if provider, ok := p.GitHubIssueRuntimeProvider.(pullRequestTargetFinder); ok {
+		return provider.FindPullRequestForTarget(ctx, repo, head, headRepo, base)
+	}
+	return p.FindPullRequestByBranch(ctx, repo, head)
+}

@@ -1302,10 +1302,6 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 	if opts.AutomationRepo == nil || task == nil || result == nil || result.PullRequest == nil {
 		return nil
 	}
-	automationContext, err := opts.AutomationRepo.ContextForTask(ctx, opts.ProjectID, task.ID)
-	if err != nil || len(automationContext.Bindings) == 0 {
-		return err
-	}
 	// A reused PR can belong to upstream even though the project and source
 	// issue belong to the fork. Match status reconciliation's repository identity
 	// without changing the source issue's repository below.
@@ -1317,51 +1313,150 @@ func recordGitHubPullRequestOpened(ctx context.Context, opts githubIssueRuntimeO
 	if err != nil {
 		return fmt.Errorf("resolving automation pull request repository: %w", err)
 	}
-	prResourceID := githubPullRequestResourceID(prRepo, result.PullRequest.Number)
+	return recordGitHubPullRequestReview(ctx, opts, repo, task, req, githubPullRequestResourceID(prRepo, result.PullRequest.Number), result.PullRequest.HeadSHA, "")
+}
+
+func resumeGitHubPullRequestReview(ctx context.Context, opts githubIssueRuntimeOptions, project *models.Project, task *models.Task, automationID string, req GitHubIssueActionRequest, record *models.TaskPullRequest) error {
+	resourceID := record.ReusedReviewID
+	if resourceID == "" && !IsOpenPullRequestState(record.PRState) {
+		return nil
+	}
+	repo, err := resolveAutomationProjectGitHubRepository(ctx, opts.GitHub, project)
+	if err != nil {
+		return errors.New("Could not verify the workflow repository.")
+	}
+	if resourceID == "" {
+		// Resume the saved publication even if the project's default changed since the push.
+		target, err := TaskPullRequestTarget(record.PRURL, record.PRNumber, repo)
+		if err != nil {
+			return errors.New("Could not verify the linked PR repository.")
+		}
+		resourceID = githubPullRequestResourceID(target, record.PRNumber)
+	}
+	tracked, err := opts.AutomationRepo.HasPullRequestReview(ctx, project.ID, automationID, task.ID, resourceID)
+	if err != nil {
+		return errors.New("Could not check workflow PR tracking.")
+	}
+	if tracked {
+		return nil
+	}
+	if err := recordGitHubPullRequestReview(ctx, opts, repo, task, req, resourceID, record.PublishedHeadSHA, ""); err != nil {
+		return errors.New("Could not record the PR for human review.")
+	}
+	// A graph edit can remove the binding before the review is recorded.
+	tracked, err = opts.AutomationRepo.HasPullRequestReview(ctx, project.ID, automationID, task.ID, resourceID)
+	if err != nil || !tracked {
+		return errors.New("Could not verify workflow PR tracking.")
+	}
+	return nil
+}
+
+// Manual publication moves the current issue's review without changing the
+// task's automatic destination or adding a closing reference to the manual PR.
+func (s *AutomationGraphService) recordManualPullRequestReview(ctx context.Context, task *models.Task, source, target *GitHubRepoRef, pr *GitHubPullRequest) error {
+	issue, err := s.GitHubIssueTaskProvenance(ctx, task.ProjectID, task.ID)
+	if err != nil || issue == nil {
+		return err
+	}
+	n := githubIssueFromCanonicalResource(issue.IssueResourceID).Number
+	if n <= 0 || !strings.EqualFold(issue.IssueResourceID, githubIssueResourceID(source, n)) {
+		return errors.New("the workflow issue does not belong to the project repository")
+	}
+	opts := githubIssueRuntimeOptions{ProjectID: task.ProjectID, AutomationRepo: s.repo}
+	return recordGitHubPullRequestReview(ctx, opts, source, task, GitHubIssueActionRequest{IssueNumber: n}, githubPullRequestResourceID(target, pr.Number), pr.HeadSHA, issue.AutomationID)
+}
+
+func recordGitHubPullRequestReview(ctx context.Context, opts githubIssueRuntimeOptions, repo *GitHubRepoRef, task *models.Task, req GitHubIssueActionRequest, prResourceID, headSHA, manualAutomationID string) error {
+	automationContext, err := opts.AutomationRepo.ContextForTask(ctx, opts.ProjectID, task.ID)
+	if err != nil || len(automationContext.Bindings) == 0 {
+		return err
+	}
+	// A manual choice can move review without changing View PR. Record the
+	// shared branch commit so a retry can recognize an already reviewed push.
+	metadata, err := json.Marshal(struct {
+		PublishedHeadSHA string `json:"published_head_sha,omitempty"`
+	}{PublishedHeadSHA: headSHA})
+	if err != nil {
+		return err
+	}
+	// An explicit user action has no execution ID. Give it a distinct review
+	// so a pending status check for an earlier publication cannot override it.
+	reviewKey := prResourceID + ":review"
+	if manualAutomationID != "" {
+		reviewKey += ":manual:" + persistence.NewID()
+	} else if opts.ExecutionID != "" {
+		reviewKey += ":" + opts.ExecutionID
+	}
 	for _, sourceBinding := range automationContext.Bindings {
+		if manualAutomationID != "" && sourceBinding.AutomationID != manualAutomationID {
+			continue
+		}
 		openPRNode, err := opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, sourceBinding.NodeID, "open_pull_request", true)
 		if err != nil {
 			return err
 		}
-		if openPRNode == nil {
-			continue
+		// ContextForTask follows the work item's current position. During review,
+		// the Open PR step is the predecessor, including when a closed PR is replaced.
+		fromImplementation := openPRNode != nil
+		if !fromImplementation {
+			openPRNode, err = opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, sourceBinding.NodeID, "open_pull_request", false)
+			if err != nil {
+				return err
+			}
 		}
-		reviewNode, err := opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, openPRNode.ID, "pull_request_review", true)
+		// Registration can stop after entering Open PR but before entering review.
+		// In that case resume from the current node instead of replaying Open PR.
+		openPRNodeID := sourceBinding.NodeID
+		if openPRNode != nil {
+			openPRNodeID = openPRNode.ID
+		}
+		reviewNode, err := opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, openPRNodeID, "pull_request_review", true)
 		if err != nil {
 			return err
 		}
-		if reviewNode == nil {
+		if reviewNode == nil || (!fromImplementation && openPRNode != nil && reviewNode.ID != sourceBinding.NodeID) {
 			continue
 		}
-		implementationBinding := sourceBinding
-		if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
-			Context: automationContext, Binding: implementationBinding,
-			ActivityKey:  "work-item:" + sourceBinding.WorkItemID + ":implementation-task:" + task.ID,
-			ActivityType: "implementation_task", ActivityStatus: models.AutomationActivityCompleted,
-			Resources: []models.AutomationActivityResource{{ResourceType: "task", ResourceID: task.ID}},
-			EventKey:  "work-item:" + sourceBinding.WorkItemID + ":implementation-completed:" + task.ID,
-			ToNodeID:  sourceBinding.NodeID, Transition: models.AutomationTransitionCompleted,
-		}); err != nil {
-			return err
+		if openPRNode == nil {
+			// Only resume a partially recorded Open PR step, never an unrelated predecessor.
+			predecessor, err := opts.AutomationRepo.GetConnectedNodeByRole(ctx, opts.ProjectID, sourceBinding.AutomationID, sourceBinding.VersionID, reviewNode.ID, "open_pull_request", false)
+			if err != nil {
+				return err
+			}
+			if predecessor == nil || predecessor.ID != sourceBinding.NodeID {
+				continue
+			}
 		}
-		prBinding := implementationBinding
-		prBinding.NodeID = openPRNode.ID
+		prBinding := sourceBinding
+		prBinding.NodeID = openPRNodeID
 		resources := []models.AutomationActivityResource{{ResourceType: "task", ResourceID: task.ID}, {ResourceType: "pull_request", ResourceID: prResourceID}}
 		if req.IssueNumber > 0 {
 			resources = append(resources, models.AutomationActivityResource{ResourceType: "github_issue", ResourceID: githubIssueResourceID(repo, req.IssueNumber)})
 		}
-		if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
-			Context: automationContext, Binding: prBinding,
-			ActivityKey: prResourceID + ":open", ActivityType: "open_pull_request", ActivityStatus: models.AutomationActivityCompleted,
-			Resources: resources, EventKey: prResourceID + ":opened", FromNodeID: sourceBinding.NodeID,
-			ToNodeID: openPRNode.ID, Transition: models.AutomationTransitionEntered,
-		}); err != nil {
-			return err
+		if fromImplementation {
+			if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
+				Context: automationContext, Binding: sourceBinding,
+				ActivityKey:  "work-item:" + sourceBinding.WorkItemID + ":implementation-task:" + task.ID,
+				ActivityType: "implementation_task", ActivityStatus: models.AutomationActivityCompleted,
+				Resources: []models.AutomationActivityResource{{ResourceType: "task", ResourceID: task.ID}},
+				EventKey:  "work-item:" + sourceBinding.WorkItemID + ":implementation-completed:" + task.ID,
+				ToNodeID:  sourceBinding.NodeID, Transition: models.AutomationTransitionCompleted,
+			}); err != nil {
+				return err
+			}
+			if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
+				Context: automationContext, Binding: prBinding,
+				ActivityKey: prResourceID + ":open", ActivityType: "open_pull_request", ActivityStatus: models.AutomationActivityCompleted,
+				Resources: resources, EventKey: prResourceID + ":opened", FromNodeID: sourceBinding.NodeID,
+				ToNodeID: openPRNodeID, Transition: models.AutomationTransitionEntered,
+			}); err != nil {
+				return err
+			}
 		}
 		if _, _, err := opts.AutomationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
 			Context: automationContext, Binding: prBinding,
 			ActivityKey: prResourceID + ":open", ActivityType: "open_pull_request", ActivityStatus: models.AutomationActivityCompleted,
-			Resources: resources, EventKey: prResourceID + ":review", FromNodeID: openPRNode.ID,
+			Resources: resources, EventKey: reviewKey, FromNodeID: openPRNodeID, MetadataJSON: string(metadata),
 			ToNodeID: reviewNode.ID, Transition: models.AutomationTransitionWaiting,
 		}); err != nil {
 			return err

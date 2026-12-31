@@ -1694,6 +1694,25 @@ func (r *AutomationRepo) RecordProjectionEvent(ctx context.Context, in persisten
 		return nil, nil, err
 	}
 	defer finishImmediate()
+	// A replacement PR can take over review while GitHub is answering. Check
+	// under the write lock before recording any activity or transition.
+	if in.ActivityType == "pull_request_state" {
+		reviewKey, err := currentAutomationPullRequestReview(ctx, conn, in)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if reviewKey != in.ExpectedReviewKey {
+			return nil, nil, nil // The same PR was published again during the refresh.
+		}
+		// Auto-PR records a review key per execution. A reopened PR can close
+		// again, but repeated checks of one review must count only once.
+		if in.Transition == models.AutomationTransitionFailed && reviewKey != "" {
+			in.EventKey = reviewKey + ":closed"
+		}
+	}
 	// Discovery admits new work after a provider read; it is not an outcome
 	// receipt for an already-dispatched mutation.
 	if in.ActivityType == "discover_assigned_issue" {
@@ -2997,32 +3016,79 @@ func (r *AutomationRepo) ReleaseExternalActivityReservation(ctx context.Context,
 	})
 }
 
-func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, projectID, automationID string, limit int) ([]models.TaskPullRequest, error) {
-	if limit <= 0 || limit > 20 {
-		limit = 20
-	}
-	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT pr.id, pr.task_id, pr.pr_number, pr.pr_url, pr.pr_state, pr.published_head_sha,
-		pr.needs_republish, pr.issue_number, pr.issue_url, pr.created_at, pr.updated_at
-		FROM task_pull_requests pr
+// Use the same review selection for polling and for committing the result.
+const automationPullRequestFromSQL = `FROM task_pull_requests pr
 		JOIN tasks t ON t.id = pr.task_id
-		WHERE t.project_id = ? AND EXISTS (
-			SELECT 1 FROM automation_activities a
+		JOIN automation_activity_resources workflow ON workflow.id = (
+			SELECT pull_resource.id FROM automation_activities a
 			JOIN automation_activity_resources task_resource ON task_resource.activity_id = a.id
 				AND task_resource.resource_type = 'task' AND task_resource.resource_id = pr.task_id
 			JOIN automation_activity_resources pull_resource ON pull_resource.activity_id = a.id
 				AND pull_resource.resource_type = 'pull_request'
-			WHERE a.project_id = ? AND a.automation_id = ?
+			LEFT JOIN automation_transitions review ON review.work_item_id = a.work_item_id
+				AND review.activity_id = a.id AND review.state = 'waiting'
+			WHERE a.project_id = t.project_id AND a.automation_id = ?
+			ORDER BY (a.activity_type = 'open_pull_request') DESC, review.rowid DESC, a.started_at DESC, a.rowid DESC LIMIT 1
 		)
-		ORDER BY pr.updated_at, pr.id LIMIT ?`, projectID, projectID, automationID, limit)
+		JOIN automation_activities activity ON activity.id = workflow.activity_id
+		LEFT JOIN automation_transitions review ON review.rowid = (
+			SELECT rowid FROM automation_transitions
+			WHERE work_item_id = activity.work_item_id AND activity_id = activity.id AND state = 'waiting'
+			ORDER BY rowid DESC LIMIT 1
+		)`
+
+func currentAutomationPullRequestReview(ctx context.Context, exec sqlExecutor, in persistence.AutomationProjectionEvent) (string, error) {
+	var taskID, pullID string
+	for _, resource := range in.Resources {
+		switch resource.ResourceType {
+		case "task":
+			taskID = resource.ResourceID
+		case "pull_request":
+			pullID = resource.ResourceID
+		}
+	}
+	var reviewKey string
+	err := exec.QueryRowContext(ctx, `SELECT COALESCE(review.event_key, '') `+automationPullRequestFromSQL+`
+		WHERE t.project_id = ? AND pr.task_id = ? AND workflow.resource_id = ? COLLATE NOCASE
+			AND (review.rowid IS NULL OR review.work_item_id = ?)`,
+		in.Binding.AutomationID, in.Context.ProjectID, taskID, pullID, in.Binding.WorkItemID).Scan(&reviewKey)
+	return reviewKey, err
+}
+
+// Once the latest publication reached review, an unchanged retry must preserve
+// that decision even if the selected PR has since been merged or closed.
+// Older reviews lack a commit, so retain explicit choices and active reviews.
+func (r *AutomationRepo) HasPullRequestReview(ctx context.Context, projectID, automationID, taskID, resourceID string) (bool, error) {
+	var tracked bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 `+automationPullRequestFromSQL+`
+		LEFT JOIN automation_work_item_positions pos ON pos.work_item_id = review.work_item_id
+			AND pos.node_id = review.to_node_id AND pos.state = 'waiting'
+		WHERE t.project_id = ? AND pr.task_id = ? AND activity.activity_type = 'open_pull_request'
+			AND COALESCE(json_extract(review.metadata_json, '$.published_head_sha') = pr.published_head_sha,
+				review.event_key GLOB '*:review:manual:*' OR (pos.node_id IS NOT NULL AND workflow.resource_id = ? COLLATE NOCASE)))`,
+		automationID, projectID, taskID, resourceID).Scan(&tracked)
+	return tracked, err
+}
+
+func (r *AutomationRepo) ListAutomationPullRequests(ctx context.Context, projectID, automationID string, limit int) ([]models.AutomationPullRequest, error) {
+	if limit <= 0 || limit > 20 {
+		limit = 20
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT pr.id, pr.task_id, pr.pr_number, pr.pr_url, pr.pr_state, pr.published_head_sha,
+		pr.needs_republish, pr.issue_number, pr.issue_url, pr.created_at, pr.updated_at, workflow.resource_id, COALESCE(review.event_key, '')
+		`+automationPullRequestFromSQL+`
+		WHERE t.project_id = ?
+		ORDER BY pr.updated_at, pr.id LIMIT ?`, automationID, projectID, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var result []models.TaskPullRequest
+	var result []models.AutomationPullRequest
 	for rows.Next() {
-		var pull models.TaskPullRequest
+		var pull models.AutomationPullRequest
 		if err := rows.Scan(&pull.ID, &pull.TaskID, &pull.PRNumber, &pull.PRURL, &pull.PRState, &pull.PublishedHeadSHA, &pull.NeedsRepublish,
-			&pull.IssueNumber, &pull.IssueURL, &pull.CreatedAt, &pull.UpdatedAt); err != nil {
+			&pull.IssueNumber, &pull.IssueURL, &pull.CreatedAt, &pull.UpdatedAt, &pull.ResourceID, &pull.ReviewKey); err != nil {
 			return nil, err
 		}
 		result = append(result, pull)

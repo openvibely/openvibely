@@ -53,6 +53,8 @@ type AutomationProjectionEvent struct {
 	EdgeID         string
 	Transition     models.AutomationTransitionState
 	MetadataJSON   string
+
+	ExpectedReviewKey string // Review observed before fetching PR state.
 }
 
 type AutomationGitHubIssueTaskCreation struct {

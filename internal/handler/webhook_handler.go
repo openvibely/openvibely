@@ -91,7 +91,7 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 			return c.NoContent(500)
 		}
 	}
-	result, err := h.deliverWebhookTasks(c.Request().Context(), targets, eventType, summary, string(body))
+	result, err := h.deliverWebhookTasks(c.Request().Context(), targets, webhookEvent{eventType: eventType, summary: summary, raw: string(body)})
 	if errors.Is(err, authz.ErrDenied) {
 		return c.JSON(http.StatusForbidden, map[string]string{"error": "endpoint access revoked"})
 	}
@@ -113,6 +113,11 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 	})
 }
 
+type webhookEvent struct {
+	eventType, summary, raw string
+	synthetic               bool // Only set by the Test buttons, never inferred from a request payload.
+}
+
 type webhookDeliveryResult struct {
 	task          *models.Task // Details for the single-project response.
 	created       int
@@ -121,11 +126,11 @@ type webhookDeliveryResult struct {
 
 // Each project commits independently. A failed delivery must not invite a
 // retry of tasks already created in other projects.
-func (h *Handler) deliverWebhookTasks(ctx context.Context, targets []*models.WebhookEndpoint, eventType, summary, raw string) (webhookDeliveryResult, error) {
+func (h *Handler) deliverWebhookTasks(ctx context.Context, targets []*models.WebhookEndpoint, event webhookEvent) (webhookDeliveryResult, error) {
 	var result webhookDeliveryResult
 	failure := authz.ErrDenied
 	for _, target := range targets {
-		t, err := h.createWebhookTaskFromEndpoint(ctx, target, eventType, summary, raw)
+		t, err := h.createWebhookTaskFromEndpoint(ctx, target, event)
 		if err != nil {
 			if !errors.Is(err, authz.ErrDenied) {
 				failure = err
@@ -184,7 +189,7 @@ func webhookTaskPriority(defaultPriority int) int {
 	return defaultPriority
 }
 
-func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *models.WebhookEndpoint, eventType, summary, rawJSON string) (*models.Task, error) {
+func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *models.WebhookEndpoint, event webhookEvent) (*models.Task, error) {
 	if h.taskRepo == nil || h.taskSvc == nil {
 		return nil, fmt.Errorf("task repository not configured")
 	}
@@ -230,21 +235,29 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		defaults.Category = models.CategoryActive
 	}
 	goal := strings.TrimSpace(defaults.Goal)
-	if endpoint.GitAutoAction != models.GitOff && defaults.GitAutoTrigger == models.GitGoal && goal == "" {
+	// Keep the original endpoint intact for the transaction's route check.
+	action := endpoint.GitAutoAction
+	if event.synthetic {
+		action = models.GitOff
+	}
+	if action != models.GitOff && defaults.GitAutoTrigger == models.GitGoal && goal == "" {
 		return nil, errors.New("webhook goal is required for the goal achieved trigger")
 	}
 	task := &models.Task{
 		ProjectID:         endpoint.ProjectID,
-		Title:             buildWebhookTaskTitle(endpoint, eventType, summary),
+		Title:             buildWebhookTaskTitle(endpoint, event.eventType, event.summary),
 		Category:          defaults.Category,
 		Tag:               defaults.Tag,
 		Priority:          webhookTaskPriority(endpoint.DefaultPriority),
 		Status:            models.StatusPending,
-		Prompt:            buildWebhookTaskPrompt(endpoint, eventType, summary, rawJSON),
+		Prompt:            buildWebhookTaskPrompt(endpoint, event.eventType, event.summary, event.raw),
 		CreatedVia:        models.TaskOriginWebhook,
-		GitAutoAction:     endpoint.GitAutoAction,
+		GitAutoAction:     action,
 		GitAutoTrigger:    defaults.GitAutoTrigger,
 		MergeTargetBranch: endpoint.MergeTargetBranch,
+	}
+	if task.GitAutoAction == models.GitCreatePR {
+		task.AutoPRTargetURL = defaults.AutoPRTargetURL
 	}
 	h.applyTaskModel(ctx, task, defaults.AgentID)
 	if err := task.NormalizeGitSettings(); err != nil {
@@ -696,6 +709,7 @@ type webhookEndpointForm struct {
 	PromptTemplate       string
 	DefaultPriority      int
 	GitAutoAction        string
+	AutoPRTarget         string
 	MergeTargetBranch    string
 	AgentDefinitionID    string
 }
@@ -725,6 +739,7 @@ func parseWebhookEndpointForm(c echo.Context) webhookEndpointForm {
 		PromptTemplate:     strings.TrimSpace(c.FormValue("prompt_template")),
 		DefaultPriority:    parseIntClamped(c.FormValue("default_priority"), 1, 4),
 		GitAutoAction:      strings.TrimSpace(c.FormValue("git_auto_action")),
+		AutoPRTarget:       strings.TrimSpace(c.FormValue("auto_pr_target")),
 		MergeTargetBranch:  strings.TrimSpace(c.FormValue("merge_target_branch")),
 		AgentDefinitionID:  strings.TrimSpace(agent),
 	}
@@ -769,6 +784,15 @@ func (h *Handler) applyWebhookEndpointForm(ctx context.Context, w *models.Webhoo
 		}
 		if !sw.MergerEnabled && git.HasGitAutomation() {
 			return statusErr(http.StatusBadRequest, models.ErrGitRequiresMerger.Error())
+		}
+	}
+	// Only the saved endpoint can set a destination. Never accept a repository
+	// URL from the form or from an inbound delivery.
+	d.AutoPRTargetURL = nil
+	if git.GitAutoAction == models.GitCreatePR {
+		d.AutoPRTargetURL, err = h.resolveAutoPRTarget(ctx, w.ProjectID, form.AutoPRTarget, w.TaskDefaults.AutoPRTargetURL)
+		if err != nil {
+			return err
 		}
 	}
 	d.GitAutoTrigger = git.GitAutoTrigger

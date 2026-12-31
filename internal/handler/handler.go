@@ -897,6 +897,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/tasks/new", h.NewTask)
 	e.GET("/api/tasks/tags", h.GetTaskTags)
 	e.GET("/api/tasks/git-branches", h.GetGitBranches)
+	e.GET("/api/tasks/git-targets", h.GetGitTargets)
 	e.GET("/tasks/presence", h.TaskTabPresence)
 	e.GET("/tasks/sidebar", h.workspacePage(h.TaskListPanel))
 	e.GET("/api/tasks/reference-catalog", h.GetTaskReferenceCatalog)

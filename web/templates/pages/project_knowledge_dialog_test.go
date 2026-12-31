@@ -230,7 +230,7 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, tc := range []struct{ mode, source, label string }{
 		{"new", "local", "Creating..."}, {"new", "github", "Cloning repository..."},
-		{"edit", "local", "Saving..."}, {"edit", "github", "Cloning repository..."}, {"edit-remote", "github", "Saving..."},
+		{"edit", "local", "Saving..."}, {"edit", "github", "Cloning repository..."}, {"edit-remote", "github", "Saving..."}, {"edit-parent", "github", "Saving..."},
 	} {
 		t.Run(tc.mode+"-"+tc.source, func(t *testing.T) {
 			computerEnabled := tc.source == "local"
@@ -245,6 +245,10 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 					}
 					return
 				}
+				if r.URL.Path == "/api/tasks/git-targets" {
+					fmt.Fprint(w, `{"repositories":[{"url":"https://github.com/acme/new","name":"acme/new"},{"url":"https://github.com/team/original","name":"team/original","upstream":true}]}`)
+					return
+				}
 				if r.URL.Path == "/submit" {
 					if tc.mode != "new" {
 						if err := r.ParseForm(); err != nil {
@@ -257,8 +261,15 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 					select {
 					case status := <-responses:
 						if tc.mode != "new" {
-							// The first save edits only the description. The retry flips the toggle.
+							// Only submit the Auto-PR destination if the user changed it.
 							changed := status == http.StatusOK
+							if changed && (tc.mode == "edit-parent" || tc.mode == "edit-remote") {
+								if got := r.PostForm.Get("auto_pr_target"); got != "upstream:team/original" {
+									t.Errorf("expected the selected upstream repository, got %q", got)
+								}
+							} else if r.PostForm.Has("auto_pr_target") {
+								t.Error("unchanged Auto-PR target included in project edit")
+							}
 							if r.PostForm.Has("computer_setting_present") != changed || r.PostForm.Has("computer_enabled") != (changed && !computerEnabled) {
 								t.Errorf("unexpected computer fields in project edit: %v", r.PostForm)
 							}
@@ -276,7 +287,10 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 				if tc.mode != "new" {
 					limit := 2
 					project := &models.Project{ID: "test", Name: "Test", RepoPath: "/tmp/project", MaxWorkers: &limit}
-					if tc.mode == "edit-remote" {
+					if tc.mode == "edit-parent" {
+						project.AutoPRTargetURL = "https://github.com/team/old"
+					}
+					if tc.mode == "edit-remote" || tc.mode == "edit-parent" {
 						project.RepoURL = "https://github.com/acme/new"
 					}
 					dialog = EditProjectDialog(project, nil, true, 4, models.ProjectRepoPathHealth{}, true, computerEnabled)
@@ -298,6 +312,14 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 				for _, status := range []int{http.StatusBadRequest, http.StatusOK} {
 					if tc.mode != "new" && status == http.StatusOK {
 						b.evaluate(`submitForm.elements.computer_enabled.click();'ok'`)
+						if tc.mode == "edit-parent" {
+							b.waitFor("saved target stays selected until the current parent is picked", `String(submitForm.elements.auto_pr_target.selectedOptions[0].textContent==='team/old' && submitForm.elements.auto_pr_target.querySelector('[data-current-parent]')?.textContent==='team/original')`, "true")
+							b.evaluate(`submitForm.elements.auto_pr_target.querySelector('[data-current-parent]').selected=true;'ok'`)
+						}
+						if tc.mode == "edit-remote" {
+							b.waitFor("project setting names both repositories", `Array.from(submitForm.elements.auto_pr_target.querySelectorAll('option:not([hidden])'),o=>o.textContent).join(' ')`, "acme/new team/original")
+							b.evaluate(`submitForm.elements.auto_pr_target.querySelector('[data-current-parent]').selected=true;'ok'`)
+						}
 					}
 					b.evaluate(`submitForm.requestSubmit();'ok'`)
 					b.waitFor("busy label and spinner", fmt.Sprintf(`String(submitButton.disabled && submitButton.innerText.trim()===%q && submitSpinner.getBoundingClientRect().width>0 && getComputedStyle(submitSpinner).opacity==='1' && submitForm.querySelector('[id$="-cancel-button"]').disabled)`, tc.label), "true")

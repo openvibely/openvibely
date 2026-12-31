@@ -246,6 +246,7 @@ var paramNames = map[string]map[string][]string{
 		"GitHubIssueResourceForTask":                   {"projectID", "taskID"},
 		"GitHubIssueTaskProvenance":                    {"projectID", "taskID"},
 		"HasAutomationConfirmationInput":               {"marker"},
+		"HasPullRequestReview":                         {"projectID", "automationID", "taskID", "resourceID"},
 		"IsCurrentActiveBinding":                       {"projectID", "binding"},
 		"LeaseNextDispatch":                            {"claimant", "now", "lease"},
 		"ListAbandonedQueuedDispatches":                {"limit"},
@@ -672,12 +673,14 @@ var paramNames = map[string]map[string][]string{
 		"UpdateStatus":        {"taskID", "goalID", "status", "reason", "clearAudit"},
 	},
 	"TaskPullRequests": {
-		"GetByTaskID":         {"taskID"},
-		"GetPendingHead":      {"taskID", "repoURL", "branch"},
-		"ListOpenByProjectID": {"projectID"},
-		"SavePendingHead":     {"taskID", "repoURL", "branch", "sha"},
-		"SetNeedsRepublish":   {"taskID", "needsRepublish"},
-		"Upsert":              {"pr"},
+		"GetByTaskID":             {"taskID"},
+		"GetPendingHead":          {"taskID", "repoURL", "branch"},
+		"ListOpenByProjectID":     {"projectID"},
+		"MarkAutomationRefreshed": {"automationID", "pull"},
+		"RefreshStateIfCurrent":   {"automationID", "pull", "state", "liveURL"},
+		"SavePendingHead":         {"taskID", "repoURL", "branch", "sha"},
+		"SetNeedsRepublish":       {"taskID", "needsRepublish"},
+		"Upsert":                  {"pr"},
 	},
 	"Tasks": {
 		"AbortTaskMove":                                    {"taskID", "transferID"},
@@ -2133,6 +2136,13 @@ func (s *AutomationStore) HasAutomationConfirmationInput(ctx context.Context, a1
 	return s.local.HasAutomationConfirmationInput(ctx, a1)
 }
 
+func (s *AutomationStore) HasPullRequestReview(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Automations", "HasPullRequestReview", []any{a1, a2, a3, a4}, func() []any { r0, r1 = s.local.HasPullRequestReview(ctx, a1, a2, a3, a4); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.HasPullRequestReview(ctx, a1, a2, a3, a4)
+}
+
 func (s *AutomationStore) IsCurrentActiveBinding(ctx context.Context, a1 string, a2 models.AutomationBinding) (r0 bool, r1 error) {
 	if s.r.Remote(ctx, "Automations", "IsCurrentActiveBinding", []any{a1, a2}, func() []any { r0, r1 = s.local.IsCurrentActiveBinding(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -2181,7 +2191,7 @@ func (s *AutomationStore) ListAutomationInvocations(ctx context.Context, a1 stri
 	return s.local.ListAutomationInvocations(ctx, a1, a2, a3, a4)
 }
 
-func (s *AutomationStore) ListAutomationPullRequests(ctx context.Context, a1 string, a2 string, a3 int) (r0 []models.TaskPullRequest, r1 error) {
+func (s *AutomationStore) ListAutomationPullRequests(ctx context.Context, a1 string, a2 string, a3 int) (r0 []models.AutomationPullRequest, r1 error) {
 	if s.r.Remote(ctx, "Automations", "ListAutomationPullRequests", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.ListAutomationPullRequests(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
@@ -5033,6 +5043,20 @@ func (s *TaskPullRequestStore) ListOpenByProjectID(ctx context.Context, a1 strin
 		return
 	}
 	return s.local.ListOpenByProjectID(ctx, a1)
+}
+
+func (s *TaskPullRequestStore) MarkAutomationRefreshed(ctx context.Context, a1 string, a2 models.AutomationPullRequest) (r0 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "MarkAutomationRefreshed", []any{a1, a2}, func() []any { r0 = s.local.MarkAutomationRefreshed(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.MarkAutomationRefreshed(ctx, a1, a2)
+}
+
+func (s *TaskPullRequestStore) RefreshStateIfCurrent(ctx context.Context, a1 string, a2 models.AutomationPullRequest, a3 string, a4 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "RefreshStateIfCurrent", []any{a1, a2, a3, a4}, func() []any { r0, r1 = s.local.RefreshStateIfCurrent(ctx, a1, a2, a3, a4); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.RefreshStateIfCurrent(ctx, a1, a2, a3, a4)
 }
 
 func (s *TaskPullRequestStore) SavePendingHead(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 error) {

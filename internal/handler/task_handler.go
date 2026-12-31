@@ -665,6 +665,7 @@ func (h *Handler) CreateTask(c echo.Context) error {
 		Prompt:                  c.FormValue("prompt"),
 		Tag:                     models.TaskTag(c.FormValue("tag")),
 		GitAutoAction:           c.FormValue("git_auto_action"),
+		AutoPRTarget:            c.FormValue("auto_pr_target"),
 		GitAutoTrigger:          c.FormValue("git_auto_trigger"),
 		AutoMerge:               formBoolEnabled(c, "auto_merge", false),
 		AutoMergeOnGoalAchieved: formBoolEnabled(c, "auto_merge_on_goal_achieved", false),
@@ -829,6 +830,7 @@ type createTaskArgs struct {
 	Priority                int
 	Tag                     models.TaskTag
 	GitAutoAction           string `json:"git_auto_action,omitempty"`
+	AutoPRTarget            string `json:"auto_pr_target,omitempty"`
 	GitAutoTrigger          string `json:"git_auto_trigger,omitempty"`
 	AutoMerge               bool
 	AutoMergeOnGoalAchieved bool
@@ -934,6 +936,12 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 	if err := t.NormalizeGitSettings(); err != nil {
 		return out, statusErr(http.StatusBadRequest, err.Error())
 	}
+	if t.GitAutoAction == models.GitCreatePR {
+		t.AutoPRTargetURL, err = h.resolveAutoPRTarget(ctx, t.ProjectID, a.AutoPRTarget, nil)
+		if err != nil {
+			return out, err
+		}
+	}
 	autoName := draft != nil && t.Title == ""
 	if autoName {
 		t.Title = service.ProvisionalTaskTitle(t.Prompt)
@@ -992,7 +1000,7 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 			swarmCategory = models.CategoryBacklog
 		}
 		err = createWithTitle(func() error {
-			created, createErr := h.swarmSvc.CreateSwarmTask(ctx, service.CreateSwarmTaskRequest{ProjectID: a.ProjectID, Title: t.Title, Prompt: t.Prompt, Goal: a.Goal, Category: swarmCategory, Priority: t.Priority, AgentID: t.AgentID, AgentDefinitionID: t.AgentDefinitionID, Tag: t.Tag, MaxWorkers: sw.MaxWorkers, WorkerIsolation: sw.WorkerIsolation, ReviewerEnabled: sw.ReviewerEnabled, MergerEnabled: sw.MergerEnabled, GitAutoAction: t.GitAutoAction, GitAutoTrigger: t.GitAutoTrigger, AutoMerge: t.AutoMerge, AutoMergeOnGoalAchieved: t.AutoMergeOnGoalAchieved, MergeTargetBranch: t.MergeTargetBranch})
+			created, createErr := h.swarmSvc.CreateSwarmTask(ctx, service.CreateSwarmTaskRequest{ProjectID: a.ProjectID, Title: t.Title, Prompt: t.Prompt, Goal: a.Goal, Category: swarmCategory, Priority: t.Priority, AgentID: t.AgentID, AgentDefinitionID: t.AgentDefinitionID, Tag: t.Tag, MaxWorkers: sw.MaxWorkers, WorkerIsolation: sw.WorkerIsolation, ReviewerEnabled: sw.ReviewerEnabled, MergerEnabled: sw.MergerEnabled, GitAutoAction: t.GitAutoAction, GitAutoTrigger: t.GitAutoTrigger, AutoPRTargetURL: t.AutoPRTargetURL, AutoMerge: t.AutoMerge, AutoMergeOnGoalAchieved: t.AutoMergeOnGoalAchieved, MergeTargetBranch: t.MergeTargetBranch})
 			if created != nil {
 				*t = *created
 			}
@@ -2168,6 +2176,7 @@ type updateTaskArgs struct {
 	AgentDefinitionID       string
 	GitAutoAction           string `json:"git_auto_action,omitempty"`
 	GitAutoTrigger          string `json:"git_auto_trigger,omitempty"`
+	AutoPRTarget            string `json:"auto_pr_target,omitempty"`
 	AutoMerge               *bool
 	AutoMergeOnGoalAchieved *bool
 	MergeTargetBranch       string
@@ -2197,6 +2206,7 @@ func (h *Handler) UpdateTask(c echo.Context) error {
 		AgentDefinitionID: c.FormValue("agent_definition_id"),
 		GitAutoAction:     c.FormValue("git_auto_action"),
 		GitAutoTrigger:    c.FormValue("git_auto_trigger"),
+		AutoPRTarget:      c.FormValue("auto_pr_target"),
 		MergeTargetBranch: c.FormValue("merge_target_branch"),
 		TargetPresent:     c.Request().Form.Has("merge_target_branch"),
 		Goal: goalEdit{
@@ -2324,13 +2334,22 @@ func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (stru
 	if err := task.NormalizeGitSettings(); err != nil {
 		return struct{}{}, statusErr(http.StatusBadRequest, err.Error())
 	}
+	if task.GitAutoAction == models.GitCreatePR && a.AutoPRTarget != "" && a.AutoPRTarget != task.AutoPRTarget() {
+		if a.SettingsHash == "" {
+			return struct{}{}, statusErr(http.StatusConflict, persistence.ErrTaskEditConflict.Error())
+		}
+		task.AutoPRTargetURL, err = h.resolveAutoPRTarget(ctx, task.ProjectID, a.AutoPRTarget, nil)
+		if err != nil {
+			return struct{}{}, err
+		}
+	}
 	applog.Infof("[handler] UpdateTask id=%s title=%q category=%s->%s tag=%s", taskID, task.Title, oldCategory, newCategory, task.Tag)
 	saveCtx := ctx
 	if a.SettingsHash != "" {
 		saveCtx = persistence.WithTaskEditBase(ctx, taskID, a.SettingsHash)
 	}
 	if err := h.taskSvc.Update(saveCtx, task); err != nil {
-		if errors.Is(err, persistence.ErrTaskEditConflict) {
+		if errors.Is(err, persistence.ErrTaskEditConflict) || errors.Is(err, models.ErrAutoPRTargetLocked) {
 			return struct{}{}, statusErr(http.StatusConflict, err.Error())
 		}
 		if errors.Is(err, service.ErrDuplicateTask) {

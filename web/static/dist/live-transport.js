@@ -544,7 +544,7 @@
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
     // The connection owns these requests. Unlike subscriptions they are never
     // reissued when a connection is lost, even if the reply never arrived.
-    let uiCommands = false, gitProperties = false, gitActions = false, initialConnection;
+    let uiCommands = false, gitProperties = false, gitActions = false, gitTargets = false, initialConnection;
     const uiPending = new Map();
     function uiReady() { return connected && uiCommands && socket?.readyState === WebSocket.OPEN; }
     function uiFields(params) {
@@ -592,7 +592,8 @@
     // Only the named operation and its parameters travel over the socket.
     window.openVibelyJSON = async function(mode, path, options = {}, ids = {}) {
         if (!connected && !options.method) await waitForInitialConnection();
-        if (mode === 'property' && !gitProperties && ['git_auto_action','git_auto_trigger','merge_target_branch'].includes(options.body.get('field'))) return fetch(path, options);
+        if (mode === 'property' && !gitProperties && ['git_auto_action','git_auto_trigger','auto_pr_target','merge_target_branch'].includes(options.body.get('field'))) return fetch(path, options);
+        if (mode === 'git_targets' && (!gitTargets || !uiReady())) return fetch(path, options);
         if (mode.startsWith('git_')) {
             // Never replay a write on a different transport after a disconnect.
             if (gitActions && !uiReady()) throw Error('Connection interrupted. Reconnect and try again.');
@@ -906,6 +907,7 @@
                 uiCommands = frame.data?.ui_commands === '1';
                 gitProperties = frame.data?.git_properties === '1';
                 gitActions = frame.data?.git_actions === '1';
+                gitTargets = frame.data?.git_targets === '1';
                 window.openVibelyLive.executionDiscovery = frame.data?.execution_discovery === '1';
                 window.openVibelyLive.executionInputs = frame.data?.execution_inputs === '1';
                 window.openVibelyLive.taskPanes = frame.data?.task_panes === '2';

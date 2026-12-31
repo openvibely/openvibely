@@ -10,6 +10,7 @@ type Project struct {
 	Description            string                  `json:"description"`
 	RepoPath               string                  `json:"repo_path"`
 	RepoURL                string                  `json:"repo_url"`
+	AutoPRTargetURL        string                  `json:"auto_pr_target_url,omitempty"` // Empty targets the project repository.
 	IsDefault              bool                    `json:"is_default"`
 	DefaultAgentConfigID   *string                 `json:"default_agent_config_id"`
 	MaxWorkers             *int                    `json:"max_workers"`

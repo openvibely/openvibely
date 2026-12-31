@@ -11,6 +11,7 @@ type TaskPullRequest struct {
 	PRURL            string    `json:"pr_url"`
 	PRState          string    `json:"pr_state"`
 	PublishedHeadSHA string    `json:"published_head_sha"`
+	ReusedReviewID   string    `json:"reused_review_id,omitempty"` // Workflow PR for this commit when Auto-PR reused a different PR than View PR.
 	NeedsRepublish   bool      `json:"needs_republish"`
 	IssueNumber      *int      `json:"issue_number,omitempty"`
 	IssueURL         string    `json:"issue_url"`

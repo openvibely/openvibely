@@ -447,7 +447,7 @@ func (h *Handler) UpdateProject(c echo.Context) error {
 	applog.Infof("[handler] UpdateProject id=%s", projectID)
 
 	form := projectEditArgs{ProjectID: projectID, AgentID: c.FormValue("default_agent_config_id"), Values: map[string]string{}}
-	for _, key := range []string{"name", "description", "repo_source", "repo_url", "repo_path", "github_original_id"} {
+	for _, key := range []string{"name", "description", "repo_source", "repo_url", "repo_path", "github_original_id", "auto_pr_target"} {
 		form.Values[key] = c.FormValue(key)
 	}
 	if _, ok := c.Request().Form["github_connection_id"]; ok {

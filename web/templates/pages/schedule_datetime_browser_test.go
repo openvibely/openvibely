@@ -190,6 +190,10 @@ func TestBrowserFunctional_SchedulePageDateTimePicker(t *testing.T) {
 			fmt.Fprint(w, `{"message":"Run at must be in the future. Check the date and AM/PM."}`)
 			return
 		}
+		if r.URL.Path == "/api/tasks/git-targets" {
+			fmt.Fprint(w, `{"project_default":"https://github.com/team/app","default_branch":"main","repositories":[{"name":"me/app","url":"https://github.com/me/app"},{"name":"team/app","url":"https://github.com/team/app","upstream":true}]}`)
+			return
+		}
 		if r.URL.Path != "/schedule" {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -208,6 +212,16 @@ func TestBrowserFunctional_SchedulePageDateTimePicker(t *testing.T) {
 		b.evaluate(`const anchor=document.querySelector('[data-calendar-day]'),rect=anchor.getBoundingClientRect();window.openScheduleSelectionContextMenu({preventDefault(){},stopPropagation(){},clientX:rect.left,clientY:rect.bottom},anchor);'opened'`)
 		assertMenuConsumesOutsideClick(b, `document.getElementById('schedule-context-menu').classList.contains('hidden')`)
 		b.click(`[aria-label="New Scheduled Task"]`)
+		b.evaluate(`window.gitForm=document.querySelector('#new_scheduled_task_modal [data-git-form]');window.changeAuto=value=>{const action=gitForm.querySelector('[name=git_auto_action]');action.value=value;action.dispatchEvent(new Event('change'))};changeAuto('create_pr');'ready'`)
+		b.waitFor("scheduled PR shows inherited destination", `String(gitForm.querySelector('[name=auto_pr_target]').selectedOptions[0].textContent==='Project default · team/app' && gitForm.querySelector('[name=merge_target_branch]').placeholder==='main')`, "true")
+		b.evaluate(`window.targetRepo=gitForm.querySelector('[name=auto_pr_target]');targetRepo.querySelector('[data-current-parent]').selected=true;'selected'`)
+		b.waitFor("scheduled PR submits the displayed upstream", `new FormData(gitForm.form).get('auto_pr_target')`, "upstream:team/app")
+		b.evaluate(`const previous=window.openVibelyJSON;window.openVibelyJSON=async()=>Response.json({repositories:[{name:'team/other',url:'https://github.com/team/other',upstream:true}]});targetRepo.dispatchEvent(new Event('focus'));window.openVibelyJSON=previous;'refresh'`)
+		b.waitFor("refresh offers the new parent without switching the pending choice", `String(targetRepo.querySelector('[data-current-parent]:not([hidden])')?.textContent==='team/other' && new FormData(gitForm.form).get('auto_pr_target')==='upstream:team/app')`, "true")
+		b.evaluate(`gitForm.querySelector('[name=auto_pr_target]').value='project';'selected'`)
+		b.waitFor("scheduled PR saves repository choice", `new FormData(gitForm.form).get('auto_pr_target')`, "project")
+		b.evaluate(`changeAuto('off');'off'`)
+		b.waitFor("inactive PR omits repository choice", `String(new FormData(gitForm.form).has('auto_pr_target'))`, "false")
 		b.click(`[data-run-at-picker]`)
 		b.waitFor("combined picker opens from schedule page", `String(document.querySelector('.schedule-datetime-popup').matches(':popover-open'))`, "true")
 		// The first press must not open the underlying native select.

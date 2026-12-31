@@ -170,7 +170,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		assertTabGutters := func() {
 			for _, tab := range []string{"details", "schedules", "chaining", "attachments", "lifecycle", "details"} {
 				b.click("#inspector-tab-" + tab)
-				check := fmt.Sprintf(`(function(){var panel=document.getElementById('task-details-panel'),tab=document.getElementById('tab-%s'),content=tab.id==='tab-details'?tab.querySelector('[data-detail-property="priority"]').firstElementChild:tab.firstElementChild;return String(content.checkVisibility() && Math.abs(content.getBoundingClientRect().left-panel.getBoundingClientRect().left-25)<1)})()`, tab)
+				check := fmt.Sprintf(`(function(){var panel=document.getElementById('task-details-panel'),tab=document.getElementById('tab-%s'),content=tab.id==='tab-details'?tab.querySelector('[data-detail-property="priority"]').firstElementChild:tab.id==='tab-chaining'?tab.querySelector('[data-workspace-role="task-chain-panel"]'):tab.querySelector(':scope > :not([hidden])');return String(content.checkVisibility() && Math.abs(content.getBoundingClientRect().left-panel.getBoundingClientRect().left-25)<1)})()`, tab)
 				b.waitFor("aligned "+tab+" content", check, "true")
 				b.evaluate(`document.activeElement.blur(); window.dispatchEvent(new Event('blur')); 'blurred'`)
 				b.waitFor("aligned "+tab+" after blur", check, "true")
@@ -661,6 +661,10 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 	var unexpected atomic.Int32
 	var sends atomic.Int32
 	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/tasks/git-targets" {
+			fmt.Fprint(w, `{"repositories":[{"url":"https://github.com/contributor/fork","name":"contributor/fork"},{"url":"https://github.com/maintainer/original","name":"maintainer/original","upstream":true,"default_branch":"trunk"}],"project_default":"https://github.com/contributor/fork","default_branch":"main"}`)
+			return
+		}
 		if r.URL.Path == "/api/tasks/git-branches" {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `["main","release"]`)
@@ -796,17 +800,28 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 					&& !createPR.disabled && createPR.getAttribute('aria-pressed') === 'true');
 			})()`, "true")
 		}
-		for _, field := range []struct{ name, value string }{{"git_auto_trigger", "goal_achieved"}, {"merge_target_branch", "release"}} {
+		b.waitFor("inherited PR destination shows concrete names", `Array.from(document.querySelectorAll('[data-detail-property=auto_pr_target] [data-property-label],[data-detail-property=merge_target_branch] [data-property-label]'), b=>b.textContent).join(' ')`, "contributor/fork main")
+		for _, field := range []struct{ name, value string }{{"git_auto_trigger", "goal_achieved"}, {"auto_pr_target", "upstream"}, {"merge_target_branch", "release"}} {
 			b.evaluate(`document.querySelector('[data-detail-property="` + field.name + `"]').click();'open'`)
 			option := `[data-options="` + field.name + `"] [data-value="` + field.value + `"]`
 			b.waitFor("Git option available", `String(!!document.querySelector('`+option+`')?.getClientRects().length)`, "true")
+			if field.name == "auto_pr_target" {
+				b.waitFor("upstream option uses the composer name", `document.querySelector('`+option+`').textContent`, "maintainer/original")
+			}
 			if field.name == "merge_target_branch" {
-				b.waitFor("only Default branch is highlighted", `Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button[data-active]'), item => item.textContent).join(',')`, "Default branch")
+				b.waitFor("different fork and upstream defaults are visible", `String(document.querySelector('[data-pr-target-note]:not([hidden])')?.textContent.includes('trunk'))`, "true")
+				b.waitFor("only Default branch is highlighted", `Array.from(document.querySelectorAll('[data-options="merge_target_branch"] button[data-active]'), item => item.textContent).join(',')`, "Default branch · main")
 			}
 			b.evaluate(`document.querySelector('` + option + `').click();'choose'`)
-			b.waitFor("Git selection submitted", `new FormData(document.querySelector('#task-thread-form')).get('`+field.name+`')`, field.value)
+			want := field.value
+			if field.name == "auto_pr_target" {
+				want = "upstream:maintainer/original"
+			}
+			b.waitFor("Git selection submitted", `new FormData(document.querySelector('#task-thread-form')).get('`+field.name+`')`, want)
 		}
+		b.waitFor("explicit PR destination shows names", `Array.from(document.querySelectorAll('[data-detail-property=auto_pr_target] [data-property-label],[data-detail-property=merge_target_branch] [data-property-label]'), b=>b.textContent).join(' ')`, "maintainer/original release")
 		b.click(`[data-quick-git="create_pr"]`)
+		b.waitFor("Auto Off clears draft repository", `new FormData(document.querySelector('#task-thread-form')).get('auto_pr_target')`, "inherit")
 		b.waitFor("Auto Off clears draft target", `new FormData(document.querySelector('#task-thread-form')).get('merge_target_branch')`, "")
 		b.waitFor("restored draft shows the task badge", `document.querySelector('#task-thread-form .ov-mention-editor [data-task-mention="t1"]')?.textContent || ''`, "One")
 		b.waitFor("restored draft keeps the task reference", `document.getElementById('task-message-input').value`, "Review [One](ov://task/t1)")

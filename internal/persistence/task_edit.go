@@ -26,7 +26,7 @@ func TaskSettingsFingerprint(t *models.Task, goal *models.TaskGoal) string {
 	if goal != nil && goal.Status != models.TaskGoalStatusCleared {
 		objective, active = goal.Objective, goal.Status == models.TaskGoalStatusActive
 	}
-	data, _ := json.Marshal([]any{t.Title, t.Prompt, t.Category, t.Priority, t.Tag, model, agent, t.GitAutoAction, t.GitAutoTrigger, t.MergeTargetBranch, objective, active})
+	data, _ := json.Marshal([]any{t.Title, t.Prompt, t.Category, t.Priority, t.Tag, model, agent, t.GitAutoAction, t.GitAutoTrigger, t.AutoPRTargetURL, t.MergeTargetBranch, objective, active})
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 

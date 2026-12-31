@@ -187,7 +187,7 @@ func (r *TaskRepo) ImportTaskMove(ctx context.Context, snapshot models.TaskMoveS
 			if _, err = tx.ExecContext(ctx, `DELETE FROM executions WHERE task_id=?`, task.ID); err != nil {
 				return err
 			}
-			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET title=?,prompt=?,tag=?,priority=?,status='blocked',category='backlog',agent_id=NULL,model_selection='default',agent_definition_id=NULL,auto_merge=0,auto_merge_on_goal_achieved=0,git_auto_action='off',git_auto_trigger='completion',merge_target_branch=?,base_branch=?,base_commit_sha=? WHERE id=?`, task.Title, task.Prompt, task.Tag, task.Priority, task.MergeTargetBranch, task.BaseBranch, task.BaseCommitSHA, task.ID); err != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET title=?,prompt=?,tag=?,priority=?,status='blocked',category='backlog',agent_id=NULL,model_selection='default',agent_definition_id=NULL,auto_merge=0,auto_merge_on_goal_achieved=0,git_auto_action='off',git_auto_trigger='completion',auto_pr_target_url=NULL,merge_target_branch=?,base_branch=?,base_commit_sha=? WHERE id=?`, task.Title, task.Prompt, task.Tag, task.Priority, task.MergeTargetBranch, task.BaseBranch, task.BaseCommitSHA, task.ID); err != nil {
 				return err
 			}
 		} else if err := r.createWithID(ctx, tx, task, original.ID); err != nil {
@@ -243,9 +243,9 @@ func (r *TaskRepo) ImportTaskMove(ctx context.Context, snapshot models.TaskMoveS
 		}
 		if pr := snapshot.PullRequest; pr != nil {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO task_pull_requests
-                (task_id, pr_number, pr_url, pr_state, published_head_sha, needs_republish, issue_number, issue_url, head_repo_url, base_branch)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				task.ID, pr.PRNumber, pr.PRURL, pr.PRState, pr.PublishedHeadSHA, pr.NeedsRepublish, pr.IssueNumber, pr.IssueURL, pr.HeadRepoURL, pr.BaseBranch); err != nil {
+                (task_id, pr_number, pr_url, pr_state, published_head_sha, reused_review_id, needs_republish, issue_number, issue_url, head_repo_url, base_branch)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				task.ID, pr.PRNumber, pr.PRURL, pr.PRState, pr.PublishedHeadSHA, pr.ReusedReviewID, pr.NeedsRepublish, pr.IssueNumber, pr.IssueURL, pr.HeadRepoURL, pr.BaseBranch); err != nil {
 				return err
 			}
 			if !pr.CreatedAt.IsZero() && !pr.UpdatedAt.IsZero() {

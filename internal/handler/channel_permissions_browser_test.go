@@ -216,6 +216,10 @@ func checkChannelEditorBrowser(t *testing.T, chrome string, e http.Handler, acto
 			fmt.Fprint(w, `<div id="browser-result"></div><script>if(sessionStorage.leave==='confirmed') document.querySelector('#browser-result').dataset.status='pass'</script>`)
 			return
 		}
+		if r.URL.Path == "/api/tasks/git-targets" {
+			e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), actor)))
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/channels/endpoints") && r.URL.Path != route && r.URL.Path != "/channels/permissions" && r.URL.Path != "/channels/access" && r.URL.Path != "/channels/x/accounts" {
 			http.NotFound(w, r)
 			return
