@@ -877,6 +877,7 @@ templ ProjectSettingsTabs(prefix string, showSync ...bool) {
   [data-project-panel="general"] .form-control > :is(.input, .select, .textarea) { flex-shrink: 0; }
   [data-project-panel="general"] .flex > .btn { flex-shrink: 0; }
   [data-project-panel="general"] .project-defaults-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+  @media (min-width: 641px) { [data-project-panel="general"] .project-defaults-fields:has([name="default_agent_config_id"]) { grid-template-columns: minmax(0, 1fr) 8rem; } }
   [data-repo-settings] > :only-child { grid-column: 1 / -1; }
   [data-project-panel="general"] .project-defaults-fields .form-control { min-width: 0; }
   [data-project-panel="general"] .project-defaults-fields :is(.input, .select) { width: 100%; min-width: 0; }
@@ -967,6 +968,34 @@ templ projectPermissionHelp(label, help string) {
  </button>
  }
 
+func projectModelLabels(agents []models.LLMConfig) []string {
+	labels := make([]string, len(agents))
+	counts := make(map[string]int)
+	for i, agent := range agents {
+		if agent.ProviderConnectionName == "" {
+			labels[i] = fmt.Sprintf("%s (%s/%s)", agent.Name, agent.Provider, agent.Model)
+		} else {
+			labels[i] = agent.ModelDisplayName()
+		}
+		counts[labels[i]]++
+	}
+	for i, agent := range agents {
+		if counts[labels[i]] > 1 && agent.ProviderConnectionName != "" {
+			labels[i] = agent.Model + " · " + agent.ProviderConnectionName
+		}
+	}
+	clear(counts)
+	for _, label := range labels {
+		counts[label]++
+	}
+	for i, label := range labels {
+		if counts[label] > 1 {
+			labels[i] += fmt.Sprintf(" · %.8s", agents[i].ID)
+		}
+	}
+	return labels
+}
+
 templ ProjectDefaultsFields(prefix string, project *models.Project, agents []models.LLMConfig, globalMaxWorkers int, canManageInfrastructure bool) {
   <div class="project-defaults-fields">
    <div class="form-control">
@@ -974,11 +1003,12 @@ templ ProjectDefaultsFields(prefix string, project *models.Project, agents []mod
      <label for={ prefix + "-default-model" } class="text-sm font-medium">Default Model</label>
      @projectPermissionHelp("Default Model", "Used when no model is specified on a task. Leave set to Global default to inherit the global model.")
     </div>
-    <select id={ prefix + "-default-model" } name="default_agent_config_id" class="select select-bordered">
+    <select id={ prefix + "-default-model" } name="default_agent_config_id" class="select select-bordered text-xs">
      <option value="">Global default</option>
-     for _, agent := range agents {
+     {{ labels := projectModelLabels(agents) }}
+     for i, agent := range agents {
       <option value={ agent.ID } selected?={ isProjectDefaultModel(project, agent.ID) }>
-       { agent.Name } ({ string(agent.Provider) }/{ agent.Model })
+       { labels[i] }
        if agent.IsDefault {
         [global default]
        }
