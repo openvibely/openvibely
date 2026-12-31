@@ -16,18 +16,6 @@ permissions:
   contents: read
 
 env:
-  # Use the same filter for -skip and -run. Older handler tests have several naming conventions.
-  HANDLER_BROWSER_TESTS: "InChrome$|^Test(\
-    CardPaginationProductionBrowser|CollectionSelectionProductionBrowser|CollectionSelectionGutterDoesNotShiftCardContent$|\
-    EmailPermissionSenderBrowser|ChannelPermissionsBrowser|BotInstallationPermissionsBrowser|\
-    ChatResponseBrowser|ChatInputRequestBrowser|HTMLPreviewKeepsTabOrganization$|LiveWebSocketBrowser|\
-    LiveTasksComposerAutoSurvivesPriorityAndReopen$|ChannelsNameSortBrowser|Organization(Settings|Switch)Browser|\
-    PageSideChat(AnswersQuestion|DiscoversAnalyzeQuestion)$|Page(ComposerSingleSend|QueuedMessageLiveCancellation|SharedHistoryAndSteering)Browser|\
-    PluginAsset_ModuleLoadsInSandbox$|PluginSidebarLoadsEnabledPagesBrowser|Computer(Manual)?ChromeConsentAcrossProfilesInPanel$|\
-    ComputerChromeImportVisibility$|ComputerGrantPaginationBrowser|ProjectComputerLiveViewer$|SavedTaskComputerTabStartsBeforeFirstMessage$|\
-    Workspace(IncompleteSelector|TaskCatalogRecovery)Browser|ProjectTabsRegroupWhileServerModalOpen$|ProviderModalBrowser|\
-    ProvidersBrowser|RemoteFollowupStreamBrowser|SkillsDeleteBrowser|TaskChecklistBrowser|\
-    TaskModel(DefaultOnReopen|DefaultStaysPinned|UnsupportedFallback)$|BrowserWorkspaceTabs)"
   LINUX_DESKTOP_PACKAGES: >-
     pkg-config
     ffmpeg
@@ -190,8 +178,7 @@ jobs:
       - name: Run unit tests with coverage
         env:
           OPENVIBELY_SKIP_BROWSER_TESTS: "1"
-        # Handler Chrome tests run in the UI job. Template tests use the skip flag above.
-        run: go test ./... -skip "$HANDLER_BROWSER_TESTS" -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
+        run: go test ./... -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
 
       - name: Compile and test the Linux GTK3 desktop path
         run: go test -tags gtk3 ./cmd/desktop -count=1 -timeout 120s
@@ -254,7 +241,9 @@ jobs:
           fi
 
       - name: Run handler browser tests
-        run: go test ./internal/handler -run "$HANDLER_BROWSER_TESTS" -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.handler-ui.out -v
+        run: |
+          browser_tests=$(go run scripts/handler-browser-tests.go)
+          go test ./internal/handler -run "$browser_tests" -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.handler-ui.out -v
 
       - name: Filter handler browser coverage
         run: ./scripts/filter-coverage.sh coverage.handler-ui.out coverage.handler-ui.filtered.out

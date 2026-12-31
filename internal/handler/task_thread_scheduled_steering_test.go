@@ -351,6 +351,9 @@ func handlerPinnedHTMX(t *testing.T) []byte {
 
 func handlerTestChromePath(t *testing.T) string {
 	t.Helper()
+	if os.Getenv("OPENVIBELY_SKIP_BROWSER_TESTS") == "1" {
+		t.Skip("browser tests run in an isolated CI step")
+	}
 	const macChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 	if _, err := os.Stat(macChrome); err == nil {
 		return macChrome
