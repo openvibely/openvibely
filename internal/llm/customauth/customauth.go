@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/httpclient"
 	"github.com/openvibely/openvibely/internal/httpretry"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/oauthrefresh"
 )
 
@@ -456,48 +456,75 @@ func CoordinatedRefreshDistributed(
 	return refreshGroup.Refresh(ctx, strings.TrimSpace(key), oauthrefresh.Grant[TokenSet]{Store: store, ID: configID, Observe: observe, Rotate: refresh})
 }
 
-// ValidateEndpoint enforces the trust boundary for server-side custom-provider
-// requests. Private/local destinations require an explicit opt-in.
-func PrivateEndpointPolicyEnabled() bool {
-	enabled, err := strconv.ParseBool(strings.TrimSpace(os.Getenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS")))
-	return err == nil && enabled
+// ProviderConfig includes the private network defaults of saved local presets,
+// including older connections without an explicit setting in the auth JSON.
+func ProviderConfig(agent models.LLMConfig) (Config, error) {
+	cfg, err := ParseConfig(agent.CustomAuthConfigJSON)
+	cfg.AllowPrivateEndpoints = cfg.AllowPrivateEndpoints || agent.Provider == models.ProviderOllama || PresetUsesPrivateEndpoints(agent.PresetSlug)
+	return cfg, err
 }
 
-func ValidateEndpoint(raw string, requestPrivate bool) (*url.URL, error) {
-	allowPrivate := requestPrivate && PrivateEndpointPolicyEnabled()
+func PresetUsesPrivateEndpoints(preset string) bool {
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case "vllm", "lm_studio", "sglang", "litellm", "inferrs", "ds4":
+		return true
+	}
+	return false
+}
+
+func loopbackHost(host string) bool {
+	return strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") || net.ParseIP(host).IsLoopback()
+}
+
+// Only explicit loopback hosts get the exception. Check every resolved address
+// again when dialing so aliases and DNS changes cannot expand that permission.
+func validateAddress(host string, ip net.IP, allowPrivate, plainHTTP bool) error {
+	if loopbackHost(host) {
+		if !ip.IsLoopback() {
+			return fmt.Errorf("loopback endpoint %q resolved to a non-loopback address", host)
+		}
+		return nil
+	}
+	if isUnsafeDestinationIP(ip) {
+		if !allowPrivate {
+			return fmt.Errorf("endpoint %q resolves to a private or local address", host)
+		}
+	} else if plainHTTP {
+		return fmt.Errorf("public endpoint URLs must use https")
+	}
+	return nil
+}
+
+func ValidateEndpoint(raw string, allowPrivate bool) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return nil, fmt.Errorf("invalid endpoint URL: %w", err)
 	}
-	if u.Scheme != "https" && !(allowPrivate && u.Scheme == "http") {
-		if allowPrivate {
-			return nil, fmt.Errorf("endpoint URL must use https or http")
-		}
-		return nil, fmt.Errorf("endpoint URL must use https")
+	host := u.Hostname()
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return nil, fmt.Errorf("endpoint URL must use https or http")
 	}
-	if u.Host == "" {
+	if host == "" {
 		return nil, fmt.Errorf("endpoint URL must include a host")
 	}
 	if u.User != nil {
 		return nil, fmt.Errorf("endpoint URL must not include credentials")
 	}
-	if ip := net.ParseIP(u.Hostname()); ip != nil && isUnsafeDestinationIP(ip) && !allowPrivate {
-		return nil, fmt.Errorf("endpoint URL resolves to a private or local address")
-	}
-	if strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), "localhost") && !allowPrivate {
-		return nil, fmt.Errorf("endpoint URL uses localhost; enable private endpoints to allow it")
-	}
-	if u.Scheme == "http" {
-		if !allowPrivate {
+	if ip := net.ParseIP(host); ip != nil {
+		if err := validateAddress(host, ip, allowPrivate, u.Scheme == "http"); err != nil {
+			return nil, err
+		}
+	} else if u.Scheme == "http" {
+		if !allowPrivate && !loopbackHost(host) {
 			return nil, fmt.Errorf("endpoint URL must use https")
 		}
-		ips, resolveErr := resolveEndpointIPs(u.Hostname())
-		if resolveErr != nil {
-			return nil, fmt.Errorf("resolve HTTP endpoint host: %w", resolveErr)
+		ips, err := resolveEndpointIPs(host)
+		if err != nil {
+			return nil, fmt.Errorf("resolve HTTP endpoint host: %w", err)
 		}
 		for _, ip := range ips {
-			if !isUnsafeDestinationIP(ip) {
-				return nil, fmt.Errorf("public endpoint URLs must use https")
+			if err := validateAddress(host, ip, allowPrivate, true); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -505,9 +532,8 @@ func ValidateEndpoint(raw string, requestPrivate bool) (*url.URL, error) {
 }
 
 // NewHTTPClient returns a client that re-checks resolved addresses at dial time
-// and validates redirects, preventing DNS and redirect bypasses.
-func NewHTTPClient(timeout time.Duration, requestPrivate bool) *http.Client {
-	allowPrivate := requestPrivate && PrivateEndpointPolicyEnabled()
+// and refuses redirects.
+func NewHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
 	transport := httpclient.NewDirectTransport()
 	dialer := httpclient.NewDialer()
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -521,18 +547,24 @@ func NewHTTPClient(timeout time.Duration, requestPrivate bool) *http.Client {
 		if err != nil {
 			return nil, err
 		}
+		scheme, _ := ctx.Value(endpointSchemeContextKey{}).(string)
 		for _, resolved := range ips {
-			if isUnsafeDestinationIP(resolved.IP) && !allowPrivate {
-				return nil, fmt.Errorf("custom provider endpoint %q resolved to a private or local address", host)
-			}
-			if scheme, _ := ctx.Value(endpointSchemeContextKey{}).(string); scheme == "http" && !isUnsafeDestinationIP(resolved.IP) {
-				return nil, fmt.Errorf("public custom provider endpoint %q must use https", host)
+			if err := validateAddress(host, resolved.IP, allowPrivate, scheme == "http"); err != nil {
+				return nil, err
 			}
 		}
 		if len(ips) == 0 {
 			return nil, fmt.Errorf("custom provider endpoint %q did not resolve", host)
 		}
-		return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		// localhost may resolve to both ::1 and 127.0.0.1 with only one listener.
+		for _, resolved := range ips {
+			var conn net.Conn
+			conn, err = dialer.DialContext(ctx, network, net.JoinHostPort(resolved.IP.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+		}
+		return nil, err
 	}
 	return &http.Client{
 		Timeout:   timeout,

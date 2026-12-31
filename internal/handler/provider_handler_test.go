@@ -4,13 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
+	"github.com/openvibely/openvibely/internal/llm/ollama"
+	compatible "github.com/openvibely/openvibely/internal/llm/openai_compatible"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/stretchr/testify/require"
@@ -196,7 +201,6 @@ func TestProviderDisappearanceRetainsRuntimeDefaultsAndChatPreferences(t *testin
 }
 
 func TestLocalProviderOptionsCreateDiscoverableConnections(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	for kind, endpoint := range map[string]string{"sglang": "http://localhost:30000/v1", "litellm": "http://localhost:4000/v1", "local": "http://localhost:8000/v1"} {
 		t.Run(kind, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)
@@ -297,7 +301,6 @@ func TestProviderModalSaveExplicitConfirmation(t *testing.T) {
 }
 
 func TestProviderUnifiedSettingsSave(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, e, repo := setupTestHandler(t)
 	h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
 		return []models.DiscoveredModel{{ID: "local-model", Name: " \t\u00a0", Visible: true, ContextWindow: 128000, MaxOutputTokens: 8192}}, nil
@@ -371,7 +374,6 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 }
 
 func TestProviderSettingsOutputControlVisibility(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	for _, tc := range []struct {
 		provider string
 		want     bool
@@ -401,7 +403,6 @@ func TestProviderSettingsOutputControlVisibility(t *testing.T) {
 }
 
 func TestProviderOptionalFirstConnectionName(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, e, repo := setupTestHandler(t)
 	h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
 		return []models.DiscoveredModel{{ID: "test-model", Visible: true}}, nil
@@ -599,4 +600,74 @@ func TestProviderCatalogCancellationPreservesStatus(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, updated.LastError)
 	require.Equal(t, p.Catalog, updated.Catalog)
+}
+
+func TestLocalHTTPProviderSetupToInference(t *testing.T) {
+	for _, kind := range []string{"ollama", "lmstudio", "vllm", "local"} {
+		t.Run(kind, func(t *testing.T) {
+			var catalogs atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/tags":
+					catalogs.Add(1)
+					io.WriteString(w, `{"models":[{"name":"local-model","model":"local-model"}]}`)
+				case "/api/ps":
+					io.WriteString(w, `{"models":[]}`)
+				case "/v1/models":
+					catalogs.Add(1)
+					io.WriteString(w, `{"data":[{"id":"local-model"}]}`)
+				case "/v1/chat/completions":
+					w.Header().Set("Content-Type", "text/event-stream")
+					io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			_, e, repo := setupTestHandler(t)
+			ctx := targetOwnerContext(t)
+			endpoint := server.URL + "/v1"
+			form := url.Values{"name": {kind}, "provider": {kind}, "auth_method": {"api_key"}, "base_url": {endpoint}}
+			rec := postForm(e, "/providers", form)
+			require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+			providers, err := repo.ListProviderConnections(ctx)
+			require.NoError(t, err)
+			require.Len(t, providers, 1)
+			require.Equal(t, "live", providers[0].CatalogSource)
+			path := "/providers/" + providers[0].ID
+			form.Set("endpoint_changed", "true")
+			form.Set("base_url", "http://8.8.8.8/v1")
+			require.Equal(t, http.StatusBadRequest, postForm(e, path+"/settings", form).Code)
+			form.Set("base_url", strings.Replace(endpoint, "127.0.0.1", "localhost", 1))
+			rec = postForm(e, path+"/settings", form)
+			require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+			before := catalogs.Load()
+			require.Equal(t, http.StatusSeeOther, postForm(e, path+"/refresh", url.Values{}).Code)
+			require.Greater(t, catalogs.Load(), before)
+			options, err := repo.ListPickerOptions(ctx)
+			require.NoError(t, err)
+			var id string
+			for _, option := range options {
+				if option.ProviderConnectionID == providers[0].ID && option.Model == "local-model" {
+					id = option.ID
+				}
+			}
+			require.NotEmpty(t, id)
+			cfg, err := repo.GetByID(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, cfg)
+			req := llmcontracts.AgentRequest{Agent: *cfg, Message: "Say hi", Operation: llmcontracts.OperationDirect}
+			var result llmcontracts.AgentResult
+			if kind == "ollama" {
+				require.Equal(t, form.Get("base_url"), cfg.OllamaBaseURL)
+				result, err = ollama.New(nil, nil).Call(ctx, req, t.TempDir(), nil)
+			} else {
+				require.Equal(t, form.Get("base_url"), cfg.BaseURL)
+				result, err = compatible.New(nil, nil).Call(ctx, req, t.TempDir())
+			}
+			require.NoError(t, err)
+			require.Equal(t, "Hello", result.Output)
+		})
+	}
 }

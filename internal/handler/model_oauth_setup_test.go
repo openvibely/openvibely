@@ -20,7 +20,6 @@ import (
 )
 
 func TestModelOAuthSetupSignsInAndDiscoversBeforeCreate(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	t.Setenv("OAUTH_REDIRECT_MODE", "hosted")
 	t.Setenv("APP_BASE_URL", "https://app.example.com")
 	requests := 0
@@ -44,7 +43,7 @@ func TestModelOAuthSetupSignsInAndDiscoversBeforeCreate(t *testing.T) {
 	defer provider.Close()
 	h, e, repo := setupTestHandler(t)
 	before, _ := repo.List(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
-	form := url.Values{"name": {"Custom OAuth model"}, "provider": {"openai_compatible_custom"}, "preset_slug": {"custom"}, "custom_auth_method": {"oauth"}, "base_url": {provider.URL}, "models_url": {provider.URL + "/models"}, "oauth_authorize_url": {provider.URL + "/authorize"}, "oauth_token_url": {provider.URL + "/token"}, "oauth_client_id": {"test-client"}, "custom_allow_private_endpoints": {"on"}, "custom_standard_token_fields": {"on"}, "custom_oauth_pkce": {"on"}}
+	form := url.Values{"name": {"Custom OAuth model"}, "provider": {"openai_compatible_custom"}, "preset_slug": {"custom"}, "custom_auth_method": {"oauth"}, "base_url": {provider.URL}, "models_url": {provider.URL + "/models"}, "oauth_authorize_url": {provider.URL + "/authorize"}, "oauth_token_url": {provider.URL + "/token"}, "oauth_client_id": {"test-client"}, "custom_standard_token_fields": {"on"}, "custom_oauth_pkce": {"on"}}
 	send := func(method, path string, values url.Values, session string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(values.Encode()))

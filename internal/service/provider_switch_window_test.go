@@ -97,7 +97,6 @@ func TestProviderSwitchOverflowTrimsWithoutSummary(t *testing.T) {
 	// adapter, with overflow delivered inside HTTP 200 rather than a mocked error.
 	for _, outcome := range []string{"overflow_once", "overflow_exhausted"} {
 		t.Run("litellm_sse/"+outcome, func(t *testing.T) {
-			t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 			var sizes []int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw, err := io.ReadAll(r.Body)

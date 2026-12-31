@@ -118,7 +118,7 @@ func (a *automaticAppE2E) start() {
 		"PROJECT_REPO_ROOT="+filepath.Join(a.root, "projects"), "OPENVIBELY_PLUGIN_ROOT="+filepath.Join(a.data, "plugins"),
 		"OPENVIBELY_UPDATE_SERVICE_URL="+a.service, "OPENVIBELY_UPDATE_PUBLIC_KEY_FILE="+a.key,
 		"DISABLE_UPDATE_NOTIFICATIONS=false", "OPENVIBELY_DISABLE_INSTALL_ID=1", "AUTH_ENABLED=false",
-		"OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS=true", packagedE2EValidationTimeoutEnv(a.validationOutcome),
+		packagedE2EValidationTimeoutEnv(a.validationOutcome),
 		updateIntegrationHelperLogEnv+"="+filepath.Join(a.root, "helper.log"))
 	port := freeTCPPort(a.t)
 	cmd.Env = append(cmd.Env, "PORT="+port)

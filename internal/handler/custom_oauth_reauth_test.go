@@ -14,7 +14,6 @@ import (
 )
 
 func TestCustomOAuthPermanentRefreshFailureRequiresReconnect(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	for _, managed := range []bool{false, true} {
 		name := "custom"
 		if managed {

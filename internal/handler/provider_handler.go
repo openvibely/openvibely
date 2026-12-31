@@ -195,14 +195,13 @@ func providerDiscoveryConfig(cfg models.LLMConfig) models.LLMConfig {
 }
 
 func (h *Handler) fetchProviderCatalog(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
-	private := cfg.Provider == models.ProviderOllama || openAICompatiblePresetUsesPrivateEndpoints(cfg.PresetSlug)
-	auth, parseErr := llmcustomauth.ParseConfig(cfg.CustomAuthConfigJSON)
-	if parseErr == nil {
-		private = private || auth.AllowPrivateEndpoints
+	auth, err := llmcustomauth.ProviderConfig(cfg)
+	if err != nil {
+		return nil, err
 	}
 	fetch := h.providerCatalogFetch
 	if fetch == nil {
-		client := llmcustomauth.NewHTTPClient(25*time.Second, private)
+		client := llmcustomauth.NewHTTPClient(25*time.Second, auth.AllowPrivateEndpoints)
 		if cfg.IsManagedGuest() {
 			client = managedinference.GuestHTTPClient(client, h.llmConfigRepo, cfg)
 		}

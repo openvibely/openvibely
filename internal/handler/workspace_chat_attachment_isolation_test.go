@@ -36,7 +36,6 @@ func TestWorkspaceChatAttachmentReferencesArePrivate(t *testing.T) {
 	mine, myTurn := createChat(owner, "First workspace chat")
 	bob, _ := createChat(models.WithPrincipal(t.Context(), models.Principal{UserID: "bob", OrgID: models.DefaultOrgID}), "Second user chat")
 	other, _ := createChat(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "second"}), "Second workspace chat")
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	att := &models.ChatAttachment{ExecutionID: myTurn, FileName: "audit-sample.docx", FilePath: "/fictional/audit-sample.docx", MediaType: "application/octet-stream"}
 	require.NoError(t, stores.ChatAttachments.Create(owner, att))
 	output := &models.GeneratedFile{ProjectID: models.AllProjectsID, ExecutionID: myTurn, FileName: "output.pdf", FilePath: "/fictional/output.pdf", MediaType: "application/pdf"}

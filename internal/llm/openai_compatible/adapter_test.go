@@ -30,11 +30,6 @@ func TestMaxTokensErrorIsCategorized(t *testing.T) {
 	}
 }
 
-func TestMain(m *testing.M) {
-	_ = os.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
-	os.Exit(m.Run())
-}
-
 func TestAdapterCallDirectUsesConfiguredChatCompletionsEndpoint(t *testing.T) {
 	var gotPath string
 	var gotAuth string

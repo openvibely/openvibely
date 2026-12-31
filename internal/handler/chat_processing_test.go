@@ -3113,7 +3113,6 @@ func TestQueuedTaskFollowupRoutesMemoryFromFollowupMessageAfterInitialMemoryTask
 func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) {
 	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
 	ctx := targetOwnerContext(t)
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	var providerMu sync.Mutex
 	providerRequests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -3195,7 +3194,6 @@ func TestStartQueuedXTaskThreadInputCarriesAuthorizedRuntimeTools(t *testing.T) 
 func TestStartImmediateXTaskThreadRunCarriesAuthorizedRuntimeTools(t *testing.T) {
 	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
 	ctx := targetOwnerContext(t)
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	var providerMu sync.Mutex
 	providerRequests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -4837,7 +4835,6 @@ func TestProcessStreamingResponse_RequeuesUncommittedSteeringWithCancelledContex
 func TestProcessStreamingResponse_InterruptsForLateAttachmentSteeringAndCommitsIt(t *testing.T) {
 	h, _, llmConfigRepo, db := setupStreamingHandlerWithStores(t)
 	h.workerSvc = nil
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	ctx := targetOwnerContext(t)
 	tmpDir := t.TempDir()
 	originalUploadsDir := uploadsDir
@@ -8018,7 +8015,6 @@ func TestFormatThreadTranscript_LargeMessageTruncation(t *testing.T) {
 }
 
 func TestProcessStreamingResponse_MixtureSupportedAggregatorInjectsCreateTask(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, _, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
 	ctx := targetOwnerContext(t)
@@ -8438,7 +8434,6 @@ func TestCancelThreadInputBroadcastsChatCancellation(t *testing.T) {
 }
 
 func TestProcessStreamingResponseConstructsRealHardenedGitHubRuntimeOnceFor50ToolCalls(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
 	h.workerSvc = nil
 	ctx := targetOwnerContext(t)
@@ -9141,7 +9136,6 @@ func TestProcessStreamingResponseHistoricalImageInstructions(t *testing.T) {
 }
 
 func TestProcessStreamingResponse_TaskFollowupEditTask(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, _, configs := setupStreamingHandler(t)
 	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Followup edits")

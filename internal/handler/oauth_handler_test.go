@@ -448,7 +448,6 @@ func TestStandardOAuthCallbackFencesConcurrentRefreshWrites(t *testing.T) {
 }
 
 func TestExchangeCustomOAuthRejectsMissingRequiredProfileMetadata(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -499,7 +498,6 @@ func TestExchangeCustomOAuthRejectsMissingRequiredProfileMetadata(t *testing.T) 
 }
 
 func TestExchangeCustomOAuthRejectsMissingRequiredTeamMetadata(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -548,7 +546,6 @@ func TestExchangeCustomOAuthRejectsMissingRequiredTeamMetadata(t *testing.T) {
 }
 
 func TestExchangeCustomOAuthRejectsInvalidProfileHeaderMetadataBeforePersistence(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -598,7 +595,6 @@ func TestExchangeCustomOAuthRejectsInvalidProfileHeaderMetadataBeforePersistence
 }
 
 func TestExchangeCustomOAuthRechecksRevisionBeforeProfileRequest(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	invalidated := make(chan error, 1)
 	profileRequests := make(chan struct{}, 1)
 	invalidate := func() {}
@@ -659,7 +655,6 @@ func TestExchangeCustomOAuthRechecksRevisionBeforeProfileRequest(t *testing.T) {
 }
 
 func TestExchangeCustomOAuthRejectsStaleGenerationBeforeNetworkRequest(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	requested := false
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		requested = true
@@ -2889,7 +2884,6 @@ func TestDesktopOAuthErrorsReturnToApp(t *testing.T) {
 }
 
 func TestOpenVibelyOAuthCompletionRefreshesSharedUsage(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
