@@ -431,7 +431,7 @@ templ TaskCard(task models.Task, projectID string, viewingCategory string, llmMo
 								<span class="badge badge-sm badge-primary badge-outline inline-flex items-center">Goal</span>
 							}
 							if task.SwarmRole == models.SwarmRoleParent {
-								<span class="badge badge-sm badge-accent badge-outline inline-flex items-center">Swarm</span>
+								<span hidden class="badge badge-sm badge-accent badge-outline items-center hidden">Swarm</span>
 							}
 						<!-- Model Badge -->
 						if len(llmModels) > 0 {
