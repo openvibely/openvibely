@@ -465,12 +465,11 @@ func TestExchangeCustomOAuthRejectsMissingRequiredProfileMetadata(t *testing.T) 
 
 	h, _, repo, _ := setupTestHandlerWithStores(t)
 	cfg := llmcustomauth.Config{
-		Enabled:               true,
-		AccessTokenField:      "token",
-		UserAgent:             "custom-client/1.0",
-		ProfileURL:            server.URL + "/profile",
-		ProfileInstancePath:   "instances.0.instance_id",
-		AllowPrivateEndpoints: true,
+		Enabled:             true,
+		AccessTokenField:    "token",
+		UserAgent:           "custom-client/1.0",
+		ProfileURL:          server.URL + "/profile",
+		ProfileInstancePath: "instances.0.instance_id",
 	}
 	model := &models.LLMConfig{
 		Name:                 "Missing profile metadata",
@@ -513,12 +512,11 @@ func TestExchangeCustomOAuthRejectsMissingRequiredTeamMetadata(t *testing.T) {
 
 	h, _, repo, _ := setupTestHandlerWithStores(t)
 	cfg := llmcustomauth.Config{
-		Enabled:               true,
-		AccessTokenField:      "token",
-		ProfileURL:            server.URL + "/profile",
-		ProfileInstancePath:   "instances.0.instance_id",
-		ProfileTeamPath:       "instances.0.teams.0.id",
-		AllowPrivateEndpoints: true,
+		Enabled:             true,
+		AccessTokenField:    "token",
+		ProfileURL:          server.URL + "/profile",
+		ProfileInstancePath: "instances.0.instance_id",
+		ProfileTeamPath:     "instances.0.teams.0.id",
 	}
 	model := &models.LLMConfig{
 		Name:                 "Missing team metadata",
@@ -561,12 +559,11 @@ func TestExchangeCustomOAuthRejectsInvalidProfileHeaderMetadataBeforePersistence
 
 	h, _, repo, _ := setupTestHandlerWithStores(t)
 	cfg := llmcustomauth.Config{
-		Enabled:               true,
-		AccessTokenField:      "token",
-		ProfileURL:            server.URL + "/profile",
-		ProfileInstancePath:   "instance_id",
-		ProfileTeamPath:       "team_id",
-		AllowPrivateEndpoints: true,
+		Enabled:             true,
+		AccessTokenField:    "token",
+		ProfileURL:          server.URL + "/profile",
+		ProfileInstancePath: "instance_id",
+		ProfileTeamPath:     "team_id",
 	}
 	model := &models.LLMConfig{
 		Name:                 "Invalid profile metadata",
@@ -615,11 +612,10 @@ func TestExchangeCustomOAuthRechecksRevisionBeforeProfileRequest(t *testing.T) {
 
 	h, _, repo, _ := setupTestHandlerWithStores(t)
 	cfg := llmcustomauth.Config{
-		Enabled:               true,
-		AccessTokenField:      "token",
-		ProfileURL:            server.URL + "/profile",
-		ProfileInstancePath:   "instance_id",
-		AllowPrivateEndpoints: true,
+		Enabled:             true,
+		AccessTokenField:    "token",
+		ProfileURL:          server.URL + "/profile",
+		ProfileInstancePath: "instance_id",
 	}
 	model := &models.LLMConfig{
 		Name:                 "Profile revision guard",
@@ -662,7 +658,7 @@ func TestExchangeCustomOAuthRejectsStaleGenerationBeforeNetworkRequest(t *testin
 	defer server.Close()
 
 	h, _, repo, _ := setupTestHandlerWithStores(t)
-	cfg := llmcustomauth.Config{Enabled: true, AllowPrivateEndpoints: true}
+	cfg := llmcustomauth.Config{Enabled: true}
 	model := &models.LLMConfig{
 		Name:                 "Stale custom OAuth",
 		Provider:             models.ProviderOpenAICompatible,
@@ -2891,7 +2887,7 @@ func TestOpenVibelyOAuthCompletionRefreshesSharedUsage(t *testing.T) {
 	}))
 	defer server.Close()
 	h, _, repo, env := setupTestHandlerWithStores(t)
-	cfg := llmcustomauth.Config{Enabled: true, AccessTokenField: "access_token", AllowPrivateEndpoints: true}
+	cfg := llmcustomauth.Config{Enabled: true, AccessTokenField: "access_token"}
 	model := &models.LLMConfig{
 		Name: "OpenVibely", Provider: models.ProviderOpenAICompatible,
 		PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth,

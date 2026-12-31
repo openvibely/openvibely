@@ -184,7 +184,7 @@ func TestRequestUserInputAnswerResumesProviderToolLoopAndAllowsAffirmativeCreate
 	agent := models.LLMConfig{
 		Name: "Compatible input loop", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey,
 		Model: "provider/model", APIKey: "sk-test", BaseURL: srv.URL + "/v1/", PresetSlug: "vllm", Transport: "chat_completions",
-		CustomAuthConfigJSON: `{"enabled":true,"allow_private_endpoints":true}`,
+		CustomAuthConfigJSON: `{"enabled":true}`,
 	}
 
 	answerDone := make(chan struct{}, 1)

@@ -1572,7 +1572,7 @@ func TestAdapterMistralLarge4ReasoningRequest(t *testing.T) {
 			_, err := adapter.Call(context.Background(), llmcontracts.AgentRequest{
 				Operation: llmcontracts.OperationDirect, Message: "question",
 				Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey,
-					Model: model, APIKey: "test-key", BaseURL: srv.URL + "/v1/", PresetSlug: "mistral", Transport: "chat_completions", ReasoningEffort: "high", CustomAuthConfigJSON: `{"allow_private_endpoints":true}`},
+					Model: model, APIKey: "test-key", BaseURL: srv.URL + "/v1/", PresetSlug: "mistral", Transport: "chat_completions", ReasoningEffort: "high"},
 			}, ".")
 			require.NoError(t, err)
 			require.Equal(t, model, gotBody["model"])
@@ -1621,8 +1621,7 @@ func TestZAICodingPlanImageStreamingToolRoundTrip(t *testing.T) {
 		Operation: llmcontracts.OperationStreaming, Message: "Inspect the image and read note.txt",
 		Attachments: []models.Attachment{{FileName: "pixel.png", FilePath: imagePath, MediaType: "image/png"}},
 		Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey,
-			Model: "glm-5.4", APIKey: "coding-plan-test-key", BaseURL: srv.URL + "/api/coding/paas/v4", PresetSlug: "zai_coding_plan", Transport: "chat_completions",
-			CustomAuthConfigJSON: `{"allow_private_endpoints":true}`}, // Allow only the local mock in this test.
+			Model: "glm-5.4", APIKey: "coding-plan-test-key", BaseURL: srv.URL + "/api/coding/paas/v4", PresetSlug: "zai_coding_plan", Transport: "chat_completions"},
 	}, workDir)
 	require.NoError(t, err)
 	require.Contains(t, res.Output, "Image and note checked.")
@@ -1712,7 +1711,7 @@ func TestAdapterStep5ReasoningRequest(t *testing.T) {
 			defer srv.Close()
 			_, err := New(nil, nil).Call(context.Background(), llmcontracts.AgentRequest{
 				Operation: llmcontracts.OperationDirect, Message: "question",
-				Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, Model: tc.model, PresetSlug: tc.preset, ReasoningEffort: tc.effort, APIKey: "test", BaseURL: srv.URL + "/v1/", Transport: "chat_completions", ExtraBodyJSON: `{"custom_field":{"enabled":true}}`, CustomAuthConfigJSON: `{"allow_private_endpoints":true}`},
+				Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, Model: tc.model, PresetSlug: tc.preset, ReasoningEffort: tc.effort, APIKey: "test", BaseURL: srv.URL + "/v1/", Transport: "chat_completions", ExtraBodyJSON: `{"custom_field":{"enabled":true}}`},
 			}, ".")
 			require.NoError(t, err)
 			require.Equal(t, tc.model, body["model"])
@@ -1788,7 +1787,7 @@ func TestInferenceRefreshPersistsReconnectState(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			cfg := models.LLMConfig{Name: "Custom OAuth", Model: "test", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, BaseURL: "https://example.com/v1", OAuthAccessToken: "old", OAuthRefreshToken: "refresh", CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{RefreshURL: srv.URL, AllowPrivateEndpoints: true})}
+			cfg := models.LLMConfig{Name: "Custom OAuth", Model: "test", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, BaseURL: "https://example.com/v1", OAuthAccessToken: "old", OAuthRefreshToken: "refresh", CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{RefreshURL: srv.URL})}
 			require.NoError(t, repo.Create(ctx, &cfg))
 			adapter := NewWithConfigRepo(repo, nil, nil)
 			for i := 0; i < 2; i++ {

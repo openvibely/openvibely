@@ -508,7 +508,7 @@ func stopUpdateCoordinatorChecks(coordinator updateCoordinatorStarter) {
 }
 
 var defaultGuestHTTPClient = func() (*http.Client, error) {
-	return customauth.NewHTTPClient(10*time.Second, false), nil
+	return customauth.NewHTTPClient(10 * time.Second), nil
 }
 
 // Options supplies optional integrations before HTTP serving starts.

@@ -426,9 +426,8 @@ func TestListOpenAICompatibleAvailableModelsUsesLiveEditsForSavedAPIKeyConfig(t 
 		AuthHeaderValuePrefix: "Token ",
 		ExtraHeadersJSON:      `{"X-Required-Header":"stored"}`,
 		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{
-			ModelsArrayPath:       "data",
-			ModelIDField:          "id",
-			AllowPrivateEndpoints: true,
+			ModelsArrayPath: "data",
+			ModelIDField:    "id",
 		}),
 	}
 	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
@@ -486,7 +485,7 @@ func TestListOpenAICompatibleAvailableModelsUsesUnsavedCustomRequestSettings(t *
 	}))
 	defer srv.Close()
 
-	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?allow_private=1&base_url="+url.QueryEscape(srv.URL), nil)
+	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?base_url="+url.QueryEscape(srv.URL), nil)
 	req.Header.Set(openAICompatibleAPIKeyHeader, "live-key")
 	req.Header.Set(openAICompatibleAuthHeaderNameHeader, "X-API-Key")
 	req.Header.Set(openAICompatibleAuthHeaderPrefixHeader, "")
@@ -529,8 +528,7 @@ func TestCustomOAuthModelDiscoveryUsesSharedExtraHeaders(t *testing.T) {
 		OAuthAccessToken: "access-token",
 		ExtraHeadersJSON: `{"X-Required-Header":"required"}`,
 		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{
-			Enabled:               true,
-			AllowPrivateEndpoints: true,
+			Enabled: true,
 		}),
 	}
 	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), agent); err != nil {
@@ -539,7 +537,7 @@ func TestCustomOAuthModelDiscoveryUsesSharedExtraHeaders(t *testing.T) {
 
 	found, err := h.fetchCustomOpenAICompatibleModels(
 		persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID),
-		llmcustomauth.NewHTTPClient(time.Second, true),
+		llmcustomauth.NewHTTPClient(time.Second),
 		agent.ModelsURL,
 		*agent,
 	)
@@ -595,7 +593,7 @@ func TestCustomOAuthModelDiscoveryRejectsStaleConfigurationBeforeRequest(t *test
 	defer server.Close()
 
 	h, _, repo := setupTestHandler(t)
-	cfg := llmcustomauth.Config{Enabled: true, AllowPrivateEndpoints: true}
+	cfg := llmcustomauth.Config{Enabled: true}
 	agent := &models.LLMConfig{
 		Name:                 "Revision guarded discovery",
 		Provider:             models.ProviderOpenAICompatible,
@@ -621,7 +619,7 @@ func TestCustomOAuthModelDiscoveryRejectsStaleConfigurationBeforeRequest(t *test
 
 	_, err = h.fetchCustomOpenAICompatibleModels(
 		persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID),
-		llmcustomauth.NewHTTPClient(time.Second, true),
+		llmcustomauth.NewHTTPClient(time.Second),
 		snapshot.ModelsURL,
 		snapshot,
 	)
@@ -658,7 +656,7 @@ func TestListOpenAICompatibleAvailableModelsFallsBackToV1Models(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?allow_private=1&base_url="+url.QueryEscape(srv.URL), nil)
+	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?base_url="+url.QueryEscape(srv.URL), nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
@@ -724,7 +722,7 @@ func TestListOpenAICompatibleAvailableModelsRacesSlowModelsWithFastV1Fallback(t 
 	}))
 	defer srv.Close()
 
-	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?allow_private=1&base_url="+url.QueryEscape(srv.URL), nil)
+	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?base_url="+url.QueryEscape(srv.URL), nil)
 	rec := httptest.NewRecorder()
 	served := make(chan struct{})
 	go func() {
@@ -775,7 +773,7 @@ func TestListOpenAICompatibleAvailableModelsCancelsProviderRequestWhenClientCont
 	defer srv.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?allow_private=1&base_url="+url.QueryEscape(srv.URL+"/v1"), nil).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?base_url="+url.QueryEscape(srv.URL+"/v1"), nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
@@ -819,9 +817,8 @@ func TestListOpenAICompatibleAvailableModelsExplicitModelsURLOnlyRequestsExplici
 	defer srv.Close()
 
 	query := url.Values{
-		"allow_private": {"1"},
-		"base_url":      {srv.URL + "/v1"},
-		"models_url":    {srv.URL + "/custom/catalog"},
+		"base_url":   {srv.URL + "/v1"},
+		"models_url": {srv.URL + "/custom/catalog"},
 	}
 	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?"+query.Encode(), nil)
 	rec := httptest.NewRecorder()
@@ -2212,14 +2209,14 @@ func TestCreateModel_OpenAICompatibleRejectsPublicHTTPBaseURL(t *testing.T) {
 	}
 }
 
-func TestCreateModel_OpenAICompatibleRequiresOptInForPrivateModelsURL(t *testing.T) {
+func TestCreateModel_OpenAICompatibleAllowsPrivateBaseAndModelsURLs(t *testing.T) {
 	_, e, _ := setupTestHandler(t)
 
 	form := url.Values{}
 	form.Set("name", "Private Models API")
 	form.Set("provider", "openai_compatible")
 	form.Set("model", "model")
-	form.Set("base_url", "https://api.example.test/v1")
+	form.Set("base_url", "http://192.168.1.10:8000/v1")
 	form.Set("models_url", "http://192.168.1.10:8000/models")
 	form.Set("preset_slug", "custom")
 	form.Set("temperature", "0")
@@ -2229,8 +2226,8 @@ func TestCreateModel_OpenAICompatibleRequiresOptInForPrivateModelsURL(t *testing
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 without per-model private endpoint opt-in, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 for private provider URLs, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -4626,4 +4623,14 @@ func TestDisconnectModelOAuthConnectionJSON(t *testing.T) {
 	require.True(t, loaded.OAuthNeedsReauth)
 	require.Equal(t, cfg.OAuthConnectionID, loaded.OAuthConnectionID)
 	require.Empty(t, loaded.OAuthAccessToken)
+}
+
+func TestCustomOAuthConfigChangesIgnoreRetiredFields(t *testing.T) {
+	saved := `{"enabled":true,"retired_field":true,"refresh_url":"http://192.168.1.5/token"}`
+	if customOAuthConfigChanged(saved, `{"enabled":true,"refresh_url":"http://192.168.1.5/token"}`) {
+		t.Fatal("dropping a retired field would disconnect OAuth")
+	}
+	if !customOAuthConfigChanged(saved, `{"enabled":true,"refresh_url":"http://192.168.1.6/token"}`) {
+		t.Fatal("changing the token endpoint must require reauthorization")
+	}
 }

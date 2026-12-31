@@ -219,7 +219,6 @@ func TestConcurrentFlow(t *testing.T) {
 	case "openai-compatible":
 		agent.Provider, agent.Model = models.ProviderOpenAICompatible, "benchmark-compatible"
 		agent.BaseURL = modelURL + "/v1"
-		agent.CustomAuthConfigJSON = `{"allow_private_endpoints":true}`
 		transport = "chat-completions-sse"
 	}
 	// Keep this growing-history comparison out of compaction. Both revisions

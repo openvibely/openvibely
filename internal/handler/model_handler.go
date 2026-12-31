@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -228,32 +227,10 @@ func validateOpenAICompatibleBaseURL(raw string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("base URL is required")
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("invalid base URL: %w", err)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return "", fmt.Errorf("base URL must use http or https")
-	}
-	if u.Host == "" {
-		return "", fmt.Errorf("base URL must include a host")
-	}
-	if u.Scheme == "http" && !isLocalOrPrivateHost(u.Hostname()) {
-		return "", fmt.Errorf("plain http base URLs are only allowed for localhost or private development hosts")
+	if _, err := llmcustomauth.ValidateEndpoint(raw); err != nil {
+		return "", fmt.Errorf("base URL: %w", err)
 	}
 	return raw, nil
-}
-
-func isLocalOrPrivateHost(host string) bool {
-	host = strings.TrimSpace(strings.TrimSuffix(host, "."))
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	return ip.IsLoopback() || ip.IsPrivate()
 }
 
 type managedReasoningCapabilities = models.ReasoningCapabilities
@@ -436,10 +413,6 @@ func applyOpenAICompatibleForm(c ownerForm, agent *models.LLMConfig) error {
 	cfg.CallbackParameter = strings.TrimSpace(c.FormValue("custom_callback_parameter"))
 	cfg.LocalCallbackHost = strings.TrimSpace(c.FormValue("custom_local_callback_host"))
 	cfg.LocalCallbackPath = strings.TrimSpace(c.FormValue("custom_local_callback_path"))
-	cfg.AllowPrivateEndpoints = c.FormValue("custom_allow_private_endpoints") == "on" || llmcustomauth.PresetUsesPrivateEndpoints(agent.PresetSlug)
-	if _, err := llmcustomauth.ValidateEndpoint(baseURL, cfg.AllowPrivateEndpoints); err != nil {
-		return fmt.Errorf("base URL: %w", err)
-	}
 	cfg.RefreshRequestFormat = strings.TrimSpace(c.FormValue("custom_refresh_request_format"))
 	cfg.RefreshIncludeGrantType = c.FormValue("custom_refresh_include_grant_type") == "on"
 	cfg.RefreshIncludeClient = c.FormValue("custom_refresh_include_client") == "on"
@@ -486,7 +459,7 @@ func applyOpenAICompatibleForm(c ownerForm, agent *models.LLMConfig) error {
 	}
 	agent.CustomAuthConfigJSON = llmcustomauth.MarshalConfig(cfg)
 	if agent.AuthMethod != models.AuthMethodOAuth && strings.TrimSpace(agent.ModelsURL) != "" {
-		if _, err := llmcustomauth.ValidateEndpoint(agent.ModelsURL, cfg.AllowPrivateEndpoints); err != nil {
+		if _, err := llmcustomauth.ValidateEndpoint(agent.ModelsURL); err != nil {
 			return fmt.Errorf("models URL: %w", err)
 		}
 	}
@@ -613,7 +586,7 @@ func validateCustomOAuthEndpoints(agent *models.LLMConfig, cfg llmcustomauth.Con
 		if strings.TrimSpace(endpoint) == "" {
 			continue
 		}
-		if _, err := llmcustomauth.ValidateEndpoint(endpoint, cfg.AllowPrivateEndpoints); err != nil {
+		if _, err := llmcustomauth.ValidateEndpoint(endpoint); err != nil {
 			return fmt.Errorf("%s: %w", label, err)
 		}
 	}
@@ -667,7 +640,21 @@ func oauthSecurityConfigChanged(before, after models.LLMConfig) bool {
 		before.OAuthAuthorizeURL != after.OAuthAuthorizeURL ||
 		before.OAuthTokenURL != after.OAuthTokenURL ||
 		before.OAuthScopes != after.OAuthScopes ||
-		before.CustomAuthConfigJSON != after.CustomAuthConfigJSON
+		customOAuthConfigChanged(before.CustomAuthConfigJSON, after.CustomAuthConfigJSON)
+}
+
+// Older saved JSON may include retired fields. Compare the effective settings
+// so dropping those fields on save does not disconnect an OAuth account.
+func customOAuthConfigChanged(before, after string) bool {
+	if before == after {
+		return false
+	}
+	previous, err := llmcustomauth.ParseConfig(before)
+	if err != nil {
+		return true
+	}
+	current, err := llmcustomauth.ParseConfig(after)
+	return err != nil || llmcustomauth.MarshalConfig(previous) != llmcustomauth.MarshalConfig(current)
 }
 
 func parseMixtureConfigForm(c ownerForm) (llmmixture.Config, error) {
@@ -936,7 +923,7 @@ func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, ag
 	if agent.Provider == models.ProviderOllama {
 		agent.OllamaBaseURL = strings.TrimSpace(c.FormValue("ollama_base_url"))
 		if agent.OllamaBaseURL != "" {
-			if _, err := llmcustomauth.ValidateEndpoint(agent.OllamaBaseURL, true); err != nil {
+			if _, err := llmcustomauth.ValidateEndpoint(agent.OllamaBaseURL); err != nil {
 				return fmt.Errorf("Ollama base URL: %w", err)
 			}
 		}
@@ -1557,13 +1544,11 @@ func (h *Handler) ListOpenAICompatibleAvailableModels(c echo.Context) error {
 	if configured != nil && configured.PresetSlug == "openvibely" && configured.AuthMethod == models.AuthMethodAPIKey {
 		_, apiKey = managedinference.WorkspaceCredential()
 	}
-	requestPrivate := c.QueryParam("allow_private") == "1" || strings.EqualFold(c.QueryParam("allow_private"), "true") || llmcustomauth.PresetUsesPrivateEndpoints(c.QueryParam("preset"))
 	if configured != nil {
-		cfg, parseErr := llmcustomauth.ProviderConfig(*configured)
+		cfg, parseErr := llmcustomauth.ParseConfig(configured.CustomAuthConfigJSON)
 		if parseErr != nil {
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": parseErr.Error()})
 		}
-		requestPrivate = cfg.AllowPrivateEndpoints
 		if configured.AuthMethod == models.AuthMethodAPIKey &&
 			strings.TrimSpace(c.Request().Header.Get(openAICompatibleAuthHeaderNameHeader)) != "" {
 			live := *configured
@@ -1582,9 +1567,8 @@ func (h *Handler) ListOpenAICompatibleAvailableModels(c echo.Context) error {
 		}
 	} else if strings.TrimSpace(c.Request().Header.Get(openAICompatibleAuthHeaderNameHeader)) != "" {
 		cfg := llmcustomauth.Config{
-			ModelsArrayPath:       strings.TrimSpace(c.Request().Header.Get(openAICompatibleModelsArrayPathHeader)),
-			ModelIDField:          strings.TrimSpace(c.Request().Header.Get(openAICompatibleModelIDFieldHeader)),
-			AllowPrivateEndpoints: requestPrivate,
+			ModelsArrayPath: strings.TrimSpace(c.Request().Header.Get(openAICompatibleModelsArrayPathHeader)),
+			ModelIDField:    strings.TrimSpace(c.Request().Header.Get(openAICompatibleModelIDFieldHeader)),
 		}
 		configured = &models.LLMConfig{
 			Provider:              models.ProviderOpenAICompatible,
@@ -1604,7 +1588,7 @@ func (h *Handler) ListOpenAICompatibleAvailableModels(c echo.Context) error {
 	if key := c.Request().Header.Get(modelOAuthSetupHeader); key != "" {
 		discoveryCtx = context.WithValue(discoveryCtx, modelOAuthSetupContextKey{}, key)
 	}
-	client := llmcustomauth.NewHTTPClient(service.ModelDiscoveryTimeout, requestPrivate)
+	client := llmcustomauth.NewHTTPClient(service.ModelDiscoveryTimeout)
 	discoveryKey := apiKey
 	if configured != nil && discoveryKey == "" {
 		discoveryKey = configured.APIKey
@@ -1758,11 +1742,11 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 					AccessToken: current.OAuthAccessToken, RefreshToken: current.OAuthRefreshToken, ExpiresAt: current.OAuthExpiresAt,
 				}, nil
 			}
-			cfg, parseErr := llmcustomauth.ProviderConfig(*current)
+			cfg, parseErr := llmcustomauth.ParseConfig(current.CustomAuthConfigJSON)
 			if parseErr != nil {
 				return llmcustomauth.TokenSet{}, parseErr
 			}
-			safeClient := llmcustomauth.NewHTTPClient(client.Timeout, cfg.AllowPrivateEndpoints)
+			safeClient := llmcustomauth.NewHTTPClient(client.Timeout)
 			refreshed, refreshErr := llmcustomauth.RefreshForConfig(ctx, safeClient, cfg, *current, "handler")
 			if refreshErr != nil {
 				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, h.llmConfigRepo, *current, refreshErr)
@@ -1811,14 +1795,14 @@ func (h *Handler) fetchCustomOpenAICompatibleModels(ctx context.Context, client 
 		return nil, err
 	}
 	agent = *current
-	cfg, err := llmcustomauth.ProviderConfig(agent)
+	cfg, err := llmcustomauth.ParseConfig(agent.CustomAuthConfigJSON)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := llmcustomauth.ValidateEndpoint(modelsURL, cfg.AllowPrivateEndpoints); err != nil {
+	if _, err := llmcustomauth.ValidateEndpoint(modelsURL); err != nil {
 		return nil, err
 	}
-	client = llmcustomauth.NewHTTPClient(client.Timeout, cfg.AllowPrivateEndpoints)
+	client = llmcustomauth.NewHTTPClient(client.Timeout)
 	state, err := llmcustomauth.ParseState(agent.CustomAuthStateJSON)
 	if err != nil {
 		return nil, err
@@ -1915,7 +1899,7 @@ func fetchOpenAICompatibleModels(ctx context.Context, client *http.Client, model
 	if configured == nil {
 		return decodeOpenAICompatibleModels(resp.Body)
 	}
-	cfg, err := llmcustomauth.ProviderConfig(*configured)
+	cfg, err := llmcustomauth.ParseConfig(configured.CustomAuthConfigJSON)
 	if err != nil {
 		return nil, err
 	}

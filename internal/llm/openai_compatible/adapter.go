@@ -99,7 +99,7 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 		}
 		agent = current
 	}
-	cfg, err := llmcustomauth.ProviderConfig(agent)
+	cfg, err := llmcustomauth.ParseConfig(agent.CustomAuthConfigJSON)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -120,12 +120,12 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 		client = openaiclient.NewWithCompatibleAPIKey(strings.TrimSpace(agent.APIKey), agent.BaseURL, agent.GetAuthHeaderName(), agent.GetAuthHeaderValuePrefix())
 	case models.AuthMethodOAuth:
 		if agent.IsManagedGuest() {
-			agent, err = managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+			agent, err = managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second))
 			if err != nil {
 				return nil, nil, err
 			}
 			client = openaiclient.NewWithCompatibleOAuthToken(agent.OAuthAccessToken, "", agent.OAuthExpiresAt, agent.BaseURL)
-			a.setGuestRecovery(client, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+			a.setGuestRecovery(client, agent, llmcustomauth.NewHTTPClient(10*time.Second))
 			break
 		}
 		agent, err = a.ensureFreshOAuth(ctx, agent, false, "")
@@ -146,10 +146,10 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 	default:
 		return nil, nil, fmt.Errorf("OpenAI-compatible model %q uses unsupported auth_method=%q", agent.Name, agent.AuthMethod)
 	}
-	if _, err := llmcustomauth.ValidateEndpoint(agent.BaseURL, cfg.AllowPrivateEndpoints); err != nil {
+	if _, err := llmcustomauth.ValidateEndpoint(agent.BaseURL); err != nil {
 		return nil, nil, fmt.Errorf("invalid custom provider base URL: %w", err)
 	}
-	httpClient := llmcustomauth.NewModelHTTPClient(cfg.AllowPrivateEndpoints)
+	httpClient := llmcustomauth.NewModelHTTPClient()
 	if agent.IsManagedGuest() {
 		httpClient = managedinference.GuestHTTPClient(httpClient, a.configRepo, agent)
 	}
@@ -223,7 +223,7 @@ func (a *Adapter) verifyOAuthRevision(ctx context.Context, expected models.LLMCo
 
 func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, force bool, tokenUsed string) (models.LLMConfig, error) {
 	if agent.IsManagedGuest() {
-		return managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+		return managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second))
 	}
 	if agent.OAuthNeedsReauth {
 		return agent, llmcustomauth.ErrReauthenticationRequired
@@ -293,11 +293,11 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 				}
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth token for model %q cannot be refreshed; reconnect the model", agent.Name)
 			}
-			cfg, parseErr := llmcustomauth.ProviderConfig(agent)
+			cfg, parseErr := llmcustomauth.ParseConfig(agent.CustomAuthConfigJSON)
 			if parseErr != nil {
 				return llmcustomauth.TokenSet{}, parseErr
 			}
-			refreshClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout, cfg.AllowPrivateEndpoints)
+			refreshClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout)
 			refreshed, refreshErr := llmcustomauth.RefreshForConfig(ctx, refreshClient, cfg, agent, "inference")
 			if refreshErr != nil {
 				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, a.configRepo, agent, refreshErr)
