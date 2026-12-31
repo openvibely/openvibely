@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
@@ -39,8 +40,9 @@ func TestChannelIdentityReuse(t *testing.T) {
 			r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
 			r.OpenNative(&EmailService{}, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
 			r.OpenBots(nil, nil, nil)
-			var calls atomic.Int32
+			var calls, opened atomic.Int32
 			r.native.bots[provider] = func(_ context.Context, b persistence.SettingsStore) (botInstallation, error) {
+				opened.Add(1)
 				return &identityBot{&simulatedBot{provider, b, nil}, &calls}, nil
 			}
 			install := func(token string) string {
@@ -72,8 +74,36 @@ func TestChannelIdentityReuse(t *testing.T) {
 				}
 				list.Members = append(list.Members, channel.Member{ID: id, RunAs: models.BootstrapUserID})
 			}
+			require.NoError(t, r.ReloadConnections(ctx))
+			require.Eventually(t, func() bool { return manager.Status(first, 0).State == "ready" }, 3*time.Second, 10*time.Millisecond)
+			opened.Store(0)
+			initial := read(project)
+			lookup := channel.BotUserLookup{Provider: provider, Version: initial.Version, Connections: []string{first}, Field: field}
+			for _, member := range list.Members {
+				lookup.ID = member.ID
+				require.NoError(t, r.VerifyBotUser(ctx, project, lookup))
+				require.EqualValues(t, 1, calls.Swap(0), "one new identity at Add")
+			}
+			require.Zero(t, opened.Load(), "Add reuses the running connection")
+			require.Equal(t, initial, read(project), "Cancel leaves all permissions untouched")
+			require.NoError(t, r.VerifyBotUser(ctx, project, lookup))
+			require.Zero(t, calls.Load(), "re-adding after Cancel reuses the identity")
+			bad := lookup
+			bad.ID = "invalid"
+			require.ErrorIs(t, r.VerifyBotUser(ctx, project, bad), channel.ErrInvalidPolicy)
+			require.EqualValues(t, 1, calls.Swap(0))
+			bad = lookup
+			bad.Connections = []string{"unknown"}
+			require.ErrorIs(t, r.VerifyBotUser(ctx, project, bad), channel.ErrInvalidPolicy)
+			bad = lookup
+			bad.Version = "stale"
+			require.ErrorIs(t, r.VerifyBotUser(ctx, project, bad), channel.ErrConflict)
+			for range 2 {
+				_, err := r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: initial.Version, Edits: []channel.Edit{list}}}, false)
+				require.NoError(t, err)
+			}
 			save(project, list, nativeMode(field, "off"))
-			require.EqualValues(t, 100, calls.Swap(0))
+			require.Zero(t, calls.Load(), "Done and Save reuse identities verified at Add")
 			second := install("222")
 			require.Empty(t, toggleProjectAccess(t, ctx, r, project, second, true))
 			check := func(mode string) {
@@ -88,6 +118,17 @@ func TestChannelIdentityReuse(t *testing.T) {
 				}
 				require.Zero(t, calls.Load())
 			}
+			check("off")
+			lookup.Version = read(project).Version
+			lookup.Connections = []string{first, second}
+			lookup.Refresh = true
+			require.NoError(t, r.VerifyBotUser(ctx, project, lookup))
+			require.EqualValues(t, 1, calls.Swap(0), "one explicit recheck across compatible connections")
+			rebind := channel.Edit{IDs: []string{""}, Field: field, Op: "add", Members: []channel.Member{list.Members[99]}, Rebind: true}
+			preview, err := r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: lookup.Version, Edits: []channel.Edit{rebind}}}, false)
+			require.NoError(t, err)
+			require.True(t, preview[0].ChangedProvider)
+			save(project, rebind)
 			check("off")
 			save(project, nativeMode(field, "list"))
 			check("list")
@@ -169,7 +210,7 @@ func TestChannelIdentityReuse(t *testing.T) {
 			checkDestinations(3)
 
 			// A manual edit still fails as a unit, even with a valid addition first.
-			_, err := r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: read(project).Version,
+			_, err = r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: read(project).Version,
 				Edits: []channel.Edit{nativeList(second, dest, good+"2"), nativeList(second, dest, blocked)}}}, true)
 			require.ErrorIs(t, err, channel.ErrInvalidPolicy)
 			calls.Store(0)

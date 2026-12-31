@@ -498,6 +498,8 @@
     const senderActors = key === 'inbound.sender' && targets.some((r) => r.p.require_run_as);
     const githubSenders = p.provider === 'github' && key === 'inbound.sender';
     const managedX = p.provider === 'x' && p.direct_members;
+    const botUser = (id) => p.direct_members && ['slack', 'discord', 'telegram'].includes(p.provider) &&
+      ['inbound.sender', 'inbound.user', 'outbound.user'].includes(key) && !(p.provider === 'slack' && key === 'outbound.user' && id.startsWith('D'));
     const xAccount = managedX && (key === 'inbound.account' || key === 'outbound.account');
     // X and GitHub require individual identities even under Allow all.
     const usesSharedActor = (r) => r.p.require_run_as && !['github', 'x'].includes(r.p.provider);
@@ -543,7 +545,12 @@
         );
         if (delta.length) {
           const edit = { ids: [a.id], field: key, op: operation, members: delta };
-          if (operation === 'add' && refresh.size) edit.refresh_ids = delta.map(m => m.id).filter(id => refresh.has(id));
+          if (operation === 'add' && refresh.size) {
+            const ids = delta.map(m => m.id).filter(id => refresh.has(id));
+            // Bot users were refreshed at Add. Only the project binding is pending.
+            if (ids.some(botUser)) edit.rebind = true;
+            edit.refresh_ids = ids.filter(id => !botUser(id));
+          }
           edits.push({ p, edit });
         }
       }
@@ -762,15 +769,23 @@
         }
         if (!members.some((m) => m.id === id)) {
           // A legacy GitHub login may lack a numeric ID without being marked unverified.
-          const previous = githubSenders && original.find((m) => m.id === id);
+          const verifyBot = op !== 'remove' && botUser(id);
+          const previous = (githubSenders || verifyBot) && original.find((m) => m.id === id);
           if (previous || (!multi && v.unverified_ids?.includes(id))) rebind.add(id);
           const entry = { id };
-          if ((githubSenders && op !== 'remove') || (managedX && (op !== 'remove' || !/^\d+$/.test(id)))) {
+          if (verifyBot || (githubSenders && op !== 'remove') || (managedX && (op !== 'remove' || !/^\d+$/.test(id)))) {
             popup.querySelector('[role=alert]')?.remove();
             const controls = popup.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)');
             controls.forEach((control) => control.disabled = true);
             try {
-              if (managedX) {
+              if (verifyBot) {
+                const affected = a.id ? receivers : receivers.filter(r => r.values[key].inherits_list);
+                if (!affected.length) throw Error('At least one enabled connection must inherit this list.');
+                const connections = affected.map(r => r.id);
+                await request({ verify_user: { provider: p.provider, version: p.version, connections,
+                  field: key, id, refresh: !!previous } });
+                if (previous?.run_as) entry.run_as = previous.run_as;
+              } else if (managedX) {
                 const result = await lookupX(id);
                 if (!input.isConnected || !popup.matches(':popover-open')) return;
                 entry.id = result.id;

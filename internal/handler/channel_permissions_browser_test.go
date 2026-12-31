@@ -381,24 +381,51 @@ func TestBotInstallationPermissionsBrowser(t *testing.T) {
 			ctx := models.WithPrincipal(t.Context(), actor)
 			db := env.ChannelConnections
 			router := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
-			router.ConfigureConnections(db, nil, db.Authorize)
+			manager := channel.NewManager(1, db)
+			defer manager.Shutdown(ctx)
+			router.ConfigureConnections(db, manager, db.Authorize)
+			h.SetOrganizationService(service.NewOrganizationService(env.Organizations, "secret"))
+			router.SetProjectAuthorization(service.NewProjectAccessService(env.ProjectAccess), false)
+			router.OpenNative(nil, nil, "")
+			router.OpenBots(nil, nil, nil)
 			h.SetChannelMessageRouter(router)
 			require.NoError(t, db.Save(ctx, channel.Connection{ID: "bot", DisplayName: "First", Provider: provider, Scope: "app", Account: "44", CredentialRef: "channel_bots", OwnerKind: "organization", OwnerID: actor.OrgID, Enabled: true}, 0))
 			require.NoError(t, db.Assign(ctx, p.ID, "bot", true, false, 0))
-			o, err := db.Resolve(ctx, p.ID, provider, "bot")
-			require.NoError(t, err)
 			id := "100"
 			if provider == "slack" {
 				id = "U100"
 			}
-			// Stand in for native lookup in this browser-only fixture. No global allowlist.
-			require.NoError(t, db.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: id, RunAs: actor.UserID}, false))
+			// Only this identity is known. The fixture has no live credentials.
+			policy, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: provider}}, false)
+			require.NoError(t, err)
+			verified := channel.WithVerifiedIdentities(ctx, map[channel.IdentityKey]channel.IdentityProfile{channel.ExternalIdentity(provider, "app", id): {}})
+			_, err = db.Permissions(verified, p.ID, []channel.Changes{{Provider: provider, Version: policy[0].Version}}, true)
+			require.NoError(t, err)
 			checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
- const id='`+id+`';Array.from(root.querySelectorAll('.cp-field')).find(b=>b.textContent.includes('Senders')).click();q('.cp-popup input').value=id;click('Add');
+ const id='`+id+`',openSenders=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.textContent.includes('Senders')).click();
+ const add=val=>{q('.cp-popup input').value=val;click('Add');};
+ const added=()=>q('[aria-label="Run as for '+id+'"]');
+ click('Defaults');openSenders();add('invalid');await wait(()=>q('.cp-popup [role=alert]'));
+ assert(q('.cp-popup input').value==='invalid' && q('[data-save]').hidden,'failed lookup lost the input or staged access');
+ add(id);await wait(added);assert(!q('.cp-popup [role=alert]'),'old lookup error');
+ pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Cancel');
+ openSenders();assert(!added(),'cancel retained the grant');q('.cp-popup').hidePopover();
+ click('Accounts');q('.cp-check').click();pick('Permission','inbound.sender');pick('Operation','add');click('Edit list');
+ add(id);await wait(added);pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Cancel');
+ openSenders();assert(!added(),'cancel retained bulk access');add(id);await wait(added);
  pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
- Array.from(root.querySelectorAll('.cp-field')).find(b=>b.textContent.includes('Senders')).click();
- q('[aria-label="Remove '+id+'"]').click();q('.cp-popup input').value=id;click('Add');pick('Run as for '+id,'local-owner');click('Done');
- await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
+ openSenders();q('[aria-label="Remove '+id+'"]').click();add(id);
+ await wait(()=>q('.cp-popup [role=alert]'));
+ assert(added()?.value==='local-owner','failed explicit refresh lost the saved mapping');
+ // Simulate a successful live refresh. Done and Save must reuse the known ID.
+ const send=window.fetch;
+ window.fetch=async (url,options)=>{
+   if(options?.body && JSON.parse(options.body).verify_user?.refresh) return new Response('{"verified":true}');
+   return send(url,options);
+ };
+ q('[aria-label="Remove '+id+'"]').click();add(id);await wait(added);
+ assert(!q('.cp-popup [role=alert]') && added().value==='local-owner','refresh failed');
+ click('Done');await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
  `)
 			rows, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: provider}}, false)
 			require.NoError(t, err)

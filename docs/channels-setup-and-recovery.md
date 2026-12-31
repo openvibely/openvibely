@@ -16,6 +16,8 @@ Re-enabling restores saved rules for assigned projects. Slack, Discord, Telegram
 
 OpenVibely remembers verified Telegram, Discord, Slack, X and GitHub user IDs within your OpenVibely organization. Slack IDs are specific to a workspace and GitHub IDs to a GitHub server. OpenVibely checks GitHub logins and X handles with the provider when you enter them because names can change hands.
 
+For Slack, Discord and Telegram user lists, **Add** checks an unknown user ID immediately. If verification fails, correct the ID or check the bot’s access before trying again. **Done** stages the permission change and **Save changes** applies it. **Cancel** discards the permission change while keeping the verified identity for reuse.
+
 For example, if a second Telegram bot inherits 100 verified senders from the project's Defaults, OpenVibely can reuse their IDs without looking up those 100 users again. This also works while **Senders** is **Off**. That setting stays off until you change it. Each project controls access and **Run as** separately. Connections still check destinations and required membership when handling messages.
 
 Removing someone from a list removes that list's grant. The verified identity remains available in the organization. To request a fresh check for a bot or X user, remove and re-add the ID in the same list before choosing **Done**, then **Save changes**.
