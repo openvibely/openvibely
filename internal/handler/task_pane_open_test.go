@@ -384,6 +384,14 @@ func TestDeferredInspectorTabsInChrome(t *testing.T) {
   const target=section(name),control=target.querySelector('[inert] button:disabled');
   assert(target.getAttribute('aria-busy')==='true'&&target.querySelector('[role=status]')&&control?.offsetHeight&&target.textContent.includes(label),'missing layout '+name);
   assert(!target.textContent.includes('Private inspector')&&!target.querySelector(':enabled,[data-workspace-role]'),'premature data '+name);
+  if(name!=='details'&&name!=='computer'){
+   const spinner=target.querySelector('.task-pane-loading[role=status]');
+   const box=spinner.getBoundingClientRect(),body=target.parentElement.getBoundingClientRect();
+   const header=target.firstElementChild,top=header.getBoundingClientRect().bottom+parseFloat(getComputedStyle(header).marginBottom);
+   const bottom=body.bottom-parseFloat(getComputedStyle(target.parentElement).paddingBottom);
+   assert(spinner.querySelector('.sr-only')&&getComputedStyle(spinner,'::after').width==='20px','missing spinner '+name);
+   assert(Math.abs(box.left+box.right-body.left-body.right)<2&&Math.abs(box.top+box.bottom-top-bottom)<2,'off-center spinner '+name);
+  }
   control.click();assert(!owner.querySelector('dialog[open]'),'inert action '+name);
  };
  const finish=async(name,selector)=>{
