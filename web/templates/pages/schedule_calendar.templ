@@ -384,7 +384,7 @@ templ ScheduleCalendarScript() {
    }
   }, {signal: signal});
   document.addEventListener('keydown', function(event) {
-   if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode!==229) { cancelGesture(); closeMenus(); window.clearScheduleDates(); clearScheduleSelection(); }
+   if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode!==229) { cancelSchedulePointerDrag(); cancelGesture(); closeMenus(); window.clearScheduleDates(); clearScheduleSelection(); }
   }, {signal: signal});
   root.addEventListener('pointerdown', function(event) {
    if (busy || event.button !== 0 || event.target.closest('[data-schedule-card]')) return;
