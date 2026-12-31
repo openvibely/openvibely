@@ -1009,7 +1009,7 @@
             action('Close tab', () => closeTask(entry.id, entry.kind === 'task' ? entry.tasks[0].task_id : undefined));
             menuController.open({x,y});
         }
-        menu.addEventListener('keydown',event=>{if (!['ArrowDown','ArrowUp'].includes(event.key)) return;event.preventDefault();const items=Array.from(menu.querySelectorAll('button'));items[(items.indexOf(document.activeElement)+(event.key==='ArrowDown'?1:items.length-1))%items.length].focus();});
+        menu.addEventListener('keydown',event=>{if (event.key==='Tab') { menuController.close(true); return; } if (!['ArrowDown','ArrowUp'].includes(event.key)) return;event.preventDefault();const items=Array.from(menu.querySelectorAll('button'));items[(items.indexOf(document.activeElement)+(event.key==='ArrowDown'?1:items.length-1))%items.length].focus();});
         window.addEventListener('resize',()=>menuController.close(false));
         list.addEventListener('scroll',()=>menuController.close(false));
         // A normal Settings return reloads the shell. A retained editor instead
