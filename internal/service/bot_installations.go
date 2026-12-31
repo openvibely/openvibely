@@ -475,7 +475,8 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 					continue
 				}
 				members := e.Members
-				if e.Op == "reset_list" || e.Op == "defaults" {
+				reset := e.Op == "reset_list" || e.Op == "defaults"
+				if reset {
 					if before.InheritsList {
 						continue
 					}
@@ -506,14 +507,22 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 						if c.Revision != a.Revision {
 							return ctx, channel.ErrConflict
 						}
-						if !user && !restoring && change.Draft != "" && !slices.Contains(e.RefreshIDs, m.ID) && r.native.destinations.valid(draftDestination(ctx, project, change, proof)) {
-							proofs[proof] = true
-							continue
+						var check destinationCheck
+						if !user && !restoring && validDestinationDraft(change.Draft) && !slices.Contains(e.RefreshIDs, m.ID) {
+							check = draftDestination(ctx, project, change, proof)
+							if r.native.destinations.valid(check) {
+								proofs[proof] = true
+								continue
+							}
 						}
 						if channel.VerifyBotMember(ctx, known, c, e.Field, m.ID, validate) != nil {
 							err = channel.ErrInvalidPolicy
 						} else {
 							proofs[proof] = true
+							// Reset has no Add step. Its first preview verifies the inherited destination.
+							if reset && !save && check.draft != "" {
+								r.native.destinations.record([]destinationCheck{check}, true)
+							}
 						}
 					}
 					if err != nil {

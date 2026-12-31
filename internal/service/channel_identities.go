@@ -51,11 +51,15 @@ func (r *ChannelMessageRouter) knownMembers(ctx context.Context, project string,
 }
 
 // Destinations belong to a single installation, not the organization directory.
-// Only a successful Add records a check. A stale or missing check falls back to
-// normal provider validation. No permission is written until Save.
+// Add and list resets cache successful checks for the current draft. Stale or
+// missing checks require provider validation again before granting access.
 type destinationCheck struct {
 	org, actor, project, provider, version, draft string
 	proof                                         channel.BotProof
+}
+
+func validDestinationDraft(draft string) bool {
+	return draft != "" && len(draft) <= 128
 }
 
 func draftDestination(ctx context.Context, project string, change channel.Changes, proof channel.BotProof) destinationCheck {
@@ -109,7 +113,7 @@ func (r *ChannelMessageRouter) VerifyBotMember(ctx context.Context, project stri
 		return channel.ErrInvalidPolicy
 	}
 	user := channel.UserIdentityField(lookup.Provider, lookup.Field, lookup.ID)
-	if !user && (lookup.Draft == "" || len(lookup.Draft) > 128) {
+	if !user && !validDestinationDraft(lookup.Draft) {
 		return channel.ErrInvalidPolicy
 	}
 	changes := []channel.Changes{{Provider: lookup.Provider, Version: lookup.Version, Draft: lookup.Draft}}

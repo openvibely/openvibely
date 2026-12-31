@@ -45,6 +45,9 @@
     listOp = '',
     defaultProvider = '';
   let botDraft;
+  function botDraftID() {
+    return (botDraft ??= crypto.getRandomValues(new Uint32Array(4)).join('-'));
+  }
   let saved = [],
     data = [],
     changes = [],
@@ -153,7 +156,7 @@
         change = { provider: p.provider, version: p.version, edits: [] };
         next.push(change);
       }
-      if (botDraft && isBot(p)) change.draft = botDraft;
+      if (isBot(p)) change.draft = botDraftID();
       change.edits.push(edit);
     }
     pendingChanges = next;
@@ -784,9 +787,8 @@
                 const affected = a.id ? receivers : receivers.filter(r => r.values[key].inherits_list);
                 if (!affected.length) throw Error('At least one enabled connection must inherit this list.');
                 const connections = affected.map(r => r.id);
-                botDraft ??= crypto.getRandomValues(new Uint32Array(4)).join('-');
                 await request({ verify_user: { provider: p.provider, version: p.version, connections,
-                  draft: botDraft, field: key, id, refresh: !!previous } });
+                  draft: botDraftID(), field: key, id, refresh: !!previous } });
                 if (previous?.run_as) entry.run_as = previous.run_as;
               } else if (managedX) {
                 const result = await lookupX(id);

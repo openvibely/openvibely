@@ -203,6 +203,30 @@ func TestChannelIdentityReuse(t *testing.T) {
 				require.Equal(t, []channel.Member{{ID: good}}, a.Values[dest].Members)
 				require.Empty(t, a.Values[dest].UnverifiedIDs)
 			}
+			// Reset can be the first edit in a new draft, without an Add lookup.
+			save(project, channel.Edit{IDs: []string{first, second}, Field: dest, Op: "replace", Members: []channel.Member{}, Confirm: true})
+			beforeReset := read(project)
+			reset := channel.Changes{Provider: provider, Version: beforeReset.Version, Draft: "reset", Edits: []channel.Edit{
+				{IDs: []string{first}, Field: dest, Op: "reset_list"},
+			}}
+			_, err = r.Permissions(ctx, project, []channel.Changes{reset}, false)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, calls.Swap(0))
+			reset.Edits = append(reset.Edits, channel.Edit{IDs: []string{second}, Field: dest, Op: "defaults"})
+			_, err = r.Permissions(ctx, project, []channel.Changes{reset}, false)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, calls.Swap(0), "only the second bot needs a check")
+			_, err = r.Permissions(ctx, project, []channel.Changes{reset}, false)
+			require.NoError(t, err)
+			require.Zero(t, calls.Load(), "subsequent previews reuse both reset checks")
+			require.Equal(t, beforeReset, read(project), "previews leave both overrides in place")
+			_, err = r.Permissions(ctx, project, []channel.Changes{reset}, true)
+			require.NoError(t, err)
+			require.Zero(t, calls.Load(), "Save reuses both reset checks")
+			for _, a := range read(project).Accounts {
+				require.True(t, a.Values[dest].InheritsList)
+				require.Empty(t, a.Values[dest].UnverifiedIDs)
+			}
 			checkDestinations := func(count int) {
 				t.Helper()
 				check("list")
