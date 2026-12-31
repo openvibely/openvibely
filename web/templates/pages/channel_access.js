@@ -216,39 +216,55 @@
     );
   }
   const specific = (a) => ["discord", "telegram", "slack"].includes(a.Provider);
-  function sourceEditor(b, a, r) {
-    let value = r?.Source || "";
-    const nodes = [];
-    if (specific(a)) {
-      const ids = sources(a);
-      const choices = Object.fromEntries(ids.map((id) => [id, id]));
-      if (r && !r.Source) choices[""] = "All other messages";
-      choices["*"] = "Enter ID";
-      const id = el("input", null, "input input-sm input-bordered w-full");
-      id.placeholder = "Channel or chat ID";
-      id.value = value;
-      id.oninput = () => (value = id.value.trim());
-      const mode = select(
-        choices,
-        Object.hasOwn(choices, value) ? value : "*",
-        (k) => {
-          id.hidden = k !== "*";
-          value = id.hidden ? k : id.value.trim();
-        },
-      );
-      id.hidden = mode.value !== "*";
-      nodes.push(line("Source", mode), id);
-    }
-    const msg = el("div", "", "text-error text-xs");
-    nodes.push(
-      msg,
-      stage(() => {}),
-    );
-    nodes.at(-1).onclick = () => {
+  function sourceError(provider, value) {
+    if (provider === "slack" && !/^[CGU][A-Z0-9]+$/.test(value))
+      return "Enter a Slack channel ID (C or G) or a user ID (U) for direct messages.";
+    // Compare as integers without rounding long IDs through JavaScript Number.
+    if (
+      provider === "discord" &&
+      (!/^[1-9]\d{0,19}$/.test(value) ||
+        BigInt.asUintN(64, BigInt(value)).toString() !== value)
+    )
+      return "Enter a numeric Discord channel or user ID.";
+    if (provider === "telegram") {
+      const [chat, topic] = value.split(":");
       if (
-        (!r && !value) ||
-        a.Routes.some((x) => x !== r && x.Source === value)
-      ) {
+        !/^-?[1-9]\d{0,18}$/.test(chat) ||
+        BigInt.asIntN(64, BigInt(chat)).toString() !== chat ||
+        (topic !== undefined &&
+          (!/^-[0-9]+:[1-9]\d{0,9}$/.test(value) || Number(topic) >= 2 ** 31))
+      )
+        return "Enter a numeric Telegram chat ID, optionally followed by a topic ID (e.g. -1001234567890:42).";
+    }
+    return "";
+  }
+  function sourceEditor(b, a, r) {
+    const choices = Object.fromEntries(sources(a).map((id) => [id, id]));
+    if (r && !r.Source) choices[""] = "All other messages";
+    choices["*"] = "Enter ID";
+    const id = el("input", null, "input input-sm input-bordered w-full");
+    id.placeholder = "Channel or chat ID";
+    id.value = r?.Source || "";
+    const msg = el("div", "", "text-error text-xs");
+    msg.role = "alert";
+    id.oninput = () => (msg.textContent = "");
+    const mode = select(
+      choices,
+      Object.hasOwn(choices, id.value) ? id.value : "*",
+      (k) => {
+        id.hidden = k !== "*";
+        msg.textContent = "";
+      },
+    );
+    id.hidden = mode.value !== "*";
+    const nodes = [line("Source", mode), id, msg, stage(() => {})];
+    nodes.at(-1).onclick = () => {
+      const value = mode.value === "*" ? id.value.trim() : mode.value;
+      if (mode.value === "*") {
+        msg.textContent = sourceError(a.Provider, value);
+        if (msg.textContent) return;
+      }
+      if (a.Routes.some((x) => x !== r && x.Source === value)) {
         msg.textContent = "Choose a unique source.";
         return;
       }
