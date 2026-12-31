@@ -127,12 +127,6 @@ func (s *ChannelStore) ProjectChannels(ctx context.Context, project string, chan
 					if e = assignChannel(ctx, q, files, project, a.ID, a.Active, a.Default, a.Revision); e != nil {
 						return e
 					}
-					if a.Active && a.Provider == "webhook" {
-						p, _ := models.PrincipalFromContext(ctx)
-						if _, e = q.ExecContext(ctx, `UPDATE channel_assignments SET webhook_actor=? WHERE project_id=? AND connection_id=? AND NOT EXISTS(SELECT 1 FROM webhook_endpoints WHERE project_id=? AND 'legacy:webhook:'||id=?)`, p.UserID, project, a.ID, project, a.ID); e != nil {
-							return e
-						}
-					}
 				}
 			}
 		}
@@ -173,23 +167,22 @@ func (s *ChannelStore) IncomingRule(ctx context.Context, o channel.Origin) (mode
 	return readRoute(ctx, s.db, o)
 }
 
-// The original project keeps its existing template and actor. Shared endpoints
-// get only transport settings, never another project's prompt or Git automation.
+// Run as belongs to the grant. Only the owning project can use the endpoint's task settings.
 func routedEndpoint(ctx context.Context, q sqlExecutor, base *models.WebhookEndpoint, project string) (*models.WebhookEndpoint, error) {
 	var actor, data string
 	var rev int64
 	if err := q.QueryRowContext(ctx, `SELECT a.webhook_actor,a.routes,a.revision FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id JOIN project_organizations p ON p.project_id=a.project_id AND p.org_id=c.org_id WHERE a.project_id=? AND a.connection_id=? AND a.active AND c.enabled`, project, "legacy:webhook:"+base.ID).Scan(&actor, &data, &rev); err != nil {
 		return nil, err
 	}
+	if actor == "" {
+		return nil, persistence.ErrProjectDenied
+	}
 	w := *base
 	w.RouteRevision = rev
+	w.ProjectID = project
+	w.RunAsUserID = actor
 	if project != base.ProjectID {
-		w.ProjectID = project
-		w.RunAsUserID = actor
 		models.ChannelRule{Priority: 2}.Apply(&w)
-		if actor == "" {
-			return nil, persistence.ErrProjectDenied
-		}
 	}
 	rule, err := routeFor(data, "")
 	if err != nil {

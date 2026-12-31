@@ -155,16 +155,22 @@ func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, projec
 			return err
 		}
 	}
+	var webhookActor string
+	if provider == "webhook" && active {
+		principal, _ := models.PrincipalFromContext(ctx) // Checked by authorizeChannelOwner.
+		webhookActor = principal.UserID
+	}
 	if expected == 0 {
-		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default) SELECT ?,id,provider,?,? FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0
-			ON CONFLICT(project_id,connection_id) DO NOTHING`, project, active, def, id))
+		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default,webhook_actor) SELECT ?,id,provider,?,?,? FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0
+			ON CONFLICT(project_id,connection_id) DO NOTHING`, project, active, def, webhookActor, id))
 	}
 	// Fence stale edits on every save, but only invalidate work when access changes.
 	if err := channelChange(q.ExecContext(ctx, `UPDATE channel_assignments
 			SET active=?1, is_default=?2, revision=revision+1,
+			    webhook_actor=CASE WHEN active<>?1 THEN ?6 ELSE webhook_actor END,
 			    grant_revision=CASE WHEN active<>?1 THEN revision+1 ELSE grant_revision END
 			WHERE project_id=?3 AND connection_id=?4 AND revision=?5
-			AND connection_id IN (SELECT id FROM channel_connections WHERE legacy=0)`, active, def, project, id, expected)); err != nil {
+			AND connection_id IN (SELECT id FROM channel_connections WHERE legacy=0)`, active, def, project, id, expected, webhookActor)); err != nil {
 		return err
 	}
 	if !active && channel.IsBot(provider) {

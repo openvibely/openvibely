@@ -90,6 +90,53 @@ func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 	require.Equal(t, models.BootstrapUserID, saved)
 }
 
+func TestWebhookRegrantUsesGrantingUser(t *testing.T) {
+	tc := newWebhookTestContext(t)
+	ctx := targetOwnerContext(t)
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	creator, err := org.Accept(ctx, invite, "hook-creator", "long-password-value", "")
+	require.NoError(t, err)
+	project := "default"
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project, creator.UserID, "maintainer"))
+	hook := &models.WebhookEndpoint{ProjectID: project, Name: "Deployment", Enabled: true, DefaultPriority: 2, TaskDefaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}}
+	require.NoError(t, tc.webhookRepo.Create(models.WithPrincipal(t.Context(), creator.Principal), hook))
+	r := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.stores.Settings)
+	db := tc.stores.ChannelConnections
+	r.ConfigureConnections(db, nil, db.Authorize)
+	tc.handler.SetChannelMessageRouter(r)
+	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	tc.handler.SetAuthMode(auth.AuthModeLocal)
+	send := func(status int) {
+		t.Helper()
+		res := tc.jsonRequest(http.MethodPost, "/webhooks/inbound/"+hook.PathToken, `{}`, map[string]string{"X-Webhook-Secret": hook.Secret})
+		require.Equal(t, status, res.Code, res.Body.String())
+	}
+	rows, _, err := r.ProjectChannels(ctx, project, nil, false)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	grant := func(active bool) {
+		t.Helper()
+		rows[0].Active = active
+		rows, _, err = r.ProjectChannels(ctx, project, rows, false)
+		require.NoError(t, err)
+	}
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project, creator.UserID, "editor"))
+	grant(true) // Saving without changing access must not transfer the identity.
+	send(http.StatusForbidden)
+	grant(false)
+	send(http.StatusForbidden)
+	grant(true)
+	send(http.StatusAccepted)
+	tasks, err := tc.taskRepo.ListByProject(ctx, project, "")
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	actor, err := tc.stores.RunIdentities.TaskUser(ctx, tasks[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, models.BootstrapUserID, actor)
+}
+
 func TestWebhookManagementBoundary(t *testing.T) {
 	tc := newWebhookTestContext(t)
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)

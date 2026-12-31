@@ -14,6 +14,9 @@ CREATE TABLE channel_identities (
 );
 ALTER TABLE channel_assignments ADD COLUMN routes TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(routes));
 ALTER TABLE channel_assignments ADD COLUMN webhook_actor TEXT NOT NULL DEFAULT '';
+-- The next explicit grant selects the Run as user. Never import endpoint creators.
+UPDATE channel_assignments SET active=0, is_default=0, grant_revision=revision+1, revision=revision+1
+WHERE provider='webhook' AND active;
 -- +goose StatementBegin
 DROP TRIGGER webhook_connection_create;
 DROP TRIGGER webhook_connection_delete;
@@ -36,7 +39,6 @@ CREATE TABLE webhook_endpoints (
     default_priority    INTEGER NOT NULL DEFAULT 2,
     created_at          DATETIME NOT NULL DEFAULT (datetime('now')),
     updated_at          DATETIME NOT NULL DEFAULT (datetime('now')),
-    run_as_user_id TEXT NOT NULL DEFAULT '',
     git_auto_action TEXT NOT NULL DEFAULT 'off' CHECK (git_auto_action IN ('off','merge','create_pr')),
     merge_target_branch TEXT NOT NULL DEFAULT '',
     task_defaults TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(task_defaults)),
@@ -47,7 +49,7 @@ CREATE TABLE webhook_endpoints (
 CREATE INDEX idx_webhook_endpoints_project_name_id ON webhook_endpoints(project_id,name COLLATE NOCASE,name,id);
 CREATE UNIQUE INDEX idx_webhook_endpoints_path_token ON webhook_endpoints(path_token);
 
-INSERT INTO webhook_endpoints(id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id) SELECT id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id FROM old_hooks;
+INSERT INTO webhook_endpoints(id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, git_auto_action, merge_target_branch, task_defaults, agent_definition_id) SELECT id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, git_auto_action, merge_target_branch, task_defaults, agent_definition_id FROM old_hooks;
 DROP TABLE old_hooks;
 CREATE TRIGGER webhook_connection_create AFTER INSERT ON webhook_endpoints WHEN new.project_id IS NOT NULL BEGIN
  INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,org_id)
@@ -105,7 +107,7 @@ CREATE TABLE webhook_endpoints (
 CREATE INDEX idx_webhook_endpoints_project_name_id ON webhook_endpoints(project_id,name COLLATE NOCASE,name,id);
 CREATE UNIQUE INDEX idx_webhook_endpoints_path_token ON webhook_endpoints(path_token);
 
-INSERT INTO webhook_endpoints(id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id) SELECT id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id FROM old_hooks;
+INSERT INTO webhook_endpoints(id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, git_auto_action, merge_target_branch, task_defaults, agent_definition_id) SELECT id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, git_auto_action, merge_target_branch, task_defaults, agent_definition_id FROM old_hooks;
 DROP TABLE old_hooks;
 CREATE TRIGGER webhook_connection_create AFTER INSERT ON webhook_endpoints BEGIN
  INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,org_id)
