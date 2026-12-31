@@ -43,6 +43,8 @@ type Effective struct {
 	InheritsList  bool     `json:"inherits_list"`
 	Count         int      `json:"count"`
 	UnverifiedIDs []string `json:"unverified_ids,omitempty"`
+	// A provider lookup cannot restore a sender with an invalid Run as mapping.
+	IneligibleSenderIDs []string `json:"-"`
 }
 type AccountPolicy struct {
 	XAccount   string               `json:"x_account,omitempty"` // Numeric OAuth subject for managed X connections.

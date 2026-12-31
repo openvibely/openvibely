@@ -432,19 +432,28 @@ func TestChannelAccessReenableCustomXLists(t *testing.T) {
 		if key == "inbound.sender" {
 			edit.Members[0].RunAs = models.BootstrapUserID
 		}
+		edit.Members = append(edit.Members, channel.Member{ID: "78", RunAs: edit.Members[0].RunAs})
 		edits = append(edits, nativeMode(key, "list"), edit)
 	}
 	// Model an existing assignment with verified bindings but no shared identities.
 	proofs := map[channel.BotProof]bool{}
 	for _, field := range keys {
-		proofs[channel.BotProof{Connection: id, Field: field, ID: "77", Revision: g.C.Revision}] = true
+		for _, user := range []string{"77", "78"} {
+			proofs[channel.BotProof{Connection: id, Field: field, ID: user, Revision: g.C.Revision}] = true
+		}
 	}
 	_, err := env.ChannelConnections.Permissions(channel.WithBotProofs(ctx, proofs), p.ID, []channel.Changes{{Provider: "x", Version: read().Version, Edits: edits}}, true)
 	require.NoError(t, err)
 	before := read()
+	var failures, successes atomic.Int32
 	api.Hook = func(req *http.Request) (int, string) {
-		if req.URL.Path == "/2/users/77" {
+		switch req.URL.Path {
+		case "/2/users/77":
+			failures.Add(1)
 			return 404, `{}`
+		case "/2/users/78":
+			successes.Add(1)
+			return 200, `{"data":{"id":"78","username":"other"}}`
 		}
 		return 0, ""
 	}
@@ -453,8 +462,10 @@ func TestChannelAccessReenableCustomXLists(t *testing.T) {
 	failed := read()
 	for _, key := range keys {
 		require.Equal(t, before.Accounts[0].Values[key].Rule, failed.Accounts[0].Values[key].Rule)
-		require.Contains(t, failed.Accounts[0].Values[key].UnverifiedIDs, "77")
+		require.Equal(t, []string{"77"}, failed.Accounts[0].Values[key].UnverifiedIDs)
 	}
+	require.EqualValues(t, 1, successes.Load())
+	require.EqualValues(t, 1, failures.Load())
 	api.Hook = nil
 	require.Empty(t, toggleProjectAccess(t, ctx, r, p.ID, id, false))
 	require.Empty(t, toggleProjectAccess(t, ctx, r, p.ID, id, true))
@@ -522,6 +533,40 @@ func TestChannelAccessGlobalXResume(t *testing.T) {
 					require.False(t, result.(map[string]bool)["VerificationFailed"])
 				}
 				require.Empty(t, v.UnverifiedIDs)
+			}
+
+			// Seed two more saved recipients without directory entries while paused.
+			_, err = x.Manage(ctx, models.AllProjectsID, XManage{Operation: "disable", Connection: id, Revision: 3})
+			require.NoError(t, err)
+			paused = read()
+			proofs := map[channel.BotProof]bool{}
+			for _, user := range []string{"78", "79"} {
+				proofs[channel.BotProof{Connection: g.C.ID, Field: field, ID: user, Revision: paused.Accounts[0].Revision}] = true
+			}
+			nativePolicy(t, channel.WithBotProofs(ctx, proofs), env.ChannelConnections, p.ID, "x", nativeList("", field, "78"), nativeList("", field, "79"))
+			api.Hook = func(req *http.Request) (int, string) {
+				switch req.URL.Path {
+				case "/2/users/78":
+					return 404, `{}`
+				case "/2/users/79":
+					return 200, `{"data":{"id":"79","username":"active"}}`
+				}
+				return 0, ""
+			}
+			result, err = x.Manage(ctx, models.AllProjectsID, XManage{Connection: id, Revision: 4, Operation: operation, Settings: &persistence.XSettings{Enabled: &enabled}})
+			require.NoError(t, err)
+			require.True(t, result.(map[string]bool)["VerificationFailed"])
+			resumed = read()
+			require.Len(t, resumed.Accounts, 2)
+			for _, a := range resumed.Accounts {
+				v := a.Values[field]
+				require.True(t, v.InheritsList)
+				require.Len(t, v.Members, 3)
+				if a.ID == id {
+					require.Equal(t, []string{"78"}, v.UnverifiedIDs)
+				} else {
+					require.Empty(t, v.UnverifiedIDs)
+				}
 			}
 		})
 	}

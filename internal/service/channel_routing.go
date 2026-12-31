@@ -551,7 +551,7 @@ func (r *ChannelMessageRouter) Permissions(ctx context.Context, project string, 
 	ctx = channel.WithVerifiedIdentities(ctx, map[channel.IdentityKey]channel.IdentityProfile{})
 	if r.ManagedBots() || r.xAccounts != nil {
 		var err error
-		ctx, err = r.validatePermissionMembers(ctx, project, changes, save)
+		ctx, err = r.validatePermissionMembers(ctx, project, changes, save, false)
 		if err != nil {
 			return nil, err
 		}

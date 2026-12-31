@@ -674,8 +674,7 @@ func (x *XAccounts) verifyInheritedSenders(ctx context.Context, project, id stri
 			return nil
 		}
 		change.Version = rows[0].Version
-		_, err = x.router.Permissions(ctx, project, []channel.Changes{change}, true)
-		return err
+		return x.router.verifySavedMembers(ctx, project, a, change)
 	}
 	return nil
 }

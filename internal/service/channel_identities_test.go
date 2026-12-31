@@ -126,6 +126,54 @@ func TestChannelIdentityReuse(t *testing.T) {
 			op.BotValues = map[string]string{provider + "_bot_token": "222"}
 			require.NoError(t, r.ManageNative(ctx, models.AllProjectsID, op))
 			check("list")
+
+			// Only the first bot can access the blocked destination. The second
+			// must still bind all 100 senders and the other destinations.
+			dest, good, blocked := "outbound.channel", "20", "404"
+			switch provider {
+			case "slack":
+				good, blocked = "C20", "C404"
+			case "telegram":
+				dest, good, blocked = "outbound.chat", "-20", "-404"
+			}
+			checkDestinations := func(count int) {
+				t.Helper()
+				check("list")
+				for _, a := range read(project).Accounts {
+					v := a.Values[dest]
+					require.True(t, v.InheritsList)
+					require.Len(t, v.Members, count)
+					if a.ID == second {
+						require.Equal(t, []string{blocked}, v.UnverifiedIDs)
+						op.Revision = a.Revision
+					} else {
+						require.Empty(t, v.UnverifiedIDs)
+					}
+				}
+			}
+			require.Empty(t, toggleProjectAccess(t, ctx, r, project, second, false))
+			save(project, nativeList("", dest, blocked), nativeList("", dest, good))
+			calls.Store(0)
+			require.Contains(t, toggleProjectAccess(t, ctx, r, project, second, true), "could not be verified")
+			require.EqualValues(t, 2, calls.Swap(0))
+			checkDestinations(2)
+
+			op.Operation, op.BotValues = "disable", nil
+			require.NoError(t, r.ManageNative(ctx, models.AllProjectsID, op))
+			save(project, nativeList("", dest, good+"1"))
+			calls.Store(0)
+			op.Operation = "enable"
+			op.Revision++
+			require.ErrorIs(t, r.ManageNative(ctx, models.AllProjectsID, op), ErrBotListVerification)
+			require.EqualValues(t, 2, calls.Swap(0))
+			checkDestinations(3)
+
+			// A manual edit still fails as a unit, even with a valid addition first.
+			_, err := r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: read(project).Version,
+				Edits: []channel.Edit{nativeList(second, dest, good+"2"), nativeList(second, dest, blocked)}}}, true)
+			require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+			calls.Store(0)
+			checkDestinations(3)
 		})
 	}
 }
