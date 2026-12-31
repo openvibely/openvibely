@@ -28,7 +28,6 @@ install-tools:
 
 # Development with live reload
 dev:
-	OPENVIBELY_ENABLE_LOCAL_REPO_PATH="$${OPENVIBELY_ENABLE_LOCAL_REPO_PATH:-true}" \
 	PATH="$(GO_BIN):$(PATH)" \
 	$(GO_BIN)/air -c .air.toml
 
