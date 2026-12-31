@@ -41,12 +41,13 @@ type nativeStore interface {
 	GitHubCurrent(context.Context, channel.Action) error
 }
 type NativeAccounts struct {
-	bots       map[string]botFactory
-	db         nativeStore
-	mail       *EmailService
-	github     *GitHubService
-	vault      cipher.AEAD
-	mailStarts sync.Map // connection ID -> mailboxStartup, across transient reconnects
+	destinations destinationChecks
+	bots         map[string]botFactory
+	db           nativeStore
+	mail         *EmailService
+	github       *GitHubService
+	vault        cipher.AEAD
+	mailStarts   sync.Map // connection ID -> mailboxStartup, across transient reconnects
 }
 
 // MailboxSettings is the non-secret subset used by the account editor.

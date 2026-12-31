@@ -94,6 +94,7 @@ type Edit struct {
 	Confirm    bool     `json:"confirm,omitempty"`
 }
 type Changes struct {
+	Draft    string `json:"draft,omitempty"` // Identifies a permission editor, never proof of verification.
 	Provider string `json:"provider"`
 	Version  string `json:"version"`
 	Edits    []Edit `json:"edits"`

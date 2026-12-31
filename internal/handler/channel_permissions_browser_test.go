@@ -489,7 +489,11 @@ func TestBotInstallationPermissionsBrowser(t *testing.T) {
  const id='`+id+`',openSenders=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.textContent.includes('Senders')).click();
  const add=val=>{q('.cp-popup input').value=val;click('Add');};
  const added=()=>q('[aria-label="Run as for '+id+'"]');
- click('Defaults');openSenders();add('invalid');await wait(()=>q('.cp-popup [role=alert]'));
+ const destination='`+provider+`'==='telegram'?'inbound.chat':'inbound.channel';
+ const openDestination=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>JSON.parse(b.dataset.fieldId)[2]===destination).click();
+ click('Defaults');openDestination();add('invalid');await wait(()=>q('.cp-popup [role=alert]'));
+ assert(q('.cp-popup input').value==='invalid' && !q('[aria-label="Remove invalid"]'),'failed destination staged');
+ q('.cp-popup').hidePopover();openSenders();add('invalid');await wait(()=>q('.cp-popup [role=alert]'));
  assert(q('.cp-popup input').value==='invalid' && q('[data-save]').hidden,'failed lookup lost the input or staged access');
  add(id);await wait(added);assert(!q('.cp-popup [role=alert]'),'old lookup error');
  pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Cancel');

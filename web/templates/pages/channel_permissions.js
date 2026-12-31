@@ -44,6 +44,7 @@
   let bulkKey = '',
     listOp = '',
     defaultProvider = '';
+  let botDraft;
   let saved = [],
     data = [],
     changes = [],
@@ -152,6 +153,7 @@
         change = { provider: p.provider, version: p.version, edits: [] };
         next.push(change);
       }
+      if (botDraft && isBot(p)) change.draft = botDraft;
       change.edits.push(edit);
     }
     pendingChanges = next;
@@ -164,6 +166,7 @@
           p.changed_provider = false;
         }
         saved = data;
+        botDraft = undefined;
         changes = [];
         selected.clear();
       } else {
@@ -469,6 +472,7 @@
       }),
     );
   }
+  const isBot = p => p.direct_members && ['slack', 'discord', 'telegram'].includes(p.provider);
   function editField(anchor, targets, key, multi, pick) {
     const { p, a } = targets[0],
       f = p.fields[key],
@@ -498,8 +502,6 @@
     const senderActors = key === 'inbound.sender' && targets.some((r) => r.p.require_run_as);
     const githubSenders = p.provider === 'github' && key === 'inbound.sender';
     const managedX = p.provider === 'x' && p.direct_members;
-    const botUser = (id) => p.direct_members && ['slack', 'discord', 'telegram'].includes(p.provider) &&
-      ['inbound.sender', 'inbound.user', 'outbound.user'].includes(key) && !(p.provider === 'slack' && key === 'outbound.user' && id.startsWith('D'));
     const xAccount = managedX && (key === 'inbound.account' || key === 'outbound.account');
     // X and GitHub require individual identities even under Allow all.
     const usesSharedActor = (r) => r.p.require_run_as && !['github', 'x'].includes(r.p.provider);
@@ -769,7 +771,7 @@
         }
         if (!members.some((m) => m.id === id)) {
           // A legacy GitHub login may lack a numeric ID without being marked unverified.
-          const verifyBot = op !== 'remove' && botUser(id);
+          const verifyBot = op !== 'remove' && isBot(p);
           const previous = (githubSenders || verifyBot) && original.find((m) => m.id === id);
           if (previous || (!multi && v.unverified_ids?.includes(id))) rebind.add(id);
           const entry = { id };
@@ -782,8 +784,9 @@
                 const affected = a.id ? receivers : receivers.filter(r => r.values[key].inherits_list);
                 if (!affected.length) throw Error('At least one enabled connection must inherit this list.');
                 const connections = affected.map(r => r.id);
+                botDraft ??= crypto.getRandomValues(new Uint32Array(4)).join('-');
                 await request({ verify_user: { provider: p.provider, version: p.version, connections,
-                  field: key, id, refresh: !!previous } });
+                  draft: botDraft, field: key, id, refresh: !!previous } });
                 if (previous?.run_as) entry.run_as = previous.run_as;
               } else if (managedX) {
                 const result = await lookupX(id);
@@ -909,6 +912,7 @@
   };
   $('[data-filters]').onclick = (e) => filters(e.currentTarget);
   $('[data-cancel]').onclick = () => {
+    botDraft = undefined;
     changes = [];
     data = saved;
     error.textContent = '';

@@ -94,7 +94,7 @@ func (h *Handler) channelPermissions(c echo.Context) error {
 			return c.JSON(http.StatusOK, member)
 		}
 	} else if req.VerifyUser != nil {
-		err = h.channelMessageRouter.VerifyBotUser(ctx, project, *req.VerifyUser)
+		err = h.channelMessageRouter.VerifyBotMember(ctx, project, *req.VerifyUser)
 		if err == nil {
 			return c.JSON(http.StatusOK, map[string]bool{"verified": true})
 		}

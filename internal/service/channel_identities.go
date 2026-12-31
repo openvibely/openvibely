@@ -6,8 +6,11 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
 )
 
 // Load candidates once per provider, including lists restored through Defaults.
@@ -47,13 +50,69 @@ func (r *ChannelMessageRouter) knownMembers(ctx context.Context, project string,
 	return known, nil
 }
 
-// VerifyBotUser records only the organization identity. The editor may discard
-// the draft. Project membership and Run as still require a permission save.
-func (r *ChannelMessageRouter) VerifyBotUser(ctx context.Context, project string, lookup channel.BotUserLookup) error {
-	if !r.ManagedBots() || !channel.IsBot(lookup.Provider) || len(lookup.Connections) == 0 || lookup.ID == "" || strings.TrimSpace(lookup.ID) != lookup.ID || !channel.UserIdentityField(lookup.Provider, lookup.Field, lookup.ID) {
+// Destinations belong to a single installation, not the organization directory.
+// Only a successful Add records a check. A stale or missing check falls back to
+// normal provider validation. No permission is written until Save.
+type destinationCheck struct {
+	org, actor, project, provider, version, draft string
+	proof                                         channel.BotProof
+}
+
+func draftDestination(ctx context.Context, project string, change channel.Changes, proof channel.BotProof) destinationCheck {
+	p, _ := models.PrincipalFromContext(ctx)
+	return destinationCheck{p.OrgID, p.UserID, project, change.Provider, change.Version, change.Draft, proof}
+}
+
+type destinationChecks struct {
+	mu      sync.Mutex
+	expires map[destinationCheck]time.Time
+}
+
+func (c *destinationChecks) valid(key destinationCheck) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Before(c.expires[key])
+}
+
+func (c *destinationChecks) record(keys []destinationCheck, verified bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !verified {
+		for _, key := range keys {
+			delete(c.expires, key)
+		}
+		return
+	}
+	if c.expires == nil {
+		c.expires = make(map[destinationCheck]time.Time)
+	}
+	const maxChecks = 10000
+	now := time.Now()
+	// Bound memory for abandoned drafts without starting a cleanup worker.
+	if len(c.expires)+len(keys) > maxChecks {
+		maps.DeleteFunc(c.expires, func(_ destinationCheck, expiry time.Time) bool { return !now.Before(expiry) })
+		for key := range c.expires {
+			if len(c.expires)+len(keys) <= maxChecks {
+				break
+			}
+			delete(c.expires, key)
+		}
+	}
+	for _, key := range keys {
+		c.expires[key] = now.Add(15 * time.Minute)
+	}
+}
+
+// VerifyBotMember verifies a single Add for the editor's selected installations.
+func (r *ChannelMessageRouter) VerifyBotMember(ctx context.Context, project string, lookup channel.BotUserLookup) error {
+	if !r.ManagedBots() || !channel.IsBot(lookup.Provider) || len(lookup.Connections) == 0 || lookup.ID == "" || strings.TrimSpace(lookup.ID) != lookup.ID {
 		return channel.ErrInvalidPolicy
 	}
-	changes := []channel.Changes{{Provider: lookup.Provider, Version: lookup.Version}}
+	user := channel.UserIdentityField(lookup.Provider, lookup.Field, lookup.ID)
+	if !user && (lookup.Draft == "" || len(lookup.Draft) > 128) {
+		return channel.ErrInvalidPolicy
+	}
+	changes := []channel.Changes{{Provider: lookup.Provider, Version: lookup.Version, Draft: lookup.Draft}}
 	rows, err := r.Permissions(ctx, project, changes, false)
 	if err != nil {
 		return err
@@ -85,11 +144,19 @@ func (r *ChannelMessageRouter) VerifyBotUser(ctx context.Context, project string
 		}
 	}
 	known := map[channel.IdentityKey]bool{}
-	if !lookup.Refresh {
+	if user && !lookup.Refresh {
 		known, err = r.connections.KnownChannelIdentities(ctx, project, lookup.Provider, []string{lookup.ID})
 		if err != nil {
 			return err
 		}
+	}
+	var destinations []destinationCheck
+	if !user {
+		for _, id := range lookup.Connections {
+			proof := channel.BotProof{Connection: id, Revision: allowed[id], Field: lookup.Field, ID: lookup.ID}
+			destinations = append(destinations, draftDestination(ctx, project, changes[0], proof))
+		}
+		r.native.destinations.record(destinations, false)
 	}
 	profiles := map[channel.IdentityKey]channel.IdentityProfile{}
 	ctx = channel.WithVerifiedIdentities(ctx, profiles)
@@ -102,14 +169,20 @@ func (r *ChannelMessageRouter) VerifyBotUser(ctx context.Context, project string
 			return r.lookupBotMember(ctx, c, field, id)
 		})
 		if err != nil {
+			if !user {
+				return fmt.Errorf("%w. Check the destination ID and the bot's access.", channel.ErrInvalidPolicy)
+			}
 			return fmt.Errorf("%w. Check the user ID and the bot's access.", channel.ErrInvalidPolicy)
 		}
 	}
-	if len(profiles) == 0 {
+	if user && len(profiles) == 0 {
 		return nil
 	}
 	// Recheck the actor, assignments and revisions after the provider call.
 	_, err = r.connections.Permissions(ctx, project, changes, true)
+	if err == nil && !user {
+		r.native.destinations.record(destinations, true)
+	}
 	return err
 }
 
