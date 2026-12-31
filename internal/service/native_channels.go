@@ -78,12 +78,38 @@ func (r *ChannelMessageRouter) OpenNative(mail *EmailService, github *GitHubServ
 	db.SetEmailAuthOff(r.authOff)
 	n := &NativeAccounts{db: db, mail: mail, github: github}
 	r.native = n
+	if alerts := r.alerts; alerts != nil && r.manager != nil {
+		r.manager.SetAuthenticationHandler(func(ctx context.Context, c channel.Connection, failed bool) {
+			alerts.nativeAuthentication(ctx, db, c, failed)
+		})
+	}
 	if raw, err := base64.StdEncoding.DecodeString(key); err == nil && len(raw) == 32 && mail != nil && r.manager != nil {
 		block, _ := aes.NewCipher(raw)
 		n.vault, _ = cipher.NewGCMWithRandomNonce(block)
 		r.manager.Register("email", n.openMailbox)
 	}
 }
+
+// ConnectionHealthLabel leaves the normal connected and configured badges to the card.
+func ConnectionHealthLabel(health channel.Health) string {
+	switch health.State {
+	case "authentication_failed":
+		return "Authentication failed"
+	case "starting":
+		if health.Retries == 0 {
+			return "Connecting"
+		}
+		return "Reconnecting"
+	case "backoff":
+		return "Reconnecting"
+	case "stalled":
+		return "Stalled"
+	case "disconnected":
+		return "Disconnected"
+	}
+	return ""
+}
+
 func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project string) []NativeAccount {
 	if r == nil || r.native == nil {
 		return nil
@@ -141,7 +167,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 						fields.ScopeWarning = health.Warning
 					}
 					if !running {
-						status = health.State
+						status = ConnectionHealthLabel(health)
 					}
 				}
 			}
@@ -194,20 +220,9 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		if c.Provider == "email" && running {
 			health := r.manager.Status(c.ID, 0)
 			running = health.State == "ready"
-			switch health.State {
-			case "ready":
+			status = ConnectionHealthLabel(health)
+			if running {
 				warning = health.Warning
-			case "authentication_failed":
-				status = "Authentication failed"
-			case "backoff":
-				status = "Reconnecting"
-			case "starting":
-				status = "Connecting"
-				if health.Retries > 0 {
-					status = "Reconnecting"
-				}
-			case "disconnected":
-				status = "Disconnected"
 			}
 		}
 		c.Config = ""

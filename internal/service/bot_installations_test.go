@@ -485,3 +485,80 @@ func TestBotInstallationDelegation(t *testing.T) {
 		})
 	}
 }
+
+func TestBotConnectionAuthenticationAlerts(t *testing.T) {
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			env := teststores.New(t)
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+			other := &models.Project{Name: "Also assigned"}
+			require.NoError(t, env.Projects.Create(ctx, other))
+			db := env.ChannelConnections
+			m := channel.NewManager(1, db)
+			defer m.Shutdown(ctx)
+			r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+			r.ConfigureConnections(db, m, db.Authorize)
+			r.SetAlertService(NewAlertService(env.Alerts, nil))
+			r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
+			r.OpenNative(&EmailService{}, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+			r.OpenBots(nil, nil, nil)
+			results := make(chan error, 1)
+			r.native.bots[provider] = func(ctx context.Context, b persistence.SettingsStore) (botInstallation, error) {
+				select {
+				case err := <-results:
+					if err != nil {
+						return nil, err
+					}
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				return &simulatedBot{provider: provider, settings: b}, nil
+			}
+			results <- nil // Credential validation when saving the bot.
+			require.NoError(t, r.ManageNative(ctx, "default", NativeChange{Provider: provider, Operation: "save", Installation: "Support", Assignment: channel.Assignment{Active: true}, BotValues: map[string]string{provider + "_bot_token": "111"}}))
+			cards := r.NativeAccounts(ctx, "default")
+			require.Len(t, cards, 1)
+			id := cards[0].Connection.ID
+			require.NoError(t, db.Assign(ctx, other.ID, id, true, false, 0))
+			check := func(state, label string, count int) []string {
+				t.Helper()
+				var ids []string
+				require.Eventually(t, func() bool {
+					ids = nil
+					if m.Status(id, 0).State != state {
+						return false
+					}
+					for _, project := range []string{"default", other.ID} {
+						rows, err := env.Alerts.ListByProject(ctx, project, 10)
+						if err != nil || len(rows) != count {
+							return false
+						}
+						for _, row := range rows {
+							ids = append(ids, row.ID)
+						}
+					}
+					return true
+				}, 3*time.Second, 5*time.Millisecond)
+				require.Equal(t, label, r.NativeAccounts(ctx, "default")[0].Status)
+				return ids
+			}
+			results <- channel.RetryAfter{Delay: time.Minute}
+			check("backoff", "Reconnecting", 0)
+			restart := func(err error) {
+				t.Helper()
+				require.NoError(t, m.Reconnect(id))
+				results <- err
+			}
+			restart(channel.ErrAuthentication)
+			first := check("authentication_failed", "Authentication failed", 1)
+			restart(channel.ErrAuthentication)
+			require.Equal(t, first, check("authentication_failed", "Authentication failed", 1))
+			restart(channel.ErrUnavailable)
+			check("backoff", "Reconnecting", 1)
+			restart(nil)
+			check("ready", "", 0)
+			restart(channel.ErrAuthentication)
+			require.NotEqual(t, first, check("authentication_failed", "Authentication failed", 1))
+		})
+	}
+}

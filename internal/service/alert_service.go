@@ -411,6 +411,20 @@ func (s *AlertService) createOperationalAlert(ctx context.Context, a *models.Ale
 	return nil
 }
 
+func (s *AlertService) clearOperationalAlert(ctx context.Context, project, key, source string) error {
+	a, err := s.alertRepo.GetByIdempotencyKey(ctx, project, key)
+	if errors.Is(err, persistence.ErrAlertNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if a == nil || a.Source != source {
+		return nil
+	}
+	return s.Delete(ctx, project, a.ID)
+}
+
 // Capture owners before deletion so individual project subscribers also refresh.
 func (s *AlertService) alertChangeOwners(ctx context.Context, projectID string, ids []string) ([]string, error) {
 	if !models.IsAggregateProject(projectID) || s.broadcaster == nil {
