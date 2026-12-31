@@ -327,8 +327,9 @@
         "Model",
         select(
           { "": "Default", auto: "Auto", ...catalog.models },
-          d.agent_id || "",
+          d.agent_id === "default" ? "" : d.agent_id || "",
           (v) => (d.agent_id = v),
+          catalog.saved_models?.[d.agent_id] || "Unavailable",
         ),
       ),
     );

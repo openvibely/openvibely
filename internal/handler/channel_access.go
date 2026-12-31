@@ -76,11 +76,36 @@ func (h *Handler) channelAccess(c echo.Context) error {
 		}
 		if h.llmConfigRepo != nil {
 			items, e := h.llmConfigRepo.ListPickerOptions(ctx)
-			if e == nil {
-				for _, m := range items {
+			if e != nil {
+				return echo.NewHTTPError(503, "Model catalog unavailable")
+			}
+			seen := map[string]bool{}
+			for _, m := range items {
+				seen[m.ID] = true
+				if !service.RouteModelRetired(&m) {
 					configs[m.ID] = m.Name
 				}
 			}
+			// Hidden models can still be used by saved rules. Show their names
+			// without offering them for new selections.
+			saved := map[string]string{}
+			for _, account := range rows {
+				for _, rule := range account.Routes {
+					id := rule.Defaults.AgentID
+					if rule.Destination != "task" || seen[id] {
+						continue
+					}
+					seen[id] = true
+					cfg, err := service.RouteModel(ctx, h.llmConfigRepo, id)
+					if err != nil && !errors.Is(err, service.ErrRouteModelUnavailable) {
+						return echo.NewHTTPError(503, "Model catalog unavailable")
+					}
+					if cfg != nil {
+						saved[id] = cfg.Name
+					}
+				}
+			}
+			out["saved_models"] = saved
 		}
 		out["agents"], out["models"] = agents, configs
 		if h.projectSvc != nil {

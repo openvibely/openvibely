@@ -395,7 +395,7 @@ func (s *ChannelStore) acceptEvent(ctx context.Context, q sqlExecutor, e channel
 		return channel.ErrConflict
 	}
 	if e.WorkKind == "skip" {
-		rule, err := readRoute(ctx, q, o)
+		rule, _, err := readRoute(ctx, q, o)
 		if err != nil || rule.Destination != "off" {
 			return channel.ErrConflict
 		}
