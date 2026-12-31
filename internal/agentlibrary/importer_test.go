@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -766,6 +767,50 @@ Use this sparse skill body as the description.
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rendered declaration missing %q:\n%s", want, rendered)
 		}
+	}
+}
+
+func TestImportSkillPackage_PreservesIndexFrontmatter(t *testing.T) {
+	for _, tc := range []struct {
+		name, header string
+		alwaysUse    []string
+	}{
+		{"matching comment", "---\n## reporter\nalways_use: [guidance]\n---\n", []string{"guidance"}},
+		{"CRLF", "---\r\n## reporter\r\nalways_use: [guidance, review]\r\n---\r\n", []string{"guidance", "review"}},
+		{"other comment", "---\n## notes\nalways_use: [guidance]\n---\n", []string{"guidance"}},
+		{"no frontmatter", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			imp, _, root := newImporter(t)
+			importSkill := func(name, description string) {
+				t.Helper()
+				content := "---\nname: " + name + "\ndescription: " + description + "\n---\n# Work\n"
+				if _, err := imp.ImportSkillPackage(context.Background(), content, name, "project", nil); err != nil {
+					t.Fatalf("import %s: %v", name, err)
+				}
+			}
+			importSkill("guidance", "Do work.")
+			path := filepath.Join(root, "skills", "SKILLS.md")
+			index := tc.header + "# Standalone Skills\n\n## guidance\n\n[guidance](guidance/SKILL.md) — Do work.\n"
+			if err := os.WriteFile(path, []byte(index), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, desc := range []string{"Do work.", "Updated.", "Updated."} {
+				importSkill("reporter", desc)
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := index + "\n## reporter\n\n[reporter](reporter/SKILL.md) — " + desc + "\n"
+				if string(data) != want {
+					t.Fatalf("after importing %q, got %q, want %q", desc, data, want)
+				}
+				if got := agentskills.AlwaysUseHandlesFromRoots("", root); !slices.Equal(got, tc.alwaysUse) {
+					t.Fatalf("always_use = %v, want %v", got, tc.alwaysUse)
+				}
+			}
+		})
 	}
 }
 
