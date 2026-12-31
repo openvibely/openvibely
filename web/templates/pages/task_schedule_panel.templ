@@ -33,7 +33,7 @@ templ TaskSchedulePanel(task *models.Task, schedules []models.Schedule) {
    <p role="alert" class="text-sm opacity-60">Scheduling this conversation moves it to Scheduled so it can run automatically.</p>
   }
   if len(schedules) == 0 {
-   <p class="text-sm opacity-60" data-schedule-empty>No schedule configured.</p>
+   <p class="text-sm opacity-60 mt-3" data-schedule-empty>No schedule configured.</p>
    if task.ID == "" {
     <div data-draft-schedule-card hidden class="min-w-0">
      @components.InspectorSummary("", "", "", templ.Attributes{"data-schedule-open": components.TaskPaneDOMID(ctx, task.ID, "task-schedule-new")}, false)

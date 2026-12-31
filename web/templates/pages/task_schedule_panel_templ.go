@@ -132,7 +132,7 @@ func TaskSchedulePanel(task *models.Task, schedules []models.Schedule) templ.Com
 			}
 		}
 		if len(schedules) == 0 {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<p class=\"text-sm opacity-60\" data-schedule-empty>No schedule configured.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<p class=\"text-sm opacity-60 mt-3\" data-schedule-empty>No schedule configured.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
