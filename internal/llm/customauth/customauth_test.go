@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -271,31 +272,45 @@ func TestCoordinatedRefreshDistributedCoalescesDifferentProcesses(t *testing.T) 
 	}
 }
 
-func TestValidateEndpointRequiresExplicitPrivateOptIn(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "")
-	if _, err := ValidateEndpoint("http://127.0.0.1:8080/token", false); err == nil {
-		t.Fatal("expected private HTTP endpoint to be rejected")
-	}
-	if _, err := ValidateEndpoint("https://127.0.0.1/token", false); err == nil {
-		t.Fatal("expected private HTTPS endpoint to be rejected")
-	}
-	if _, err := ValidateEndpoint("http://127.0.0.1:8080/token", true); err == nil {
-		t.Fatal("expected model opt-in alone to be rejected without server policy")
-	}
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
-	if _, err := ValidateEndpoint("http://127.0.0.1:8080/token", true); err != nil {
-		t.Fatalf("private endpoint with opt-in: %v", err)
-	}
-	if _, err := ValidateEndpoint("https://api.example.test/token", false); err != nil {
-		t.Fatalf("public HTTPS endpoint: %v", err)
-	}
-	if _, err := ValidateEndpoint("http://8.8.8.8/token", true); err == nil {
-		t.Fatal("expected public HTTP endpoint to be rejected even with private endpoint opt-in")
+func TestModelEndpointPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		url string
+		ok  bool
+	}{
+		{"http://localhost:1234/v1", true},
+		{"http://127.0.0.1:11434", true},
+		{"http://[::1]:8000/v1", true},
+		{"https://127.0.0.1/token", true},
+		{"http://192.168.1.5/v1", true},
+		{"http://10.0.0.5/models", true},
+		{"http://172.16.0.1/token", true},
+		{"http://100.63.255.255", true},
+		{"http://100.64.0.0", true},
+		{"http://100.85.42.10:11434", true},
+		{"https://100.85.42.10/v1", true},
+		{"http://100.127.255.255", true},
+		{"http://100.128.0.0", true},
+		{"http://[fd00::1]/token", true},
+		{"https://[fd00::1]/token", true},
+		{"https://api.example.test/token", true},
+		{"http://8.8.8.8/token", true},
+		{"http://[2606:4700:4700::1111]", true},
+		{"http://offline.invalid:11434", true},
+		{"https://192.0.2.1", true},
+		{"http://169.254.169.254", true},
+		{"http://0.0.0.0", true},
+		{"http://[ff02::1]", true},
+		{"http://user:secret@localhost", false},
+		{"ftp://localhost", false},
+		{"http://:8080", false},
+	} {
+		if _, err := ValidateEndpoint(tc.url); (err == nil) != tc.ok {
+			t.Errorf("%s: want allowed=%t, got %v", tc.url, tc.ok, err)
+		}
 	}
 }
 
 func TestHTTPClientDoesNotFollowRedirectsWithCustomHeaders(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	var redirected atomic.Bool
 	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		redirected.Store(true)
@@ -312,7 +327,7 @@ func TestHTTPClientDoesNotFollowRedirectsWithCustomHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("X-Provider-Secret", "secret")
-	resp, err := NewHTTPClient(time.Second, true).Do(req)
+	resp, err := NewHTTPClient(time.Second).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +383,6 @@ func TestRedactedConfigRemovesRefreshParameters(t *testing.T) {
 
 func TestRefreshSupportsGenericClientParametersAndHeaders(t *testing.T) {
 	calls := 0
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	var gotHeaders http.Header
 	var gotBody map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -387,7 +401,6 @@ func TestRefreshSupportsGenericClientParametersAndHeaders(t *testing.T) {
 
 	cfg := Config{
 		RefreshURL:              server.URL,
-		AllowPrivateEndpoints:   true,
 		UserAgent:               "custom-client/1.0",
 		RefreshRequestFormat:    "json",
 		RefreshIncludeGrantType: true,
@@ -396,7 +409,7 @@ func TestRefreshSupportsGenericClientParametersAndHeaders(t *testing.T) {
 		RefreshHeaders:          map[string]string{"X-Refresh-Header": "refresh-value"},
 		RefreshParameters:       map[string]string{"audience": "custom-api"},
 	}
-	tokens, err := Refresh(retrytest.Context(), NewHTTPClient(time.Second, true), cfg, "old-refresh", RefreshOptions{
+	tokens, err := Refresh(retrytest.Context(), NewHTTPClient(time.Second), cfg, "old-refresh", RefreshOptions{
 		ClientID: "client-id", ClientSecret: "client-secret",
 	})
 	if err != nil {
@@ -478,7 +491,6 @@ func TestDecodeTokenResponseAccountIdentity(t *testing.T) {
 }
 
 func TestRefreshClassifiesOnlyPermanentGrantFailures(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	for _, tc := range []struct {
 		status    int
 		body      string
@@ -498,7 +510,7 @@ func TestRefreshClassifiesOnlyPermanentGrantFailures(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
-			_, err := Refresh(retrytest.Context(), NewHTTPClient(time.Second, true), Config{RefreshURL: srv.URL, AllowPrivateEndpoints: true}, "secret-token")
+			_, err := Refresh(retrytest.Context(), NewHTTPClient(time.Second), Config{RefreshURL: srv.URL}, "secret-token")
 			if err == nil || errors.Is(err, ErrReauthenticationRequired) != tc.permanent {
 				t.Fatalf("classification: %v", err)
 			}
@@ -506,5 +518,25 @@ func TestRefreshClassifiesOnlyPermanentGrantFailures(t *testing.T) {
 				t.Fatal("provider body leaked into error")
 			}
 		})
+	}
+}
+
+func TestModelHTTPClientIPv6Loopback(t *testing.T) {
+	listener, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	server.Listener.Close()
+	server.Listener = listener
+	server.Start()
+	defer server.Close()
+	resp, err := NewHTTPClient(time.Second).Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d", resp.StatusCode)
 	}
 }

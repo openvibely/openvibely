@@ -730,7 +730,6 @@ func TestConnectedProviderSwitchLifecycle(t *testing.T) {
 }
 
 func runConnectedProviderSwitchLifecycle(t *testing.T, streamError bool) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	providers := []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderOpenAICompatible, models.ProviderGemini}
 	for _, from := range providers {
 		for _, to := range providers {
@@ -1149,7 +1148,6 @@ func runConnectedProviderSwitchLifecycle(t *testing.T, streamError bool) {
 }
 
 func TestConnectedImageFollowupLifecycle(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	for _, route := range []string{"openai_http", "openai_websocket", "anthropic", "openai_compatible", "gemini"} {
 		for _, compact := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/summary=%t", route, compact), func(t *testing.T) {
@@ -1287,7 +1285,6 @@ func TestConnectedRepeatedSummaryPreservesSavedReferences(t *testing.T) {
 	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderOpenAICompatible, models.ProviderGemini} {
 		for _, phase := range []string{"preturn", "provider_overflow"} {
 			t.Run(string(provider)+"/"+phase, func(t *testing.T) {
-				t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 				ctx := compactionTestContext()
 				stores := teststores.New(t).Stores
 				task := &models.Task{ProjectID: "default", Title: "references", Category: models.CategoryBacklog, Status: models.StatusCompleted}

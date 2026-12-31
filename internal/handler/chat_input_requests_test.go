@@ -131,7 +131,6 @@ func TestRequestUserInputRuntimeRejectsTaskThreadFollowupEvenWhenProviderCallsHi
 }
 
 func TestRequestUserInputAnswerResumesProviderToolLoopAndAllowsAffirmativeCreateTask(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, e, _ := setupTestHandler(t)
 	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Interactive continuation")
@@ -185,7 +184,7 @@ func TestRequestUserInputAnswerResumesProviderToolLoopAndAllowsAffirmativeCreate
 	agent := models.LLMConfig{
 		Name: "Compatible input loop", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey,
 		Model: "provider/model", APIKey: "sk-test", BaseURL: srv.URL + "/v1/", PresetSlug: "vllm", Transport: "chat_completions",
-		CustomAuthConfigJSON: `{"enabled":true,"allow_private_endpoints":true}`,
+		CustomAuthConfigJSON: `{"enabled":true}`,
 	}
 
 	answerDone := make(chan struct{}, 1)

@@ -161,7 +161,6 @@ func TestAttachmentReferencesInUserMessagesAcrossProviders(t *testing.T) {
 					agent.Model = "gpt-6-sol"
 					_, _, err = llmopenai.New(nil, nil, nil, nil).CallChatStreaming(ctx, p.Message, nil, *agent, "", "", "", p.ChatHistory, p.SystemContext, true, models.ChatModeOrchestrate, workDir, nil)
 				case models.ProviderOpenAICompatible:
-					t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 					agent.Model = "custom-model"
 					agent.Transport = "chat_completions"
 					agent.PresetSlug = "vllm"

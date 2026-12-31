@@ -109,7 +109,7 @@ func TestManagedGuestUpgradeRefreshesExistingModel(t *testing.T) {
 	anchor.OAuthAccessToken = "expired-account"
 	anchor.OAuthRefreshToken = "account-refresh"
 	anchor.OAuthExpiresAt = time.Now().Add(-time.Minute).UnixMilli()
-	anchor.CustomAuthConfigJSON = llmcustomauth.MarshalConfig(llmcustomauth.Config{Enabled: true, StandardTokenFields: true, RefreshURL: server.URL, RefreshRequestFormat: "form", RefreshIncludeClient: true, RefreshIncludeGrantType: true, AllowPrivateEndpoints: true})
+	anchor.CustomAuthConfigJSON = llmcustomauth.MarshalConfig(llmcustomauth.Config{Enabled: true, StandardTokenFields: true, RefreshURL: server.URL, RefreshRequestFormat: "form", RefreshIncludeClient: true, RefreshIncludeGrantType: true})
 	require.NoError(t, repo.SaveProviderSettings(ctx, p.ID, p.Name, anchor, nil, "", fingerprint))
 	existing, err := repo.GetByID(ctx, modelID)
 	require.NoError(t, err)

@@ -21,7 +21,6 @@ import (
 )
 
 func TestSkillInstallationLiveAnswerAllProviders(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderOpenAICompatible, models.ProviderAnthropic} {
 		for _, late := range []bool{false, true} {
 			for _, allow := range []bool{true, false} {

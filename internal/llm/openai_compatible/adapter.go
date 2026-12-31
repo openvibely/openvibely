@@ -120,12 +120,12 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 		client = openaiclient.NewWithCompatibleAPIKey(strings.TrimSpace(agent.APIKey), agent.BaseURL, agent.GetAuthHeaderName(), agent.GetAuthHeaderValuePrefix())
 	case models.AuthMethodOAuth:
 		if agent.IsManagedGuest() {
-			agent, err = managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+			agent, err = managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second))
 			if err != nil {
 				return nil, nil, err
 			}
 			client = openaiclient.NewWithCompatibleOAuthToken(agent.OAuthAccessToken, "", agent.OAuthExpiresAt, agent.BaseURL)
-			a.setGuestRecovery(client, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+			a.setGuestRecovery(client, agent, llmcustomauth.NewHTTPClient(10*time.Second))
 			break
 		}
 		agent, err = a.ensureFreshOAuth(ctx, agent, false, "")
@@ -146,21 +146,14 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 	default:
 		return nil, nil, fmt.Errorf("OpenAI-compatible model %q uses unsupported auth_method=%q", agent.Name, agent.AuthMethod)
 	}
-	if agent.Provider == models.ProviderOllama {
-		// Saved Ollama endpoints have always supported local HTTP servers.
-		// Keep that connection policy without relaxing custom-provider policy.
-		client.SetHTTPClient(httpclient.NewModel(nil))
-	} else {
-		requestPrivate := cfg.AllowPrivateEndpoints || presetUsesPrivateEndpoints(agent.PresetSlug)
-		if _, err := llmcustomauth.ValidateEndpoint(agent.BaseURL, requestPrivate); err != nil {
-			return nil, nil, fmt.Errorf("invalid custom provider base URL: %w", err)
-		}
-		httpClient := llmcustomauth.NewModelHTTPClient(requestPrivate)
-		if agent.IsManagedGuest() {
-			httpClient = managedinference.GuestHTTPClient(httpClient, a.configRepo, agent)
-		}
-		client.SetHTTPClient(httpClient)
+	if _, err := llmcustomauth.ValidateEndpoint(agent.BaseURL); err != nil {
+		return nil, nil, fmt.Errorf("invalid custom provider base URL: %w", err)
 	}
+	httpClient := llmcustomauth.NewModelHTTPClient()
+	if agent.IsManagedGuest() {
+		httpClient = managedinference.GuestHTTPClient(httpClient, a.configRepo, agent)
+	}
+	client.SetHTTPClient(httpClient)
 	finalize := func(req *http.Request, body []byte) error {
 		if agent.AuthMethod == models.AuthMethodOAuth {
 			if err := a.verifyOAuthRevision(req.Context(), agent); err != nil {
@@ -228,18 +221,9 @@ func (a *Adapter) verifyOAuthRevision(ctx context.Context, expected models.LLMCo
 	return nil
 }
 
-func presetUsesPrivateEndpoints(preset string) bool {
-	switch strings.ToLower(strings.TrimSpace(preset)) {
-	case "vllm", "lm_studio", "sglang", "litellm", "inferrs", "ds4":
-		return true
-	default:
-		return false
-	}
-}
-
 func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, force bool, tokenUsed string) (models.LLMConfig, error) {
 	if agent.IsManagedGuest() {
-		return managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+		return managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second))
 	}
 	if agent.OAuthNeedsReauth {
 		return agent, llmcustomauth.ErrReauthenticationRequired
@@ -313,7 +297,7 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 			if parseErr != nil {
 				return llmcustomauth.TokenSet{}, parseErr
 			}
-			refreshClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout, cfg.AllowPrivateEndpoints)
+			refreshClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout)
 			refreshed, refreshErr := llmcustomauth.RefreshForConfig(ctx, refreshClient, cfg, agent, "inference")
 			if refreshErr != nil {
 				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, a.configRepo, agent, refreshErr)
