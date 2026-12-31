@@ -530,8 +530,8 @@
         const rect = spark.getBoundingClientRect();
         box.style.left = Math.max(8,Math.min(rect.left,innerWidth-box.offsetWidth-8)) + 'px';
         const above = rect.top > box.offsetHeight + 12;
-        const preferredTop = above ? rect.top - box.offsetHeight - 5 : rect.bottom + 5;
-        box.style.top = Math.max(8,Math.min(preferredTop,innerHeight-box.offsetHeight-8)) + 'px';
+        box.style.bottom = above ? Math.max(8,innerHeight-rect.top+5) + 'px' : '';
+        box.style.top = above ? '' : Math.max(8,Math.min(rect.bottom+5,innerHeight-box.offsetHeight-8)) + 'px';
         positionMenu(box);
     }
     function positionMenu(box) {
