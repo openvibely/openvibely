@@ -48,9 +48,20 @@ onmessage = event => {
       // SheetJS ignores FS for any leading "sep=". Declare the comma so the header stays data.
       if (text.startsWith('sep=')) text = 'sep=,\n' + text;
     }
-    const workbook = text !== null
-      ? XLSX.read(text, {type: 'string', ...options})
-      : XLSX.read(request.buffer, {type: 'array', ...options});
+    const delimited = request.csv || request.tsv;
+    let workbook;
+    if (delimited && (!bytes.length || text === '')) {
+      // SheetJS otherwise reports a single blank cell for an empty file.
+      workbook = XLSX.utils.book_new({});
+    } else if (delimited && text?.startsWith('TABL')) {
+      // SheetJS detects DIF from "TABL" before it checks FS. A UTF-8 BOM on
+      // the byte path selects delimited text and is consumed before A1.
+      workbook = XLSX.read(new TextEncoder().encode('\uFEFF' + text), {type: 'array', ...options});
+    } else {
+      workbook = text !== null
+        ? XLSX.read(text, {type: 'string', ...options})
+        : XLSX.read(request.buffer, {type: 'array', ...options});
+    }
     const maxRows = 10001, maxColumns = 100, maxSheetCells = 100000;
     let remainingCells = 200000;
     const sheets = workbook.SheetNames.map(name => {

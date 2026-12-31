@@ -462,6 +462,8 @@ console.log(JSON.stringify(fixtures));`).Output()
 	if err := json.Unmarshal(output, &fixtures); err != nil {
 		t.Fatal(err)
 	}
+	fixtures["counts.csv"] = []byte("TABLE_NAME,ROW_COUNT\norders,42\ncustomers,17\n")
+	fixtures["counts.tsv"] = []byte("TABLE_NAME\tROW_COUNT\norders\t42\ncustomers\t17\n")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -515,6 +517,16 @@ console.log(JSON.stringify(fixtures));`).Output()
 			b.evaluate(`document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true})); 'ok'`)
 			b.click("[data-sheet-copy]")
 			b.waitFor(format+" copy all includes first row", `window.__copiedText`, "Alice\t42\nBob\t55")
+			b.click("[data-file-close]")
+		}
+		for _, format := range []string{"csv", "tsv"} {
+			b.evaluate(fmt.Sprintf(`window.__copiedText=''; window.OVFileViewer.open('/fixture/data.counts.%s'); 'ok'`, format))
+			b.waitFor(format+" export dimensions", `document.querySelector('[data-sheet-status]')?.textContent || ""`, "3 of 3 rows, 2 of 2 columns")
+			b.waitFor(format+" export A1", `document.querySelector('[data-sheet-grid] [aria-label=A1]')?.textContent || ""`, "TABLE_NAME")
+			b.click("[data-sheet-grid] [aria-label=B3]")
+			b.waitFor(format+" selected export cell", `document.querySelector('[data-sheet-address]').textContent`, "B3")
+			b.click("[data-sheet-copy]")
+			b.waitFor(format+" export copy B3", `window.__copiedText`, "17")
 			b.click("[data-file-close]")
 		}
 		b.evaluate(`window.OVFileViewer.open('/fixture/data.errors.xlsx'); 'ok'`)
