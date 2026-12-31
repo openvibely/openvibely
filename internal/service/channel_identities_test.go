@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -81,23 +82,23 @@ func TestChannelIdentityReuse(t *testing.T) {
 			lookup := channel.BotUserLookup{Provider: provider, Version: initial.Version, Connections: []string{first}, Field: field}
 			for _, member := range list.Members {
 				lookup.ID = member.ID
-				require.NoError(t, r.VerifyBotUser(ctx, project, lookup))
+				require.NoError(t, r.VerifyBotMember(ctx, project, lookup))
 				require.EqualValues(t, 1, calls.Swap(0), "one new identity at Add")
 			}
 			require.Zero(t, opened.Load(), "Add reuses the running connection")
 			require.Equal(t, initial, read(project), "Cancel leaves all permissions untouched")
-			require.NoError(t, r.VerifyBotUser(ctx, project, lookup))
+			require.NoError(t, r.VerifyBotMember(ctx, project, lookup))
 			require.Zero(t, calls.Load(), "re-adding after Cancel reuses the identity")
 			bad := lookup
 			bad.ID = "invalid"
-			require.ErrorIs(t, r.VerifyBotUser(ctx, project, bad), channel.ErrInvalidPolicy)
+			require.ErrorIs(t, r.VerifyBotMember(ctx, project, bad), channel.ErrInvalidPolicy)
 			require.EqualValues(t, 1, calls.Swap(0))
 			bad = lookup
 			bad.Connections = []string{"unknown"}
-			require.ErrorIs(t, r.VerifyBotUser(ctx, project, bad), channel.ErrInvalidPolicy)
+			require.ErrorIs(t, r.VerifyBotMember(ctx, project, bad), channel.ErrInvalidPolicy)
 			bad = lookup
 			bad.Version = "stale"
-			require.ErrorIs(t, r.VerifyBotUser(ctx, project, bad), channel.ErrConflict)
+			require.ErrorIs(t, r.VerifyBotMember(ctx, project, bad), channel.ErrConflict)
 			for range 2 {
 				_, err := r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: initial.Version, Edits: []channel.Edit{list}}}, false)
 				require.NoError(t, err)
@@ -122,7 +123,7 @@ func TestChannelIdentityReuse(t *testing.T) {
 			lookup.Version = read(project).Version
 			lookup.Connections = []string{first, second}
 			lookup.Refresh = true
-			require.NoError(t, r.VerifyBotUser(ctx, project, lookup))
+			require.NoError(t, r.VerifyBotMember(ctx, project, lookup))
 			require.EqualValues(t, 1, calls.Swap(0), "one explicit recheck across compatible connections")
 			rebind := channel.Edit{IDs: []string{""}, Field: field, Op: "add", Members: []channel.Member{list.Members[99]}, Rebind: true}
 			preview, err := r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: lookup.Version, Edits: []channel.Edit{rebind}}}, false)
@@ -177,6 +178,31 @@ func TestChannelIdentityReuse(t *testing.T) {
 			case "telegram":
 				dest, good, blocked = "outbound.chat", "-20", "-404"
 			}
+			// Stage a destination in Defaults. Previewing the draft must not
+			// activate membership or repeat either bot's check.
+			baseline := read(project)
+			destination := channel.BotUserLookup{Provider: provider, Version: baseline.Version, Draft: "editor", Connections: []string{first, second}, Field: dest, ID: good}
+			require.NoError(t, r.VerifyBotMember(ctx, project, destination))
+			require.EqualValues(t, 2, calls.Swap(0), "one destination check per bot on Add")
+			draft := channel.Changes{Provider: provider, Version: baseline.Version, Draft: destination.Draft, Edits: []channel.Edit{nativeList("", dest, good)}}
+			for range 2 {
+				_, err := r.Permissions(ctx, project, []channel.Changes{draft}, false)
+				require.NoError(t, err)
+			}
+			require.Equal(t, baseline, read(project))
+			require.Zero(t, calls.Load(), "previews reuse the per-bot checks")
+			otherDraft := draft
+			otherDraft.Draft = "another editor"
+			_, err = r.Permissions(ctx, project, []channel.Changes{otherDraft}, false)
+			require.NoError(t, err)
+			require.EqualValues(t, 2, calls.Swap(0), "no verification shared across drafts")
+			_, err = r.Permissions(ctx, project, []channel.Changes{draft}, true)
+			require.NoError(t, err)
+			require.Zero(t, calls.Load(), "Save reuses the per-bot checks")
+			for _, a := range read(project).Accounts {
+				require.Equal(t, []channel.Member{{ID: good}}, a.Values[dest].Members)
+				require.Empty(t, a.Values[dest].UnverifiedIDs)
+			}
 			checkDestinations := func(count int) {
 				t.Helper()
 				check("list")
@@ -193,7 +219,7 @@ func TestChannelIdentityReuse(t *testing.T) {
 				}
 			}
 			require.Empty(t, toggleProjectAccess(t, ctx, r, project, second, false))
-			save(project, nativeList("", dest, blocked), nativeList("", dest, good))
+			save(project, nativeList("", dest, blocked))
 			calls.Store(0)
 			require.Contains(t, toggleProjectAccess(t, ctx, r, project, second, true), "could not be verified")
 			require.EqualValues(t, 2, calls.Swap(0))
@@ -209,6 +235,19 @@ func TestChannelIdentityReuse(t *testing.T) {
 			require.EqualValues(t, 2, calls.Swap(0))
 			checkDestinations(3)
 
+			// Bot 1 can reach the destination that Bot 2 failed to verify.
+			destination.Version = read(project).Version
+			destination.Connections = []string{first}
+			destination.ID = blocked
+			require.NoError(t, r.VerifyBotMember(ctx, project, destination))
+			require.EqualValues(t, 1, calls.Swap(0))
+			draft.Version = destination.Version
+			draft.Edits = []channel.Edit{nativeList(second, dest, blocked)}
+			_, err = r.Permissions(ctx, project, []channel.Changes{draft}, true)
+			require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+			require.EqualValues(t, 1, calls.Swap(0), "a check for another bot cannot authorize this destination")
+			checkDestinations(3)
+
 			// A manual edit still fails as a unit, even with a valid addition first.
 			_, err = r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: read(project).Version,
 				Edits: []channel.Edit{nativeList(second, dest, good+"2"), nativeList(second, dest, blocked)}}}, true)
@@ -217,4 +256,21 @@ func TestChannelIdentityReuse(t *testing.T) {
 			checkDestinations(3)
 		})
 	}
+}
+
+func TestBotPermissionDestinationExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var checks destinationChecks
+		keys := []destinationCheck{{draft: "editor", proof: channel.BotProof{Connection: "bot", Revision: 1, Field: "outbound.chat", ID: "-20"}}}
+		checks.record(keys, true)
+		require.True(t, checks.valid(keys[0]))
+		changed := keys[0]
+		changed.proof.Revision++
+		require.False(t, checks.valid(changed))
+		checks.record(keys, false)
+		require.False(t, checks.valid(keys[0]), "a failed recheck must not reuse the previous success")
+		checks.record(keys, true)
+		time.Sleep(15 * time.Minute)
+		require.False(t, checks.valid(keys[0]))
+	})
 }

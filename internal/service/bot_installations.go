@@ -506,6 +506,10 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 						if c.Revision != a.Revision {
 							return ctx, channel.ErrConflict
 						}
+						if !user && !restoring && change.Draft != "" && !slices.Contains(e.RefreshIDs, m.ID) && r.native.destinations.valid(draftDestination(ctx, project, change, proof)) {
+							proofs[proof] = true
+							continue
+						}
 						if channel.VerifyBotMember(ctx, known, c, e.Field, m.ID, validate) != nil {
 							err = channel.ErrInvalidPolicy
 						} else {
