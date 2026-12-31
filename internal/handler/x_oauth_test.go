@@ -95,8 +95,14 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}
 	var polls, refreshed, unsubscribed, revoked sync.Map
 	var rotated atomic.Bool
-	var newStreams atomic.Int32
+	var newStreams, handleLookups, idLookups atomic.Int32
 	api.Hook = func(req *http.Request) (int, string) {
+		switch req.URL.Path {
+		case "/2/users/by/username/jimbob":
+			handleLookups.Add(1)
+		case "/2/users/77":
+			idLookups.Add(1)
+		}
 		if failure == "sender verification" && req.URL.Path == "/2/users/77" && req.Header.Get("Authorization") == "Bearer access-22" {
 			return 404, `{}`
 		}
@@ -305,7 +311,15 @@ func testXHTTP(t *testing.T, origin, failure string) {
    field('inbound.sender').click();
    assert(q('[aria-label="Run as for 77"]').value==='local-owner','default sender missing');
    assert(!q('.cp-popup .text-warning'),'unused defaults marked unverified');
+   q('[aria-label="Remove 77"]').click();
+   q('.cp-popup input').value='@jimbob';click('Add');
+   await wait(()=>q('[aria-label="Run as for 77"]'));
+   assert(q('[aria-label="Run as for 77"]').value==='local-owner','refresh lost mapping');
+   click('Done');await wait(()=>!q('[data-save]').hidden);
+   click('Save changes');await wait(()=>q('[data-save]').hidden);
   `)
+		require.EqualValues(t, 5, handleLookups.Load(), "each handle entry must resolve live, including after Cancel")
+		require.Zero(t, idLookups.Load(), "the verified ID must be reused on Save and across lists")
 		snap, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x"}}, false)
 		require.NoError(t, err)
 		require.Len(t, snap[0].Defaults["inbound.sender"].Members, 1)
