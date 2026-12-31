@@ -415,6 +415,12 @@ func TestTelegramInstallationRateLimitAndPartialWrite(t *testing.T) {
 	require.False(t, errors.As(err, &retry))
 	require.NotErrorIs(t, err, channel.ErrUnavailable)
 	require.Equal(t, []string{"sendRichMessage", "sendMessage", "sendRichMessage", "sendMessage", "sendMessage"}, methods)
+
+	// A discarded whitespace chunk cannot have reached the chat.
+	methods = nil
+	a.Body = strings.Repeat(" ", maxMessageLength) + "\nshort"
+	require.ErrorIs(t, svc.DeliverInstallation(ctx, a), channel.RetryAfter{Delay: 30 * time.Second})
+	require.Equal(t, []string{"sendRichMessage", "sendMessage"}, methods)
 }
 
 type telegramMissingModel struct{ persistence.LLMConfigStore }
