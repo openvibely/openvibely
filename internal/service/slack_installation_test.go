@@ -29,6 +29,7 @@ type slackInstallationFixture struct {
 	posts           chan string
 	socket          string
 	checkScopes     bool
+	authTestError   string
 	fileLookupError string
 }
 
@@ -53,6 +54,10 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 			body = fmt.Sprintf(`{"ok":true,"url":%q}`, f.socket)
 		}
 	case "/api/auth.test":
+		if f.authTestError != "" {
+			body = fmt.Sprintf(`{"ok":false,"error":%q}`, f.authTestError)
+			break
+		}
 		if f.checkScopes {
 			scopes := "chat:write,channels:history,channels:read"
 			if token == "rotated" {
@@ -122,6 +127,33 @@ func verifySlackFixture(t *testing.T, s *SlackService, team string) {
 	require.Equal(t, "U9", bot)
 	require.False(t, s.IsRunning())
 }
+
+func TestSlackInstallationVerificationErrors(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		want error
+	}{
+		{"internal_error", channel.ErrUnavailable},
+		{"service_unavailable", channel.ErrUnavailable},
+		{"ratelimited", channel.RetryAfter{}},
+		{"unknown_error", channel.ErrUnavailable},
+		{"invalid_auth", channel.ErrAuthentication},
+		{"token_revoked", channel.ErrAuthentication},
+		{"token_expired", channel.ErrAuthentication},
+		{"not_authed", channel.ErrAuthentication},
+		{"account_inactive", channel.ErrAuthentication},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			p := &SlackService{}
+			newSlackInstallationFixture(t, p).authTestError = tc.code
+			bot := stagedSlack(t, p, "one", "a", false)
+			_, _, err := bot.VerifyInstallation(t.Context())
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+	require.ErrorIs(t, slackVerifyError(&slack.RateLimitedError{RetryAfter: time.Minute}), channel.RetryAfter{Delay: time.Minute})
+}
+
 func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 	ctx := t.Context()
 	p := &SlackService{}
