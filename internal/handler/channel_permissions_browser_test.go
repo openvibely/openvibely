@@ -73,7 +73,7 @@ func runChannelPermissionsBrowser(t *testing.T, checks string) channel.Snapshot 
 	return snapshots[0]
 }
 
-func TestGitHubPermissionSenderBrowser(t *testing.T) {
+func TestBrowserFunctional_GitHubPermissionSenderBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
@@ -154,7 +154,7 @@ func TestGitHubPermissionSenderBrowser(t *testing.T) {
 	require.Equal(t, []channel.Member{{ID: "@alice", GitHubID: 123, GitHubScope: c.Scope, RunAs: actor.UserID}}, senders.Members)
 }
 
-func TestEmailPermissionSenderBrowser(t *testing.T) {
+func TestBrowserFunctional_EmailPermissionSenderBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
@@ -247,7 +247,7 @@ func checkChannelEditorBrowser(t *testing.T, chrome string, e http.Handler, acto
 
 }
 
-func TestChannelPermissionsBrowser(t *testing.T) {
+func TestBrowserFunctional_ChannelPermissionsBrowser(t *testing.T) {
 	snapshot := runChannelPermissionsBrowser(t, permissionBrowserChecks)
 	for _, a := range snapshot.Accounts {
 		v := a.Values["inbound.sender"]
@@ -377,7 +377,7 @@ const permissionBrowserEnd = `
  }catch(e){result.textContent=String(e.stack);}
 })();</script>`
 
-func TestChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
+func TestBrowserFunctional_ChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
 	for _, both := range []bool{false, true} {
 		t.Run(fmt.Sprintf("automation=%t", both), func(t *testing.T) {
 			runChannelPermissionsBrowser(t, fmt.Sprintf(`
@@ -415,7 +415,7 @@ func TestChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
 	}
 }
 
-func TestChannelPermissionsBrowserFilteredBulk(t *testing.T) {
+func TestBrowserFunctional_ChannelPermissionsBrowserFilteredBulk(t *testing.T) {
 	snapshot := runChannelPermissionsBrowser(t, `
   q('.cp-check').click();pick('Operation','reset_list');await wait(()=>!root.inert);
   assert(q('[data-count]').textContent==='0 of 24','expected no matches');
@@ -456,7 +456,7 @@ func TestChannelPermissionsBrowserFilteredBulk(t *testing.T) {
 	}
 }
 
-func TestBotInstallationPermissionsBrowser(t *testing.T) {
+func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")

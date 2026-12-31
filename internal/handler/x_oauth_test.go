@@ -27,7 +27,7 @@ func TestXOAuthAccountsHTTP(t *testing.T) {
 		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin, "GET /2/activity/stream") })
 	}
 }
-func TestXPermissionSenderBrowser(t *testing.T) {
+func TestBrowserFunctional_XPermissionSenderBrowser(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "permissions browser")
 }
 func TestXOAuthInheritedSenderFailure(t *testing.T) {

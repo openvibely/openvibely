@@ -174,7 +174,7 @@ func TestChannelAccessGlobalWebhook(t *testing.T) {
 	legacy := tc.createEndpoint(t, tc.CreateProject().WithName("Original").Build().ID, "Original", true)
 	send(legacy, 202)
 }
-func TestChannelAccessRoutingBrowser(t *testing.T) {
+func TestBrowserFunctional_ChannelAccessRoutingBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
@@ -244,7 +244,7 @@ func TestChannelAccessRoutingBrowser(t *testing.T) {
 	require.Equal(t, "develop", specific.Branch)
 }
 
-func TestChannelAccessRoutingBulkGitBrowser(t *testing.T) {
+func TestBrowserFunctional_ChannelAccessRoutingBulkGitBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
@@ -442,7 +442,7 @@ func TestChannelAccessRoutingUnchangedUnavailableRule(t *testing.T) {
 	}
 }
 
-func TestChannelAccessRoutingHiddenModelBrowser(t *testing.T) {
+func TestBrowserFunctional_ChannelAccessRoutingHiddenModelBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
@@ -489,7 +489,7 @@ func TestChannelAccessRoutingHiddenModelBrowser(t *testing.T) {
 	}
 }
 
-func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
+func TestBrowserFunctional_ChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
@@ -557,7 +557,7 @@ func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
 	require.Empty(t, rows[0].Routes[0].Defaults.AgentID)
 }
 
-func TestChannelAccessWebhookBrowser(t *testing.T) {
+func TestBrowserFunctional_ChannelAccessWebhookBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if testing.Short() || chrome == "" {
 		t.Skip("requires Chrome")
