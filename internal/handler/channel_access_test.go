@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -262,6 +264,59 @@ func TestChannelAccessRoutingBulkGitBrowser(t *testing.T) {
 	}
 }
 
+func TestChannelAccessRoutingUnchangedUnavailableRule(t *testing.T) {
+	tc := newWebhookTestContext(t)
+	ctx := targetOwnerContext(t)
+	project := tc.CreateProject().WithName("Studio").Build().ID
+	db := tc.stores.ChannelConnections
+	r := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.stores.Settings)
+	r.ConfigureConnections(db, nil, db.Authorize)
+	tc.handler.SetChannelMessageRouter(r)
+	require.NoError(t, db.Save(ctx, channel.Connection{ID: "first", DisplayName: "first", Provider: "slack", Scope: "app", Account: "first", CredentialRef: "ref", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}, 0))
+	require.NoError(t, db.Assign(ctx, project, "first", true, false, 0))
+	load := func() models.ChannelAccess {
+		rows, _, err := r.ProjectChannels(ctx, project, nil, true)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		return rows[0]
+	}
+	save := func(row models.ChannelAccess, want int) {
+		t.Helper()
+		body, err := json.Marshal([]models.ChannelAccess{row})
+		require.NoError(t, err)
+		req := httptest.NewRequest("POST", "/channels/access?view=routing&project_id="+project, bytes.NewReader(body)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		tc.echo.ServeHTTP(res, req)
+		require.Equal(t, want, res.Code, res.Body.String())
+	}
+	for _, broken := range []models.ChannelRule{
+		{Source: "C123", Destination: "task", Priority: 2, Defaults: models.WebhookTaskDefaults{AgentID: "deleted-model"}},
+		{Source: "C123", Destination: "task", Priority: 2, Agent: "deleted-agent"},
+	} {
+		row := load()
+		row.Routes = []models.ChannelRule{broken, {Source: "C456", Destination: "task", Priority: 2}}
+		_, _, err := r.ProjectChannels(ctx, project, []models.ChannelAccess{row}, true)
+		require.NoError(t, err)
+		row = load()
+		row.Routes[1].Destination = "chat"
+		save(row, 200)
+		save(row, 409)
+		row = load()
+		require.Equal(t, broken, row.Routes[0])
+		require.Equal(t, "chat", row.Routes[1].Destination)
+
+		row.Routes[0].Priority++
+		save(row, 400)
+		row.Routes[0] = broken
+		row.Routes[0].Source = "C789"
+		save(row, 400)
+		row.Routes[0] = broken
+		row.Routes[0].Destination = "off"
+		save(row, 200)
+	}
+}
+
 func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
@@ -298,6 +353,11 @@ func TestChannelAccessRoutingDeletedAgentBrowser(t *testing.T) {
  assert(unavailable.value==='removed-model' && unavailable.text==='Unavailable' && unavailable.disabled,'deleted model not marked unavailable');
  assert(missing.value && missing.text==='Unavailable' && missing.disabled,'missing agent must be shown but unavailable');
  click('Done');assert(q('[data-save]').hidden,'opening the editor changed the saved agent');
+ click('Add rule');click('first');
+ const source=q('.cp-popup input');source.value='C456';source.dispatchEvent(new Event('input'));click('Done');
+ const other=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.querySelector('small').textContent==='Destination' && b.parentElement.textContent.includes('C456'));
+ other().click();click('Task');click('Save changes');await wait(()=>q('[data-save]').hidden);
+ assert(other().textContent.includes('Task') && task().textContent.includes('Unavailable'),'saving another source changed the broken rule');
  for(const name of ['Reviewer','Default']){
    const s=editor();s.value=Array.from(s.options).find(o=>o.text===name).value;s.dispatchEvent(new Event('change'));
    if(name==='Reviewer'){
