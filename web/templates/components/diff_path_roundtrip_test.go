@@ -49,6 +49,15 @@ func TestParseDiffOutput_CapturedPathsPreserveWhitespace(t *testing.T) {
 }
 
 func TestParseDiffOutput_MnemonicPrefixRoundtripRendersStandardPath(t *testing.T) {
+	checkCapturedDiffRoundtrip(t, "diff.mnemonicPrefix", "true")
+}
+
+func TestParseDiffOutput_ForcedColorRoundtripRendersStandardPath(t *testing.T) {
+	checkCapturedDiffRoundtrip(t, "color.diff", "always")
+}
+
+func checkCapturedDiffRoundtrip(t *testing.T, key, value string) {
+	t.Helper()
 	dir := t.TempDir()
 	runGit := func(args ...string) {
 		t.Helper()
@@ -61,7 +70,7 @@ func TestParseDiffOutput_MnemonicPrefixRoundtripRendersStandardPath(t *testing.T
 		}
 	}
 	runGit("init", "-q")
-	runGit("config", "diff.mnemonicPrefix", "true")
+	runGit("config", key, value)
 	if err := os.MkdirAll(filepath.Join(dir, "src"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -75,12 +84,23 @@ func TestParseDiffOutput_MnemonicPrefixRoundtripRendersStandardPath(t *testing.T
 	}
 
 	diff := gitdiff.Capture(dir)
+	out, err := exec.Command("git", "-C", dir, "config", "--local", "--get", key).Output()
+	if err != nil || strings.TrimSpace(string(out)) != value {
+		t.Errorf("expected %s to remain %q, got %q, err %v", key, value, out, err)
+	}
 	files := ParseDiffOutput(diff)
 	if len(files) != 1 {
 		t.Fatalf("got %d files, want 1; diff %q", len(files), diff)
 	}
 	if files[0].Path != "src/file.txt" || files[0].OldPath != "src/file.txt" {
 		t.Errorf("paths = (%q, %q), want (src/file.txt, src/file.txt)", files[0].OldPath, files[0].Path)
+	}
+	if files[0].Status != "modified" || len(files[0].Hunks) != 1 {
+		t.Fatalf("expected one modified file with one hunk, got %+v", files[0])
+	}
+	lines := files[0].Hunks[0].Lines
+	if len(lines) != 2 || lines[0].Type != "del" || lines[0].Content != "old" || lines[1].Type != "add" || lines[1].Content != "new" {
+		t.Fatalf("expected -old and +new, got %+v", lines)
 	}
 
 	for _, view := range []string{"inline", "split"} {
@@ -91,6 +111,9 @@ func TestParseDiffOutput_MnemonicPrefixRoundtripRendersStandardPath(t *testing.T
 		html := buf.String()
 		if !strings.Contains(html, ">src/file.txt<") {
 			t.Errorf("%s heading missing src/file.txt", view)
+		}
+		if !strings.Contains(html, ">old<") || !strings.Contains(html, ">new<") {
+			t.Errorf("%s missing changed lines", view)
 		}
 		if !strings.Contains(html, `data-copy-path="src/file.txt"`) {
 			t.Errorf("%s data-copy-path missing src/file.txt", view)

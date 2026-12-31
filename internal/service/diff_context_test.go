@@ -80,7 +80,7 @@ case "$*" in
  "merge-base main HEAD") echo base ;;
  "diff --name-status base") printf 'M\tfile.txt\n' ;;
  "ls-files --others --exclude-standard") exit 0 ;;
- "diff base -- file.txt") exec sleep 30 ;;
+ "diff --no-color base -- file.txt") exec sleep 30 ;;
  *) exit 1 ;;
 esac
 `

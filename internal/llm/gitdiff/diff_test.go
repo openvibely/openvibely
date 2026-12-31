@@ -58,6 +58,30 @@ func TestCaptureGitDiff_GitRepoWithChanges(t *testing.T) {
 	}
 }
 
+func TestCaptureGitDiff_ForcedColorBeforeFirstCommit(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file.txt")
+	if err := os.WriteFile(path, []byte("old\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"config", "color.diff", "always"}, {"add", "file.txt"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+	// Escape sequences in the file itself are part of the patch.
+	const content = "\x1b[31mnew\x1b[0m\n"
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	diff := Capture(dir)
+	if !strings.HasPrefix(diff, "diff --git a/file.txt b/file.txt\n") || !strings.Contains(diff, "\n-old\n+"+content) {
+		t.Errorf("expected plain patch headers and literal escapes in content, got %q", diff)
+	}
+}
+
 func TestCaptureGitDiff_MnemonicPrefixUsesStandardHeaders(t *testing.T) {
 	runGit := func(t *testing.T, dir string, args ...string) {
 		t.Helper()
