@@ -3908,10 +3908,11 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.task-list-hovercard { position: fixed; z-index: 60; width: 312px; padding: 12px 14px; max-width: calc(100vw - 16px); pointer-events: auto; }
                 .task-list-hovercard[hidden], #task-list-groups [hidden] { display: none !important; }
                 .task-list-hovercard-head { display: flex; align-items: flex-start; gap: 8px; }
-                .task-list-hovercard-icon { display: inline-flex; align-items: center; justify-content: center; height: 19px; flex-shrink: 0; }
+                .task-list-hovercard-title { flex: 1 1 0%; min-width: 0; font-size: 13.5px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+                .task-list-hovercard-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-inline-end: 6px; vertical-align: -3px; }
                 .task-list-hovercard-icon [data-task-state-icon] { width: 16px; height: 16px; }
                 .task-list-hovercard-icon [data-task-state-icon] svg { width: 14px; height: 14px; }
-                .task-list-hovercard-head strong { flex: 1 1 0%; min-width: 0; font-size: 13.5px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+                .task-list-hovercard-title strong { font-weight: inherit; }
                 /* Own star metrics inside the hovercard so model picker styles cannot override them when mounted. */
                 .task-list-hovercard .ov-mp-star { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: -2px -4px -2px 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: oklch(var(--bc) / .5); flex-shrink: 0; cursor: pointer; transition: background-color .12s ease, color .12s ease; }
                 [data-ov-theme-layer="custom"] .task-list-hovercard .ov-mp-star { color: var(--ov-text-muted); }

@@ -1187,17 +1187,19 @@ templ TaskListPanel(currentProjectID string) {
                 if (window.isDragging) { hideHoverCard(); return; }
 				hoverCard.replaceChildren();
 				var head = document.createElement('div'); head.className = 'task-list-hovercard-head';
+				var titleWrap = document.createElement('div'); titleWrap.className = 'task-list-hovercard-title';
 				var icon = row.querySelector('[data-task-state-icon]');
 				if (icon) {
 					var iconWrap = document.createElement('span');
 					iconWrap.className = 'task-list-hovercard-icon';
 					iconWrap.appendChild(icon.cloneNode(true));
-					head.appendChild(iconWrap);
+					titleWrap.appendChild(iconWrap);
 				}
 				var title = document.createElement('strong');
 				var titleEl = row.querySelector('.task-list-title');
 				title.textContent = (titleEl ? titleEl.textContent : row.getAttribute('data-task-list-title')) || '';
-				head.appendChild(title);
+				titleWrap.appendChild(title);
+				head.appendChild(titleWrap);
                 row.setAttribute('data-peek', '');
                 var group = row.closest('[data-task-list-group]').dataset.taskListGroup;
                 var pinned = group === 'Pinned';
