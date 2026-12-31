@@ -219,11 +219,10 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		return nil, authz.ErrDenied
 	}
 	defaults := endpoint.TaskDefaults
-	if _, err := service.RouteModel(ctx, h.llmConfigRepo, defaults.AgentID); err != nil {
+	account := models.ChannelAccess{Provider: "webhook", ID: endpoint.ID, Name: endpoint.Name}
+	if err := h.alertSvc.CheckRouteModelForDelivery(ctx, h.llmConfigRepo, endpoint.ProjectID, account, "", defaults.AgentID); err != nil {
 		if errors.Is(err, service.ErrRouteModelUnavailable) {
 			applog.Infof("[webhook] configured model unavailable endpoint=%s project=%s", endpoint.ID, endpoint.ProjectID)
-			account := models.ChannelAccess{Provider: "webhook", ID: endpoint.ID, Name: endpoint.Name}
-			h.alertSvc.ReportUnavailableRouteModel(ctx, endpoint.ProjectID, account, "", defaults.AgentID)
 		}
 		return nil, err
 	}

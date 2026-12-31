@@ -5,6 +5,11 @@ import (
 	"strings"
 )
 
+// Retired requires an explicit retirement. Hiding a model alone does not retire it.
+func (m *DiscoveredModel) Retired() bool {
+	return m != nil && strings.EqualFold(m.Lifecycle, "retired")
+}
+
 // DiscoveryMetadata is only populated by authenticated, persisted discovery.
 // Check the ID so changing a model cannot accidentally reuse its capabilities.
 func (c LLMConfig) DiscoveryMetadata() *DiscoveredModel {

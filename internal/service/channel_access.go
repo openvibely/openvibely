@@ -242,10 +242,7 @@ func routeIncoming(ctx context.Context, opts channelChatIngressOptions, e channe
 			prompt = text
 		}
 		d := rule.Defaults
-		if _, err := RouteModel(ctx, opts.LLMConfigRepo, d.AgentID); err != nil {
-			if errors.Is(err, ErrRouteModelUnavailable) {
-				r.alerts.ReportUnavailableRouteModel(ctx, opts.ProjectID, account, rule.Source, d.AgentID)
-			}
+		if err := r.alerts.CheckRouteModelForDelivery(ctx, opts.LLMConfigRepo, opts.ProjectID, account, rule.Source, d.AgentID); err != nil {
 			return failed(err)
 		}
 		task := &models.Task{Title: title, Prompt: prompt, ProjectID: opts.ProjectID, Priority: rule.Priority, Category: d.Category, Tag: d.Tag, CreatedVia: opts.Source, GitAutoAction: rule.Auto, GitAutoTrigger: d.GitAutoTrigger, MergeTargetBranch: rule.Branch}
