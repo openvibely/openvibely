@@ -27,8 +27,7 @@
 .ov-changes-split:has(> button:not([hidden]) > .composer-action-skeleton) > [data-changes-settings-toggle]::before { visibility: hidden; }
 [data-picker-skeleton]:has(> .chat-custom-select-label)::after,
 :is(.ov-changes-split, [data-composer-changes-action]):has(> button:not([hidden]) > .composer-action-skeleton)::after,
-.composer-action-skeleton:not(button > *),
-.toggle-skeleton {
+.composer-action-skeleton:not(button > *) {
   --shimmer-ink: var(--fallback-bc, oklch(var(--bc) / 1));
   --shimmer-base: color-mix(in srgb, var(--ov-text-muted, var(--shimmer-ink)) var(--shimmer-low, 30%), transparent);
   --shimmer-peak: color-mix(in srgb, var(--ov-text, var(--shimmer-ink)) var(--shimmer-high, 46%), transparent);
@@ -38,7 +37,7 @@
     animation: ov-model-shimmer 1.75s ease-in-out infinite;
   }
 }
-[data-theme="light"] :is([data-picker-skeleton], .composer-action-skeleton, .toggle-skeleton, .ov-changes-split, [data-composer-changes-action]) {
+[data-theme="light"] :is([data-picker-skeleton], .composer-action-skeleton, .ov-changes-split, [data-composer-changes-action]) {
   --shimmer-low: 20%;
   --shimmer-high: 32%;
 }
