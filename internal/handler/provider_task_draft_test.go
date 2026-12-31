@@ -387,6 +387,9 @@ func TestTaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
  const choose=value=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}))};
  const saved=new Promise(done=>document.addEventListener('openvibely:task-catalog',e=>{if(e.detail.selected===work)done()}));
  choose(work);await saved;
+ // Startup destination discovery also locks Send. Isolate the provider refresh below.
+ await wait(()=>p.form.dataset.destinationCatalogPending==='false' && !p.disabled);
+ assert(!send.disabled,'Send blocked before discovery');
  const label=p.querySelector('.chat-custom-select-label').textContent;
  const disabled=new MutationObserver(()=>{disabled.changed=true});
  disabled.observe(send,{attributes:true,attributeFilter:['disabled']});
