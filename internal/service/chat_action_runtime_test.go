@@ -1201,6 +1201,86 @@ func TestTaskControlRuntimeExposesExecuteTasksAndStartsExactBacklogTask(t *testi
 	require.Equal(t, models.StatusPending, updated.Status)
 }
 
+func TestScheduledExecuteTasksAuthorizesCallerAndTargetSeparately(t *testing.T) {
+	for _, role := range []string{"owner", "editor"} {
+		t.Run(role, func(t *testing.T) {
+			env := teststores.New(t)
+			owner := models.WithPrincipal(testOrgContext(t), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+			actor := owner
+			if role == "editor" {
+				org := NewOrganizationService(env.Organizations, "secret")
+				token, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
+				require.NoError(t, err)
+				user, err := org.Accept(t.Context(), token, "schedule-editor", "long-password-value", "")
+				require.NoError(t, err)
+				require.NoError(t, env.ProjectAccess.SetMember(owner, models.BootstrapUserID, "default", user.UserID, "editor"))
+				actor = models.WithPrincipal(t.Context(), user.Principal)
+			}
+			caller := models.Task{ProjectID: "default", Title: "Processor", Prompt: "dispatch", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+			require.NoError(t, env.Tasks.Create(actor, &caller))
+			now := time.Now().UTC().Truncate(time.Second)
+			schedule := models.Schedule{TaskID: caller.ID, RunAt: now, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+			require.NoError(t, env.Schedules.Create(actor, &schedule))
+			claimed, err := env.Tasks.AdmitScheduledCalendarOccurrence(actor, schedule, now, nil)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			admissions, err := env.Schedules.ListCalendarAdmissions(persistence.WithServerMaintenance(testOrgContext(t)))
+			require.NoError(t, err)
+			require.Len(t, admissions, 1)
+			id := admissions[0].ExecutionID
+			worker := NewWorkerService(nil, 1, env.Projects)
+			atomic.StoreInt32(&worker.totalRunning, 1) // Hold submitted work in the queue.
+			worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
+			run, err := worker.executionPrincipalContext(testOrgContext(t), caller, id)
+			require.NoError(t, err)
+			require.Equal(t, id, run.Value(runExecutionKey{}))
+			_, started, err := env.Tasks.ClaimReservedTaskForDispatch(run, caller.ID, id)
+			require.NoError(t, err)
+			require.True(t, started)
+			svc := &LLMService{taskRepo: env.Tasks, taskSvc: NewTaskService(env.Tasks, nil, worker)}
+			runtime := svc.taskControlRuntimeTools(caller)
+			principal, _ := models.PrincipalFromContext(actor)
+			other := &models.Project{Name: "Other"}
+			require.NoError(t, env.Projects.Create(owner, other))
+			for _, tc := range []struct {
+				title, project, action string
+				allowed                bool
+			}{
+				{"ordinary", caller.ProjectID, "off", true},
+				{"PR", caller.ProjectID, "create_pr", role == "owner"},
+				{"foreign", other.ID, "off", false},
+			} {
+				target := models.Task{ProjectID: tc.project, Title: tc.title, Prompt: "work", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2, GitAutoAction: tc.action}
+				require.NoError(t, env.Tasks.Create(owner, &target))
+				payload, err := json.Marshal(TaskExecutionRequest{TaskID: target.ID})
+				require.NoError(t, err)
+				if tc.title == "ordinary" {
+					// A different task cannot borrow this scheduled execution to dispatch work.
+					_, handled, failed, err := svc.taskControlRuntimeTools(target).Executor(run, "execute_tasks", payload)
+					require.ErrorIs(t, err, persistence.ErrProjectDenied)
+					require.True(t, handled)
+					require.True(t, failed)
+					require.False(t, worker.pending[target.ID])
+				}
+				result, handled, _, err := runtime.Executor(run, "execute_tasks", payload)
+				require.NoError(t, err)
+				require.True(t, handled)
+				require.Equal(t, tc.allowed, worker.pending[target.ID], result)
+				updated, err := env.Tasks.GetByID(owner, target.ID)
+				require.NoError(t, err)
+				if tc.allowed {
+					require.Equal(t, models.CategoryActive, updated.Category)
+					userID, err := env.RunIdentities.TaskUser(owner, target.ID)
+					require.NoError(t, err)
+					require.Equal(t, principal.UserID, userID)
+				} else {
+					require.Equal(t, models.CategoryBacklog, updated.Category)
+				}
+			}
+		})
+	}
+}
+
 func TestTaskControlRuntimeListAlertsUsesPersistedProjectAcrossReadStates(t *testing.T) {
 	env := teststores.New(t)
 	ctx := testOrgContext(t)
