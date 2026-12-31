@@ -188,9 +188,16 @@ func slackVerifyError(err error) error {
 	if errors.As(err, &throttled) {
 		return channel.RetryAfter{Delay: throttled.RetryAfter}
 	}
-	var rejected slack.SlackErrorResponse
-	if errors.As(err, &rejected) {
-		return channel.ErrAuthentication
+	// Slack also returns temporary failures in HTTP 200 responses. Only
+	// confirmed authentication failures should stop connection retries.
+	var apiErr slack.SlackErrorResponse
+	if errors.As(err, &apiErr) {
+		switch apiErr.Err {
+		case "invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive":
+			return channel.ErrAuthentication
+		case "ratelimited":
+			return channel.RetryAfter{}
+		}
 	}
 	return channel.ErrUnavailable
 }
