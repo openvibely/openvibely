@@ -479,6 +479,10 @@ func TestBotInstallationPermissionsBrowser(t *testing.T) {
 			if provider == "slack" {
 				id = "U100"
 			}
+			now := time.Now().Unix()
+			require.NoError(t, env.Organizations.CreateInvitation(ctx, actor.UserID, "invite", "invite-token", "admin", now+600))
+			_, err := env.Organizations.AcceptInvitation(ctx, "invite-token", now, models.Account{UserID: "sarah", Username: "sarah", PasswordHash: "fixture"}, "", "")
+			require.NoError(t, err)
 			// Only this identity is known. The fixture has no live credentials.
 			policy, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: provider}}, false)
 			require.NoError(t, err)
@@ -512,7 +516,16 @@ func TestBotInstallationPermissionsBrowser(t *testing.T) {
  assert(q('.cp-popup input').value==='invalid' && q('[data-save]').hidden,'failed lookup lost the input or staged access');
  add(id);await wait(added);assert(!q('.cp-popup [role=alert]'),'old lookup error');
  pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Cancel');
- openSenders();assert(!added(),'cancel retained the grant');q('.cp-popup').hidePopover();
+ openSenders();assert(!added(),'cancel retained the grant');add(id);await wait(added);
+ pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);
+ click('Save changes');await wait(()=>q('[data-save]').hidden);
+ click('Accounts');openSenders();assert(added()?.value==='local-owner','missing inherited sender');
+ pick('Run as for '+id,'sarah');assert(added().value==='sarah','missing second user');
+ pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!root.inert);
+ assert(q('[data-save]').hidden,'reverted Run as staged an account override');
+ openSenders();pick('Run as for '+id,'sarah');click('Done');await wait(()=>!q('[data-save]').hidden);click('Cancel');
+ click('Defaults');openSenders();q('[aria-label="Remove '+id+'"]').click();click('Done');await wait(()=>!q('[data-save]').hidden);
+ click('Save changes');await wait(()=>q('[data-save]').hidden);
  click('Accounts');q('.cp-check').click();pick('Permission','inbound.sender');pick('Operation','add');click('Edit list');
  add(id);await wait(added);pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Cancel');
  openSenders();assert(!added(),'cancel retained bulk access');add(id);await wait(added);

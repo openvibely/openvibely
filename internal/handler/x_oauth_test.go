@@ -317,13 +317,19 @@ func testXHTTP(t *testing.T, origin, failure string) {
    assert(q('[aria-label="Run as for 77"]').value==='local-owner','refresh lost mapping');
    click('Done');await wait(()=>!q('[data-save]').hidden);
    click('Save changes');await wait(()=>q('[data-save]').hidden);
+   click('Accounts');assert(field('inbound.sender').getAttribute('aria-description').includes('List overridden'),'missing X sender override');
+   field('inbound.sender').click();click('Reset list to default (1)');await wait(()=>!q('[data-save]').hidden);
+   click('Save changes');await wait(()=>q('[data-save]').hidden);
+   field('inbound.sender').click();assert(q('[aria-label="Run as for 77"]').value==='local-owner','missing inherited sender');
+   pick('Run as for 77','');pick('Run as for 77','local-owner');click('Done');await wait(()=>!root.inert);
+   assert(q('[data-save]').hidden,'reverted X Run as staged an account override');
   `)
 		require.EqualValues(t, 5, handleLookups.Load(), "each handle entry must resolve live, including after Cancel")
 		require.Zero(t, idLookups.Load(), "the verified ID must be reused on Save and across lists")
 		snap, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x"}}, false)
 		require.NoError(t, err)
 		require.Len(t, snap[0].Defaults["inbound.sender"].Members, 1)
-		require.False(t, snap[0].Accounts[0].Values["inbound.sender"].InheritsList)
+		require.True(t, snap[0].Accounts[0].Values["inbound.sender"].InheritsList)
 		for _, key := range []string{"inbound.sender", "inbound.account", "outbound.account", "outbound.user", "outbound.public"} {
 			v := snap[0].Accounts[0].Values[key]
 			require.Equal(t, "list", v.Mode, key)
