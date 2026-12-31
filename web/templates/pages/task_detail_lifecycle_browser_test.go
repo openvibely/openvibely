@@ -2001,9 +2001,12 @@ window.addEventListener('DOMContentLoaded', function() {
     if (document.querySelector('[data-lifecycle-execution-id="event-1"]')) fail('hidden lifecycle must not refresh');
     document.getElementById('tab-lifecycle').classList.remove('hidden');
     document.querySelector('[data-tab="lifecycle"]').click();
+    var loading = document.querySelector('#lifecycle-activity-list [data-lifecycle-loading][role="status"]');
+    if (!loading || !loading.textContent.trim()) fail('missing loading status after HTMX swap');
     await waitFor(function() {
       return !!document.querySelector('[data-lifecycle-execution-id="event-1"]');
     }, 'lifecycle reconnect recovery after HTMX swap', 4000);
+    if (loading.isConnected) fail('loading status remained after lifecycle recovery');
     await report('pass', '');
   }
   run().catch(function(error) { report('fail', String(error && error.stack || error)); });
