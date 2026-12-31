@@ -471,11 +471,11 @@ func ValidateEndpoint(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// NewHTTPClient connects directly and refuses redirects.
+// NewHTTPClient honors environment proxies and refuses redirects.
 func NewHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: endpointGuardTransport{base: httpclient.NewDirectTransport()},
+		Transport: endpointGuardTransport{base: httpclient.NewTransport()},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
