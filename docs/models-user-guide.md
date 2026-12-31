@@ -35,7 +35,7 @@ Use **Refresh models** on the provider card to reload its catalog. Give addition
 
 Desktop and the standalone web server accept HTTP on `localhost`, `127.0.0.1`, and `[::1]` without extra configuration. Try `http://localhost:11434` for Ollama, `http://127.0.0.1:1234/v1` for LM Studio, or `http://[::1]:8000/v1` for vLLM listening on IPv6. Custom OpenAI-compatible providers can use the same loopback addresses.
 
-Loopback refers to the machine or container running OpenVibely. For a model server on another computer, use its private address (for example, `http://192.168.1.50:1234/v1`) or a hostname that resolves to it. All providers can use private network addresses without extra configuration. Public endpoints require HTTPS. Enter the final URL directly because OpenVibely does not follow provider redirects.
+Loopback refers to the machine or container running OpenVibely. For a model server on another computer, use its private address (for example, `http://192.168.1.50:1234/v1`) or a hostname that resolves to it. OpenVibely also accepts HTTP and HTTPS on shared addresses in `100.64.0.0/10`, including Tailscale addresses. Public endpoints require HTTPS. Enter the final URL directly because OpenVibely does not follow provider redirects.
 
 ## OpenVibely Account Access
 

@@ -463,7 +463,11 @@ func validateAddress(host string, ip net.IP, plainHTTP bool) error {
 	if loopbackHost(host) && !ip.IsLoopback() {
 		return fmt.Errorf("loopback endpoint %q resolved to a non-loopback address", host)
 	}
-	if ip.IsLoopback() || ip.IsPrivate() {
+	// Shared address space (100.64.0.0/10), used by networks such as Tailscale,
+	// is outside the ranges recognized by IP.IsPrivate.
+	v4 := ip.To4()
+	shared := v4 != nil && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127
+	if ip.IsLoopback() || ip.IsPrivate() || shared {
 		return nil
 	}
 	if !ip.IsGlobalUnicast() || isSpecialUseIPv4(ip) {
@@ -588,8 +592,7 @@ func isSpecialUseIPv4(ip net.IP) bool {
 	if v4 == nil {
 		return false
 	}
-	return (v4[0] == 100 && v4[1]&0xc0 == 64) ||
-		(v4[0] == 192 && v4[1] == 0 && v4[2] == 0) ||
+	return (v4[0] == 192 && v4[1] == 0 && v4[2] == 0) ||
 		(v4[0] == 192 && v4[1] == 0 && v4[2] == 2) ||
 		(v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)) ||
 		(v4[0] == 198 && v4[1] == 51 && v4[2] == 100) ||
