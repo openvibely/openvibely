@@ -319,6 +319,7 @@ func (s *TelegramService) ValidateMember(ctx context.Context, field, id string) 
 		return channel.ErrUnavailable
 	}
 	if info.Type == "private" && chatID > 0 {
+		channel.CaptureProfile(ctx, info.UserName, strings.TrimSpace(info.FirstName+" "+info.LastName))
 		return nil
 	}
 	if chatID > 0 || (info.Type != "group" && info.Type != "supergroup" && !(field == "outbound.chat" && info.Type == "channel")) || hasTopic && !info.Forum {

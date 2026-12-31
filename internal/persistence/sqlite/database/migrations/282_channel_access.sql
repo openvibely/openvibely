@@ -1,4 +1,17 @@
 -- +goose Up
+CREATE TABLE channel_identities (
+    id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+    org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL CHECK(provider IN ('telegram','discord','slack','github','x')),
+    scope TEXT NOT NULL DEFAULT '',
+    external_id TEXT NOT NULL CHECK(external_id <> ''),
+    username TEXT NOT NULL DEFAULT '',
+    display_name TEXT NOT NULL DEFAULT '',
+    verified_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    verified_by TEXT NOT NULL,
+    CHECK ((provider IN ('slack','github')) = (scope <> '')),
+    UNIQUE(org_id,provider,scope,external_id)
+);
 ALTER TABLE channel_assignments ADD COLUMN routes TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(routes));
 ALTER TABLE channel_assignments ADD COLUMN webhook_actor TEXT NOT NULL DEFAULT '';
 -- +goose StatementBegin
@@ -57,6 +70,7 @@ END;
 
 -- +goose StatementEnd
 -- +goose Down
+DROP TABLE channel_identities;
 -- Refuse a destructive downgrade when unowned endpoints exist.
 DROP TRIGGER webhook_global_create;
 -- +goose StatementBegin

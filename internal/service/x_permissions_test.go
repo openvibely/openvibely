@@ -77,6 +77,24 @@ func TestXPermissionSenderLifecycle(t *testing.T) {
 	out, err = x.Manage(ctx, p.ID, lookup)
 	require.NoError(t, err)
 	require.Equal(t, add.Members[0], out)
+	// Reusing an ID must never turn its last known handle into an alias.
+	var requests atomic.Int32
+	api.Hook = func(req *http.Request) (int, string) {
+		requests.Add(1)
+		return 200, `{"data":{"id":"99","username":"jimbob"}}`
+	}
+	byID := lookup
+	byID.Handle = "77"
+	out, err = x.Manage(ctx, p.ID, byID)
+	require.NoError(t, err)
+	require.Equal(t, add.Members[0], out)
+	require.Zero(t, requests.Load())
+	out, err = x.Manage(ctx, p.ID, lookup)
+	require.NoError(t, err)
+	require.Equal(t, channel.Member{ID: "99"}, out)
+	require.EqualValues(t, 1, requests.Load())
+	api.Hook = nil
+	check(models.BootstrapUserID, true, true)
 	now := time.Now().Unix()
 	require.NoError(t, env.Organizations.CreateInvitation(ctx, models.BootstrapUserID, "invite", "invite-token", "admin", now+600))
 	_, err = env.Organizations.AcceptInvitation(ctx, "invite-token", now, models.Account{UserID: "sarah", Username: "sarah", PasswordHash: "fixture"}, "", "")
@@ -228,7 +246,7 @@ func TestXPermissionsDefaultsWithAllListsOverridden(t *testing.T) {
 	lookups = 0
 	_, err = apply(true, defaults...)
 	require.NoError(t, err)
-	require.Equal(t, len(defaults), lookups)
+	require.Equal(t, 1, lookups, "one permanent ID across three fields")
 	saved, err := apply(false)
 	require.NoError(t, err)
 	checkDefaults(saved)
@@ -238,11 +256,16 @@ func TestXPermissionsDefaultsWithAllListsOverridden(t *testing.T) {
 	// Only an account that opts back in should bind the saved sender.
 	reset := channel.Edit{IDs: []string{second.C.ID}, Field: "inbound.sender", Op: "reset_list"}
 	fail = true
-	_, err = apply(true, reset)
-	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
-	fail = false
+	lookups = 0
 	joined, err := apply(true, reset)
 	require.NoError(t, err)
+	require.Zero(t, lookups)
+	refresh := defaults[0]
+	refresh.IDs = []string{second.C.ID}
+	refresh.RefreshIDs = []string{"77"}
+	_, err = apply(true, refresh)
+	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
+	require.Equal(t, 1, lookups)
 	for _, a := range joined.Accounts {
 		require.Equal(t, a.ID == second.C.ID, a.Values[reset.Field].InheritsList)
 	}
@@ -284,16 +307,10 @@ func TestXPermissionsActivateInheritedSenders(t *testing.T) {
 				channel.Edit{IDs: []string{first.C.ID}, Field: senders, Op: "mode", Mode: "list"})
 			require.NoError(t, err)
 			var lookups atomic.Int32
-			var fail atomic.Bool
 			api.Hook = func(req *http.Request) (int, string) {
 				if req.URL.Path == "/2/users/77" {
 					lookups.Add(1)
-					if req.Header.Get("Authorization") != "Bearer access-22" {
-						t.Error("lookup used the wrong account")
-					}
-					if fail.Load() {
-						return 404, `{}`
-					}
+					return 404, `{}`
 				}
 				return 0, ""
 			}
@@ -324,18 +341,12 @@ func TestXPermissionsActivateInheritedSenders(t *testing.T) {
 				require.Empty(t, preview.Defaults[senders].UnverifiedIDs)
 				require.Zero(t, lookups.Load())
 				check(false)
-				fail.Store(true)
-				_, err = apply(before.Version, true, edits...)
-				require.ErrorIs(t, err, channel.ErrInvalidPolicy)
-				require.Equal(t, before.Version, read().Version)
-				check(false)
-				fail.Store(false)
-				lookups.Store(0)
+
 				_, err = apply(before.Version, true, edits...)
 				require.NoError(t, err)
 			}
 			check(true)
-			require.EqualValues(t, 1, lookups.Load())
+			require.Zero(t, lookups.Load())
 			saved := read()
 			require.Equal(t, members, saved.Defaults[senders].Members)
 			require.Equal(t, tc.sender, saved.Defaults[senders].Mode)
@@ -423,7 +434,12 @@ func TestChannelAccessReenableCustomXLists(t *testing.T) {
 		}
 		edits = append(edits, nativeMode(key, "list"), edit)
 	}
-	_, err := r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x", Version: read().Version, Edits: edits}}, true)
+	// Model an existing assignment with verified bindings but no shared identities.
+	proofs := map[channel.BotProof]bool{}
+	for _, field := range keys {
+		proofs[channel.BotProof{Connection: id, Field: field, ID: "77", Revision: g.C.Revision}] = true
+	}
+	_, err := env.ChannelConnections.Permissions(channel.WithBotProofs(ctx, proofs), p.ID, []channel.Changes{{Provider: "x", Version: read().Version, Edits: edits}}, true)
 	require.NoError(t, err)
 	before := read()
 	api.Hook = func(req *http.Request) (int, string) {
@@ -487,16 +503,14 @@ func TestChannelAccessGlobalXResume(t *testing.T) {
 			api.Hook = func(req *http.Request) (int, string) {
 				if req.URL.Path == "/2/users/77" {
 					lookups.Add(1)
-					if operation == "save_settings" {
-						return 404, `{}`
-					}
+					return 404, `{}`
 				}
 				return 0, ""
 			}
 			enabled := true
 			result, err := x.Manage(ctx, models.AllProjectsID, XManage{Connection: id, Revision: 2, Operation: operation, Settings: &persistence.XSettings{Enabled: &enabled}})
 			require.NoError(t, err)
-			require.EqualValues(t, 1, lookups.Load())
+			require.Zero(t, lookups.Load())
 			resumed := read()
 			require.Len(t, resumed.Accounts, 2)
 			for _, a := range resumed.Accounts {
@@ -504,12 +518,10 @@ func TestChannelAccessGlobalXResume(t *testing.T) {
 				v := a.Values[field]
 				require.True(t, v.InheritsList)
 				require.Equal(t, []channel.Member{{ID: "77"}}, v.Members)
-				if a.ID == id && operation == "save_settings" {
-					require.True(t, result.(map[string]bool)["VerificationFailed"])
-					require.Equal(t, []string{"77"}, v.UnverifiedIDs)
-				} else {
-					require.Empty(t, v.UnverifiedIDs)
+				if operation == "save_settings" {
+					require.False(t, result.(map[string]bool)["VerificationFailed"])
 				}
+				require.Empty(t, v.UnverifiedIDs)
 			}
 		})
 	}

@@ -6,6 +6,7 @@ import (
 	"reflect"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
@@ -62,12 +63,26 @@ func (s *ChannelStore) ReconnectBot(ctx context.Context, project string, c chann
 	if err != nil {
 		return err
 	}
+	var ids []string
+	for list, members := range lists {
+		for _, m := range members {
+			if channel.UserIdentityField(c.Provider, list.field, m.ID) {
+				ids = append(ids, m.ID)
+			}
+		}
+	}
+	known, err := s.knownIdentities(ctx, c.Provider, ids)
+	if err != nil {
+		return err
+	}
+	profiles := map[channel.IdentityKey]channel.IdentityProfile{}
+	ctx = channel.WithVerifiedIdentities(ctx, profiles)
 	valid := map[[2]string]bool{}
 	for list, members := range lists {
 		for _, m := range members {
 			key := [2]string{list.field, m.ID}
 			if _, ok := valid[key]; !ok {
-				valid[key] = validate(ctx, list.field, m.ID) == nil
+				valid[key] = channel.VerifyBotMember(ctx, known, c, list.field, m.ID, validate) == nil
 			}
 			if err := ctx.Err(); err != nil {
 				return err
@@ -95,6 +110,7 @@ func (s *ChannelStore) ReconnectBot(ctx context.Context, project string, c chann
 				}
 			}
 		}
-		return nil
+		actor, _ := models.PrincipalFromContext(ctx)
+		return saveChannelIdentities(ctx, q, c.Provider, actor.UserID)
 	})
 }

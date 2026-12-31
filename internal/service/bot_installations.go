@@ -385,6 +385,10 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 		if s.Version != change.Version {
 			return ctx, channel.ErrConflict
 		}
+		known, err := r.knownMembers(ctx, project, s, change.Edits)
+		if err != nil {
+			return ctx, err
+		}
 		byID := map[string]channel.Connection{}
 		if !isX {
 			all, err := r.connections.Desired(ctx)
@@ -398,6 +402,27 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 		inherited := make([]bool, len(change.Edits))
 		for _, a := range s.Accounts {
 			var bot botInstallation
+			// Open the adapter lazily. Rebinding a known person only needs the
+			// current installation and grant revisions from the database.
+			validate := func(ctx context.Context, field, id string) error {
+				if bot == nil {
+					c := byID[a.ID]
+					b, err := r.native.botConfig(ctx, c)
+					if err != nil {
+						return err
+					}
+					bot, err = r.native.verifiedBot(ctx, &c, b)
+					if err != nil {
+						return err
+					}
+				}
+				return bot.ValidateMember(ctx, field, id)
+			}
+			defer func() {
+				if bot != nil {
+					bot.StopInstallation()
+				}
+			}()
 			// Replay list edits in save order. A reset may inherit a default
 			// changed earlier in this same request, or affect a later edit.
 			staged := channel.Document{"": {}, a.ID: {}}
@@ -456,7 +481,7 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 					members = staged.Resolve(a.ID, e.Field, f).Members
 				}
 				for _, m := range members {
-					if e.Op == "add" && slices.Contains(before.Members, m) && !slices.Contains(a.Values[e.Field].UnverifiedIDs, m.ID) {
+					if e.Op == "add" && slices.Contains(before.Members, m) && !slices.Contains(a.Values[e.Field].UnverifiedIDs, m.ID) && !slices.Contains(e.RefreshIDs, m.ID) {
 						continue
 					}
 					proof := channel.BotProof{Connection: a.ID, Field: e.Field, ID: m.ID, Revision: a.Revision}
@@ -464,27 +489,17 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 						continue
 					}
 					if isX {
-						if err := r.xAccounts.verifyPermissionMember(ctx, project, a, proof, save, proofs); err != nil {
+						if err := r.xAccounts.verifyPermissionMember(ctx, project, a, proof, save, proofs, known); err != nil {
 							return ctx, err
 						}
 						continue
 					}
-					if bot == nil {
-						c := byID[a.ID]
-						if c.Revision != a.Revision {
-							return ctx, channel.ErrConflict
-						}
-						b, err := r.native.botConfig(ctx, c)
-						if err != nil {
-							return ctx, err
-						}
-						bot, err = r.native.verifiedBot(ctx, &c, b)
-						if err != nil {
-							return ctx, channel.ErrInvalidPolicy
-						}
-						defer bot.StopInstallation()
+					c := byID[a.ID]
+					if c.Revision != a.Revision {
+						return ctx, channel.ErrConflict
 					}
-					if bot.ValidateMember(ctx, e.Field, m.ID) != nil {
+					err := channel.VerifyBotMember(ctx, known, c, e.Field, m.ID, validate)
+					if err != nil {
 						return ctx, channel.ErrInvalidPolicy
 					}
 					proofs[proof] = true
@@ -496,7 +511,7 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 				for _, e := range inheritedXChecks(a, receiver, senders) {
 					for _, m := range e.Members {
 						proof := channel.BotProof{Connection: a.ID, Field: e.Field, ID: m.ID, Revision: a.Revision}
-						if err := r.xAccounts.verifyPermissionMember(ctx, project, a, proof, save, proofs); err != nil {
+						if err := r.xAccounts.verifyPermissionMember(ctx, project, a, proof, save, proofs, known); err != nil {
 							return ctx, err
 						}
 					}
@@ -526,7 +541,7 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 				proof := channel.BotProof{Field: e.Field, ID: m.ID, Revision: s.Revision}
 				accountProof := channel.BotProof{Connection: a.ID, Field: e.Field, ID: m.ID, Revision: a.Revision}
 				if !proofs[proof] && !proofs[accountProof] {
-					if err := r.xAccounts.validatePermissionUser(ctx, project, a, e.Field, m.ID, save); err != nil {
+					if err := r.xAccounts.validatePermissionUser(ctx, project, a, e.Field, m.ID, save, known); err != nil {
 						return ctx, err
 					}
 				}

@@ -36,7 +36,7 @@ func (r *ChannelMessageRouter) ProjectChannels(ctx context.Context, project stri
 	}
 	for _, a := range accounts {
 		if changed[a.ID] && a.Enabled && a.Active && (a.Provider == "x" || channel.IsBot(a.Provider)) {
-			if err := r.verifyAssignedLists(ctx, project, a.Provider, a.ID, false); err != nil {
+			if err := r.verifyAssignedLists(ctx, project, a.Provider, a.ID); err != nil {
 				warning = "Access saved. Some access list entries could not be verified. Review Inbound and Outbound."
 			}
 		}
@@ -55,7 +55,7 @@ func (r *ChannelMessageRouter) verifyEnabledConnection(ctx context.Context, prov
 		return err
 	}
 	for _, project := range projects {
-		if e := r.verifyAssignedLists(ctx, project, provider, id, true); e != nil {
+		if e := r.verifyAssignedLists(ctx, project, provider, id); e != nil {
 			err = errors.Join(err, e)
 		}
 	}
@@ -64,7 +64,7 @@ func (r *ChannelMessageRouter) verifyEnabledConnection(ctx context.Context, prov
 
 // A new project grant invalidates both custom and inherited list verification.
 // Re-adding existing members refreshes their proofs without changing the lists.
-func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project, provider, id string, resuming bool) error {
+func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project, provider, id string) error {
 	change := channel.Changes{Provider: provider}
 	rows, err := r.connections.Permissions(ctx, project, []channel.Changes{change}, false)
 	if err != nil {
@@ -79,11 +79,7 @@ func (r *ChannelMessageRouter) verifyAssignedLists(ctx context.Context, project,
 			continue
 		}
 		for field, value := range a.Values {
-			// Defaults can change while a connection is paused. Verify those
-			// inherited entries on resume without enabling the field itself.
-			if value.Mode == "off" && !(resuming && value.InheritsList) {
-				continue
-			}
+			// Bind dormant lists too. Changing the mode later requires no lookups.
 			var missing []channel.Member
 			for _, m := range value.Members {
 				for _, key := range value.UnverifiedIDs {
