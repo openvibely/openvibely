@@ -2,8 +2,10 @@ package pages
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/layout"
@@ -44,7 +47,25 @@ func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 		require.NoError(t, access.Update(admin, models.BootstrapUserID, *project))
 	}
 	owner := models.WithPrincipal(t.Context(), actor)
-	account := channel.Connection{ID: "named", OwnerKind: "user", OwnerID: actor.UserID, Provider: "github", DisplayName: "Engineering", Account: "pat:1", Scope: "github.com", Config: `{"API":"https://api.github.com","Named":1}`, Enabled: true}
+	var lookups atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lookups.Add(1)
+		if r.URL.Path != "/users/jim" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"login":"Jim","id":234}`)
+	}))
+	defer api.Close()
+	settings := sqlite.NewSettingsRepo(db)
+	router := service.NewChannelMessageRouter(sqlite.NewChannelTargetRepo(db), settings)
+	router.ConfigureConnections(store, nil, store.Authorize)
+	router.SetProjectAuthorization(service.NewProjectAccessService(sqlite.NewProjectAccessRepo(db)), false)
+	github := service.NewGitHubService(settings, "", "", "", "")
+	github.SetChannelMessageRouter(router)
+	router.OpenNative(nil, github, "")
+	account := channel.Connection{ID: "named", OwnerKind: "user", OwnerID: actor.UserID, Provider: "github", DisplayName: "Engineering", Account: "pat:1", Scope: "github.com", Config: fmt.Sprintf(`{"API":%q,"Named":1}`, api.URL), Enabled: true}
 	require.NoError(t, store.SaveGitHubCredential(owner, persistence.GitHubCredential{Connection: account, Default: true, Secret: "synthetic"}))
 	require.NoError(t, store.Assign(owner, "default", account.ID, true, true, 0))
 	auth := sqlite.NewGitHubAuthRepo(db)
@@ -76,8 +97,9 @@ func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 		ctx := models.WithPrincipal(r.Context(), actor)
 		if r.Method == "POST" || r.URL.Query().Has("provider") {
 			var payload struct {
-				Changes []channel.Changes
-				Preview bool
+				VerifyUser *channel.BotUserLookup `json:"verify_user"`
+				Changes    []channel.Changes
+				Preview    bool
 			}
 			if r.Method == "POST" {
 				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -87,15 +109,20 @@ func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 			} else {
 				payload.Changes = []channel.Changes{{Provider: "github"}}
 			}
-			ctx = channel.WithGitHubLookups(ctx, map[channel.GitHubLookup]int64{{Connection: account.ID, Revision: 1, Login: "jim"}: 234})
-			rows, err := store.Permissions(ctx, "default", payload.Changes, r.Method == "POST" && !payload.Preview)
+			var result any
+			var err error
+			if payload.VerifyUser != nil {
+				result, err = router.VerifyGitHubSender(ctx, "default", *payload.VerifyUser)
+			} else {
+				result, err = router.Permissions(ctx, "default", payload.Changes, r.Method == "POST" && !payload.Preview)
+			}
 			w.Header().Set("Content-Type", "application/json")
 			if err != nil {
 				w.WriteHeader(400)
 				_ = json.NewEncoder(w).Encode(map[string]string{"message": err.Error()})
 				return
 			}
-			_ = json.NewEncoder(w).Encode(rows)
+			_ = json.NewEncoder(w).Encode(result)
 			return
 		}
 		ctx = models.WithChannelSenderOptions(ctx, models.ChannelSenderOptions{Users: []models.OrgUser{{Principal: actor}}, Authenticated: true})
@@ -107,7 +134,14 @@ func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 	defer server.Close()
 	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+"/channels/permissions?project_id=default", "github-senders", func(b *composerFocusCDP) {
 		b.waitFor("permissions", `String(!!document.querySelector('.cp-field'))`, "true")
-		b.evaluate(`document.querySelector('.cp-tabs button:nth-child(2)').click(); window.senderMenu = () => document.querySelector('.cp-field').click(); window.senderClick = text => Array.from(document.querySelectorAll('.cp-popup button')).find(b=>b.textContent===text).click(); window.senderAdd = id => {document.querySelector('.cp-popup input[placeholder="External ID"]').value=id; senderClick('Add')}; 'ok'`)
+		b.evaluate(`
+  window.senderButton = (group, text) => Array.from(document.querySelectorAll(group+' button')).find(b => b.textContent === text).click();
+  senderButton('.cp-tabs', 'Inbound');
+  window.senderField = () => Array.from(document.querySelectorAll('.cp-field')).find(b => JSON.parse(b.dataset.fieldId)[2] === 'inbound.sender');
+  window.senderMenu = () => senderField().click();
+  window.senderClick = text => senderButton('.cp-popup', text);
+  window.senderAdd = id => { document.querySelector('.cp-popup input[aria-label="External ID"]').value=id; senderClick('Add') };
+  'ok'`)
 		if legacy {
 			checkID := func(login string, want int64) {
 				t.Helper()
@@ -130,9 +164,10 @@ func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 			b.waitFor("refresh saved", `String(document.querySelector('[data-permissions] [data-save]').hidden)`, "true")
 			checkID("jim", 234)
 			checkID("missing", 0)
+			require.EqualValues(t, 2, lookups.Load(), "one lookup per refresh, including the missing login")
 			return
 		}
-		require.Equal(t, initial, b.evaluate(`document.querySelector('.cp-field').textContent`))
+		require.Equal(t, initial, b.evaluate(`senderField().textContent`))
 		setPermissionsViewport(b, 375)
 		b.evaluate(`senderMenu();senderAdd('missing');'ok'`)
 		checkInherited := func() {
@@ -155,7 +190,7 @@ func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 			require.Equal(t, ",james", b.evaluate(`Array.from(document.querySelector('select[aria-label="Run as for @jim"]').options,o=>o.value).join(',')`))
 		}
 		b.evaluate(`(()=>{const picker=document.querySelector('[aria-label="Run as for @jim"]');picker.selectedIndex=1;picker.dispatchEvent(new Event('change'));senderClick('Access list');return 'ok'})()`)
-		b.waitFor("staged", `document.querySelector('.cp-field').textContent`, staged)
+		b.waitFor("staged", `senderField().textContent`, staged)
 		allowed, err := auth.IsProjectActorAuthorized(owner, "default", "jim")
 		require.NoError(t, err)
 		require.False(t, allowed)
@@ -164,13 +199,14 @@ func testGitHubSenderPermissions(t *testing.T, member, legacy bool) {
 		user, err := auth.ResolveReviewerIdentity(owner, "default", "github.com", 234, "jim")
 		require.NoError(t, err)
 		require.Equal(t, actor.UserID, user)
+		require.EqualValues(t, 3, lookups.Load(), "one lookup per Add, including after Cancel")
 		if member {
 			b.evaluate(`senderMenu();'ok'`)
 			checkInherited()
 			b.evaluate(`senderClick('Done');'ok'`)
 		}
-		b.evaluate(`document.querySelector('[data-permissions] .join button:nth-child(2)').click();'ok'`)
-		require.Equal(t, initial, b.evaluate(`document.querySelector('.cp-field').textContent`))
-		require.Equal(t, member, b.evaluate(`String(document.querySelector('.cp-field').disabled)`) == "true")
+		b.evaluate(`senderButton('[data-permissions] .join', 'Defaults');'ok'`)
+		require.Equal(t, initial, b.evaluate(`senderField().textContent`))
+		require.Equal(t, member, b.evaluate(`String(senderField().disabled)`) == "true")
 	})
 }
