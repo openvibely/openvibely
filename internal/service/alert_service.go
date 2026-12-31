@@ -232,7 +232,20 @@ func (s *AlertService) CountUnread(ctx context.Context, projectID string) (int, 
 	return s.alertRepo.CountUnread(ctx, projectID)
 }
 
+func (s *AlertService) notifyOrganizationReceipt(ctx context.Context) {
+	if p, ok := models.PrincipalFromContext(ctx); ok && s.broadcaster != nil && p.UserID != "" {
+		s.broadcaster.PublishOrganizationAlertsChanged(p.OrgID, p.UserID)
+	}
+}
+
 func (s *AlertService) MarkRead(ctx context.Context, projectID, id string) error {
+	if strings.HasPrefix(id, "org-") {
+		if err := s.alertRepo.MarkRead(ctx, projectID, id); err != nil {
+			return err
+		}
+		s.notifyOrganizationReceipt(ctx)
+		return nil
+	}
 	owners, err := s.alertChangeOwners(ctx, projectID, []string{id})
 	if err != nil {
 		return err
@@ -271,6 +284,7 @@ func (s *AlertService) MarkAllRead(ctx context.Context, projectID string) error 
 	if err := s.alertRepo.MarkAllRead(ctx, projectID); err != nil {
 		return err
 	}
+	s.notifyOrganizationReceipt(ctx)
 	for _, owner := range owners {
 		s.publishProjectAlert(owner, "")
 	}

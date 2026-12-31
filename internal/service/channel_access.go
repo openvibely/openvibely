@@ -30,6 +30,7 @@ func (r *ChannelMessageRouter) ProjectChannels(ctx context.Context, project stri
 	if err != nil || len(changes) == 0 || routing {
 		return accounts, "", err
 	}
+	r.alerts.notifyConnectionAccess(ctx)
 	warning := ""
 	changed := make(map[string]bool, len(changes))
 	for _, a := range changes {

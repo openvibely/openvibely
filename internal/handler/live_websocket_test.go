@@ -1093,3 +1093,23 @@ func TestLiveWebSocketRemoteProjectDoesNotBlockLocalOpen(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveWebSocketOrganizationAlerts(t *testing.T) {
+	tc, server := liveTestServer(t)
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "live", ID: "org-alerts", ProjectID: "default", AlertBadge: true})
+	client.next(t, "org-alerts", "subscribed")
+	b := tc.handler.broadcaster
+	b.PublishOrganizationAlertsChanged("different-org", "")
+	b.PublishOrganizationAlertsChanged(models.DefaultOrgID, "different-user")
+	b.PublishOrganizationAlertsChanged(models.DefaultOrgID, "")
+	b.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: "default", AlertID: "barrier"})
+	first := client.next(t, "org-alerts", string(events.AlertCreated))
+	data, err := json.Marshal(first.Data)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"project_id":"default"}`, string(data))
+	last := client.next(t, "org-alerts", string(events.AlertCreated))
+	data, err = json.Marshal(last.Data)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "barrier")
+}

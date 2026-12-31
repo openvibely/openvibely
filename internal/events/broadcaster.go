@@ -86,6 +86,7 @@ type GitPreferences struct {
 type TaskEvent struct {
 	PriorityChanged bool               `json:"-"` // Local task feed scheduling hint for an explicit inspector choice.
 	AudienceOrgID   string             `json:"-"`
+	AudienceUserID  string             `json:"-"`
 	ActorUserID     string             `json:"actor_user_id,omitempty" remote:"raw"` // verified actor on the originating server
 	GitPreferences  *GitPreferences    `json:"preferences,omitempty"`
 	Merge           *MergeNotification `json:"merge,omitempty"`
@@ -251,4 +252,17 @@ func (b *Broadcaster) SubscribeExecutionChanges() (Subscriber, error) {
 		}
 		return false
 	})
+}
+
+// PublishOrganizationAlertsChanged invalidates lists only. Never fan out the
+// connection name or ID. Each subscriber reloads with its own current access.
+func (b *Broadcaster) PublishOrganizationAlertsChanged(org, user string) {
+	if org == "" {
+		return
+	}
+	b.core.mu.RLock()
+	defer b.core.mu.RUnlock()
+	for _, subscribers := range b.core.scopedSnapshots {
+		b.core.deliverLocked(subscribers, TaskEvent{Type: AlertCreated, AudienceOrgID: org, AudienceUserID: user})
+	}
 }

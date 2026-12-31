@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/internal/testutil/xfixture"
@@ -279,17 +280,25 @@ func TestXDeleteNotFoundRequiresConfirmation(t *testing.T) {
 }
 
 func TestXDisconnectSharedProjectAlerts(t *testing.T) {
-	for _, mode := range []string{"individual", "bulk", "subscription removal failed"} {
+	for _, mode := range []string{"individual", "bulk", "subscription removal failed", "reauthorize"} {
 		t.Run(mode, func(t *testing.T) {
 			env := teststores.New(t)
 			_, base, _, _, first, second := setupXServiceTestWithStores(t, env)
 			ctx, x, api, g, _ := setupXGrant(t, env, base, first.ID, time.Hour)
 			require.NoError(t, x.db.Assign(ctx, second.ID, g.C.ID, true, false, 0))
 			require.NoError(t, x.db.XSubscription(ctx, g.C, "11"))
+			if mode == "reauthorize" {
+				require.NoError(t, x.db.XProblem(ctx, g, "reauthorize"))
+				x.reconnectAlert(ctx, g.C, true)
+				incidents, err := x.alerts.ListByProject(ctx, models.AllProjectsID, 10)
+				require.NoError(t, err)
+				require.Len(t, incidents, 1)
+				require.Equal(t, models.AlertScopeOrganization, incidents[0].Scope)
+			}
 			other := channel.Connection{ID: "other", Account: "22"}
 			projects := []string{first.ID, second.ID}
 			for _, project := range projects {
-				for _, source := range []string{xReconnect, xStreamAuth, xStreamBudget} {
+				for _, source := range []string{xStreamAuth, xStreamBudget} {
 					require.NoError(t, x.alerts.xAccountAlert(ctx, project, g.C, source, true))
 				}
 				require.NoError(t, x.alerts.xAccountAlert(ctx, project, other, xStreamAuth, true))

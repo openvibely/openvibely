@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
@@ -18,6 +19,11 @@ type alertMutationArgs struct {
 }
 
 func (h *Handler) mutateAlert(ctx context.Context, a alertMutationArgs) error {
+	if a.Operation == "read" && models.IsAggregateProject(a.ProjectID) && strings.HasPrefix(a.AlertID, "org-") {
+		// There is no owning project to route this receipt to. MarkRead
+		// rechecks the current audience inside the write transaction.
+		return h.alertSvc.MarkRead(ctx, a.ProjectID, a.AlertID)
+	}
 	if a.AlertID != "" && models.IsSharedProjectID(a.ProjectID) {
 		// The owning server cannot resolve this machine's shared project ID.
 		alert, err := h.alertSvc.GetByID(ctx, a.ProjectID, a.AlertID)

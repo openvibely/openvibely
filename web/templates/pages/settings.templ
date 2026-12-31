@@ -47,7 +47,7 @@ func channelCardMatchesFilters(view ChannelsSettingsView, channelType string, co
 type XAccountCard struct {
 	Disabled bool
 	HealthLabel string
-	TargetConnectionID string
+	ConnectionID string
 	RequiresReconnect bool
 	Selection string
 	Status service.XConnectionStatus
@@ -295,7 +295,7 @@ if view.ManagedBots {
 							@nativeCard(view, card.Native)
 						}
 						if card.Kind == "x" {
-					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" data-channel-type="x" data-card-sort-name={ card.Name } data-card-select-id={ card.X.Selection } data-card-select-label={ "@" + card.X.Status.Username } data-card-select-eligible="true" data-search-card data-search-text={ "X formerly Twitter mentions posts " + card.X.Status.Username } onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal(this.dataset.cardSelectId)" hidden?={ !channelCardMatchesFilters(view, "x", card.X.Status.Configured, card.X.Status.Connected, "X formerly Twitter mentions posts " + card.X.Status.Username) }>
+					<div class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40" id={ "connection-" + card.X.ConnectionID } data-channel-type="x" data-card-sort-name={ card.Name } data-card-select-id={ card.X.Selection } data-card-select-label={ "@" + card.X.Status.Username } data-card-select-eligible="true" data-search-card data-search-text={ "X formerly Twitter mentions posts " + card.X.Status.Username } onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openXConfigModal(this.dataset.cardSelectId)" hidden?={ !channelCardMatchesFilters(view, "x", card.X.Status.Configured, card.X.Status.Connected, "X formerly Twitter mentions posts " + card.X.Status.Username) }>
 						<div class="card-body p-5">
 							<div class="flex items-start justify-between gap-3">
 								<div><h3 class="card-title">X (formerly Twitter)</h3><p class="text-sm opacity-60">Receive authorized mentions and post replies using X API v2.</p></div>
