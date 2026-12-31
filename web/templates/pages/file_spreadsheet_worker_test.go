@@ -243,6 +243,8 @@ for (const [format, separator] of [['csv', ','], ['tsv', '\t']]) {
   check(Buffer.from(encode(counts(header))), counts(header.replaceAll('"', '')));
  }
  const rows = counts('TABLE_NAME');
+ const latin1 = [['TABLE_NAME','ROW_COUNT'],['café','42']];
+ check(Buffer.from(encode(latin1), 'latin1'), latin1);
  const withBOM = '\uFEFF' + encode(rows);
  check(Buffer.from(withBOM), rows);
  check(Buffer.from(withBOM, 'utf16le'), rows);

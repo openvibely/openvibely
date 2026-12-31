@@ -27,6 +27,7 @@ onmessage = event => {
   try {
     // Requests are {buffer, tsv, csv}; a bare ArrayBuffer is still accepted and parsed with SheetJS's guessed delimiter.
     const request = event.data && event.data.buffer ? event.data : {buffer: event.data};
+    const delimited = request.csv || request.tsv;
     const bytes = new Uint8Array(request.buffer);
     // SheetJS handles UTF-16LE on the array path, but treats UTF-16BE as a legacy codepage.
     const utf16be = bytes[0] === 0xfe && bytes[1] === 0xff;
@@ -36,6 +37,10 @@ onmessage = event => {
         text = new TextDecoder(utf16be ? 'utf-16be' : 'utf-8', {fatal: true}).decode(bytes);
       } catch (_) {
         if (utf16be) throw new Error('The file appears to be damaged or incomplete.');
+        // Legacy exports starting with TABL also need the DIF workaround below.
+        if (delimited && new TextDecoder().decode(bytes.subarray(0, 4)) === 'TABL') {
+          text = new TextDecoder('windows-1252').decode(bytes);
+        }
       }
     }
     // Without an explicit separator SheetJS guesses one, so commas inside TSV values create extra columns.
@@ -48,7 +53,6 @@ onmessage = event => {
       // SheetJS ignores FS for any leading "sep=". Declare the comma so the header stays data.
       if (text.startsWith('sep=')) text = 'sep=,\n' + text;
     }
-    const delimited = request.csv || request.tsv;
     let workbook;
     if (delimited && (!bytes.length || text === '')) {
       // SheetJS otherwise reports a single blank cell for an empty file.
