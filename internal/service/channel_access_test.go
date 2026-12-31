@@ -130,6 +130,78 @@ func (s *routeFailureStore) CreateWithGoalAndCallback(ctx context.Context, task 
 	return s.TaskStore.CreateWithGoalAndCallback(ctx, task, goal, after)
 }
 
+func TestEmailTaskRouteRejection(t *testing.T) {
+	for _, mode := range []string{"single", "shared", "shared with timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			h, ctx, p, cfg := newMailboxPollFixture(t)
+			h.svc.SetAlertService(NewAlertService(h.env.Alerts, nil))
+			db, project := h.env.ChannelConnections, h.project.ID
+			nativePolicy(t, ctx, db, project, "email", nativeMode("inbound.sender", "all"))
+			routes := db.(projectChannels)
+			rows, err := routes.ProjectChannels(ctx, project, nil, true)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			rows[0].Routes = []models.ChannelRule{{Destination: "task", Agent: "removed-agent", Priority: 2, Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}}}
+			_, err = routes.ProjectChannels(ctx, project, rows, true)
+			require.NoError(t, err)
+			other := &models.Project{Name: "Other"}
+			if mode != "single" {
+				require.NoError(t, h.env.Projects.Create(ctx, other))
+				require.NoError(t, db.Assign(ctx, other.ID, p.c.ID, true, false, 0))
+				nativePolicy(t, ctx, db, other.ID, "email", nativeMode("inbound.sender", "all"))
+				setTestMessageRule(t, ctx, db, other.ID, p.c.ID, "task")
+			}
+			if mode == "shared with timeout" {
+				store := &routeFailureStore{TaskStore: h.taskRepo, project: other.ID, failure: context.DeadlineExceeded}
+				h.svc.taskSvc = NewTaskService(store, nil, nil)
+			}
+			const sender = "private@example.com"
+			client := newFakeEmailIMAPClient(testIMAPMessageWithBody(1, "private subject", sender, "private body"))
+			h.svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
+			poll := func() {
+				t.Helper()
+				require.NoError(t, h.svc.pollOnce(context.WithValue(ctx, mailboxKey{}, p), cfg))
+			}
+			checkTasks := func(id string, n int) {
+				t.Helper()
+				tasks, err := h.taskRepo.ListByProject(ctx, id, "")
+				require.NoError(t, err)
+				require.Len(t, tasks, n)
+			}
+			poll()
+			checkTasks(project, 0)
+			if mode == "shared with timeout" {
+				checkTasks(other.ID, 0)
+				require.Empty(t, client.seenIDs())
+			}
+			// Fixing the rule must only affect new mail, even while another project retries.
+			setTestMessageRule(t, ctx, db, project, p.c.ID, "task")
+			poll()
+			poll()
+			checkTasks(project, 0)
+			if mode == "single" {
+				require.Empty(t, client.seenIDs())
+				require.Equal(t, 1, client.fullBodyFetches)
+			} else {
+				checkTasks(other.ID, 1)
+				require.Equal(t, []uint32{1}, client.seenIDs())
+				alerts, err := h.env.Alerts.ListByProject(ctx, other.ID, 10)
+				require.NoError(t, err)
+				require.Empty(t, alerts)
+			}
+			alerts, err := h.env.Alerts.ListByProject(ctx, project, 10)
+			require.NoError(t, err)
+			require.Len(t, alerts, 1)
+			require.Equal(t, "email", alerts[0].Source)
+			require.Contains(t, alerts[0].Message, "Routing")
+			require.NotContains(t, fmt.Sprint(alerts[0]), "private")
+			client.setMessage(testIMAPMessageWithBody(2, "new request", sender, "fresh message"))
+			poll()
+			checkTasks(project, 1)
+		})
+	}
+}
+
 func TestXTaskRouteFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
