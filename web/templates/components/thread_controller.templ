@@ -38,6 +38,57 @@ templ ThreadControllerScript() {
             if (window.bindAttachmentImageSmartScroll) window.bindAttachmentImageSmartScroll(messages, 'scrollTracker_' + messages.id, tracker);
             return controller.restore(Object.assign({}, options, {tracker:tracker, renderPromise:rendered}));
         };
+        // Keep the idle delay separate from total execution time. Reattaching a
+        // view can replay output immediately, so give it the same grace period.
+        function watchOutput(container, source) {
+            var bubble = container.parentElement;
+            if (!bubble) return;
+            // History restoration can bring back a serialized waiting label.
+            bubble.querySelector('[data-stream-wait]')?.remove();
+            var row = document.createElement('div');
+            row.dataset.streamWait = '';
+            row.className = 'text-sm opacity-80';
+            var label = document.createElement('span');
+            label.setAttribute('role', 'status');
+            var clock = document.createElement('span');
+            clock.setAttribute('aria-hidden', 'true');
+            row.append(label, clock);
+            bubble.appendChild(row);
+
+            var lastOutput = Date.now();
+            container._streamStartedAt ??= lastOutput;
+            var delay = 5000;
+            var timer = setTimeout(update, delay);
+            function update() {
+                if (!row.isConnected) return;
+                var now = Date.now();
+                var remaining = delay - (now - lastOutput);
+                if (remaining > 0) {
+                    timer = setTimeout(update, remaining);
+                    return;
+                }
+                var started = Date.parse(container.closest('[data-started-at]')?.dataset.startedAt);
+                if (!(started > 0 && started <= now)) started = container._streamStartedAt;
+                var seconds = Math.floor((now - started) / 1000);
+                if (!label.textContent) label.textContent = 'Waiting for output';
+                clock.textContent = ' · ' + (seconds >= 60 ? Math.floor(seconds / 60) + 'm ' : '') + seconds % 60 + 's elapsed';
+                timer = setTimeout(update, 1000);
+            }
+            function received(event) {
+                if (!event.data) return;
+                lastOutput = Date.now();
+                if (label.textContent) {
+                    label.textContent = '';
+                    clock.textContent = '';
+                }
+            }
+            source.addEventListener('message', received);
+            source.addEventListener('reset', received);
+            return function() {
+                clearTimeout(timer);
+                row.remove();
+            };
+        }
         controller.attach = function(id, project, seed, container, offset) {
             controller.detach(container);
             // The shared cache currently indexes a full transcript from byte zero.
@@ -51,11 +102,13 @@ templ ThreadControllerScript() {
                     ? window.openVibelyThreadCache.windowExecution(id, project, offset, container)
                     : window.openVibelyLive.execution(id, offset, project);
             if (!container) return source;
+            var stopWaiting = watchOutput(container, source);
             var close = source.close.bind(source);
             var closed = false;
             source.close = function() {
                 if (closed) return;
                 closed = true;
+                stopWaiting?.();
                 if (views.get(container) === source) views.delete(container);
                 // Page adapters still use these registries for bulk cleanup.
                 // Remove only this lease: a replacement may already be registered.
