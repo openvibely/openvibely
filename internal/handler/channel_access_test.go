@@ -193,7 +193,7 @@ func TestChannelAccessRoutingBrowser(t *testing.T) {
  input('input','C123');click('Done');
  const field=label=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.querySelector('small').textContent===label && b.parentElement.textContent.includes('C123'));
  field('Destination').click();click('Task');
- field('Task').click();input('input','Bug {{message}}');click('Done');
+ field('Task').click();input('input','  Bug {{message}}  ');input('textarea','  \n  ');click('Done');
  field('Git').click();click('Create PR');input('input','develop');click('Done');
  click('Save changes');await wait(()=>q('[data-save]').hidden);
  assert(field('Git').textContent.includes('develop'),'saved target');`)
@@ -207,6 +207,7 @@ func TestChannelAccessRoutingBrowser(t *testing.T) {
 	require.Equal(t, "C123", specific.Source)
 	require.Equal(t, "task", specific.Destination)
 	require.Equal(t, "Bug {{message}}", specific.Title)
+	require.Empty(t, specific.Prompt)
 	require.Equal(t, models.GitCreatePR, specific.Auto)
 	require.Equal(t, "develop", specific.Branch)
 }
@@ -265,6 +266,46 @@ func TestChannelAccessRoutingBulkGitBrowser(t *testing.T) {
 	}
 }
 
+func (tc *webhookTestContext) saveRoutingRule(t *testing.T, project string, row models.ChannelAccess, want int) string {
+	t.Helper()
+	body, err := json.Marshal([]models.ChannelAccess{row})
+	require.NoError(t, err)
+	req := httptest.NewRequest("POST", "/channels/access?view=routing&project_id="+project, bytes.NewReader(body)).WithContext(targetOwnerContext(t))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	tc.echo.ServeHTTP(res, req)
+	require.Equal(t, want, res.Code, res.Body.String())
+	return res.Body.String()
+}
+
+func TestChannelAccessRoutingTaskWhitespace(t *testing.T) {
+	tc := newWebhookTestContext(t)
+	ctx := targetOwnerContext(t)
+	project := tc.CreateProject().WithName("Studio").Build().ID
+	db := tc.stores.ChannelConnections
+	r := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.stores.Settings)
+	r.ConfigureConnections(db, nil, db.Authorize)
+	tc.handler.SetChannelMessageRouter(r)
+	tc.createEndpoint(t, project, "Build", true)
+	rows, _, err := r.ProjectChannels(ctx, project, nil, true)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	rows[0].Routes = []models.ChannelRule{{
+		Destination: "task", Priority: 2, Title: " \t", Prompt: " \n ",
+		Auto: models.GitCreatePR, Branch: "main",
+		Defaults: models.WebhookTaskDefaults{Goal: " \t\n", GitAutoTrigger: models.GitGoal},
+	}}
+	require.Contains(t, tc.saveRoutingRule(t, project, rows[0], 400), "Set a task goal")
+	rows[0].Routes[0].Defaults.Goal = "  Tests pass\n  on both platforms \t"
+	tc.saveRoutingRule(t, project, rows[0], 200)
+	rows, _, err = r.ProjectChannels(ctx, project, nil, true)
+	require.NoError(t, err)
+	rule := rows[0].Routes[0]
+	require.Empty(t, rule.Title)
+	require.Empty(t, rule.Prompt)
+	require.Equal(t, "Tests pass\n  on both platforms", rule.Defaults.Goal)
+}
+
 func TestChannelAccessRoutingUnchangedUnavailableRule(t *testing.T) {
 	tc := newWebhookTestContext(t)
 	ctx := targetOwnerContext(t)
@@ -281,16 +322,6 @@ func TestChannelAccessRoutingUnchangedUnavailableRule(t *testing.T) {
 		require.Len(t, rows, 1)
 		return rows[0]
 	}
-	save := func(row models.ChannelAccess, want int) {
-		t.Helper()
-		body, err := json.Marshal([]models.ChannelAccess{row})
-		require.NoError(t, err)
-		req := httptest.NewRequest("POST", "/channels/access?view=routing&project_id="+project, bytes.NewReader(body)).WithContext(ctx)
-		req.Header.Set("Content-Type", "application/json")
-		res := httptest.NewRecorder()
-		tc.echo.ServeHTTP(res, req)
-		require.Equal(t, want, res.Code, res.Body.String())
-	}
 	for _, broken := range []models.ChannelRule{
 		{Source: "C123", Destination: "task", Priority: 2, Defaults: models.WebhookTaskDefaults{AgentID: "deleted-model"}},
 		{Source: "C123", Destination: "task", Priority: 2, Agent: "deleted-agent"},
@@ -301,20 +332,20 @@ func TestChannelAccessRoutingUnchangedUnavailableRule(t *testing.T) {
 		require.NoError(t, err)
 		row = load()
 		row.Routes[1].Destination = "chat"
-		save(row, 200)
-		save(row, 409)
+		tc.saveRoutingRule(t, project, row, 200)
+		tc.saveRoutingRule(t, project, row, 409)
 		row = load()
 		require.Equal(t, broken, row.Routes[0])
 		require.Equal(t, "chat", row.Routes[1].Destination)
 
 		row.Routes[0].Priority++
-		save(row, 400)
+		tc.saveRoutingRule(t, project, row, 400)
 		row.Routes[0] = broken
 		row.Routes[0].Source = "C789"
-		save(row, 400)
+		tc.saveRoutingRule(t, project, row, 400)
 		row.Routes[0] = broken
 		row.Routes[0].Destination = "off"
-		save(row, 200)
+		tc.saveRoutingRule(t, project, row, 200)
 	}
 }
 
