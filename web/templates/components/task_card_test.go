@@ -865,6 +865,9 @@ func TestTaskCard_SwarmAccordionIsFullWidthAndCollapsedByDefault(t *testing.T) {
 	if !strings.Contains(body, `data-task-state-icon data-task-state="completed"`) || strings.Contains(body, `>completed<`) {
 		t.Fatal("expected completed status icon only on the worker row")
 	}
+	if !strings.Contains(body, `<span hidden class="badge badge-sm badge-accent badge-outline items-center hidden">Swarm</span>`) {
+		t.Fatalf("expected Swarm badge to be hidden on task card, got %s", body)
+	}
 }
 
 func TestTaskCard_RendersGoalBadge(t *testing.T) {

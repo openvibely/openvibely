@@ -334,7 +334,7 @@
             if (task.parent) badge('Chained','badge-secondary');
             if (task.chain) badge('Chain','badge-accent');
             if (task.goal) badge('Goal','badge-primary badge-outline');
-            if (task.swarm === 'swarm_parent') badge('Swarm','badge-accent badge-outline');
+            if (task.swarm === 'swarm_parent') label(badges,'span','Swarm','badge badge-sm badge-accent badge-outline hidden').hidden = true;
             badge(task.model); badge(task.agent);
             badge(task.tag,task.tag === 'Bug' ? 'badge-error' : 'badge-primary');
             badge(['','Low','Normal','High','Urgent'][task.priority]);
