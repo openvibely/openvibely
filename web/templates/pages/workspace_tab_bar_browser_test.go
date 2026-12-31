@@ -1453,7 +1453,13 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("task tab", tab, "true")
 			b.waitFor("tab transcript ready", `String(document.querySelector('[data-task-pane-slot=left] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for left'))`, "true")
-			b.evaluate(`window.answerTop=root=>{
+			// Capture the settled picker, then start observing and switch tabs in the same browser turn.
+			b.waitFor("tab model picker ready", `String((()=>{
+                const picker=document.querySelector('[data-task-pane-slot=left]:not([aria-busy=true]) .chat-model-select');
+                return !!picker && !picker.matches('[aria-busy=true],[data-picker-skeleton]') && !picker.getAnimations().length;
+            })())`, "true")
+			last := `(()=>{const mac=/Mac|iPhone|iPad/.test(navigator.platform);return String(!document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true})))})()`
+			watch := `window.answerTop=root=>{
                 const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
                 while(walker.nextNode()){
                     if(!walker.currentNode.data.includes('Answer for left')) continue;
@@ -1495,9 +1501,8 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
                 if(pane===live && pane.innerText.includes('Answer for left') && pane.querySelector('textarea'))previewChecks.left=true;
                 if(document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-thread-view]')?.textContent.includes('Answer for third')) previewChecks.third=true;
                 if(document.querySelector('.task-pane-loading')) previewChecks.spinner=true;
-            }).observe(document.body,{childList:true,subtree:true});'watch'`)
-			last := `(()=>{const mac=/Mac|iPhone|iPad/.test(navigator.platform);return String(!document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true})))})()`
-			if b.evaluate(last) != "true" {
+            }).observe(document.body,{childList:true,subtree:true});`
+			if b.evaluate(watch+last) != "true" {
 				t.Fatal("task tab forgot the ordinary task")
 			}
 			b.waitFor("return to ordinary task", ordinary, "true")

@@ -306,6 +306,8 @@ func TestBrowserFunctional_ByteWindowCachesMatchingResumeOffset(t *testing.T) {
 		b.evaluate(`window.openVibelyNavigate('/chat?project_id=resume-b'); 'away'`)
 		b.waitFor("away", `document.getElementById('chat-page-root').dataset.projectId`, "resume-b")
 		b.waitFor("matching cached pair", `String(Array.from(window.openVibelyThreadCache.pages.values()).some(p=>p.sources.some(s=>s.text==='visible café suffix'&&s.byteLength===9000000)))`, "true")
+		// A retained live view has the newer cursor. Exercise the serialized snapshot even after hydration finishes.
+		b.evaluate(`window.clearRenderedThreads(); "released live view"`)
 		b.evaluate(`window.openVibelyNavigate('/chat?project_id=resume-a'); 'back'`)
 		b.waitFor("cached return", `document.getElementById('chat-page-root').dataset.projectId`, "resume-a")
 		b.waitFor("cached absolute offset", `document.querySelector('.chat-stream-content').getAttribute('data-initial-byte-length')`, "9000000")
@@ -314,7 +316,7 @@ func TestBrowserFunctional_ByteWindowCachesMatchingResumeOffset(t *testing.T) {
 		b.waitFor("transport absolute cursor", `String(window.resumeAuditCalls[0][1])`, "9000000")
 		b.evaluate(`window.openVibelyNavigate('/chat?project_id=resume-b'); 'away again'`)
 		b.waitFor("away again", `document.getElementById('chat-page-root').dataset.projectId`, "resume-b")
-		b.evaluate(`window.openVibelyThreadCache.pages.clear(); window.openVibelyNavigate('/chat?project_id=resume-a'); 'uncached'`)
+		b.evaluate(`window.clearRenderedThreads(); window.openVibelyThreadCache.pages.clear(); window.openVibelyNavigate('/chat?project_id=resume-a'); 'uncached'`)
 		b.waitFor("uncached return", `document.getElementById('chat-page-root').dataset.projectId`, "resume-a")
 		b.waitFor("fresh server cursor", `document.querySelector('.chat-stream-content').getAttribute('data-initial-byte-length')`, "9000000")
 	})

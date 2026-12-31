@@ -238,7 +238,10 @@ func TestBrowserFunctional_MermaidCompletedMessagesAndGallery(t *testing.T) {
 	for _, failures := range []int32{1, 2} {
 		failedLoads.Store(failures)
 		loadAttempts.Store(0)
-		runComposerFocusCDP(t, chrome, server.URL, "mermaid-recovery", func(browser *composerFocusCDP) {
+		// Each failure sequence needs a cold library cache, then a cache hit within the page.
+		recovery := httptest.NewServer(server.Config.Handler)
+		defer recovery.Close()
+		runComposerFocusCDP(t, chrome, recovery.URL, "mermaid-recovery", func(browser *composerFocusCDP) {
 			browser.waitFor("shared renderer", `typeof window.renderStreamingContent`, "function")
 			result := browser.evaluateAwait(`(async()=>{
     const assert=(ok,message)=>{if(!ok)throw new Error(message)};
