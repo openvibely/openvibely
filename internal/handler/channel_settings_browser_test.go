@@ -10,7 +10,7 @@ import (
 
 // Exercise the editor against the real preview and save handlers, including
 // inherited values whose source changes even when their displayed mode does not.
-func TestChannelPermissionsBrowserDraftsAcrossTabs(t *testing.T) {
+func TestBrowserFunctional_ChannelPermissionsBrowserDraftsAcrossTabs(t *testing.T) {
 	snapshot := runChannelPermissionsBrowser(t, `
   sourceFilter('List overridden','All');
   const search=value=>{ const input=q('[type=search]');input.value=value;input.dispatchEvent(new Event('input')); };
@@ -62,7 +62,7 @@ func TestChannelPermissionsBrowserDraftsAcrossTabs(t *testing.T) {
 	}
 }
 
-func TestChannelPermissionsBrowserBulkAcrossPages(t *testing.T) {
+func TestBrowserFunctional_ChannelPermissionsBrowserBulkAcrossPages(t *testing.T) {
 	snapshot := runChannelPermissionsBrowser(t, `
   sourceFilter('List overridden','All');
   const mark=id=>q('[aria-label="Select '+id+' ('+id+')"]').click();
