@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -180,6 +181,63 @@ func TestChannelManagerTerminalAndLimits(t *testing.T) {
 	})
 	require.False(t, stopped.OK)
 	require.True(t, stopped.SafeToRetry)
+}
+
+type throttledBot struct {
+	Connection
+	fail chan error
+}
+
+func (b *throttledBot) Identity() (string, string) { return b.Scope, b.Account }
+func (b *throttledBot) Close()                     {}
+func (b *throttledBot) Send(context.Context, Action) Result {
+	return Result{SafeToRetry: true, RetryAfter: 5 * time.Minute}
+}
+
+func (b *throttledBot) Run(ctx context.Context, _ Generation) error {
+	select {
+	case err := <-b.fail:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestChannelManagerRecoverDuringSendLimit(t *testing.T) {
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := NewManager(1, nil)
+				defer m.Shutdown(t.Context())
+				c := Connection{ID: "bot", Provider: provider, Scope: provider, Account: "41", Enabled: true, CredentialRef: "channel_bots", Revision: 1}
+				fail := make(chan error)
+				m.Register(provider, func(context.Context, Connection) (Runtime, error) {
+					return &throttledBot{c, fail}, nil
+				})
+				require.NoError(t, m.Reload([]Connection{c}))
+				ready := func() bool { return m.Status(c.ID, 0).State == "ready" }
+				require.Eventually(t, ready, time.Second, time.Millisecond)
+				a := Action{Origin: Origin{Provider: provider, ConnectionID: c.ID, Scope: c.Scope, Account: c.Account, Revision: c.Revision}, Operation: "send", Kind: "user", Target: "42"}
+				if provider == "telegram" {
+					a.Kind = "chat"
+				}
+				result := m.Send(t.Context(), a, func(context.Context, Action) error { return nil })
+				require.Equal(t, 5*time.Minute, result.RetryAfter)
+				until := time.Now().Add(result.RetryAfter)
+				for _, err := range []error{ErrAuthentication, ErrTerminal} {
+					fail <- err
+					synctest.Wait()
+					require.False(t, ready())
+					time.Sleep(time.Minute)
+					m.ReconnectFailed(c)
+					require.Eventually(t, ready, time.Second, time.Millisecond)
+					require.True(t, m.Status(c.ID, 0).RateLimited)
+				}
+				time.Sleep(time.Until(until))
+				require.False(t, m.Status(c.ID, 0).RateLimited)
+			})
+		})
+	}
 }
 
 type pollingFake struct{ *fake }
