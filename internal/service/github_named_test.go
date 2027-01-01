@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
@@ -273,6 +274,26 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	privateKey := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	t.Run("failed saves", func(t *testing.T) {
+		calls := 0
+		g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			return botLimitedResponse("300", `{"message":"private provider detail"}`), nil
+		})}
+		for _, mode := range []string{"pat", "app"} {
+			f := GitHubChannel{Name: "Company", Mode: mode}
+			token := "private-token"
+			if mode == "app" {
+				f.AppID, f.AppSlug, f.Installation = "7", "company", "55"
+				token = privateKey
+			}
+			err := g.SaveGitHubChannel(ctx, f, token, false)
+			require.ErrorIs(t, err, channel.RetryAfter{Delay: 5 * time.Minute})
+			require.NotContains(t, err.Error(), "private")
+		}
+		require.Equal(t, 2, calls)
+		require.Empty(t, g.GitHubChannels(ctx, p.ID))
+	})
 	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, "git.example.org", req.URL.Host)
 		body := `{"account":{"login":"company"}}`

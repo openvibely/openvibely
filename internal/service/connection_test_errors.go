@@ -14,9 +14,13 @@ import (
 	"github.com/openvibely/openvibely/internal/httpretry"
 )
 
-// Manual tests run once. A provider that didn't supply a wait time must not
+// Test and Save verify credentials once. A provider that didn't supply a wait time must not
 // appear to have specified the delivery queue's default backoff.
 type manualConnectionTestKey struct{}
+
+func withManualConnectionTest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, manualConnectionTestKey{}, true)
+}
 
 func manualConnectionTest(ctx context.Context) bool {
 	return ctx.Value(manualConnectionTestKey{}) == true

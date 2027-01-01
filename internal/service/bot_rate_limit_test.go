@@ -168,70 +168,82 @@ func TestManualBotConnectionTest(t *testing.T) {
 			sealed := r.native.vault.Seal(nil, nil, []byte(`{}`), botLabel(c))
 			require.NoError(t, r.native.db.SaveNative(ctx, "", c, channel.Assignment{}, sealed, false))
 			op := NativeChange{Global: true, ID: c.ID, Revision: 1, Provider: provider, Operation: "test", BotValues: map[string]string{provider + "_bot_token": "41:fixture"}}
-			if provider != "discord" {
-				t.Run("API limit without delay", func(t *testing.T) {
-					body := `{"ok":false,"error":"ratelimited"}`
-					if provider == "telegram" {
-						body = `{"ok":false,"error_code":429,"description":"Too Many Requests"}`
-					}
-					response = botLimitedResponse("", body)
-					response.StatusCode = http.StatusOK
-					require.ErrorIs(t, r.ManageNative(ctx, project.ID, op), channel.RetryAfter{})
-					require.Equal(t, 1, calls)
-				})
-			}
-			if provider == "slack" {
-				t.Run("missing bot permission", func(t *testing.T) {
-					response = botLimitedResponse("", `{"ok":false,"error":"missing_scope","needed":"private provider detail"}`)
-					response.StatusCode = http.StatusOK
-					require.ErrorIs(t, r.ManageNative(ctx, project.ID, op), ErrSlackMissingScope)
-				})
-				t.Run("missing app permission", func(t *testing.T) {
-					var paths []string
-					original := client.Transport
-					defer func() { client.Transport = original }()
-					client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-						paths = append(paths, req.URL.Path)
-						body := `{"ok":false,"error":"missing_scope","provided":"private provider detail"}`
-						if req.URL.Path == "/api/auth.test" {
-							body = `{"ok":true,"team_id":"T1","user_id":"U9","bot_id":"B9"}`
-						}
-						resp := botLimitedResponse("", body)
-						resp.StatusCode = http.StatusOK
-						return resp, nil
-					})
-					app := op
-					app.BotValues = map[string]string{SlackSettingBotToken: "a", SlackSettingAppToken: "xapp-1-A1-fixture"}
-					err := r.ManageNative(ctx, project.ID, app)
-					require.Equal(t, []string{"/api/auth.test", "/api/apps.connections.open"}, paths)
-					require.ErrorContains(t, err, "connections:write")
-					require.NotContains(t, err.Error(), "private provider detail")
-				})
-			}
-			for _, tc := range []struct {
-				name         string
-				status       int
-				header, body string
-				want         error
-			}{
-				{"delay", 429, "300", "", channel.RetryAfter{Delay: 5 * time.Minute}},
-				{"no delay", 429, "", "", channel.RetryAfter{}},
-				{"invalid token", 401, "", "", channel.ErrAuthentication},
-				{"outage", 503, "", "private server detail", ErrConnectionTestTemporary},
-				{"network", 0, "", "", ErrConnectionTestNetwork},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					response = botLimitedResponse(tc.header, tc.body)
-					response.StatusCode = tc.status
-					if tc.status == 0 {
-						response = nil
+			for _, action := range []string{"test", "save"} {
+				t.Run(action, func(t *testing.T) {
+					op := op
+					if action == "save" {
+						op.Operation, op.ID, op.Revision, op.Installation = "save", "", 0, "New bot"
 					}
 					calls = 0
-					err := r.ManageNative(ctx, project.ID, op)
-					require.ErrorIs(t, err, tc.want)
-					require.Equal(t, 1, calls)
+					if provider != "discord" {
+						t.Run("API limit without delay", func(t *testing.T) {
+							body := `{"ok":false,"error":"ratelimited"}`
+							if provider == "telegram" {
+								body = `{"ok":false,"error_code":429,"description":"Too Many Requests"}`
+							}
+							response = botLimitedResponse("", body)
+							response.StatusCode = http.StatusOK
+							require.ErrorIs(t, r.ManageNative(ctx, project.ID, op), channel.RetryAfter{})
+							require.Equal(t, 1, calls)
+						})
+					}
+					if provider == "slack" {
+						t.Run("missing bot permission", func(t *testing.T) {
+							response = botLimitedResponse("", `{"ok":false,"error":"missing_scope","needed":"private provider detail"}`)
+							response.StatusCode = http.StatusOK
+							require.ErrorIs(t, r.ManageNative(ctx, project.ID, op), ErrSlackMissingScope)
+						})
+						t.Run("missing app permission", func(t *testing.T) {
+							var paths []string
+							original := client.Transport
+							defer func() { client.Transport = original }()
+							client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+								paths = append(paths, req.URL.Path)
+								body := `{"ok":false,"error":"missing_scope","provided":"private provider detail"}`
+								if req.URL.Path == "/api/auth.test" {
+									body = `{"ok":true,"team_id":"T1","user_id":"U9","bot_id":"B9"}`
+								}
+								resp := botLimitedResponse("", body)
+								resp.StatusCode = http.StatusOK
+								return resp, nil
+							})
+							app := op
+							app.BotValues = map[string]string{SlackSettingBotToken: "a", SlackSettingAppToken: "xapp-1-A1-fixture"}
+							err := r.ManageNative(ctx, project.ID, app)
+							require.Equal(t, []string{"/api/auth.test", "/api/apps.connections.open"}, paths)
+							require.ErrorContains(t, err, "connections:write")
+							require.NotContains(t, err.Error(), "private provider detail")
+						})
+					}
+					for _, tc := range []struct {
+						name         string
+						status       int
+						header, body string
+						want         error
+					}{
+						{"delay", 429, "300", "", channel.RetryAfter{Delay: 5 * time.Minute}},
+						{"no delay", 429, "", "", channel.RetryAfter{}},
+						{"invalid token", 401, "", "", channel.ErrAuthentication},
+						{"outage", 503, "", "private server detail", ErrConnectionTestTemporary},
+						{"network", 0, "", "", ErrConnectionTestNetwork},
+					} {
+						t.Run(tc.name, func(t *testing.T) {
+							response = botLimitedResponse(tc.header, tc.body)
+							response.StatusCode = tc.status
+							if tc.status == 0 {
+								response = nil
+							}
+							calls = 0
+							err := r.ManageNative(ctx, project.ID, op)
+							require.ErrorIs(t, err, tc.want)
+							require.Equal(t, 1, calls)
+						})
+					}
 				})
 			}
+			accounts := r.NativeAccounts(ctx, project.ID)
+			require.Len(t, accounts, 1)
+			require.Equal(t, c.ID, accounts[0].Connection.ID)
 		})
 	}
 }

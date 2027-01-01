@@ -760,7 +760,7 @@ func (h *Handler) handleGitHubConfigure(c echo.Context) error {
 		return err
 	}
 	if err := h.configureGitHubOnOwner(c.Request().Context(), values); err != nil {
-		return err
+		return connectionVerificationFailure(c, errors.Unwrap(err), err)
 	}
 	return returnToChannels(c)
 }
@@ -786,7 +786,7 @@ func (h *Handler) configureGitHubOnOwner(ctx context.Context, form url.Values) e
 		f.AuthorEmail = get("author_email")
 	}
 	if err := h.personalGitHub.SaveGitHubChannel(h.projectRuntimePrincipalContext(ctx), f, secret, get("disconnect") == "1"); err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error()).SetInternal(err)
 	}
 	return nil
 }
@@ -941,7 +941,7 @@ func (h *Handler) handleSlackCallback(c echo.Context) error {
 			if errors.Is(err, service.ErrSlackReadScopes) {
 				return echo.NewHTTPError(400, err.Error())
 			}
-			return echo.NewHTTPError(400, "Slack connection could not be verified")
+			return connectionVerificationFailure(c, err, echo.NewHTTPError(400, "Slack connection could not be verified"))
 		}
 		return c.Redirect(http.StatusSeeOther, "/channels?project_id="+url.QueryEscape(flow.project))
 	}

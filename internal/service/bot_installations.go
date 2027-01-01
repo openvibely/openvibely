@@ -381,7 +381,7 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		}
 		bot, err := n.verifiedBot(ctx, &c, b)
 		if err != nil {
-			if op.Operation == "test" {
+			if manualConnectionTest(ctx) {
 				var retry channel.RetryAfter
 				switch {
 				case errors.As(err, &retry):

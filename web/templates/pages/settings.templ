@@ -865,7 +865,10 @@ if !view.ManagedBots {
 					<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 				</button>
 				<h3 class="font-bold text-lg mb-4 pr-10">Configure GitHub</h3>
-				<form id="github_config_form" method="post" action={ "/channels/github/configure?project_id=" + view.CurrentProjectID } hx-post={ "/channels/github/configure?project_id=" + view.CurrentProjectID } hx-swap="none">
+				<form id="github_config_form" method="post" action={ "/channels/github/configure?project_id=" + view.CurrentProjectID } hx-post={ "/channels/github/configure?project_id=" + view.CurrentProjectID } hx-swap="none"
+					hx-on::before-request="this.querySelector('output').textContent=''"
+					hx-on::response-error="const out=this.querySelector('output'),xhr=event.detail.xhr,warning=xhr.status===429||xhr.status===503;if(warning||xhr.status===422){out.className=warning?'text-sm text-warning':'text-sm text-error';out.textContent=xhr.responseText}"
+				>
       <input type="hidden" name="github_named" value="1"/>
       <input type="hidden" name="github_original_default" value="off"/>
       <input type="hidden" name="github_connection_id"/>
@@ -974,6 +977,7 @@ if !view.ManagedBots {
 							placeholder="https://api.github.com"
 						/>
 					</div>
+					<output role="status" class="text-sm"></output>
 					<div class="modal-action sticky bottom-0 z-10 border-t border-base-300 bg-base-100 py-3">
 						<button type="button" class="btn" onclick="closeChannelConfigModal('github_config_modal')">Cancel</button>
 						<button type="submit" class="btn btn-primary">Save GitHub Settings</button>
@@ -1336,6 +1340,7 @@ if !view.ManagedBots {
                 const fields = form.elements;
                 const modeSelect = fields.github_auth_mode;
                 form.reset();
+                form.querySelector('output').textContent = '';
                 const editing = !!channel.ID;
                 fields.github_connection_id.value = channel.ID || '';
                 fields.github_original_default.value = channel.Default ? 'on' : 'off';
