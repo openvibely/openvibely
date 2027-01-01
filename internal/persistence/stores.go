@@ -181,7 +181,9 @@ type AutomationStore interface {
 
 // ChannelTargetStore lists permitted outbound destinations and records sends.
 type ChannelTargetStore interface {
+	// ListByProject returns destinations supported by Publish to Channel.
 	ListByProject(ctx context.Context, projectID string) ([]models.ChannelTarget, error)
+	// ListByProjectPage and SummarizeByProject include Chat-only destinations such as X DMs.
 	ListByProjectPage(ctx context.Context, projectID string, limit int, offset int) ([]models.ChannelTarget, error)
 	RecordSend(ctx context.Context, send models.ChannelMessageSend) error
 	SummarizeByProject(ctx context.Context, projectID string) (ChannelTargetProjectSummary, error)
