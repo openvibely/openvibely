@@ -90,8 +90,13 @@ window.addEventListener('DOMContentLoaded', async () => {
    const board=query('[data-tasks-view]');
    const live=!!window.openVibelyTasks?.sequence;
    let htmlRows;
+   const state=window.openVibelyTasks;
+   const connection=Object.getOwnPropertyDescriptor(state,'connected');
    document.addEventListener('htmx:beforeSwap',e=>{
-     if(e.detail.requestConfig.path.startsWith('/tasks/archive?')) htmlRows=e.detail.xhr.responseText.includes(match);
+     if(htmlRows!==undefined || !e.detail.requestConfig.path.startsWith('/tasks/archive?'))return;
+     htmlRows=e.detail.xhr.responseText.includes(match);
+     // Simulate losing the socket after the request opted into a rowless response.
+     if(live) Object.defineProperty(state,'connected',{value:false,configurable:true});
    });
    board.querySelector('a[aria-label="Archive"]').click();
    check(!query('#main-content[data-page-loading]'),'board hidden by spinner');
@@ -128,6 +133,7 @@ window.addEventListener('DOMContentLoaded', async () => {
    const beforeTabs=tabRequests();
    archive('[data-view="Trash"]').click();
    check(visible(row(trashed))&&location.search.includes('view=trash'),'instant Trash switch');
+   if(live) Object.defineProperty(state,'connected',connection);
    checkMenu(trashed);
    const expires=archive('#archive-expires'), emptyTrash=archive('[data-act=purge]');
    archive('[data-filters]').click();
