@@ -15,7 +15,7 @@ The Go package identifies the code and helpers a test can use. The level describ
 
 `make test-ui` checks names and runs the four levels above in order. Within each level, each selected package finishes before the next starts. If a package fails, the remaining tests still run and Make returns failure. The unit job excludes all four prefixes. Native host tests, ordinary Go tests (including WebSocket fixture and dump parser tests) and external profiling scripts have separate paths.
 
-In **Actions → Test**, the independent jobs **UI — JavaScript Logic**, **UI — Components** and **UI — E2E** can run in parallel. Performance tests run locally through `make test-ui-performance` or `make test-ui` and are excluded from CI. Each CI job runs its focused Make target once. All 490 E2E parents stay together. **Native — Linux Desktop** runs the Linux caption controls and composer PNG drop checks separately. The packaged-update matrix retains its platform checks.
+In **Actions → Test**, the independent jobs **UI — JavaScript Logic**, **UI — Components** and **UI — E2E** can run in parallel. Performance tests run locally through `make test-ui-performance` or `make test-ui` and are excluded from CI. Each CI job runs its focused Make target once. All E2E parents run in the same job. **Native — Linux Desktop** runs the Linux caption controls and composer PNG drop checks separately. The packaged-update matrix retains its platform checks.
 
 Open a job for its total time including setup, or expand the Make step for the level duration. Local output includes `UI level … elapsed …s` for each level, including compilation, startup and teardown. The `ok` or `FAIL` lines from Go show individual package times. Runner hardware and caches can affect timings.
 
@@ -39,7 +39,7 @@ The [individual classification audit](ui-classification.csv) maps all 178 handle
 
 ### Current inventory
 
-The 788 Go browser parents comprise 9 JavaScript logic, 264 Components, 490 E2E and 25 local-only Performance tests. The logic target also runs 10 Node lifecycle cases, counted separately. The task title fade component test renders the production sidebar rows and task card with Base styles and the shipped title observers. It checks overflow and live renames without loading the Tasks page.
+The 788 Go browser parents comprise 9 JavaScript logic, 268 Components, 486 E2E and 25 local-only Performance tests. The logic target also runs 10 Node lifecycle cases, counted separately. The task title fade component test renders the production sidebar rows and task card with Base styles and the shipped title observers. It checks overflow and live renames without loading the Tasks page.
 
 ### Parent counts before and after the original reclassification
 

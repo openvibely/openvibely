@@ -21,6 +21,7 @@ func TestBrowserFunctional_TaskLifecycleNavigationInChrome(t *testing.T) {
 	}
 	t.Run("http", func(t *testing.T) { testTaskLifecycleNavigation(t, chrome, nil) })
 	t.Run("live", func(t *testing.T) { testTaskLifecycleNavigation(t, chrome, events.NewBroadcaster()) })
+	t.Run("archive-live-changes", func(t *testing.T) { testArchiveLiveChanges(t, chrome) })
 }
 
 func testTaskLifecycleNavigation(t *testing.T, chrome string, b *events.Broadcaster) {
@@ -261,14 +262,7 @@ func TestBrowserFunctional_TaskDetailCategoryPickerInChrome(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_ArchiveLiveChangesInChrome(t *testing.T) {
-	if testing.Short() {
-		t.Skip("browser regression")
-	}
-	chrome := findChromeForBrowserTest(t)
-	if chrome == "" {
-		t.Skip("Chrome unavailable")
-	}
+func testArchiveLiveChanges(t *testing.T, chrome string) {
 	b := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(b))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
