@@ -74,7 +74,7 @@ func TestStartXOnboarding(t *testing.T) {
 	_, form, ok := strings.Cut(page, `data-x-form`)
 	require.True(t, ok)
 	form, _, _ = strings.Cut(form, "</form>")
-	require.Contains(t, form, `value="default"`)
+	require.Contains(t, form, `type="hidden" name="project" value="`+models.AllProjectsID+`"`)
 	require.Contains(t, form, `data-x-callback`)
 	headers, b := xRequest(t, inst, xAccountsPath, 200, "", "")
 	require.JSONEq(t, "[]", b)

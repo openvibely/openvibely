@@ -15,7 +15,7 @@ Why this matters:
 - OpenVibely tasks, schedules, threads, and worktrees remain visible and inspectable; persisted goals are for implementation tasks or explicit goal-driven work, not the default recurrence mechanism for scheduled loops.
 - Humans keep control of approval, prioritization, review, merge, credentials, and release decisions.
 
-## Prerequisites
+## GitHub Runtime Settings and Prerequisites
 
 Before creating the loop:
 

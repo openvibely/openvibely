@@ -14,7 +14,6 @@ import (
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
-	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
@@ -104,7 +103,7 @@ func checkAllProjectsChannelBulkDelete(t *testing.T, h *Handler, e *echo.Echo, e
 	h.SetProjectAccessService(service.NewProjectAccessService(env.ProjectAccess))
 	router := h.channelMessageRouter
 	other := createProject(t, h, "Other")
-	store := env.ChannelConnections.(*sqlite.ChannelStore)
+	store := env.GitHubChannels()
 	github := service.NewGitHubService(env.Settings, "", "", "", "")
 	github.SetPersonalConnections(env.GitHubConnections)
 	github.SetChannelMessageRouter(router)
@@ -178,7 +177,8 @@ func checkAllProjectsChannelBulkDelete(t *testing.T, h *Handler, e *echo.Echo, e
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
-	updated, err := store.XAssignmentSetRevision(ctx, accounts[0].Connection.ID)
+	xStore := env.ChannelConnections.(persistence.XStore)
+	updated, err := xStore.XAssignmentSetRevision(ctx, accounts[0].Connection.ID)
 	require.NoError(t, err)
 	require.NotEqual(t, accounts[0].AssignmentSetRevision, updated)
 	keys[firstX] = "channel:x:1:" + accounts[0].Connection.ID + ":" + updated
@@ -196,7 +196,7 @@ func checkAllProjectsChannelBulkDelete(t *testing.T, h *Handler, e *echo.Echo, e
 		require.Zero(t, strings.Count(html, `data-card-select-id="`+key+`"`), key)
 	}
 	for _, account := range accounts {
-		g, err := store.XLoad(ctx, account.Connection.ID)
+		g, err := xStore.XLoad(ctx, account.Connection.ID)
 		require.NoError(t, err)
 		require.Empty(t, g.Token)
 		_, ok := revoked.Load("refresh-" + account.Connection.Account)
