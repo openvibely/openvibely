@@ -4,6 +4,7 @@ package pages
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,8 +19,12 @@ import (
 func TestMain(m *testing.M) {
 	browser := newFixtureBrowser()
 	sharedFixturePage = browser.withPage
+	// Thread navigation uses Chrome's default viewport and rasterizer settings.
+	threads := newFixtureBrowser()
+	threads.Command = threadChromeCommand
+	sharedThreadPage = threads.withPage
 	defer func() {
-		if err := browser.Close(); err != nil {
+		if err := errors.Join(browser.Close(), threads.Close()); err != nil {
 			panic(err)
 		}
 	}()
