@@ -20,6 +20,7 @@ var ErrTerminal = errors.New("channel credentials revoked or configuration inval
 
 type Connection struct {
 	ID, Provider, Scope, Account, DisplayName string
+	BotUsername                               string `json:",omitempty"`
 	OwnerKind, OwnerID                        string `json:"-"`
 	CredentialRef, Config                     string `json:"-"`
 	Enabled, Legacy                           bool

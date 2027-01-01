@@ -50,7 +50,7 @@ func (f *discordFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 	case bot == "":
 		code, body = 401, `{"message":"redact me"}`
 	case at("/users/@me"):
-		body = fmt.Sprintf(`{"id":%q,"bot":true}`, bot)
+		body = fmt.Sprintf(`{"id":%q,"bot":true,"username":"helper"}`, bot)
 	case at("/users/@me/guilds"):
 		body = `[{"id":"1"}]`
 		if bot == "101" {
@@ -61,7 +61,7 @@ func (f *discordFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 	case at("/channels/21"):
 		body = `{"id":"21","type":11,"guild_id":"1","parent_id":"20"}`
 	case at("/channels/22") && bot == "101":
-		body = `{"id":"22","type":0,"guild_id":"2"}`
+		body = `{"id":"22","type":0,"guild_id":"2","name":"engineering"}`
 	case at("/channels/23"):
 		body = `{"id":"23","type":11,"guild_id":"2","parent_id":"20"}`
 	case at("/channels/24"), at("/users/@me/channels"):
@@ -95,7 +95,9 @@ func discordInstall(t *testing.T, prototype *DiscordService, id, token string) *
 	ctx := t.Context()
 	svc, err := prototype.NewInstallation(ctx, &botSettings{values: map[string]string{"connection_id": id, "lease": persistence.NewID(), DiscordSettingBotToken: token}})
 	require.NoError(t, err)
-	scope, bot, err := svc.VerifyInstallation(ctx)
+	var profile channel.IdentityProfile
+	scope, bot, err := svc.VerifyInstallation(channel.WithIdentityProfile(ctx, &profile))
+	require.Equal(t, "helper", profile.Username)
 	require.NoError(t, err)
 	require.Equal(t, "discord", scope)
 	svc.installation.open = func(sess *discordgo.Session) error {
@@ -157,7 +159,9 @@ func TestDiscordInstallationGateway(t *testing.T) {
 		require.False(t, discordID(bad))
 		require.Error(t, a.ValidateMember(ctx, "inbound.user", bad))
 	}
-	require.NoError(t, a.ValidateMember(ctx, "inbound.channel", "22"))
+	var profile channel.IdentityProfile
+	require.NoError(t, a.ValidateMember(channel.WithIdentityProfile(ctx, &profile), "inbound.channel", "22"))
+	require.Equal(t, "engineering", profile.DisplayName)
 	require.Error(t, b.ValidateMember(ctx, "inbound.channel", "22"))
 	require.NoError(t, a.ValidateMember(ctx, "inbound.sender", "42"))
 	require.Error(t, b.ValidateMember(ctx, "inbound.sender", "42"))

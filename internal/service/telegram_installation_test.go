@@ -93,7 +93,9 @@ func TestTelegramInstallationsVerifyRotateAndReply(t *testing.T) {
 	require.NoError(t, err)
 	b, err := proto.NewInstallation(ctx, second)
 	require.NoError(t, err)
-	scope, account, err := a.VerifyInstallation(ctx)
+	var profile channel.IdentityProfile
+	scope, account, err := a.VerifyInstallation(channel.WithIdentityProfile(ctx, &profile))
+	require.Equal(t, "same", profile.Username)
 	require.NoError(t, err)
 	require.Equal(t, "telegram", scope)
 	require.Equal(t, "41", account)
@@ -233,7 +235,7 @@ func TestTelegramInstallationNativeMembersAndAttachments(t *testing.T) {
 			if r.Form.Get("chat_id") == "71" {
 				return telegramTestResponse(`{"ok":true,"result":{"id":71,"type":"private"}}`), nil
 			}
-			return telegramTestResponse(`{"ok":true,"result":{"id":-900,"type":"supergroup","is_forum":true}}`), nil
+			return telegramTestResponse(`{"ok":true,"result":{"id":-900,"type":"supergroup","title":"Engineering Team","is_forum":true}}`), nil
 		case "getChatMember":
 			return telegramTestResponse(`{"ok":true,"result":{"user":{"id":41},"status":"member"}}`), nil
 		case "getFile":
@@ -253,7 +255,9 @@ func TestTelegramInstallationNativeMembersAndAttachments(t *testing.T) {
 		require.Error(t, a.ValidateMember(ctx, field, "72"))
 	}
 	for _, field := range []string{"inbound.chat", "outbound.chat"} {
-		require.NoError(t, a.ValidateMember(ctx, field, "-900:7"))
+		var profile channel.IdentityProfile
+		require.NoError(t, a.ValidateMember(channel.WithIdentityProfile(ctx, &profile), field, "-900:7"))
+		require.Equal(t, "Engineering Team", profile.DisplayName)
 		require.Error(t, b.ValidateMember(ctx, field, "-900:7"))
 	}
 	for _, id := range []string{"@same", "71", "0", "+71", "-0900", "-900:0", "-900:07", "-900:", "-900:1:2"} {

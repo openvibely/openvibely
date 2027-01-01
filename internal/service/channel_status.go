@@ -73,6 +73,7 @@ type ChannelStatusGitHub struct {
 // ReplyAccountStatus exposes only the assigned account identity and reply settings.
 // A nil SendResponses indicates that the saved settings could not be read.
 type ReplyAccountStatus struct {
+	BotUsername    string `json:"bot_username,omitempty"`
 	ConnectionID   string `json:"connection_id"`
 	Name           string `json:"name"`
 	Enabled        bool   `json:"enabled"`
@@ -216,7 +217,7 @@ func (r *ChannelMessageRouter) ProjectBotStatus(ctx context.Context, project str
 	for _, bot := range bots {
 		summary := status[bot.Provider]
 		summary.Connected = summary.Connected || (bot.Enabled && r.manager.Status(bot.ID, 2*time.Minute).State == "ready")
-		account := ReplyAccountStatus{ConnectionID: bot.ID, Name: bot.DisplayName, Enabled: bot.Enabled}
+		account := ReplyAccountStatus{ConnectionID: bot.ID, Name: bot.DisplayName, BotUsername: bot.BotUsername, Enabled: bot.Enabled}
 		if values, err := r.native.decryptBotSettings(bot.Connection, bot.Sealed); err == nil {
 			account.SendResponses = new(botFlag(values[bot.Provider+"_send_responses"]))
 			summary.SendResponses = summary.SendResponses || bot.Enabled && *account.SendResponses

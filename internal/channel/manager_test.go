@@ -91,6 +91,9 @@ func TestChannelHundredRuntimes(t *testing.T) {
 	require.Empty(t, m.Status("2", 0).Warning)
 	require.True(t, stale.Pulse())
 	require.Empty(t, m.Status("1", 0).Warning)
+	all[1].BotUsername = "renamed_bot"
+	require.NoError(t, m.Reload(all))
+	require.True(t, stale.Pulse(), "learning a username must not restart the listener")
 	all[1].Revision++
 	all[1].CredentialRef = "rotated"
 	require.NoError(t, m.Reload(all))

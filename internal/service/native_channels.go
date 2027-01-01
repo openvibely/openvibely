@@ -31,6 +31,7 @@ type nativeStore interface {
 	persistence.ChannelStore
 	CheckNativeOwner(context.Context, string, channel.Connection) error
 	RemoveNativeChannels(context.Context, string, []channel.Connection, map[string]string, []string, bool, ...persistence.XDisconnect) error
+	RefreshBotUsername(context.Context, channel.Connection) error
 	MarkBotDisconnected(context.Context, channel.Connection) error
 	ReconnectBot(context.Context, string, channel.Connection, channel.Assignment, []byte, func(context.Context, string, string) error) error
 	SaveNative(context.Context, string, channel.Connection, channel.Assignment, []byte, bool) error

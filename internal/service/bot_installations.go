@@ -154,7 +154,8 @@ func (n *NativeAccounts) verifiedBot(ctx context.Context, c *channel.Connection,
 	if err != nil {
 		return nil, err
 	}
-	scope, id, err := bot.VerifyInstallation(ctx)
+	var profile channel.IdentityProfile
+	scope, id, err := bot.VerifyInstallation(channel.WithIdentityProfile(ctx, &profile))
 	if err != nil || id == "" || scope == "" || c.Account != "" && (scope != c.Scope || id != c.Account) {
 		bot.StopInstallation()
 		if err != nil {
@@ -163,6 +164,9 @@ func (n *NativeAccounts) verifiedBot(ctx context.Context, c *channel.Connection,
 		return nil, channel.ErrAuthentication
 	}
 	c.Scope, c.Account = scope, id
+	if name := strings.TrimSpace(profile.Username); name != "" {
+		c.BotUsername = name
+	}
 	return bot, nil
 }
 func (n *NativeAccounts) openBot(ctx context.Context, c channel.Connection) (channel.Runtime, error) {
@@ -171,9 +175,14 @@ func (n *NativeAccounts) openBot(ctx context.Context, c channel.Connection) (cha
 	if err != nil {
 		return nil, err
 	}
+	previous := c.BotUsername
 	bot, err := n.verifiedBot(ctx, &c, b)
 	if err != nil {
 		return nil, err
+	}
+	if c.BotUsername != previous {
+		// A label refresh must not block the connection or invalidate approvals.
+		_ = n.db.RefreshBotUsername(ctx, c)
 	}
 	return &botRuntime{bot, c, b, n.db, botFlag(b.values[c.Provider+"_send_responses"])}, nil
 }
@@ -537,7 +546,7 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 						var check destinationCheck
 						if !user && !restoring && validDestinationDraft(change.Draft) && !slices.Contains(e.RefreshIDs, m.ID) {
 							check = draftDestination(ctx, project, change, proof)
-							if r.native.destinations.valid(check) {
+							if r.native.destinations.valid(ctx, check) {
 								proofs[proof] = true
 								continue
 							}
@@ -548,7 +557,7 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 							proofs[proof] = true
 							// Reset has no Add step. Its first preview verifies the inherited destination.
 							if reset && !save && check.draft != "" {
-								r.native.destinations.record([]destinationCheck{check}, true)
+								r.native.destinations.record(ctx, []destinationCheck{check}, true)
 							}
 						}
 					}

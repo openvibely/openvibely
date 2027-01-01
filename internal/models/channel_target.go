@@ -80,6 +80,7 @@ func ParseTelegramThreadID(threadID string) (int, error) {
 // ChannelSendingAccount identifies a sender even when no addresses are listed.
 type ChannelSendingAccount struct {
 	ConnectionWarning
+	BotUsername   string   `json:"bot_username,omitempty"`
 	ConnectionID  string   `json:"connection_id"`
 	Platform      string   `json:"platform"`
 	Name          string   `json:"name"`
@@ -91,19 +92,21 @@ type ChannelTarget struct {
 	// Presentation only. Runtime health must never change a publication or approval snapshot.
 	Warning ConnectionWarning `json:"-"`
 
-	ConnectionID   string    `json:"connection_id,omitempty"`
-	ConnectionName string    `json:"connection_name,omitempty"`
-	ID             string    `json:"id"`
-	ProjectID      string    `json:"project_id"`
-	Platform       string    `json:"platform"`
-	TargetKind     string    `json:"target_kind"`
-	Name           string    `json:"name,omitempty"`
-	TargetID       string    `json:"target_id"`
-	ThreadID       string    `json:"thread_id,omitempty"`
-	Home           bool      `json:"home"`
-	DefaultSubject string    `json:"default_subject,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ConnectionID    string    `json:"connection_id,omitempty"`
+	ConnectionName  string    `json:"connection_name,omitempty"`
+	BotUsername     string    `json:"bot_username,omitempty"`
+	DestinationName string    `json:"destination_name,omitempty"`
+	ID              string    `json:"id"`
+	ProjectID       string    `json:"project_id"`
+	Platform        string    `json:"platform"`
+	TargetKind      string    `json:"target_kind"`
+	Name            string    `json:"name,omitempty"`
+	TargetID        string    `json:"target_id"`
+	ThreadID        string    `json:"thread_id,omitempty"`
+	Home            bool      `json:"home"`
+	DefaultSubject  string    `json:"default_subject,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // ConnectionWarning is empty for healthy accounts. Only credential failures block selection.

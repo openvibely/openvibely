@@ -110,16 +110,18 @@ type ChannelMessageRouter struct {
 // ChannelTarget is the send_message tool view of an outbound destination.
 type ChannelTarget struct {
 	models.ConnectionWarning
-	ConnectionID   string `json:"connection_id,omitempty"`
-	ConnectionName string `json:"connection_name"`
-	ProjectID      string `json:"project_id"`
-	Platform       string `json:"platform"`
-	TargetKind     string `json:"target_kind,omitempty"`
-	Name           string `json:"name,omitempty"`
-	TargetID       string `json:"target_id"`
-	ThreadID       string `json:"thread_id,omitempty"`
-	Home           bool   `json:"home,omitempty"`
-	DefaultSubject string `json:"default_subject,omitempty"`
+	ConnectionID    string `json:"connection_id,omitempty"`
+	ConnectionName  string `json:"connection_name"`
+	BotUsername     string `json:"bot_username,omitempty"`
+	DestinationName string `json:"destination_name,omitempty"`
+	ProjectID       string `json:"project_id"`
+	Platform        string `json:"platform"`
+	TargetKind      string `json:"target_kind,omitempty"`
+	Name            string `json:"name,omitempty"`
+	TargetID        string `json:"target_id"`
+	ThreadID        string `json:"thread_id,omitempty"`
+	Home            bool   `json:"home,omitempty"`
+	DefaultSubject  string `json:"default_subject,omitempty"`
 }
 
 type SendMessageRequest struct {
@@ -243,6 +245,7 @@ func (r *ChannelMessageRouter) ListTargets(ctx context.Context, projectID string
 	for _, t := range stored {
 		out = append(out, ChannelTarget{
 			ConnectionWarning: t.Warning, ConnectionID: t.ConnectionID, ConnectionName: t.ConnectionName,
+			BotUsername: t.BotUsername, DestinationName: t.DestinationName,
 			ProjectID: t.ProjectID, Platform: t.Platform, TargetKind: t.TargetKind, TargetID: t.TargetID, ThreadID: t.ThreadID,
 		})
 	}

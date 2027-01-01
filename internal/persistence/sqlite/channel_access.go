@@ -13,7 +13,7 @@ import (
 )
 
 func projectAccounts(ctx context.Context, q sqlExecutor, project string, routing bool) ([]models.ChannelAccess, error) {
-	rows, err := q.QueryContext(ctx, `SELECT c.id,c.provider,c.display_name,c.enabled,c.revision,c.owner_kind,c.owner_id,coalesce(a.active,0),coalesce(a.is_default,0),coalesce(a.revision,0),coalesce(a.routes,'[]') FROM channel_connections c LEFT JOIN channel_assignments a ON a.connection_id=c.id AND a.project_id=? WHERE c.legacy=0 AND `+channelVisibility(ctx)+`
+	rows, err := q.QueryContext(ctx, `SELECT c.id,c.provider,c.display_name,c.bot_username,c.enabled,c.revision,c.owner_kind,c.owner_id,coalesce(a.active,0),coalesce(a.is_default,0),coalesce(a.revision,0),coalesce(a.routes,'[]') FROM channel_connections c LEFT JOIN channel_assignments a ON a.connection_id=c.id AND a.project_id=? WHERE c.legacy=0 AND `+channelVisibility(ctx)+`
 		AND (NOT ? OR (c.enabled AND a.active AND c.provider<>'github'))
 		AND (c.credential_ref<>'channel_bots' OR coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0)
 		AND (c.provider<>'x' OR NOT EXISTS (SELECT 1 FROM x_grants g WHERE g.connection=c.id AND length(g.sealed)=0))
@@ -29,13 +29,14 @@ func projectAccounts(ctx context.Context, q sqlExecutor, project string, routing
 	var all []entry
 	for rows.Next() {
 		var a entry
-		var data string
-		if err = rows.Scan(&a.ID, &a.Provider, &a.Name, &a.Enabled, &a.ConnectionRevision, &a.kind, &a.owner, &a.Active, &a.Default, &a.Revision, &data); err != nil {
+		var data, username string
+		if err = rows.Scan(&a.ID, &a.Provider, &a.Name, &username, &a.Enabled, &a.ConnectionRevision, &a.kind, &a.owner, &a.Active, &a.Default, &a.Revision, &data); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal([]byte(data), &a.Routes); err != nil {
 			return nil, err
 		}
+		a.Name = channel.BotLabel(a.Name, username)
 		all = append(all, a)
 	}
 	if err = rows.Err(); err != nil {

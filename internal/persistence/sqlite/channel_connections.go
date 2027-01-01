@@ -62,7 +62,7 @@ func (s *ChannelStore) Save(ctx context.Context, c channel.Connection, expected 
 }
 
 func (s *ChannelStore) Desired(ctx context.Context) ([]channel.Connection, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled,revision,legacy FROM channel_connections WHERE `+channelVisibility(ctx)+` ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,bot_username,enabled,revision,legacy FROM channel_connections WHERE `+channelVisibility(ctx)+` ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func (s *ChannelStore) Desired(ctx context.Context) ([]channel.Connection, error
 	var all []channel.Connection
 	for rows.Next() {
 		var c channel.Connection
-		if err := rows.Scan(&c.ID, &c.Provider, &c.Scope, &c.Account, &c.OwnerKind, &c.OwnerID, &c.CredentialRef, &c.Config, &c.DisplayName, &c.Enabled, &c.Revision, &c.Legacy); err != nil {
+		if err := rows.Scan(&c.ID, &c.Provider, &c.Scope, &c.Account, &c.OwnerKind, &c.OwnerID, &c.CredentialRef, &c.Config, &c.DisplayName, &c.BotUsername, &c.Enabled, &c.Revision, &c.Legacy); err != nil {
 			return nil, err
 		}
 		all = append(all, c)
@@ -81,7 +81,7 @@ func (s *ChannelStore) Desired(ctx context.Context) ([]channel.Connection, error
 // ProjectBotConnections loads health identities and sealed settings in a single project-scoped read.
 func (s *ChannelStore) ProjectBotConnections(ctx context.Context, project string) ([]persistence.ProjectBotConnection, error) {
 	p, _ := models.PrincipalFromContext(ctx)
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.id,c.provider,c.enabled,c.display_name,c.scope,c.account,m.sealed
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.id,c.provider,c.enabled,c.display_name,c.bot_username,c.scope,c.account,m.sealed
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		JOIN project_organizations o ON o.project_id=a.project_id AND o.org_id=c.org_id
 		LEFT JOIN channel_mailboxes m ON m.connection_id=c.id
@@ -96,7 +96,7 @@ func (s *ChannelStore) ProjectBotConnections(ctx context.Context, project string
 	var bots []persistence.ProjectBotConnection
 	for rows.Next() {
 		var c persistence.ProjectBotConnection
-		if err := rows.Scan(&c.ID, &c.Provider, &c.Enabled, &c.DisplayName, &c.Scope, &c.Account, &c.Sealed); err != nil {
+		if err := rows.Scan(&c.ID, &c.Provider, &c.Enabled, &c.DisplayName, &c.BotUsername, &c.Scope, &c.Account, &c.Sealed); err != nil {
 			return nil, err
 		}
 		bots = append(bots, c)

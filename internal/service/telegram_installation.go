@@ -82,6 +82,7 @@ func (s *TelegramService) VerifyInstallation(ctx context.Context) (string, strin
 	if s.installation == nil || s.bot == nil {
 		return "", "", channel.ErrUnavailable
 	}
+	channel.CaptureProfile(ctx, s.bot.Self.UserName, "")
 	return "telegram", strconv.FormatInt(s.bot.Self.ID, 10), nil
 }
 
@@ -331,6 +332,7 @@ func (s *TelegramService) ValidateMember(ctx context.Context, field, id string) 
 	}
 	switch member.Status {
 	case "member", "administrator", "creator":
+		channel.CaptureProfile(ctx, "", info.Title)
 		return nil
 	}
 	return channel.ErrUnavailable

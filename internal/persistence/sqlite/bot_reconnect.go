@@ -10,6 +10,15 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
+// Only the current runtime may refresh a verified name without a configuration edit.
+func (s *ChannelStore) RefreshBotUsername(ctx context.Context, c channel.Connection) error {
+	if !persistence.ServerMaintenance(ctx) {
+		return persistence.ErrProjectDenied
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE channel_connections SET bot_username=? WHERE id=? AND provider=? AND scope=? AND account=? AND revision=? AND credential_ref='channel_bots' AND enabled=1 AND bot_username<>?`, c.BotUsername, c.ID, c.Provider, c.Scope, c.Account, c.Revision, c.BotUsername)
+	return err
+}
+
 func (s *ChannelStore) MarkBotDisconnected(ctx context.Context, c channel.Connection) error {
 	if !persistence.ServerMaintenance(ctx) {
 		return persistence.ErrProjectDenied
@@ -105,7 +114,8 @@ func (s *ChannelStore) ReconnectBot(ctx context.Context, project string, c chann
 				if !valid[[2]string{list.field, m.ID}] {
 					continue
 				}
-				if err := channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members SELECT project_id,connection_id,?,?,?,?,grant_revision FROM channel_assignments WHERE project_id=? AND connection_id=? AND active=1`, list.field, m.ID, m.RunAs, c.Revision+1, list.project, c.ID)); err != nil {
+				name := channel.DestinationNames(ctx)[channel.BotProof{Connection: c.ID, Field: list.field, ID: m.ID, Revision: c.Revision}]
+				if err := channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members(project_id,connection_id,field,native_id,run_as,revision,grant_revision,destination_name) SELECT project_id,connection_id,?,?,?,?,grant_revision,? FROM channel_assignments WHERE project_id=? AND connection_id=? AND active=1`, list.field, m.ID, m.RunAs, c.Revision+1, name, list.project, c.ID)); err != nil {
 					return err
 				}
 			}

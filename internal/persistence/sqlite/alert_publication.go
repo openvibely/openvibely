@@ -140,7 +140,7 @@ func publicationTarget(ctx context.Context, c sqlExecutor, project, id string) (
 		for _, dest := range choices {
 			if dest.ID == id {
 				// Keep mutable display names out of publication approval snapshots.
-				dest.ConnectionName = ""
+				dest.ConnectionName, dest.BotUsername, dest.DestinationName = "", "", ""
 				return dest, nil
 			}
 		}

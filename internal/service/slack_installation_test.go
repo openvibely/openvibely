@@ -71,7 +71,7 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 			header.Set("X-OAuth-Scopes", scopes)
 		}
 		if team != "" {
-			body = fmt.Sprintf(`{"ok":true,"team":"Same","team_id":%q,"user_id":"U9","bot_id":"B9"}`, team)
+			body = fmt.Sprintf(`{"ok":true,"team":"Same","team_id":%q,"user":"helper","user_id":"U9","bot_id":"B9"}`, team)
 		}
 	case "/api/users.info":
 		body = `{"ok":true,"user":{"name":"Sam","id":"U1","team_id":"T1"}}`
@@ -79,7 +79,7 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 			body = `{"ok":false,"error":"missing_scope"}`
 		}
 	case "/api/conversations.info":
-		body = `{"ok":true,"channel":{"id":"C1","context_team_id":"T1","is_member":true}}`
+		body = `{"ok":true,"channel":{"id":"C1","name":"engineering","context_team_id":"T1","is_member":true}}`
 		if req.FormValue("channel") == "D2" {
 			body = `{"ok":true,"channel":{"id":"D2","is_im":true,"user":"U1","context_team_id":"T1"}}`
 		}
@@ -129,7 +129,9 @@ func stagedSlack(t *testing.T, p *SlackService, id, token string, listen bool) *
 }
 func verifySlackFixture(t *testing.T, s *SlackService, team string) {
 	t.Helper()
-	scope, bot, err := s.VerifyInstallation(t.Context())
+	var profile channel.IdentityProfile
+	scope, bot, err := s.VerifyInstallation(channel.WithIdentityProfile(t.Context(), &profile))
+	require.Equal(t, "helper", profile.Username)
 	require.NoError(t, err)
 	require.Equal(t, team, scope)
 	require.Equal(t, "U9", bot)
@@ -226,7 +228,11 @@ func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 		require.Equal(t, "workspace "+s.installation.team, string(contents))
 	}
 	for field, id := range map[string]string{"inbound.sender": "U1", "inbound.user": "U1", "inbound.channel": "C1", "outbound.channel": "C1", "outbound.user": "U1"} {
-		require.NoError(t, a.ValidateMember(ctx, field, id))
+		var profile channel.IdentityProfile
+		require.NoError(t, a.ValidateMember(channel.WithIdentityProfile(ctx, &profile), field, id))
+		if id == "C1" {
+			require.Equal(t, "engineering", profile.DisplayName)
+		}
 		require.Error(t, b.ValidateMember(ctx, field, id))
 		require.Error(t, a.ValidateMember(ctx, field, "Sam"))
 	}
