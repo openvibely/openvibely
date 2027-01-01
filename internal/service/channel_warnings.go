@@ -86,11 +86,25 @@ func (r *ChannelMessageRouter) ConnectionWarnings(ctx context.Context, providers
 
 // AnnotateDestinations decorates the picker and Chat without changing saved targets.
 func (r *ChannelMessageRouter) AnnotateDestinations(ctx context.Context, targets []models.ChannelTarget) {
+	r.annotateDestinations(ctx, targets, nil)
+}
+
+func (r *ChannelMessageRouter) annotateDestinations(ctx context.Context, targets []models.ChannelTarget, accounts []models.ChannelSendingAccount) {
 	providers := make(map[string]string)
+	for _, a := range accounts {
+		providers[a.ConnectionID] = a.Platform
+	}
 	for _, t := range targets {
 		providers[t.ConnectionID] = t.Platform
 	}
 	health := r.accountHealth(ctx, providers)
+	for i, a := range accounts {
+		kind := ""
+		if len(a.AllowAllKinds) == 1 {
+			kind = a.AllowAllKinds[0]
+		}
+		accounts[i].ConnectionWarning = health[a.ConnectionID].warning(kind)
+	}
 	for i, t := range targets {
 		targets[i].Warning = health[t.ConnectionID].warning(t.TargetKind)
 	}

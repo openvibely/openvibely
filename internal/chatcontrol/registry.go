@@ -576,7 +576,7 @@ var sendMessageParams = &toolschema.Schema{
 		"action": {
 			Type:        "string",
 			Enum:        []any{"send", "list"},
-			Description: "send delivers a message. list returns a bounded page of configured outbound targets including their target_kind.",
+			Description: "send delivers a message. list returns explicit targets with target_kind and sending accounts with allow_all_kinds. Use the matching account’s connection_id with an explicit destination.",
 		},
 		"connection_id": {Type: "string", Description: "Exact assigned sending account from action=list. Supported destinations: " + channel.SendDestinations()},
 		"target": {
@@ -595,12 +595,12 @@ var sendMessageParams = &toolschema.Schema{
 			Type:        "integer",
 			Minimum:     toolschema.Number("1"),
 			Maximum:     toolschema.Number("100"),
-			Description: "Maximum targets to return for action=list; defaults to 20 and is capped at 100.",
+			Description: "Maximum entries per list (targets and accounts). Defaults to 20 and is capped at 100.",
 		},
 		"offset": {
 			Type:        "integer",
 			Minimum:     toolschema.Number("0"),
-			Description: "Number of targets to skip for action=list; use next_offset from the previous response.",
+			Description: "Number of entries to skip in each list. Use next_offset from the previous response.",
 		},
 	},
 	AdditionalProperties: toolschema.Pointer(false),
@@ -1353,7 +1353,7 @@ var registry = []ActionDef{
 	// --- Messaging domain (RW in orchestrate) ---
 	{
 		Name:         "send_message",
-		Description:  "Send a message to an explicit channel ID or recipient address, or list outbound destinations. Use action=list when the exact destination is unclear. If unavailable is true, report connection_status instead of sending. Ask the user if the destination remains ambiguous.",
+		Description:  "Send a message to an explicit channel ID or recipient address, or list outbound destinations and sending accounts. Use action=list when the sending account or destination is unclear. If unavailable is true, report connection_status instead of sending. Ask the user if the destination remains ambiguous.",
 		Domain:       DomainMessaging,
 		Access:       AccessWrite,
 		Sensitivity:  SensitivityNormal,

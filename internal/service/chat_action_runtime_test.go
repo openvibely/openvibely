@@ -2166,9 +2166,12 @@ func TestListChannelsAllowAllWithoutListedDestinations(t *testing.T) {
 	list := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
 		ProjectID: "default", ChannelTargets: env.ChannelTargets, SettingsRepo: env.Settings,
 	})["list_channels"]
+	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
 	check := func(want bool, edits ...channel.Edit) {
 		t.Helper()
-		nativePolicy(t, ctx, db, "default", "slack", edits...)
+		if len(edits) > 0 {
+			nativePolicy(t, ctx, db, "default", "slack", edits...)
+		}
 		out, err := list(ctx, json.RawMessage(`{}`))
 		require.NoError(t, err)
 		var result channelStatusActionResponse
@@ -2176,6 +2179,13 @@ func TestListChannelsAllowAllWithoutListedDestinations(t *testing.T) {
 		require.Zero(t, result.OutboundTargets.Total)
 		require.Equal(t, want, result.OutboundTargets.MessagingAvailable)
 		require.Equal(t, want, result.OutboundTargets.ExplicitUnsavedTargetsAllowed)
+		page, err := router.ListTargets(ctx, "default", 10, 0)
+		require.NoError(t, err)
+		require.Equal(t, want, len(page.Accounts) > 0)
+		if want {
+			require.Len(t, page.Accounts, 1)
+			require.Equal(t, result.OutboundTargets.ByPlatform["slack"].AllowAllKinds, page.Accounts[0].AllowAllKinds)
+		}
 	}
 	check(false, nativeMode("actions.send", "allow"), nativeMode("outbound.channel", "list"))
 	check(true, nativeMode("outbound.channel", "all"))
@@ -2183,8 +2193,13 @@ func TestListChannelsAllowAllWithoutListedDestinations(t *testing.T) {
 	check(false, channel.Edit{IDs: []string{c.ID}, Field: "outbound.channel", Op: "mode", Mode: "list"})
 	check(false, nativeMode("outbound.user", "all"))
 	check(true, nativeMode("actions.dm", "ask"))
+	check(true, channel.Edit{IDs: []string{c.ID}, Field: "outbound.channel", Op: "mode", Mode: "all"})
 	require.NoError(t, env.Settings.Set(ctx, SendMessageAllowExplicitTargetsSetting+":default", "true"))
 	check(false, channel.Edit{IDs: []string{c.ID}, Field: "actions.send", Op: "mode", Mode: "off"})
+	check(true, channel.Edit{IDs: []string{c.ID}, Field: "actions.send", Op: "mode", Mode: "allow"})
+	c.Enabled = false
+	require.NoError(t, db.Save(ctx, c, 1))
+	check(false)
 }
 
 func TestChannelServiceListChannelsUsesTargetSummaryStore(t *testing.T) {
@@ -2251,6 +2266,11 @@ func (s *summaryOnlyChannelTargetStore) SummarizeByProject(ctx context.Context, 
 func (s *summaryOnlyChannelTargetStore) ListByProject(ctx context.Context, projectID string) ([]models.ChannelTarget, error) {
 	s.listCalled = true
 	return nil, fmt.Errorf("ListByProject should not be called")
+}
+
+func (s *summaryOnlyChannelTargetStore) ListAllowAllAccounts(ctx context.Context, projectID string, limit, offset int) ([]models.ChannelSendingAccount, error) {
+	s.listCalled = true
+	return nil, fmt.Errorf("ListAllowAllAccounts should not be called")
 }
 
 func (s *summaryOnlyChannelTargetStore) ListByProjectPage(ctx context.Context, projectID string, limit, offset int) ([]models.ChannelTarget, error) {
