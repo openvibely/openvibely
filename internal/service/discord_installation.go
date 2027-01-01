@@ -483,7 +483,7 @@ func (s *DiscordService) DeliverInstallation(ctx context.Context, a channel.Acti
 			if i == 0 {
 				return channel.ErrUnavailable
 			}
-			return errors.New("Discord delivery interrupted")
+			return partialBotDelivery{nextPart: i, totalParts: len(chunks)}
 		}
 		var sent *discordgo.Message
 		if reply != "" {
@@ -494,11 +494,14 @@ func (s *DiscordService) DeliverInstallation(ctx context.Context, a channel.Acti
 		if err != nil || sent == nil || !discordID(sent.ID) {
 			if retry, ok := discordReadError(err).(channel.RetryAfter); ok {
 				if i > 0 {
-					return partialBotLimit{nextPart: i, delay: retry.Delay}
+					return partialBotDelivery{nextPart: i, totalParts: len(chunks), delay: retry.Delay}
 				}
 				return retry
 			}
-			if i == 0 && err != nil {
+			if i > 0 {
+				return partialBotDelivery{nextPart: i, totalParts: len(chunks)}
+			}
+			if err != nil {
 				var rejection *discordgo.RESTError
 				if errors.As(err, &rejection) && rejection.Response != nil && rejection.Response.StatusCode >= 400 && rejection.Response.StatusCode < 500 {
 					return channel.ErrUnavailable

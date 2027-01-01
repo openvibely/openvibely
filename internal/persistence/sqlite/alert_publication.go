@@ -293,7 +293,7 @@ func queuePublicationClaim(ctx context.Context, q sqlExecutor, a *models.Alert, 
 
 // Complete a queued continuation atomically with the delivery receipt. A
 // revoked or expired claim must never finish a different publication attempt.
-func finishQueuedPublication(ctx context.Context, q sqlExecutor, project, id, claim, state string) error {
+func finishQueuedPublication(ctx context.Context, q sqlExecutor, project, id, claim, state, message string) error {
 	if state == "retry" {
 		return nil
 	}
@@ -306,7 +306,7 @@ func finishQueuedPublication(ctx context.Context, q sqlExecutor, project, id, cl
 	}
 	problem := ""
 	if state != "sent" {
-		problem = "Partial delivery. Check the destination before sending again."
+		problem = message
 	}
 	if err := finishPublication(ctx, q, a, claim, "", problem, false); err != nil {
 		return err

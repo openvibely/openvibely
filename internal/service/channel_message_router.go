@@ -148,6 +148,7 @@ type ChannelTargetListPage struct {
 }
 
 type SendMessageResult struct {
+	partial      bool   // Error contains a local multipart report safe to display on publication alerts.
 	DeliveryID   string `json:"delivery_id,omitempty"`
 	Queued       bool   `json:"queued,omitempty"`
 	ConnectionID string `json:"connection_id,omitempty"`

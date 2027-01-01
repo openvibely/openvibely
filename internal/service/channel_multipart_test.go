@@ -34,10 +34,10 @@ func TestChannelMultipartResume(t *testing.T) {
 			c := channel.Connection{ID: "bot-41", Provider: provider, Scope: provider, Account: "101", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "fixture"}
 			var delivered []string
 			var attempts, richCalls int
-			var timeout bool
+			var timeout, keepLimiting bool
 			post := func(text string) (*http.Response, error) {
 				attempts++
-				if attempts == 2 || attempts == 4 {
+				if attempts == 2 || attempts == 4 || keepLimiting && attempts > 1 {
 					if timeout {
 						return nil, context.DeadlineExceeded
 					}
@@ -162,25 +162,80 @@ func TestChannelMultipartResume(t *testing.T) {
 			require.Equal(t, 2, attempts)
 
 			// A human approval covers this exact message, including its continuation.
-			attempts, delivered, store.id = 0, nil, ""
 			nativePolicy(t, ctx, db, "default", provider, nativeMode("actions.send", "ask"))
-			require.Equal(t, channel.ErrReview.Error(), send().Error)
-			require.Zero(t, attempts)
-			alerts, err := env.Alerts.ListByProject(ctx, "default", 10)
-			require.NoError(t, err)
-			require.Len(t, alerts, 1)
-			_, err = r.ReviewChannelAction(ctx, "default", alerts[0].ID, "approved")
-			require.NoError(t, err)
-			require.Equal(t, 2, attempts)
-			require.NotEmpty(t, store.id)
-			for i := 0; i < 2; i++ {
+			approve := func() string {
+				t.Helper()
+				attempts, delivered, store.id = 0, nil, ""
+				require.Equal(t, channel.ErrReview.Error(), send().Error)
+				require.Zero(t, attempts)
+				alerts, err := env.Alerts.ListByProject(ctx, "default", 10)
+				require.NoError(t, err)
+				for _, alert := range alerts {
+					if alert.DecisionState == models.AlertDecisionPending {
+						_, err = r.ReviewChannelAction(ctx, "default", alert.ID, "approved")
+						require.NoError(t, err)
+						require.Equal(t, 2, attempts)
+						return alert.ID
+					}
+				}
+				t.Fatal("missing pending approval")
+				return ""
+			}
+			message := func(id string) string {
+				t.Helper()
+				alert, err := env.Alerts.GetByIDForProject(ctx, "default", id)
+				require.NoError(t, err)
+				return alert.Message
+			}
+			resume := func() {
+				t.Helper()
+				require.NotEmpty(t, store.id)
 				require.NoError(t, env.Fixtures.AgeChannelDelivery(ctx, store.id, 301))
 				require.NoError(t, r.RunDeliveryPass(t.Context()))
 			}
+			id := approve()
+			require.Equal(t, "1 of 3 parts delivered. Rate limited. Queued to resume automatically.", message(id))
+			resume()
+			require.Equal(t, "2 of 3 parts delivered. Rate limited. Queued to resume automatically.", message(id))
+			resume()
 			require.Equal(t, a.Body, strings.Join(delivered, ""))
 			state, err = env.Fixtures.ChannelDeliveryState(ctx, store.id)
 			require.NoError(t, err)
 			require.Equal(t, "sent", state)
+			require.Equal(t, "3 of 3 parts delivered.", message(id))
+
+			// A timeout after another accepted part must advance the displayed count only.
+			id = approve()
+			timeout = true
+			resume()
+			require.Equal(t, "2 of 3 parts confirmed. Delivery of part 3 is uncertain. Check the destination before resending.", message(id))
+			state, err = env.Fixtures.ChannelDeliveryState(ctx, store.id)
+			require.NoError(t, err)
+			require.Equal(t, "unknown", state)
+			require.Len(t, delivered, 2)
+			id = approve()
+			require.Empty(t, store.id)
+			require.Contains(t, message(id), "1 of 3 parts confirmed. Delivery of part 2 is uncertain.")
+
+			timeout, keepLimiting = false, true
+			id = approve()
+			for i := 0; i < 4; i++ {
+				resume()
+			}
+			require.Equal(t, "1 of 3 parts delivered. Retry limit reached. Check the destination before resending.", message(id))
+			require.Len(t, delivered, 1)
+			state, err = env.Fixtures.ChannelDeliveryState(ctx, store.id)
+			require.NoError(t, err)
+			require.Equal(t, "blocked", state)
+
+			keepLimiting = false
+			id = approve()
+			resume()
+			nativePolicy(t, ctx, db, "default", provider, nativeMode("actions.send", "off"))
+			resume()
+			require.Equal(t, "2 of 3 parts delivered. Further delivery was blocked. Check the destination before resending.", message(id))
+			require.Len(t, delivered, 2)
+			require.Equal(t, 4, attempts)
 		})
 	}
 }

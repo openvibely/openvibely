@@ -339,7 +339,9 @@ func (s *ChannelStore) FinishReview(ctx context.Context, id string, result chann
 		state = "blocked"
 	}
 	message := "Channel delivery outcome: " + state
-	if len(result.Thread) > 0 {
+	if result.NextPart > 0 {
+		message = result.Progress().Report(state, result.RetryAfter > 0)
+	} else if len(result.Thread) > 0 {
 		state, message = result.ThreadReport()
 	} else if result.MediaUploadFailed {
 		message = channel.MediaUploadFailureMessage

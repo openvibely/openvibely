@@ -546,7 +546,8 @@ func (s *ChannelStore) Queue(ctx context.Context, id string, a channel.Action, d
 		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome='approved' WHERE alert_id=? AND outcome='unknown' AND expires>unixepoch()`, review)); err != nil {
 			return err
 		}
-		_, err := q.ExecContext(ctx, `UPDATE alerts SET message='Partially delivered. Queued to resume after rate limit.',updated_at=CURRENT_TIMESTAMP WHERE id=?`, review)
+		message := a.Progress.Report("retry", true)
+		_, err := q.ExecContext(ctx, `UPDATE alerts SET message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, message, review)
 		return err
 	})
 }
@@ -589,7 +590,7 @@ func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, st
 		if n, err := res.RowsAffected(); err != nil {
 			return err
 		} else if n > 0 {
-			return finishDeliveryAudit(ctx, q, id)
+			return finishDeliveryAudit(ctx, q, id, channel.Result{})
 		}
 		err = q.QueryRowContext(ctx, `UPDATE channel_deliveries SET state='sending',attempts=attempts+1,claim=?,expires=unixepoch()+? WHERE id=? AND state IN ('queued','retry') AND due<=unixepoch() RETURNING action,review_id`, claim, deliveryLeaseSeconds, id).Scan(&data, &review)
 		if err != nil && err != sql.ErrNoRows {
@@ -660,33 +661,46 @@ func (s *ChannelStore) Finish(ctx context.Context, id, claim string, result chan
 	}
 	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_deliveries SET
-			action=CASE WHEN ?>0 THEN json_set(action,'$.Resume.NextPart',?) ELSE action END,
-			state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, result.NextPart, result.NextPart, state, state, due.Unix(), id, claim)); err != nil {
+			action=CASE WHEN ?>0 THEN json_set(action,'$.Resume.NextPart',?,'$.Resume.TotalParts',?) ELSE action END,
+			state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, result.NextPart, result.NextPart, result.TotalParts, state, state, due.Unix(), id, claim)); err != nil {
 			return err
 		}
-		return finishDeliveryAudit(ctx, q, id)
+		return finishDeliveryAudit(ctx, q, id, result)
 	})
 }
 
 // Only a confirmed unsent part may reuse an approval. Preserve its original
 // expiry, reviewer and payload so Authorize rechecks them on every attempt.
-func finishDeliveryAudit(ctx context.Context, q sqlExecutor, id string) error {
+func finishDeliveryAudit(ctx context.Context, q sqlExecutor, id string, result channel.Result) error {
 	if err := syncDeliveryAudit(ctx, q, id); err != nil {
 		return err
 	}
 	var review, state, project, publication, claim string
-	if err := q.QueryRowContext(ctx, `SELECT review_id,state,project_id,coalesce(json_extract(action,'$.Resume.PublicationID'),''),coalesce(json_extract(action,'$.Resume.PublicationClaim'),'') FROM channel_deliveries WHERE id=?`, id).Scan(&review, &state, &project, &publication, &claim); err != nil {
+	var progress channel.DeliveryProgress
+	if err := q.QueryRowContext(ctx, `SELECT review_id,state,project_id,
+		coalesce(json_extract(action,'$.Resume.PublicationID'),''),coalesce(json_extract(action,'$.Resume.PublicationClaim'),''),
+		coalesce(json_extract(action,'$.Resume.NextPart'),0),coalesce(json_extract(action,'$.Resume.TotalParts'),0)
+		FROM channel_deliveries WHERE id=?`, id).Scan(&review, &state, &project, &publication, &claim, &progress.NextPart, &progress.TotalParts); err != nil {
 		return err
 	}
-	if publication != "" {
-		return finishQueuedPublication(ctx, q, project, publication, claim, state)
-	}
-	if review == "" {
+	if review == "" && publication == "" {
 		return nil
 	}
 	message := "Channel delivery outcome: " + state
+	if progress.NextPart > 0 {
+		report := state
+		if state == "blocked" && result.CanRetryDelivery() {
+			report = "exhausted"
+		}
+		message = progress.Report(report, result.RetryAfter > 0)
+	} else if state == "retry" {
+		message = "Queued for automatic retry"
+	}
+	if publication != "" {
+		return finishQueuedPublication(ctx, q, project, publication, claim, state, message)
+	}
 	if state == "retry" {
-		state, message = "approved", "Queued for automatic retry"
+		state = "approved"
 	}
 	if _, err := q.ExecContext(ctx, `UPDATE channel_reviews SET outcome=? WHERE alert_id=? AND outcome IN ('approved','unknown','pending')`, state, review); err != nil {
 		return err
