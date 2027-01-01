@@ -20,6 +20,15 @@ class HandlerCoverageTests(unittest.TestCase):
         self.directory = Path(temp.name)
         self.paths = [self.directory / f"coverage.handler-ui.{level}.out" for level in HANDLER_LEVELS]
 
+    def test_ci_requires_only_components_and_e2e(self):
+        command = ["python3", "scripts/merge_ui_coverage.py", str(self.directory), "--ci"]
+        for path in self.paths[:2]:
+            path.write_text("mode: set\nx.go:1.1,1.2 1 1\n")
+        self.assertEqual(subprocess.check_output(command, cwd=ROOT, text=True),
+                         "mode: set\nx.go:1.1,1.2 1 1\n")
+        self.paths[1].unlink()
+        self.assertNotEqual(subprocess.run(command, cwd=ROOT, capture_output=True).returncode, 0)
+
     def test_union_set_and_sum_counters_once_per_span(self):
         for mode, expected in (("set", 1), ("count", 5), ("atomic", 5)):
             with self.subTest(mode=mode):
