@@ -1,17 +1,19 @@
 """Combine the Go profiles produced by the three levels with handler tests."""
+import argparse
 from pathlib import Path
 import re
 import sys
 
 
-HANDLER_LEVELS = ("components", "e2e", "performance")
+CI_LEVELS = ("components", "e2e")
+HANDLER_LEVELS = (*CI_LEVELS, "performance")
 BLOCK = re.compile(r"(.+:\d+\.\d+,\d+\.\d+) (\d+) (\d+)")
 
 
-def merge(directory, output):
+def merge(directory, output, levels=HANDLER_LEVELS):
     mode = None
     blocks = {}
-    for level in HANDLER_LEVELS:
+    for level in levels:
         path = directory / f"coverage.handler-ui.{level}.out"
         with path.open() as profile:
             header = profile.readline().strip()
@@ -39,4 +41,8 @@ def merge(directory, output):
 
 
 if __name__ == "__main__":
-    merge(Path(sys.argv[1]), sys.stdout)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--ci", action="store_true", help="Merge only component and E2E profiles")
+    args = parser.parse_args()
+    merge(args.directory, sys.stdout, CI_LEVELS if args.ci else HANDLER_LEVELS)
