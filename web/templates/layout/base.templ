@@ -4092,6 +4092,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					--rail-width: 52px;
 					--shell-gap: 7px;
 				}
+				/* Match the visible macOS detached tab gaps: 8px above and 7px below. */
+				html[data-shell-frame][data-chrome-style="new"][data-openvibely-runtime="web"]:not([data-tab-style="attached"]) {
+					--project-titlebar-height: 47px;
+				}
+				html[data-shell-frame][data-chrome-style="new"][data-openvibely-runtime="web"]:not([data-tab-style="attached"]) #desktop-project-titlebar,
+				html[data-shell-frame][data-chrome-style="new"][data-openvibely-runtime="web"]:not([data-tab-style="attached"]) #task-list-header { padding-top: 1px; }
 				/* Compensate for macOS's 1px top window border so top-bar items align with traffic lights and balance tab padding. */
 				html[data-shell-frame][data-chrome-style="new"] #desktop-project-titlebar[data-platform="darwin"],
 				html[data-shell-frame][data-chrome-style="new"] #desktop-project-titlebar[data-platform="darwin"] #task-list-header { padding-top: 2px; }
