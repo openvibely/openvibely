@@ -379,7 +379,37 @@ func TestXToggleAndReauthorizationPreserveRestrictedOutboundTargets(t *testing.T
 		return err
 	}
 	require.ErrorIs(t, check(o, "send", "user", "78"), channel.ErrReview)
+	targets := NewChannelTargetRepo(db)
+	chatUsers := func(want ...string) {
+		t.Helper()
+		page, err := targets.ListByProjectPage(ctx, project, 10, 0)
+		require.NoError(t, err)
+		var users []string
+		for _, dest := range page {
+			if dest.TargetKind == "user" {
+				require.Equal(t, o.ConnectionID, dest.ConnectionID)
+				users = append(users, dest.TargetID)
+			}
+		}
+		require.Equal(t, want, users)
+		summary, err := targets.SummarizeByProject(ctx, project)
+		require.NoError(t, err)
+		require.Equal(t, len(want), summary.ByPlatform["x"].ByKind["user"])
+	}
+	chatUsers("77", "78")
+	picker, err := targets.ListByProject(ctx, project)
+	require.NoError(t, err)
+	require.Len(t, picker, 1)
+	require.Equal(t, "account", picker[0].TargetKind)
+	alert := &models.Alert{ProjectID: project, Metadata: map[string]any{"connection_id": o.ConnectionID, "platform": "x", "target_kind": "user", "target_id": "77", "thread_id": ""}}
+	_, err = matchingReplyTarget(ctx, db, alert)
+	require.ErrorIs(t, err, errNoReplyTarget)
 	edit([]channel.Edit{{IDs: ids, Field: "outbound.user", Op: "remove", Members: []channel.Member{removed}}})
+	chatUsers("77")
+	edit([]channel.Edit{{IDs: ids, Field: "actions.dm", Op: "mode", Mode: "off"}})
+	chatUsers()
+	edit([]channel.Edit{{IDs: ids, Field: "actions.dm", Op: "mode", Mode: "ask"}})
+	chatUsers("77")
 	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision, "disable"))
 	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision+1, "enable"))
 	checkTargets := func(stale channel.Origin) {
@@ -413,7 +443,6 @@ func TestXToggleAndReauthorizationPreserveRestrictedOutboundTargets(t *testing.T
 
 	// A verified account remains on the permissions list across reauthorization,
 	// but only a grant that can post should appear in Chat or Publish to Channel.
-	targets := NewChannelTargetRepo(db)
 	original, err := targets.ListByProject(ctx, project)
 	require.NoError(t, err)
 	require.Len(t, original, 1)

@@ -117,7 +117,7 @@ func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (m
 		t.ThreadID = thread
 	}
 	var allowed bool
-	err := c.QueryRowContext(ctx, outboundDestinationsSQL(ctx, a.ProjectID)+`
+	err := c.QueryRowContext(ctx, outboundDestinationsSQL(ctx, a.ProjectID, false)+`
         SELECT EXISTS(SELECT 1 FROM permitted WHERE connection_id=? AND platform=? AND target_kind=? AND target_id=? AND thread_id=?)`,
 		a.ProjectID, connection, platform, kind, target, t.ThreadID).Scan(&allowed)
 	if err != nil {
@@ -133,7 +133,7 @@ func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (m
 
 func publicationTarget(ctx context.Context, c sqlExecutor, project, id string) (models.ChannelTarget, error) {
 	if strings.HasPrefix(id, "outbound-") {
-		choices, err := permissionDestinations(ctx, c, project, -1, 0)
+		choices, err := permissionDestinations(ctx, c, project, false, -1, 0)
 		if err != nil {
 			return models.ChannelTarget{}, err
 		}

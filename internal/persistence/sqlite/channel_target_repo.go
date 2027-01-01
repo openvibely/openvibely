@@ -20,7 +20,7 @@ func NewChannelTargetRepo(db *sql.DB) *ChannelTargetRepo { return &ChannelTarget
 
 func (r *ChannelTargetRepo) SummarizeByProject(ctx context.Context, projectID string) (persistence.ChannelTargetProjectSummary, error) {
 	out := persistence.ChannelTargetProjectSummary{ByPlatform: map[string]persistence.ChannelTargetPlatformSummary{}}
-	rows, err := r.db.QueryContext(ctx, outboundDestinationsSQL(ctx, projectID)+`
+	rows, err := r.db.QueryContext(ctx, outboundDestinationsSQL(ctx, projectID, true)+`
     SELECT platform,target_kind,COUNT(*) FROM permitted GROUP BY platform, target_kind`, projectID)
 	if err != nil {
 		return out, fmt.Errorf("summarize channel targets: %w", err)
@@ -60,10 +60,16 @@ func (r *ChannelTargetRepo) SummarizeByProject(ctx context.Context, projectID st
 // The member array inherits independently of the action modes. Only the current
 // grant and connection revision can supply proof. Mailboxes validate addresses
 // on policy save. Sending still requires the normal live authorization checks.
-func outboundDestinationsSQL(ctx context.Context, project string) string {
+func outboundDestinationsSQL(ctx context.Context, project string, includeXDM bool) string {
+	// Only Chat supports X DMs. Exclude them from both fixed and matching publications.
+	xDM := ""
+	if includeXDM {
+		xDM = ", ('x','user')"
+	}
 	p, _ := models.PrincipalFromContext(ctx)
 	return `WITH accounts AS (
    SELECT a.project_id,c.id AS connection_id,c.provider AS platform,c.revision,a.grant_revision,
+          CASE WHEN c.credential_ref='x_grants' THEN c.config END AS x_config,
           json_extract(r.rules,'$.""') AS defaults, own.value AS overrides
    FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
    JOIN project_organizations o ON o.project_id=a.project_id AND o.org_id=c.org_id
@@ -75,9 +81,8 @@ func outboundDestinationsSQL(ctx context.Context, project string) string {
    AND (c.provider<>'x' OR c.credential_ref<>'x_grants' OR (
      EXISTS (SELECT 1 FROM x_grants g WHERE g.connection=c.id AND length(g.sealed)>0)
      AND json_valid(c.config) AND json_extract(c.config,'$.AutomationConsent')=1
-     AND EXISTS (SELECT 1 FROM json_each(c.config,'$.Scopes') WHERE value='tweet.write')
    ))
- ), kinds(platform,target_kind) AS (VALUES ('telegram','chat'), ('email','email'), ('x','account'),
+ ), kinds(platform,target_kind) AS (VALUES ('telegram','chat'), ('email','email'), ('x','account')` + xDM + `,
      ('slack','channel'), ('slack','user'), ('discord','channel'), ('discord','user')),
  members AS (
    SELECT a.*, k.target_kind, json_extract(m.value,'$.id') AS address
@@ -86,6 +91,12 @@ func outboundDestinationsSQL(ctx context.Context, project string) string {
                            json_extract(defaults,'$."outbound.'||k.target_kind||'".members'))) m
    WHERE coalesce(nullif(json_extract(overrides,'$."actions.send".mode'),''),json_extract(defaults,'$."actions.send".mode')) IN ('allow','ask')
    AND (k.target_kind<>'user' OR coalesce(nullif(json_extract(overrides,'$."actions.dm".mode'),''),json_extract(defaults,'$."actions.dm".mode')) IN ('allow','ask'))
+   AND (a.platform<>'x' OR CASE k.target_kind
+     WHEN 'account' THEN a.x_config IS NULL OR EXISTS (SELECT 1 FROM json_each(a.x_config,'$.Scopes') WHERE value='tweet.write')
+     WHEN 'user' THEN EXISTS (SELECT 1 FROM json_each(a.x_config,'$.Scopes') WHERE value='dm.read')
+                  AND EXISTS (SELECT 1 FROM json_each(a.x_config,'$.Scopes') WHERE value='dm.write')
+                  AND EXISTS (SELECT 1 FROM json_each(a.x_config,'$.DMOptIn') WHERE value=json_extract(m.value,'$.id'))
+   END)
  ), permitted AS (
    SELECT project_id,connection_id,platform,target_kind,
      CASE WHEN platform='telegram' AND instr(address,':')>0 THEN substr(address,1,instr(address,':')-1) ELSE address END AS target_id,
@@ -101,9 +112,8 @@ func outboundDestinationID(t models.ChannelTarget) string {
 	return fmt.Sprintf("outbound-%x", sha256.Sum256([]byte(strings.Join([]string{t.ProjectID, t.ConnectionID, t.Platform, t.TargetKind, t.TargetID, t.ThreadID}, "\x00"))))
 }
 
-// Pin an automation to a project, sending connection and exact destination.
-func permissionDestinations(ctx context.Context, q sqlExecutor, project string, limit, offset int) ([]models.ChannelTarget, error) {
-	rows, err := q.QueryContext(ctx, outboundDestinationsSQL(ctx, project)+`SELECT project_id,connection_id,platform,target_kind,target_id,thread_id
+func permissionDestinations(ctx context.Context, q sqlExecutor, project string, includeXDM bool, limit, offset int) ([]models.ChannelTarget, error) {
+	rows, err := q.QueryContext(ctx, outboundDestinationsSQL(ctx, project, includeXDM)+`SELECT project_id,connection_id,platform,target_kind,target_id,thread_id
  FROM permitted ORDER BY platform,connection_id,target_kind,target_id,thread_id LIMIT ? OFFSET ?`, project, limit, offset)
 	if err != nil {
 		return nil, err
@@ -122,14 +132,14 @@ func permissionDestinations(ctx context.Context, q sqlExecutor, project string, 
 }
 
 func (r *ChannelTargetRepo) ListByProject(ctx context.Context, projectID string) ([]models.ChannelTarget, error) {
-	return permissionDestinations(ctx, r.db, projectID, -1, 0)
+	return permissionDestinations(ctx, r.db, projectID, false, -1, 0)
 }
 
 func (r *ChannelTargetRepo) ListByProjectPage(ctx context.Context, projectID string, limit, offset int) ([]models.ChannelTarget, error) {
 	if limit <= 0 {
 		return []models.ChannelTarget{}, nil
 	}
-	return permissionDestinations(ctx, r.db, projectID, limit, max(offset, 0))
+	return permissionDestinations(ctx, r.db, projectID, true, limit, max(offset, 0))
 }
 
 func (r *ChannelTargetRepo) RecordSend(ctx context.Context, send models.ChannelMessageSend) error {
