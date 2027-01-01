@@ -126,15 +126,12 @@ func openingCodeFence(line string) (byte, int, bool) {
 		i++
 	}
 	content := trimMarkdownListMarker(line[i:])
-	j := 0
-	for j < len(content) && j < 3 && content[j] == ' ' {
-		j++
-	}
-	if j >= len(content) || (content[j] != '`' && content[j] != '~') {
+	if len(content) == 0 || (content[0] != '`' && content[0] != '~') {
 		return 0, 0, false
 	}
-	char := content[j]
-	start := j
+	char := content[0]
+	start := 0
+	j := 0
 	for j < len(content) && content[j] == char {
 		j++
 	}
