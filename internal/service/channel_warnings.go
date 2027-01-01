@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/applog"
@@ -50,21 +51,28 @@ func (r *ChannelMessageRouter) accountHealth(ctx context.Context, providers map[
 	return out
 }
 
-func (h accountHealth) warning(kind string) models.ConnectionWarning {
+func (h accountHealth) warning(kinds ...string) models.ConnectionWarning {
 	if h.x.Reconnect {
 		return models.ConnectionWarning{Status: "Reconnect required", Unavailable: true}
 	}
 	if h.live.State == "authentication_failed" {
 		return models.ConnectionWarning{Status: ConnectionHealthLabel(h.live), Unavailable: true}
 	}
-	limited := len(h.x.Limited) > 0
-	switch kind {
-	case "account":
-		limited = h.x.Limited["POST /tweets"]
-	case "user":
-		limited = h.x.Limited["POST /dm_conversations/with/:id/messages"]
+	// Only account-wide views include limits on reading X activity.
+	accountLimited := len(kinds) == 0 && len(h.x.Limited) > 0
+	posts := slices.Contains(kinds, "account") && h.x.Limited["POST /tweets"]
+	dms := slices.Contains(kinds, "user") && h.x.Limited["POST /dm_conversations/with/:id/messages"]
+	if len(kinds) > 1 {
+		switch {
+		case posts && dms:
+			return models.ConnectionWarning{Status: "Posts and DMs rate limited"}
+		case posts:
+			return models.ConnectionWarning{Status: "Posts rate limited"}
+		case dms:
+			return models.ConnectionWarning{Status: "DMs rate limited"}
+		}
 	}
-	if limited || h.live.RateLimited {
+	if accountLimited || posts || dms || h.live.RateLimited {
 		return models.ConnectionWarning{Status: "Rate limited"}
 	}
 	if h.live.State == "starting" && h.live.Retries == 0 {
@@ -77,7 +85,7 @@ func (h accountHealth) warning(kind string) models.ConnectionWarning {
 func (r *ChannelMessageRouter) ConnectionWarnings(ctx context.Context, providers map[string]string) map[string]models.ConnectionWarning {
 	out := make(map[string]models.ConnectionWarning)
 	for id, h := range r.accountHealth(ctx, providers) {
-		if w := h.warning(""); w.Status != "" {
+		if w := h.warning(); w.Status != "" {
 			out[id] = w
 		}
 	}
@@ -99,11 +107,7 @@ func (r *ChannelMessageRouter) annotateDestinations(ctx context.Context, targets
 	}
 	health := r.accountHealth(ctx, providers)
 	for i, a := range accounts {
-		kind := ""
-		if len(a.AllowAllKinds) == 1 {
-			kind = a.AllowAllKinds[0]
-		}
-		accounts[i].ConnectionWarning = health[a.ConnectionID].warning(kind)
+		accounts[i].ConnectionWarning = health[a.ConnectionID].warning(a.AllowAllKinds...)
 	}
 	for i, t := range targets {
 		targets[i].Warning = health[t.ConnectionID].warning(t.TargetKind)
