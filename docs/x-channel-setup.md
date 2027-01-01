@@ -180,6 +180,8 @@ If a subscription remains, disconnect refreshes expired access before attempting
 
 ## Legacy migration
 
-X requires OAuth 2.0 for both sending and receiving. Legacy OAuth 1.0a credentials are no longer used. For a single-project default-organization installation, include `Migrate: true` in a fresh OAuth 2.0 authorization for the **same numeric account**. The server preserves historical tasks and cursor data, imports identifiable completed receipts and rebinds compatible `me` aliases. Shared or mismatched installations require explicit account and target setup. Check aliases, schedules, pending work and sender permissions after migration. The old tokens are never converted. Retire them in X once verified.
+X requires OAuth 2.0 for both sending and receiving. Legacy OAuth 1.0a credentials are no longer used. For a single-project default-organization installation, include `Migrate: true` in a fresh OAuth 2.0 authorization for the **same numeric account**. The server preserves historical tasks and cursor data and imports identifiable completed receipts. Shared or mismatched installations require explicit account setup. The old tokens are never converted. Retire them in X once verified.
+
+After migration, review sender permissions, pending work and schedules. Check **Channels → Permissions → Outbound** and use `send_message` with `action=list` to find the sending `connection_id`. Update scheduled prompts to specify that connection and an explicit destination, such as `x:me` for a public post or `x:user:USER_ID` for a DM.
 
 See [personal accounts without developer credentials](x-personal-account-feasibility.md) for the separate access question.
