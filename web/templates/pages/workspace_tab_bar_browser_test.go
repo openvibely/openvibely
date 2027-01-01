@@ -1048,6 +1048,9 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			require.Equal(t, "true", b.evaluate(`String(openVibelyTaskTabs.snapshot().selected==='task:left' && originalPanes.every(p=>p.offsetWidth>0) &&
 				openVibelyTaskWorkspaces.current()===taskWorkspaceFor(originalPanes.find(p=>p.dataset.taskId==='right')) &&
 				new URLSearchParams(location.search).get('project_id')==='`+currentProject+`')`))
+			b.click(`[data-task-pane][data-task-id=right] [id^=task-back-btn]`)
+			b.waitFor("Tasks breadcrumb opens the board", `String(!!document.querySelector('[data-project-page]') && !location.search.includes('workspace_tab'))`, "true")
+			require.Equal(t, currentProject, b.evaluate(`new URLSearchParams(location.search).get('project_id')`))
 			return
 		}
 		if rapidSwitch || deletedSide == "failed-switch" {

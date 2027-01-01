@@ -259,11 +259,21 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const link = event.target.closest(':is(#task-back-btn,[id^=task-back-btn--]), :is(#task-automations-back-btn,[id^=task-automations-back-btn--]), [data-automation-breadcrumb] a, [data-workspace-list-return]');
                         if (!link) return;
                         const url = new URL(link.href, location.href);
-                        if (url.origin !== location.origin || !window.openVibelyIsAggregateProject(url.searchParams.get('project_id')) || !['/tasks', '/automations'].includes(url.pathname)) return;
-                        const saved = savedAllProjectsList(url.pathname, url.searchParams.get('project_id'));
-                        if (!saved) return;
-                        link.href = saved;
-                        link.setAttribute('hx-get', saved);
+                        if (url.origin !== location.origin || !['/tasks', '/automations'].includes(url.pathname)) return;
+                        let scope = url.searchParams.get('project_id');
+                        // Retained task panes can still link to a single machine after
+                        // the sidebar has grouped local and remote repository copies.
+                        const owner = link.closest('#task-detail-content, [data-task-pane]')?.dataset.projectId;
+                        if (owner && url.pathname === '/tasks') {
+                            scope = window.openVibelyProjectInScope(owner, sel.value) ? sel.value :
+                                window.openVibelyProjectPage(window.openVibelyProjectTab(owner));
+                        }
+                        const saved = window.openVibelyIsAggregateProject(scope) && savedAllProjectsList(url.pathname, scope);
+                        if (!saved && scope === url.searchParams.get('project_id')) return;
+                        url.searchParams.set('project_id', scope);
+                        const destination = saved || url.pathname + url.search + url.hash;
+                        link.href = destination;
+                        link.setAttribute('hx-get', destination);
                         htmx.process(link);
                     }, true);
 					function rememberProjectLocation() {
