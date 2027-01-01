@@ -2146,7 +2146,7 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 			require.Equal(t, 1, result.Webhooks.Total)
 			require.Equal(t, 1, result.Webhooks.Active)
 			require.True(t, result.OutboundTargets.Configured)
-			require.True(t, result.OutboundTargets.ExplicitAllowed)
+			require.False(t, result.OutboundTargets.ExplicitAllowed, "only the listed Slack destination is permitted")
 			require.True(t, result.OutboundTargets.MessagingAvailable)
 			require.Equal(t, 1, result.OutboundTargets.Total)
 			require.Equal(t, 1, result.OutboundTargets.ByPlatform["slack"].Total)
@@ -2154,6 +2154,37 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 			require.NotContains(t, out, `"named":`)
 		})
 	}
+}
+
+func TestListChannelsAllowAllWithoutListedDestinations(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	db := env.ChannelConnections
+	c := channel.Connection{ID: "bot", Provider: "slack", Scope: "fixture", Account: "bot", OwnerKind: "organization", OwnerID: models.DefaultOrgID, CredentialRef: "fixture", Enabled: true}
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, "default", c.ID, true, false, 0))
+	list := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
+		ProjectID: "default", ChannelTargets: env.ChannelTargets, SettingsRepo: env.Settings,
+	})["list_channels"]
+	check := func(want bool, edits ...channel.Edit) {
+		t.Helper()
+		nativePolicy(t, ctx, db, "default", "slack", edits...)
+		out, err := list(ctx, json.RawMessage(`{}`))
+		require.NoError(t, err)
+		var result channelStatusActionResponse
+		require.NoError(t, json.Unmarshal([]byte(out), &result))
+		require.Zero(t, result.OutboundTargets.Total)
+		require.Equal(t, want, result.OutboundTargets.MessagingAvailable)
+		require.Equal(t, want, result.OutboundTargets.ExplicitUnsavedTargetsAllowed)
+	}
+	check(false, nativeMode("actions.send", "allow"), nativeMode("outbound.channel", "list"))
+	check(true, nativeMode("outbound.channel", "all"))
+	check(true, nativeMode("actions.send", "ask"))
+	check(false, channel.Edit{IDs: []string{c.ID}, Field: "outbound.channel", Op: "mode", Mode: "list"})
+	check(false, nativeMode("outbound.user", "all"))
+	check(true, nativeMode("actions.dm", "ask"))
+	require.NoError(t, env.Settings.Set(ctx, SendMessageAllowExplicitTargetsSetting+":default", "true"))
+	check(false, channel.Edit{IDs: []string{c.ID}, Field: "actions.send", Op: "mode", Mode: "off"})
 }
 
 func TestChannelServiceListChannelsUsesTargetSummaryStore(t *testing.T) {
