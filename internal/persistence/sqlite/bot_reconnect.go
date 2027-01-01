@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"reflect"
 
@@ -9,6 +10,36 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
+
+// SaveBotLabels leaves the credential revision, lease and verified destinations
+// intact. A simultaneous project grant edit needs the normal full save instead.
+func (s *ChannelStore) SaveBotLabels(ctx context.Context, project string, c channel.Connection, a channel.Assignment, previousName string) (bool, error) {
+	var saved bool
+	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		if err := authorizeChannelOwner(ctx, q, c.OwnerKind, c.OwnerID, project); err != nil {
+			return err
+		}
+		if project != "" {
+			var current channel.Assignment
+			err := q.QueryRowContext(ctx, `SELECT active,is_default,revision FROM channel_assignments WHERE project_id=? AND connection_id=?`, project, c.ID).Scan(&current.Active, &current.Default, &current.Revision)
+			if err != nil && err != sql.ErrNoRows {
+				return err
+			}
+			if current != a {
+				return nil
+			}
+		}
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET display_name=?,bot_username=?
+			WHERE id=? AND revision=? AND display_name=? AND provider=? AND scope=? AND account=?
+			AND owner_kind=? AND owner_id=? AND credential_ref='channel_bots' AND legacy=0 AND org_id=`+memberOrgSQL(ctx),
+			c.DisplayName, c.BotUsername, c.ID, c.Revision, previousName, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID)); err != nil {
+			return err
+		}
+		saved = true
+		return nil
+	})
+	return saved, err
+}
 
 // Only the current runtime may refresh a verified name without a configuration edit.
 func (s *ChannelStore) RefreshBotUsername(ctx context.Context, c channel.Connection) error {

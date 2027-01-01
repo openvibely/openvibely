@@ -197,12 +197,17 @@ func TestBotInstallations(t *testing.T) {
 			require.Error(t, r.ManageNative(ctx, project, op))
 			ready(o.ConnectionID)
 			op.BotValues[token] = ""
+			generation := m.Status(op.ID, 0).Generation
 			op.Installation = "Renamed"
 			require.NoError(t, r.ManageNative(ctx, project, op))
 			ready(o.ConnectionID)
-			op.Revision++
-			op.Assignment, err = db.Assignment(ctx, project, op.ID)
+			renamed, err := db.Resolve(ctx, project, provider, op.ID)
 			require.NoError(t, err)
+			require.Equal(t, o.Revision, renamed.Revision)
+			require.Equal(t, generation, m.Status(op.ID, 0).Generation)
+			grant, err := db.Assignment(ctx, project, op.ID)
+			require.NoError(t, err)
+			require.Equal(t, op.Assignment, grant)
 			field := "inbound." + kind
 			blocked := map[string]string{"slack": "C404", "discord": "404", "telegram": "-404"}[provider]
 			first, next := destination+"1", destination+"2"

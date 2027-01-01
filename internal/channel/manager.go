@@ -42,6 +42,9 @@ type slot struct {
 	inflight   sync.WaitGroup
 	lease      string
 
+	// A rename updates future alerts without mutating the running connection.
+	displayName string
+
 	// A bot may still receive events while its provider is throttling sends.
 	sendLimitedUntil time.Time
 }
@@ -200,23 +203,29 @@ func (m *Manager) Reconnect(id string) error {
 	if m.closed || s == nil || !s.conn.Enabled || s.ctx.Err() != nil {
 		return ErrUnavailable
 	}
-	m.start(s.conn, true)
+	c := s.conn
+	c.DisplayName = s.displayName
+	m.start(c, true)
 	return nil
 }
 func (m *Manager) start(c Connection, force bool) {
 	var wait chan struct{}
 	if old := m.slots[c.ID]; old != nil {
-		// A username learned at startup is display metadata, not a runtime change.
+		// Changing bot labels leaves the running listener and its lease intact.
 		previous := old.conn
 		previous.BotUsername = c.BotUsername
+		if c.CredentialRef == "channel_bots" {
+			previous.DisplayName = c.DisplayName
+		}
 		if previous == c && !force && old.ctx.Err() == nil {
+			old.displayName = c.DisplayName
 			return
 		}
 		old.stop()
 		wait = old.done
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &slot{conn: c, ctx: ctx, stop: cancel, done: make(chan struct{}), health: Health{State: "starting"}}
+	s := &slot{conn: c, displayName: c.DisplayName, ctx: ctx, stop: cancel, done: make(chan struct{}), health: Health{State: "starting"}}
 	m.slots[c.ID] = s
 	f := m.factories[c.Provider]
 	go func() {
@@ -307,9 +316,11 @@ func (m *Manager) loop(s *slot, f Factory) {
 		if errors.Is(err, ErrAuthentication) {
 			s.health.State = "authentication_failed"
 			notify := m.onAuthentication
+			c := s.conn
+			c.DisplayName = s.displayName
 			m.mu.Unlock()
 			if notify != nil {
-				notify(s.ctx, s.conn, true)
+				notify(s.ctx, c, true)
 			}
 			return
 		}
