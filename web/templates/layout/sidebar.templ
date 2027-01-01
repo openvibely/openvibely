@@ -1092,8 +1092,15 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						// applying DaisyUI's visual .active state, which makes old nav targets
 						// flash as selected during HTMX navigation.
 					(function() {
+						function displayedPath() {
+							const url = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href);
+							// Task tabs share the list's path but are a different navigation destination.
+							if (url.pathname === '/tasks' && url.searchParams.has('workspace_tab')) return null;
+							return url.pathname;
+						}
+
 						function syncSidebarActiveNavigation() {
-							var currentPath = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href).pathname;
+							var currentPath = displayedPath();
 							document.querySelectorAll('[data-nav-base], [data-sidebar-path]').forEach(function(link) {
 								var base = link.getAttribute('data-nav-base') || link.getAttribute('data-sidebar-path');
                                 var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|providers|agents|skills|channels|workers|settings\/workers|settings\/computer|settings\/updates|settings\/server|settings\/plugin-pages)(\/|$)/.test(currentPath));
@@ -1112,7 +1119,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							document.body.addEventListener(eventName, syncSidebarActiveNavigation);
 						});
 						window.addEventListener('popstate', syncSidebarActiveNavigation);
-					})();
+						window.addEventListener('openvibely-task-tab-selection', syncSidebarActiveNavigation);
 
 					// Prevent re-navigation when clicking the nav link for the current page.
 				// Without this, clicking e.g. "Chat" while already on /chat triggers a
@@ -1122,13 +1129,6 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				// Also aborts in-flight HTMX polling requests within main-content when
 				// navigating away, preventing expensive morph operations (e.g. thread
 				// view's every-3s morph:outerHTML) from blocking sidebar navigation.
-					(function() {
-						function displayedPath() {
-							const url = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href);
-							// Task tabs share the list's path but are a different navigation destination.
-							if (url.pathname === '/tasks' && url.searchParams.has('workspace_tab')) return null;
-							return url.pathname;
-						}
 						function closeMobileDrawer() {						var sidebarToggle = document.getElementById('sidebar-toggle');
 						if (sidebarToggle) sidebarToggle.checked = false;
 					}

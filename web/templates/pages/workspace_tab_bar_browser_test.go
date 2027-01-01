@@ -2609,17 +2609,21 @@ openVibelyLive.computer=(project,task,...args)=>{
 			return
 		}
 		if deletedSide == "tasks-link" {
+			const tasksSelected = `String(document.querySelector('a[data-nav-base="/tasks"]').getAttribute("aria-current") === "page")`
 			drag(`[data-task-list-row=left]`, `#main-content`)
 			for _, count := range []string{"1", "2"} {
 				if count == "2" {
 					drag(`[data-task-list-row=right]`, `#main-content`)
 				}
 				b.waitFor("task panes mounted", `String(document.querySelectorAll('[data-task-pane]').length)`, count)
+				b.waitFor("Tasks deselected in task view", tasksSelected, "false")
 				b.evaluate(`document.querySelector('a[data-nav-base="/tasks"]').click();'return to list'`)
 				b.waitFor("Tasks opens the list", `String(!!document.querySelector('[data-project-page]') && !location.search.includes('workspace_tab') && !document.querySelector('[data-task-pane]'))`, "true")
+				b.waitFor("Tasks selected on the board", tasksSelected, "true")
 				b.waitFor("task tabs retained", `String(document.querySelectorAll('[data-close-workspace-task]').length)`, count)
 				b.evaluate(`document.querySelector('[data-workspace-tab]').click();'reopen tab'`)
 				b.waitFor("reopened conversations", `String(document.querySelectorAll('[data-task-pane]').length)`, count)
+				b.waitFor("Tasks deselected after reopening", tasksSelected, "false")
 			}
 			// Simulate a location saved by an older version for the other project.
 			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2&workspace_tab=task:left&workspace_task=left&task_project=p1');document.querySelector('[data-project-tab=p2]').click();'switch project'`)
