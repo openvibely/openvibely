@@ -105,6 +105,9 @@ func ExecuteXTool(ctx context.Context, r *ChannelMessageRouter, project, name st
 			_, report := result.ThreadReport()
 			return "", errors.New(report)
 		}
+		if message := result.RejectionMessage(); message != "" {
+			return "", errors.New(message)
+		}
 		return "", errors.New("X operation blocked or unconfirmed. Check X before repeating a write")
 	}
 	if len(result.Data) > 0 {
@@ -354,7 +357,13 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			} else if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w, "") != nil {
 				result.Blocked = false
 			} else if len(result.Thread) == 0 {
-				return xSendFailure(ctx, a, err)
+				failure := xSendFailure(ctx, a, err)
+				// Only a refused post gets a rejection message. Keep throttles on their existing retry path.
+				var retry channel.RetryAfter
+				if attempted && path == "/tweets" && !errors.As(err, &retry) {
+					failure.RejectedBy = "x"
+				}
+				return failure
 			}
 			return result
 		}

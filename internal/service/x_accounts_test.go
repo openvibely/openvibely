@@ -469,7 +469,10 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.True(t, send(second, " UNCERTAIN ").OK)
 	req := SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "rejected", OperationID: "retry-1"}
 	rejectNext.Store(true)
-	require.False(t, router.Send(ctx, p.ID, req).OK)
+	postRejection := router.Send(ctx, p.ID, req)
+	require.False(t, postRejection.OK || postRejection.Queued)
+	require.True(t, postRejection.SafeToRetry)
+	require.Equal(t, "Message rejected by X.", postRejection.Error)
 	require.True(t, router.Send(ctx, p.ID, req).OK)
 	require.True(t, router.Send(ctx, p.ID, req).OK)
 	require.Len(t, api.Writes, 10)
@@ -549,6 +552,10 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Equal(t, []string{"11:lost media post response"}, api.Writes[beforeUpload+1:])
 
 	thanks := channel.Action{Origin: a, Kind: "account", Operation: "reply", Target: a.Conversation, Thread: a.Parent, Body: "Thanks"}
+	rejectNext.Store(true)
+	require.True(t, router.sendBound(ctx, thanks, nil).PendingReview)
+	approveWithMessage("Message rejected by X.")
+	require.False(t, rejectNext.Load())
 	losePostResponse.Store(true)
 	require.True(t, router.sendBound(ctx, thanks, nil).PendingReview)
 	approveWithMessage("Channel delivery outcome: unknown")
@@ -574,6 +581,11 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	dm.Message += "!"
 	require.Contains(t, router.Send(ctx, p.ID, dm).Error, "10,000 characters")
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "timeline"}).OK)
+	quote, err := json.Marshal(XAction{Connection: first, Operation: "quote", Text: "quote", Post: "101", User: "77"})
+	require.NoError(t, err)
+	rejectNext.Store(true)
+	_, err = ExecuteXTool(ctx, router, p.ID, "x_post_action", quote)
+	require.EqualError(t, err, "Message rejected by X.")
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "quote", Text: "quote", Post: "101", User: "77"}).OK)
 	require.NotEqual(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: first, Target: "x:user:88", Message: "no opt-in"}).Error)
 	setSendMode := func(mode string) {
