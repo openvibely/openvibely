@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestBrowserFunctional_ChatToolBackticksStayWithinBoundaries(t *testing.T) {
+func TestBrowserComponent_ChatToolBackticksStayWithinBoundaries(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const response = stream, tick = String.fromCharCode(96);
   // A truncated command preview leaves an unmatched backtick. Previously it
@@ -40,7 +40,7 @@ func TestBrowserFunctional_ChatToolBackticksStayWithinBoundaries(t *testing.T) {
 `)
 }
 
-func TestBrowserFunctional_ToolMetadataAndPartialOutputStayLiteral(t *testing.T) {
+func TestBrowserComponent_ToolMetadataAndPartialOutputStayLiteral(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const tick = String.fromCharCode(96), response = stream;
  for (const prefix of ['', 'long transcript prose '.repeat(4000)+'\n']) {
@@ -68,7 +68,7 @@ func TestBrowserFunctional_ToolMetadataAndPartialOutputStayLiteral(t *testing.T)
  `)
 }
 
-func TestBrowserFunctional_PendingToolDetectionPreservesLaterThinking(t *testing.T) {
+func TestBrowserComponent_PendingToolDetectionPreservesLaterThinking(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const tick = String.fromCharCode(96);
  const cases = [
@@ -92,7 +92,7 @@ func TestBrowserFunctional_PendingToolDetectionPreservesLaterThinking(t *testing
  `)
 }
 
-func TestBrowserFunctional_PartialToolQuotesCannotHideRealCalls(t *testing.T) {
+func TestBrowserComponent_PartialToolQuotesCannotHideRealCalls(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const tick=String.fromCharCode(96);
  const text='Narration '+tick+'unfinished\n[Using tool: bash]\n[Tool bash done]\noutput closes '+tick+'\n[Using tool: read_file]\n';
@@ -127,7 +127,7 @@ func TestBrowserPerformance_QuotedToolExamplesUseBoundedScans(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_ToolDisplayNamesAndShellInputRows(t *testing.T) {
+func TestBrowserComponent_ToolDisplayNamesAndShellInputRows(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  for (const sample of [
   {name:'shell', result:'shell', label:'Shell'},
@@ -173,7 +173,7 @@ func TestBrowserFunctional_ToolDisplayNamesAndShellInputRows(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_NestedToolOutputStaysInCard(t *testing.T) {
+func TestBrowserComponent_NestedToolOutputStaysInCard(t *testing.T) {
 	output := "[Using tool: skill_view]\n[Tool skill_view done]\npending\n[/Tool]\nErrorMessage: TokensUsed:0\n--- FAIL: TestToolInputResumeUsesPersistedProviderTranscript\n源码 🐚"
 	raw, _ := json.Marshal(output)
 	encoded, _ := json.Marshal(tooloutput.Encode(output))
@@ -216,7 +216,7 @@ func TestBrowserFunctional_NestedToolOutputStaysInCard(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_ToolGeometryStableAcrossLiveAndSavedRendering(t *testing.T) {
+func TestBrowserComponent_ToolGeometryStableAcrossLiveAndSavedRendering(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const text = '[Using tool: shell | echo example]\n[Tool shell done]\n' + 'output line\n'.repeat(8) + '[/Tool]\nDone.';
  const sizes = [];
@@ -236,7 +236,7 @@ func TestBrowserFunctional_ToolGeometryStableAcrossLiveAndSavedRendering(t *test
  `)
 }
 
-func TestBrowserFunctional_ActivitySpacingStableAcrossLiveAndVirtualRows(t *testing.T) {
+func TestBrowserComponent_ActivitySpacingStableAcrossLiveAndVirtualRows(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');messages.style.height='3000px';
  const text='Intro.\n\n[Using tool: read_file | a.go]\n[Tool read_file done]\n'+'line\n'.repeat(8)+'[/Tool]\n[Thinking]\nhmm\n[/Thinking]\n[Using tool: process | x]\n[Tool process done]\nstatus\n[/Tool]\n[Using tool: shell | rg x]\n[Tool shell done]\nout\n[/Tool]\nDone.\n';

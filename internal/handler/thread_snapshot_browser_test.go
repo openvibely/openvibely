@@ -18,7 +18,7 @@ import (
 
 // Use the production snapshot owner with a controlled transport. No rendering is
 // mounted: background output, retention and view lifetimes must be independent.
-func TestBrowserFunctional_ThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
+func TestBrowserComponent_ThreadSnapshotsBackgroundLifecycleInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

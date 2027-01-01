@@ -36,7 +36,7 @@ func TestTaskChangeActivity_PreservesComposerHeightCSS(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_TaskChangeActivity_DoesNotExpandComposerHeight(t *testing.T) {
+func TestBrowserComponent_TaskChangeActivity_DoesNotExpandComposerHeight(t *testing.T) {
 	chrome := testChromePath(t)
 
 	var baseHTML bytes.Buffer

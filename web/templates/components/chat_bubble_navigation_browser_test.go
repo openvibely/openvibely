@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestBrowserFunctional_ChatBubbleNavigation(t *testing.T) {
+func TestBrowserComponent_ChatBubbleNavigation(t *testing.T) {
 	chrome := testChromePath(t)
 	var script bytes.Buffer
 	if err := ChatAutoScrollScript().Render(context.Background(), &script); err != nil {

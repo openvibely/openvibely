@@ -2,7 +2,7 @@ package components
 
 import "testing"
 
-func TestBrowserFunctional_SelectAllResumesVirtualization(t *testing.T) {
+func TestBrowserComponent_SelectAllResumesVirtualization(t *testing.T) {
 	for _, id := range []string{"chat-messages", "task-thread-messages"} {
 		for _, modifier := range []string{"metaKey", "ctrlKey"} {
 			t.Run(id+"/"+modifier, func(t *testing.T) {
@@ -38,7 +38,7 @@ func TestBrowserFunctional_SelectAllResumesVirtualization(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_VirtualSelectionPinsAndCopy(t *testing.T) {
+func TestBrowserComponent_VirtualSelectionPinsAndCopy(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const box=document.getElementById('messages');box.dataset.chatTranscript='';box.style.width='600px';
  // Reserve the scrollbar before measuring models so 100px rows keep their width and height estimates.
@@ -110,7 +110,7 @@ func TestBrowserFunctional_VirtualSelectionPinsAndCopy(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_VirtualSelectionRendererCopy(t *testing.T) {
+func TestBrowserComponent_VirtualSelectionRendererCopy(t *testing.T) {
 	for _, mode := range []string{"full", "compact"} {
 		t.Run(mode, func(t *testing.T) {
 			runIncrementalChatBrowser(t, `

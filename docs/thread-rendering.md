@@ -55,6 +55,6 @@ Browser coverage exercises cached display before a delayed response, authoritati
 
 ```sh
 go test ./web/templates/pages -run 'TestBrowserFunctional_(ThreadCacheAndVirtualRows|TaskThreadNavigationScrollState|ChatNavigationStateAndActiveStream)InChrome' -count=1
-go test ./web/templates/components -run 'TestBrowserFunctional_(LazyTranscript|VirtualizedCompletedTranscript|TranscriptScrollCoordinatorInChrome|IncrementalChatRendering|EarlierPrependPreservesMovingReader|EarlierLoaderContinuousUpwardInput)' -count=1
+go test ./web/templates/components -run '^TestBrowserPerformance_LazyTranscriptFirstPaint$|^TestBrowserComponent_(LazyTranscript|VirtualizedCompletedTranscript|TranscriptScrollCoordinatorInChrome|IncrementalChatRendering|EarlierPrependPreservesMovingReader|EarlierLoaderContinuousUpwardInput)' -count=1
 go test ./internal/handler -run '^TestTask(LazyCachedNavigationInChrome|CachedNavigationRefreshInChrome)$' -count=1
 ```

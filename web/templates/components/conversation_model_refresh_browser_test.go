@@ -14,7 +14,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
+func TestBrowserComponent_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 	chrome := testChromePath(t)
 	for _, scope := range []string{"chat-provider-update", "task-provider-update", "chat", "task", "page-side-chat", "chat-fallback", "task-fallback", "chat-pending-fallback", "task-pending-fallback", "chat-late-pending-fallback", "task-late-pending-fallback"} {
 		t.Run(scope, func(t *testing.T) {
