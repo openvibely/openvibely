@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBrowserFunctional_ComputerChromeConsentAcrossProfilesInPanel(t *testing.T) {
+func TestBrowserComponent_ComputerChromeConsentAcrossProfilesInPanel(t *testing.T) {
 	for _, expanded := range []bool{false, true} {
 		t.Run(fmt.Sprintf("expanded=%t", expanded), func(t *testing.T) { testComputerChromeConsent(t, expanded) })
 	}
@@ -192,7 +192,7 @@ func testComputerChromeConsent(t *testing.T, expanded bool) {
 	}
 }
 
-func TestBrowserFunctional_ComputerManualChromeConsentAcrossProfilesInPanel(t *testing.T) {
+func TestBrowserComponent_ComputerManualChromeConsentAcrossProfilesInPanel(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -316,7 +316,7 @@ func TestBrowserFunctional_ComputerManualChromeConsentAcrossProfilesInPanel(t *t
 	}
 }
 
-func TestBrowserFunctional_ComputerChromeImportVisibility(t *testing.T) {
+func TestBrowserComponent_ComputerChromeImportVisibility(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" {
 		t.Skip("Chrome not installed")

@@ -20,11 +20,11 @@ import (
 
 // Mount the real diff components and fetch real chunk markup for both owners.
 // Exercise controls through their DOM handlers, including a hidden first pane.
-func TestBrowserFunctional_DiffPaneIsolation(t *testing.T) {
+func TestBrowserComponent_DiffPaneIsolation(t *testing.T) {
 	runDiffPanesBrowser(t, false)
 }
 
-func TestBrowserFunctional_DiffReviewProjectOwnership(t *testing.T) {
+func TestBrowserComponent_DiffReviewProjectOwnership(t *testing.T) {
 	runDiffPanesBrowser(t, true)
 }
 

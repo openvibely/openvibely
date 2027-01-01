@@ -113,7 +113,7 @@ frameless viewport for this test and leaves the scrolling host's defaults intact
 For a quicker check in Chrome on the current OS:
 
 ```sh
-go test ./internal/handler -run '^TestBrowserFunctional_DesktopTaskListAlignmentInChrome$' -count=1 -timeout 240s
+go test ./internal/handler -run '^TestBrowserComponent_DesktopTaskListAlignmentInChrome$' -count=1 -timeout 240s
 ```
 
 ## Visible host and streaming memory measurements (macOS)

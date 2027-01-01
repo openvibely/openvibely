@@ -976,7 +976,7 @@ func TestCardPaginationAlertsAndWebhooksStayProjectScoped(t *testing.T) {
 	require.NotContains(t, webhooks.Body.String(), "Foreign webhook")
 }
 
-func TestBrowserFunctional_CardPaginationProductionBrowserLoadsSequentialPagesAndResetsSearch(t *testing.T) {
+func TestBrowserComponent_CardPaginationProductionBrowserLoadsSequentialPagesAndResetsSearch(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -1136,7 +1136,7 @@ func TestBrowserFunctional_CardPaginationProductionBrowserLoadsSequentialPagesAn
 	require.Equal(t, int32(1), searchRequests.Load())
 }
 
-func TestBrowserFunctional_CardPaginationProductionBrowserDoesNotRestoreClearedURLSearchAfterRefresh(t *testing.T) {
+func TestBrowserComponent_CardPaginationProductionBrowserDoesNotRestoreClearedURLSearchAfterRefresh(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -1284,7 +1284,7 @@ func TestBrowserFunctional_CardPaginationProductionBrowserDoesNotRestoreClearedU
 	require.Equal(t, int32(1), clearedSearchRequests.Load())
 }
 
-func TestBrowserFunctional_CardPaginationProductionBrowserRestoresFocusFromFixedChannelCard(t *testing.T) {
+func TestBrowserComponent_CardPaginationProductionBrowserRestoresFocusFromFixedChannelCard(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -1408,7 +1408,7 @@ func TestBrowserFunctional_CardPaginationProductionBrowserRestoresFocusFromFixed
 	}
 }
 
-func TestBrowserFunctional_CardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCursor(t *testing.T) {
+func TestBrowserComponent_CardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCursor(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -1654,7 +1654,7 @@ func TestBrowserFunctional_CardPaginationProductionBrowserPreservesGenericFocusA
 	require.Zero(t, wrongCursors.Load())
 }
 
-func TestBrowserFunctional_CardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(t *testing.T) {
+func TestBrowserComponent_CardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

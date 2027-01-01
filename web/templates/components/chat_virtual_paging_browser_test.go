@@ -2,7 +2,7 @@ package components
 
 import "testing"
 
-func TestBrowserFunctional_VirtualHistoryPrependKeepsReadingPosition(t *testing.T) {
+func TestBrowserComponent_VirtualHistoryPrependKeepsReadingPosition(t *testing.T) {
 	for _, id := range []string{"chat-messages", "task-thread-messages", "page-chat-messages", "custom-conversation"} {
 		for _, anchoring := range []string{"auto", "none"} {
 			t.Run(id+"/"+anchoring, func(t *testing.T) {
@@ -58,7 +58,7 @@ func TestBrowserFunctional_VirtualHistoryPrependKeepsReadingPosition(t *testing.
 	}
 }
 
-func TestBrowserFunctional_HiddenPagingPreservesAnchorAndCleansUp(t *testing.T) {
+func TestBrowserComponent_HiddenPagingPreservesAnchorAndCleansUp(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');messages.style.width='640px';messages.style.overflowAnchor='none';
  document.getElementById('pair').dataset.execStatus='completed';

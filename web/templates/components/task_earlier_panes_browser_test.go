@@ -14,7 +14,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestBrowserFunctional_TaskEarlierPagesStayInTheirPane(t *testing.T) {
+func TestBrowserComponent_TaskEarlierPagesStayInTheirPane(t *testing.T) {
 	chrome := testChromePath(t)
 	tasks := map[string]*models.Task{"left": {ID: "left", ProjectID: "project-left"}, "right": {ID: "right", ProjectID: "project-right"}}
 	renderPage := func(ctx context.Context, task *models.Task, cursor string, more bool) string {

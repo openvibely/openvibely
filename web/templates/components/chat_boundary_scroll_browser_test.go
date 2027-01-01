@@ -2,7 +2,7 @@ package components
 
 import "testing"
 
-func TestBrowserFunctional_UpwardScrollIntoLargePreviousBubble(t *testing.T) {
+func TestBrowserComponent_UpwardScrollIntoLargePreviousBubble(t *testing.T) {
 	for _, mode := range []string{"loaded", "paged", "shrinking", "reverse", "top"} {
 		t.Run(mode, func(t *testing.T) {
 			runIncrementalChatBrowser(t, `const mode="`+mode+`", paging=mode==='paged';

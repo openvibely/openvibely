@@ -13,7 +13,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestBrowserFunctional_PrunedChatEarlierLoaderUsesCurrentCursor(t *testing.T) {
+func TestBrowserComponent_PrunedChatEarlierLoaderUsesCurrentCursor(t *testing.T) {
 	chrome := testChromePath(t)
 	var rendered bytes.Buffer
 	if err := ChatAutoScrollScript().Render(context.Background(), &rendered); err != nil {

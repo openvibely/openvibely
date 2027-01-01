@@ -2,7 +2,7 @@ package components
 
 import "testing"
 
-func TestBrowserFunctional_VirtualIndexRetainsMediaAndMaterializesPrint(t *testing.T) {
+func TestBrowserComponent_VirtualIndexRetainsMediaAndMaterializesPrint(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.setAttribute('data-chat-transcript','');
  messages.style.width='640px';
@@ -29,7 +29,7 @@ func TestBrowserFunctional_VirtualIndexRetainsMediaAndMaterializesPrint(t *testi
  `)
 }
 
-func TestBrowserFunctional_VirtualLeafRefreshPreservesMembership(t *testing.T) {
+func TestBrowserComponent_VirtualLeafRefreshPreservesMembership(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.setAttribute('data-chat-transcript','');messages.style.width='640px';
  const models=[{kind:'text',height:100,width:640,segments:[{content:'outer'}]}];
@@ -54,7 +54,7 @@ func TestBrowserFunctional_VirtualLeafRefreshPreservesMembership(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_VirtualResizeReusesUnchangedEstimates(t *testing.T) {
+func TestBrowserPerformance_VirtualResizeReusesUnchangedEstimates(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.setAttribute('data-chat-transcript','');
  messages.style.cssText='width:800px;height:300px;overflow:auto;overflow-wrap:anywhere';

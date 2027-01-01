@@ -16,7 +16,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestBrowserFunctional_ChatComposerShortcutsInChrome(t *testing.T) {
+func TestBrowserComponent_ChatComposerShortcutsInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 
 	type requestRecord struct {
@@ -223,7 +223,7 @@ func TestBrowserFunctional_ChatComposerShortcutsInChrome(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_ChatComposerAutoFocusLifecycleInChrome(t *testing.T) {
+func TestBrowserComponent_ChatComposerAutoFocusLifecycleInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 
 	renderForm := func(config ChatInputFormConfig) string {
@@ -379,7 +379,7 @@ func TestBrowserFunctional_ChatComposerAutoFocusLifecycleInChrome(t *testing.T) 
 	runHeadlessChromeFixture(t, chrome, server.URL+"/direct-thread", "direct task Thread autofocus", 5000, 20*time.Second)
 }
 
-func TestBrowserFunctional_ChatComposerIOSShortcutHintAndModifierInChrome(t *testing.T) {
+func TestBrowserComponent_ChatComposerIOSShortcutHintAndModifierInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 
 	var form bytes.Buffer
@@ -454,7 +454,7 @@ window.htmx = {
 	runHeadlessChromeFixture(t, chrome, server.URL+"/", "iOS composer shortcuts", 5000, 20*time.Second)
 }
 
-func TestBrowserFunctional_ChatComposerPreservesSteerInfoDuringSteerAndQueueInChrome(t *testing.T) {
+func TestBrowserComponent_ChatComposerPreservesSteerInfoDuringSteerAndQueueInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 
 	type requestRecord struct {
@@ -593,7 +593,7 @@ func TestBrowserFunctional_ChatComposerPreservesSteerInfoDuringSteerAndQueueInCh
 	})
 }
 
-func TestBrowserFunctional_ChatComposerStaleSteerConflictFallsBackToNormalSendInChrome(t *testing.T) {
+func TestBrowserComponent_ChatComposerStaleSteerConflictFallsBackToNormalSendInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 
 	type requestRecord struct {
@@ -703,7 +703,7 @@ func TestBrowserFunctional_ChatComposerStaleSteerConflictFallsBackToNormalSendIn
 	}
 }
 
-func TestBrowserFunctional_ChatComposerImmediateModifierClickSteersInChrome(t *testing.T) {
+func TestBrowserComponent_ChatComposerImmediateModifierClickSteersInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 
 	type requestRecord struct {
@@ -805,7 +805,7 @@ func TestBrowserFunctional_ChatComposerImmediateModifierClickSteersInChrome(t *t
 	}
 }
 
-func TestBrowserFunctional_ChatComposerRunningActionModifierSteersInChrome(t *testing.T) {
+func TestBrowserComponent_ChatComposerRunningActionModifierSteersInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 
 	type requestRecord struct {
@@ -899,7 +899,7 @@ func TestBrowserFunctional_ChatComposerRunningActionModifierSteersInChrome(t *te
 	}
 }
 
-func TestBrowserFunctional_ChatComposerRunningPrimaryActionSwapsWithInputContentInChrome(t *testing.T) {
+func TestBrowserComponent_ChatComposerRunningPrimaryActionSwapsWithInputContentInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 
 	renderForm := func(config ChatInputFormConfig) string {

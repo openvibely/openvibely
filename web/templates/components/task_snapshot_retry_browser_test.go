@@ -10,7 +10,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestBrowserFunctional_TaskSnapshotRetries(t *testing.T) {
+func TestBrowserComponent_TaskSnapshotRetries(t *testing.T) {
 	chrome := testChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -90,7 +90,7 @@ window.addEventListener('live-transport-connected', async () => {
 	runHeadlessChromeCDPFixture(t, chrome, server.URL, "task snapshot retry", 1000, 800, 10*time.Second)
 }
 
-func TestBrowserFunctional_LocalLiveDropRetry(t *testing.T) {
+func TestBrowserComponent_LocalLiveDropRetry(t *testing.T) {
 	chrome := testChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {

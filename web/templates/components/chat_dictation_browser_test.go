@@ -11,7 +11,7 @@ import (
 	templateui "github.com/openvibely/openvibely/web/templates"
 )
 
-func TestBrowserFunctional_ComposerDictationErrors(t *testing.T) {
+func TestBrowserComponent_ComposerDictationErrors(t *testing.T) {
 	chrome := testChromePath(t)
 	var form bytes.Buffer
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", PostEndpoint: "/chat/send", TargetID: "chat-messages"}).Render(context.Background(), &form); err != nil {
@@ -159,7 +159,7 @@ window.addEventListener('load', async () => {
 	}
 }
 
-func TestBrowserFunctional_ComposerDictationAutoSend(t *testing.T) {
+func TestBrowserComponent_ComposerDictationAutoSend(t *testing.T) {
 	chrome := testChromePath(t)
 	var form bytes.Buffer
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", PostEndpoint: "/chat/send", TargetID: "chat-messages"}).Render(context.Background(), &form); err != nil {

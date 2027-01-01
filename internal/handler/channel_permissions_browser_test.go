@@ -568,7 +568,7 @@ func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_ChannelHealthWarnings(t *testing.T) {
+func TestBrowserComponent_ChannelHealthWarnings(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")

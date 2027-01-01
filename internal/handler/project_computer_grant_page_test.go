@@ -71,7 +71,7 @@ func TestComputerGrantPagesAndRevocation(t *testing.T) {
 	require.Empty(t, page.Grants, "fully revoked permissions should disappear after cleanup")
 }
 
-func TestBrowserFunctional_ComputerGrantPaginationBrowser(t *testing.T) {
+func TestBrowserComponent_ComputerGrantPaginationBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

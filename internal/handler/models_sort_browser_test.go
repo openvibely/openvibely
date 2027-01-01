@@ -35,7 +35,7 @@ func requireModelsSortBrowserProcess(t *testing.T, ctx context.Context, out []by
 	}
 }
 
-func TestBrowserFunctional_ChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
+func TestBrowserComponent_ChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

@@ -76,7 +76,7 @@ func TestBreadcrumbSelectorRendersAccessibleBoundedDialog(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_BreadcrumbSelectorKeyboardFocusAndContainmentInChrome(t *testing.T) {
+func TestBrowserComponent_BreadcrumbSelectorKeyboardFocusAndContainmentInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	var selector bytes.Buffer
 	if err := BreadcrumbSelector(models.BreadcrumbSelector{ID: "browser-selector", Kind: "Task", CurrentID: "one", CurrentName: "Current", SearchURL: "/results"}).Render(context.Background(), &selector); err != nil {
@@ -152,7 +152,7 @@ func TestBrowserFunctional_BreadcrumbSelectorKeyboardFocusAndContainmentInChrome
 	runHeadlessChromeFixture(t, chrome, server.URL+"/", "breadcrumb selector keyboard", 900, 20*time.Second)
 }
 
-func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInChrome(t *testing.T) {
+func TestBrowserComponent_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	var selector bytes.Buffer
 	if err := BreadcrumbSelector(models.BreadcrumbSelector{ID: "live-selector", Kind: "Task", CreateURL: "/tasks/new", CreateLabel: "Create New Task", CurrentID: "one", CurrentName: "Current", SearchURL: "/results"}).Render(context.Background(), &selector); err != nil {
@@ -267,7 +267,7 @@ func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInCh
 	runHeadlessChromeFixture(t, chrome, server.URL+"/", "breadcrumb selector stable SSE results", 8000, 20*time.Second)
 }
 
-func TestBrowserFunctional_BreadcrumbSelectorLongTitleClampsInsideNarrowViewportInChrome(t *testing.T) {
+func TestBrowserComponent_BreadcrumbSelectorLongTitleClampsInsideNarrowViewportInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	var selector bytes.Buffer
 	if err := BreadcrumbSelector(models.BreadcrumbSelector{

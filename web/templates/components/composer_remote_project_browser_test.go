@@ -13,7 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/remoteid"
 )
 
-func TestBrowserFunctional_ComposerCreatesMissingProjectOnSend(t *testing.T) {
+func TestBrowserComponent_ComposerCreatesMissingProjectOnSend(t *testing.T) {
 	chrome := testChromePath(t)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

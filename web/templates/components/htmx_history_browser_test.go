@@ -305,7 +305,7 @@ localStorage.setItem('htmx-history-cache', JSON.stringify([
 	runHeadlessChromeFixture(t, chrome, fixtureServer.URL+"/models", "Models HTMX history opt-out", 5000, 20*time.Second)
 }
 
-func TestBrowserFunctional_SidebarHostedIdentityPayloadIsInertInChrome(t *testing.T) {
+func TestBrowserComponent_SidebarHostedIdentityPayloadIsInertInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 
 	var renderedSidebar bytes.Buffer

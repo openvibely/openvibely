@@ -12,7 +12,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
-func TestBrowserFunctional_ChannelSenderSavesOnlySelectedRow(t *testing.T) {
+func TestBrowserComponent_ChannelSenderSavesOnlySelectedRow(t *testing.T) {
 	chrome := testChromePath(t)
 	ctx := models.WithChannelSenderOptions(context.Background(), models.ChannelSenderOptions{Authenticated: true, Actor: models.Principal{UserID: "admin", Role: "admin"}, Users: []models.OrgUser{{Principal: models.Principal{UserID: "alice", Username: "alice"}}, {Principal: models.Principal{UserID: "bob", Username: "bob"}}}})
 	var rendered bytes.Buffer

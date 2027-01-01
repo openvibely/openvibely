@@ -40,7 +40,7 @@ func TestCollectionSelectionBrowserContractIsShared(t *testing.T) {
 	require.NotContains(t, body, `card.classList.add('md:pl-8')`)
 }
 
-func TestBrowserFunctional_CollectionSelectionGutterDoesNotShiftCardContent(t *testing.T) {
+func TestBrowserComponent_CollectionSelectionGutterDoesNotShiftCardContent(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -109,7 +109,7 @@ func TestBrowserFunctional_CollectionSelectionGutterDoesNotShiftCardContent(t *t
 	}
 }
 
-func TestBrowserFunctional_CollectionSelectionProductionBrowserInteractions(t *testing.T) {
+func TestBrowserComponent_CollectionSelectionProductionBrowserInteractions(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
