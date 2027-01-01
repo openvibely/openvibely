@@ -886,7 +886,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
-		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
+		resize := func(width int) {
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
+		}
+		resize(1800)
 		b.waitFor("sidebar and typed strip ready", fmt.Sprintf(`String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===%d)`, len(tasks)), "true")
 		if offline {
 			refresh := func(connected bool) {
@@ -2163,6 +2166,12 @@ window.tabVisible=id=>{
 			b.waitFor("sidebar reveals selected tab", `String(openVibelyTaskTabs.snapshot().selected==='task:right' && tabVisible('right'))`, "true")
 			b.evaluate(`strip.scrollLeft=0;document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',metaKey:true,shiftKey:true,bubbles:true}));'next'`)
 			b.waitFor("shortcut reveals next tab without reordering", `String(openVibelyTaskTabs.snapshot().selected==='task:third' && tabVisible('third') && tabOrder()===originalOrder)`, "true")
+			b.evaluate(`window.wideStripWidth=strip.clientWidth;'ready'`)
+			resize(1100)
+			b.waitFor("shrinking keeps the selected tab visible", `String(strip.clientWidth < wideStripWidth && tabVisible('third'))`, "true")
+			b.evaluate(`strip.scrollLeft=0;'scroll away'`)
+			resize(1800)
+			require.Equal(t, "true", b.evaluateAwait(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(String(strip.clientWidth === wideStripWidth && strip.scrollLeft === 0)))))`))
 			return
 		}
 		point := func(selector string) (p struct{ X, Y float64 }) {
@@ -3052,9 +3061,6 @@ document.querySelector('a[data-nav-base="/tasks"]').click();'leave'`)
 		if deletedSide == "hidden" {
 			drag(`[data-task-list-row=third]`, `#desktop-project-tabs`)
 			b.waitFor("third task is selected", `String(!!document.querySelector('[data-task-pane][data-task-id=third][data-task-workspace-root]'))`, "true")
-			resize := func(width int) {
-				b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
-			}
 			resize(1023)
 			b.waitFor("selector moved to sidebar", `String(!!document.querySelector('#web-project-selector-home + [data-project-selector]'))`, "true")
 			b.evaluate(`window.thirdRoot=document.querySelector('[data-task-pane][data-task-id=third]');window.taskPaneElement(document.querySelector('[data-task-pane][data-task-id=left]'),'delete-task-confirm-button').click();'delete hidden member'`)
