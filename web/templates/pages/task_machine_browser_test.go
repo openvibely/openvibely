@@ -1,28 +1,33 @@
 package pages
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
-	"net/http"
-	"net/http/httptest"
-	"testing"
-	"time"
 )
 
-func TestBrowserFunctional_TaskMachineTooltips(t *testing.T) {
+func TestBrowserComponent_TaskMachineTooltips(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<!doctype html><html><body><style>svg{width:14px;height:14px}.task-list-row{display:flex;gap:8px}</style>`)
-		ctx := layout.WithTaskMachines(r.Context(), map[string]layout.TaskMachine{"0123456789abcdef": {Name: "oldmac", Kind: "laptop"}})
-		_ = layout.TaskListPanelContent("__repo_group", []layout.TaskListGroup{{Label: "Active", Tasks: []models.Task{{ID: "a", ProjectID: "local", Title: "Local"}, {ID: "b", ProjectID: remoteid.ID("0123456789abcdef", "p"), Title: "Remote"}}}}).Render(ctx, w)
-		_ = templateui.Tooltips().Render(ctx, w)
-		fmt.Fprint(w, `</body></html>`)
-	}))
+	panel := layout.TaskListPanelContent("__repo_group", []layout.TaskListGroup{{Label: "Active", Tasks: []models.Task{
+		{ID: "a", ProjectID: "local", Title: "Local"},
+		{ID: "b", ProjectID: remoteid.ID("0123456789abcdef", "p"), Title: "Remote"},
+	}}})
+	content := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		ctx = layout.WithTaskMachines(ctx, map[string]layout.TaskMachine{"0123456789abcdef": {Name: "oldmac", Kind: "laptop"}})
+		return panel.Render(ctx, w)
+	})
+	server := fragmentFixture(t, templ.Join(content, templateui.Tooltips()), http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "machine-tooltip", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "machine-tooltip", func(b *composerFocusCDP) {
 		b.waitFor("ready", `String(!!window.openVibelyTooltip)`, "true")
 		if got := b.evaluate(`String(document.querySelector('[data-task-list-row="a"] .task-machine-badge')===null)`); got != "true" {
 			t.Fatal("local tasks should not have a machine badge")
@@ -35,27 +40,26 @@ func TestBrowserFunctional_TaskMachineTooltips(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TaskArchiveRemoteFilters(t *testing.T) {
+func TestBrowserComponent_TaskArchiveRemoteFilters(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<!doctype html><html><meta charset="utf-8"><body>`)
-		machines := map[string]layout.TaskMachine{
-			"1111111111111111": {Name: "Mac Mini", Host: "192.168.1.10"},
-			"2222222222222222": {Name: "Mac Mini", Host: "192.168.1.20"},
-		}
-		ctx := layout.WithTaskMachines(r.Context(), machines)
-		now := time.Now()
-		var tasks []models.Task
-		for id := range machines {
-			project := remoteid.ID(id, "project")
-			tasks = append(tasks, models.Task{ID: remoteid.ID(id, "archive"), Title: "Archive example", ProjectID: project, ArchivedAt: &now}, models.Task{ID: remoteid.ID(id, "trash"), Title: "Trash example", ProjectID: project, TrashedAt: &now})
-		}
-		_ = templateui.MenuStyles().Render(ctx, w)
-		_ = TaskArchiveContent(&models.Project{ID: models.AllProjectsID}, tasks, false).Render(ctx, w)
-		fmt.Fprint(w, `</body></html>`)
-	}))
+	machines := map[string]layout.TaskMachine{
+		"1111111111111111": {Name: "Mac Mini", Host: "192.168.1.10"},
+		"2222222222222222": {Name: "Mac Mini", Host: "192.168.1.20"},
+	}
+
+	now := time.Now()
+	var tasks []models.Task
+	for id := range machines {
+		project := remoteid.ID(id, "project")
+		tasks = append(tasks, models.Task{ID: remoteid.ID(id, "archive"), Title: "Archive example", ProjectID: project, ArchivedAt: &now}, models.Task{ID: remoteid.ID(id, "trash"), Title: "Trash example", ProjectID: project, TrashedAt: &now})
+	}
+	archive := TaskArchiveContent(&models.Project{ID: models.AllProjectsID}, tasks, false)
+	content := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		return archive.Render(layout.WithTaskMachines(ctx, machines), w)
+	})
+	server := fragmentFixture(t, templ.Join(templateui.MenuStyles(), content), http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "archive-duplicate-servers", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "archive-duplicate-servers", func(b *composerFocusCDP) {
 		b.waitFor("filters ready", `String(!!document.querySelector('[data-task-archive]')?.archiveControls)`, "true")
 		if got := b.evaluate(`(() => {
 			const q = selector => document.querySelector(selector), shell = q('[data-archive-shell]');
@@ -110,27 +114,26 @@ func TestBrowserFunctional_TaskArchiveRemoteFilters(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TaskArchiveDuplicateProjectNames(t *testing.T) {
+func TestBrowserComponent_TaskArchiveDuplicateProjectNames(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<!doctype html><html><meta charset="utf-8"><body>`)
-		projects := []models.Project{
-			{ID: "a", Name: "Website", RepoPath: "/clients/apple/website"},
-			{ID: "b", Name: "Website", RepoPath: `C:\clients\google\website`},
-			{ID: "c", Name: "API"},
-		}
-		ctx := templateui.WithProjectNames(r.Context(), projects)
-		now := time.Now()
-		var tasks []models.Task
-		for _, p := range projects {
-			tasks = append(tasks, models.Task{ID: p.ID + "-archive", ProjectID: p.ID, ArchivedAt: &now}, models.Task{ID: p.ID + "-trash", ProjectID: p.ID, TrashedAt: &now})
-		}
-		_ = templateui.MenuStyles().Render(ctx, w)
-		_ = TaskArchiveContent(&models.Project{ID: models.AllProjectsID}, tasks, false).Render(ctx, w)
-		fmt.Fprint(w, `</body></html>`)
-	}))
+	projects := []models.Project{
+		{ID: "a", Name: "Website", RepoPath: "/clients/apple/website"},
+		{ID: "b", Name: "Website", RepoPath: `C:\clients\google\website`},
+		{ID: "c", Name: "API"},
+	}
+
+	now := time.Now()
+	var tasks []models.Task
+	for _, p := range projects {
+		tasks = append(tasks, models.Task{ID: p.ID + "-archive", ProjectID: p.ID, ArchivedAt: &now}, models.Task{ID: p.ID + "-trash", ProjectID: p.ID, TrashedAt: &now})
+	}
+	archive := TaskArchiveContent(&models.Project{ID: models.AllProjectsID}, tasks, false)
+	content := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		return archive.Render(templateui.WithProjectNames(ctx, projects), w)
+	})
+	server := fragmentFixture(t, templ.Join(templateui.MenuStyles(), content), http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "archive-duplicate-projects", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "archive-duplicate-projects", func(b *composerFocusCDP) {
 		b.waitFor("filters ready", `String(!!document.querySelector('[data-task-archive]')?.archiveControls)`, "true")
 		got := b.evaluate(`(() => {
 			const q = selector => document.querySelector(selector), shell = q('[data-archive-shell]');
@@ -154,32 +157,29 @@ func TestBrowserFunctional_TaskArchiveDuplicateProjectNames(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TaskArchiveDateRefresh(t *testing.T) {
+func TestBrowserComponent_TaskArchiveDateRefresh(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		now := time.Now().Truncate(time.Second)
-		soon := now.Add(-13*24*time.Hour + 30*time.Second)
-		due := now.Add(-14*24*time.Hour + 30*time.Second)
-		leaving := now.Add(-3*24*time.Hour + 30*time.Second)
-		tasks := []models.Task{
-			{ID: "leaving", Title: "Gamma", TrashedAt: &leaving},
-			{ID: "remaining", Title: "Delta", TrashedAt: &now},
-			{ID: "soon", Title: "Alpha", TrashedAt: &soon},
-			{ID: "due", Title: "Beta", TrashedAt: &due},
-			{ID: "archive", Title: "Archived", ArchivedAt: &now},
-		}
-		fmt.Fprintf(w, `<!doctype html><html><body><script>
+	now := time.Now().Truncate(time.Second)
+	soon := now.Add(-13*24*time.Hour + 30*time.Second)
+	due := now.Add(-14*24*time.Hour + 30*time.Second)
+	leaving := now.Add(-3*24*time.Hour + 30*time.Second)
+	tasks := []models.Task{
+		{ID: "leaving", Title: "Gamma", TrashedAt: &leaving},
+		{ID: "remaining", Title: "Delta", TrashedAt: &now},
+		{ID: "soon", Title: "Alpha", TrashedAt: &soon},
+		{ID: "due", Title: "Beta", TrashedAt: &due},
+		{ID: "archive", Title: "Archived", ArchivedAt: &now},
+	}
+	clock := templ.Raw(fmt.Sprintf(`<script>
 		let clock = %d, tick;
 		Date.now = () => clock;
 		window.setInterval = (callback,ms) => { if (ms === 60000) tick = callback; return 42; };
 		window.clearInterval = id => { if (id === 42) tick = null; };
-		</script>`, now.UnixMilli())
-		_ = templateui.MenuStyles().Render(r.Context(), w)
-		_ = TaskArchiveContent(&models.Project{ID: "p"}, tasks, true).Render(r.Context(), w)
-		fmt.Fprint(w, `</body></html>`)
-	}))
+		</script>`, now.UnixMilli()))
+	archive := TaskArchiveContent(&models.Project{ID: "p"}, tasks, true)
+	server := fragmentFixture(t, templ.Join(clock, templateui.MenuStyles(), archive), http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "archive-date-refresh", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "archive-date-refresh", func(b *composerFocusCDP) {
 		b.waitFor("filters ready", `String(!!document.querySelector('[data-task-archive]')?.archiveControls)`, "true")
 		got := b.evaluate(`(() => {
 			const q = s => document.querySelector(s), shell = q('[data-archive-shell]');
@@ -208,8 +208,13 @@ func TestBrowserFunctional_TaskArchiveDateRefresh(t *testing.T) {
 			if (menu.matches(':popover-open') || remaining.getAttribute('aria-expanded') !== 'false') return 'misaligned row menu';
 			remaining.click();
 			q('[data-row-action=purge]').click();
+			let purgeTarget;
+			shell.addEventListener('htmx:beforeRequest', event => {
+				event.preventDefault();
+				purgeTarget = event.detail.requestConfig.parameters.task_id;
+			}, {once:true});
 			q('[data-confirm-purge]').click();
-			if (q('[data-archive-request] input[name=task_id]')?.value !== 'remaining') return 'wrong purge target';
+			if (purgeTarget !== 'remaining') return 'wrong purge target';
 
 			clock -= 60000;
 			date.value = '';
