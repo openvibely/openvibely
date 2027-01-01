@@ -54,12 +54,12 @@ type fakeDiscordOutbound struct{ channelID, threadID, userID, text string }
 
 func (f *fakeDiscordOutbound) SendOutboundMessage(_ context.Context, channelID, threadID, text string) SendMessageResult {
 	f.channelID, f.threadID, f.text = channelID, threadID, text
-	return SendMessageResult{OK: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), MessageID: "discord-msg-1"}
+	return SendMessageResult{OK: true, Platform: "discord", MessageID: "discord-msg-1"}
 }
 
 func (f *fakeDiscordOutbound) SendOutboundDirectMessage(_ context.Context, userID, text string) SendMessageResult {
 	f.userID, f.text = userID, text
-	return SendMessageResult{OK: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), MessageID: "discord-dm-1"}
+	return SendMessageResult{OK: true, Platform: "discord", MessageID: "discord-dm-1"}
 }
 
 func setupChannelMessageRouterTest(t *testing.T) (context.Context, *teststores.Env, persistence.SettingsStore, persistence.SlackAuthStore, persistence.TelegramAuthStore, persistence.EmailAuthStore, persistence.DiscordAuthStore, *models.Project, *ChannelMessageRouter, *fakeSlackOutbound, *fakeTelegramOutbound, *fakeEmailOutbound, *fakeDiscordOutbound) {
@@ -683,6 +683,28 @@ func TestChannelMessageRouter_DiscordChannelSyntaxDoesNotResolveSavedUserTarget(
 	require.Contains(t, res.Error, "This discord channel is unavailable")
 	require.Empty(t, discord.channelID, "user-only saved target must not satisfy discord:channel:<id>")
 	require.Empty(t, discord.userID, "discord:channel:<id> must not dispatch through a saved user-DM target")
+}
+
+func TestExecuteSendMessageToolDiscordTargetRoundTrip(t *testing.T) {
+	ctx, _, settings, _, _, _, _, project, router, _, _, _, discord := setupChannelMessageRouterTest(t)
+	require.NoError(t, settings.Set(ctx, SendMessageAllowExplicitTargetsSetting, "true"))
+	for _, target := range []string{"discord:channel:20", "discord:channel:20:21", "discord:user:20"} {
+		t.Run(target, func(t *testing.T) {
+			*discord = fakeDiscordOutbound{}
+			out, err := ExecuteSendMessageTool(ctx, router, project.ID, json.RawMessage(fmt.Sprintf(`{"target":%q,"message":"first"}`, target)))
+			require.NoError(t, err)
+			var result SendMessageResult
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			require.True(t, result.OK, result.Error)
+			require.Equal(t, target, result.Target)
+			want := *discord
+			want.text = "follow-up"
+			*discord = fakeDiscordOutbound{}
+			next := router.Send(ctx, project.ID, SendMessageRequest{Target: result.Target, Message: want.text})
+			require.True(t, next.OK, next.Error)
+			require.Equal(t, want, *discord)
+		})
+	}
 }
 
 func TestChannelMessageRouter_DiscordTypedTargetsIgnoreSavedTargets(t *testing.T) {
