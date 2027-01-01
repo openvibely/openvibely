@@ -17,7 +17,7 @@ import (
 )
 
 func TestBrowserFunctional_SharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
-	for _, page := range []string{"draft", "existing", "remote", "archive"} {
+	for _, page := range []string{"draft", "existing", "remote", "archive", "schedule"} {
 		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
 	}
 }
@@ -93,7 +93,7 @@ func testSharedTabOffline(t *testing.T, page string) {
        if(url.pathname!==path || url.searchParams.get('project_id')!==scope) throw Error('Expected '+path+' for '+scope+', got '+attr+'='+url);
      }
    }
-   for(const path of ['/tasks','/tasks/new','/tasks/archive','/automations','/analytics']){
+   for(const path of ['/tasks','/tasks/new','/tasks/archive','/schedule','/automations','/analytics']){
      check(document.querySelector('a[data-nav-base="'+path+'"]'),path);
    }
    check(document.querySelector(detail?'#task-back-btn':'a[data-workspace-list-return]'),'/tasks');
@@ -155,6 +155,24 @@ func testSharedTabOffline(t *testing.T, page string) {
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
  })();</script>`
+	if page == "schedule" {
+		runner = `<script>
+ window.addEventListener('load',async()=>{
+   const link=document.querySelector('#task-back-btn');
+   const rail=document.querySelector('a[data-nav-base="/schedule"]');
+   const report=body=>fetch('/browser-result',{method:'POST',body});
+   if(link.href!==rail.href || link.getAttribute('hx-get')!==rail.getAttribute('hx-get')){
+     const response=await fetch(link.href);
+     return report(response.status+' '+link.href+' expected '+rail.href);
+   }
+   link.click();
+   for(let i=0;i<160;i++){
+     if(document.querySelector('#schedule-content')?.dataset.projectId==='` + sharedID + `')return report('pass');
+     await new Promise(resolve=>setTimeout(resolve,50));
+   }
+   report('Schedule did not open from '+link.href);
+ });</script>`
+	}
 	if page == "archive" {
 		local := createTask(t, h, localProject.ID, "Stored local")
 		remote := createTask(t, owner, remoteProject.ID, "Stored remote")
@@ -345,6 +363,8 @@ func testSharedTabOffline(t *testing.T, page string) {
 	path := "/tasks/new?project_id="
 	if page == "archive" {
 		path = "/tasks/archive?project_id="
+	} else if page == "schedule" {
+		path = "/tasks/" + remoteid.ID(savedBoxID, remoteTask.ID) + "?tab=chat&from=schedule&project_id="
 	} else if page == "remote" || strings.HasPrefix(page, "delete-remote") {
 		path = "/tasks/" + remoteid.ID(savedBoxID, remoteTask.ID) + "?from=tasks&project_id="
 	} else if page == "existing" || strings.HasPrefix(page, "delete-local") {

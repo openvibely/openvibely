@@ -264,12 +264,12 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         for (const link of links) {
                             const url = new URL(link.href, location.href);
                             const breadcrumb = !link.dataset.navBase;
-                            if (url.origin !== location.origin || (breadcrumb && !['/tasks', '/tasks/archive', '/automations'].includes(url.pathname))) continue;
+                            if (url.origin !== location.origin || (breadcrumb && !['/tasks', '/tasks/archive', '/automations', '/schedule'].includes(url.pathname))) continue;
                             const task = link.closest('#task-detail-content, [data-task-pane]');
                             const owner = task?.dataset.taskId && task.dataset.projectId;
                             const scope = owner && !window.openVibelyProjectInScope(owner, selected)
                                 ? window.openVibelyProjectPage(window.openVibelyProjectTab(owner)) : selected;
-                            const listReturn = breadcrumb && url.pathname !== '/tasks/archive';
+                            const listReturn = breadcrumb && ['/tasks', '/automations'].includes(url.pathname);
                             const saved = listReturn && window.openVibelyIsAggregateProject(scope) && savedAllProjectsList(url.pathname, scope);
                             // Saved list filters belong to their original project only.
                             if (listReturn) url.search = '';
