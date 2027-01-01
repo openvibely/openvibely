@@ -86,13 +86,17 @@ func testSharedTabOffline(t *testing.T, page string) {
  const text=()=>document.getElementById('task-list-groups').textContent;
  const detail=location.pathname==='/tasks/new' ? null : document.getElementById('task-detail-content');
  const originalURL=location.href;
- function checkTaskLinks(scope){
-   for(const link of [document.querySelector('a[data-nav-base="/tasks"]'), detail.querySelector('#task-back-btn')]){
+ function checkProjectLinks(scope){
+   function check(link,path){
      for(const attr of ['href','hx-get']){
        const url=new URL(link.getAttribute(attr),location.href);
-       if(url.pathname!=='/tasks' || url.searchParams.get('project_id')!==scope) throw Error('Expected Tasks for '+scope+', got '+attr+'='+url+' on '+link.id);
+       if(url.pathname!==path || url.searchParams.get('project_id')!==scope) throw Error('Expected '+path+' for '+scope+', got '+attr+'='+url);
      }
    }
+   for(const path of ['/tasks','/tasks/new','/tasks/archive','/automations','/analytics']){
+     check(document.querySelector('a[data-nav-base="'+path+'"]'),path);
+   }
+   check(document.querySelector(detail?'#task-back-btn':'a[data-workspace-list-return]'),'/tasks');
  }
  function checkOpenTask(){
    if(location.href!==originalURL || document.getElementById('task-detail-content')!==detail) throw Error('open task replaced');
@@ -121,10 +125,7 @@ func testSharedTabOffline(t *testing.T, page string) {
      await wait(()=>document.querySelector('[data-server-waiting]'));
      if(window._taskSSE?.command.task_id) throw Error('offline task resubscribed');
      if(!text().includes('Local shared task')) throw Error('local task gone while reconnecting');
-   } else {
-     checkOpenTask();
-     checkTaskLinks('` + localProject.ID + `');
-   }
+   } else checkOpenTask();
    await fetch('/create-local',{method:'POST'});
    await wait(()=>text().includes('Fresh local task'));
  } else {
@@ -138,6 +139,7 @@ func testSharedTabOffline(t *testing.T, page string) {
    if(document.querySelector('[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced');
    if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
  }
+ if(!viewingRemote) checkProjectLinks('` + localProject.ID + `');
  await fetch('/box?offline=0',{method:'POST'});
  await wait(()=>text().includes('Remote shared task') && new URL(location.href).searchParams.get('project_id') === '` + sharedID + `',40000);
  await fetch('/box2?offline=0',{method:'POST'});
@@ -146,10 +148,8 @@ func testSharedTabOffline(t *testing.T, page string) {
    await wait(()=>document.getElementById('task-detail-content')?.dataset.taskId === detail.dataset.taskId && window._taskSSE?.command.task_id === detail.dataset.taskId,30000);
  } else {
    if(document.querySelector('[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced on reconnect');
-   if(detail) {
-     checkOpenTask();
-     checkTaskLinks('` + sharedID + `');
-   }
+   checkProjectLinks('` + sharedID + `');
+   if(detail) checkOpenTask();
    else if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
  }
  await fetch('/browser-result',{method:'POST',body:'pass'});

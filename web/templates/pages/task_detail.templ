@@ -1541,7 +1541,7 @@ templ taskDetailContent(lazy bool, task *models.Task, goal *models.TaskGoal, met
 								htmx.process(btn);
 							}
 						}
-						window.openVibelySyncTaskListLinks?.(breadcrumbOwner);
+						window.openVibelySyncProjectLinks?.(breadcrumbOwner);
 					};
 					breadcrumbOwner.updateTaskBreadcrumb(new URLSearchParams(window.location.search));
 				};
