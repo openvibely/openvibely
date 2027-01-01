@@ -72,7 +72,11 @@ func outboundDestinationsSQL(ctx context.Context, project string) string {
    WHERE ` + analyticsProjectPredicate(ctx, "a.project_id", project) + ` AND a.active=1 AND c.enabled=1 AND c.legacy=0
    AND (c.owner_kind='organization' OR (c.owner_kind='user' AND c.owner_id=` + textLiteral(p.UserID) + `))
    AND (c.credential_ref<>'channel_bots' OR coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0)
-   AND (c.provider<>'x' OR NOT EXISTS (SELECT 1 FROM x_grants g WHERE g.connection=c.id AND length(g.sealed)=0))
+   AND (c.provider<>'x' OR c.credential_ref<>'x_grants' OR (
+     EXISTS (SELECT 1 FROM x_grants g WHERE g.connection=c.id AND length(g.sealed)>0)
+     AND json_valid(c.config) AND json_extract(c.config,'$.AutomationConsent')=1
+     AND EXISTS (SELECT 1 FROM json_each(c.config,'$.Scopes') WHERE value='tweet.write')
+   ))
  ), kinds(platform,target_kind) AS (VALUES ('telegram','chat'), ('email','email'), ('x','account'),
      ('slack','channel'), ('slack','user'), ('discord','channel'), ('discord','user')),
  members AS (
