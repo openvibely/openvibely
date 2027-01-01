@@ -174,34 +174,7 @@ func (s *ChannelStore) ImportBot(ctx context.Context, c channel.Connection, seal
 			for _, user := range byProject[project] {
 				add(dm, user.ID)
 			}
-			rows, err := q.QueryContext(ctx, `SELECT target_kind,target_id,thread_id FROM channel_targets WHERE project_id=? AND platform=? AND connection_id IN ('',?)`, project, c.Provider, legacy)
-			if err != nil {
-				return err
-			}
-			targets := 0
-			for rows.Next() {
-				var kind, id, thread string
-				if err := rows.Scan(&kind, &id, &thread); err != nil {
-					rows.Close()
-					return err
-				}
-				targets++
-				if thread != "" && c.Provider != "telegram" && !explicit {
-					unresolved++
-					continue
-				}
-				if c.Provider == "telegram" && thread != "" {
-					id += ":" + thread
-				}
-				if c.Provider == "slack" && strings.HasPrefix(id, "D") {
-					kind = "user"
-				}
-				add(kind, id)
-			}
-			if err := rows.Close(); err != nil {
-				return err
-			}
-			if targets == 0 && len(byProject[project]) == 0 {
+			if len(byProject[project]) == 0 {
 				continue
 			}
 			doc, rev, err := readRules(ctx, q, project, c.Provider)
@@ -213,9 +186,6 @@ func (s *ChannelStore) ImportBot(ctx context.Context, c channel.Connection, seal
 				continue
 			}
 			if _, err := q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,is_default) VALUES(?,?,?,1)`, project, c.ID, c.Provider); err != nil {
-				return err
-			}
-			if _, err := q.ExecContext(ctx, `UPDATE channel_targets SET connection_id=? WHERE project_id=? AND platform=? AND connection_id IN ('',?)`, c.ID, project, c.Provider, legacy); err != nil {
 				return err
 			}
 			n, err := importBotOrigins(ctx, q, c, project, byProject[project])

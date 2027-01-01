@@ -59,9 +59,6 @@ func publicationForAlert(ctx context.Context, c *sql.Conn, a *models.Alert, ac m
 		}
 		p.Subject, _ = a.Metadata["subject"].(string)
 		if strings.TrimSpace(p.Subject) == "" {
-			p.Subject = p.Target.DefaultSubject
-		}
-		if strings.TrimSpace(p.Subject) == "" {
 			p.Subject = a.Title
 		}
 		a.Body = strings.TrimSpace(strings.ReplaceAll(a.Body, "\r\n", "\n"))
@@ -106,19 +103,11 @@ func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (m
 		return models.ChannelTarget{}, errNoReplyTarget
 	}
 	connection, _ := a.Metadata["connection_id"].(string)
-	var id string
-	err := c.QueryRowContext(ctx, `SELECT MIN(id) FROM channel_targets WHERE project_id=? AND platform=? AND target_kind=? AND target_id=? AND thread_id=? AND (connection_id=? OR (?='' AND connection_id LIKE 'legacy:%')) HAVING COUNT(*)=1`, a.ProjectID, platform, kind, target, thread, connection, connection).Scan(&id)
-	if err == nil {
-		return publicationTarget(ctx, c, a.ProjectID, id)
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return models.ChannelTarget{}, err
-	}
 	if connection == "" {
 		return models.ChannelTarget{}, errNoReplyTarget
 	}
 	// Slack and Discord authorize the parent. Keep the exact reply thread in
-	// the review snapshot, even if the parent also has an older saved target.
+	// the review snapshot.
 	t := models.ChannelTarget{ProjectID: a.ProjectID, ConnectionID: connection, Platform: platform, TargetKind: kind, TargetID: target}
 	if t.SupportsPublicationThread() {
 		if parsed, err := t.PublicationThreadID(thread); err != nil || parsed != thread {
@@ -128,7 +117,7 @@ func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (m
 		t.ThreadID = thread
 	}
 	var allowed bool
-	err = c.QueryRowContext(ctx, outboundDestinationsSQL(ctx, a.ProjectID)+`
+	err := c.QueryRowContext(ctx, outboundDestinationsSQL(ctx, a.ProjectID)+`
         SELECT EXISTS(SELECT 1 FROM permitted WHERE connection_id=? AND platform=? AND target_kind=? AND target_id=? AND thread_id=?)`,
 		a.ProjectID, connection, platform, kind, target, t.ThreadID).Scan(&allowed)
 	if err != nil {
@@ -143,14 +132,10 @@ func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (m
 }
 
 func publicationTarget(ctx context.Context, c sqlExecutor, project, id string) (models.ChannelTarget, error) {
-	t, err := scanChannelTarget(c.QueryRowContext(ctx, `SELECT id,connection_id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject,created_at,updated_at FROM channel_targets WHERE project_id=? AND id=?`, project, id))
-	if err != sql.ErrNoRows {
-		return t, err
-	}
 	if strings.HasPrefix(id, "outbound-") {
-		choices, err := permissionDestinations(ctx, c, project)
+		choices, err := permissionDestinations(ctx, c, project, -1, 0)
 		if err != nil {
-			return t, err
+			return models.ChannelTarget{}, err
 		}
 		for _, dest := range choices {
 			if dest.ID == id {
@@ -158,7 +143,7 @@ func publicationTarget(ctx context.Context, c sqlExecutor, project, id string) (
 			}
 		}
 	}
-	return t, errReviewChanged
+	return models.ChannelTarget{}, errReviewChanged
 }
 
 // A fixed destination must still exist before offering draft actions or
@@ -210,17 +195,12 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 	return loadPublicationAccount(ctx, c, p)
 }
 
-func managedPublication(p *models.AlertPublication) bool {
-	id := p.Target.ConnectionID
-	return id != "" && !strings.HasPrefix(id, "legacy:")
-}
-
 func publicationApprovalExpired(a *models.Alert, now time.Time) bool {
 	return a.DecidedAt == nil || now.Sub(*a.DecidedAt) >= 24*time.Hour
 }
 
 func renewPublicationApproval(a *models.Alert, actor string, now time.Time) {
-	if managedPublication(a.Publication) && publicationApprovalExpired(a, now) {
+	if publicationApprovalExpired(a, now) {
 		a.Publication.ApprovedBy = actor
 		a.DecidedAt = &now
 	}
@@ -228,56 +208,18 @@ func renewPublicationApproval(a *models.Alert, actor string, now time.Time) {
 
 func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertPublication) error {
 	t := p.Target
-	if managedPublication(p) {
-		o, err := resolveChannel(ctx, c, t.ProjectID, t.Platform, t.ConnectionID)
-		if err != nil {
-			return err
-		}
-		_, revision, err := readRules(ctx, c, t.ProjectID, t.Platform)
-		if err != nil {
-			return err
-		}
-		p.Account = fmt.Sprintf("%s · %s · %d/%d · policy %d", o.Scope, o.Account, o.Revision, o.Assignment, revision)
-		return nil
+	if t.ConnectionID == "" || strings.HasPrefix(t.ConnectionID, "legacy:") {
+		return errReviewChanged
 	}
-	// Both pre-migration targets and legacy IDs use the default organization's settings.
-	if err := requireProjectOrg(ctx, c, t.ProjectID, models.DefaultOrgID); err != nil {
-		return err
-	}
-	// Keep historical drafts reviewable without reading retired X secrets.
-	if t.Platform == "x" {
-		p.Account = "X OAuth 2.0 connection required"
-		return nil
-	}
-	rows, err := c.QueryContext(ctx, `SELECT key,value FROM app_settings
-        WHERE substr(key,1,length(?)+1)=? || '_' AND (key GLOB '*token*' OR key GLOB '*secret*' OR key GLOB '*account*'
-        OR key GLOB '*address' OR key GLOB '*smtp*' OR key GLOB '*provider'
-        OR key GLOB '*bot_user_id' OR key GLOB '*team_id' OR key GLOB '*client_id' OR key GLOB '*api_key') ORDER BY key`, t.Platform, t.Platform)
+	o, err := resolveChannel(ctx, c, t.ProjectID, t.Platform, t.ConnectionID)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	hash := sha256.New()
-	label := "Configured account"
-	for rows.Next() {
-		var key, value string
-		if err := rows.Scan(&key, &value); err != nil {
-			return err
-		}
-		// Slack's Socket Mode and OAuth setup credentials do not identify the sending bot.
-		switch key {
-		case "slack_app_token", "slack_client_id", "slack_client_secret":
-			continue
-		}
-		fmt.Fprintf(hash, "%q=%q\n", key, value)
-		if value != "" && (key == t.Platform+"_bot_user_id" || key == t.Platform+"_account_id" || key == t.Platform+"_address" || key == t.Platform+"_team_id") {
-			label = value
-		}
-	}
-	if err := rows.Err(); err != nil {
+	_, revision, err := readRules(ctx, c, t.ProjectID, t.Platform)
+	if err != nil {
 		return err
 	}
-	p.Account = fmt.Sprintf("%s · %x", label, hash.Sum(nil)[:16])
+	p.Account = fmt.Sprintf("%s · %s · %d/%d · policy %d", o.Scope, o.Account, o.Revision, o.Assignment, revision)
 	return nil
 }
 
@@ -285,11 +227,6 @@ func publicationRevision(body string, p *models.AlertPublication, nonce string) 
 	// The recipient and subject are already resolved. Keep the name, routing
 	// defaults and database timestamps in the audit snapshot only.
 	target := p.Target
-	// The account hash already pins singleton credentials. Preserve hashes for
-	// approved pre-263 snapshots when the same target gains a legacy ID.
-	if target.ConnectionID == "legacy:"+target.Platform {
-		target.ConnectionID = ""
-	}
 	target.Name, target.Home, target.DefaultSubject = "", false, ""
 	target.CreatedAt, target.UpdatedAt = time.Time{}, time.Time{}
 	data, _ := json.Marshal([]any{nonce, body, p.Subject, p.AutomationID, p.VersionID, p.InboxID, p.NodeID, target, p.Account})

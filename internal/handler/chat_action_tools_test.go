@@ -411,6 +411,9 @@ func TestListChannelsPlanModeReturnsPromptSafeStatus(t *testing.T) {
 
 	require.NoError(t, webhookRepo.Create(ctx, &models.WebhookEndpoint{ProjectID: project.ID, Name: "Deploy Alerts", Enabled: true, PathToken: secretValues[9], Secret: secretValues[8], DefaultPriority: 2}))
 	require.NoError(t, webhookRepo.Create(ctx, &models.WebhookEndpoint{ProjectID: project.ID, Name: "Disabled Hook", Enabled: false, DefaultPriority: 2}))
+	teststores.PermitOutbound(t, db, project.ID, "slack", "channel", "C12345678")
+	teststores.PermitOutbound(t, db, project.ID, "slack", "user", "U123")
+	teststores.PermitOutbound(t, db, project.ID, "email", "email", "team@example.com")
 	require.NoError(t, db.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: persistence.NewID(), ProjectID: project.ID, Platform: "slack", TargetKind: "channel", Name: "ops", TargetID: secretValues[10], ThreadID: secretValues[11], Home: true}))
 	require.NoError(t, db.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: persistence.NewID(), ProjectID: project.ID, Platform: "slack", TargetKind: "user", TargetID: "U123"}))
 	require.NoError(t, db.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: persistence.NewID(), ProjectID: project.ID, Platform: "email", TargetKind: "email", Name: "team", TargetID: "team@example.com", DefaultSubject: secretValues[12]}))

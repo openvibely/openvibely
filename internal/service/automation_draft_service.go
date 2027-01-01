@@ -1713,7 +1713,7 @@ func (s *AutomationDraftService) validateCandidateForProject(ctx context.Context
 				}
 			}
 			if !found {
-				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "destination", Message: "Choose an existing outbound target in this project."})
+				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "destination", Message: "Choose a current destination from Permissions → Outbound."})
 			}
 		}
 	}

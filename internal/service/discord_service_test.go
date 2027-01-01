@@ -337,8 +337,8 @@ func TestDiscordActionHandlersSendMessageUsesChannelRouter(t *testing.T) {
 	router := NewChannelMessageRouter(targetRepo, settingsRepo)
 	router.SetDiscordService(svc)
 	svc.SetChannelMessageRouter(router)
-	if err := db.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-target", ProjectID: project.ID, Platform: "discord", Name: "ops", TargetID: "111", ThreadID: "222"}); err != nil {
-		t.Fatalf("save target: %v", err)
+	if err := settingsRepo.Set(ctx, SendMessageAllowExplicitTargetsSetting, "true"); err != nil {
+		t.Fatal(err)
 	}
 	session, err := discordgo.New("Bot fixture")
 	if err != nil {

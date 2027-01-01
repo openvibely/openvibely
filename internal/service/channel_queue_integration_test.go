@@ -420,8 +420,6 @@ func TestChannelQueuePinnedDelivery(t *testing.T) {
 			accepted, err := db.Accept(ctx, event, func(persistence.Tx) (string, error) { return "run", nil })
 			require.NoError(t, err)
 			require.True(t, accepted)
-			target := models.ChannelTarget{ID: "saved", ConnectionID: o.ConnectionID, ProjectID: o.Project, Name: "ops", Platform: tc.provider, TargetKind: tc.kind, TargetID: tc.target, ThreadID: tc.thread}
-			require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, o.Project, []models.ChannelTarget{target}))
 			// Defer the first attempt until after a default change.
 			m.SetLimit(tc.provider, func(context.Context, channel.Connection, string) error { return channel.RetryAfter{Delay: time.Minute} })
 			work := r.ForWork("task", "run")

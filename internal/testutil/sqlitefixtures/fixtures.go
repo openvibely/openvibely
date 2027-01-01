@@ -116,7 +116,11 @@ func (f *fixtures) SeedMigratedChannelConnection(ctx context.Context, provider, 
 }
 
 func (f *fixtures) SeedChannelTarget(ctx context.Context, target models.ChannelTarget) error {
-	return sqlite.NewChannelTargetRepo(f.db).Upsert(persistence.WithServerMaintenance(ctx), target)
+	if target.TargetKind == "" {
+		target.TargetKind = models.DefaultChannelTargetKind(target.Platform)
+	}
+	_, err := f.db.ExecContext(ctx, `INSERT INTO channel_targets(id,connection_id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject) VALUES(?,?,?,?,?,?,?,?,?,?)`, target.ID, target.ConnectionID, target.ProjectID, target.Platform, target.TargetKind, target.Name, target.TargetID, target.ThreadID, target.Home, target.DefaultSubject)
+	return err
 }
 func (f *fixtures) ChannelMessageSends(ctx context.Context, projectID string) ([]models.ChannelMessageSend, error) {
 	return sqlite.NewChannelTargetRepo(f.db).ListSendsByProject(ctx, projectID)
@@ -323,20 +327,6 @@ func (f *fixtures) RemoveAllProjects(ctx context.Context) error {
 	_, err := f.db.ExecContext(ctx, `DELETE FROM projects WHERE 1 = 1`)
 	return err
 }
-func (f *fixtures) SeedSavedChannelTargets(ctx context.Context, targets []models.ChannelTarget) error {
-	tx, err := f.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, v := range targets {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO channel_targets (id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`, v.ID, v.ProjectID, v.Platform, v.TargetKind, v.Name, v.TargetID, v.ThreadID, v.Home, v.DefaultSubject, v.UpdatedAt.UTC().Format("2006-01-02 15:04:05")); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
 func (f *fixtures) CountAlertsWithIdempotencyKey(ctx context.Context, projectID, key string) (int, error) {
 	var n int
 	err := f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts WHERE project_id=? AND idempotency_key=?`, projectID, key).Scan(&n)
