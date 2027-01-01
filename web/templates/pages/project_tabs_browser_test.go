@@ -175,6 +175,13 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				browser.evaluate(`window.originalDividerTabStyle=document.documentElement.getAttribute('data-tab-style'); 'ready'`)
 				for _, style := range []string{"detached", "attached"} {
 					browser.evaluate(`document.documentElement.setAttribute('data-tab-style','` + style + `'); 'ready'`)
+					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 20, "y": 200}, nil)
+					browser.evaluate(`window.testLabel=document.querySelector('[data-project-tab="p01"] > span');testLabel.textContent='Long project name '.repeat(5);'ready'`)
+					browser.waitFor(style+" long title fades near the divider", `String(getComputedStyle(testLabel).maskImage.includes('18px') && testLabel.closest('.desktop-project-tab').getBoundingClientRect().right-testLabel.getBoundingClientRect().right===8)`, "true")
+					browser.evaluate(`window.labelLeft=testLabel.getBoundingClientRect().left;testLabel.parentElement.focus();'ready'`)
+					const clearsClose = `String(testLabel.getBoundingClientRect().left===labelLeft && testLabel.parentElement.nextElementSibling.getBoundingClientRect().left-testLabel.getBoundingClientRect().right===2)`
+					browser.waitFor(style+" focused title clears close", clearsClose, "true")
+					browser.evaluate(`testLabel.parentElement.blur();'ready'`)
 					var divider struct{ X, Y, Gap float64 }
 					if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var tab=document.querySelector('[data-project-tab="p01"]').parentElement,r=tab.getBoundingClientRect(),next=tab.nextElementSibling.getBoundingClientRect();return {X:r.right,Y:r.top+r.height/2,Gap:next.left-r.right};})())`)), &divider); err != nil {
 						t.Fatal(err)
@@ -190,6 +197,9 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 						browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": divider.X + offset, "y": divider.Y}, nil)
 						browser.waitFor(style+" divider highlights its tab", `String((function(){var tab=document.querySelector('[data-project-tab="p01"]');return tab.parentElement.matches(':hover') && getComputedStyle(tab).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(tab.parentElement,'::after').opacity === '0';})())`, "true")
 					}
+					browser.waitFor(style+" hovered title clears close", clearsClose, "true")
+					browser.evaluate(`testLabel.textContent='Project p01'`)
+					browser.waitFor(style+" short title has no fade", `getComputedStyle(testLabel).maskImage`, "none")
 					// Cross both rounded tab edges as well as the gap, in both directions.
 					// Do not wait for opacity to settle: a visible divider at any point is a flash.
 					for _, dy := range []float64{-10, 0, 10} {
