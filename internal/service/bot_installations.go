@@ -281,6 +281,21 @@ func botFields(c channel.Connection, v map[string]string) *BotFields {
 	return &BotFields{ScopeWarning: slackScopeWarning(v[slackSettingScopes], v[SlackSettingBotTokenSource]), Name: c.DisplayName, ClientID: v[SlackSettingClientID], Mode: v[SlackSettingBotTokenSource], Team: v[SlackSettingTeamName], Responses: botFlag(v[c.Provider+"_send_responses"]), Rich: botFlag(v[TelegramSettingRichMessagesV2]), HasToken: v[c.Provider+"_bot_token"] != "" || v[SlackSettingBotTokenOverride] != "", HasSecret: v[SlackSettingClientSecret] != "", HasApp: v[SlackSettingAppToken] != ""}
 }
 
+// The edit form submits defaults explicitly, even on older installations that
+// have no stored value for those settings.
+func effectiveBotSettings(provider string, values map[string]string) map[string]string {
+	settings := maps.Clone(values)
+	responses := provider + "_send_responses"
+	settings[responses] = strconv.FormatBool(botFlag(values[responses]))
+	if provider == "telegram" {
+		settings[TelegramSettingRichMessagesV2] = strconv.FormatBool(botFlag(values[TelegramSettingRichMessagesV2]))
+	}
+	if provider == "slack" && settings[SlackSettingBotTokenSource] == "" {
+		settings[SlackSettingBotTokenSource] = SlackBotTokenSourceOAuth
+	}
+	return settings
+}
+
 var ErrBotListVerification = errors.New("Connection enabled, but some access list entries could not be verified. Review Inbound and Outbound in Permissions.")
 
 func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c channel.Connection, op NativeChange) error {
@@ -302,6 +317,11 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 			delete(v, key)
 		}
 	case "enable", "save", "test":
+		before := c
+		var original map[string]string
+		if op.Operation == "save" && c.Revision != 0 && !reconnect && !op.slackCallback && op.consent == nil {
+			original = effectiveBotSettings(c.Provider, v)
+		}
 		if op.Operation == "enable" || op.Operation == "save" && !botFields(c, v).HasToken {
 			c.Enabled = true
 		}
@@ -373,6 +393,18 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 			c.DisplayName = c.Account
 		}
 		c.CredentialRef = "channel_bots"
+		if original != nil && (before.DisplayName != c.DisplayName || before.BotUsername != c.BotUsername) && maps.Equal(original, effectiveBotSettings(c.Provider, v)) {
+			saved, err := n.db.SaveBotLabels(ctx, project, c, op.Assignment, before.DisplayName)
+			if err != nil {
+				return err
+			}
+			if saved {
+				if n.mail != nil && n.mail.startAllowed() {
+					return r.ReloadConnections(ctx)
+				}
+				return nil
+			}
+		}
 	default:
 		return channel.ErrUnavailable
 	}
