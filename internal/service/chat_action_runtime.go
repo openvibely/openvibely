@@ -625,6 +625,15 @@ func buildChannelGoalActionHandlers(opts channelGoalActionHandlerOptions) map[st
 }
 
 func buildChannelThreadActionHandlers(opts channelThreadActionHandlerOptions) map[string]chatcontrol.RuntimeActionHandler {
+	// Bot tools can be built with only the task ID. Bind the active turn on
+	// a per-call copy for both follow-up provenance and delivery rechecks.
+	routerForCall := func(ctx context.Context) *ChannelMessageRouter {
+		router := opts.ChannelMessageRouter.WithAuditContext(string(opts.Surface), opts.ActorID)
+		if execution := steeredToolExecution(ctx); router != nil && execution != "" {
+			router.execution = execution
+		}
+		return router
+	}
 	handlers := map[string]chatcontrol.RuntimeActionHandler{
 		"view_task_thread": func(ctx context.Context, input json.RawMessage) (string, error) {
 			var req ViewThreadRequest
@@ -638,7 +647,9 @@ func buildChannelThreadActionHandlers(opts channelThreadActionHandlerOptions) ma
 			if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 				return "", err
 			}
-			result, err := runChannelSendToTaskAction(ctx, opts, req)
+			call := opts
+			call.ChannelMessageRouter = routerForCall(ctx)
+			result, err := runChannelSendToTaskAction(ctx, call, req)
 			if err != nil {
 				return "", err
 			}
@@ -648,14 +659,9 @@ func buildChannelThreadActionHandlers(opts channelThreadActionHandlerOptions) ma
 			return result, nil
 		},
 		"send_message": func(ctx context.Context, input json.RawMessage) (string, error) {
-			if opts.ChannelMessageRouter == nil {
+			router := routerForCall(ctx)
+			if router == nil {
 				return "", fmt.Errorf("channel message router unavailable")
-			}
-			router := opts.ChannelMessageRouter.WithAuditContext(string(opts.Surface), opts.ActorID)
-			// Channel tools can be built before the execution starts. Bind the
-			// per-call copy so approvals and retries recheck this run's participants.
-			if execution := steeredToolExecution(ctx); execution != "" {
-				router.execution = execution
 			}
 			return ExecuteSendMessageTool(ctx, router, opts.ProjectID, input)
 		},

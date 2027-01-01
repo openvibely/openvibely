@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -713,6 +715,8 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 		return o
 	}
 	original, caller := origin("slack"), origin("discord")
+	caller.Principal = discordTestMember(t, env, "bob")
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, caller.Principal, "editor"))
 	for _, o := range []channel.Origin{original, caller} {
 		var g channel.Generation
 		select {
@@ -728,6 +732,7 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 	}
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: caller.Principal, OrgID: models.DefaultOrgID})
 	var run ChannelTaskRunRequest
 	opts := channelThreadActionHandlerOptions{
 		ProjectID: project.ID, Platform: "discord", Source: "discord",
@@ -752,6 +757,47 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 	got, err = store.Origin(ctx, "task", task.ID)
 	require.NoError(t, err)
 	require.Equal(t, original, got)
+
+	t.Run("forward Discord turn from Slack task", func(t *testing.T) {
+		require.NoError(t, env.Executions.MarkRunning(ctx, run.ExecID))
+		next := &models.Task{ProjectID: project.ID, Title: "Documentation", Category: models.CategoryBacklog, Status: models.StatusPending, AgentID: &agent.ID}
+		require.NoError(t, env.Tasks.Create(ctx, next))
+		// The bot builds the tools with only the task ID. The active run is
+		// supplied by the executor when the model actually calls send_to_task.
+		forward := opts
+		forward.Surface = chatcontrol.SurfaceDiscord
+		forward.ChannelMessageRouter = router.ForWork(task.ID)
+		var nextRun ChannelTaskRunRequest
+		forward.ChannelTaskRunner = func(_ context.Context, req ChannelTaskRunRequest) { nextRun = req }
+		tools := GuardSteeredTools(buildFullChannelActionToolRuntime(forward.Surface, buildChannelThreadActionHandlers(forward)), env.ThreadInputs, run.ExecID)
+		send := func(mode TaskDeliveryMode, expected string) {
+			t.Helper()
+			data, err := json.Marshal(SendToTaskRequest{TaskID: next.ID, Mode: mode, Message: "Document the changes"})
+			require.NoError(t, err)
+			out, handled, failed, err := tools.Executor(ctx, "send_to_task", data)
+			require.NoError(t, err)
+			require.True(t, handled)
+			require.False(t, failed)
+			require.Contains(t, out, expected)
+			require.Empty(t, forward.ChannelMessageRouter.execution)
+		}
+		send(DeliveryQueue, "Sent message")
+		origin, err := store.Origin(ctx, "execution", nextRun.ExecID)
+		require.NoError(t, err)
+		require.Equal(t, caller, origin)
+		require.NoError(t, env.Executions.MarkRunning(ctx, nextRun.ExecID))
+		send(DeliveryQueue, "Queued message")
+		send(DeliverySteer, "Steering accepted")
+		pending, err := env.ThreadInputs.ListPendingForTask(ctx, next.ID)
+		require.NoError(t, err)
+		require.Len(t, pending, 2)
+		for _, in := range pending {
+			origin, err := store.Origin(ctx, "input", in.ID)
+			require.NoError(t, err)
+			require.Equal(t, caller, origin)
+			require.Equal(t, caller.Principal, in.AuthorUserID)
+		}
+	})
 
 	require.NoError(t, env.Executions.Complete(ctx, run.ExecID, models.ExecFailed, "", "failure", 0, 0))
 	require.NoError(t, env.Tasks.UpdateStatus(ctx, task.ID, models.StatusFailed))
