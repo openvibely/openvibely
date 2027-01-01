@@ -21,7 +21,15 @@ func NewChannelTargetRepo(db *sql.DB) *ChannelTargetRepo { return &ChannelTarget
 func (r *ChannelTargetRepo) SummarizeByProject(ctx context.Context, projectID string) (persistence.ChannelTargetProjectSummary, error) {
 	out := persistence.ChannelTargetProjectSummary{ByPlatform: map[string]persistence.ChannelTargetPlatformSummary{}}
 	rows, err := r.db.QueryContext(ctx, outboundDestinationsSQL(ctx, projectID, true)+`
-    SELECT platform,target_kind,COUNT(*) FROM permitted GROUP BY platform, target_kind`, projectID)
+    SELECT platform,target_kind,COUNT(target_id),MAX(allow_all) FROM (
+      SELECT platform,target_kind,target_id,0 AS allow_all FROM permitted
+      UNION ALL
+      -- A permission without a listed address must not increase the target count.
+      SELECT platform,target_kind,NULL,1 FROM eligible
+      WHERE coalesce(nullif(json_extract(overrides,'$."outbound.'||target_kind||'".mode'),''),
+                     json_extract(defaults,'$."outbound.'||target_kind||'".mode'))='all'
+      AND (platform<>'x' OR target_kind<>'user' OR json_array_length(x_config,'$.DMOptIn')>0)
+    ) GROUP BY platform, target_kind ORDER BY platform, target_kind`, projectID)
 	if err != nil {
 		return out, fmt.Errorf("summarize channel targets: %w", err)
 	}
@@ -29,7 +37,8 @@ func (r *ChannelTargetRepo) SummarizeByProject(ctx context.Context, projectID st
 	for rows.Next() {
 		var platform, kind string
 		var total int
-		if err := rows.Scan(&platform, &kind, &total); err != nil {
+		var allowAll bool
+		if err := rows.Scan(&platform, &kind, &total, &allowAll); err != nil {
 			return out, fmt.Errorf("scan channel target summary: %w", err)
 		}
 		platform = normalizeChannelTargetField(platform)
@@ -45,7 +54,12 @@ func (r *ChannelTargetRepo) SummarizeByProject(ctx context.Context, projectID st
 		if platformSummary.ByKind == nil {
 			platformSummary.ByKind = map[string]int{}
 		}
-		platformSummary.ByKind[kind] += total
+		if total > 0 {
+			platformSummary.ByKind[kind] = total
+		}
+		if allowAll {
+			platformSummary.AllowAllKinds = append(platformSummary.AllowAllKinds, kind)
+		}
 		out.ByPlatform[platform] = platformSummary
 		out.Total += total
 	}
@@ -84,19 +98,22 @@ func outboundDestinationsSQL(ctx context.Context, project string, includeXDM boo
    ))
  ), kinds(platform,target_kind) AS (VALUES ('telegram','chat'), ('email','email'), ('x','account')` + xDM + `,
      ('slack','channel'), ('slack','user'), ('discord','channel'), ('discord','user')),
- members AS (
-   SELECT a.*, k.target_kind, json_extract(m.value,'$.id') AS address
-   FROM accounts a JOIN kinds k USING(platform)
-   JOIN json_each(coalesce(json_extract(overrides,'$."outbound.'||k.target_kind||'".members'),
-                           json_extract(defaults,'$."outbound.'||k.target_kind||'".members'))) m
+ eligible AS (
+   SELECT a.*,k.target_kind FROM accounts a JOIN kinds k USING(platform)
    WHERE coalesce(nullif(json_extract(overrides,'$."actions.send".mode'),''),json_extract(defaults,'$."actions.send".mode')) IN ('allow','ask')
    AND (k.target_kind<>'user' OR coalesce(nullif(json_extract(overrides,'$."actions.dm".mode'),''),json_extract(defaults,'$."actions.dm".mode')) IN ('allow','ask'))
    AND (a.platform<>'x' OR CASE k.target_kind
      WHEN 'account' THEN a.x_config IS NULL OR EXISTS (SELECT 1 FROM json_each(a.x_config,'$.Scopes') WHERE value='tweet.write')
      WHEN 'user' THEN EXISTS (SELECT 1 FROM json_each(a.x_config,'$.Scopes') WHERE value='dm.read')
                   AND EXISTS (SELECT 1 FROM json_each(a.x_config,'$.Scopes') WHERE value='dm.write')
-                  AND EXISTS (SELECT 1 FROM json_each(a.x_config,'$.DMOptIn') WHERE value=json_extract(m.value,'$.id'))
    END)
+ ), members AS (
+   SELECT a.*,json_extract(m.value,'$.id') AS address
+   FROM eligible a
+   JOIN json_each(coalesce(json_extract(overrides,'$."outbound.'||a.target_kind||'".members'),
+                           json_extract(defaults,'$."outbound.'||a.target_kind||'".members'))) m
+   WHERE a.platform<>'x' OR a.target_kind<>'user' OR EXISTS (
+     SELECT 1 FROM json_each(a.x_config,'$.DMOptIn') WHERE value=json_extract(m.value,'$.id'))
  ), permitted AS (
    SELECT project_id,connection_id,platform,target_kind,
      CASE WHEN platform='telegram' AND instr(address,':')>0 THEN substr(address,1,instr(address,':')-1) ELSE address END AS target_id,

@@ -58,6 +58,33 @@ func TestSendMessageListXDMRecipients(t *testing.T) {
 	}
 }
 
+func TestListChannelsXAllowAllRequiresConsentScopesAndDMOptIn(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, p, _ := setupXServiceTestWithStores(t, env)
+	ctx, x, _, g, _ := setupXGrant(t, env, base, p.ID, time.Hour)
+	nativePolicy(t, ctx, env.ChannelConnections, p.ID, "x", nativeMode("actions.send", "allow"), nativeMode("actions.dm", "ask"),
+		nativeMode("outbound.account", "all"), nativeMode("outbound.user", "all"))
+	for _, tc := range []struct {
+		config string
+		kinds  []string
+	}{
+		{`{"AutomationConsent":true,"Scopes":["tweet.write"]}`, []string{"account"}},
+		{`{"AutomationConsent":true,"Scopes":["dm.read","dm.write"],"DMOptIn":["77"]}`, []string{"user"}},
+		{`{"AutomationConsent":true,"Scopes":["dm.read","dm.write"]}`, nil},
+		{`{"AutomationConsent":true,"Scopes":["dm.read"],"DMOptIn":["77"]}`, nil},
+		{`{"AutomationConsent":false,"Scopes":["tweet.write"]}`, nil},
+	} {
+		grant, err := x.db.XLoad(ctx, g.C.ID)
+		require.NoError(t, err)
+		grant.C.Config = tc.config
+		require.NoError(t, x.db.XCommit(ctx, p.ID, grant, false, false))
+		summary, err := env.ChannelTargets.SummarizeByProject(ctx, p.ID)
+		require.NoError(t, err)
+		require.Zero(t, summary.Total)
+		require.Equal(t, tc.kinds, summary.ByPlatform["x"].AllowAllKinds, tc.config)
+	}
+}
+
 func TestXPermissionNumericAddReusesIdentity(t *testing.T) {
 	testXPermissionAddReusesIdentity(t, "77")
 }

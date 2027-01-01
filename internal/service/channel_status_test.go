@@ -111,7 +111,7 @@ func TestPrepareChannelStatusKeepsDirectAndChannelCommonFieldsInParity(t *testin
 	require.Equal(t, 3, direct.Webhooks.Total)
 	require.Equal(t, 2, direct.Webhooks.Active)
 	require.Equal(t, 1, direct.Webhooks.Disabled)
-	require.True(t, direct.OutboundTargets.ExplicitUnsavedTargetsAllowed)
+	require.False(t, direct.OutboundTargets.ExplicitUnsavedTargetsAllowed, "the old setting cannot override list-only permissions")
 	require.True(t, direct.OutboundTargets.MessagingAvailable)
 	require.NotNil(t, direct.OutboundTargets.ByPlatform)
 	require.Equal(t, 2, direct.OutboundTargets.ByPlatform["slack"].Total)
