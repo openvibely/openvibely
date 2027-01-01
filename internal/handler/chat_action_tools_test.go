@@ -479,10 +479,10 @@ func TestListChannelsOutboundTargetAggregateSummaryMatchesMaterializedOutput(t *
 		Total:      6,
 		Configured: true,
 		ByPlatform: map[string]persistence.ChannelTargetPlatformSummary{
-			"slack":    {Total: 2, Home: 1, Named: 1, ByKind: map[string]int{"channel": 1, "user": 1}},
-			"telegram": {Total: 1, Home: 1, Named: 1, ByKind: map[string]int{"chat": 1}},
-			"discord":  {Total: 2, Home: 0, Named: 1, ByKind: map[string]int{"channel": 1, "user": 1}},
-			"email":    {Total: 1, Home: 0, Named: 1, ByKind: map[string]int{"email": 1}},
+			"slack":    {Total: 2, ByKind: map[string]int{"channel": 1, "user": 1}},
+			"telegram": {Total: 1, ByKind: map[string]int{"chat": 1}},
+			"discord":  {Total: 2, ByKind: map[string]int{"channel": 1, "user": 1}},
+			"email":    {Total: 1, ByKind: map[string]int{"email": 1}},
 		},
 	})
 	materializedJSON, err := json.MarshalIndent(materialized, "", "  ")
