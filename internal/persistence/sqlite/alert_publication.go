@@ -18,7 +18,7 @@ import (
 
 var errClaimResolved = errors.New("publication claim no longer expired")
 var errPublicationMissing = fmt.Errorf("publication missing: %w", sql.ErrNoRows)
-var errNoReplyTarget = errors.New("no exact saved reply destination")
+var errNoReplyTarget = errors.New("no exact reply destination")
 var errReviewChanged = errors.New("publication changed or unavailable; review a fresh draft")
 
 // Only the persisted, authorized producer path can opt an alert into publishing.
@@ -83,7 +83,7 @@ func validatePublicationText(body, subject string) error {
 	return nil
 }
 
-// Match only saved direct recipients or a specific thread. A channel-wide
+// Match only explicit direct recipients or a specific thread. A channel-wide
 // post is not a reply. Never infer identifiers from links or use a home target.
 func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (string, error) {
 	platform, _ := a.Metadata["platform"].(string)
@@ -109,45 +109,80 @@ func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (s
 	var id string
 	err := c.QueryRowContext(ctx, `SELECT MIN(id) FROM channel_targets WHERE project_id=? AND platform=? AND target_kind=? AND target_id=? AND thread_id=? AND (connection_id=? OR (?='' AND connection_id LIKE 'legacy:%')) HAVING COUNT(*)=1`, a.ProjectID, platform, kind, target, thread, connection, connection).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
+		if connection != "" {
+			choices, err := permissionDestinations(ctx, c, a.ProjectID)
+			if err != nil {
+				return "", err
+			}
+			for _, t := range choices {
+				if t.ConnectionID == connection && t.Platform == platform && t.TargetKind == kind && t.TargetID == target && t.ThreadID == thread {
+					return t.ID, nil
+				}
+			}
+		}
 		return "", errNoReplyTarget
 	}
 	return id, err
 }
 
+func publicationTarget(ctx context.Context, c sqlExecutor, project, id string) (models.ChannelTarget, error) {
+	t, err := scanChannelTarget(c.QueryRowContext(ctx, `SELECT id,connection_id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject,created_at,updated_at FROM channel_targets WHERE project_id=? AND id=?`, project, id))
+	if err != sql.ErrNoRows {
+		return t, err
+	}
+	if strings.HasPrefix(id, "outbound-") {
+		choices, err := permissionDestinations(ctx, c, project)
+		if err != nil {
+			return t, err
+		}
+		for _, dest := range choices {
+			if dest.ID == id {
+				return dest, nil
+			}
+		}
+	}
+	return t, errReviewChanged
+}
+
 // A fixed destination must still exist before offering draft actions or
 // admitting a rerun. Matching resolves the recipient separately for each finding.
-func publicationDestination(ctx context.Context, c sqlExecutor, project string, p *models.AlertPublication) (name, id, mode string, err error) {
-	err = c.QueryRowContext(ctx, `SELECT a.name, COALESCE(t.id,''), COALESCE(json_extract(n.config_json,'$.destination_mode'),'fixed')
-		FROM automations a JOIN automation_nodes n ON n.automation_id=a.id AND n.version_id=a.published_version_id AND n.project_id=a.project_id
-		LEFT JOIN channel_targets t ON t.project_id=a.project_id AND t.id=json_extract(n.config_json,'$.destination')
-		WHERE a.project_id=? AND a.id=? AND a.published_version_id=? AND a.lifecycle_state='active' AND n.id=? AND n.role='publish_to_channel'`,
+func publicationDestination(ctx context.Context, c sqlExecutor, project string, p *models.AlertPublication) (name string, target models.ChannelTarget, mode string, err error) {
+	var id string
+	err = c.QueryRowContext(ctx, `SELECT a.name, COALESCE(json_extract(n.config_json,'$.destination'),''), COALESCE(json_extract(n.config_json,'$.destination_mode'),'fixed')
+        FROM automations a JOIN automation_nodes n ON n.automation_id=a.id AND n.version_id=a.published_version_id AND n.project_id=a.project_id
+        WHERE a.project_id=? AND a.id=? AND a.published_version_id=? AND a.lifecycle_state='active' AND n.id=? AND n.role='publish_to_channel'`,
 		project, p.AutomationID, p.VersionID, p.NodeID).Scan(&name, &id, &mode)
-	if err == nil && mode != "matching" && (mode != "fixed" || id == "") {
-		err = errReviewChanged
+	if err != nil || mode == "matching" {
+		return
 	}
+	if mode != "fixed" || id == "" {
+		err = errReviewChanged
+		return
+	}
+	target, err = publicationTarget(ctx, c, project, id)
 	return
 }
 
-// Read the saved target and account configuration in the same SQLite snapshot.
+// Read the destination and account configuration in the same SQLite snapshot.
 func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, p *models.AlertPublication) error {
 	project := a.ProjectID
-	name, id, mode, err := publicationDestination(ctx, c, project, p)
+	name, t, mode, err := publicationDestination(ctx, c, project, p)
 	if err != nil {
 		return err
 	}
 	p.AutomationName = name
 	if mode == "matching" {
-		id, err = matchingReplyTarget(ctx, c, a)
+		id, err := matchingReplyTarget(ctx, c, a)
 		if err != nil {
 			return err
 		}
 		if p.Target.ID != "" && p.Target.ID != id {
 			return errReviewChanged
 		}
-	}
-	t, err := scanChannelTarget(c.QueryRowContext(ctx, `SELECT id,connection_id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject,created_at,updated_at FROM channel_targets WHERE project_id=? AND id=?`, project, id))
-	if err != nil {
-		return err
+		t, err = publicationTarget(ctx, c, project, id)
+		if err != nil {
+			return err
+		}
 	}
 	if err := t.ValidateAddress(); err != nil {
 		if mode == "matching" {

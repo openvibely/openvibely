@@ -280,6 +280,41 @@ func publicationMailbox(t *testing.T, db persistence.ChannelStore, id string, ro
 	return func(next *publicationMock) { sender = next }
 }
 
+func TestPublicationFromOutboundPermissions(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "Publish from permissions")
+	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+	project := h.project.ID
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	conn := teststores.AssignMailbox(t, h.stores.ChannelConnections, project)
+	nativePolicy(t, owner, h.stores.ChannelConnections, project, "email", nativeMode("actions.send", "allow"), nativeList(conn, "outbound.email", "team@example.org"))
+	targets, err := h.stores.ChannelTargets.ListByProject(owner, project)
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+	candidate := automationfixture.Publication()
+	publicationTargetForTask(candidate, "draft").Config["destination"] = targets[0].ID
+	saved, err := h.compiler.Save(owner, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: candidate})
+	require.NoError(t, err)
+	d := saved.Definition
+	binding := func(key string) models.AutomationBinding {
+		return models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, key).ID}
+	}
+	source := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding("draft")}})
+	svc := NewAlertService(h.stores.Alerts, nil)
+	task := automationResourceID(t, d, "draft", "task")
+	a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: "copy", Message: "evidence", Metadata: map[string]any{"subject": "Report"}})
+	require.NoError(t, err)
+	require.NotNil(t, a.Publication)
+	router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+	mock := &publicationMock{}
+	publicationMailbox(t, h.stores.ChannelConnections, conn, router, mock)
+	require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox")))
+	require.Empty(t, mock.calls)
+	require.NoError(t, svc.ReviewPublication(owner, project, a.ID, a.Publication.Revision, "approve", "", ""))
+	require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox")))
+	require.Equal(t, []string{"team@example.org|Report|copy"}, mock.calls)
+}
+
 func TestPublicationLifecycle(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Publish")
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)

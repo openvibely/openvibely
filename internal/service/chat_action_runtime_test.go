@@ -2081,7 +2081,6 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 					MessagingAvailable bool `json:"messaging_available"`
 					ByPlatform         map[string]struct {
 						Total int `json:"total"`
-						Home  int `json:"home"`
 					} `json:"by_platform"`
 				} `json:"outbound_message_targets"`
 			}
@@ -2150,7 +2149,8 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 			require.True(t, result.OutboundTargets.MessagingAvailable)
 			require.Equal(t, 1, result.OutboundTargets.Total)
 			require.Equal(t, 1, result.OutboundTargets.ByPlatform["slack"].Total)
-			require.Equal(t, 1, result.OutboundTargets.ByPlatform["slack"].Home)
+			require.NotContains(t, out, `"home":`)
+			require.NotContains(t, out, `"named":`)
 		})
 	}
 }
@@ -2179,8 +2179,6 @@ func TestChannelServiceListChannelsUsesTargetSummaryStore(t *testing.T) {
 			Configured bool `json:"configured"`
 			ByPlatform map[string]struct {
 				Total  int            `json:"total"`
-				Home   int            `json:"home"`
-				Named  int            `json:"named"`
 				ByKind map[string]int `json:"by_kind"`
 			} `json:"by_platform"`
 		} `json:"outbound_message_targets"`
@@ -2189,11 +2187,8 @@ func TestChannelServiceListChannelsUsesTargetSummaryStore(t *testing.T) {
 	require.Equal(t, 4, result.OutboundTargets.Total)
 	require.True(t, result.OutboundTargets.Configured)
 	require.Equal(t, 2, result.OutboundTargets.ByPlatform["slack"].Total)
-	require.Equal(t, 1, result.OutboundTargets.ByPlatform["slack"].Home)
-	require.Equal(t, 1, result.OutboundTargets.ByPlatform["slack"].Named)
 	require.Equal(t, map[string]int{"channel": 1, "user": 1}, result.OutboundTargets.ByPlatform["slack"].ByKind)
 	require.Equal(t, 2, result.OutboundTargets.ByPlatform["email"].Total)
-	require.Equal(t, 1, result.OutboundTargets.ByPlatform["email"].Named)
 	require.Equal(t, map[string]int{"email": 1, "address": 1}, result.OutboundTargets.ByPlatform["email"].ByKind)
 
 	store.summary = persistence.ChannelTargetProjectSummary{}
@@ -3800,8 +3795,6 @@ func TestChannelStatusAndAutomationSummaryHelpers(t *testing.T) {
 	require.Equal(t, 3, summary.Total)
 	require.True(t, summary.Configured)
 	require.Equal(t, 2, summary.ByPlatform["slack"].Total)
-	require.Equal(t, 1, summary.ByPlatform["slack"].Home)
-	require.Equal(t, 1, summary.ByPlatform["slack"].Named)
 	require.Equal(t, 2, summary.ByPlatform["slack"].ByKind["channel"])
 	require.Equal(t, 1, summary.ByPlatform["unknown"].ByKind["custom"])
 

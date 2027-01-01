@@ -449,11 +449,8 @@ func TestListChannelsPlanModeReturnsPromptSafeStatus(t *testing.T) {
 	require.Equal(t, 3, summary.OutboundTargets.Total)
 	require.False(t, summary.OutboundTargets.ExplicitUnsavedTargetsAllowed)
 	require.Equal(t, 2, summary.OutboundTargets.ByPlatform["slack"].Total)
-	require.Equal(t, 1, summary.OutboundTargets.ByPlatform["slack"].Home)
-	require.Equal(t, 1, summary.OutboundTargets.ByPlatform["slack"].Named)
 	require.Equal(t, map[string]int{"channel": 1, "user": 1}, summary.OutboundTargets.ByPlatform["slack"].ByKind)
 	require.Equal(t, 1, summary.OutboundTargets.ByPlatform["email"].Total)
-	require.Equal(t, 1, summary.OutboundTargets.ByPlatform["email"].Named)
 	require.Equal(t, map[string]int{"email": 1}, summary.OutboundTargets.ByPlatform["email"].ByKind)
 
 	for _, secret := range secretValues {

@@ -338,7 +338,7 @@ func TestChannelsPageTelegramRichMessagesToggleDefaultsCheckedAndHonorsSavedFals
 	}
 }
 
-func TestChannelsPageOutboundTargetsRenderAsPermanentTopEditCard(t *testing.T) {
+func TestChannelsPageOmitsSavedTargetEditor(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	targetRepo := db.ChannelTargets
 	h.SetChannelTargetRepo(targetRepo)
@@ -379,176 +379,15 @@ func TestChannelsPageOutboundTargetsRenderAsPermanentTopEditCard(t *testing.T) {
 			t.Fatalf("expected Channels container refresh contract to contain %q", want)
 		}
 	}
-	outboundCard := cardSectionByType(body, "outbound-targets")
-	if outboundCard == "" {
-		t.Fatal("expected permanent outbound message targets card")
-	}
-	if !strings.Contains(outboundCard, "Outbound Message Targets") || !strings.Contains(outboundCard, "Safety controls") {
-		t.Fatalf("expected outbound card summary, got %q", outboundCard)
-	}
-	if !strings.Contains(outboundCard, "email: 1") || !strings.Contains(outboundCard, "Saved targets only") {
-		t.Fatalf("expected outbound card count and policy badges, got %q", outboundCard)
-	}
-	if !strings.Contains(outboundCard, "openOutboundTargetsModal()") {
-		t.Fatal("expected outbound card to open edit modal")
-	}
-	if !strings.Contains(outboundCard, `hx-get="/channels/outbound-targets/card?project_id=default"`) || !strings.Contains(outboundCard, `hx-trigger="outbound-targets-card-refresh from:body"`) {
-		t.Fatalf("expected outbound card to self-refresh on target mutations, got %q", outboundCard)
-	}
-	if strings.Contains(outboundCard, "Delete") || strings.Contains(outboundCard, "openDeleteChannelConfirm") {
-		t.Fatal("outbound safety card must not expose a delete action")
-	}
-	assertIndexOrder(t, body, `data-channel-type="outbound-targets"`, `data-channel-type="slack"`, "expected outbound targets card before channel cards")
-	if !strings.Contains(body, `id="outbound_targets_modal"`) || !strings.Contains(body, `onclose="handleOutboundTargetsModalClose()"`) {
-		t.Fatal("expected outbound targets edit modal with draft-discard close hook")
-	}
-	if !strings.Contains(body, `onsubmit="return addOutboundTargetDraft(event)"`) || !strings.Contains(body, `client@example.com`) {
-		t.Fatal("expected staged outbound target controls inside modal")
-	}
-	savedRowStart := strings.Index(body, `<tr data-outbound-target-draft-key="`)
-	if savedRowStart == -1 {
-		t.Fatalf("expected saved outbound target row markup, body=%q", body)
-	}
-	savedRowEnd := strings.Index(body[savedRowStart:], `</tr>`)
-	if savedRowEnd == -1 {
-		t.Fatalf("expected saved outbound target row to close, body=%q", body)
-	}
-	savedRow := body[savedRowStart : savedRowStart+savedRowEnd+len(`</tr>`)]
-	if strings.Count(savedRow, `onclick="editOutboundTargetDraft(this)"`) != 1 {
-		t.Fatalf("expected one discoverable Edit action for the saved outbound target, row=%q", savedRow)
-	}
-	for _, want := range []string{
-		"function editOutboundTargetDraft",
-		"outboundTargetsFindDraftGroup",
-		"form.dataset.editingRowKey",
-		"Update Target",
-		"const fieldsID = 'outbound-target-draft-fields-'",
-		"const id = outboundTargetsDraftValue(editingGroup, 'target_row_id');", `name="target_default_subject" value="Original subject"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected saved target edit flow to contain %q, body=%q", want, body)
+	for _, removed := range []string{"Outbound Message Targets", "outbound_targets_modal", "outbound-targets", seedTarget.TargetID} {
+		if strings.Contains(body, removed) {
+			t.Errorf("removed target editor still renders %q", removed)
 		}
 	}
-	if strings.Count(body, `data-channel-type="outbound-targets"`) != 1 {
-		t.Fatalf("expected exactly one outbound targets card on page, got %d", strings.Count(body, `data-channel-type="outbound-targets"`))
-	}
-	if !strings.Contains(body, `closeOutboundTargetsModal()">Cancel`) || !strings.Contains(body, `Save Settings`) {
-		t.Fatal("expected outbound targets modal to expose Cancel and Save Settings actions")
-	}
-	if !strings.Contains(body, `class="alert alert-info mt-3 mb-4 text-sm"`) || !strings.Contains(body, `Saved destinations for send_message`) || !strings.Contains(body, `Telegram numeric user IDs`) {
-		t.Fatal("expected outbound targets guidance to render as an info alert with authorized-recipient copy")
-	}
-	assertIndexOrder(t, body, `id="outbound-target-add-form"`, `Allow explicit unsaved targets`, "expected explicit-target toggle below target list controls, not in the modal header")
-	assertIndexOrder(t, body, `Allow explicit unsaved targets`, `closeOutboundTargetsModal()">Cancel`, "expected explicit-target toggle in the left side of the footer before action buttons")
-	if !strings.Contains(body, `modal-action flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between`) || !strings.Contains(body, `toggle toggle-primary toggle-sm`) {
-		t.Fatal("expected outbound targets footer to split toggle on the left and save actions on the right")
-	}
-	if !strings.Contains(body, `id="outbound-targets-draft-fields" class="hidden"`) {
-		t.Fatal("expected hidden outbound target draft fields to stay out of the footer flex layout")
-	}
-	if strings.Contains(body, `name="enabled" value="true" class="toggle toggle-primary toggle-sm" onchange=`) {
-		t.Fatal("explicit-target toggle should not autosubmit and append refreshed cards into the modal")
-	}
-
-	fragmentReq := httptest.NewRequest(http.MethodGet, "/channels/outbound-targets?project_id=default", nil)
-	fragmentRec := httptest.NewRecorder()
-	e.ServeHTTP(fragmentRec, fragmentReq)
-	if fragmentRec.Code != http.StatusOK {
-		t.Fatalf("expected fragment status 200, got %d", fragmentRec.Code)
-	}
-	fragmentBody := fragmentRec.Body.String()
-	if strings.Contains(fragmentBody, `data-channel-type="outbound-targets"`) || strings.Contains(fragmentBody, `hx-swap-oob`) {
-		t.Fatal("outbound targets fragment must not include the top-level card or OOB card markup")
-	}
-	if !strings.Contains(body, `id="outbound-target-add-form"`) || !strings.Contains(body, `>Add Target</button>`) {
-		t.Fatal("expected add-target form and Add Target button label")
-	}
-	if !strings.Contains(body, `<option value="discord">Discord</option>`) {
-		t.Fatal("expected outbound targets modal to support Discord targets")
-	}
-	if !strings.Contains(body, `/channels/outbound-targets/test-draft`) || !strings.Contains(body, `window.htmx.process(row)`) {
-		t.Fatal("expected draft-added target rows to include an immediately usable Test button")
-	}
-	if !strings.Contains(body, `data-outbound-target-test-label`) || !strings.Contains(body, `outboundTargetTestBefore(this)`) || !strings.Contains(body, `outboundTargetTestAfter(this, event)`) || !strings.Contains(body, `loading loading-spinner loading-xs`) || !strings.Contains(body, `<span>Testing...</span>`) {
-		t.Fatal("expected draft target Test buttons to show spinner progress and completion inside the button")
-	}
-	if strings.Contains(body, `id="outbound-target-test-draft-`) || strings.Contains(body, `hx-indicator="#outbound-target-test-indicator-`) {
-		t.Fatal("expected draft target Test status to avoid separate banner/indicator elements")
-	}
-	if !strings.Contains(body, "resetOutboundTargetAddForm") || !strings.Contains(body, "reloadOutboundTargetsModalDraft") || !strings.Contains(body, "rp === '/channels/send-message-explicit-targets'") {
-		t.Fatal("expected outbound modal close/reset/reload hooks")
-	}
-	if !strings.Contains(body, "outbound-targets-card-refresh") || !strings.Contains(body, "getResponseHeader('HX-Trigger')") {
-		t.Fatal("expected outbound modal to close only after successful saved-target refresh trigger")
-	}
-	if strings.Contains(body, "// Close webhook modal after successful save\t") || strings.Contains(body, "// Close webhook modal after successful save var rp") {
-		t.Fatal("expected rp declaration to be executable, not commented out")
-	}
-	assertIndexOrder(t, body, "var rp = String(rawPath).split('?')[0];", "// Close webhook modal after successful save", "expected normalized request path declaration before webhook modal branch")
-
-	cardReq := httptest.NewRequest(http.MethodGet, "/channels/outbound-targets/card?project_id=default", nil)
-	cardRec := httptest.NewRecorder()
-	e.ServeHTTP(cardRec, cardReq)
-	if cardRec.Code != http.StatusOK {
-		t.Fatalf("expected card fragment status 200, got %d", cardRec.Code)
-	}
-	cardBody := cardRec.Body.String()
-	if strings.Count(cardBody, `data-channel-type="outbound-targets"`) != 1 || !strings.Contains(cardBody, "email: 1") {
-		t.Fatalf("expected card fragment to show persisted target count before save, got %q", cardBody)
-	}
-
-	policyForm := url.Values{}
-	policyForm.Set("project_id", "default")
-	policyForm.Set("enabled", "true")
-	mailbox := assignedTargetMailbox(t, h, db, "default")
-	policyForm["target_connection_id"] = []string{mailbox, mailbox}
-	policyForm.Add("target_row_id", seedTarget.ID)
-	policyForm.Add("target_platform", "email")
-	policyForm.Add("target_name", "client")
-	policyForm.Add("target_target_id", "client@example.com")
-	policyForm.Add("target_thread_id", "")
-	policyForm.Add("target_is_home", "true")
-	policyForm.Add("target_default_subject", "")
-	policyForm.Add("target_row_id", "")
-	policyForm.Add("target_platform", "email")
-	policyForm.Add("target_name", "billing")
-	policyForm.Add("target_target_id", "billing@example.com")
-	policyForm.Add("target_thread_id", "")
-	policyForm.Add("target_is_home", "false")
-	policyForm.Add("target_default_subject", "")
-	policyReq := httptest.NewRequest(http.MethodPost, "/channels/send-message-explicit-targets", strings.NewReader(policyForm.Encode()))
-	policyReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	policyRec := httptest.NewRecorder()
-	e.ServeHTTP(policyRec, policyReq)
-	if policyRec.Code != http.StatusOK {
-		t.Fatalf("expected policy status 200, got %d", policyRec.Code)
-	}
-	if policyRec.Header().Get("HX-Trigger") != "outbound-targets-card-refresh" {
-		t.Fatalf("expected save response to refresh summary card, got HX-Trigger %q", policyRec.Header().Get("HX-Trigger"))
-	}
-	policyBody := policyRec.Body.String()
-	if !strings.Contains(policyBody, "Saved outbound message targets.") || !strings.Contains(policyBody, "billing@example.com") {
-		t.Fatalf("expected saved draft target to appear in refreshed modal fragment, got %q", policyBody)
-	}
-	if !strings.Contains(policyBody, `data-outbound-target-test-label`) || !strings.Contains(policyBody, `outboundTargetTestBefore(this)`) || !strings.Contains(policyBody, `outboundTargetTestAfter(this, event)`) {
-		t.Fatalf("expected saved target Test status to stay inside the button, got %q", policyBody)
-	}
-	if strings.Contains(policyBody, `hx-indicator="#outbound-target-test-indicator-`) || strings.Contains(policyBody, `<div id="outbound-target-test-`) {
-		t.Fatalf("expected saved target Test status to avoid separate banner/indicator elements, got %q", policyBody)
-	}
-	if strings.Contains(policyBody, `data-channel-type="outbound-targets"`) || strings.Contains(policyBody, `hx-swap-oob`) {
-		t.Fatal("save response must not include card markup or OOB swaps")
-	}
-
-	cardReq = httptest.NewRequest(http.MethodGet, "/channels/outbound-targets/card?project_id=default", nil)
-	cardRec = httptest.NewRecorder()
-	e.ServeHTTP(cardRec, cardReq)
-	if cardRec.Code != http.StatusOK {
-		t.Fatalf("expected card fragment status 200 after save, got %d", cardRec.Code)
-	}
-	cardBody = cardRec.Body.String()
-	if !strings.Contains(cardBody, "email: 2") || !strings.Contains(cardBody, "Explicit targets allowed") {
-		t.Fatalf("expected refreshed card fragment to show saved draft and policy badge, got %q", cardBody)
+	for _, route := range e.Routes() {
+		if strings.HasPrefix(route.Path, "/channels/outbound-targets") || route.Path == "/channels/send-message-explicit-targets" {
+			t.Errorf("removed route still registered %s", route.Path)
+		}
 	}
 }
 
@@ -654,7 +493,6 @@ func TestChannelsPageBatchesSettingsReadsAndPreservesRenderedValues(t *testing.T
 		`value="slack-app-token"`,
 		`value="slack-bot-override"`,
 		`value="discord-bot-token"`,
-		"Explicit targets allowed",
 	} {
 		if !strings.Contains(body, snippet) {
 			t.Fatalf("Channels response missing seeded setting snippet %q", snippet)
@@ -763,37 +601,35 @@ func seedRepresentativeChannelsSettings(t testing.TB, settingsRepo persistence.S
 	t.Helper()
 	ctx := targetOwnerContext(t)
 	settings := map[string]string{
-		service.TelegramSettingBotToken:                                       "telegram-batch-token",
-		service.TelegramSettingSendResponses:                                  "false",
-		service.TelegramSettingRichMessagesV2:                                 "true",
-		service.GitHubSettingAuthMode:                                         service.GitHubAuthModeApp,
-		service.GitHubSettingAppID:                                            "98765",
-		service.GitHubSettingAppSlug:                                          "batch-app",
-		service.GitHubSettingAppPrivateKey:                                    "batch-private-key",
-		service.GitHubSettingPAT:                                              "batch-pat",
-		service.GitHubSettingAPIEndpoint:                                      "https://ghe.example/api/v3",
-		service.SlackSettingClientID:                                          "slack-client-id",
-		service.SlackSettingClientSecret:                                      "slack-client-secret",
-		service.SlackSettingAppToken:                                          "slack-app-token",
-		service.SlackSettingBotTokenOverride:                                  "slack-bot-override",
-		service.SlackSettingBotTokenSource:                                    service.SlackBotTokenSourceManual,
-		service.SlackSettingBotToken:                                          "slack-oauth-bot-token",
-		service.SlackSettingSendResponses:                                     "false",
-		service.DiscordSettingBotToken:                                        "discord-bot-token",
-		service.DiscordSettingSendResponses:                                   "false",
-		service.EmailSettingProvider:                                          service.EmailProviderFastmail,
-		service.EmailSettingAddress:                                           "bot@example.com",
-		service.EmailSettingPassword:                                          "email-secret",
-		service.EmailSettingIMAPHost:                                          "imap.example.com",
-		service.EmailSettingIMAPPort:                                          "1993",
-		service.EmailSettingSMTPHost:                                          "smtp.example.com",
-		service.EmailSettingSMTPPort:                                          "2587",
-		service.EmailSettingPollIntervalSeconds:                               "45",
-		service.EmailSettingSendResponses:                                     "false",
-		service.EmailSettingSkipAttachments:                                   "true",
-		service.EmailSettingMarkExistingSeenOnStart:                           "false",
-		service.SendMessageAllowExplicitTargetsSetting + ":" + projectID:      "true",
-		service.SendMessageAllowExplicitTargetsSetting + ":" + otherProjectID: "false",
+		service.TelegramSettingBotToken:             "telegram-batch-token",
+		service.TelegramSettingSendResponses:        "false",
+		service.TelegramSettingRichMessagesV2:       "true",
+		service.GitHubSettingAuthMode:               service.GitHubAuthModeApp,
+		service.GitHubSettingAppID:                  "98765",
+		service.GitHubSettingAppSlug:                "batch-app",
+		service.GitHubSettingAppPrivateKey:          "batch-private-key",
+		service.GitHubSettingPAT:                    "batch-pat",
+		service.GitHubSettingAPIEndpoint:            "https://ghe.example/api/v3",
+		service.SlackSettingClientID:                "slack-client-id",
+		service.SlackSettingClientSecret:            "slack-client-secret",
+		service.SlackSettingAppToken:                "slack-app-token",
+		service.SlackSettingBotTokenOverride:        "slack-bot-override",
+		service.SlackSettingBotTokenSource:          service.SlackBotTokenSourceManual,
+		service.SlackSettingBotToken:                "slack-oauth-bot-token",
+		service.SlackSettingSendResponses:           "false",
+		service.DiscordSettingBotToken:              "discord-bot-token",
+		service.DiscordSettingSendResponses:         "false",
+		service.EmailSettingProvider:                service.EmailProviderFastmail,
+		service.EmailSettingAddress:                 "bot@example.com",
+		service.EmailSettingPassword:                "email-secret",
+		service.EmailSettingIMAPHost:                "imap.example.com",
+		service.EmailSettingIMAPPort:                "1993",
+		service.EmailSettingSMTPHost:                "smtp.example.com",
+		service.EmailSettingSMTPPort:                "2587",
+		service.EmailSettingPollIntervalSeconds:     "45",
+		service.EmailSettingSendResponses:           "false",
+		service.EmailSettingSkipAttachments:         "true",
+		service.EmailSettingMarkExistingSeenOnStart: "false",
 	}
 	for key, value := range settings {
 		if err := settingsRepo.Set(ctx, key, value); err != nil {
@@ -802,7 +638,7 @@ func seedRepresentativeChannelsSettings(t testing.TB, settingsRepo persistence.S
 	}
 }
 
-func TestChannelsPageExplicitTargetsSettingMatchesFullPageAndHTMX(t *testing.T) {
+func TestChannelsPageOmitsLegacyExplicitTargetsSetting(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	if err := tc.settingsRepo.Set(targetOwnerContext(t), service.SendMessageAllowExplicitTargetsSetting+":default", "true"); err != nil {
 		t.Fatalf("failed to seed explicit target policy: %v", err)
@@ -819,84 +655,10 @@ func TestChannelsPageExplicitTargetsSettingMatchesFullPageAndHTMX(t *testing.T) 
 
 	fullBody := full.Body.String()
 	htmxBody := htmx.Body.String()
-	if !strings.Contains(fullBody, "Explicit targets allowed") || !strings.Contains(htmxBody, "Explicit targets allowed") {
-		t.Fatalf("expected full-page and HTMX responses to render explicit-targets badge; full=%t htmx=%t", strings.Contains(fullBody, "Explicit targets allowed"), strings.Contains(htmxBody, "Explicit targets allowed"))
-	}
-
-	fullPolicy := outboundTargetsPolicyControlMarkup(t, fullBody)
-	htmxPolicy := outboundTargetsPolicyControlMarkup(t, htmxBody)
-	if fullPolicy != htmxPolicy {
-		t.Fatalf("explicit-targets policy control differed between full-page and HTMX responses\nfull: %s\nhtmx: %s", fullPolicy, htmxPolicy)
-	}
-	if !strings.Contains(fullPolicy, "checked") {
-		t.Fatalf("expected explicit-targets policy control to render checked, got %s", fullPolicy)
-	}
-}
-
-func outboundTargetsPolicyControlMarkup(t *testing.T, body string) string {
-	t.Helper()
-	marker := "Allow explicit unsaved targets"
-	markerIdx := strings.Index(body, marker)
-	if markerIdx == -1 {
-		t.Fatalf("missing explicit-targets policy marker %q", marker)
-	}
-	labelStart := strings.LastIndex(body[:markerIdx], "<label")
-	if labelStart == -1 {
-		t.Fatalf("missing explicit-targets policy label before %q", marker)
-	}
-	labelEnd := strings.Index(body[markerIdx:], "</label>")
-	if labelEnd == -1 {
-		t.Fatalf("missing explicit-targets policy closing label after %q", marker)
-	}
-	return body[labelStart : markerIdx+labelEnd+len("</label>")]
-}
-
-func TestChannelsPageOutboundTargetTestButtonIncludesSelectedProjectID(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	firstProject := tc.CreateProject().WithName("First Project").Build()
-	selectedProject := tc.CreateProject().WithName("Selected Project").Build()
-	if firstProject.ID == selectedProject.ID {
-		t.Fatal("expected distinct projects")
-	}
-
-	targetRepo := tc.stores.ChannelTargets
-	slack := &outboundTargetTestSlack{}
-	router := service.NewChannelMessageRouter(targetRepo, tc.settingsRepo)
-	router.SetSlackService(slack)
-	tc.handler.SetChannelTargetRepo(targetRepo)
-	tc.handler.SetChannelMessageRouter(router)
-
-	target := models.ChannelTarget{
-		ID:        persistence.NewID(),
-		ProjectID: selectedProject.ID,
-		Platform:  "slack",
-		Name:      "selected-alerts",
-		TargetID:  "CSELECTED",
-	}
-	if err := tc.stores.Fixtures.SeedChannelTarget(context.Background(), target); err != nil {
-		t.Fatalf("failed to seed selected project target: %v", err)
-	}
-
-	pagePath := "/channels?project_id=" + url.QueryEscape(selectedProject.ID)
-	rec := tc.HTTP().Get(pagePath).Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d", rec.Code)
-	}
-	body := rec.Body.String()
-	expectedPost := `/channels/outbound-targets/` + target.ID + `/test?project_id=` + selectedProject.ID
-	if !strings.Contains(body, `hx-post="`+expectedPost+`"`) {
-		t.Fatalf("expected rendered Test button to include selected project id %q, body=%s", expectedPost, body)
-	}
-	if strings.Contains(body, `/channels/outbound-targets/`+target.ID+`/test"`) {
-		t.Fatal("rendered Test button must not use a bare target test URL")
-	}
-
-	testRec := tc.HTMX().Post(expectedPost).Execute()
-	if testRec.Code != http.StatusOK {
-		t.Fatalf("expected rendered Test URL to succeed for selected project, got %d body=%s", testRec.Code, testRec.Body.String())
-	}
-	if slack.channelID != "CSELECTED" {
-		t.Fatalf("expected test send through selected project target, got channel %q", slack.channelID)
+	for _, body := range []string{fullBody, htmxBody} {
+		if strings.Contains(body, "Explicit targets allowed") || strings.Contains(body, "send-message-explicit-targets") {
+			t.Fatal("obsolete target controls rendered")
+		}
 	}
 }
 

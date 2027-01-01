@@ -138,7 +138,7 @@ func TestBrowserFunctional_AutomationMenuOpeningClickSurvivesReleasePaint(t *tes
 func TestBrowserFunctional_CardMenuOpeningClickSurvivesReleasePaint(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	channels := defaultChannelsSettingsView("project")
-	channels.HasGitHubChannel = true
+	channels.HasSlackChannel = true
 	cases := []struct {
 		name    string
 		content templ.Component

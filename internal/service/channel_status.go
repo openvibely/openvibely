@@ -437,12 +437,6 @@ func OutboundTargetStatusSummaryFromTargets(targets []models.ChannelTarget) Outb
 		}
 		platformSummary := out.ByPlatform[platform]
 		platformSummary.Total++
-		if target.Home {
-			platformSummary.Home++
-		}
-		if strings.TrimSpace(target.Name) != "" {
-			platformSummary.Named++
-		}
 		if platformSummary.ByKind == nil {
 			platformSummary.ByKind = map[string]int{}
 		}

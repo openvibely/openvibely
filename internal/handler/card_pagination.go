@@ -273,7 +273,7 @@ func cardCursorListQuery(c echo.Context, kind string) url.Values {
 		}
 	case "webhooks":
 		allowed("sort", "name_asc", "name_asc", "name_desc")
-		allowed("type", "", "github", "slack", "telegram", "discord", "x", "email", "webhook", "outbound_targets")
+		allowed("type", "", "github", "slack", "telegram", "discord", "x", "email", "webhook")
 		allowed("connection_state", "", "connected", "configured", "disconnected")
 		boolean("webhook_enabled")
 	}

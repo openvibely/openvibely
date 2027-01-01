@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -21,13 +22,11 @@ func NewChannelTargetRepo(db *sql.DB) *ChannelTargetRepo { return &ChannelTarget
 
 func (r *ChannelTargetRepo) SummarizeByProject(ctx context.Context, projectID string) (persistence.ChannelTargetProjectSummary, error) {
 	out := persistence.ChannelTargetProjectSummary{ByPlatform: map[string]persistence.ChannelTargetPlatformSummary{}}
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT platform, target_kind, COUNT(*),
-		       SUM(CASE WHEN is_home THEN 1 ELSE 0 END),
-		       SUM(CASE WHEN name <> '' THEN 1 ELSE 0 END)
-		FROM channel_targets
-		WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+`
-		GROUP BY platform, target_kind`, projectID)
+	rows, err := r.db.QueryContext(ctx, outboundDestinationsSQL(ctx, projectID)+`
+    SELECT platform,target_kind,COUNT(*),SUM(is_home),SUM(name<>'') FROM (
+       SELECT platform,target_kind,is_home,name FROM channel_targets WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+`
+       UNION ALL SELECT platform,target_kind,0,'' FROM additional
+    ) GROUP BY platform, target_kind`, projectID, projectID)
 	if err != nil {
 		return out, fmt.Errorf("summarize channel targets: %w", err)
 	}
@@ -64,6 +63,68 @@ func (r *ChannelTargetRepo) SummarizeByProject(ctx context.Context, projectID st
 	return out, nil
 }
 
+// The destination picker, Chat list and summary all use the same outbound lists.
+// The member array inherits independently of the action modes. Only the current
+// grant and connection revision can supply proof. Mailboxes validate addresses
+// on policy save. Sending still requires the normal live authorization checks.
+func outboundDestinationsSQL(ctx context.Context, project string) string {
+	p, _ := models.PrincipalFromContext(ctx)
+	return `WITH accounts AS (
+   SELECT a.project_id,c.id AS connection_id,c.provider AS platform,c.revision,a.grant_revision,
+          json_extract(r.rules,'$.""') AS defaults, own.value AS overrides
+   FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+   JOIN project_organizations o ON o.project_id=a.project_id AND o.org_id=c.org_id
+   JOIN channel_permissions r ON r.project_id=a.project_id AND r.provider=c.provider
+   LEFT JOIN json_each(r.rules) own ON own.key=c.id
+   WHERE ` + analyticsProjectPredicate(ctx, "a.project_id", project) + ` AND a.active=1 AND c.enabled=1 AND c.legacy=0
+   AND (c.owner_kind='organization' OR (c.owner_kind='user' AND c.owner_id=` + textLiteral(p.UserID) + `))
+   AND (c.credential_ref<>'channel_bots' OR coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0)
+   AND (c.provider<>'x' OR NOT EXISTS (SELECT 1 FROM x_grants g WHERE g.connection=c.id AND length(g.sealed)=0))
+ ), kinds(platform,target_kind) AS (VALUES ('telegram','chat'), ('email','email'), ('x','account'),
+     ('slack','channel'), ('slack','user'), ('discord','channel'), ('discord','user')),
+ members AS (
+   SELECT a.*, k.target_kind, json_extract(m.value,'$.id') AS address
+   FROM accounts a JOIN kinds k USING(platform)
+   JOIN json_each(coalesce(json_extract(overrides,'$."outbound.'||k.target_kind||'".members'),
+                           json_extract(defaults,'$."outbound.'||k.target_kind||'".members'))) m
+   WHERE coalesce(nullif(json_extract(overrides,'$."actions.send".mode'),''),json_extract(defaults,'$."actions.send".mode')) IN ('allow','ask')
+   AND (k.target_kind<>'user' OR coalesce(nullif(json_extract(overrides,'$."actions.dm".mode'),''),json_extract(defaults,'$."actions.dm".mode')) IN ('allow','ask'))
+ ), permitted AS (
+   SELECT project_id,connection_id,platform,target_kind,
+     CASE WHEN platform='telegram' AND instr(address,':')>0 THEN substr(address,1,instr(address,':')-1) ELSE address END AS target_id,
+     CASE WHEN platform='telegram' AND instr(address,':')>0 THEN substr(address,instr(address,':')+1) ELSE '' END AS thread_id
+   FROM members m WHERE address<>'' AND (platform='email' OR EXISTS (
+     SELECT 1 FROM channel_verified_members v WHERE v.project_id=m.project_id AND v.connection_id=m.connection_id
+     AND v.field='outbound.'||m.target_kind AND v.native_id=m.address AND v.run_as=''
+     AND v.revision=m.revision AND v.grant_revision=m.grant_revision))
+ ), additional AS (
+   SELECT * FROM permitted p WHERE NOT EXISTS (
+     SELECT 1 FROM channel_targets t WHERE t.project_id=p.project_id AND t.connection_id=p.connection_id
+     AND t.platform=p.platform AND t.target_kind=p.target_kind AND t.target_id=p.target_id AND t.thread_id=p.thread_id)
+ ) `
+}
+
+// Pin an automation to a project, sending connection and exact destination.
+// Existing automations retain their original IDs.
+func permissionDestinations(ctx context.Context, q sqlExecutor, project string) ([]models.ChannelTarget, error) {
+	rows, err := q.QueryContext(ctx, outboundDestinationsSQL(ctx, project)+`SELECT project_id,connection_id,platform,target_kind,target_id,thread_id
+ FROM additional ORDER BY platform,connection_id,target_kind,target_id,thread_id`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []models.ChannelTarget
+	for rows.Next() {
+		var t models.ChannelTarget
+		if err := rows.Scan(&t.ProjectID, &t.ConnectionID, &t.Platform, &t.TargetKind, &t.TargetID, &t.ThreadID); err != nil {
+			return nil, err
+		}
+		t.ID = fmt.Sprintf("outbound-%x", sha256.Sum256([]byte(strings.Join([]string{t.ProjectID, t.ConnectionID, t.Platform, t.TargetKind, t.TargetID, t.ThreadID}, "\x00"))))
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 const channelTargetListByProjectOrder = `
 	ORDER BY platform ASC, is_home DESC, name ASC, target_id ASC, target_kind, thread_id, default_subject, connection_id`
 
@@ -75,7 +136,15 @@ func (r *ChannelTargetRepo) ListByProject(ctx context.Context, projectID string)
 	if err != nil {
 		return nil, fmt.Errorf("list channel targets: %w", err)
 	}
-	return scanChannelTargetRows(rows)
+	stored, err := scanChannelTargetRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	allowed, err := permissionDestinations(ctx, r.db, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return append(stored, allowed...), nil
 }
 
 func (r *ChannelTargetRepo) ListByProjectPage(ctx context.Context, projectID string, limit, offset int) ([]models.ChannelTarget, error) {
@@ -85,11 +154,11 @@ func (r *ChannelTargetRepo) ListByProjectPage(ctx context.Context, projectID str
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := r.db.QueryContext(ctx, `
-			SELECT connection_id, project_id, platform, target_kind, name, target_id, thread_id, is_home, default_subject
-			FROM channel_targets
-			WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+``+channelTargetListByProjectOrder+`
-			LIMIT ? OFFSET ?`, projectID, limit, offset)
+	rows, err := r.db.QueryContext(ctx, outboundDestinationsSQL(ctx, projectID)+`
+ SELECT connection_id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject
+ FROM channel_targets WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+`
+ UNION ALL SELECT connection_id,project_id,platform,target_kind,'',target_id,thread_id,0,'' FROM additional
+ `+channelTargetListByProjectOrder+` LIMIT ? OFFSET ?`, projectID, projectID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list channel targets page: %w", err)
 	}

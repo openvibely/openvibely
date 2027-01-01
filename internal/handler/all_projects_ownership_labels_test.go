@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -68,12 +67,10 @@ func TestAllProjectsLibraryOwnership(t *testing.T) {
 func TestAllProjectsChannelOwnershipLabels(t *testing.T) {
 	h, app, _, stores := setupTestHandlerWithStores(t)
 	h.SetWebhookRepo(stores.Webhooks)
-	h.SetChannelTargetRepo(stores.ChannelTargets)
 	projects := []*models.Project{createProject(t, h, "Channel Alpha"), createProject(t, h, "Channel Beta")}
 	for _, p := range projects {
 		wh := &models.WebhookEndpoint{ProjectID: p.ID, Name: "Same webhook", Enabled: true, DefaultPriority: 2}
 		require.NoError(t, stores.Webhooks.Create(t.Context(), wh))
-		require.NoError(t, stores.Fixtures.SeedChannelTarget(t.Context(), models.ChannelTarget{ID: persistence.NewID(), ProjectID: p.ID, Platform: "slack", Name: p.Name + " target", TargetID: "C123"}))
 	}
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/channels?project_id="+models.AllProjectsID, nil))
@@ -82,22 +79,6 @@ func TestAllProjectsChannelOwnershipLabels(t *testing.T) {
 		require.Contains(t, rec.Body.String(), `data-webhook-project="`+p.ID+`"`)
 		require.Contains(t, rec.Body.String(), `data-project-label>`+p.Name+`</span>`)
 	}
-	rec = httptest.NewRecorder()
-	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/channels/outbound-targets?project_id="+models.AllProjectsID, nil))
-	require.Equal(t, 200, rec.Code, rec.Body.String())
-	for _, p := range projects {
-		require.Contains(t, rec.Body.String(), strings.ToLower(p.Name)+" target")
-		require.Contains(t, rec.Body.String(), `data-project-label>`+p.Name+`</span>`)
-	}
-
-}
-
-func TestAllProjectsOutboundTargetsRequireOwner(t *testing.T) {
-	h, app, _, _ := setupTestHandlerWithStores(t)
-	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(""))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	err := h.saveOutboundTargetsDraft(app.NewContext(req, httptest.NewRecorder()), models.AllProjectsID)
-	require.ErrorContains(t, err, "Choose a project")
 }
 
 func TestAllProjectsAuthorizedUsersShareOneGlobalMapping(t *testing.T) {

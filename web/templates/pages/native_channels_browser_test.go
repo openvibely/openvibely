@@ -32,13 +32,9 @@ func TestBrowserFunctional_NativeChannels(t *testing.T) {
 	v := defaultChannelsSettingsView("p")
 	v.NativeAvailable = true
 	v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Connection: channel.Connection{ID: "gh", Provider: "github", Enabled: true, DisplayName: "Work"}, GitHub: &service.GitHubChannel{ID: "gh", Name: "Work", Mode: "pat", Default: true, Enabled: true, Revision: 3}})
-	var empty bytes.Buffer
-	require.NoError(t, OutboundTargetsSection("p", nil, nil, false, "", service.NativeAccount{Connection: channel.Connection{Provider: "email", Enabled: true}}, service.NativeAccount{Connection: channel.Connection{Provider: "email"}, Assignment: channel.Assignment{Active: true}}).Render(context.Background(), &empty))
-	require.Contains(t, empty.String(), `<option value="email" disabled>Email</option>`)
 	for i, id := range []string{"one", "two"} {
 		v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Mailbox: &service.MailboxSettings{Provider: "custom", IMAPHost: "imap.example.org", IMAPPort: 999, SMTPHost: "smtp.example.org", SMTPPort: 587, PollSeconds: 27, SkipAttachments: i == 0, MarkExistingSeenOnStart: i == 0}, Status: []string{"Authentication failed", "Reconnecting"}[i], Connection: channel.Connection{ID: id, DisplayName: id + "@example.org", Provider: "email", Enabled: true}, Assignment: channel.Assignment{Active: true}})
 	}
-	v.TargetMailboxes = v.NativeAccounts
 	var buf bytes.Buffer
 	require.NoError(t, SettingsContent(v).Render(context.Background(), &buf))
 	require.NotContains(t, buf.String(), "email_config_modal")
@@ -54,7 +50,6 @@ func TestBrowserFunctional_NativeChannels(t *testing.T) {
 	defer s.Close()
 	runComposerFocusCDP(t, chatNavigationChromePath(t), s.URL, "channels", func(b *composerFocusCDP) {
 		b.waitFor("render", `document.readyState`, "complete")
-		require.Equal(t, "ok", b.evaluate(`(()=>{const f=document.getElementById('outbound-target-add-form'),p=f.elements.platform,m=f.elements.mailbox;if(p.querySelector('option[value=email]').disabled)return 'email disabled';p.value='email';p.dispatchEvent(new Event('change'));if(!m.required||m.disabled||m.checkValidity())return 'empty mailbox accepted';m.value='two';if(!m.checkValidity())return 'mailbox rejected';return 'ok'})()`))
 		require.Equal(t, service.ErrMailboxSettingsUnreadable.Error(), b.evaluate(`(()=>{
 			const form = document.querySelector('#account-one form');
 			const xhr = {status:422, responseText:`+strconv.Quote(service.ErrMailboxSettingsUnreadable.Error())+`};
@@ -101,7 +96,6 @@ func TestBrowserFunctional_NativeChannels(t *testing.T) {
                 e.preset.value='gmail';e.preset.dispatchEvent(new Event('change'));const values=new FormData(f);
                 if(values.has('imap')||!values.has('responses_present')||values.has('send_responses'))return 'edit submission';
                 d.close();return 'ok'})()`))
-			require.Equal(t, "one,two", b.evaluate(`Array.from(document.querySelector('select[name=mailbox]').options,o=>o.value).filter(Boolean).join(',')`))
 			require.Equal(t, "ok", b.evaluate(`(()=>{for(const id of ['one','two']){document.querySelector('[data-search-card][data-modal=account-'+id+']').click();const d=document.querySelector('dialog[open]');if(!d || d.querySelector('input[name=connection]').value!==id)return 'wrong account';if(d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'clipped';d.close()}if(document.getElementById('add-github'))return 'duplicate modal';document.querySelector('[data-modal=account-gh]').click();const g=document.getElementById('github_config_modal'),f=g.querySelector('form').elements;if(!g.open||f.github_name.value!=='Work'||!f.github_default.checked||f.github_original_default.value!=='on')return 'edit';f.github_default.checked=false;if(new FormData(g.querySelector('form')).get('github_original_default')!=='on')return 'original default changed';f.github_pat.value='private';g.close();openGitHubChannelFromMenu();if(!g.open||f.github_name.value||f.github_default.checked||f.github_original_default.value!=='off'||f.github_pat.value||f.github_connection_id.value)return 'not reset';f.github_auth_mode.value='app';f.github_auth_mode.dispatchEvent(new Event('change'));if(!f.github_installation.getClientRects().length)return 'app unavailable';g.close();return 'ok'})()`))
 		}
 	})

@@ -43,7 +43,6 @@ func TestSettingsContentRendersXConfigurationWithoutSecrets(t *testing.T) {
 		`type="password"`,
 		`value="project-1"`,
 		`value="x"`,
-		`targetInput.value = 'me'`,
 	} {
 		if !strings.Contains(output, expected) {
 			t.Fatalf("expected X settings output to contain %q", expected)

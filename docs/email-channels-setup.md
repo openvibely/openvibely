@@ -29,9 +29,9 @@ Open **Channels → Connections**, edit a mailbox and choose **Save** after chan
 
 The second option takes effect when you enable it on a running mailbox, start or resume polling, restart OpenVibely or move to another IMAP server. A routine poll or automatic retry does not repeat the initial sweep. **Test** only checks the connection. If you want to skip the backlog just once, clear the option and save after the first successful poll.
 
-## Outbound Targets
+## Outbound messages
 
-The Email channel also supports prompt-initiated outbound messages from Chat through the `send_message` tool. Use `Channels` -> `Outbound Message Targets` to save recipient addresses, friendly names such as `client`, an optional home recipient, and an optional default subject. Outbound Message Targets are project-scoped and separate from inbound sender permissions. These sends reuse the Email channel's existing SMTP settings; there is no separate outbound SMTP configuration.
+Configure **Channels → Permissions → Actions** and **Outbound** for the sending mailbox. Ask Chat to send to a specific address such as `email:client@example.com` and include the subject in your request. Delivery uses the mailbox’s existing SMTP settings.
 
 ## Behavior
 

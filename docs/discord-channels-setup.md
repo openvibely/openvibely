@@ -64,14 +64,14 @@ Open **Channels → Permissions → Inbound** for each assigned project. Check s
 
 A value like `jamesdubee_53308` is a username/display handle and will not authorize inbound Discord messages. The expected value looks like a long number, for example `123456789012345678`.
 
-## Outbound Targets
+## Outbound messages
 
-Chat can send outbound Discord messages through the `send_message` tool when you save Discord destinations in `Channels` -> `Outbound Message Targets`. Outbound Message Targets are project-scoped and separate from inbound permissions. There are two types of outbound targets:
+Choose the Discord connection in **Channels → Permissions**. Check the send and direct message actions and configure the **Outbound** list.
 
-- **Channel** – paste the Discord channel ID (a long numeric snowflake) and optionally a thread ID, then give it a friendly name such as `ops` so Chat can target `discord:#ops`. For explicit channel references use `discord:channel:<channel_id>` or `discord:channel:<channel_id>:<thread_id>`.
-- **User DM** – enter the numeric user ID. To reference a saved DM target, use `discord:user:<user_id>`. Check DM action and destination permissions before sending.
+- **Channel** — Use `discord:channel:<channel_id>` or `discord:channel:<channel_id>:<thread_id>` with numeric Discord IDs.
+- **User DM** — Use `discord:user:<user_id>` with the numeric user ID.
 
-Review the [inbound and outbound rules](channels-setup-and-recovery.md) independently. Saving a destination gives no authority to issue commands.
+Review the [inbound and outbound rules](channels-setup-and-recovery.md) independently.
 
 ## Test The Interaction
 

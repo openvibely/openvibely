@@ -75,8 +75,8 @@ func TestRegistry_SendMessageTargetDescriptionMentionsAuthorizedRecipients(t *te
 	if !strings.Contains(desc, "email:person@example.com") || !strings.Contains(desc, "telegram:123456789") || !strings.Contains(desc, "Authorized channel users/senders") {
 		t.Fatalf("send_message target description should mention authorized channel recipients, got %q", desc)
 	}
-	if !strings.Contains(desc, "Saved outbound targets and home targets are preferred first") || !strings.Contains(desc, "Arbitrary unsaved explicit targets require the project policy") {
-		t.Fatalf("send_message target description should explain target authorization precedence, got %q", desc)
+	if strings.Contains(desc, "#target-name") || !strings.Contains(desc, "Project outbound permissions apply") {
+		t.Fatalf("send_message target description should require explicit destinations and outbound permissions, got %q", desc)
 	}
 	if !strings.Contains(desc, "discord:channel:<channel_id>") {
 		t.Fatalf("send_message target description should explain explicit Discord channel disambiguation, got %q", desc)

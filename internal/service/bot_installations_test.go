@@ -129,13 +129,13 @@ func TestBotInstallations(t *testing.T) {
 			}
 			ready(old)
 			send := func() SendMessageResult {
-				return r.Send(ctx, project, SendMessageRequest{Target: provider + ":#chat", Message: "test"})
+				return r.Send(ctx, project, SendMessageRequest{Target: provider + ":" + destination, Message: "test"})
 			}
 			require.True(t, send().OK)
 			require.Equal(t, old, (<-sent).Origin.ConnectionID)
 			scheduled := *r
 			scheduled.scheduledRun = true
-			result := scheduled.Send(ctx, project, SendMessageRequest{Target: provider + ":#chat", Message: "scheduled"})
+			result := scheduled.Send(ctx, project, SendMessageRequest{Target: provider + ":" + destination, Message: "scheduled"})
 			require.True(t, result.OK, "%+v", result)
 			require.NotEmpty(t, result.DeliveryID)
 			require.Equal(t, old, (<-sent).Origin.ConnectionID)
