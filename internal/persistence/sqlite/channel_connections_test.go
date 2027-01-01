@@ -202,6 +202,18 @@ func TestChannelQueuedChatPreservesTaskOrigin(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, origin, got, kind)
 	}
+	t.Run("connection lookup failure", func(t *testing.T) {
+		// Leave the execution origin readable, but make the credential lookup fail.
+		_, err := db.ExecContext(ctx, `CREATE TEMP TABLE channel_connections (id TEXT)`)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, err := db.ExecContext(ctx, `DROP TABLE temp.channel_connections`)
+			require.NoError(t, err)
+		})
+		_, _, err = store.BotExecutionOrigin(ctx, exec.ID)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, channel.ErrUnavailable)
+	})
 }
 
 func TestChannelDeliveryClaimOwnership(t *testing.T) {
