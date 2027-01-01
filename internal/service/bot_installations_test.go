@@ -66,8 +66,10 @@ func TestBotInstallations(t *testing.T) {
 			other := &models.Project{Name: "Other"}
 			require.NoError(t, env.Projects.Create(ctx, other))
 			destination, kind, sender := "20", "channel", "17"
+			ref := "discord:channel:" + destination
 			switch provider {
 			case "slack":
+				ref = "slack:C20"
 				destination, sender = "C20", "U17"
 				require.NoError(t, env.SlackAuth.Create(ctx, &models.SlackAuthorizedUser{SlackUserID: sender}))
 				require.NoError(t, env.SlackUserProjects.SetUserProject(ctx, provider, sender, project))
@@ -76,11 +78,12 @@ func TestBotInstallations(t *testing.T) {
 				require.NoError(t, env.DiscordUserProjects.SetUserProject(ctx, sender, project))
 			case "telegram":
 				destination, kind = "-20", "chat"
+				ref = "telegram:-20"
 				require.NoError(t, env.TelegramAuth.Create(ctx, &models.TelegramAuthorizedUser{TelegramUserID: 17}))
 				require.NoError(t, env.TelegramUserProjects.SetUserProject(ctx, sender, project))
 				require.NoError(t, env.Settings.Set(ctx, "telegram_offset", "99"))
 			}
-			require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{{ID: "home", ProjectID: project, Name: "chat", Platform: provider, TargetKind: kind, TargetID: destination, Home: true}}))
+			require.NoError(t, env.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "home", ProjectID: project, Name: "chat", Platform: provider, TargetKind: kind, TargetID: destination, Home: true}))
 			legacyTask := &models.Task{Title: "Pre-upgrade conversation", ProjectID: project, Status: models.StatusCompleted, Category: models.CategoryChat, CreatedVia: provider}
 			if provider == "telegram" {
 				legacyTask.TelegramChatID = 17
@@ -120,22 +123,28 @@ func TestBotInstallations(t *testing.T) {
 			}
 			_, err = db.Assignment(ctx, other.ID, old)
 			require.Error(t, err)
-			target, err := env.ChannelTargets.FindHome(ctx, project, provider)
+			targets, err := env.ChannelTargets.ListByProject(ctx, project)
 			require.NoError(t, err)
-			require.Equal(t, old, target.ConnectionID)
+			for _, target := range targets {
+				require.NotEqual(t, destination, target.TargetID)
+			}
 			require.NoError(t, r.ReloadConnections(ctx))
 			ready := func(id string) {
 				require.Eventually(t, func() bool { return m.Status(id, 0).State == "ready" }, 3*time.Second, 10*time.Millisecond)
 			}
 			ready(old)
 			send := func() SendMessageResult {
-				return r.Send(ctx, project, SendMessageRequest{Target: provider + ":" + destination, Message: "test"})
+				return r.Send(ctx, project, SendMessageRequest{ConnectionID: old, Target: ref, Message: "test"})
 			}
+			require.False(t, send().OK)
+			snapBefore := nativePolicy(t, ctx, db, project, provider)
+			_, err = r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: snapBefore.Version, Edits: []channel.Edit{nativeList(old, "outbound."+kind, destination)}}}, true)
+			require.NoError(t, err)
 			require.True(t, send().OK)
 			require.Equal(t, old, (<-sent).Origin.ConnectionID)
 			scheduled := *r
 			scheduled.scheduledRun = true
-			result := scheduled.Send(ctx, project, SendMessageRequest{Target: provider + ":" + destination, Message: "scheduled"})
+			result := scheduled.Send(ctx, project, SendMessageRequest{ConnectionID: old, Target: ref, Message: "scheduled"})
 			require.True(t, result.OK, "%+v", result)
 			require.NotEmpty(t, result.DeliveryID)
 			require.Equal(t, old, (<-sent).Origin.ConnectionID)

@@ -58,10 +58,6 @@ func TestChannelPermissionDispatch(t *testing.T) {
 			t.Fatal("fixture missing")
 		}
 	}
-	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p.ID, []models.ChannelTarget{
-		{ID: "target", ConnectionID: "x", Platform: "x", TargetKind: "account", TargetID: "me", Name: "news", Home: true},
-		{ID: "dm", ConnectionID: "slack", Platform: "slack", TargetKind: "channel", TargetID: "D123", Name: "private", Home: true},
-	}))
 	set := func(provider string, modes map[string]string) {
 		t.Helper()
 		change := channel.Changes{Provider: provider}
@@ -270,15 +266,15 @@ func testManagedPublication(t *testing.T, discord bool) {
 		{IDs: []string{""}, Field: "outbound.email", Op: "add", Members: []channel.Member{recipient}},
 	}
 	if discord {
-		change.Edits = append(change.Edits[:1], channel.Edit{IDs: []string{""}, Field: "actions.dm", Op: "mode", Mode: "ask"}, channel.Edit{IDs: []string{""}, Field: "outbound.user", Op: "mode", Mode: "all"})
+		require.NoError(t, s.RecordMember(human, origin, "outbound.channel", channel.Member{ID: "111"}, false))
+		change.Edits = append(change.Edits[:1], nativeList(c.ID, "outbound.channel", "111"), channel.Edit{IDs: []string{""}, Field: "actions.dm", Op: "mode", Mode: "ask"}, channel.Edit{IDs: []string{""}, Field: "outbound.user", Op: "mode", Mode: "all"})
 	}
 	snap, err = s.Permissions(human, project, []channel.Changes{change}, true)
 	require.NoError(t, err)
-	target := models.ChannelTarget{ID: "news", ConnectionID: c.ID, ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: recipient.ID}
-	if discord {
-		target.Platform, target.TargetKind, target.TargetID = "discord", "channel", "111"
-	}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(human, project, []models.ChannelTarget{target}))
+	destinations, err := h.stores.ChannelTargets.ListByProject(human, project)
+	require.NoError(t, err)
+	require.Len(t, destinations, 1)
+	target := destinations[0]
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	candidate := automationfixture.Publication()
 	for i, n := range candidate.Nodes {

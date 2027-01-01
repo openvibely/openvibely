@@ -190,9 +190,13 @@ func TestChannelUpgradeManagedRecovery(t *testing.T) {
 	require.NoError(t, err)
 	change.Version = snapshot[0].Version
 	change.Edits = []channel.Edit{{IDs: []string{c.ID}, Field: "actions.send", Op: "mode", Mode: "ask"}}
+	request := channel.Action{Origin: o, Operation: "send", Kind: "chat", Target: "-20", Thread: "7", Body: "pending"}
+	require.ErrorIs(t, s.Authorize(owner, request), channel.ErrUnavailable)
+	member := channel.Member{ID: "-20:7"}
+	require.NoError(t, s.RecordMember(owner, o, "outbound.chat", member, false))
+	change.Edits = append(change.Edits, channel.Edit{IDs: []string{c.ID}, Field: "outbound.chat", Op: "add", Members: []channel.Member{member}})
 	_, err = s.Permissions(owner, "default", []channel.Changes{change}, true)
 	require.NoError(t, err)
-	request := channel.Action{Origin: o, Operation: "send", Kind: "chat", Target: "-20", Thread: "7", Body: "pending"}
 	require.ErrorIs(t, s.Authorize(owner, request), channel.ErrReview)
 	var id, payload string
 	require.NoError(t, db.QueryRow(`SELECT alert_id,payload FROM channel_reviews`).Scan(&id, &payload))
@@ -225,7 +229,7 @@ func TestChannelUpgradeManagedRecovery(t *testing.T) {
 	require.NoError(t, restored.QueryRow(`SELECT outcome='pending' AND decision_state='pending' AND payload=? FROM channel_reviews JOIN alerts ON id=alert_id WHERE alert_id=?`, payload, id).Scan(&pending))
 	require.True(t, pending)
 	var target, audit bool
-	require.NoError(t, restored.QueryRow(`SELECT connection_id=? AND is_home AND thread_id='7' AND name='room', EXISTS(SELECT 1 FROM channel_permission_audit WHERE project_id='default' AND provider='telegram') FROM channel_targets WHERE id='home'`, c.ID).Scan(&target, &audit))
+	require.NoError(t, restored.QueryRow(`SELECT connection_id='' AND is_home AND thread_id='7' AND name='room', EXISTS(SELECT 1 FROM channel_permission_audit WHERE project_id='default' AND provider='telegram') FROM channel_targets WHERE id='home'`).Scan(&target, &audit))
 	require.True(t, target)
 	require.True(t, audit)
 	request.Thread = "8"

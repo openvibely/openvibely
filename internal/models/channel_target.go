@@ -42,7 +42,7 @@ func ValidateChannelThreadID(platform, kind, threadID string) error {
 	return nil
 }
 
-// ValidateAddress checks saved destinations, including those created before validation.
+// ValidateAddress checks a destination before delivery.
 func (t ChannelTarget) ValidateAddress() error {
 	if t.Platform == "telegram" {
 		if _, err := ParseTelegramChatID(t.TargetID); err != nil {
@@ -77,7 +77,7 @@ func ParseTelegramThreadID(threadID string) (int, error) {
 	return id, nil
 }
 
-// ChannelTarget is a saved outbound destination an agent may use with send_message.
+// ChannelTarget is an outbound destination on a project connection.
 type ChannelTarget struct {
 	ConnectionID   string    `json:"connection_id,omitempty"`
 	ID             string    `json:"id"`

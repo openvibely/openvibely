@@ -179,17 +179,11 @@ type AutomationStore interface {
 	SetAutomationLifecycle(ctx context.Context, projectID string, automationID string, state models.AutomationLifecycleState) error
 }
 
-// ChannelTargetStore persists saved outbound channel targets.
+// ChannelTargetStore lists permitted outbound destinations and records sends.
 type ChannelTargetStore interface {
-	FindByName(ctx context.Context, projectID string, platform string, name string) (*models.ChannelTarget, error)
-	FindByTarget(ctx context.Context, projectID string, platform string, targetID string, threadID string) (*models.ChannelTarget, error)
-	FindByTargetAndKind(ctx context.Context, projectID string, platform string, targetID string, threadID string, targetKind string) (*models.ChannelTarget, error)
-	FindHome(ctx context.Context, projectID string, platform string) (*models.ChannelTarget, error)
-	GetByID(ctx context.Context, id string) (*models.ChannelTarget, error)
 	ListByProject(ctx context.Context, projectID string) ([]models.ChannelTarget, error)
 	ListByProjectPage(ctx context.Context, projectID string, limit int, offset int) ([]models.ChannelTarget, error)
 	RecordSend(ctx context.Context, send models.ChannelMessageSend) error
-	ReplaceProjectTargets(ctx context.Context, projectID string, targets []models.ChannelTarget) error
 	SummarizeByProject(ctx context.Context, projectID string) (ChannelTargetProjectSummary, error)
 }
 

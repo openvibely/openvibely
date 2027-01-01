@@ -117,8 +117,8 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		if t.Platform == "x" && r.xAccount != "" && (o.Account != r.xAccount || o.Sender == "") {
 			return fail
 		}
-		// An unbound directory entry must never become a grant on a newly added account.
-		if t.Saved && t.ConnectionID == "" {
+		// A direct publication must identify its sending connection.
+		if t.DirectTarget && t.ConnectionID == "" {
 			return fail
 		}
 		if err := models.ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID); err != nil {
