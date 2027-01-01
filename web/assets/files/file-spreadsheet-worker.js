@@ -77,18 +77,19 @@ onmessage = event => {
       // sparse cells. Keep coordinates anchored at A1, including blank rows.
       const columns = Math.min(totalColumns, maxColumns);
       const rowCount = columns ? Math.min(totalRows, maxRows, Math.floor(Math.min(maxSheetCells, remainingCells) / columns)) : 0;
-      const range = {s: {r: 0, c: 0}, e: {r: rowCount - 1, c: columns - 1}};
-      const rows = rowCount ? XLSX.utils.sheet_to_json(sheet, {
-        header: 1, blankrows: true, range, defval: '', raw: false
-      }).map((row, r) => row.map((value, c) => {
-        // SheetJS replaces errors with defval or null. Look up only those
-        // candidates inside the preview, without evaluating formulas.
-        if (value === '' || value === null) {
-          const cell = sheet[XLSX.utils.encode_cell({r, c})];
-          if (cell?.t === 'e') return cell.w || XLSX.utils.format_cell(cell) || '#ERROR!';
+      const rows = [];
+      const letters = Array.from({length: columns}, (_, c) => XLSX.utils.encode_col(c));
+      for (let r = 0; r < rowCount; r++) {
+        const suffix = String(r + 1);
+        const row = new Array(columns);
+        for (let c = 0; c < columns; c++) {
+          const cell = sheet[letters[c] + suffix];
+          // Use cached values only, including stored errors that sheet_to_json hides.
+          if (cell?.t === 'e') row[c] = cell.w || XLSX.utils.format_cell(cell) || '#ERROR!';
+          else row[c] = cell?.v == null ? '' : String(cell.w ?? XLSX.utils.format_cell(cell));
         }
-        return String(value);
-      })) : [];
+        rows.push(row);
+      }
       remainingCells -= rowCount * columns;
       return {name, rows, totalRows, totalColumns, truncated: totalRows > rowCount || totalColumns > columns};
     });

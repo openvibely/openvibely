@@ -17,27 +17,33 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), vm = requ
 const XLSX = require('../../assets/file-vendor/xlsx.full.min.js');
 const workbook = XLSX.utils.book_new();
 for (let i = 0; i < 3; i++) {
- XLSX.utils.book_append_sheet(workbook, {'!ref':'A1:XFD10001', B4:{t:'s',v:'kept'}, A5:{t:'e',v:0}, B5:{t:'n',v:0.5,z:'0%'}, XFD10001:{t:'e',v:7}}, 'Wide'+i);
+ const sheet = {
+  '!ref':'A1:XFD10001', B4:{t:'s',v:'kept'}, A5:{t:'e',v:0}, B5:{t:'n',v:0.5,z:'0%'},
+  C5:{t:'n',v:0}, D5:{t:'b',v:false}, E5:{t:'n',v:43831,z:'yyyy-mm-dd'},
+  F5:{t:'n',v:42,f:'1+1'}, G5:{t:'e',v:7}, H5:{t:'e',v:42}, I5:{t:'e'},
+  J5:{t:'n',f:'1+1'}, XFD10001:{t:'e',v:7}
+ };
+ XLSX.utils.book_append_sheet(workbook, sheet, 'Wide'+i);
 }
 XLSX.utils.book_append_sheet(workbook, {}, 'Empty');
 // Supply the parsed sparse workbook directly: fixture serialization also walks
 // the entire declared range, which is unrelated to the preview allocation.
 XLSX.read = () => workbook;
 const input = new ArrayBuffer(0);
-// Fail before allocating if a regression requests the original 163 million cells.
-const original = XLSX.utils.sheet_to_json;
-let allocated = 0;
-XLSX.utils.sheet_to_json = function(sheet, options) {
- const range = options.range, rows = range.e.r-range.s.r+1, columns = range.e.c-range.s.c+1;
- assert.equal(range.s.r,0); assert.equal(range.s.c,0);
- assert.ok(columns <= 100, 'column cap must apply before expansion');
- assert.ok(rows * columns <= 100000, 'per-sheet cell cap must apply before expansion');
- allocated += rows * columns;
- assert.ok(allocated <= 200000, 'workbook allocation must be bounded');
- return original(sheet, options);
-};
+let reads = 0;
+for (const name of workbook.SheetNames) {
+ workbook.Sheets[name] = new Proxy(workbook.Sheets[name], {
+  get(sheet, key) {
+   if (typeof key === 'string' && /^[A-Z]+[0-9]+$/.test(key)) {
+    assert.ok(++reads <= 200000, 'preview must read each visible coordinate at most once');
+    assert.notEqual(key, 'XFD10001');
+   }
+   return sheet[key];
+  }
+ });
+}
 let output;
-const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=value}, close(){}};
+const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=structuredClone(value)}, close(){}};
 vm.createContext(context);
 vm.runInContext(fs.readFileSync('../../assets/files/file-spreadsheet-worker.js','utf8'), context);
 context.onmessage({data:input});
@@ -48,9 +54,21 @@ for (const sheet of output.sheets.slice(0,3)) {
 }
 assert.equal(output.sheets[0].rows[3][1],'kept');
 assert.equal(output.sheets[0].rows[2][1],'');
-assert.deepEqual(output.sheets[0].rows[4].slice(0,2),['#NULL!','50%']);
+for (const {rows} of output.sheets.slice(0,2)) {
+ assert.equal(rows.length,1000);
+ assert.ok(rows.every(row => row.length === 100));
+ assert.equal(rows[0][0],'');
+ assert.equal(rows[999][99],'');
+ assert.deepEqual(rows[4].slice(0,10),['#NULL!','50%','0','FALSE','2020-01-01','42','#DIV/0!','#N/A','#ERROR!','']);
+}
 assert.equal(output.sheets[2].rows.length,0);
-assert.equal(output.sheets[3].truncated,false);
+assert.deepEqual(output.sheets[3],{name:'Empty',rows:[],totalRows:0,totalColumns:0,truncated:false});
+workbook.Sheets = {Tall:{'!ref':'A1:A10002', A10001:{t:'n',v:3}, A10002:{t:'e',v:7}}};
+workbook.SheetNames = ['Tall'];
+context.onmessage({data:input});
+assert.equal(output.sheets[0].rows.length,10001);
+assert.equal(output.sheets[0].rows[10000][0],'3');
+assert.equal(output.sheets[0].truncated,true);
 `
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -85,7 +103,7 @@ const cases = [
 for (const {name, bytes, rows: expected, error} of cases) {
   const input = Uint8Array.from(bytes).buffer;
   let output;
-  const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=value}, close(){}};
+  const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=structuredClone(value)}, close(){}};
   vm.createContext(context);
   vm.runInContext(fs.readFileSync('../../assets/files/file-spreadsheet-worker.js','utf8'), context);
   context.onmessage({data:input});
@@ -125,7 +143,7 @@ const cases = [
 for (const {name, bytes, rows: expected} of cases) {
  const input = Uint8Array.from(bytes).buffer;
  let output;
- const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=value}, close(){}};
+ const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=structuredClone(value)}, close(){}};
  vm.createContext(context);
  vm.runInContext(fs.readFileSync('../../assets/files/file-spreadsheet-worker.js','utf8'), context);
  context.onmessage({data:{buffer:input, tsv:true}});
@@ -158,7 +176,7 @@ for (const {name, text} of cases) {
   const bytes = Buffer.from(bom + text, 'utf8');
   const input = Uint8Array.from(bytes).buffer;
   let output;
-  const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=value}, close(){}};
+  const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=structuredClone(value)}, close(){}};
   vm.createContext(context);
   vm.runInContext(fs.readFileSync('../../assets/files/file-spreadsheet-worker.js','utf8'), context);
   context.onmessage({data:input});
@@ -195,7 +213,7 @@ for (const [text, expected] of [
  ['sep=;\nName;Tags\nAda;red,blue', [rows[0],['Ada','red,blue']]],
 ]) {
  let output;
- const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=value}, close(){}};
+ const context = {XLSX, TextDecoder, importScripts(){}, postMessage(value){output=structuredClone(value)}, close(){}};
  vm.runInNewContext(worker, context);
  context.onmessage({data:{buffer:new TextEncoder().encode(text).buffer, csv:true}});
  assert.equal(output.error, undefined, text);
