@@ -182,6 +182,7 @@ func TestBrowserFunctional_BotInstallations(t *testing.T) {
  for(const suffix of ['','1','2']){const id=suffix?'account-'+p+suffix:'add-'+p,d=document.getElementById(id);if(!d)return 'missing '+id;
  if(suffix)document.querySelector('[data-search-card][data-modal='+id+']').click();else document.querySelector('[data-add-bot='+p+']').click();if(!d.open||d.querySelector('.modal-box').getBoundingClientRect().width>innerWidth)return 'dialog '+id;
  const f=d.querySelector('form'),e=f.elements;if(e.installation.value!==(suffix?p+suffix:'')||e.assigned||e.default)return 'assignment '+id;
+ if(suffix){e.installation.value='Renamed';const edit=new FormData(f);if(edit.get('original_name')!==p+suffix||edit.get('installation')!=='Renamed')return 'original name '+id;e.installation.value=p+suffix}
  if(!e[p==='telegram'?'token':p+'_bot_token']||e[p==='telegram'?'token':p+'_bot_token'].value)return 'token '+id;
  if(e[p==='telegram'?'enabled':p+'_send_responses'].checked!==!suffix)return 'response '+id;
  if(p==='telegram'&&e.telegram_rich_messages_v2.checked!==!suffix)return 'rich '+id;
