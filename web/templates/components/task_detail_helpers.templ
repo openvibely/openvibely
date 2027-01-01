@@ -244,6 +244,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					ActiveTurnID:           taskThreadActiveTurnID(executions),
 					StopEndpoint:           threadStopEndpoint(ctx, task),
 					SteerEndpoint:          threadEndpoint(ctx, task, "/steer", "project_id="+url.QueryEscape(task.ProjectID)),
+					SteeringAccessEndpoint: threadEndpoint(ctx, task, "/steering-access", "project_id="+url.QueryEscape(task.ProjectID)),
 					SelectedAgentID:        derefString(task.AgentID),
 					DefaultAgentID:         defaultAgentID,
 					PendingInputs:          pendingInputs,

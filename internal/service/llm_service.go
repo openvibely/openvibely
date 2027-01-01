@@ -27,6 +27,7 @@ import (
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/pkg/agenttools"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 	"github.com/openvibely/openvibely/pkg/toolschema"
 )
 
@@ -155,7 +156,7 @@ func (s *LLMService) notifyBackgroundCompletion(ctx context.Context, task models
 		return
 	}
 	// Legacy workers never sent cancellation notifications.
-	if exec.Status == models.ExecCancelled {
+	if exec.IsFollowup || exec.Status == models.ExecCancelled {
 		return
 	}
 	if s.telegramSvc != nil {
@@ -1579,6 +1580,10 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 	// Call the LLM
 	callCtx := llmcontracts.WithDirectUsageProject(ctx, task.ProjectID)
 	callCtx = attachmentcontext.WithSource(callCtx, attachmentSource)
+	if s.channelMessageRouter != nil {
+		router := s.channelMessageRouter.ForWork(task.ID, exec.ID)
+		callCtx = channelcontext.With(callCtx, router.ChannelContext(callCtx, task.ProjectID))
+	}
 	var preparedSteering []models.ThreadInput
 	var unsubscribeSteeringWakeup func()
 	if s.threadInputRepo != nil {
@@ -1680,7 +1685,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			if s.publicationTask(callCtx, &task) {
 				restrictPublicationTools(mergedTools)
 			}
-			callCtx = llmcontracts.WithRuntimeTools(callCtx, mergedTools)
+			callCtx = llmcontracts.WithRuntimeTools(callCtx, GuardSteeredTools(mergedTools, s.threadInputRepo, exec.ID))
 			if mergedTools != nil && mergedTools.SkipDefaultTools {
 				projectInstructions = ""
 			}
@@ -1694,7 +1699,7 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 		projectInstructions += SwarmInstructions(task)
 	}
 	prompt := render(task.Prompt)
-	callCtx, err = s.WithTaskMailbox(callCtx, task.ID)
+	callCtx, err = s.WithTaskMailbox(callCtx, task.ID, exec.ID)
 	var result llmcontracts.AgentResult
 	if err == nil {
 		result, err = s.callLLMDetailed(callCtx, prompt, attachments, agent, exec.ID, workDir, projectInstructions, agentDef)

@@ -575,13 +575,13 @@ var sendMessageParams = &toolschema.Schema{
 	Properties: map[string]*toolschema.Schema{
 		"action": {
 			Type:        "string",
-			Enum:        []any{"send", "list"},
-			Description: "send delivers a message. list returns explicit targets with target_kind and connection_name, plus sending accounts with allow_all_kinds. Use the matching account’s connection_id with an explicit destination.",
+			Enum:        []any{"send", "reply", "list"},
+			Description: "reply with target=original sends to this task’s original verified conversation using its saved account and thread. Supply only action, target and message. If unavailable, report that to the user without guessing a destination. send delivers to an explicit destination. list returns explicit targets with target_kind and connection_name, plus sending accounts with allow_all_kinds. Use the matching account’s connection_id with an explicit destination.",
 		},
 		"connection_id": {Type: "string", Description: "Exact assigned sending account from action=list. Supported destinations: " + channel.SendDestinations()},
 		"target": {
 			Type:        "string",
-			Description: "Use an explicit platform:target_id or platform:target_id:thread_id. Authorized channel users/senders can be used as direct recipients, including email:person@example.com for an authorized Email sender, telegram:123456789 for an authorized Telegram numeric user ID, and slack:user:U123... or discord:user:1518288288572641398 for direct messages. Project outbound permissions apply. For X use x:me, x:user:<numeric_id> or x:reply:<origin_post_id>. For Discord channel sends use discord:channel:<channel_id> or discord:channel:<channel_id>:<thread_id>. Call action=list to see configured destinations.",
+			Description: "For action=reply use only original. For action=send use an explicit platform:target_id or platform:target_id:thread_id. Authorized channel users/senders can be used as direct recipients, including email:person@example.com for an authorized Email sender, telegram:123456789 for an authorized Telegram numeric user ID, and slack:user:U123... or discord:user:1518288288572641398 for direct messages. Project outbound permissions apply. For X use x:me, x:user:<numeric_id> or x:reply:<origin_post_id>. For Discord channel sends use discord:channel:<channel_id> or discord:channel:<channel_id>:<thread_id>. Call action=list to see configured destinations.",
 		},
 		"message": {
 			Type:        "string",
@@ -589,7 +589,7 @@ var sendMessageParams = &toolschema.Schema{
 		},
 		"subject": {
 			Type:        "string",
-			Description: "Optional subject for email targets. Ignored by chat platforms.",
+			Description: "Optional subject for action=send to an email target. Replies keep the original email thread.",
 		},
 		"limit": {
 			Type:        "integer",
@@ -1353,7 +1353,7 @@ var registry = []ActionDef{
 	// --- Messaging domain (RW in orchestrate) ---
 	{
 		Name:         "send_message",
-		Description:  "Send a message to an explicit channel ID or recipient address, or list outbound destinations and sending accounts. Use action=list when the sending account or destination is unclear. If unavailable is true, report connection_status instead of sending. Ask the user if the destination remains ambiguous.",
+		Description:  "Reply to this task’s original conversation with action=reply and target=original, send to an explicit channel ID or recipient address, or list outbound destinations and sending accounts. Use action=list when the sending account or destination is unclear. If unavailable is true, report connection_status instead of sending. Ask the user if the destination remains ambiguous.",
 		Domain:       DomainMessaging,
 		Access:       AccessWrite,
 		Sensitivity:  SensitivityNormal,

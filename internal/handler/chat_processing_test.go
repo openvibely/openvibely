@@ -2685,7 +2685,7 @@ func TestProcessStreamingResponse_SteeredQueuedInputRunsBeforeRemainingQueuedTur
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	active := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	active := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active"
 		ex.IsFollowup = true
@@ -4226,7 +4226,7 @@ func TestProcessStreamingResponse_AppliesPendingSteeringBeforeModelCall(t *testi
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec = createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec = createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -4295,7 +4295,7 @@ func TestProcessStreamingResponse_ExposesLocalSteeringToActiveAgenticTurn(t *tes
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -4363,7 +4363,7 @@ func TestProcessStreamingResponse_RequeuesLocalSteeringAfterFailure(t *testing.T
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -4437,7 +4437,7 @@ func TestProcessStreamingResponse_CommitsLocalSteeringAfterContinuation(t *testi
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -4496,7 +4496,7 @@ func TestPreparePendingSteeringInputsPreservesCurrentReasoningContent(t *testing
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -4596,7 +4596,7 @@ func TestClaimPendingTextSteeringInputsSkipsAttachmentSteering(t *testing.T) {
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -4705,7 +4705,7 @@ func TestProcessStreamingResponse_DoesNotApplyPreparedSteeringWhenProviderCallFa
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -4753,7 +4753,7 @@ func TestProcessStreamingResponse_RequeuesPendingSteeringWithCancelledContext(t 
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -4798,7 +4798,7 @@ func TestProcessStreamingResponse_RequeuesUncommittedSteeringWithCancelledContex
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -4888,7 +4888,7 @@ func TestProcessStreamingResponse_InterruptsForLateAttachmentSteeringAndCommitsI
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec = createExec(t, h, activeTask.ID, agent.ID, func(ex *models.Execution) {
+	exec = createOwnerExecution(t, h, activeTask.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "tell me a story about a cow"
 	})
@@ -4942,7 +4942,7 @@ func TestProcessStreamingResponse_SendsAndCommitsPreparedSteeringAttachmentsAfte
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -5030,7 +5030,7 @@ func TestProcessStreamingResponse_DoesNotMovePreparedSteeringAttachmentsWhenProv
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -5097,7 +5097,7 @@ func TestProcessStreamingResponse_RequeuesEntireSteeringBatchWhenPublicationFail
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -5174,7 +5174,7 @@ func TestProcessStreamingResponse_RequeuesSteeringCreatedDuringFailedModelCall(t
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -5237,7 +5237,7 @@ func TestProcessStreamingResponse_AppliesSteeringCreatedDuringFinalGraceBeforeCo
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -5304,7 +5304,7 @@ func TestProcessStreamingResponse_MultipleSteeringBatchesDoNotDuplicateActiveCon
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -6251,7 +6251,7 @@ func TestCompleteWithSuccessDefersGitForPendingSteering(t *testing.T) {
 		AgentID: &agent.ID, WorktreePath: t.TempDir(), WorktreeBranch: "task/pending-reconciliation", MergeTargetBranch: "main",
 	}
 	require.NoError(t, h.taskSvc.Create(ctx, task))
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.IsFollowup = true
 	})
@@ -8285,7 +8285,7 @@ func TestProcessStreamingResponse_ReaddsRecoveredPreparedSteeringToRealtimeUI(t 
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -8357,7 +8357,7 @@ func TestCancelThreadInputAllowsPendingSteeringBeforePreparation(t *testing.T) {
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active prompt"
 		ex.IsFollowup = true
@@ -8900,7 +8900,7 @@ func TestCompleteExecutionSuccessAtomicBoardState(t *testing.T) {
 					task.Category = models.CategoryChat
 				}
 			})
-			execution := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.IsFollowup = true })
+			execution := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.IsFollowup = true })
 			if scenario == "task write failure" {
 				require.NoError(t, db.Fixtures.FailTaskCompletion(ctx))
 			}
@@ -9274,7 +9274,7 @@ func TestSendToTaskDeliveryModes(t *testing.T) {
 	send := func(mode string) (string, error) {
 		return h.executeSendToTaskTool(ctx, params, []byte(`{"task_id":"`+task.ID+`","message":"correction"`+mode+`}`))
 	}
-	active := createExec(t, h, task.ID, agent.ID, func(e *models.Execution) { e.Status = models.ExecRunning })
+	active := createOwnerExecution(t, h, task.ID, agent.ID, func(e *models.Execution) { e.Status = models.ExecRunning })
 	for _, invalid := range []string{"auto", "", "STEER"} {
 		_, err := send(`,"mode":"` + invalid + `"`)
 		require.ErrorContains(t, err, "queue, steer or message")

@@ -17,6 +17,11 @@ import (
 func (r *ChannelMessageRouter) ConfigureConnections(store persistence.ChannelStore, m *channel.Manager, policy channel.Policy) {
 	r.connections, r.manager, r.policy = store, m, policy
 }
+
+func (r *ChannelMessageRouter) SetSteeringInputs(inputs persistence.ThreadInputStore) {
+	r.steeringInputs = inputs
+}
+
 func (r *ChannelMessageRouter) ForWork(task string, execution ...string) *ChannelMessageRouter {
 	if r == nil {
 		return nil
@@ -35,18 +40,10 @@ func (r *ChannelMessageRouter) withXAccount(account string) *ChannelMessageRoute
 	return r
 }
 func (r *ChannelMessageRouter) workOrigin(ctx context.Context) (channel.Origin, error) {
-	if r.connections != nil {
-		for _, key := range [][2]string{{"execution", r.execution}, {"task", r.task}} {
-			if key[1] == "" {
-				continue
-			}
-			o, err := r.connections.Origin(ctx, key[0], key[1])
-			if err != nil || o.ConnectionID != "" {
-				return o, err
-			}
-		}
+	if r == nil || r.connections == nil {
+		return channel.Origin{}, nil
 	}
-	return channel.Origin{}, nil
+	return r.connections.WorkOrigin(ctx, r.task, r.execution)
 }
 
 // FollowupContext pins the caller's verified conversation before switching tasks.
@@ -58,7 +55,10 @@ func (r *ChannelMessageRouter) FollowupContext(ctx context.Context, reply Channe
 		return ctx, channel.ErrUnavailable
 	}
 	o, err := r.workOrigin(ctx)
-	if err != nil || o.ConnectionID != reply.ConnectionID || reply.Source != "" && o.Provider != reply.Source || o.Conversation == "" {
+	if err != nil {
+		return ctx, err
+	}
+	if o.ConnectionID != reply.ConnectionID || reply.Source != "" && o.Provider != reply.Source || o.Conversation == "" {
 		return ctx, channel.ErrUnavailable
 	}
 	return persistence.WithFollowupOrigin(ctx, o), nil
@@ -76,7 +76,13 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 	fail := beforeSendError(channel.ErrUnavailable.Error())
 	o := channel.Origin{Project: project, Provider: t.Platform}
 	if r.connections != nil {
-		work, err := r.workOrigin(ctx)
+		var work channel.Origin
+		var err error
+		if t.original != nil {
+			work = *t.original
+		} else {
+			work, err = r.workOrigin(ctx)
+		}
 		if err != nil || work.ConnectionID != "" && work.Project != project {
 			return fail
 		}
@@ -107,12 +113,17 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		o.Principal = models.BootstrapUserID
 	}
 	a := channel.Action{Origin: o, Operation: "send", Kind: t.TargetKind, Target: t.TargetID, Thread: t.ThreadID, Body: req.Message, Subject: strings.TrimSpace(req.Subject)}
-	if t.Platform == "x" {
-		a.OperationID = req.OperationID
+	if t.original != nil {
+		a = o.OriginalReply(r.task, o.Principal, req.Message)
+	} else {
+		if t.Platform == "x" {
+			a.OperationID = req.OperationID
+		}
+		if a.Subject == "" && persistence.ChannelPublication(ctx) == nil {
+			a.Subject = t.DefaultSubject
+		}
 	}
-	if a.Subject == "" && persistence.ChannelPublication(ctx) == nil {
-		a.Subject = t.DefaultSubject
-	}
+	a.ExecutionID = r.execution
 	if o.Assignment != 0 {
 		if t.Platform == "x" && r.xAccount != "" && (o.Account != r.xAccount || o.Sender == "") {
 			return fail
@@ -121,11 +132,14 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		if t.DirectTarget && t.ConnectionID == "" {
 			return fail
 		}
-		if err := models.ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID); err != nil {
+		if t.original == nil && models.ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID) != nil {
 			return fail
 		}
-		if problem := outboundContentError(t.Platform, t.TargetKind, req.Message); problem != "" {
-			return beforeSendError(problem)
+		// X replies are split at dispatch using the exact approved text.
+		if a.Operation != "reply" {
+			if problem := outboundContentError(t.Platform, t.TargetKind, req.Message); problem != "" {
+				return beforeSendError(problem)
+			}
 		}
 		var result channel.Result
 		if r.scheduledRun && (channel.IsBot(t.Platform) || t.Platform == "x" && a.Kind == "account" && a.Target == "me") && persistence.ChannelPublication(ctx) == nil && persistence.IssueDispatch(ctx) == nil {
@@ -237,6 +251,11 @@ func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, 
 
 // Called after rate-limit waits and lease renewal, immediately before the write.
 func (r *ChannelMessageRouter) authorizeDelivery(ctx context.Context, a channel.Action) error {
+	if a.ExecutionID != "" && r.steeringInputs != nil {
+		if err := CheckSteeringParticipants(ctx, r.steeringInputs, a.ExecutionID); err != nil {
+			return err
+		}
+	}
 	o := a.Origin
 	if err := r.requireProject(ctx, o.Project, authz.Edit); err != nil {
 		return err
@@ -507,6 +526,12 @@ func deliveryRetryDue(now time.Time, result channel.Result) time.Time {
 // HandleReply returns true even on a blocked managed reply: the singleton must
 // never be tried as a fallback. Preserve legacy formatting and response switches.
 func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Task, reply ChannelReplyContext, body, problem string) bool {
+	// Queued web turns carry an explicit source. Claim them even if the
+	// router is unavailable so a legacy sender can't notify the task creator.
+	// Channel retries clear Source to resolve their saved execution origin.
+	if reply.Source == models.TaskOriginWeb {
+		return true
+	}
 	if r == nil || r.connections == nil {
 		return reply.ConnectionID != ""
 	}
@@ -528,7 +553,7 @@ func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Tas
 		if o.Provider == "x" && problem != "" {
 			return true
 		}
-		a := channel.Action{Origin: o, Operation: "reply", Kind: o.TargetKind, Target: o.Conversation, Thread: o.Parent, Body: body}
+		a := channel.Action{ExecutionID: r.execution, Origin: o, Operation: "reply", Kind: o.TargetKind, Target: o.Conversation, Thread: o.Parent, Body: body}
 		if o.Provider == "email" {
 			a.Subject = o.EmailSubject
 		}
@@ -539,6 +564,13 @@ func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Tas
 			}
 		}
 		return true
+	}
+	// A manual follow-up has no execution origin. Never retry it through
+	// an older singleton sender, even after the connection is disabled.
+	if r.task != "" && r.execution != "" && task.Category != models.CategoryChat && reply.Source == "" {
+		if original, err := r.connections.Origin(ctx, "task", r.task); err != nil || original.ConnectionID != "" {
+			return true
+		}
 	}
 	if reply.ConnectionID != "" && !strings.HasPrefix(reply.ConnectionID, "legacy:") {
 		return true

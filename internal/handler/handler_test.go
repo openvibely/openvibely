@@ -112,6 +112,17 @@ func createSchedule(t *testing.T, h *Handler, taskID string, runAt time.Time, op
 // createExec creates a test execution.
 func createExec(t *testing.T, h *Handler, taskID, agentID string, opts ...func(*models.Execution)) *models.Execution {
 	t.Helper()
+	return createExecAs(t, persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), h, taskID, agentID, opts...)
+}
+
+// Steering requires a recorded executor. Maintenance-created fixtures omit that identity.
+func createOwnerExecution(t *testing.T, h *Handler, taskID, agentID string, opts ...func(*models.Execution)) *models.Execution {
+	t.Helper()
+	return createExecAs(t, targetOwnerContext(t), h, taskID, agentID, opts...)
+}
+
+func createExecAs(t *testing.T, ctx context.Context, h *Handler, taskID, agentID string, opts ...func(*models.Execution)) *models.Execution {
+	t.Helper()
 	ex := &models.Execution{
 		TaskID: taskID, AgentConfigID: agentID,
 		Status: models.ExecRunning,
@@ -119,7 +130,7 @@ func createExec(t *testing.T, h *Handler, taskID, agentID string, opts ...func(*
 	for _, o := range opts {
 		o(ex)
 	}
-	if err := h.execRepo.Create(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), ex); err != nil {
+	if err := h.execRepo.Create(ctx, ex); err != nil {
 		t.Fatalf("create execution: %v", err)
 	}
 	return ex
@@ -7230,7 +7241,7 @@ func TestHandler_TaskThreadSteer_CreatesPendingSteeringInput(t *testing.T) {
 		tk.Category = models.CategoryActive
 		tk.AgentID = &agent.ID
 	})
-	activeExec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	activeExec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active turn"
 		ex.Output = "partial wrong implementation"
@@ -7273,7 +7284,7 @@ func TestHandler_TaskThreadSteer_CreatesPendingSteeringInputForScheduledTask(t *
 		tk.Category = models.CategoryScheduled
 		tk.AgentID = &agent.ID
 	})
-	activeExec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	activeExec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "scheduled active turn"
 		ex.Output = "partial scheduled output"
@@ -7496,7 +7507,7 @@ func TestTaskThreadFreshQueuedSteer(t *testing.T) {
 		task.Status = models.StatusRunning
 		task.AgentID = &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active turn"
 	})
@@ -9356,12 +9367,12 @@ func TestQueuedSteerTurnChangesBeforeInsert(t *testing.T) {
 				task.Status = models.StatusRunning
 				task.AgentID = &agent.ID
 			})
-			first := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning })
+			first := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning })
 			var next *models.Execution
 			h.threadInputRepo = beforeQueueInsertStore{h.threadInputRepo, func(input *models.ThreadInput) {
 				require.Equal(t, first.ID, input.RunExecutionID)
 				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
-				next = createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = state })
+				next = createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = state })
 			}}
 			endpoint := "/tasks/" + task.ID + "/thread"
 			response := postForm(e, endpoint, url.Values{"message": {"queued during change"}})
@@ -9395,7 +9406,7 @@ func TestQueuedSteerChatTurnChangesBeforeInsert(t *testing.T) {
 			task.Status = models.StatusRunning
 			task.AgentID = &agent.ID
 		})
-		return createExec(t, h, task.ID, agent.ID)
+		return createOwnerExecution(t, h, task.ID, agent.ID)
 	}
 	first := start("First chat")
 	var next *models.Execution

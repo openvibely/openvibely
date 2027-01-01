@@ -1730,7 +1730,7 @@ func TestTelegramService_ProcessSendToTask(t *testing.T) {
 
 func TestTelegramService_ProcessSendToTask_QueuesWhenTaskActive(t *testing.T) {
 	svc, projectRepo, taskRepo := newTestTelegramService(t)
-	ctx := testOrgContext(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	project := &models.Project{Name: "Test Project", RepoPath: "/tmp/test", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project))
 	agents, err := svc.llmConfigRepo.List(ctx)

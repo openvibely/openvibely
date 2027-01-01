@@ -28,7 +28,7 @@ func TestLateSteeringCommitSurvivesModelFailureCleanup(t *testing.T) {
 	task := createTask(t, h, project.ID, "steering", func(task *models.Task) {
 		task.Category, task.Status, task.AgentID = models.CategoryActive, models.StatusRunning, &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, ExpectedTurnID: exec.ID, Content: "late steer"}
 	require.NoError(t, h.threadInputRepo.CreateSteeringForActiveExecution(ctx, input, exec.ID))
 	params := streamingResponseParams{ExecID: exec.ID}
@@ -77,7 +77,7 @@ func TestSteeringPreparationFailureStopsHandler(t *testing.T) {
 	task := createTask(t, h, project.ID, "steering", func(task *models.Task) {
 		task.Category, task.Status, task.AgentID = models.CategoryActive, models.StatusRunning, &agent.ID
 	})
-	exec := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
 	mock := testutil.NewMockLLMCaller()
 	mock.Response = "answer"
 	h.llmSvc.SetLLMCaller(mock)
@@ -111,7 +111,7 @@ func TestSteeringAttachmentCommitRetriesAfterFailure(t *testing.T) {
 			task := createTask(t, h, project.ID, "steering", func(task *models.Task) {
 				task.Category, task.Status, task.AgentID = models.CategoryActive, models.StatusRunning, &agent.ID
 			})
-			exec := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+			exec := createOwnerExecution(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
 			writeUpload := func(session string) {
 				dir := filepath.Join(uploadsDir, "chat", "pending", session)
 				require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -167,7 +167,7 @@ func TestSteeringDuplicateFilenamesKeepPreviewPaths(t *testing.T) {
 			task := createTask(t, h, project.ID, "steering", func(task *models.Task) {
 				task.Category, task.Status, task.AgentID = category, models.StatusRunning, &agent.ID
 			})
-			exec := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+			exec := createOwnerExecution(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
 			// A prior upload already occupies the original filename.
 			original := filepath.Join(uploadsDir, "chat", exec.ID, "report.pdf")
 			require.NoError(t, os.MkdirAll(filepath.Dir(original), 0o755))
@@ -248,7 +248,7 @@ func TestSteeringAttachmentRefreshFailureKeepsUploadForRetry(t *testing.T) {
 				agent := createAgent(t, configs)
 				project := createProject(t, h, "Refresh failure")
 				task := createTask(t, h, project.ID, "steering", func(task *models.Task) { task.Category = category; task.Status = models.StatusRunning })
-				exec := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+				exec := createOwnerExecution(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
 				pending := filepath.Join(uploadsDir, "chat", "pending", "00000000000000000000000000000020")
 				require.NoError(t, os.MkdirAll(pending, 0755))
 				require.NoError(t, os.WriteFile(filepath.Join(pending, "report.pdf"), []byte("report"), 0600))
@@ -333,7 +333,7 @@ func TestSteeringAttachmentRefreshFailurePreventsModelCall(t *testing.T) {
 	agent := createAgent(t, configs)
 	project := createProject(t, h, "Before send")
 	task := createTask(t, h, project.ID, "steering", func(task *models.Task) { task.Status = models.StatusRunning })
-	exec := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
 	pending := filepath.Join(uploadsDir, "chat", "pending", "00000000000000000000000000000021")
 	require.NoError(t, os.MkdirAll(pending, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(pending, "report.pdf"), []byte("report"), 0600))
@@ -370,7 +370,7 @@ func TestOpenAISteeringAttachmentsRefreshBeforeProviderBuildsContext(t *testing.
 	agent.AuthMethod = models.AuthMethodAPIKey
 	project := createProject(t, h, "OpenAI steering context")
 	task := createTask(t, h, project.ID, "steering", func(task *models.Task) { task.Status = models.StatusRunning })
-	exec := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+	exec := createOwnerExecution(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
 	pending := filepath.Join(uploadsDir, "chat", "pending", "00000000000000000000000000000022")
 	require.NoError(t, os.MkdirAll(pending, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(pending, "new.pdf"), []byte("new report"), 0600))

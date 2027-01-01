@@ -46,6 +46,9 @@ type ChannelStore interface {
 	Accept(context.Context, channel.Event, func(Tx) (string, error)) (bool, error)
 	Checkpoint(context.Context, string) (string, string, error)
 	Origin(context.Context, string, string) (channel.Origin, error)
+	WorkOrigin(context.Context, string, string) (channel.Origin, error)
+	ConversationInfo(context.Context, channel.Origin) (connection, destination string, err error)
+	CanAutoReply(context.Context, channel.Origin) bool
 	Remember(context.Context, Tx, string, string, channel.Origin) error
 	Queue(context.Context, string, channel.Action, time.Time) error
 	Due(context.Context) ([]string, error)

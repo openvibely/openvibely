@@ -413,7 +413,7 @@ func (s *DiscordService) discordDestination(ctx context.Context, sess *discordgo
 		}
 	}
 	if a.Operation == "reply" || a.Operation == "ack" {
-		if !s.IsSendResponsesEnabled(ctx) || o.Sender == "" || a.Kind != o.TargetKind || a.Target != o.Conversation || a.Thread != o.Parent || o.Parent != "" && !discordID(o.Parent) {
+		if !a.IsOriginalReply() && !s.IsSendResponsesEnabled(ctx) || o.Sender == "" || a.Kind != o.TargetKind || a.Target != o.Conversation || a.Thread != o.Parent || o.Parent != "" && !discordID(o.Parent) {
 			return "", "", channel.ErrUnavailable
 		}
 		return o.Conversation, o.Parent, nil

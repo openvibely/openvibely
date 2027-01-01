@@ -28,6 +28,7 @@ import (
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/internal/util"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 )
 
 const (
@@ -836,6 +837,9 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	if params.IsTaskFollowup && supportsRuntimeTools && h.computerSvc != nil && params.ChatMode != models.ChatModePlan {
 		ctx = llmcontracts.WithRuntimeTools(ctx, llmcontracts.CompositeRuntimeTools(llmcontracts.RuntimeToolsFromContext(ctx), h.computerSvc.RuntimeTools(llmcontracts.WithArtifactExecutionID(ctx, params.ExecID), params.ProjectID, params.TaskID)))
 	}
+	if tools := llmcontracts.RuntimeToolsFromContext(ctx); tools != nil {
+		ctx = llmcontracts.WithRuntimeTools(ctx, service.GuardSteeredTools(tools, h.threadInputRepo, params.ExecID))
+	}
 	// Lazy-load system context and work dir for task-thread
 	// follow-ups that set DeferHistoryLoad. TaskThreadSend sets this flag so
 	// the HTTP handler can return immediately. History was loaded above before
@@ -1014,6 +1018,7 @@ modelLoop:
 			})
 		}
 		requestCtx = params.withAttachmentContext(requestCtx)
+		requestCtx = channelcontext.With(requestCtx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID).ChannelContext(requestCtx, params.ProjectID))
 		requestCtx = llmcontracts.WithInitialSteeringCommit(requestCtx, nil)
 		if params.Agent.Provider == models.ProviderOpenAI && pendingSteering.count() > 0 {
 			batch := preparedSteeringBatch{inputs: append([]models.ThreadInput(nil), pendingSteering.inputs...), attachmentFinishes: pendingSteering.attachmentFinishes}
@@ -1041,7 +1046,7 @@ modelLoop:
 		}
 		prompt := render(params.Message)
 		if params.IsTaskFollowup {
-			requestCtx, err = h.llmSvc.WithTaskMailbox(requestCtx, params.TaskID)
+			requestCtx, err = h.llmSvc.WithTaskMailbox(requestCtx, params.TaskID, params.ExecID)
 			if err != nil {
 				break modelLoop
 			}
@@ -2544,7 +2549,10 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 		}
 		restored, err := h.followupUserContext(scoped, userID)
 		if err == nil {
-			err = h.requireFollowupAccess(restored, streamingResponseParams{TaskID: input.TaskID, ProjectID: input.ProjectID})
+			err = h.requireFollowupAccess(restored, streamingResponseParams{
+				TaskID: input.TaskID, ProjectID: input.ProjectID, IsTaskFollowup: true,
+				InputOrigin: string(input.Source), InputOriginAgent: input.OriginAgent, RetrySourceExecutionID: input.RetrySourceExecutionID,
+			})
 		}
 		if err != nil {
 			return h.rejectUnauthorizedQueuedFollowup(ctx, input, err)
@@ -3042,6 +3050,9 @@ func (h *Handler) sendChannelResponse(ctx context.Context, task *models.Task, re
 		return
 	}
 	if h.channelMessageRouter.ForWork(task.ID, execution...).HandleReply(ctx, task, reply, output, errMsg) {
+		return
+	}
+	if task.Category != models.CategoryChat && reply.Source == "" {
 		return
 	}
 	if reply.Source == models.TaskOriginTelegram && task.Category != models.CategoryChat && reply.TelegramChatID != 0 {

@@ -10,6 +10,18 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
+const SteeringDeniedMessage = "You don't have the permissions required to steer this execution. Queue a follow-up instead."
+
+func (config ChatInputFormConfig) steeringAccessAttributes() templ.Attributes {
+	if config.SteeringAccessEndpoint == "" {
+		return nil
+	}
+	return templ.Attributes{
+		"data-steering-access-endpoint": config.SteeringAccessEndpoint,
+		"data-steering-denied-message":  SteeringDeniedMessage,
+	}
+}
+
 // ThreadSurface supplies authorized endpoints to the existing task-thread view.
 // An absent surface retains the task-thread endpoints and behavior.
 type ThreadSurface struct{ BaseURL, ProjectID, InstanceID, SendURL, StopURL string }

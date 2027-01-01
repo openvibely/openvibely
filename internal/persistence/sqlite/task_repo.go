@@ -210,6 +210,7 @@ var taskReferenceSelectColumns = fmt.Sprintf(`t.id, t.project_id, t.title, t.cat
 					WHERE d.task_id = t.id AND d.execution_id IS NULL AND d.status IN ('pending', 'processing', 'submitted')) AS automation_capacity_queued`, BoardPromptPreviewCodePoints)
 
 type TaskRepo struct {
+	steeringReplies steeringReplies
 	thumbnailCleanup
 	db          *sql.DB
 	broadcaster *events.Broadcaster
@@ -1287,6 +1288,10 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 		}
 		return err
 	}
+	switch field {
+	case "git_auto_action", "git_auto_trigger", "auto_pr_target", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
+		write = r.guardActiveGitSettings(ctx, id, write)
+	}
 	var err error
 	base, guarded := persistence.TaskEditBase(ctx, id)
 	if field == "prompt" && (guarded || strings.Contains(value, "](ov://user/")) {
@@ -1330,7 +1335,7 @@ func (r *TaskRepo) notifyPromptEdit(ctx context.Context, tx sqlExecutor, id, pre
 // Check the snapshot under the SQLite write lock. Only write form fields so
 // changes to execution state and board order survive a concurrent settings edit.
 func (r *TaskRepo) saveTaskSettings(ctx context.Context, t *models.Task, base string) error {
-	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+	write := func(tx sqlExecutor) error {
 		if err := authorizeTaskWrite(ctx, tx, t, true); err != nil {
 			return err
 		}
@@ -1365,7 +1370,8 @@ func (r *TaskRepo) saveTaskSettings(ctx context.Context, t *models.Task, base st
 			return models.ErrAutoPRTargetLocked
 		}
 		return r.notifyPromptEdit(ctx, tx, t.ID, current.Prompt, t.Prompt)
-	})
+	}
+	return withImmediateTx(ctx, r.db, r.guardActiveGitSettings(ctx, t.ID, write))
 }
 
 func (r *TaskRepo) Update(ctx context.Context, t *models.Task) error {
@@ -1539,6 +1545,7 @@ func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle b
 		}
 		return nil
 	}
+	apply = r.guardActiveGitSettings(ctx, t.ID, apply)
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
 	if !slack {
 		if base, guarded := persistence.TaskEditBase(ctx, t.ID); guarded && !chain {
@@ -4448,7 +4455,8 @@ func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoM
 			r.invalidateBoard(ctx, id)
 		}
 	}()
-	apply := func(exec func(context.Context, string, ...interface{}) (sql.Result, error)) error {
+	apply := func(tx sqlExecutor) error {
+		exec := tx.ExecContext
 		am := 0
 		if autoMerge {
 			am = 1
@@ -4474,20 +4482,21 @@ func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoM
 		}
 		return nil
 	}
+	apply = r.guardActiveGitSettings(ctx, id, apply)
 	identity, slack := models.SlackIngressIdentityFromContext(ctx)
 	if !slack {
 		return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 			if err := requireTaskEdit(ctx, tx, id); err != nil {
 				return err
 			}
-			return apply(tx.ExecContext)
+			return apply(tx)
 		})
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		if err := authorizeSlackTaskMutation(ctx, tx, id); err != nil {
 			return err
 		}
-		if err := apply(tx.ExecContext); err != nil {
+		if err := apply(tx); err != nil {
 			return err
 		}
 		return projectAudit(ctx, tx, identity.ProjectID, identity.UserID, "slack.task_merge_settings_updated", id, `{}`)

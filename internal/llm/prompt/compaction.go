@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 	"github.com/openvibely/openvibely/pkg/executionenv"
 	"github.com/openvibely/openvibely/pkg/managedcontext"
 )
@@ -18,7 +19,7 @@ func IsCompactionContext(text string) bool {
 
 // Application context is rebuilt from current state, not retained as user intent.
 func IsApplicationContext(text string) bool {
-	for _, marker := range []string{executionenv.Marker, managedcontext.Marker, attachmentcontext.Marker} {
+	for _, marker := range []string{executionenv.Marker, managedcontext.Marker, attachmentcontext.Marker, channelcontext.Marker} {
 		if strings.HasPrefix(strings.TrimSpace(text), marker+"\n") {
 			return true
 		}

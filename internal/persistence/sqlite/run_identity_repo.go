@@ -122,6 +122,24 @@ func (r *RunIdentityRepo) RequireChannelTaskProvenance(ctx context.Context, task
 	if err != nil {
 		return err
 	}
+	if id, candidate := persistence.WebFollowupCheck(ctx); candidate {
+		web := id == "" // preclaim, followed by transactional input authorization
+		if !web {
+			web, err = savedWebFollowup(ctx, r.db, taskID, id)
+			if err != nil {
+				return err
+			}
+		}
+		if web {
+			if actor, ok := models.PrincipalFromContext(ctx); !ok || actor.UserID == "" {
+				return persistence.ErrProjectDenied
+			}
+			managed, err := managedChannelTask(ctx, r.db, taskID)
+			if err != nil || managed {
+				return err
+			}
+		}
+	}
 	if channel.IsBot(origin) {
 		o, err := readChannelOrigin(ctx, r.db, "task", taskID)
 		if err != nil {
@@ -175,6 +193,10 @@ func checkExecutionGoal(ctx context.Context, tx sqlExecutor, executionID, taskID
 		return err
 	} else if channel.IsBot(o.Provider) && o.Assignment != 0 && o.Sender != "" && managedBotOrigin(ctx, tx, o) {
 		if err := requireBotDelegation(ctx, tx, o); err != nil {
+			return err
+		}
+	} else if o.Provider == models.TaskOriginX && o.Assignment != 0 && o.Sender != "" {
+		if err := requireXDelegation(ctx, tx, o); err != nil {
 			return err
 		}
 	} else if o.EmailVerified {
@@ -257,11 +279,8 @@ func (r *RunIdentityRepo) FinishRevoked(ctx context.Context, task, execution str
 
 func requireEmailDelegation(ctx context.Context, q sqlExecutor, o channel.Origin) error {
 	actor, ok := models.PrincipalFromContext(ctx)
-	if !ok || o.Provider != "email" || !o.EmailVerified || o.Assignment == 0 || o.Principal != actor.UserID || o.Sender == "" {
+	if !ok || actor.UserID == "" || o.Provider != "email" || !o.EmailVerified || o.Assignment == 0 || o.Principal != actor.UserID || o.Sender == "" {
 		return persistence.ErrProjectDenied
 	}
-	if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: "email", Target: o.Sender}); err != nil {
-		return persistence.ErrProjectDenied
-	}
-	return nil
+	return requireInboundAccess(ctx, q, o, "email", o.Sender)
 }

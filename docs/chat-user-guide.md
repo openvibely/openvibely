@@ -121,6 +121,10 @@ Message telegram:-1001234567890:42 that the backup completed.
 
 Specify the destination ID or email address. If several accounts can reach it, specify the sending account too. Ask Chat to list available destinations and sending accounts if you are unsure. With **Allow all**, Chat can identify an account by name even when its access list is empty. You still need to provide the destination ID or address.
 
+For a task with a verified channel origin, you can also ask “Reply to the original conversation with the approved draft.” OpenVibely resolves the task's original account and destination, even if the most recent instruction came from somewhere else. This preserves email threading and channel threads or topics where applicable. If it can't verify the original route, it stops without guessing a recipient.
+
+An explicit reply uses **Send** permissions even when automatic replies are disabled. **Off** blocks the request, **Ask** sends the exact message and destination to Alerts for approval, and **Allow** permits delivery subject to recipient rules and any mandatory provider approvals. Drafting a reply in a manual follow-up doesn't send it.
+
 ## Chat History
 
 - Messages stream in real time.

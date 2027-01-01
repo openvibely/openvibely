@@ -21,9 +21,27 @@ func (r taskMailbox) PostTaskMail(ctx context.Context, project, to, from, body s
 		if err := authorizeSlackTaskMutation(ctx, tx, to); err != nil {
 			return err
 		}
-		err := tx.QueryRowContext(ctx, `INSERT INTO task_mailbox(recipient,sender,kind,body)
- SELECT id,?,'message',? FROM tasks WHERE id=? AND project_id=? AND category NOT IN ('chat','page_chat')
- AND (?='' OR EXISTS(SELECT 1 FROM tasks s WHERE s.id=? AND s.project_id=?)) RETURNING id`, from, body, to, project, from, from, project).Scan(&id)
+		actor, err := steeringActor(ctx)
+		if err != nil {
+			return err
+		}
+		if actor != "" {
+			if err := requireTaskRunRole(ctx, tx, actor, project); err != nil {
+				return err
+			}
+			run, err := activeSteeringExecution(ctx, tx, to)
+			if err != nil {
+				return err
+			}
+			if run != "" {
+				if err := authorizeSteeringSender(ctx, tx, run, actor, project, r.steeringReplies); err != nil {
+					return err
+				}
+			}
+		}
+		err = tx.QueryRowContext(ctx, `INSERT INTO task_mailbox(recipient,sender,kind,body,actor_user_id)
+ SELECT id,?,'message',?,? FROM tasks WHERE id=? AND project_id=? AND category NOT IN ('chat','page_chat')
+ AND (?='' OR EXISTS(SELECT 1 FROM tasks s WHERE s.id=? AND s.project_id=?)) RETURNING id`, from, body, actor, to, project, from, from, project).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("task unavailable in current project")
 		}
@@ -47,10 +65,10 @@ const taskMailBodySQL = `COALESCE((
 
 // wait_for_task only needs notifications. Model input reads a bounded batch.
 func (r taskMailbox) TaskMail(ctx context.Context, task string, after int64, bodies bool) ([]persistence.TaskMail, error) {
-	query := `SELECT id,sender,kind,'' FROM task_mailbox WHERE recipient=? AND id>? ORDER BY id`
 	if bodies {
-		query = `SELECT id,sender,kind,` + taskMailBodySQL + ` FROM task_mailbox mail WHERE recipient=? AND id>? ORDER BY id LIMIT 64`
+		return r.deliverMail(ctx, task, "", after)
 	}
+	query := `SELECT id,sender,kind,'' FROM task_mailbox WHERE recipient=? AND id>? AND (kind!='message' OR actor_user_id IS NOT NULL) ORDER BY id`
 	rows, err := r.db.QueryContext(ctx, query, task, after)
 	if err != nil {
 		return nil, err
@@ -70,4 +88,116 @@ func (r taskMailbox) TaskMail(ctx context.Context, task string, after int64, bod
 func (r taskMailbox) AcknowledgeTaskMail(ctx context.Context, task string, through int64) error {
 	_, err := execBoundSQLite(ctx, r.db, `DELETE FROM task_mailbox WHERE recipient=? AND id<=?`, task, through)
 	return err
+}
+
+func (r taskMailbox) TaskMailForExecution(ctx context.Context, task, executionID string) ([]persistence.TaskMail, error) {
+	if executionID == "" {
+		return nil, persistence.ErrProjectDenied
+	}
+	return r.deliverMail(ctx, task, executionID, 0)
+}
+
+// Explicit mailbox messages can be posted while idle. Recheck them against
+// the receiving turn before exposing any text, including after a restart.
+// Trigger-generated status notifications are separate from user messages.
+func (r taskMailbox) deliverMail(ctx context.Context, task, executionID string, after int64) ([]persistence.TaskMail, error) {
+	var present bool
+	if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_mailbox WHERE recipient=? AND id>? AND (kind!='message' OR actor_user_id IS NOT NULL))`, task, after).Scan(&present); err != nil || !present {
+		return nil, err
+	}
+	var items []persistence.TaskMail
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		run, err := activeSteeringExecution(ctx, tx, task)
+		if err != nil {
+			return err
+		}
+		if executionID != "" && run != executionID {
+			return persistence.ErrProjectDenied
+		}
+		caller, err := steeringActor(ctx)
+		if err != nil {
+			return err
+		}
+		var project string
+		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, task).Scan(&project); err != nil {
+			return err
+		}
+		if caller != "" {
+			if err := requireTaskRunRole(ctx, tx, caller, project); err != nil {
+				return err
+			}
+		}
+		if run != "" {
+			if executionID != "" {
+				if err := checkExecutionGoal(ctx, tx, run, task); err != nil {
+					return err
+				}
+			}
+			if err := checkSteeringParticipants(ctx, tx, run, r.steeringReplies); err != nil {
+				return err
+			}
+		}
+		for {
+			rows, err := tx.QueryContext(ctx, `SELECT id,sender,kind,`+taskMailBodySQL+`,coalesce(actor_user_id,'') FROM task_mailbox mail WHERE recipient=? AND id>? AND (kind!='message' OR actor_user_id IS NOT NULL) ORDER BY id LIMIT 64`, task, after)
+			if err != nil {
+				return err
+			}
+			type envelope struct {
+				persistence.TaskMail
+				actor string
+			}
+			var batch []envelope
+			for rows.Next() {
+				var m envelope
+				if err := rows.Scan(&m.ID, &m.Sender, &m.Kind, &m.Body, &m.actor); err != nil {
+					rows.Close()
+					return err
+				}
+				batch = append(batch, m)
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for _, m := range batch {
+				if m.Kind == "message" && m.actor != "" {
+					if run == "" {
+						// A diagnostic read with no active turn is limited to the
+						// sender and maintenance. It cannot authorize future runs.
+						if caller != "" && caller != m.actor {
+							return persistence.ErrProjectDenied
+						}
+						err = requireTaskRunRole(ctx, tx, m.actor, project)
+					} else {
+						err = authorizeSteeringSender(ctx, tx, run, m.actor, project, r.steeringReplies)
+					}
+					if errors.Is(err, persistence.ErrProjectDenied) {
+						if _, err := tx.ExecContext(ctx, `DELETE FROM task_mailbox WHERE id=?`, m.ID); err != nil {
+							return err
+						}
+						continue
+					}
+					if err != nil {
+						return err
+					}
+					if run != "" {
+						if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO execution_steering_participants(execution_id,user_id) VALUES(?,?)`, run, m.actor); err != nil {
+							return err
+						}
+					}
+				}
+				items = append(items, m.TaskMail)
+			}
+			if len(batch) < 64 || len(items) > 0 {
+				return nil
+			}
+			after = batch[len(batch)-1].ID
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return items, nil
 }

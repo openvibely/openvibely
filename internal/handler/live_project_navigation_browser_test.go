@@ -860,11 +860,13 @@ func TestBrowserFunctional_LiveWebSocketBrowserChatSteering(t *testing.T) {
   // The composer ignores submit shortcuts while destination setup is pending.
   const form=find('#chat-form');
   await wait(()=>!['destinationOffline','destinationCatalogPending','destinationModelsPending','destinationAttachmentsPending'].some(key=>form.dataset[key]==='true'));
+  await wait(()=>form.dataset.steeringAccess==='allowed');
   const input=find('#chat-form [name=message]');
   input.focus();input.value='direct steer';input.dispatchEvent(new Event('input',{bubbles:true}));
   input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,metaKey:true,bubbles:true,cancelable:true}));
   await wait(()=>find('#pending-thread-inputs').textContent.includes('direct steer'));
   await releaseSave();await wait(()=>codes.length===1 && input.value==='');
+  await wait(()=>find(row+' [hx-post*="/steer"]:enabled'));
   find(row+' [hx-post*="/steer"]').click();
   await wait(()=>find(row)?.dataset.inputMode==='steering');
   await releaseSave();await wait(()=>codes.length===2);

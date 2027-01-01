@@ -80,6 +80,7 @@ type outboundTelegramAuthorizedUserStore interface {
 }
 
 type ChannelMessageRouter struct {
+	steeringInputs  persistence.ThreadInputStore
 	alerts          *AlertService
 	inboundNow      func() time.Time
 	issueStore      persistence.AutomationStore
@@ -295,7 +296,7 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 	if err := r.requireProject(ctx, projectID, authz.Edit); err != nil {
 		return beforeSendError("project not found")
 	}
-	if action != "send" {
+	if action != "send" && action != "reply" {
 		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("unsupported send_message action"))
 	}
 	if strings.TrimSpace(req.Target) == "" {
@@ -303,6 +304,20 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 	}
 	if strings.TrimSpace(req.Message) == "" {
 		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("send_message requires message"))
+	}
+	if action == "reply" {
+		actor, _ := models.PrincipalFromContext(ctx)
+		r = r.WithAuditContext(r.auditSurface, actor.UserID)
+		if req.Target != "original" || req.ConnectionID != "" || req.Subject != "" || req.OperationID != "" || req.Limit != 0 || req.Offset != 0 {
+			return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("Use action=reply with target=original and a message only. The task determines the account, destination and thread."))
+		}
+		target, ok := r.originalReplyTarget(ctx, projectID)
+		if !ok {
+			return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("This task has no verified original conversation available for replies."))
+		}
+		result := r.routeSend(ctx, projectID, req, target)
+		result.Target = "original"
+		return r.auditAndReturn(ctx, projectID, target.Platform, target.TargetKind, target.TargetID, target.ThreadID, req.Message, result)
 	}
 	// Native IDs can repeat across accounts. Scope the lookup to the task's
 	// sender before checking permissions.
@@ -361,6 +376,9 @@ func (r *ChannelMessageRouter) SendDirectTarget(ctx context.Context, projectID s
 	if strings.TrimSpace(req.Message) == "" {
 		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("send_message requires message"))
 	}
+	if strings.EqualFold(strings.TrimSpace(req.Action), "reply") {
+		return beforeSendError("A reply cannot specify a direct destination")
+	}
 	if target.ProjectID != "" && target.ProjectID != projectID {
 		return beforeSendError("target project mismatch")
 	}
@@ -390,6 +408,19 @@ func ExecuteSendMessageTool(ctx context.Context, router *ChannelMessageRouter, p
 	if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 		return "", err
 	}
+	if strings.EqualFold(strings.TrimSpace(req.Action), "reply") {
+		// Unknown fields such as task_id or thread_id must never look like
+		// successful routing overrides to the caller.
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(input, &fields); err != nil {
+			return "", err
+		}
+		for key := range fields {
+			if key != "action" && key != "target" && key != "message" {
+				return "", fmt.Errorf("send_message reply accepts only action, target and message")
+			}
+		}
+	}
 	result := router.Send(ctx, projectID, req)
 	if reqAction := strings.ToLower(strings.TrimSpace(req.Action)); reqAction == "list" && result.OK && result.MessageID != "" {
 		return result.MessageID, nil
@@ -399,6 +430,7 @@ func ExecuteSendMessageTool(ctx context.Context, router *ChannelMessageRouter, p
 }
 
 type resolvedMessageTarget struct {
+	original       *channel.Origin
 	ConnectionID   string `json:"connection_id,omitempty"`
 	Platform       string
 	TargetKind     string
@@ -407,6 +439,68 @@ type resolvedMessageTarget struct {
 	DefaultSubject string
 	DirectTarget   bool
 	DirectUser     bool
+}
+
+// originalReplyTarget never consults the current execution, project defaults,
+// saved destinations or other messages from the same sender.
+func (r *ChannelMessageRouter) originalReplyTarget(ctx context.Context, project string) (resolvedMessageTarget, bool) {
+	var none resolvedMessageTarget
+	if r.task == "" || r.connections == nil {
+		return none, false
+	}
+	o, err := r.connections.Origin(ctx, "task", r.task)
+	if err != nil || o.Project != project {
+		return none, false
+	}
+	return r.replyTargetForOrigin(o)
+}
+
+// Keep the model's availability hint in sync with route validation. An
+// available route still requires current authorization at delivery time.
+func (r *ChannelMessageRouter) replyTargetForOrigin(o channel.Origin) (resolvedMessageTarget, bool) {
+	var none resolvedMessageTarget
+	if o.ConnectionID == "" || o.Assignment == 0 || o.Revision <= 0 || o.Account == "" || o.Scope == "" || o.Principal == "" || o.Sender == "" || o.Conversation == "" {
+		return none, false
+	}
+	t := resolvedMessageTarget{original: &o, ConnectionID: o.ConnectionID, Platform: o.Provider, TargetKind: o.TargetKind, TargetID: o.Conversation, ThreadID: o.Parent}
+	if !channel.Supports(o.Provider, "send", o.TargetKind) {
+		return none, false
+	}
+	switch o.Provider {
+	case "email":
+		if !r.authOff && !o.EmailVerified || !channel.ValidAddress(o.Sender) || o.Sender != o.Conversation || !strings.HasPrefix(o.EmailSession, "mail:"+o.ConnectionID+":") || o.Parent == "" || normalizeEmailMessageID(o.Parent) != o.Parent {
+			return none, false
+		}
+	case "slack":
+		if !slackNativeTargetPattern.MatchString(o.Conversation) || !slackThreadPattern.MatchString(o.Parent) || !slackUserTargetPattern.MatchString(o.Sender) || (o.TargetKind == "user") != strings.HasPrefix(o.Conversation, "D") {
+			return none, false
+		}
+	case "discord":
+		if !discordID(o.Conversation) || !discordID(o.Parent) || !discordID(o.Sender) || !discordID(o.AdmissionTarget) {
+			return none, false
+		}
+	case "telegram":
+		id, _, err := telegramDestination(o.Conversation, o.Parent)
+		sender, _, senderErr := telegramDestination(o.Sender, "")
+		if err != nil || senderErr != nil || sender <= 0 || id > 0 && id != sender {
+			return none, false
+		}
+	case "x":
+		if !xNumeric.MatchString(o.Sender) || o.Sender == o.Account {
+			return none, false
+		}
+		if o.TargetKind == "user" {
+			if o.Conversation != o.Sender {
+				return none, false
+			}
+			t.ThreadID = ""
+		} else if !xNumeric.MatchString(o.Parent) || !xNumeric.MatchString(o.Conversation) {
+			return none, false
+		}
+	default:
+		return none, false
+	}
+	return t, true
 }
 
 func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw string) (resolvedMessageTarget, error) {

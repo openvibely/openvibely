@@ -3831,6 +3831,9 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 		AttachmentSessionID: a.SessionID,
 	}
 	if err := h.saveSteering(ctx, input, active); err != nil {
+		if errors.Is(err, persistence.ErrProjectDenied) {
+			return nil, steeringForbidden()
+		}
 		applog.Infof("[handler] TaskThreadSteer error creating steering input: %v", err)
 		var httpErr *echo.HTTPError
 		if errors.As(err, &httpErr) {

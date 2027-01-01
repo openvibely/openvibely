@@ -136,13 +136,29 @@ func requireEmailOrXInput(ctx context.Context, tx sqlExecutor, id string, o chan
 	err := tx.QueryRowContext(ctx, `SELECT source, project_id, channel_connection_id, author_user_id,
  COALESCE(email_from,''), COALESCE(x_account_id,''), COALESCE(x_user_id,''), COALESCE(x_reply_to_tweet_id,''), COALESCE(x_conversation_id,'')
  FROM thread_inputs WHERE id=? AND channel_connection_id<>'' AND
- (source='email' OR (source='x' AND channel_connection_id<>'legacy:x'))`, id).Scan(
+ (source='email' OR (source='x' AND channel_connection_id<>'legacy:x') OR
+ (source='web' AND retry_source_execution_id<>'' AND channel_connection_id NOT LIKE 'legacy:%'))`, id).Scan(
 		&in.Source, &in.ProjectID, &in.ConnectionID, &in.AuthorUserID, &in.EmailFrom, &in.XAccountID, &in.XUserID, &in.XReplyToTweetID, &in.XConversationID)
 	if err == sql.ErrNoRows {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if in.Source == models.TaskOriginWeb {
+		// A web retry retains the channel sender, even though the web form
+		// carries no provider-specific message fields.
+		if o.Project != in.ProjectID || o.ConnectionID != in.ConnectionID || o.Principal != in.AuthorUserID {
+			return persistence.ErrProjectDenied
+		}
+		switch o.Provider {
+		case models.TaskOriginX:
+			return requireXDelegation(ctx, tx, o)
+		case models.TaskOriginEmail:
+			return requireEmailDelegation(ctx, tx, o)
+		default:
+			return nil // Bot retries are checked by requireInputProvenance.
+		}
 	}
 	if o.Provider != in.Source || o.Project != in.ProjectID || o.ConnectionID != in.ConnectionID {
 		return persistence.ErrProjectDenied
@@ -177,4 +193,12 @@ func requireInboundAccess(ctx context.Context, tx sqlExecutor, o channel.Origin,
 		return persistence.ErrProjectDenied
 	}
 	return err
+}
+
+func requireXDelegation(ctx context.Context, q sqlExecutor, o channel.Origin) error {
+	actor, ok := models.PrincipalFromContext(ctx)
+	if !ok || actor.UserID == "" || actor.UserID != o.Principal || o.Assignment == 0 || o.Sender == "" || o.TargetKind != "account" || o.AdmissionTarget != o.Account {
+		return persistence.ErrProjectDenied
+	}
+	return requireInboundAccess(ctx, q, o, "account", o.Account)
 }

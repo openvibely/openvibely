@@ -835,7 +835,7 @@ func TestTaskChecklistQueuedAndSteeredFilesSurviveItemRemoval(t *testing.T) {
 		task.Category = models.CategoryActive
 		task.Status = models.StatusRunning
 	})
-	active := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	active := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active turn"
 		ex.IsFollowup = true

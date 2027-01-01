@@ -64,7 +64,7 @@ func (r *ChannelMessageRouter) XAction(ctx context.Context, project string, in X
 		}
 		o = saved
 	}
-	a := channel.Action{Origin: o, OperationID: in.OperationID, Operation: in.Operation, Kind: "account", Target: "me", Body: in.Text}
+	a := channel.Action{ExecutionID: r.execution, Origin: o, OperationID: in.OperationID, Operation: in.Operation, Kind: "account", Target: "me", Body: in.Text}
 	switch in.Operation {
 	case "timeline", "search", "bookmarks":
 	case "bookmark", "unbookmark", "quote", "repost", "follow", "unfollow":
@@ -206,7 +206,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			return fail
 		}
 	case "reply":
-		if !r.opts.WrittenApproval || !r.opts.Responses || !slices.Contains(r.opts.ReplyOptIn, o.Sender) || !xNumeric.MatchString(o.Sender) || a.Target != o.Conversation || a.Thread != o.Parent {
+		if !r.opts.WrittenApproval || !a.IsOriginalReply() && !r.opts.Responses || !slices.Contains(r.opts.ReplyOptIn, o.Sender) || !xNumeric.MatchString(o.Sender) || a.Target != o.Conversation || a.Thread != o.Parent {
 			return fail
 		}
 		parts = splitXReply(a.Body)

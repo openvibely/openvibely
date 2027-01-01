@@ -647,6 +647,9 @@ var actChatSteer = defineAction("chat.steer", func(h *Handler, ctx context.Conte
 		ChatMode:            chatMode,
 	}
 	if err := h.saveSteering(ctx, input, active); err != nil {
+		if errors.Is(err, persistence.ErrProjectDenied) {
+			return nil, steeringForbidden()
+		}
 		applog.Infof("[handler] ChatSteer error creating steering input: %v", err)
 		if errors.Is(err, persistence.ErrExpectedTurnEmpty) {
 			return nil, echo.NewHTTPError(http.StatusBadRequest, "expected turn id is required")

@@ -72,7 +72,11 @@ func (w *WorkerService) checkRunPermission(ctx context.Context, task models.Task
 		if w.runIdentities == nil {
 			return authz.ErrDenied
 		}
-		if err := w.runIdentities.RequireChannelTaskProvenance(ctx, task.ID); err != nil {
+		check := ctx
+		if executionID, _ := ctx.Value(runExecutionKey{}).(string); executionID != "" {
+			check = persistence.WithWebFollowupCheck(ctx, executionID)
+		}
+		if err := w.runIdentities.RequireChannelTaskProvenance(check, task.ID); err != nil {
 			return err
 		}
 	}

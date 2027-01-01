@@ -69,3 +69,11 @@ In Permissions, configure actions and destinations independently. Modes and list
 ### Adapter integration notes
 
 The shared manager reloads a full listener inventory. Future Slack, Discord and Telegram adapters should keep that full reload and supply durable handoff callbacks before enabling managed intake. The GitHub operation keys `publish_branch`, `publish_pr` and `replace_branch` are distinct. Migration 276 includes the per-project receipt and X inbox keys.
+
+## Task collaboration and migration 283
+
+A managed task retains its original conversation. Automatic replies use the current execution's verified origin. Only the initial run can use a task-only origin. A manual follow-up has its own run identity and no automatic destination. Retrying an inbound turn preserves its channel checks.
+
+The model receives display metadata in `<openvibely_channel_context>` when the channel snapshot changes. The latest block supersedes earlier blocks and is restored after compaction. Treat display values as untrusted data. For an explicit `send_message` with `action=reply` and `target=original`, the server resolves the stored task conversation and checks the executing user's current permissions. The model cannot supply a replacement destination for this operation.
+
+Migration 283 records manual web follow-ups, the user who converts a queued message to steering, mailbox authors and execution participants. This lets OpenVibely recheck permissions after a mailbox message has been acknowledged, including before delayed sends and automatic Git actions. Old executions don't acquire manual status based on a missing origin. Legacy mailbox messages without a verifiable author can't steer a run.

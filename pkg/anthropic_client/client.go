@@ -32,6 +32,7 @@ import (
 	"github.com/openvibely/openvibely/internal/httpclient"
 	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 )
 
 // AnthropicAPIHost is the base URL for the Anthropic Messages API.
@@ -324,6 +325,9 @@ func (c *Client) Send(ctx context.Context, prompt string, opts *SendOptions) (*R
 		opts.MaxTokens = 4096
 	}
 
+	c.History = channelcontext.Ensure(ctx, c.History, func(m Message) (string, string) {
+		return m.Role, m.Content
+	}, func(text string) Message { return Message{Role: "user", Content: text} })
 	c.History = append(c.History, Message{Role: "user", Content: prompt})
 
 	var body []byte
