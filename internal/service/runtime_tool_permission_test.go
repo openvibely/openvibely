@@ -36,7 +36,7 @@ func TestRuntimeToolRoleRechecksCurrentProjectRole(t *testing.T) {
 		{"merge_task", `{}`, authz.Edit},
 		{"merge_task", `{"action":"rebase"}`, authz.Manage},
 		{"create_task", `{"git_auto_action":"create_pr","merge_target_branch":"develop"}`, authz.Edit},
-		{"pause_automation", `{}`, authz.Manage},
+		{"pause_automation", `{}`, authz.Edit},
 		{"update_project_settings", `{}`, authz.Manage},
 		{"github_create_issue", `{}`, authz.Edit},
 		{"github_add_issue_labels", `{}`, authz.Edit},

@@ -446,16 +446,12 @@ func (s *TaskGoalService) authorizeGoalRun(ctx context.Context, goal *models.Tas
 		return authz.ErrDenied
 	}
 	// Recheck both the active caller and the saved task actor.
-	permission := authz.Edit
-	if persistence.TaskRunRequiresManage(task.CreatedVia) {
-		permission = authz.Manage
-	}
-	if err := s.access.Require(ctx, task.ProjectID, permission); err != nil {
+	if err := s.access.Require(ctx, task.ProjectID, authz.Edit); err != nil {
 		return err
 	}
 	runCtx, err := s.access.ResourceActor(ctx, "task", task.ID, task.ProjectID, userID)
 	if err != nil {
 		return err
 	}
-	return s.access.Require(runCtx, task.ProjectID, permission)
+	return s.access.Require(runCtx, task.ProjectID, authz.Edit)
 }

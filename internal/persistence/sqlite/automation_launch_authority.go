@@ -50,7 +50,7 @@ func requireArchivedLaunchAuthority(ctx context.Context, tx sqlExecutor, project
 			continue
 		}
 		saved := models.WithDiscordIngressIdentity(models.WithPrincipal(ctx, models.Principal{UserID: identity.UserID}), identity)
-		if err := authorizeDiscordProject(saved, tx, projectID, true); err != nil {
+		if err := authorizeDiscordProject(saved, tx, projectID); err != nil {
 			return err
 		}
 	}

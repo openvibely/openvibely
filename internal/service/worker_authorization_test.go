@@ -110,7 +110,7 @@ func TestWorkerSubmitAsDoesNotReplaceQueuedIdentity(t *testing.T) {
 	require.Len(t, runAsEvents, 1, "duplicate submission must not rebind the run")
 }
 
-func TestWebhookWorkerRequiresCurrentMaintainer(t *testing.T) {
+func TestWebhookWorkerRequiresCurrentEditor(t *testing.T) {
 	env := teststores.New(t)
 	ctx := t.Context()
 	org := NewOrganizationService(env.Organizations, "secret")
@@ -131,6 +131,9 @@ func TestWebhookWorkerRequiresCurrentMaintainer(t *testing.T) {
 	_, err = worker.runPrincipalContext(ctx, task)
 	require.NoError(t, err)
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
+	_, err = worker.runPrincipalContext(ctx, task)
+	require.NoError(t, err)
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "viewer"))
 	_, err = worker.runPrincipalContext(ctx, task)
 	require.ErrorIs(t, err, authz.ErrDenied)
 }
@@ -159,28 +162,27 @@ func TestWorkerSubmissionDenialPreservesIdentityAndQueue(t *testing.T) {
 		worker := NewWorkerService(nil, 1, env.Projects)
 		worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
 		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", member.UserID, "editor"))
-		if kind == "merge" || kind == "goal-merge" {
-			require.NoError(t, worker.SubmitAs(editor, task), kind)
-			saved, err := env.RunIdentities.TaskUser(ctx, task.ID)
-			require.NoError(t, err)
-			require.Equal(t, member.UserID, saved)
-			continue
-		}
+		require.NoError(t, worker.checkRunPermission(editor, task))
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", member.UserID, "viewer"))
 		require.ErrorIs(t, worker.SubmitAs(editor, task), authz.ErrDenied, kind)
 		require.Empty(t, worker.queue)
 		require.False(t, worker.pending[task.ID])
 		saved, err := env.RunIdentities.TaskUser(ctx, task.ID)
 		require.NoError(t, err)
 		require.Equal(t, models.BootstrapUserID, saved)
-		// A later grant permits the run policy; a revoked grant denies it again.
-		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", member.UserID, "maintainer"))
-		require.NoError(t, worker.checkRunPermission(editor, task))
+		// Restoring Edit must bind the actual submitter, including webhook and automation tasks.
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", member.UserID, "editor"))
+		worker.SetAdmissionGate(func() bool { return false })
+		require.NoError(t, worker.SubmitAs(editor, task), kind)
+		saved, err = env.RunIdentities.TaskUser(ctx, task.ID)
+		require.NoError(t, err)
+		require.Equal(t, member.UserID, saved)
 		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", member.UserID, ""))
 		require.ErrorIs(t, worker.SubmitAs(editor, task), authz.ErrDenied)
 	}
 }
 
-func TestRecoveredAutomationRequiresMaintainerWithoutRuntimeContext(t *testing.T) {
+func TestRecoveredAutomationRequiresEditorWithoutRuntimeContext(t *testing.T) {
 	env := teststores.New(t)
 	ctx := t.Context()
 	org := NewOrganizationService(env.Organizations, "secret")
@@ -196,7 +198,7 @@ func TestRecoveredAutomationRequiresMaintainerWithoutRuntimeContext(t *testing.T
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
 	_, err = worker.runPrincipalContext(ctx, task)
 	require.NoError(t, err)
-	// Org-wide editor access remains, but is insufficient for automation execution.
+	// Removing the project grant also prevents recovery.
 	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, ""))
 	_, err = worker.runPrincipalContext(ctx, task)
 	require.ErrorIs(t, err, authz.ErrDenied)

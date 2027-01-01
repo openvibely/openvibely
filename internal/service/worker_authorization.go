@@ -82,14 +82,7 @@ func (w *WorkerService) checkRunPermission(ctx context.Context, task models.Task
 			return err
 		}
 	}
-	permission := authz.Edit
-	if persistence.TaskRunRequiresManage(task.CreatedVia) {
-		permission = authz.Manage
-	}
-	if automation, ok := AutomationContextFromContext(ctx); ok && (automation.OriginTask || len(automation.Bindings) > 0) {
-		permission = authz.Manage
-	}
-	return (&authz.Authorizer{Store: w.runAccess}).Require(ctx, task.ProjectID, permission)
+	return (&authz.Authorizer{Store: w.runAccess}).Require(ctx, task.ProjectID, authz.Edit)
 }
 
 func (w *WorkerService) submissionContext(ctx context.Context) (context.Context, error) {
