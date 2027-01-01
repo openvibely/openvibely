@@ -703,3 +703,47 @@ func TestChannelAccessGlobalXResume(t *testing.T) {
 		})
 	}
 }
+
+func TestXConnectionWarningsForChatAndPublishing(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, p, _ := setupXServiceTestWithStores(t, env)
+	ctx, x, _, g, _ := setupXGrant(t, env, base, p.ID, time.Hour)
+	x.router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	g.C.Config = `{"AutomationConsent":true,"Scopes":["tweet.write","dm.read","dm.write"],"DMOptIn":["77"]}`
+	require.NoError(t, x.db.XCommit(ctx, p.ID, g, false, false))
+	g, err := x.db.XLoad(ctx, g.C.ID)
+	require.NoError(t, err)
+	o, err := x.db.Resolve(ctx, p.ID, "x", g.C.ID)
+	require.NoError(t, err)
+	for field, id := range map[string]string{"outbound.account": "me", "outbound.user": "77"} {
+		require.NoError(t, x.db.RecordMember(ctx, o, field, channel.Member{ID: id}, false))
+	}
+	nativePolicy(t, ctx, x.db, p.ID, "x", nativeMode("actions.send", "allow"), nativeMode("actions.dm", "ask"), nativeList("", "outbound.user", "77"), nativeList("", "outbound.account", "me"))
+	picker, err := env.ChannelTargets.ListByProject(ctx, p.ID)
+	require.NoError(t, err)
+	require.Len(t, picker, 1)
+	check := func(account, dm models.ConnectionWarning) {
+		t.Helper()
+		out, err := ExecuteSendMessageTool(ctx, x.router, p.ID, []byte(`{"action":"list"}`))
+		require.NoError(t, err)
+		page := decodeChannelTargetListPage(t, out)
+		require.Len(t, page.Targets, 2)
+		require.Equal(t, account, page.Targets[0].ConnectionWarning)
+		require.Equal(t, dm, page.Targets[1].ConnectionWarning)
+		x.router.AnnotateDestinations(ctx, picker)
+		require.Equal(t, account, picker[0].Warning)
+	}
+	ok := models.ConnectionWarning{}
+	failed := models.ConnectionWarning{Status: "Reconnect required", Unavailable: true}
+	limited := models.ConnectionWarning{Status: "Rate limited"}
+	check(ok, ok)
+	require.NoError(t, x.db.XProblem(ctx, g, "reauthorize"))
+	check(failed, failed)
+	require.NoError(t, x.db.XCommit(ctx, p.ID, g, false, false))
+	check(ok, ok)
+	until := time.Now().Add(time.Hour).Unix()
+	require.NoError(t, x.db.XLimit(ctx, g.C.Scope, g.C.Account, "POST /dm_conversations/with/:id/messages", until))
+	check(ok, limited)
+	require.NoError(t, x.db.XLimit(ctx, g.C.Scope, "", "POST /tweets", until))
+	check(limited, limited)
+}

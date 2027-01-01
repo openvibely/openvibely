@@ -102,7 +102,13 @@ func (h *Handler) channelAccess(c echo.Context) error {
 		return echo.NewHTTPError(403, "Cannot manage these connections")
 	}
 	c.Response().Header().Set("Cache-Control", "no-store")
-	out := map[string]any{"accounts": rows, "warning": warning}
+	providers := make(map[string]string)
+	for _, row := range rows {
+		if row.Enabled {
+			providers[row.ID] = row.Provider
+		}
+	}
+	out := map[string]any{"accounts": rows, "warning": warning, "warnings": h.channelMessageRouter.ConnectionWarnings(ctx, providers)}
 	if routing && len(changes) == 0 {
 		agents, configs := map[string]string{}, map[string]string{}
 		if h.agentRepo != nil {

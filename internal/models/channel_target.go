@@ -79,6 +79,9 @@ func ParseTelegramThreadID(threadID string) (int, error) {
 
 // ChannelTarget is an outbound destination on a project connection.
 type ChannelTarget struct {
+	// Presentation only. Runtime health must never change a publication or approval snapshot.
+	Warning ConnectionWarning `json:"-"`
+
 	ConnectionID   string    `json:"connection_id,omitempty"`
 	ID             string    `json:"id"`
 	ProjectID      string    `json:"project_id"`
@@ -91,6 +94,12 @@ type ChannelTarget struct {
 	DefaultSubject string    `json:"default_subject,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// ConnectionWarning is empty for healthy accounts. Only credential failures block selection.
+type ConnectionWarning struct {
+	Status      string `json:"connection_status,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
 }
 
 // ChannelMessageSend records one send_message attempt for auditability.

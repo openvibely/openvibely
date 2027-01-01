@@ -649,6 +649,14 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 		require.Equal(t, label, cards[0].Status)
 		require.Equal(t, state == "ready", cards[0].Running)
 		require.Equal(t, state == "ready", r.EmailProjectStatus(ctx, project).Running)
+		if state == "starting" {
+			label = ""
+		}
+		want := models.ConnectionWarning{Status: label, Unavailable: state == "authentication_failed"}
+		require.Equal(t, want, r.ConnectionWarnings(ctx, map[string]string{id: "email"})[id])
+		targets := []models.ChannelTarget{{Platform: "email", ConnectionID: id}}
+		r.AnnotateDestinations(ctx, targets)
+		require.Equal(t, want, targets[0].Warning)
 	}
 	check("starting", "Connecting")
 	results <- emailLoginError(io.ErrUnexpectedEOF)

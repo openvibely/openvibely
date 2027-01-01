@@ -557,3 +557,45 @@ func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserFunctional_ChannelHealthWarnings(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" || testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	h, e, _, env := setupTestHandlerWithStores(t)
+	p := createProject(t, h, "Studio")
+	actor := models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID}
+	ctx := models.WithPrincipal(t.Context(), actor)
+	db := env.ChannelConnections
+	m := channel.NewManager(2, nil)
+	defer m.Shutdown(ctx)
+	m.Register("slack", func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+		if c.ID == "broken" {
+			return nil, channel.ErrAuthentication
+		}
+		return nil, channel.RetryAfter{Delay: time.Minute}
+	})
+	r := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	r.ConfigureConnections(db, m, db.Authorize)
+	h.SetChannelMessageRouter(r)
+	for _, id := range []string{"broken", "limited"} {
+		c := channel.Connection{ID: id, Provider: "slack", DisplayName: id, Scope: "app", Account: id, CredentialRef: "ref", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}
+		require.NoError(t, db.Save(ctx, c, 0))
+		require.NoError(t, db.Assign(ctx, p.ID, id, true, false, 0))
+	}
+	require.NoError(t, r.ReloadConnections(ctx))
+	require.Eventually(t, func() bool {
+		return m.Status("broken", 0).State == "authentication_failed" && m.Status("limited", 0).RateLimited
+	}, time.Second, time.Millisecond*5)
+	base := strings.Split(permissionBrowserCommon, "click('Inbound');")[0] + `
+ const check=()=>{
+   const row=name=>[...root.querySelectorAll('.cp-row')].find(el=>el.querySelector('strong')?.textContent===name);
+   assert(row('broken')?.querySelector('.text-error')?.textContent==='Authentication failed','missing credential warning');
+   assert(row('limited')?.querySelector('.text-warning')?.textContent==='Rate limited','missing temporary warning');
+   assert(!row('broken').querySelector('.cp-field').disabled && q('[data-save]').hidden,'warning changed editability or draft');
+ };check();`
+	checkChannelEditorBrowser(t, chrome, e, actor, p.ID+"&view=access", "/channels/permissions", base)
+	checkPermissionsBrowser(t, chrome, e, actor, p.ID, base+`click('Inbound');check();click('Outbound');check();`)
+	checkChannelEditorBrowser(t, chrome, e, actor, p.ID, "/channels/routing", base)
+}

@@ -108,6 +108,7 @@ type ChannelMessageRouter struct {
 
 // ChannelTarget is the send_message tool view of an outbound destination.
 type ChannelTarget struct {
+	models.ConnectionWarning
 	ConnectionID   string `json:"connection_id,omitempty"`
 	ProjectID      string `json:"project_id"`
 	Platform       string `json:"platform"`
@@ -230,9 +231,10 @@ func (r *ChannelMessageRouter) ListTargets(ctx context.Context, projectID string
 	if hasMore {
 		stored = stored[:limit]
 	}
+	r.AnnotateDestinations(ctx, stored)
 	out := make([]ChannelTarget, 0, len(stored))
 	for _, t := range stored {
-		out = append(out, ChannelTarget{ConnectionID: t.ConnectionID, ProjectID: t.ProjectID, Platform: t.Platform, TargetKind: t.TargetKind, TargetID: t.TargetID, ThreadID: t.ThreadID})
+		out = append(out, ChannelTarget{ConnectionWarning: t.Warning, ConnectionID: t.ConnectionID, ProjectID: t.ProjectID, Platform: t.Platform, TargetKind: t.TargetKind, TargetID: t.TargetID, ThreadID: t.ThreadID})
 	}
 	page := ChannelTargetListPage{OK: true, Targets: out, Limit: limit, Offset: offset, Returned: len(out), HasMore: hasMore}
 	if hasMore {
