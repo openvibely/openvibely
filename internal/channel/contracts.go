@@ -41,7 +41,16 @@ type Origin struct {
 	TargetKind, Sender, Principal, Conversation, Parent string
 	Revision, Assignment                                int64
 }
+
+// DeliveryProgress belongs to a queue job, outside the immutable reviewed action.
+// NextPart counts confirmed chunks. Zero starts a new message.
+type DeliveryProgress struct {
+	NextPart                        int
+	PublicationID, PublicationClaim string `json:",omitempty"`
+}
+
 type Action struct {
+	Progress DeliveryProgress `json:"-"`
 	// DeliveryReview is populated only by the queue, never by an action payload.
 	DeliveryReview string `json:"-"`
 	// ReviewedMedia is an in-memory snapshot only. Media carries its immutable digest.
@@ -81,7 +90,14 @@ type Result struct {
 	Blocked           bool   // Confirmed rejection before a provider write.
 	Data              []byte // Typed JSON response from a managed request.
 	MessageID         string
-	RetryAfter        time.Duration // Provider delay for confirmed retryable failures.
+	RetryAfter        time.Duration // Also used for rate-limit warnings after partial delivery.
+	NextPart          int           `json:"-"` // On a confirmed throttle only. Never replay the entire message.
+}
+
+// CanRetryDelivery is for the durable queue only. A partially delivered message
+// can resume at NextPart, but is never safe to retry from the beginning.
+func (r Result) CanRetryDelivery() bool {
+	return !r.OK && !r.Blocked && r.MessageID == "" && (r.SafeToRetry || r.NextPart > 0 && r.RetryAfter > 0)
 }
 
 // ThreadReport keeps confirmed progress visible even when a later response is lost.

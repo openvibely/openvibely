@@ -129,7 +129,7 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		}
 		var result channel.Result
 		if r.scheduledRun && (channel.IsBot(t.Platform) || t.Platform == "x" && a.Kind == "account" && a.Target == "me") && persistence.ChannelPublication(ctx) == nil && persistence.IssueDispatch(ctx) == nil {
-			// Claim the initial attempt too. Only a confirmed unsent post may retry.
+			// Claim the initial attempt too. Retry only confirmed unsent parts.
 			deliveryID := persistence.NewID()
 			if err := r.connections.Queue(ctx, deliveryID, a, time.Now()); err != nil {
 				return fail
@@ -148,6 +148,11 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 			}
 		} else {
 			result = r.sendBound(ctx, a, nil)
+			if result.NextPart > 0 {
+				if deliveryID, err := r.queueRemaining(ctx, a, result); err == nil {
+					return SendMessageResult{DeliveryID: deliveryID, Queued: true}
+				}
+			}
 		}
 		if result.PendingReview {
 			return SendMessageResult{Error: channel.ErrReview.Error()}
@@ -356,6 +361,15 @@ func (r *ChannelMessageRouter) receiveProject(ctx context.Context, e channel.Eve
 	return r.connections.Accept(ctx, e, func(tx persistence.Tx) (string, error) { return work(ctx, tx, o) })
 }
 
+// Move a synchronous send to the durable queue only when a later part was
+// explicitly rejected. Keep the full reviewed content for reauthorization.
+func (r *ChannelMessageRouter) queueRemaining(ctx context.Context, a channel.Action, result channel.Result) (string, error) {
+	id := persistence.NewID()
+	a.Progress.NextPart = result.NextPart
+	ctx = withChannelActor(context.WithoutCancel(ctx), a.Origin.Principal)
+	return id, r.connections.Queue(ctx, id, a, deliveryRetryDue(time.Now(), result))
+}
+
 // The delivery claim is independent of the connection runtime lease.
 func (r *ChannelMessageRouter) DeliverJob(ctx context.Context, id string) error {
 	_, err := r.runDelivery(ctx, id)
@@ -378,6 +392,9 @@ func (r *ChannelMessageRouter) deliverJobResult(ctx context.Context, id string, 
 	}
 	if a.DeliveryReview != "" {
 		ctx = persistence.WithChannelReview(ctx, a.DeliveryReview)
+	}
+	if a.Progress.PublicationID != "" {
+		ctx = persistence.WithPublication(ctx, &models.Alert{ProjectID: a.Origin.Project, ID: a.Progress.PublicationID, Claimant: a.Progress.PublicationClaim})
 	}
 	work, cancel := context.WithCancelCause(persistence.WithDeliveryClaim(ctx, id, claim))
 	done := make(chan struct{})
@@ -418,7 +435,16 @@ func (r *ChannelMessageRouter) deliverJobResult(ctx context.Context, id string, 
 		// Authorize already released this claim when it created the Alert.
 		return result, nil
 	}
-	return result, r.connections.Finish(work, id, claim, result, deliveryRetryDue(time.Now(), result))
+	err = r.connections.Finish(work, id, claim, result, deliveryRetryDue(time.Now(), result))
+	if err == nil && r.alerts != nil {
+		if a.Progress.PublicationID != "" {
+			r.alerts.publishProjectAlert(a.Origin.Project, a.Progress.PublicationID)
+		}
+		if a.DeliveryReview != "" {
+			r.alerts.publishProjectAlert(a.Origin.Project, a.DeliveryReview)
+		}
+	}
+	return result, err
 }
 
 // Classify failures only before dispatch. A provider's empty result is uncertain.
@@ -457,7 +483,7 @@ func (r *ChannelMessageRouter) dispatchDelivery(ctx context.Context, a channel.A
 const defaultDeliveryRetryDelay = time.Minute
 
 func deliveryRetryDue(now time.Time, result channel.Result) time.Time {
-	if result.OK || result.Blocked || !result.SafeToRetry || result.MessageID != "" {
+	if !result.CanRetryDelivery() {
 		return time.Time{}
 	}
 	delay := result.RetryAfter
@@ -593,6 +619,11 @@ func (r *ChannelMessageRouter) ReviewChannelAction(ctx context.Context, project,
 		result, err = r.sendReviewedIssue(ctx, review)
 	} else {
 		result = r.sendBound(ctx, review.Action, nil)
+		if result.NextPart > 0 {
+			if _, err = r.queueRemaining(ctx, review.Action, result); err == nil {
+				return true, nil
+			}
+		}
 	}
 	return true, errors.Join(err, r.connections.FinishReview(context.WithoutCancel(ctx), id, result))
 }

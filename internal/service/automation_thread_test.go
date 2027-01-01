@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,14 @@ func (b publicationThreadBot) DiscordThreadParent(_ context.Context, id string) 
 		return "111", nil
 	}
 	return "999", nil
+}
+
+func (b publicationThreadBot) Send(ctx context.Context, a channel.Action) channel.Result {
+	result := b.channelFixture.Send(ctx, a)
+	if a.Origin.Provider == "discord" && len(a.Body) > discordMessageLimit && a.Progress.NextPart == 0 {
+		return channel.Result{NextPart: 1, RetryAfter: time.Hour}
+	}
+	return result
 }
 
 func TestPublicationChannelThread(t *testing.T) {
@@ -84,7 +93,9 @@ func TestPublicationChannelThread(t *testing.T) {
 					return publicationThreadBot{&channelFixture{conn, started, writes}}, nil
 				})
 				router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
-				router.ConfigureConnections(store, m, store.Authorize)
+				router.SetProjectAuthorization(NewProjectAccessService(h.stores.ProjectAccess), false)
+				jobs := &captureContinuation{ChannelStore: store}
+				router.ConfigureConnections(jobs, m, store.Authorize)
 				svc.SetChannelMessageRouter(router)
 				require.NoError(t, router.ReloadConnections(human))
 				select {
@@ -92,9 +103,10 @@ func TestPublicationChannelThread(t *testing.T) {
 				case <-time.After(5 * time.Second):
 					t.Fatal("bot did not start")
 				}
+				body := "Release notes"
 				propose := func(conn, parent, thread string) *models.Alert {
 					t.Helper()
-					a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Changelog", Body: "Release notes", Metadata: map[string]any{"connection_id": conn, "platform": c.Provider, "target_kind": "channel", "target_id": parent, "thread_id": thread}})
+					a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Changelog", Body: body, Metadata: map[string]any{"connection_id": conn, "platform": c.Provider, "target_kind": "channel", "target_id": parent, "thread_id": thread}})
 					require.NoError(t, err)
 					return a
 				}
@@ -137,6 +149,36 @@ func TestPublicationChannelThread(t *testing.T) {
 				require.Equal(t, tc.parent, got.Target)
 				require.Equal(t, tc.thread, got.Thread)
 				require.Equal(t, c.ID, got.Origin.ConnectionID)
+				if tc.provider == "discord" && mode == "fixed" {
+					body = strings.Repeat("x", discordMessageLimit+50)
+					partial := draft()
+					approve(partial)
+					deliver()
+					require.Len(t, writes, 1)
+					require.Zero(t, (<-writes).Progress.NextPart)
+					deliver()
+					require.Empty(t, writes)
+					deliveryID := jobs.id
+					require.NotEmpty(t, deliveryID)
+					waiting, err := svc.GetByID(human, project, partial.ID)
+					require.NoError(t, err)
+					require.NotNil(t, waiting.ClaimExpiresAt)
+					require.True(t, waiting.ClaimExpiresAt.After(time.Now().Add(time.Hour)))
+					require.Equal(t, waiting.DecidedAt.Add(24*time.Hour), waiting.ClaimExpiresAt.UTC())
+					require.NoError(t, h.stores.Fixtures.AgeChannelDelivery(human, deliveryID, 3601))
+					require.NoError(t, router.RunDeliveryPass(t.Context()))
+					require.Len(t, writes, 1)
+					resumed := <-writes
+					require.Equal(t, body, resumed.Body)
+					require.Equal(t, 1, resumed.Progress.NextPart)
+					require.Equal(t, tc.thread, resumed.Thread)
+					finished, err := svc.GetByID(human, project, partial.ID)
+					require.NoError(t, err)
+					require.Equal(t, models.AlertProcessingCompleted, finished.ProcessingState)
+					require.Len(t, finished.Publication.Attempts, 1)
+					require.NotNil(t, finished.Publication.Attempts[0].Finished)
+					body = "Release notes"
+				}
 				queued := draft()
 				approve(queued)
 				if mode == "fixed" {
