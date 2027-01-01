@@ -1136,14 +1136,15 @@ func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, thr
 	if channelID == "" {
 		return SendMessageResult{SafeToRetry: true, Platform: "discord", Error: "discord channel id is required"}
 	}
+	target := formatResolvedMessageTarget("discord:channel", channelID, threadID)
 	if strings.TrimSpace(text) == "" {
-		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: "message is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: target, Error: "message is required"}
 	}
 	messageID, err := s.sendDiscordMessageToTarget(ctx, channelID, threadID, "", text)
 	if err != nil {
-		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing) || errors.Is(err, errDiscordThread), Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: err.Error()}
+		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing) || errors.Is(err, errDiscordThread), Platform: "discord", Target: target, Error: err.Error()}
 	}
-	return SendMessageResult{OK: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), MessageID: messageID}
+	return SendMessageResult{OK: true, Platform: "discord", Target: target, MessageID: messageID}
 }
 
 func (s *DiscordService) SendOutboundDirectMessage(ctx context.Context, userID, text string) SendMessageResult {
@@ -1154,19 +1155,20 @@ func (s *DiscordService) SendOutboundDirectMessage(ctx context.Context, userID, 
 	if userID == "" {
 		return SendMessageResult{SafeToRetry: true, Platform: "discord", Error: "discord user id is required"}
 	}
+	target := formatResolvedMessageTarget("discord:user", userID, "")
 	if strings.TrimSpace(text) == "" {
-		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), Error: "message is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: target, Error: "message is required"}
 	}
 	channelID, err := s.openDiscordDirectMessage(userID)
 	if err != nil {
 		// Opening the conversation never submits the message body.
-		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), Error: err.Error()}
+		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: target, Error: err.Error()}
 	}
 	messageID, err := s.sendDiscordMessageWithID(channelID, "", text)
 	if err != nil {
-		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing), Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), Error: err.Error()}
+		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing), Platform: "discord", Target: target, Error: err.Error()}
 	}
-	return SendMessageResult{OK: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), MessageID: messageID}
+	return SendMessageResult{OK: true, Platform: "discord", Target: target, MessageID: messageID}
 }
 
 func (s *DiscordService) openDiscordDirectMessage(userID string) (string, error) {

@@ -218,7 +218,7 @@ func TestDiscordService_SendOutboundMessageUsesChannelAndThread(t *testing.T) {
 				return "discord-msg-1", nil
 			}
 			res := svc.SendOutboundMessage(t.Context(), "111", "222", "hello discord")
-			if res.OK != tc.allowed || res.Platform != "discord" || res.Target != "discord:111:222" {
+			if res.OK != tc.allowed || res.Platform != "discord" || res.Target != "discord:channel:111:222" {
 				t.Fatalf("unexpected result: %#v", res)
 			}
 			if tc.allowed && (writes != 1 || res.MessageID != "discord-msg-1") || !tc.allowed && (writes != 0 || !res.SafeToRetry) {
@@ -241,7 +241,7 @@ func TestDiscordService_SendOutboundDirectMessage_CreatesDMBeforeSending(t *test
 	}
 
 	res := svc.SendOutboundDirectMessage(context.Background(), "1518288288572641398", "hi")
-	if !res.OK || res.Platform != "discord" || res.Target != "discord:1518288288572641398" || res.MessageID != "discord-dm-msg-1" {
+	if !res.OK || res.Platform != "discord" || res.Target != "discord:user:1518288288572641398" || res.MessageID != "discord-dm-msg-1" {
 		t.Fatalf("unexpected outbound direct result: %#v", res)
 	}
 	if gotUserID != "1518288288572641398" || gotChannelID != "dm-channel-1" || gotMessageID != "" || gotText != "hi" {

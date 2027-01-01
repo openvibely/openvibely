@@ -567,7 +567,12 @@ func (r *ChannelMessageRouter) auditAndReturn(ctx context.Context, projectID, pl
 		result.Platform = platform
 	}
 	if result.Target == "" && platform != "" && targetID != "" {
-		result.Target = formatResolvedMessageTarget(platform, targetID, threadID)
+		prefix := platform
+		// Discord uses numeric IDs for both channels and users. Preserve the kind for follow-up sends.
+		if platform == "discord" && (targetKind == "channel" || targetKind == "user") {
+			prefix += ":" + targetKind
+		}
+		result.Target = formatResolvedMessageTarget(prefix, targetID, threadID)
 	}
 	if r.targets == nil {
 		return result
@@ -865,11 +870,11 @@ func (r *ChannelMessageRouter) allowExplicitTargets(ctx context.Context, project
 	return strings.EqualFold(strings.TrimSpace(val), "true")
 }
 
-func formatResolvedMessageTarget(platform, targetID, threadID string) string {
+func formatResolvedMessageTarget(prefix, targetID, threadID string) string {
 	if threadID != "" {
-		return platform + ":" + targetID + ":" + threadID
+		return prefix + ":" + targetID + ":" + threadID
 	}
-	return platform + ":" + targetID
+	return prefix + ":" + targetID
 }
 
 func beforeSendError(msg string) SendMessageResult {
