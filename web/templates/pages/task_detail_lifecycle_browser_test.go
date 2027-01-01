@@ -268,6 +268,7 @@ window.addEventListener('DOMContentLoaded', function() {
     var retry = list().querySelector('[data-lifecycle-retry="refresh"]');
     if (!retry) fail('initial lifecycle error did not expose retry');
     retry.click();
+    if (!list().querySelector('[data-lifecycle-loading] [role="status"]') || list().querySelector('.task-pane-loading')) fail('retry must show an inspector status without marking the conversation as loading');
     await waitFor(function() { return list().querySelector('[data-lifecycle-execution-id="event-4"]'); }, 'initial lifecycle page');
     if (!list().querySelector('[data-lifecycle-execution-id="event-3"]')) fail('initial lifecycle rows missing');
     var entry = list().querySelector('[data-lifecycle-execution-id="event-4"]');
@@ -2000,9 +2001,12 @@ window.addEventListener('DOMContentLoaded', function() {
     if (document.querySelector('[data-lifecycle-execution-id="event-1"]')) fail('hidden lifecycle must not refresh');
     document.getElementById('tab-lifecycle').classList.remove('hidden');
     document.querySelector('[data-tab="lifecycle"]').click();
+    var loading = document.querySelector('#lifecycle-activity-list [data-lifecycle-loading][role="status"]');
+    if (!loading || !loading.textContent.trim()) fail('missing loading status after HTMX swap');
     await waitFor(function() {
       return !!document.querySelector('[data-lifecycle-execution-id="event-1"]');
     }, 'lifecycle reconnect recovery after HTMX swap', 4000);
+    if (loading.isConnected) fail('loading status remained after lifecycle recovery');
     await report('pass', '');
   }
   run().catch(function(error) { report('fail', String(error && error.stack || error)); });

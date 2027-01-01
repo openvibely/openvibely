@@ -653,7 +653,19 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		explorerDiff.Store(&withoutClicked)
 		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'remove explicitly selected file'`)
 		b.waitFor("deleted selection falls back to last file", `String(!document.querySelector('[data-explorer-path="zextra348.txt"]') && document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
-		b.evaluate(`toggleAllDiffFiles(false);switchDiffView('inline',false);'collapse across layouts'`)
+		if got := b.evaluate(`(() => {
+            const rects = Element.prototype.getClientRects;
+            let measured = 0;
+            Element.prototype.getClientRects = function() {
+                if (this.id.startsWith('diff-file-')) measured++;
+                return rects.call(this);
+            };
+            try { toggleAllDiffFiles(false); } finally { Element.prototype.getClientRects = rects; }
+            switchDiffView('inline',false);
+            return measured <= 2 ? 'bounded' : String(measured);
+        })()`); got != "bounded" {
+			t.Fatalf("collapse all measured %s file cards, expected at most one per layout", got)
+		}
 		b.waitFor("unvisited files remain collapsed", `String(document.getElementById('diff-file-200').hasAttribute('data-collapsed') && !document.querySelector('#diff-file-200 .diff-line-content'))`, "true")
 
 	})
