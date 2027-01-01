@@ -342,6 +342,21 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		}
 		bot, err := n.verifiedBot(ctx, &c, b)
 		if err != nil {
+			if op.Operation == "test" {
+				var retry channel.RetryAfter
+				switch {
+				case errors.As(err, &retry):
+					return retry
+				case errors.Is(err, channel.ErrAuthentication):
+					return channel.ErrAuthentication
+				case errors.Is(err, ErrConnectionTestNetwork), errors.Is(err, context.DeadlineExceeded):
+					return ErrConnectionTestNetwork
+				case errors.Is(err, channel.ErrConflict):
+					return channel.ErrConflict
+				default:
+					return ErrConnectionTestTemporary
+				}
+			}
 			return channel.ErrAuthentication
 		}
 		defer bot.StopInstallation()

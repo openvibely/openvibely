@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/textproto"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,55 @@ func nativeMode(field, value string) channel.Edit {
 func nativeList(id, field, entry string) channel.Edit {
 	return channel.Edit{IDs: []string{id}, Field: field, Op: "add", Members: []channel.Member{{ID: entry}}}
 }
+func TestManualMailboxConnectionTest(t *testing.T) {
+	ctx, env, _, _, _, _, _, project, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	m := channel.NewManager(1, nil)
+	defer m.Shutdown(ctx)
+	r.ConfigureConnections(env.ChannelConnections, m, env.ChannelConnections.Authorize)
+	mail := &EmailService{connectIMAP: func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) {
+		return newFakeEmailIMAPClient(), nil
+	}, verifySMTP: func(context.Context, EmailRuntimeConfig) error { return nil }}
+	r.OpenNative(mail, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	cfg := EmailRuntimeConfig{Address: "bot@example.org", Password: "original", IMAPHost: "imap.example.org", SMTPHost: "smtp.example.org", IMAPPort: 993, SMTPPort: 587}
+	require.NoError(t, r.ManageNative(ctx, project.ID, NativeChange{Global: true, Provider: "email", Operation: "save", Email: cfg}))
+	accounts := r.NativeAccounts(ctx, project.ID)
+	require.Len(t, accounts, 1)
+	c := accounts[0].Connection
+	for _, tc := range []struct {
+		name             string
+		imap, smtp, want error
+	}{
+		{"IMAP limit", errors.New("Login failed: too many login attempts"), nil, channel.RetryAfter{}},
+		{"IMAP auth", channel.ErrAuthentication, nil, channel.ErrAuthentication},
+		{"IMAP timeout", context.DeadlineExceeded, nil, ErrConnectionTestNetwork},
+		{"SMTP limit", nil, &textproto.Error{Code: 421, Msg: "Too many requests"}, channel.RetryAfter{}},
+		{"SMTP unavailable", nil, &textproto.Error{Code: 454, Msg: "Temporary authentication failure"}, ErrConnectionTestTemporary},
+		{"SMTP rejected", nil, &textproto.Error{Code: 535, Msg: "Rejected"}, channel.ErrAuthentication},
+		{"success", nil, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			imapCalls, smtpCalls := 0, 0
+			mail.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) {
+				imapCalls++
+				if tc.imap != nil {
+					return nil, tc.imap
+				}
+				return newFakeEmailIMAPClient(), nil
+			}
+			mail.verifySMTP = func(context.Context, EmailRuntimeConfig) error { smtpCalls++; return tc.smtp }
+			err := r.ManageNative(ctx, project.ID, NativeChange{Global: true, ID: c.ID, Revision: c.Revision, Provider: "email", Operation: "test"})
+			require.ErrorIs(t, err, tc.want)
+			require.Equal(t, 1, imapCalls)
+			if tc.imap == nil {
+				require.Equal(t, 1, smtpCalls)
+			} else {
+				require.Zero(t, smtpCalls)
+			}
+		})
+	}
+}
+
 func TestNativeChannelMailboxes(t *testing.T) {
 	h := newEmailPollReceiptTestHarness(t)
 	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
@@ -316,8 +366,14 @@ func TestNativeChannelGitHubHealth(t *testing.T) {
 	g.SetChannelMessageRouter(r)
 	r.OpenNative(nil, g, "")
 	code := 200
+	var failureCalls int
+	var failureHeader http.Header
 	g.retryPolicy.After = func(time.Duration) <-chan time.Time { return time.After(0) }
 	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if code != 200 {
+			failureCalls++
+			return &http.Response{StatusCode: code, Header: failureHeader, Body: io.NopCloser(strings.NewReader(`{"message":"private detail"}`))}, nil
+		}
 		body := `{"number":3}`
 		switch req.URL.Path {
 		case "/user":
@@ -370,6 +426,22 @@ func TestNativeChannelGitHubHealth(t *testing.T) {
 	require.NoError(t, err)
 	check("Authentication failed")
 	change.Operation = "test"
+	for _, tc := range []struct {
+		code   int
+		header http.Header
+		want   error
+	}{
+		{429, http.Header{"Retry-After": {"300"}}, channel.RetryAfter{Delay: 5 * time.Minute}},
+		{403, http.Header{"X-Ratelimit-Remaining": {"0"}}, channel.RetryAfter{}},
+		{403, nil, channel.ErrUnavailable},
+		{401, nil, channel.ErrAuthentication},
+		{503, nil, ErrConnectionTestTemporary},
+	} {
+		code, failureHeader, failureCalls = tc.code, tc.header, 0
+		require.ErrorIs(t, r.ManageNative(ctx, project.ID, change), tc.want)
+		require.Equal(t, 1, failureCalls)
+	}
+	code, failureHeader = 200, nil
 	require.NoError(t, r.ManageNative(ctx, project.ID, change))
 	check("")
 	code = 403
@@ -452,6 +524,16 @@ func TestNativeChannelGitHubInstallations(t *testing.T) {
 		require.Equal(t, "Bearer "+strings.TrimPrefix(a.Connection.Account, "app:"), calls[len(calls)-1])
 	}
 	require.Len(t, calls, 2)
+
+	card := r.NativeAccounts(ctx, p.ID)[0].Connection
+	checks := 0
+	g.httpClient.Transport = githubRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		checks++
+		return botLimitedResponse("120", ""), nil
+	})
+	err = r.ManageNative(ctx, p.ID, NativeChange{Provider: "github", ID: card.ID, Revision: card.Revision, Operation: "test"})
+	require.ErrorIs(t, err, channel.RetryAfter{Delay: 2 * time.Minute})
+	require.Equal(t, 1, checks)
 
 	// Rendering cards should only consult local configuration.
 	g.httpClient.Transport = githubRoundTripFunc(func(*http.Request) (*http.Response, error) {

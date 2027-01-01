@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -25,12 +26,24 @@ func managedBotClient(base *http.Client) *http.Client {
 type botRateLimitTransport struct{ http.RoundTripper }
 
 func (t botRateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return botHTTPResponse(t.RoundTripper.RoundTrip(req))
+	resp, err := t.RoundTripper.RoundTrip(req)
+	return botHTTPResponse(req.Context(), resp, err)
 }
 
 // Catch a confirmed rejection before an SDK can turn a missing header or
 // undecodable body into an ambiguous send failure. Never replay a request here.
-func botHTTPResponse(resp *http.Response, err error) (*http.Response, error) {
+func botHTTPResponse(ctx context.Context, resp *http.Response, err error) (*http.Response, error) {
+	if manualConnectionTest(ctx) {
+		if err != nil {
+			return nil, ErrConnectionTestNetwork
+		}
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			if resp.Body != nil {
+				resp.Body.Close()
+			}
+			return nil, channel.ErrAuthentication
+		}
+	}
 	if err != nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
 		return resp, err
 	}
@@ -52,7 +65,14 @@ func botHTTPResponse(resp *http.Response, err error) (*http.Response, error) {
 			}
 		}
 	}
-	return nil, botRetryAfter(delay)
+	return nil, botRequestRetryAfter(ctx, delay)
+}
+
+func botRequestRetryAfter(ctx context.Context, delay time.Duration) channel.RetryAfter {
+	if manualConnectionTest(ctx) {
+		return channel.RetryAfter{Delay: delay}
+	}
+	return botRetryAfter(delay)
 }
 
 func botRetryAfter(delay time.Duration) channel.RetryAfter {
@@ -64,6 +84,12 @@ func botRetryAfter(delay time.Duration) channel.RetryAfter {
 
 // A throttled lookup is retryable. All other lookup failures still deny access.
 func botLookupError(err error) error {
+	if errors.Is(err, ErrConnectionTestNetwork) {
+		return ErrConnectionTestNetwork
+	}
+	if errors.Is(err, channel.ErrAuthentication) {
+		return channel.ErrAuthentication
+	}
 	var retry channel.RetryAfter
 	if errors.As(err, &retry) {
 		return retry

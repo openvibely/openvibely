@@ -3724,7 +3724,7 @@ func (s *GitHubService) doGitHubJSONResponse(req *http.Request, target any) (htt
 	}
 	health := s.personalRequestHealth(req)
 	policy := s.retryPolicy
-	policy.AllowReplay = githubRequestReplayable(req)
+	policy.AllowReplay = !manualConnectionTest(req.Context()) && githubRequestReplayable(req)
 	configuredOnRetry := policy.OnRetry
 	policy.OnRetry = func(event httpretry.RetryEvent) {
 		if configuredOnRetry != nil {

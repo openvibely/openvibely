@@ -161,7 +161,7 @@ func TestSlackInstallationVerificationErrors(t *testing.T) {
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
-	require.ErrorIs(t, slackVerifyError(&slack.RateLimitedError{RetryAfter: time.Minute}), channel.RetryAfter{Delay: time.Minute})
+	require.ErrorIs(t, slackVerifyError(t.Context(), &slack.RateLimitedError{RetryAfter: time.Minute}), channel.RetryAfter{Delay: time.Minute})
 }
 
 func TestSlackInstallationDeliveryRateLimits(t *testing.T) {
