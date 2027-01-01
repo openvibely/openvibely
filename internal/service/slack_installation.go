@@ -29,10 +29,14 @@ const slackSettingAppID = "slack_app_id"
 const slackSettingScopes = "slack_granted_scopes"
 const slackPermissionScopes = "users:read,channels:read,groups:read,im:read,mpim:read"
 
+func slackScopes(granted string) []string {
+	return strings.FieldsFunc(granted, func(r rune) bool { return r == ',' || r == ' ' })
+}
+
 // A missing header means the grant is unknown. Never infer missing scopes
 // from the age of a token or from the scopes requested during OAuth.
 func missingSlackPermissionScopes(granted string) []string {
-	scopes := strings.FieldsFunc(granted, func(r rune) bool { return r == ',' || r == ' ' })
+	scopes := slackScopes(granted)
 	var missing []string
 	for _, scope := range strings.Split(slackPermissionScopes, ",") {
 		if !slices.Contains(scopes, scope) {

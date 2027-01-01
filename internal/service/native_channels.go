@@ -31,7 +31,7 @@ type nativeStore interface {
 	persistence.ChannelStore
 	CheckNativeOwner(context.Context, string, channel.Connection) error
 	RemoveNativeChannels(context.Context, string, []channel.Connection, map[string]string, []string, bool, ...persistence.XDisconnect) error
-	SaveBotLabels(context.Context, string, channel.Connection, channel.Assignment, string) (bool, error)
+	SaveBotLabels(context.Context, string, channel.Connection, channel.Assignment, string, []byte) (bool, error)
 	RefreshBotUsername(context.Context, channel.Connection) error
 	MarkBotDisconnected(context.Context, channel.Connection) error
 	SaveBot(context.Context, string, channel.Connection, channel.Assignment, []byte, string, func(context.Context, string, string) error) error
@@ -363,7 +363,16 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 			if n.vault == nil {
 				return channel.ErrUnavailable
 			}
-			cfg, changed, checkServers, err := n.mailboxChange(c, sealed, op)
+			var current EmailRuntimeConfig
+			if c.Revision > 0 {
+				var err error
+				current, err = n.decrypt(c, sealed)
+				if err != nil {
+					return err
+				}
+				current.Provider = NormalizeEmailProvider(current.Provider)
+			}
+			cfg, changed, checkServers, err := mailboxChange(current, op)
 			if err != nil {
 				return err
 			}
@@ -385,6 +394,19 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 						return mailboxTestError(err, ErrMailboxSMTP)
 					}
 					return ErrMailboxSMTP
+				}
+			}
+			// Leave the runtime lease and pending approvals intact on an unchanged save.
+			if op.Operation == "save" && c.Revision > 0 && cfg == current {
+				if op.Global {
+					return nil
+				}
+				assignment, err := n.db.Assignment(ctx, project, c.ID)
+				if err != nil && !errors.Is(err, channel.ErrUnavailable) {
+					return err
+				}
+				if assignment == op.Assignment {
+					return nil
 				}
 			}
 			raw, _ := json.Marshal(cfg)
