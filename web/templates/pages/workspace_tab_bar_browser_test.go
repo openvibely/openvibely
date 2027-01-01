@@ -3044,7 +3044,7 @@ document.querySelector('a[data-nav-base="/tasks"]').click();'leave'`)
 			b.evaluate(`openVibelyProjectTabsRender();'render'`)
 			b.waitFor("project redraw leaves selector in sidebar", `String(!!document.querySelector('#web-project-selector-home + [data-project-selector]'))`, "true")
 			resize(1800)
-			b.waitFor("selector returns after tabs", `String(!!document.querySelector('#desktop-project-tabs > [data-project-selector]:last-child') && document.querySelectorAll('#desktop-project-tabs [data-workspace-tab]').length===2)`, "true")
+			b.waitFor("selector returns after tabs", `String(!!document.querySelector('#desktop-project-tabs + [data-project-selector]') && document.querySelectorAll('#desktop-project-tabs [data-workspace-tab]').length===2)`, "true")
 			b.reload()
 			b.waitFor("hidden deletion persists without stealing selection", `String(!!document.querySelector('[data-task-pane][data-task-id=third]') && !window.openVibelyTaskTabs.snapshot().tabs.some(t=>t.tasks?.some(r=>r.task_id==='left')))`, "true")
 			return

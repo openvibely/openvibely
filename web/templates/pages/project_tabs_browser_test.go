@@ -278,9 +278,25 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					return
 				}
 				browser.waitFor("tabs controller", `String(typeof window.openVibelyProjectTabsSync === 'function')`, "true")
-				if got := browser.evaluate(`String(document.querySelectorAll('#new-project-btn').length === 1 && document.getElementById('desktop-project-tabs').lastElementChild.hasAttribute('data-project-selector') && document.getElementById('project-selector-trigger').querySelector('svg[aria-hidden="true"]') !== null && document.getElementById('project-selector-dialog').contains(document.getElementById('new-project-btn')) && !document.getElementById('project-pin-toggle'))`); got != "true" {
+				if got := browser.evaluate(`String(document.querySelectorAll('#new-project-btn').length === 1 && document.querySelector('#desktop-project-tabs + [data-project-selector]') && document.getElementById('project-selector-trigger').querySelector('svg[aria-hidden="true"]') !== null && document.getElementById('project-selector-dialog').contains(document.getElementById('new-project-btn')) && !document.getElementById('project-pin-toggle'))`); got != "true" {
 					t.Fatal("create must follow the last tab with no standalone pin control", got)
 				}
+				browser.waitFor("plus stays clickable while tabs scroll", `(() => {
+                    const strip = document.getElementById('desktop-project-tabs');
+                    const plus = document.getElementById('project-selector-trigger');
+                    const initial = strip.scrollLeft;
+                    const x = plus.getBoundingClientRect().left;
+                    const visible = () => {
+                        const r = plus.getBoundingClientRect();
+                        return r.left === x && plus.contains(document.elementFromPoint(r.left+r.width/2, r.top+r.height/2));
+                    };
+                    strip.scrollLeft = 0;
+                    const start = visible();
+                    strip.scrollLeft = strip.scrollWidth;
+                    const end = strip.scrollLeft > 0 && visible();
+                    strip.scrollLeft = initial;
+                    return String(start && end);
+                })()`, "true")
 				// Simulate WebView startup assigning focus before any keyboard input.
 				if got := browser.evaluate(`(function(){var tab=document.querySelector('[data-project-tab]');tab.focus();return getComputedStyle(tab).outlineStyle;})()`); got != "none" {
 					t.Fatal("startup tab focus must not show a selection-like outline", got)
@@ -643,6 +659,10 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					browser.evaluate(`(function(){var ids=Array.from(document.querySelectorAll('[data-close-project]')).map(button=>button.dataset.closeProject).filter(id=>id!=='p02');ids.forEach(id=>document.querySelector('[data-close-project="'+id+'"]').click());return 'closed';})()`)
 					browser.waitFor("last tab cannot close", `String(document.querySelectorAll('[data-project-tab]').length === 1 && document.querySelector('[data-close-project]').disabled)`, "true")
 					browser.waitFor("last tab does not overflow", `(function(){var list=document.getElementById('desktop-project-tabs');return String(list.scrollWidth===list.clientWidth && list.scrollHeight===list.clientHeight);})()`, "true")
+					browser.waitFor("plus follows the only tab", `(() => {
+                        const gap = document.getElementById('project-selector-trigger').getBoundingClientRect().left - document.querySelector('.desktop-project-tab').getBoundingClientRect().right;
+                        return String(gap >= 0 && gap < 16);
+                    })()`, "true")
 					browser.waitFor("tab strip suppresses native scrollbar chrome", `(function(){var style=getComputedStyle(document.getElementById('desktop-project-tabs'));return style.overflowY+':'+style.scrollbarWidth;})()`, "hidden:none")
 					browser.evaluate(`(function(){document.querySelector('[data-close-project]').click(); document.querySelector('[data-project-tab]').dispatchEvent(new KeyboardEvent('keydown', {key: 'Delete', bubbles: true}));return 'attempted';})()`)
 					browser.waitFor("last tab survives click and Delete", `String(document.querySelectorAll('[data-project-tab]').length === 1)`, "true")

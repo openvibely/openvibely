@@ -4058,6 +4058,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] #desktop-project-titlebar > #sidebar-collapse-btn,
 				html[data-shell-frame] #desktop-project-titlebar .project-bar-brand { display: none !important; }
 				html[data-shell-frame]:not([data-tab-style="attached"]) #desktop-project-tabs { padding: 6px 0 6px 0; align-items: center; gap: 6px; }
+				html[data-shell-frame]:not([data-tab-style="attached"]) #desktop-project-titlebar [data-project-selector] { margin-left: 0; }
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab { height: 35px; border-radius: var(--shell-tab-radius); }
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab[data-selected="true"]::before,
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab[data-selected="true"]::after,
@@ -4066,7 +4067,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { padding: 0 40px 1px 16px; border: 0; border-radius: inherit; }
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"])::after { top: 50%; }
-				html[data-shell-frame] #desktop-project-titlebar #project-selector-trigger { transform: none; }
 				html[data-shell-frame] .desktop-project-tab[data-selected="true"] { outline: 1px solid var(--ov-surface-layered-border, transparent); outline-offset: -1px; }
 				/* Attached tabs flow into the page. The first tab's outer corner must clear the page's rounded top-left. */
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-titlebar { --project-tab-contour: var(--ov-surface-layered-border, transparent); }
@@ -4075,7 +4075,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				   macOS already reserves enough space for its left window controls. */
 				html[data-shell-frame][data-tab-style="attached"][data-layout="floating"]:not(.task-list-collapsed) #desktop-project-tabs,
 				html[data-shell-frame][data-tab-style="attached"].task-list-collapsed #desktop-project-titlebar:not([data-platform="darwin"]) #desktop-project-tabs { padding-left: calc(var(--shell-page-radius) + 10px); }
-				html[data-shell-frame][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-5px); }
 				/* Leave the same top breathing room for attached and detached tabs in the 54px bar. */
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs { padding-top: 10px; }
 				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab [role="tab"] { padding-bottom: 10px; }
@@ -4098,6 +4097,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-chrome-style="new"] #desktop-project-titlebar[data-platform="darwin"] #task-list-header { padding-top: 2px; }
 				html[data-shell-frame][data-chrome-style="new"] #task-list-header .task-list-brand { font-size: 13.5px; }
 				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) #desktop-project-tabs { padding: 5px 0; gap: 5px; }
+				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) #desktop-project-titlebar [data-project-selector] { margin-left: -1px; }
 				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .desktop-project-tab { height: 32px; }
 				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"])::before { right: -5px; }
 				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .desktop-project-tab [role="tab"],
@@ -4107,13 +4107,11 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"]):not(:hover) [role="tab"] { padding-bottom: 4px; }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 4px); }
-				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-4px); }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] #desktop-project-tabs { padding-top: 7px; }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab [role="tab"] { padding-bottom: 7px; }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab:not([data-selected="true"]):not(:hover) [role="tab"] { padding-bottom: 3px; }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 3.5px); }
-				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar[data-platform="darwin"] #project-selector-trigger { transform: translateY(-3.5px); }
 				html[data-shell-frame][data-chrome-style="new"][data-tab-style="attached"] #desktop-project-titlebar #desktop-project-tabs .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { height: 32px; margin-top: 0; padding-bottom: 0; }
 				html[data-shell-frame][data-chrome-style="new"] .desktop-project-tab:not([data-selected="true"], [data-task-tab-drag-ghost])::after {
 					width: 1px;

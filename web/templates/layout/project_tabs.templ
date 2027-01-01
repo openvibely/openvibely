@@ -213,7 +213,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   .desktop-project-tab :is([data-close-project],[data-close-workspace-task]):disabled { opacity: .35; cursor: default; }
   /* Preserve close-button space and reveal it alongside the tab hover highlight. */
   .desktop-project-tab:not([data-selected="true"]):not(:hover):not(:focus-within) :is([data-close-project],[data-close-workspace-task]) { opacity: 0; pointer-events: none; }
-  #desktop-project-titlebar #project-selector-trigger { display: flex; align-items: center; justify-content: center; padding: 0; line-height: 1; flex-shrink: 0; width: 30px; height: 30px; align-self: center; transform: translateY(-3px); border-radius: 50%; }
+  #desktop-project-titlebar #project-selector-trigger { display: flex; align-items: center; justify-content: center; padding: 0; line-height: 1; flex-shrink: 0; width: 30px; height: 30px; align-self: center; border-radius: 50%; }
  #desktop-project-titlebar #project-selector-trigger:is(:hover, [data-pointer-over], [aria-expanded="true"]) { background: oklch(var(--bc) / .12); }
  [data-theme="light"] #desktop-project-titlebar #project-selector-trigger:hover,
  [data-theme="light"] #desktop-project-titlebar #project-selector-trigger[data-pointer-over],
@@ -229,7 +229,8 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   .desktop-project-tab [role="tab"].workspace-paired-tab { display:flex; align-items:center; gap:24px; padding-right:40px; }
   .workspace-paired-tab span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .desktop-titlebar-space { flex: 1; min-width: 24px; height: 100%; }
-  #desktop-project-titlebar [data-project-selector] { position: relative; margin: 0; padding-left: 7px; width: 37px; flex-shrink: 0; display: flex; flex-direction: row; align-items: center; align-self: center; gap: 0; }
+  /* Keep the original 4px tab gap across the strip's 10px end padding and 6px titlebar gap. */
+  #desktop-project-titlebar [data-project-selector] { position: relative; margin: 0 0 0 -12px; padding-left: 7px; width: 37px; flex-shrink: 0; display: flex; flex-direction: row; align-items: center; align-self: center; gap: 0; }
   #desktop-project-titlebar [data-project-selector] > div:first-child { display: none; }
   #desktop-project-titlebar [data-project-selector] .label-text { display: none; }
 	  #desktop-project-titlebar #project-selector-trigger { width: 30px; }
@@ -252,10 +253,10 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
 					<button type="button" disabled?={ len(pinnedProjects(ctx, tabProjects(ctx, projects), uiPreferences(ctx).PinnedProjectIDs)) <= 1 } data-close-project={ project.ID } aria-label={ "Close project tab: " + project.Name }><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6m0-6-6 6"/></svg></button>
 				</div>
 			}
+		</div>
 		if serverRuntimeMode(ctx) == "desktop" {
- @ProjectSelector(projects, currentProjectID)
- }
-        </div>
+			@ProjectSelector(projects, currentProjectID)
+		}
 
 		<div class="desktop-titlebar-space" aria-hidden="true"></div>
 		if serverRuntimeMode(ctx) == "desktop" {
@@ -303,7 +304,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   function placeWebControls() {
    if (selectorMenu.open) selectorMenu.close();
    if (media.matches) {
-    list.append(add); bar.prepend(toggle);
+    list.after(add); bar.prepend(toggle);
     createRow.append(create); create.append(label);
     create.className = selectorMenu.dataset.searchableSelectorOptionClass;
     create.setAttribute('data-searchable-selector-option', '');
@@ -320,7 +321,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   media.addEventListener('change', function() { placeWebControls(); sync(); });
   placeWebControls();
   create.addEventListener('click', function() { if (selectorMenu.open) selectorMenu.close(); });
- } else { list.append(add); }
+ }
    if (!bar || !select || bar.dataset.installed) return;
    bar.dataset.installed = 'true';
    // Modal dialogs make the trigger inert, interrupting CSS :hover even
@@ -374,7 +375,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    }
    const available = availability && reconcilePins(availability);
    function shown() { return ids.filter(has); }
- var workspaceTabs = window.openVibelyInstallWorkspaceTabs({available:available, shown:shown, list:list, tabTooltip:tabTooltip, select:select, add:add, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
+ var workspaceTabs = window.openVibelyInstallWorkspaceTabs({available:available, shown:shown, list:list, tabTooltip:tabTooltip, select:select, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
  var closedActive = "";
  var pendingCloses = new Set();
    function saveTabs() {
@@ -420,8 +421,6 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     pendingTabRender = false;
     var grouped = Array.from(new Set(ids.map(tabFor)));
     if (!catalogPending && JSON.stringify(grouped) !== JSON.stringify(ids)) { ids = grouped; saveTabs(); }
-    // Detaching a modal dialog drops its focus and removes it from the top layer.
-    const anchor = add.parentNode === list ? add : null;
     list.querySelectorAll(':scope > .desktop-project-tab').forEach(tab => tab.remove());
     shown().forEach(function(id) {
      var option = Array.from(select.options).find(function(option) { return option.value === id; });
@@ -429,7 +428,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
      var tab = document.createElement('button'); tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.dataset.projectTab = id; tab.textContent = option.textContent.trim();
      var close = document.createElement('button'); close.type = 'button'; close.dataset.closeProject = id; close.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6m0-6-6 6"/></svg>'; close.setAttribute('aria-label', 'Close project tab: ' + tab.textContent);
      close.disabled = shown().length <= 1 || pendingCloses.has(close.dataset.closeProject) || close.dataset.closeProject === tabFor(window.openVibelyProtectedProjectID);
-     wrapper.append(tab, close); list.insertBefore(wrapper, anchor);
+     wrapper.append(tab, close); list.append(wrapper);
     });
     if (workspaceTabs) workspaceTabs.decorate();
     sync();
@@ -623,14 +622,15 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    settingsAction.addEventListener('click', function() {
     if (menuTab) openSettings(pageFor(menuTab.dataset.projectTab));
    });
-   list.addEventListener('click', async function(event) {
+   bar.addEventListener('click', function(event) {
     var option = event.target.closest('[data-project-selector-option]');
     if (option) {
      closedActive = '';
      // Selecting the current project does not emit a change event.
      if (option.dataset.projectId === select.value || tabFor(option.dataset.projectId) === tabFor(select.value)) sync();
-     return;
     }
+   });
+   list.addEventListener('click', async function(event) {
     var tab = event.target.closest('[data-workspace-tab],[data-project-tab]');
     // Pointer activation already happened on release; retain keyboard activation.
     if (tab) { if (event.detail === 0) workspaceTabs.activateTab(tab); return; }
