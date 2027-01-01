@@ -55,7 +55,7 @@ func TestBrowserFunctional_TaskListGoalEventsAndSearch(t *testing.T) {
 				line.width === '1px' && halo.width === '6px' && line.maskImage.includes('18%') && line.maskImage.includes('82%') && halo.maskImage === line.maskImage);
 		})()`, "true")
 		b.click("#task-list-toggle")
-		b.waitFor("collapsed web detached tabs align with page edge", `(()=>{const tab=document.querySelector('.desktop-project-tab').getBoundingClientRect();const page=document.getElementById('main-content').getBoundingClientRect();return String(document.documentElement.classList.contains('task-list-collapsed') && Math.abs(tab.left-page.left)<0.5)})()`, "true")
+		b.waitFor("collapsed web detached tabs clear New task", `(()=>{const tab=document.querySelector('.desktop-project-tab').getBoundingClientRect();const add=document.getElementById('task-list-new').getBoundingClientRect();return String(document.documentElement.classList.contains('task-list-collapsed') && add.width > 0 && tab.left >= add.right)})()`, "true")
 		b.click("#task-list-toggle")
 		b.waitFor("task list reopened", `String(!document.documentElement.classList.contains('task-list-collapsed'))`, "true")
 		// Search must reveal a collapsed group without saving the temporary expansion.

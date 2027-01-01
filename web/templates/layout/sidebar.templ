@@ -1266,19 +1266,6 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 				<li class="menu-title sidebar-hide-collapsed">
 					<span class="text-xs uppercase tracking-wider opacity-50 font-semibold">Workspace</span>
 				</li>
-				<li id="rail-new-task">
-					<a
-						data-nav-base="/tasks/new"
-						aria-label="New task"
-						href={ templ.SafeURL("/tasks/new?project_id=" + url.QueryEscape(currentProjectID)) }
-						hx-get={ "/tasks/new?project_id=" + url.QueryEscape(currentProjectID) }
-						hx-target="#main-content"
-						hx-push-url="true"
-					>
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
-						<span class="sidebar-text">New task</span>
-					</a>
-				</li>
 				<li>
 					<a
 						data-nav-base="/chat"
@@ -1587,8 +1574,6 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
             </div>
         </dialog>
 		<style>
-            html:not([data-shell-frame].task-list-collapsed) #rail-new-task { display: none !important; }
-
             /* Section labels do not participate in menu hover/active states. */
             #sidebar .menu-title {
                 pointer-events: none;

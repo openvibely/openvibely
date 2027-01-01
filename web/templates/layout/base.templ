@@ -3946,7 +3946,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				#task-list-divider:hover::after, html.task-list-resizing #task-list-divider::after { opacity: .18; }
 				#task-list-divider:focus-visible::after { opacity: .18; }
 				html.task-list-resizing, html.task-list-resizing * { cursor: col-resize !important; user-select: none !important; }
-				/* Center the toggle above the icon rail; keep the actions at the task list's right edge. */
+				/* Keep New task beside the toggle in both states. */
 				#task-list-header { display: none; }
 				html[data-shell-frame] #task-list-header { display: flex; align-items: center; gap: 4px; position: absolute; left: calc((var(--rail-width) - 32px) / 2); width: calc(var(--task-list-width, 300px) + var(--rail-width) / 2 + 16px); top: 0; height: 100%; padding: 0; --wails-draggable: drag; }
 				html[data-shell-frame] #desktop-project-titlebar[data-platform="darwin"] #task-list-header { left: 80px; width: calc(var(--header-sidebar-width) - 80px); }
@@ -3955,7 +3955,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				@container task-header (width < 180px) {
 					#task-list-header .task-list-brand { display: none; }
 					#task-list-header .task-list-actions { display: contents; }
-					#task-list-header .sidebar-toggle-btn { flex: 1; min-width: 0; padding: 0; }
+					#task-list-header .sidebar-toggle-btn { flex: 0 1 32px; min-width: 0; padding: 0; }
 					#task-list-header .sidebar-toggle-btn svg { max-width: 100%; }
 				}
 				/* Web has no native window buttons: center the toggle above the icon rail. */
@@ -3970,7 +3970,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.task-list-brand { font-size: 14px; font-weight: 500; margin-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
 				.task-list-actions, .icon-action-group { display: flex; align-items: center; gap: 2px; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar #task-list-header,
-				html.task-list-collapsed #task-list-header { width: 32px; }
+				html.task-list-collapsed #task-list-header { width: 68px; }
 				html.task-list-collapsed #task-list-header .task-list-brand,
 				html.task-list-collapsed #task-list-header .task-list-actions { display: none; }
 				html[data-shell-frame] body > .drawer > .drawer-content > .navbar { display: none; }
@@ -4049,11 +4049,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					--project-tab-selected: var(--shell-page);
 				}
 				html[data-shell-frame][data-layout="floating"] #desktop-project-titlebar { padding-left: calc(var(--header-sidebar-width) + var(--shell-gap) / var(--chrome-scale, 1)) !important; }
-				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar { padding-left: var(--rail-width) !important; }
-				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar[data-platform="darwin"] { padding-left: 128px !important; }
-				html[data-shell-frame][data-native-linux-controls].task-list-collapsed #desktop-project-titlebar { padding-left: max(var(--rail-width), calc(var(--native-controls-left, 0px) + min(var(--native-controls-left, 0px) * 48, 48px))) !important; }
-				/* The web toggle occupies the rail, so collapsed detached tabs start at the page edge. */
-				html[data-shell-frame][data-openvibely-runtime="web"]:not([data-tab-style="attached"]).task-list-collapsed #desktop-project-titlebar { padding-left: var(--rail-width) !important; }
+				/* Reserve one more 32px button and the 4px gap before the tabs. */
+				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar { padding-left: calc(var(--rail-width) + 36px) !important; }
+				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar[data-platform="darwin"] { padding-left: 164px !important; }
+				html[data-shell-frame][data-native-linux-controls].task-list-collapsed #desktop-project-titlebar { padding-left: calc(max(var(--rail-width), calc(var(--native-controls-left, 0px) + min(var(--native-controls-left, 0px) * 48, 48px))) + 36px) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar[data-platform="darwin"] #task-list-header { left: 80px; }
 				html[data-shell-frame] #desktop-project-titlebar > #sidebar-collapse-btn,
 				html[data-shell-frame] #desktop-project-titlebar .project-bar-brand { display: none !important; }
