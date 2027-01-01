@@ -127,15 +127,18 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 				input.GitHub = status
 			}
 		}
-		if h.slackSvc != nil {
-			if status, err := h.slackSvc.GetConnectionStatus(ctx); err == nil {
-				input.Slack = status
+		input.ManagedBots = h.channelMessageRouter.ProjectBotStatus(h.projectRuntimePrincipalContext(ctx), projectID)
+		if input.ManagedBots == nil {
+			if h.slackSvc != nil {
+				if status, err := h.slackSvc.GetConnectionStatus(ctx); err == nil {
+					input.Slack = status
+				}
 			}
-		}
-		input.TelegramRunning = h.telegramService != nil && h.telegramService.IsRunning()
-		if h.discordSvc != nil {
-			if status, err := h.discordSvc.GetConnectionStatus(ctx); err == nil {
-				input.Discord = status
+			input.TelegramRunning = h.telegramService != nil && h.telegramService.IsRunning()
+			if h.discordSvc != nil {
+				if status, err := h.discordSvc.GetConnectionStatus(ctx); err == nil {
+					input.Discord = status
+				}
 			}
 		}
 		input.X = h.xProjectStatus(ctx, projectID)

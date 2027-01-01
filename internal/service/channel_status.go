@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -22,8 +23,9 @@ type ChannelStatusAuthorizationCounts struct {
 // ChannelStatusPreparationInput contains normalized provider status callbacks
 // and aggregate data for the common list_channels preparation step.
 type ChannelStatusPreparationInput struct {
-	ProjectID string
-	Settings  map[string]string
+	ProjectID   string
+	Settings    map[string]string
+	ManagedBots map[string]bool
 
 	GitHub                     GitHubConnectionStatus
 	GitHubUsePersistedSettings bool
@@ -179,6 +181,23 @@ func LoadChannelStatusSettings(ctx context.Context, settingsRepo persistence.Set
 	return values
 }
 
+// ProjectBotStatus includes each assigned provider once. A provider is ready if
+// any enabled bot is ready. Only legacy deployments use nil and global settings.
+func (r *ChannelMessageRouter) ProjectBotStatus(ctx context.Context, project string) map[string]bool {
+	if !r.ManagedBots() {
+		return nil
+	}
+	ready := make(map[string]bool)
+	bots, err := r.native.db.ProjectBotConnections(r.projectContext(ctx), project)
+	if err != nil {
+		return ready
+	}
+	for _, bot := range bots {
+		ready[bot.Provider] = ready[bot.Provider] || (bot.Enabled && r.manager.Status(bot.ID, 2*time.Minute).State == "ready")
+	}
+	return ready
+}
+
 // PrepareChannelStatus applies the common provider classification, safe
 // normalization, aggregate counts, configured-channel list, and messaging
 // policy used by every list_channels response surface.
@@ -207,10 +226,21 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 		out.ConfiguredChannels = append(out.ConfiguredChannels, "github")
 	}
 
-	slack := input.Slack
-	slack.Configured = slack.Configured || slack.HasClientID || slack.HasClientSecret || slack.HasAppToken || slack.HasBotToken || slack.HasBotTokenOverride || get(SlackSettingClientID) != "" || get(SlackSettingClientSecret) != "" || get(SlackSettingAppToken) != "" || get(SlackSettingBotToken) != "" || get(SlackSettingBotTokenOverride) != ""
-	if slack.BotTokenSource == "" {
-		slack.BotTokenSource = strings.ToLower(get(SlackSettingBotTokenSource))
+	slack, discord := input.Slack, input.Discord
+	telegramConfigured := input.TelegramRunning
+	if bots := input.ManagedBots; bots != nil {
+		slack.Connected, slack.Configured = bots["slack"]
+		slack.Running = slack.Connected
+		input.TelegramRunning, telegramConfigured = bots["telegram"]
+		discord.Connected, discord.Configured = bots["discord"]
+		discord.Running = discord.Connected
+	} else {
+		slack.Configured = slack.Configured || slack.HasClientID || slack.HasClientSecret || slack.HasAppToken || slack.HasBotToken || slack.HasBotTokenOverride || get(SlackSettingClientID) != "" || get(SlackSettingClientSecret) != "" || get(SlackSettingAppToken) != "" || get(SlackSettingBotToken) != "" || get(SlackSettingBotTokenOverride) != ""
+		if slack.BotTokenSource == "" {
+			slack.BotTokenSource = strings.ToLower(get(SlackSettingBotTokenSource))
+		}
+		telegramConfigured = telegramConfigured || get(TelegramSettingBotToken) != ""
+		discord.Configured = discord.Configured || discord.HasBotToken || get(DiscordSettingBotToken) != ""
 	}
 	out.Slack = ChannelStatusSlack{
 		Configured:          slack.Configured,
@@ -228,11 +258,10 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 		out.ConfiguredChannels = append(out.ConfiguredChannels, "slack")
 	}
 
-	telegramConfigured := get(TelegramSettingBotToken) != ""
 	out.Telegram = ChannelStatusTelegram{
-		Configured:          telegramConfigured || input.TelegramRunning,
+		Configured:          telegramConfigured,
 		Running:             input.TelegramRunning,
-		Status:              channelStatusRunning(telegramConfigured || input.TelegramRunning, input.TelegramRunning),
+		Status:              channelStatusRunning(telegramConfigured, input.TelegramRunning),
 		SendResponses:       !isFalse(TelegramSettingSendResponses),
 		RichMessagesV2:      !isFalse(TelegramSettingRichMessagesV2),
 		AuthorizedUserCount: input.AuthorizationCounts.TelegramUsers,
@@ -241,7 +270,6 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 		out.ConfiguredChannels = append(out.ConfiguredChannels, "telegram")
 	}
 
-	discord := input.Discord
 	if !discord.SendResponses && get(DiscordSettingSendResponses) == "" {
 		discord.SendResponses = true
 	}
@@ -249,7 +277,7 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 		discord.SendResponses = !isFalse(DiscordSettingSendResponses)
 	}
 	out.Discord = ChannelStatusDiscord{
-		Configured:          discord.Configured || discord.HasBotToken || get(DiscordSettingBotToken) != "",
+		Configured:          discord.Configured,
 		Connected:           discord.Connected,
 		Running:             discord.Running,
 		BotUserID:           strings.TrimSpace(discord.BotUserID),

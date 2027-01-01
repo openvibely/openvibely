@@ -1559,7 +1559,7 @@ func (s *TelegramService) telegramActionHandlersForTask(projectID, callerTaskID 
 		TelegramAuthRepo:  telegramAuthCountStore(s.telegramAuthRepo),
 		EmailStatus:       s.emailStatus,
 		WebhookRepo:       s.webhookRepo,
-		ChannelTargets:    channelTargetsFromRouter(s.channelMessageRouter),
+		ChannelRouter:     s.channelMessageRouter,
 	}))
 	switchProject := func(ctx context.Context, project *models.Project) error {
 		if !s.checkAuthorization(userID, "", project.ID) {

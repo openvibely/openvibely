@@ -78,6 +78,32 @@ func (s *ChannelStore) Desired(ctx context.Context) ([]channel.Connection, error
 	return all, rows.Err()
 }
 
+// ProjectBotConnections returns just the fields needed to check listener health.
+// Project viewers can read the summary without access to connection settings.
+func (s *ChannelStore) ProjectBotConnections(ctx context.Context, project string) ([]channel.Connection, error) {
+	p, _ := models.PrincipalFromContext(ctx)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.id,c.provider,c.enabled
+		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+		JOIN project_organizations o ON o.project_id=a.project_id AND o.org_id=c.org_id
+		WHERE `+analyticsProjectPredicate(ctx, "a.project_id", project)+` AND a.active=1
+		AND c.legacy=0 AND c.credential_ref='channel_bots'
+		AND (c.owner_kind='organization' OR (c.owner_kind='user' AND c.owner_id=?))
+		AND coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0`, project, p.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var bots []channel.Connection
+	for rows.Next() {
+		var c channel.Connection
+		if err := rows.Scan(&c.ID, &c.Provider, &c.Enabled); err != nil {
+			return nil, err
+		}
+		bots = append(bots, c)
+	}
+	return bots, rows.Err()
+}
+
 func (s *ChannelStore) AssignedProjects(ctx context.Context, id string, enabledOnly bool) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT a.project_id FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
         WHERE a.connection_id=? AND a.active AND (NOT ? OR c.enabled)`, id, enabledOnly)

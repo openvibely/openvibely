@@ -1797,7 +1797,7 @@ func (s *SlackService) slackActionHandlersForTask(projectID, callerTaskID string
 		SlackAuthRepo:         s.slackAuthRepo,
 		EmailStatus:           s.emailStatus,
 		WebhookRepo:           s.webhookRepo,
-		ChannelTargets:        channelTargetsFromRouter(s.channelMessageRouter),
+		ChannelRouter:         s.channelMessageRouter,
 		UnavailableAgentsText: "Agent listing is currently unavailable on Slack (no agent repository configured on this surface).",
 	}))
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{

@@ -525,6 +525,51 @@ func TestListChannelsEmptyOutboundTargetSummaryKeepsEmptyByPlatform(t *testing.T
 	require.Empty(t, result.OutboundTargets.ByPlatform)
 }
 
+func TestListChannelsProjectChatManagedBots(t *testing.T) {
+	h, _, _, db := setupTestHandlerWithStores(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	project := createProject(t, h, "Slack project")
+	other := createProject(t, h, "No Slack access")
+	store := db.ChannelConnections
+	manager := channel.NewManager(2, store)
+	defer manager.Shutdown(ctx)
+	router := service.NewChannelMessageRouter(db.ChannelTargets, db.Settings)
+	router.ConfigureConnections(store, manager, store.Authorize)
+	router.OpenNative(&service.EmailService{}, nil, "")
+	router.OpenBots(nil, nil, nil)
+	h.SetChannelMessageRouter(router)
+	fixture := &retryDiscordFixture{started: make(chan channel.Generation, 1)}
+	manager.Register("slack", func(context.Context, channel.Connection) (channel.Runtime, error) { return fixture, nil })
+	bot := channel.Connection{ID: "online", Provider: "slack", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots"}
+	require.NoError(t, store.Save(ctx, bot, 0))
+	require.NoError(t, store.Assign(ctx, project.ID, bot.ID, true, false, 0))
+	bot.ID, bot.Account = "disabled", "43"
+	require.NoError(t, store.Save(ctx, bot, 0))
+	require.NoError(t, store.Assign(ctx, project.ID, bot.ID, true, false, 0))
+	bot.Enabled = false
+	require.NoError(t, store.Save(ctx, bot, 1))
+	require.NoError(t, router.ReloadConnections(ctx))
+	require.Eventually(t, func() bool { return manager.Status("online", 0).State == "ready" }, 3*time.Second, 5*time.Millisecond)
+
+	status := h.buildChannelStatusSummary(ctx, project.ID)
+	require.True(t, status.Slack.Configured)
+	require.True(t, status.Slack.Connected)
+	require.True(t, status.Slack.Running)
+	require.Equal(t, "connected", status.Slack.Status)
+	require.Equal(t, []string{"slack"}, status.ConfiguredChannels)
+	require.False(t, status.NoneConfigured)
+
+	require.NoError(t, db.Settings.Set(ctx, service.SlackSettingBotToken, "old-global-token"))
+	require.True(t, h.buildChannelStatusSummary(ctx, other.ID).NoneConfigured)
+	require.NoError(t, store.Assign(ctx, project.ID, "online", false, false, 1))
+	status = h.buildChannelStatusSummary(ctx, project.ID)
+	require.True(t, status.Slack.Configured)
+	require.False(t, status.Slack.Connected)
+	require.Equal(t, "configured_not_connected", status.Slack.Status)
+	require.NoError(t, store.Assign(ctx, project.ID, "disabled", false, false, 1))
+	require.True(t, h.buildChannelStatusSummary(ctx, project.ID).NoneConfigured)
+}
+
 func TestListChannelsProjectChatAllowAllWithApproval(t *testing.T) {
 	h, _, _, db := setupTestHandlerWithStores(t)
 	project := createProject(t, h, "Allow all recipients")
