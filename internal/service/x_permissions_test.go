@@ -43,6 +43,7 @@ func TestSendMessageListXDMRecipients(t *testing.T) {
 			grant, err := x.db.XLoad(ctx, g.C.ID)
 			require.NoError(t, err)
 			grant.C.Config = tc.config
+			grant.C.DisplayName = "@mycompany"
 			require.NoError(t, x.db.XCommit(ctx, p.ID, grant, false, false))
 			out, err := ExecuteSendMessageTool(ctx, x.router, p.ID, []byte(`{"action":"list","limit":1}`))
 			require.NoError(t, err)
@@ -50,7 +51,7 @@ func TestSendMessageListXDMRecipients(t *testing.T) {
 			require.True(t, page.OK)
 			require.False(t, page.HasMore)
 			if tc.visible {
-				require.Equal(t, []ChannelTarget{{ProjectID: p.ID, ConnectionID: g.C.ID, Platform: "x", TargetKind: "user", TargetID: "77"}}, page.Targets)
+				require.Equal(t, []ChannelTarget{{ProjectID: p.ID, ConnectionID: g.C.ID, ConnectionName: "@mycompany", Platform: "x", TargetKind: "user", TargetID: "77"}}, page.Targets)
 			} else {
 				require.Empty(t, page.Targets)
 			}

@@ -184,6 +184,47 @@ func TestChannelMessageRouter_ListTargets(t *testing.T) {
 	require.Equal(t, []string{"C123", "C222", "-100123", "-100124"}, channelTargetIDsForListPage(decodeChannelTargetListPage(t, after).Targets))
 }
 
+func TestSendMessageListConnectionNames(t *testing.T) {
+	for _, tc := range []struct{ provider, kind, address string }{
+		{"slack", "channel", "C12345678"},
+		{"discord", "channel", "123456789012345678"},
+		{"telegram", "chat", "-1001234567890"},
+		{"email", "email", "team@example.com"},
+		{"x", "account", "me"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			env := teststores.New(t)
+			db := env.ChannelConnections
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+			const project = "default"
+			field := "outbound." + tc.kind
+			want := map[string]string{"first": "Engineering", "second": "Support"}
+			for id, name := range want {
+				c := channel.Connection{ID: id, Provider: tc.provider, Scope: "fixture", Account: id, DisplayName: name,
+					OwnerKind: "organization", OwnerID: models.DefaultOrgID, CredentialRef: "fixture", Enabled: true}
+				require.NoError(t, db.Save(ctx, c, 0))
+				require.NoError(t, db.Assign(ctx, project, id, true, false, 0))
+				o, err := db.Resolve(ctx, project, tc.provider, id)
+				require.NoError(t, err)
+				require.NoError(t, db.RecordMember(ctx, o, field, channel.Member{ID: tc.address}, false))
+			}
+			nativePolicy(t, ctx, db, project, tc.provider, nativeMode("actions.send", "ask"), nativeMode(field, "list"), nativeList("", field, tc.address))
+			router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+			out, err := ExecuteSendMessageTool(ctx, router, project, []byte(`{"action":"list"}`))
+			require.NoError(t, err)
+			require.Contains(t, out, `"connection_name"`)
+			page := decodeChannelTargetListPage(t, out)
+			require.Len(t, page.Targets, 2)
+			got := map[string]string{}
+			for _, target := range page.Targets {
+				require.Equal(t, tc.address, target.TargetID)
+				got[target.ConnectionID] = target.ConnectionName
+			}
+			require.Equal(t, want, got)
+		})
+	}
+}
+
 func decodeChannelTargetListPage(t *testing.T, raw string) ChannelTargetListPage {
 	t.Helper()
 	var page ChannelTargetListPage
