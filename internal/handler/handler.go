@@ -32,6 +32,7 @@ import (
 )
 
 type Handler struct {
+	imageTiles                 filecontent.ImageTiles
 	alertVideoThumbnails       filecontent.VideoThumbnails
 	taskPreferences            taskPreferenceHub
 	serverPreferences          taskPreferenceHub

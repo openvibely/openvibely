@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/pkg/filecontent"
 )
@@ -69,6 +70,20 @@ func init() {
 }
 
 func (h *Handler) serveStoredFile(c echo.Context, a fileReadArgs, f storedFile) error {
+	// Only the small inspector grid requests a tile. The gallery uses the full
+	// image at thumbnail=1 and downloads always use the original bytes.
+	q := c.QueryParams()
+	if c.Request().Method == http.MethodGet && q.Get("tile") == "1" && q.Get("thumbnail") == "1" &&
+		q.Get("raw") != "1" && q.Get("view") != "1" && q.Get("download") != "1" &&
+		c.Request().Header.Get("Range") == "" {
+		if _, remote := remoteid.ServerOf(a.ID); !remote {
+			if tile, media := h.imageTiles.Get(c.Request().Context(), f.path); tile != nil {
+				c.Response().Header().Set("Cache-Control", "private, no-store")
+				c.Response().Header().Set("X-Content-Type-Options", "nosniff")
+				return c.Blob(http.StatusOK, media, tile)
+			}
+		}
+	}
 	if c.QueryParam("thumbnail") != "1" || !f.video() || c.QueryParam("download") == "1" || c.QueryParam("view") == "1" {
 		return serveFile(c, h.sourceFor(a.Kind, a.ID, a.ProjectID, f.path), f.name)
 	}
