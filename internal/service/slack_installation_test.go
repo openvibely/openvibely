@@ -30,6 +30,7 @@ type slackInstallationFixture struct {
 	socket          string
 	checkScopes     bool
 	authTestError   string
+	limitedPath     string
 	fileLookupError string
 }
 
@@ -41,6 +42,10 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 	team := map[string]string{"a": "T1", "b": "T2", "rotated": "T1"}[token]
 	body := `{"ok":false,"error":"invalid_auth"}`
 	header := http.Header{"Content-Type": {"application/json"}}
+	if req.URL.Path == f.limitedPath {
+		header.Set("Retry-After", "300")
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: header, Body: http.NoBody, Request: req}, nil
+	}
 	switch req.URL.Path {
 	case "/api/oauth.v2.access":
 		body = `{"ok":true,"app_id":"A1","access_token":"rotated","bot_user_id":"U9","team":{"id":"T1","name":"Same"}}`
@@ -80,6 +85,9 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 		}
 		if req.FormValue("channel") == "C2" {
 			body = `{"ok":false,"error":"missing_scope"}`
+		}
+		if req.FormValue("channel") == "C4" {
+			body = `{"ok":false,"error":"ratelimited"}`
 		}
 	case "/api/conversations.open":
 		body = `{"ok":true,"channel":{"id":"D1","is_im":true,"user":"U1"}}`
@@ -154,6 +162,50 @@ func TestSlackInstallationVerificationErrors(t *testing.T) {
 	require.ErrorIs(t, slackVerifyError(&slack.RateLimitedError{RetryAfter: time.Minute}), channel.RetryAfter{Delay: time.Minute})
 }
 
+func TestSlackInstallationDeliveryRateLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, target, endpoint, destination string
+	}{
+		{"channel", "channel", "C1", "conversations.info", "C1"},
+		{"existing DM", "user", "D2", "conversations.info", "D2"},
+		{"existing DM recipient", "user", "D2", "users.info", "D2"},
+		{"user", "user", "U1", "users.info", "D1"},
+		{"open DM", "user", "U1", "conversations.open", "D1"},
+		{"post", "channel", "C1", "chat.postMessage", "C1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			p := &SlackService{}
+			fixture := newSlackInstallationFixture(t, p)
+			bot := stagedSlack(t, p, "one", "a", false)
+			verifySlackFixture(t, bot, "T1")
+			c := channel.Connection{ID: "one", Provider: "slack", Account: "U9", Scope: "T1", Enabled: true, CredentialRef: "fixture", Revision: 1}
+			manager := channel.NewManager(1, nil)
+			defer manager.Shutdown(ctx)
+			manager.Register("slack", func(context.Context, channel.Connection) (channel.Runtime, error) {
+				return &botRuntime{botInstallation: bot, c: c, settings: bot.settingsRepo.(*botSettings)}, nil
+			})
+			require.NoError(t, manager.Reload([]channel.Connection{c}))
+			require.Eventually(t, func() bool { return manager.Status(c.ID, 0).State == "ready" }, time.Second, 5*time.Millisecond)
+			o := channel.Origin{Provider: c.Provider, ConnectionID: c.ID, Scope: c.Scope, Account: c.Account, Revision: c.Revision}
+			a := channel.Action{Origin: o, Operation: "send", Kind: tc.kind, Target: tc.target, Body: "hello"}
+			allow := func(context.Context, channel.Action) error { return nil }
+			fixture.limitedPath = "/api/" + tc.endpoint
+			result := manager.Send(ctx, a, allow)
+			require.Equal(t, channel.Result{SafeToRetry: true, RetryAfter: 5 * time.Minute}, result)
+			now := time.Now().Truncate(time.Second)
+			require.Equal(t, now.Add(5*time.Minute), deliveryRetryDue(now, result))
+			require.True(t, manager.Status(c.ID, 0).RateLimited)
+			require.Empty(t, fixture.posts)
+
+			fixture.limitedPath = ""
+			require.True(t, manager.Send(ctx, a, allow).OK)
+			require.Len(t, fixture.posts, 1)
+			require.Equal(t, "a/"+tc.destination+"//hello", <-fixture.posts)
+		})
+	}
+}
+
 func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 	ctx := t.Context()
 	p := &SlackService{}
@@ -193,7 +245,12 @@ func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 	require.NoError(t, a.DeliverInstallation(ctx, existing))
 	require.Equal(t, "a/C2/11.02/first", <-f.posts)
 	existing.Target = "C3"
-	require.Error(t, a.DeliverInstallation(ctx, existing))
+	require.ErrorIs(t, a.DeliverInstallation(ctx, existing), channel.ErrUnavailable)
+	// Slack can also report throttling in a JSON response without a Retry-After header.
+	existing.Target = "C4"
+	require.ErrorIs(t, a.ValidateMember(ctx, "outbound.channel", existing.Target), channel.ErrUnavailable)
+	require.ErrorIs(t, a.DeliverInstallation(ctx, existing), channel.RetryAfter{Delay: time.Minute})
+	require.Empty(t, f.posts)
 	direct := reply
 	direct.Origin.ConnectionID, direct.Origin.Scope = "two", "T2"
 	direct.Kind, direct.Origin.TargetKind, direct.Target, direct.Origin.Conversation = "user", "user", "D1", "D1"
