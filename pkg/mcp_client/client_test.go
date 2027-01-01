@@ -1,13 +1,17 @@
 package mcpclient
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,13 +245,151 @@ func TestHTTPMCPManagerExecutesToolAndPropagatesServerErrors(t *testing.T) {
 	methods := append([]string(nil), seenMethods...)
 	authHeaders := append([]string(nil), seenAuth...)
 	mu.Unlock()
-	if len(methods) < 4 || methods[0] != "initialize" || methods[1] != "tools/list" {
+	if strings.Join(methods, ",") != "initialize,tools/list,tools/call,tools/call" {
 		t.Fatalf("unexpected method sequence: %#v", methods)
 	}
 	for _, auth := range authHeaders {
 		if auth != "secret-token" {
 			t.Fatalf("auth header was not propagated on every call: %#v", authHeaders)
 		}
+	}
+}
+
+func TestHTTPMCPManagerListsAllToolPages(t *testing.T) {
+	const schema = `{"type":"object","properties":{"text":{"type":"string"}}}`
+	var lists, calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req jsonRPCRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		params, _ := req.Params.(map[string]interface{})
+		var result string
+		switch req.Method {
+		case "initialize":
+			result = `{"capabilities":{}}`
+		case "tools/list":
+			switch lists.Add(1) {
+			case 1:
+				if len(params) != 0 {
+					t.Errorf("first list params = %v", params)
+				}
+				result = `{"tools":[{"name":"search","description":"Find tickets","inputSchema":{"type":"object"}}],"nextCursor":" a+/= "}`
+			case 2:
+				if params["cursor"] != " a+/= " {
+					t.Errorf("second list params = %v", params)
+				}
+				result = `{"tools":[],"nextCursor":"b"}`
+			case 3:
+				if params["cursor"] != "b" {
+					t.Errorf("third list params = %v", params)
+				}
+				result = `{"tools":[{"name":"comment","description":"Add comment","inputSchema":` + schema + `}]}`
+			}
+		case "tools/call":
+			calls.Add(1)
+			if params["name"] != "comment" {
+				t.Errorf("call params = %v", params)
+			}
+			result = `{"content":[{"type":"text","text":"added"}]}`
+		}
+		_ = json.NewEncoder(w).Encode(jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(result)})
+	}))
+	defer srv.Close()
+	manager, err := NewMCPManager(context.Background(), []models.MCPServerConfig{{Name: "tickets", Type: "http", URL: srv.URL}}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	defs := manager.ToolDefinitions()
+	if len(defs) != 2 || defs[0].Name != "tickets__search" || defs[0].Description != "[MCP:tickets] Find tickets" || string(defs[0].InputSchema) != `{"type":"object"}` ||
+		defs[1].Name != "tickets__comment" || defs[1].Description != "[MCP:tickets] Add comment" || string(defs[1].InputSchema) != schema {
+		t.Fatalf("unexpected tool definitions: %#v", defs)
+	}
+	if !manager.IsMCPTool("tickets__comment") {
+		t.Fatal("missing comment tool")
+	}
+	out, isErr, err := manager.ExecuteTool(context.Background(), "tickets__comment", map[string]interface{}{"text": "hello"})
+	if err != nil || isErr || out != "added" || calls.Load() != 1 || lists.Load() != 3 {
+		t.Fatalf("out=%q isErr=%v err=%v calls=%d lists=%d", out, isErr, err, calls.Load(), lists.Load())
+	}
+}
+
+func TestStdioFetchToolsFollowsCursor(t *testing.T) {
+	const responses = `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"search"}],"nextCursor":" two+/= "}}
+{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"comment"}]}}
+`
+	var requests bytes.Buffer
+	server := &MCPServer{
+		name: "tickets", kind: "stdio",
+		stdin: struct {
+			io.Writer
+			io.Closer
+		}{&requests, io.NopCloser(nil)},
+		stdout: bufio.NewReader(strings.NewReader(responses)),
+	}
+	if err := server.fetchTools(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(server.tools) != 2 || server.tools[0].PrefixName != "tickets__search" || server.tools[1].PrefixName != "tickets__comment" {
+		t.Fatalf("unexpected tools: %#v", server.tools)
+	}
+	dec := json.NewDecoder(&requests)
+	for _, want := range []interface{}{nil, " two+/= "} {
+		var req jsonRPCRequest
+		if err := dec.Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		params, _ := req.Params.(map[string]interface{})
+		if req.Method != "tools/list" || params["cursor"] != want {
+			t.Fatalf("request = %#v, want tools/list with cursor %v", req, want)
+		}
+	}
+}
+
+func TestFetchToolsRejectsIncompleteLists(t *testing.T) {
+	for _, tc := range []struct{ name, wantErr string }{
+		{"cycle", "repeated cursor"},
+		{"rpc", "MCP error -32000: page failed"},
+		{"cancel", "context canceled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var lists atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req jsonRPCRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Error(err)
+					return
+				}
+				resp := jsonRPCResponse{JSONRPC: "2.0", ID: req.ID}
+				switch lists.Add(1) {
+				case 1:
+					resp.Result = json.RawMessage(`{"tools":[{"name":"search"}],"nextCursor":"a"}`)
+				case 2:
+					switch tc.name {
+					case "cycle":
+						resp.Result = json.RawMessage(`{"tools":[],"nextCursor":"a"}`)
+					case "rpc":
+						resp.Error = &jsonRPCError{Code: -32000, Message: "page failed"}
+					case "cancel":
+						cancel()
+						return
+					}
+				default:
+					t.Error("unexpected extra page")
+				}
+				_ = json.NewEncoder(w).Encode(resp)
+			}))
+			defer srv.Close()
+			server := &MCPServer{kind: "http", url: srv.URL, httpClient: srv.Client()}
+			err := server.fetchTools(ctx)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || len(server.tools) != 0 || lists.Load() != 2 {
+				t.Fatalf("fetchTools err=%v tools=%v lists=%d", err, server.tools, lists.Load())
+			}
+		})
 	}
 }
 

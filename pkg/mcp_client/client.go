@@ -74,7 +74,8 @@ type jsonRPCError struct {
 
 // toolsListResult is the result from tools/list.
 type toolsListResult struct {
-	Tools []struct {
+	NextCursor *string `json:"nextCursor"`
+	Tools      []struct {
 		Name        string          `json:"name"`
 		Description string          `json:"description"`
 		InputSchema json.RawMessage `json:"inputSchema"`
@@ -747,25 +748,40 @@ func (s *MCPServer) initialize(ctx context.Context) error {
 }
 
 func (s *MCPServer) fetchTools(ctx context.Context) error {
-	result, err := s.call(ctx, "tools/list", map[string]interface{}{})
-	if err != nil {
-		return err
-	}
-	var listing toolsListResult
-	if err := json.Unmarshal(result, &listing); err != nil {
-		return fmt.Errorf("parsing tools list: %w", err)
-	}
+	params := map[string]interface{}{}
+	seen := make(map[string]bool)
+	var tools []MCPTool
+	for {
+		result, err := s.call(ctx, "tools/list", params)
+		if err != nil {
+			return err
+		}
+		var listing toolsListResult
+		if err := json.Unmarshal(result, &listing); err != nil {
+			return fmt.Errorf("parsing tools list: %w", err)
+		}
 
-	s.tools = make([]MCPTool, 0, len(listing.Tools))
-	for _, t := range listing.Tools {
-		s.tools = append(s.tools, MCPTool{
-			ServerName: s.name,
-			Name:       t.Name,
-			PrefixName: s.name + "__" + t.Name,
-			Schema:     t.InputSchema,
-			Desc:       t.Description,
-		})
+		for _, t := range listing.Tools {
+			tools = append(tools, MCPTool{
+				ServerName: s.name,
+				Name:       t.Name,
+				PrefixName: s.name + "__" + t.Name,
+				Schema:     t.InputSchema,
+				Desc:       t.Description,
+			})
+		}
+
+		if listing.NextCursor == nil {
+			break
+		}
+		cursor := *listing.NextCursor
+		if seen[cursor] {
+			return fmt.Errorf("tools/list returned a repeated cursor")
+		}
+		seen[cursor] = true
+		params["cursor"] = cursor
 	}
+	s.tools = tools
 	applog.Infof("[mcp] server %q: %d tools available", s.name, len(s.tools))
 	return nil
 }
