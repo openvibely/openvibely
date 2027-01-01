@@ -421,8 +421,21 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
      close.disabled = shown().length <= 1 || pendingCloses.has(close.dataset.closeProject) || close.dataset.closeProject === tabFor(window.openVibelyProtectedProjectID);
     });
     if (workspaceTabs) workspaceTabs.sync(!taskTab);
+    revealSelectedTab();
+   }
+   function revealSelectedTab() {
     var activeTab = list.querySelector('[role="tab"][aria-selected="true"]');
     if (activeTab) window.openVibelyScrollIntoPanel(activeTab, {container: list});
+   }
+   // Keep the selection visible on shrink without undoing manual scrolling on growth.
+   if (typeof ResizeObserver !== 'undefined') {
+    let previousWidth = 0;
+    new ResizeObserver(([entry]) => {
+     const width = entry.contentRect.width;
+     if (!width) return;
+     if (width < previousWidth) revealSelectedTab();
+     previousWidth = width;
+    }).observe(list);
    }
    var pendingTabRender = false;
    function render() {
