@@ -91,6 +91,11 @@ func TestEmailMailboxSettings(t *testing.T) {
 		require.Eventually(t, func() bool { return m.Status(a, 0).State == "ready" && m.Status(b, 0).State == "ready" }, 3*time.Second, time.Millisecond*10)
 	}
 	ready()
+	unchanged := edit()
+	require.NoError(t, r.ManageNative(ctx, project, unchanged))
+	require.Equal(t, unchanged.Revision, card(a).Connection.Revision)
+	require.Equal(t, unchanged.Assignment, card(a).Assignment)
+	require.NoError(t, db.Renew(ctx, first.mb.c, first.mb.lease))
 	const key = "inbound.sender"
 	policy := func(edits ...channel.Edit) channel.Snapshot {
 		return nativePolicy(t, ctx, db, project, "email", edits...)

@@ -89,7 +89,7 @@ func TestBotStaleNameEdit(t *testing.T) {
 			r.native.bots[provider] = func(ctx context.Context, b persistence.SettingsStore) (botInstallation, error) {
 				rename := saved.Connection
 				rename.DisplayName = "Operations"
-				ok, err := r.native.db.SaveBotLabels(ctx, "", rename, channel.Assignment{}, saved.Connection.DisplayName)
+				ok, err := r.native.db.SaveBotLabels(ctx, "", rename, channel.Assignment{}, saved.Connection.DisplayName, nil)
 				require.NoError(t, err)
 				require.True(t, ok)
 				return factory(ctx, b)

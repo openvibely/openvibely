@@ -32,7 +32,7 @@ func mergeBotName(ctx context.Context, q sqlExecutor, c *channel.Connection, ori
 
 // SaveBotLabels leaves the credential revision, lease and verified destinations
 // intact. A simultaneous project grant edit needs the normal full save instead.
-func (s *ChannelStore) SaveBotLabels(ctx context.Context, project string, c channel.Connection, a channel.Assignment, previousName string) (bool, error) {
+func (s *ChannelStore) SaveBotLabels(ctx context.Context, project string, c channel.Connection, a channel.Assignment, previousName string, sealed []byte) (bool, error) {
 	var saved bool
 	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
 		if err := authorizeChannelOwner(ctx, q, c.OwnerKind, c.OwnerID, project); err != nil {
@@ -56,6 +56,11 @@ func (s *ChannelStore) SaveBotLabels(ctx context.Context, project string, c chan
 			AND owner_kind=? AND owner_id=? AND credential_ref='channel_bots' AND legacy=0 AND org_id=`+memberOrgSQL(ctx),
 			c.DisplayName, c.BotUsername, c.ID, c.Revision, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID)); err != nil {
 			return err
+		}
+		if sealed != nil {
+			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_mailboxes SET sealed=? WHERE connection_id=?`, sealed, c.ID)); err != nil {
+				return err
+			}
 		}
 		saved = true
 		return nil

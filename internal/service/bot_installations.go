@@ -117,6 +117,13 @@ func (r *ChannelMessageRouter) ManagedBots() bool {
 func botLabel(c channel.Connection) []byte {
 	return []byte("bot/" + c.Provider + "/" + c.ID + "/" + c.Scope + "/" + c.Account)
 }
+func (n *NativeAccounts) sealBotSettings(c channel.Connection, values map[string]string) ([]byte, error) {
+	raw, err := json.Marshal(values)
+	if err != nil {
+		return nil, err
+	}
+	return n.vault.Seal(nil, nil, raw, botLabel(c)), nil
+}
 func (n *NativeAccounts) decryptBotSettings(c channel.Connection, sealed []byte) (map[string]string, error) {
 	if n.vault == nil {
 		return nil, channel.ErrUnavailable
@@ -290,8 +297,15 @@ func effectiveBotSettings(provider string, values map[string]string) map[string]
 	if provider == "telegram" {
 		settings[TelegramSettingRichMessagesV2] = strconv.FormatBool(botFlag(values[TelegramSettingRichMessagesV2]))
 	}
-	if provider == "slack" && settings[SlackSettingBotTokenSource] == "" {
-		settings[SlackSettingBotTokenSource] = SlackBotTokenSourceOAuth
+	if provider == "slack" {
+		if settings[SlackSettingBotTokenSource] == "" {
+			settings[SlackSettingBotTokenSource] = SlackBotTokenSourceOAuth
+		}
+		// The team ID identifies the workspace. Slack may return the same grant in any order.
+		delete(settings, SlackSettingTeamName)
+		scopes := slackScopes(settings[slackSettingScopes])
+		slices.Sort(scopes)
+		settings[slackSettingScopes] = strings.Join(slices.Compact(scopes), ",")
 	}
 	return settings
 }
@@ -322,6 +336,7 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		}
 	case "enable", "save", "test":
 		before := c
+		previousTeam := v[SlackSettingTeamName]
 		var original map[string]string
 		if op.Operation == "save" && c.Revision != 0 && !reconnect && !op.slackCallback && op.consent == nil {
 			original = effectiveBotSettings(c.Provider, v)
@@ -404,7 +419,15 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		// Unchanged forms and label-only edits preserve the approval revision
 		// unless SaveBotLabels detects a project assignment change.
 		if original != nil && maps.Equal(original, effectiveBotSettings(c.Provider, v)) {
-			saved, err := n.db.SaveBotLabels(ctx, project, c, op.Assignment, originalName)
+			// The workspace label lives inside the sealed Slack settings.
+			var sealed []byte
+			if c.Provider == "slack" && v[SlackSettingTeamName] != previousTeam {
+				sealed, err = n.sealBotSettings(c, v)
+				if err != nil {
+					return err
+				}
+			}
+			saved, err := n.db.SaveBotLabels(ctx, project, c, op.Assignment, originalName, sealed)
 			if err != nil {
 				return err
 			}
@@ -419,11 +442,10 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 	default:
 		return channel.ErrUnavailable
 	}
-	raw, err := json.Marshal(v)
+	sealed, err := n.sealBotSettings(c, v)
 	if err != nil {
 		return err
 	}
-	sealed := n.vault.Seal(nil, nil, raw, botLabel(c))
 	// The sealed settings survive disconnect. Expose only credential presence
 	// to policy selection, preserving review metadata and connection identity.
 	var metadata map[string]json.RawMessage
