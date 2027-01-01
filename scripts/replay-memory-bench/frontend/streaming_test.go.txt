@@ -8,7 +8,7 @@ import (
 
 // Use the same sustained-arrival workload as the incremental rendering benchmark,
 // with a separate browser/process case for each content type, size and UI mode.
-func TestFrontendBenchmarkStreaming(t *testing.T) {
+func TestBrowserPerformance_FrontendBenchmarkStreaming(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			for _, scenario := range []string{"text-only", "tools-only", "mixed", "headings", "lists", "tables", "blockquotes", "rules", "code-blocks", "markdown-mixed"} {
