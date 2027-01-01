@@ -70,12 +70,14 @@ The scheduled task drafts the message and calls `create_notification` with the p
 
 Use **Matching destination** when each finding may have a different recipient. Set `config: {destination_mode: matching}` on **Publish to Channel** and omit `destination` and `thread_id`. Existing graphs default to **Fixed destination**. The other nodes need no configuration changes.
 
+Before running the automation, ask **Project Chat** to list outbound destinations and their connection IDs using `send_message` with `action=list`. Copy the `connection_id` for the intended sending account into the source task’s prompt and tell it to use that value in `metadata.connection_id`. Publishing tasks cannot call `send_message`, even to list destinations.
+
 The source task calls `create_notification` once per finding. Put the suggested response in `body`, the context in `message` and the original public HTTP or HTTPS link in `metadata.original_url`. When the exact identifiers are known, include these string fields in `metadata`.
 
 | Field | Meaning |
 |---|---|
 | `platform` | Provider key, such as `telegram` |
-| `connection_id` | Exact sending connection from `send_message` with `action=list` |
+| `connection_id` | ID of the sending account supplied in the source task’s prompt |
 | `target_kind` | `user` or `email` for a recipient, `channel` or `chat` for a thread |
 | `target_id` | Exact recipient, channel or chat ID |
 | `thread_id` | Exact thread ID, or an empty string for a direct recipient |
