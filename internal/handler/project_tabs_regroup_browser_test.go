@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os/exec"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -289,41 +288,41 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+url.QueryEscape(local.ID)+"#"+state)
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-		require.Zero(t, boardRefreshes.Load(), "live regroup fetched board HTML")
-		if state == "bulk-merge-skipped" {
-			return
+	target := server.URL + "/tasks?project_id=" + url.QueryEscape(local.ID) + "#" + state
+	withLivePage(t, liveBrowser, chrome, target, func() {
+		select {
+		case outcome := <-result:
+			require.Equal(t, "pass", outcome)
+		case <-time.After(50 * time.Second):
+			t.Fatal("browser timed out")
 		}
-		remaining, err := h.taskRepo.GetByID(testOrgContext(t), localTask.ID)
-		require.NoError(t, err)
-		if state == "bulk-run" {
-			require.NotNil(t, remaining)
-			require.Equal(t, models.CategoryActive, remaining.Category)
-		} else if state == "bulk-stop" || state == "bulk-results" {
-			require.NotNil(t, remaining)
-			require.Equal(t, models.StatusCancelled, remaining.Status)
-		} else {
-			require.NotNil(t, remaining)
-			require.NotNil(t, remaining.TrashedAt, "bulk delete missed the local task")
-		}
-		remaining, err = owner.taskRepo.GetByID(testOrgContext(t), remoteTask.ID)
-		require.NoError(t, err)
-		if state == "bulk-run" {
-			require.NotNil(t, remaining)
-			require.Equal(t, models.CategoryActive, remaining.Category)
-		} else if state == "bulk-stop" || state == "bulk-results" {
-			require.NotNil(t, remaining)
-			require.Equal(t, models.StatusCancelled, remaining.Status)
-		} else {
-			require.NotNil(t, remaining)
-			require.NotNil(t, remaining.TrashedAt, "bulk delete missed the remote task")
-		}
-	case <-time.After(50 * time.Second):
-		t.Fatal("browser timed out")
+	})
+	require.Zero(t, boardRefreshes.Load(), "live regroup fetched board HTML")
+	if state == "bulk-merge-skipped" {
+		return
+	}
+	remaining, err := h.taskRepo.GetByID(testOrgContext(t), localTask.ID)
+	require.NoError(t, err)
+	if state == "bulk-run" {
+		require.NotNil(t, remaining)
+		require.Equal(t, models.CategoryActive, remaining.Category)
+	} else if state == "bulk-stop" || state == "bulk-results" {
+		require.NotNil(t, remaining)
+		require.Equal(t, models.StatusCancelled, remaining.Status)
+	} else {
+		require.NotNil(t, remaining)
+		require.NotNil(t, remaining.TrashedAt, "bulk delete missed the local task")
+	}
+	remaining, err = owner.taskRepo.GetByID(testOrgContext(t), remoteTask.ID)
+	require.NoError(t, err)
+	if state == "bulk-run" {
+		require.NotNil(t, remaining)
+		require.Equal(t, models.CategoryActive, remaining.Category)
+	} else if state == "bulk-stop" || state == "bulk-results" {
+		require.NotNil(t, remaining)
+		require.Equal(t, models.StatusCancelled, remaining.Status)
+	} else {
+		require.NotNil(t, remaining)
+		require.NotNil(t, remaining.TrashedAt, "bulk delete missed the remote task")
 	}
 }
