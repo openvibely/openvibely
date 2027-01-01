@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/chatcontrol"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -67,11 +68,60 @@ func TestSteeringRecheckAfterMailAcknowledgement(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("missing test runtime")
 	}
+	pendingReview := func(t *testing.T) string {
+		t.Helper()
+		alerts, err := env.Alerts.ListByProject(owner, task.ProjectID, 20)
+		require.NoError(t, err)
+		var pending []string
+		for _, alert := range alerts {
+			if alert.DecisionState == models.AlertDecisionPending {
+				pending = append(pending, alert.ID)
+			}
+		}
+		require.Len(t, pending, 1)
+		return pending[0]
+	}
+	// Bot adapters build their tools with only a task ID. The active execution
+	// becomes known when the model calls the tool, before the approval wait.
+	for _, surface := range []chatcontrol.Surface{chatcontrol.SurfaceSlack, chatcontrol.SurfaceDiscord, chatcontrol.SurfaceTelegram} {
+		t.Run(string(surface), func(t *testing.T) {
+			bound := r.ForWork(task.ID)
+			handlers := buildChannelThreadActionHandlers(channelThreadActionHandlerOptions{
+				ProjectID: task.ProjectID, Surface: surface, ChannelMessageRouter: bound,
+			})
+			runtime := GuardSteeredTools(buildFullChannelActionToolRuntime(surface, handlers), env.ThreadInputs, run.ID)
+			submit := func(body string) string {
+				t.Helper()
+				input, err := json.Marshal(SendMessageRequest{ConnectionID: c.ID, Target: "slack:C1", Message: body})
+				require.NoError(t, err)
+				out, handled, _, err := runtime.Executor(ctx, "send_message", input)
+				require.NoError(t, err)
+				require.True(t, handled)
+				require.Contains(t, out, channel.ErrReview.Error())
+				require.Empty(t, bound.execution)
+				return pendingReview(t)
+			}
+			approve := func(id string) {
+				t.Helper()
+				handled, err := r.ReviewChannelAction(owner, task.ProjectID, id, "approved")
+				require.NoError(t, err)
+				require.True(t, handled)
+			}
+			approve(submit(string(surface) + " before change"))
+			require.Len(t, writes, 1)
+			require.Equal(t, run.ID, (<-writes).ExecutionID)
+			pending := submit(string(surface) + " after change")
+			require.NoError(t, env.ProjectAccess.SetMember(owner, models.BootstrapUserID, task.ProjectID, bob, "viewer"))
+			t.Cleanup(func() {
+				require.NoError(t, env.ProjectAccess.SetMember(owner, models.BootstrapUserID, task.ProjectID, bob, "editor"))
+			})
+			approve(pending)
+			require.Empty(t, writes)
+		})
+	}
 	req := SendMessageRequest{ConnectionID: c.ID, Target: "slack:C1", Message: "review me"}
 	require.Equal(t, channel.ErrReview.Error(), r.ForWork(task.ID, run.ID).Send(ctx, task.ProjectID, req).Error)
-	alerts, err := env.Alerts.ListByProject(owner, task.ProjectID, 10)
-	require.NoError(t, err)
-	require.Len(t, alerts, 1)
+	pending := pendingReview(t)
 	preview := &ChannelMessageRouter{connections: allowedTelegramDrafts{db}, steeringInputs: env.ThreadInputs}
 	origin := channel.Origin{Provider: "telegram", Conversation: "71"}
 	require.True(t, preview.canPreviewTelegram(ctx, run.ID, origin, "first draft"))
@@ -82,7 +132,7 @@ func TestSteeringRecheckAfterMailAcknowledgement(t *testing.T) {
 	require.True(t, handled && failed)
 	require.Equal(t, 1, calls)
 	require.Error(t, ws.checkGitParticipants(ctx, run.ID))
-	handled, err = r.ReviewChannelAction(owner, task.ProjectID, alerts[0].ID, "approved")
+	handled, err = r.ReviewChannelAction(owner, task.ProjectID, pending, "approved")
 	require.NoError(t, err)
 	require.True(t, handled)
 	require.Empty(t, writes)

@@ -651,7 +651,13 @@ func buildChannelThreadActionHandlers(opts channelThreadActionHandlerOptions) ma
 			if opts.ChannelMessageRouter == nil {
 				return "", fmt.Errorf("channel message router unavailable")
 			}
-			return ExecuteSendMessageTool(ctx, opts.ChannelMessageRouter.WithAuditContext(string(opts.Surface), opts.ActorID), opts.ProjectID, input)
+			router := opts.ChannelMessageRouter.WithAuditContext(string(opts.Surface), opts.ActorID)
+			// Channel tools can be built before the execution starts. Bind the
+			// per-call copy so approvals and retries recheck this run's participants.
+			if execution := steeredToolExecution(ctx); execution != "" {
+				router.execution = execution
+			}
+			return ExecuteSendMessageTool(ctx, router, opts.ProjectID, input)
 		},
 		"list_capabilities": func(_ context.Context, _ json.RawMessage) (string, error) {
 			return formatChannelCapabilities(chatcontrol.ListForContext(models.ChatModeOrchestrate, opts.Surface)), nil
