@@ -1,4 +1,24 @@
 -- +goose Up
+-- NULL marks feedback queued before the original GitHub identity was recorded.
+-- Never infer an old author's identity from today's sender list.
+ALTER TABLE github_reviewer_input_provenance ADD COLUMN host TEXT NOT NULL DEFAULT '';
+ALTER TABLE github_reviewer_input_provenance ADD COLUMN external_user_id INTEGER;
+
+-- One execution can receive multiple instructions under the same login.
+ALTER TABLE github_reviewer_execution_provenance RENAME TO old_github_reviewer_execution_provenance;
+CREATE TABLE github_reviewer_execution_provenance (
+ execution_id TEXT NOT NULL REFERENCES executions(id) ON DELETE CASCADE,
+ reviewer_login TEXT NOT NULL CHECK(reviewer_login <> ''),
+ host TEXT NOT NULL DEFAULT '',
+ external_user_id INTEGER
+);
+CREATE UNIQUE INDEX github_execution_reviewers ON github_reviewer_execution_provenance(
+ execution_id, reviewer_login, host, coalesce(external_user_id, -1)
+);
+INSERT INTO github_reviewer_execution_provenance(execution_id,reviewer_login)
+ SELECT execution_id,reviewer_login FROM old_github_reviewer_execution_provenance;
+DROP TABLE old_github_reviewer_execution_provenance;
+
 CREATE TABLE channel_identities (
     id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
     org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -24,7 +44,6 @@ DROP TRIGGER webhook_connection_update;
 DROP INDEX idx_webhook_endpoints_project_name_id;
 DROP INDEX idx_webhook_endpoints_path_token;
 ALTER TABLE webhook_endpoints RENAME TO old_hooks;
-
 
 CREATE TABLE webhook_endpoints (
     id                  TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
@@ -71,6 +90,7 @@ CREATE TRIGGER webhook_connection_delete AFTER DELETE ON webhook_endpoints BEGIN
 END;
 
 -- +goose StatementEnd
+
 -- +goose Down
 DROP TABLE channel_identities;
 -- Refuse a destructive downgrade when unowned endpoints exist.
@@ -82,7 +102,6 @@ DROP TRIGGER webhook_connection_update;
 DROP INDEX idx_webhook_endpoints_project_name_id;
 DROP INDEX idx_webhook_endpoints_path_token;
 ALTER TABLE webhook_endpoints RENAME TO old_hooks;
-
 
 CREATE TABLE webhook_endpoints (
     id                  TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
@@ -127,3 +146,15 @@ END;
 -- +goose StatementEnd
 ALTER TABLE channel_assignments DROP COLUMN routes;
 ALTER TABLE channel_assignments DROP COLUMN webhook_actor;
+
+ALTER TABLE github_reviewer_execution_provenance RENAME TO old_github_reviewer_execution_provenance;
+CREATE TABLE github_reviewer_execution_provenance (
+ execution_id TEXT NOT NULL REFERENCES executions(id) ON DELETE CASCADE,
+ reviewer_login TEXT NOT NULL CHECK(reviewer_login <> ''),
+ PRIMARY KEY(execution_id, reviewer_login)
+);
+INSERT INTO github_reviewer_execution_provenance(execution_id,reviewer_login)
+ SELECT DISTINCT execution_id,reviewer_login FROM old_github_reviewer_execution_provenance;
+DROP TABLE old_github_reviewer_execution_provenance;
+ALTER TABLE github_reviewer_input_provenance DROP COLUMN external_user_id;
+ALTER TABLE github_reviewer_input_provenance DROP COLUMN host;
