@@ -269,9 +269,10 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             const owner = task?.dataset.taskId && task.dataset.projectId;
                             const scope = owner && !window.openVibelyProjectInScope(owner, selected)
                                 ? window.openVibelyProjectPage(window.openVibelyProjectTab(owner)) : selected;
-                            const saved = breadcrumb && window.openVibelyIsAggregateProject(scope) && savedAllProjectsList(url.pathname, scope);
+                            const listReturn = breadcrumb && url.pathname !== '/tasks/archive';
+                            const saved = listReturn && window.openVibelyIsAggregateProject(scope) && savedAllProjectsList(url.pathname, scope);
                             // Saved list filters belong to their original project only.
-                            if (breadcrumb && url.pathname !== '/tasks/archive') url.search = '';
+                            if (listReturn) url.search = '';
                             url.searchParams.set('project_id', scope);
                             const path = saved || url.pathname + url.search + url.hash;
                             if (link.getAttribute('href') === path && link.getAttribute('hx-get') === path) continue;

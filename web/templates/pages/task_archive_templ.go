@@ -120,7 +120,7 @@ func taskArchiveContent(project *models.Project, tasks []models.Task, trash, liv
 		projectID := getProjectID(project, nil)
 		counts := map[bool]int{}
 		hints := map[string]string{}
-		if projectID == models.AllProjectsID {
+		if len(tasks) > 0 && projectID == models.AllProjectsID {
 			for _, p := range templateui.ProjectOptions(ctx) {
 				hints[p.ID] = ArchivePathHint(p.RepoPath)
 			}
