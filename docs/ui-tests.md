@@ -4,7 +4,7 @@ Run `make test-ui` for the complete browser inventory. Use the following selecto
 
 | Command | Choose it for | Selector ownership |
 | --- | --- | --- |
-| `make test-ui-logic` | Shipped JavaScript decisions in a blank Chrome target | `TestBrowserLogic_` in pages |
+| `make test-ui-logic` | Shipped JavaScript decisions and isolated custom page lifecycle checks | `TestBrowserLogic_` in pages and `node --test web/tests/page_lifecycle.test.cjs` |
 | `make test-ui-components` | Production fragments, layout, controllers and DOM events | `TestBrowserComponent_` in all three packages |
 | `make test-ui-e2e` | Real application or handler integration | `TestBrowserFunctional_` in all three packages |
 | `make test-ui-performance` | Measurement, work bounds and scalability | `TestBrowserPerformance_` in all three packages |
@@ -15,7 +15,7 @@ The Go package identifies the code and helpers a test can use. The level describ
 
 `make test-ui` checks names and runs the four levels above in order. Within each level, each selected package finishes before the next starts. If a package fails, the remaining tests still run and Make returns failure. The unit job excludes all four prefixes. Native host tests, ordinary Go tests (including WebSocket fixture and dump parser tests) and external profiling scripts have separate paths.
 
-In **Actions → Test**, the independent jobs **UI — JavaScript Logic**, **UI — Components** and **UI — E2E** can run in parallel. Performance tests run locally through `make test-ui-performance` or `make test-ui` and are excluded from CI. Each runs its focused Make target once. All 490 E2E parents stay together. **Native — Linux Desktop** runs the Linux caption controls and composer PNG drop checks separately. The packaged-update matrix retains its platform checks.
+In **Actions → Test**, the independent jobs **UI — JavaScript Logic**, **UI — Components** and **UI — E2E** can run in parallel. Performance tests run locally through `make test-ui-performance` or `make test-ui` and are excluded from CI. Each CI job runs its focused Make target once. All 490 E2E parents stay together. **Native — Linux Desktop** runs the Linux caption controls and composer PNG drop checks separately. The packaged-update matrix retains its platform checks.
 
 Open a job for its total time including setup, or expand the Make step for the level duration. Local output includes `UI level … elapsed …s` for each level, including compilation, startup and teardown. The `ok` or `FAIL` lines from Go show individual package times. Runner hardware and caches can affect timings.
 
@@ -35,7 +35,11 @@ Use `scripts/check-browser-tests.sh` to check declarations, including files excl
 
 The [individual classification audit](ui-classification.csv) maps all 178 handler and 165 component-package browser parents from `7d9b358b9` to their current names and applied levels. Each row gives its source, previous and applied levels, fixture and assertion rationale, mixed cases, possible fixture work, and any subtest paths and local parent time observed **before** reclassification. The parent time includes its nested cases. Paths use ` | ` as the separator. A zero nested count can mean that scenarios run inside a single JavaScript program or an opt-in parent skipped before creating children.
 
-### Parent counts before and after reclassification
+### Current inventory
+
+The 788 Go browser parents comprise 9 JavaScript logic, 264 Components, 490 E2E and 25 local-only Performance tests. The logic target also runs 10 Node lifecycle cases, counted separately. The task title fade component test renders the production sidebar rows and task card with Base styles and the shipped title observers. It checks overflow and live renames without loading the Tasks page.
+
+### Parent counts before and after the original reclassification
 
 | Package and assessment | JavaScript logic | Components | E2E | Performance | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The full run and the four CI jobs share the same level-to-package mapping.
+# The full run and the focused targets share the same level-to-package mapping.
 set -eu
 failed=0
 suite() {
@@ -23,7 +23,8 @@ run_level() {
   echo "Running UI level $level"
   case "$level" in
     logic)
-      suite web/templates/pages Logic 10m ;;
+      suite web/templates/pages Logic 10m
+      node --test web/tests/page_lifecycle.test.cjs || failed=1 ;;
     components)
       handlers "$level" Component
       suite web/templates/components Component 20m
