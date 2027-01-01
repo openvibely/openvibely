@@ -125,6 +125,9 @@
         if (!cached && detail.requestConfig?.verb === 'get') {
             const url = new URL(pendingSelectionURL, location.href);
             if (url.pathname === '/chat') showChatOpening(detail.target, url);
+            // Custom pages have a second loading phase inside their iframe.
+            // Keep the current view in place until the host is ready to swap.
+            if (/^\/p\/[^/]+$/.test(url.pathname)) return;
             // Keep the board visible until the Archive response can replace it.
             if (!archiveBoard(detail.target, detail.requestConfig.path)) detail.target.setAttribute('data-page-loading', '');
         }
