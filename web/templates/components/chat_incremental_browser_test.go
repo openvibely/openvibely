@@ -210,6 +210,8 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 		return nil
 	}
 
+	// BEGIN shared incremental browser
+	// The frontend benchmark runner omits this block in both Git archives.
 	if profileDir == "" && strings.HasPrefix(t.Name(), "TestBrowserFunctional_") {
 		var report json.RawMessage
 		withComponentPage(t, &incrementalBrowser, chrome, 150*time.Second, func(call func(string, any, any) bool, logPath string) {
@@ -222,6 +224,8 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 		})
 		return report
 	}
+	// END shared incremental browser
+
 	// Startup infobars can shrink the viewport after output is pinned (and
 	// change its 52vh scroll box). Test mode suppresses those browser UI bars.
 	cmd := exec.Command(chrome, "--headless=new", "--test-type", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--no-first-run", server.URL)
@@ -264,6 +268,7 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 	}
 	return waitForReport(outputPath, profilerDone)
 }
+
 func TestBrowserFunctional_IncrementalChatRendering(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const full = document.createElement('div'); document.body.appendChild(full);

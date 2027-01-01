@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestFrontendBenchmarkMemory(t *testing.T) {
+func TestBrowserPerformance_FrontendBenchmarkMemory(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		for _, scenario := range []string{"tools", "unmatched", "thinking", "unfinished"} {
 			t.Run(mode+"/"+scenario, func(t *testing.T) {
