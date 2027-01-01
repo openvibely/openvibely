@@ -19,7 +19,9 @@ In **Actions → Test**, the independent jobs **UI — JavaScript Logic**, **UI 
 
 Open a job for its total time including setup, or expand the Make step for the level duration. Local output includes `UI level … elapsed …s` for each level, including compilation, startup and teardown. The `ok` or `FAIL` lines from Go show individual package times. Runner hardware and caches can affect timings.
 
-The three levels with handler tests each use `-coverpkg=./...`. In CI, Components and E2E each upload `coverage.handler-ui.<level>.out` as `handler-ui-<level>` even after a test failure. **Handler browser coverage** downloads both artifacts into `profiles/`, uses `--ci` to merge by file and block coordinates, filters once and passes only `coverage.handler-ui.filtered.out` to Codecov. The merger unions hits for `set` and adds execution counts for `count` and `atomic`. It rejects missing, empty or incompatible profiles. For a complete local run including performance coverage, omit `--ci` and use a fresh directory.
+Components and E2E each collect `-coverpkg=./...` coverage during their `internal/handler` tests. Each job filters its own profile and uploads only `coverage.handler-ui.<level>.filtered.out` directly to Codecov, even if tests fail and produce a usable profile. Codecov combines these uploads for the commit. JavaScript Logic has no handler tests. There is no separate coverage job.
+
+For a combined local report including Performance, use a fresh directory. The local merger unions hits for `set` and adds execution counts for `count` and `atomic`. It rejects missing, empty or incompatible profiles.
 
 ```sh
 export UI_COVERAGE_DIR="$(mktemp -d)"

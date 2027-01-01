@@ -11,8 +11,8 @@ import (
 
 func TestUIWorkflowRouting(t *testing.T) {
 	type step struct {
-		Uses, Run, If string
-		With          map[string]string
+		ID, Uses, Run, If string
+		With              map[string]string
 	}
 	type job struct {
 		Name, If string
@@ -64,7 +64,7 @@ func TestUIWorkflowRouting(t *testing.T) {
 					t.Errorf("native desktop step in %s", id)
 				}
 			}
-			if (ui || id == "native-linux") && strings.HasPrefix(s.Uses, "codecov/") {
+			if (id == "ui-logic" || id == "native-linux") && strings.HasPrefix(s.Uses, "codecov/") {
 				t.Errorf("unexpected direct Codecov upload in %s", id)
 			}
 			if s.Run == "scripts/check-browser-tests.sh" {
@@ -85,55 +85,36 @@ func TestUIWorkflowRouting(t *testing.T) {
 	if len(levels) != 0 {
 		t.Errorf("missing UI targets: %v", levels)
 	}
-	coverage := jobs["ui-coverage"]
-	if !slices.Equal(coverage.Needs, producers) || coverage.If != "${{ !cancelled() }}" {
-		t.Fatal("coverage must collect both profiles even after test failures")
+	if _, ok := jobs["ui-coverage"]; ok {
+		t.Error("UI coverage belongs in the producing jobs")
 	}
 	for _, id := range producers {
-		level := strings.TrimPrefix(id, "ui-")
-		uploads := 0
+		profile := "coverage.handler-ui." + strings.TrimPrefix(id, "ui-")
+		filtered := profile + ".filtered.out"
+		var stages []string
 		for _, s := range jobs[id].Steps {
-			if strings.HasPrefix(s.Uses, "actions/upload-artifact@") {
-				uploads++
-				if jobs[id].Env["UI_COVERAGE_DIR"] != "." ||
-					s.With["name"] != "handler-"+id ||
-					s.With["path"] != "coverage.handler-ui."+level+".out" ||
-					s.With["if-no-files-found"] != "error" ||
-					!strings.Contains(s.If, "!cancelled()") {
-					t.Errorf("invalid profile upload in %s", id)
+			switch {
+			case s.Run == "make test-"+id:
+				stages = append(stages, "test")
+			case strings.Contains(s.Run, "filter-coverage.sh"):
+				if jobs[id].Env["UI_COVERAGE_DIR"] != "." || s.ID != "coverage" ||
+					s.If != "${{ !cancelled() && steps.naming.outcome == 'success' }}" ||
+					!strings.Contains(s.Run, "./scripts/filter-coverage.sh "+profile+".out "+filtered) {
+					t.Errorf("invalid coverage filtering in %s", id)
 				}
+				stages = append(stages, "filter")
+			case strings.HasPrefix(s.Uses, "codecov/codecov-action@"):
+				if s.With["files"] != filtered || s.With["disable_search"] != "true" || s.With["name"] != id ||
+					s.If != "${{ !cancelled() && steps.coverage.outcome == 'success' }}" {
+					t.Errorf("invalid direct Codecov upload in %s", id)
+				}
+				stages = append(stages, "upload")
+			case strings.HasPrefix(s.Uses, "actions/upload-artifact@"), strings.HasPrefix(s.Uses, "actions/download-artifact@"):
+				t.Errorf("unexpected artifact transfer in %s", id)
 			}
 		}
-		if uploads != 1 {
-			t.Errorf("%s has %d profile uploads", id, uploads)
+		if !slices.Equal(stages, []string{"test", "filter", "upload"}) {
+			t.Errorf("unexpected coverage pipeline in %s: %v", id, stages)
 		}
-	}
-	var stages []string
-	for _, s := range coverage.Steps {
-		switch {
-		case strings.HasPrefix(s.Uses, "actions/download-artifact@"):
-			if s.With["pattern"] != "handler-ui-*" ||
-				s.With["path"] != "profiles" ||
-				s.With["merge-multiple"] != "true" {
-				t.Error("handler profiles must share the merger input directory")
-			}
-			stages = append(stages, "download")
-		case strings.Contains(s.Run, "merge_ui_coverage.py"):
-			stages = append(stages, strings.Split(strings.TrimSpace(s.Run), "\n")...)
-		case strings.HasPrefix(s.Uses, "codecov/codecov-action@"):
-			if s.With["disable_search"] != "true" {
-				t.Error("disable automatic coverage discovery")
-			}
-			stages = append(stages, s.With["files"])
-		}
-	}
-	want := []string{
-		"download",
-		"python3 scripts/merge_ui_coverage.py profiles --ci > coverage.handler-ui.out",
-		"./scripts/filter-coverage.sh coverage.handler-ui.out coverage.handler-ui.filtered.out",
-		"coverage.handler-ui.filtered.out",
-	}
-	if !slices.Equal(stages, want) {
-		t.Errorf("unexpected coverage pipeline: %v", stages)
 	}
 }
