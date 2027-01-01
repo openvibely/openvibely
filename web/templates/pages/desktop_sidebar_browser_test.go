@@ -89,12 +89,17 @@ func TestBrowserFunctional_DesktopSidebarAtNarrowWidths(t *testing.T) {
 						b.waitFor("New frame uses the expected title bar height and 52px rail", `JSON.stringify([Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height), Math.round(document.getElementById('sidebar').getBoundingClientRect().width), Math.round(document.querySelector('.drawer-content').getBoundingClientRect().left)])`, fmt.Sprintf(`[%d,52,52]`, titlebarHeight))
 					}
 					if !wantMobile {
-						b.evaluate(`window.newTaskBounds = document.getElementById('task-list-new').getBoundingClientRect(); document.getElementById('task-list-toggle').click(); 'ok'`)
+						b.waitFor("expanded New task follows Search", `(() => {
+							const search = document.getElementById('task-list-search-toggle').getBoundingClientRect();
+							const add = document.getElementById('task-list-new').getBoundingClientRect();
+							return String(search.width > 0 && add.width > 0 && add.left >= search.right && add.left - search.right <= 4);
+						})()`, "true")
+						b.evaluate(`document.getElementById('task-list-toggle').click(); 'ok'`)
 						b.waitFor("task list collapsed", `String(document.documentElement.classList.contains('task-list-collapsed') && !document.getElementById('task-list-panel').getClientRects().length)`, "true")
-						b.waitFor("New task stays clickable in the same spot beside the toggle", `(() => {
+						b.waitFor("collapsed New task is clickable beside the toggle", `(() => {
 							const link = document.getElementById('task-list-new');
 							const {x, y, width, height} = link.getBoundingClientRect();
-							return String(x === window.newTaskBounds.x && y === window.newTaskBounds.y &&
+							return String(!document.getElementById('task-list-search-toggle').getClientRects().length &&
 								x >= document.getElementById('task-list-toggle').getBoundingClientRect().right &&
 								link.contains(document.elementFromPoint(x + width/2, y + height/2)));
 						})()`, "true")
