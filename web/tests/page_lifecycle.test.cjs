@@ -12,13 +12,15 @@ function emitter() {
 }
 function setup(settings) {
  const posts=[],requests=[],events=[],streams=[],timers=[];
- const frame={...emitter(),contentWindow:{postMessage(m){posts.push(m)}}};
+ const frameAttrs=new Set(['data-starting']);
+ const frame={...emitter(),hasAttribute:k=>frameAttrs.has(k),removeAttribute:k=>frameAttrs.delete(k),setAttribute:k=>frameAttrs.add(k),contentWindow:{postMessage(m){posts.push(m)}}};
  const approvals={innerHTML:''};
  const attrs={'data-plugin-handle':'handle','data-bridge-url':'/bridge','data-events-url':'/events?project_id=p','data-retire-url':'/retire?project_id=p','data-approvals-url':'/approvals','data-project-id':'p'};
  const root={setAttribute(k,v){attrs[k]=v},getAttribute(k){return attrs[k]},querySelector(k){return k==='#plugin-frame'?frame:k==='#plugin-approvals'?approvals:k==='#task-thread-form'&&settings?{querySelector(selector){const name=selector.match(/name="([^"]+)"/)[1];return name in settings?{value:settings[name]}:null}}:null}};
  const window={...emitter(),location:{href:'http://localhost/p/page'},openVibelyLive:{execution(){const s={...emitter(),close(){s.closed=true}};streams.push(s);return s}}};
  const document={...emitter(),currentScript:{closest(){return root}}};
  const fetch=(url,opts)=>new Promise(resolve=>requests.push({url,opts,resolve}));
+ window.fetch=fetch;
  function EventSource(){const s={...emitter(),close(){s.closed=true}};events.push(s);return s;}
  class DOMParser { parseFromString() { return {querySelector(){return {getAttribute(k){return k === "data-plugin-handle" ? "new-handle" : attrs[k]},querySelector(k){return k === "#plugin-frame" ? {getAttribute(){return "/new-frame"}} : null}}}}} }
  vm.runInNewContext(source,{URL,DOMParser,window,document,fetch,EventSource,AbortController,console,setTimeout:(fn)=>{timers.push(fn);return timers.length-1},clearTimeout:(id)=>{timers[id]=null}});
@@ -123,3 +125,22 @@ test('page update refreshes only the frame and leaves chat mounted',async()=>{
  h.send('context.set');url=new URL(h.requests.at(-1).url);
  assert.equal(url.searchParams.has('agent_id'),false);
  });
+
+test('frame waits for startup and ignores unrelated messages',()=>{
+ const h=setup();
+ h.frame.emit('load');
+ h.send('ready');
+ h.window.emit('message',{source:h.frame.contentWindow,data:{v:1,handle:'wrong',id:'m',type:'page.loaded'}});
+ assert.ok(h.frame.hasAttribute('data-starting'));
+ h.send('page.loaded');
+ assert.equal(h.frame.hasAttribute('data-starting'),false);
+ assert.equal(h.timers[1],null);
+});
+
+test('frame without startup messages becomes visible after load',()=>{
+ const h=setup();
+ h.frame.emit('load');
+ assert.ok(h.frame.hasAttribute('data-starting'));
+ h.timers[1]();
+ assert.equal(h.frame.hasAttribute('data-starting'),false);
+});
