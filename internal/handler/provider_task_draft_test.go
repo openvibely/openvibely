@@ -67,7 +67,7 @@ func TestTaskDraftOptionsRetainHiddenAccountAndProjectDefault(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, response.Code)
 }
 
-func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftRetiredAccountInChrome(t *testing.T) {
 	_, e, _, work, projectDefault, personal := providerTaskDraftFixture(t)
 	scenario := `
  if(!sessionStorage.getItem('provider-draft-seeded')){
@@ -188,7 +188,7 @@ func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
 	runTaskModelScenario(t, e, "/tasks/new?project_id=default", scenario)
 }
 
-func TestTaskDraftRestoredDuringFailedModelRefreshInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftRestoredDuringFailedModelRefreshInChrome(t *testing.T) {
 	_, e, _, _, _, personal := providerTaskDraftFixture(t)
 	scenario := `
  const form=document.getElementById('task-thread-form'), picker=document.getElementById('task-thread-form-agent-select');
@@ -221,7 +221,7 @@ func TestTaskDraftRestoredDuringFailedModelRefreshInChrome(t *testing.T) {
 	runTaskModelScenario(t, e, "/tasks/new?project_id=default", scenario)
 }
 
-func TestTaskDetailsPreservesHiddenSelectionWithoutOfferingItInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDetailsPreservesHiddenSelectionWithoutOfferingItInChrome(t *testing.T) {
 	h, e, _, hidden, _, personal := providerTaskDraftFixture(t)
 	task := createTask(t, h, "default", "Hidden model", func(task *models.Task) { task.AgentID = &hidden })
 	scenario := `
@@ -246,7 +246,7 @@ func TestTaskDetailsPreservesHiddenSelectionWithoutOfferingItInChrome(t *testing
 	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", scenario)
 }
 
-func TestTaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
 	h, e, _, _, _, personal := providerTaskDraftFixture(t)
 	task := createTask(t, h, "default", "Replace model", func(task *models.Task) { task.AgentID = &personal })
 	scenario := `
@@ -359,7 +359,7 @@ func runTaskModelScenario(t *testing.T, e *echo.Echo, path, scenario string) {
 	}
 }
 
-func TestTaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
 	h, e, repo, work, _, personal := providerTaskDraftFixture(t)
 	ctx := targetOwnerContext(t)
 	cfg, err := repo.GetByID(ctx, work)
@@ -387,6 +387,9 @@ func TestTaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
  const choose=value=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}))};
  const saved=new Promise(done=>document.addEventListener('openvibely:task-catalog',e=>{if(e.detail.selected===work)done()}));
  choose(work);await saved;
+ // Startup destination discovery also locks Send. Isolate the provider refresh below.
+ await wait(()=>p.form.dataset.destinationCatalogPending==='false' && !p.disabled);
+ assert(!send.disabled,'Send blocked before discovery');
  const label=p.querySelector('.chat-custom-select-label').textContent;
  const disabled=new MutationObserver(()=>{disabled.changed=true});
  disabled.observe(send,{attributes:true,attributeFilter:['disabled']});
@@ -407,7 +410,7 @@ func TestTaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
  assert(!performance.getEntriesByType('resource').some(e=>/model_options=1|conversation\/model-options/.test(e.name)),'unexpected catalog GET');`)
 }
 
-func TestTaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
 	for _, scenario := range []string{"same parent", "different parent", "editor only", "during refresh"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo, work, _, personal := providerTaskDraftFixture(t)
@@ -489,7 +492,7 @@ const delayDraftDestinationRefresh = `
  }
 `
 
-func TestTaskDraftDefaultFallbackSettingsInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftDefaultFallbackSettingsInChrome(t *testing.T) {
 	for _, scenario := range []string{"live", "destination", "draft override"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo, work, _, _ := providerTaskDraftFixture(t)
@@ -537,7 +540,7 @@ func TestTaskDraftDefaultFallbackSettingsInChrome(t *testing.T) {
 	}
 }
 
-func TestTaskDraftDefaultResolutionChangeInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftDefaultResolutionChangeInChrome(t *testing.T) {
 	for _, scenario := range []string{"live", "destination", "draft override"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)
@@ -591,7 +594,7 @@ func TestTaskDraftDefaultResolutionChangeInChrome(t *testing.T) {
 	}
 }
 
-func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftProjectDestinationModelInChrome(t *testing.T) {
 	for _, scenario := range []string{"automatic", "manual"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)
@@ -656,7 +659,7 @@ func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
 	}
 }
 
-func TestDeletedTaskModelInChrome(t *testing.T) {
+func TestBrowserFunctional_DeletedTaskModelInChrome(t *testing.T) {
 	for _, scenario := range []string{"project", "global", "no replacement"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)

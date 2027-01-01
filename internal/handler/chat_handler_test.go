@@ -479,7 +479,6 @@ func TestHandler_ChatSend_HydratesSelectedModelWithoutEagerCatalogs(t *testing.T
 }
 
 func TestHandler_ChatSend_MixtureSupportedAggregatorCreatesTaskThroughRuntimeTool(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, e, llmConfigRepo := setupStreamingHandler(t)
 	h.workerSvc = nil
 	ctx := targetOwnerContext(t)

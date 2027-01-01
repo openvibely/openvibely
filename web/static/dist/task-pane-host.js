@@ -24,6 +24,12 @@
         document.getElementById('ov-task-stream').content.querySelector('script')?.remove();
         paneTemplate = root;
     }
+    function showInspectorLayout(section) {
+        if (section.querySelector(':scope > [inert]')) return;
+        const template = document.getElementById('ov-inspector-' + section.dataset.deferredPanel);
+        if (template) section.replaceChildren(template.content.cloneNode(true));
+        else section.textContent = 'Loading…';
+    }
     function control(name) {
         return document.getElementById('ov-task-' + name).content.firstElementChild.cloneNode(true);
     }
@@ -77,17 +83,57 @@
         if (m.cards) pair.insertAdjacentHTML('beforeend', m.cards);
         messages.append(pair);
     }
-    function clonePane() {
+    function clonePane(server, model) {
         const root = paneTemplate.cloneNode(true);
-        // The inert shell can paint before the model picker script loads.
-        root.querySelector('.chat-model-select').setAttribute('data-picker-skeleton', '');
+        // Even a memory hit can paint before the model picker script loads.
+        showOpeningPickers(root, server, model);
         return {root, nodes:[root, ...root.querySelectorAll('*')]};
     }
     function blockSubmit(event) {
         event.preventDefault();
         event.stopImmediatePropagation();
     }
-    function showLoading(pane, title) {
+    // Preview labels only. The inert form never owns a selection or submits it.
+    function showOpeningPickers(root, destination, model) {
+        const picker = root.querySelector('.chat-model-select');
+        picker.toggleAttribute('data-picker-skeleton', !model);
+        if (model) picker.querySelector('.chat-custom-select-label').textContent = model;
+        const server = root.querySelector('[data-composer-server]');
+        server.parentElement.hidden = !destination?.name;
+        if (destination?.name) {
+            server.toggleAttribute('data-picker-skeleton', !destination.known);
+            server.querySelector('.chat-custom-select-label').textContent = destination.name;
+        }
+    }
+    function taskRow(id) {
+        return document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]');
+    }
+    function openingTaskServer(ref, row, task) {
+        // A direct link can precede its sidebar metadata. Leave the generic
+        // placeholder in that case until the owner confirms move eligibility.
+        if ((!row && !task) || row?.hasAttribute('data-task-fixed-server') || task?.swarm || task?.parent) return;
+        const owner = /^r-([0-9a-f]{16})-/.exec(ref.project_id)?.[1];
+        const server = window.pendingTaskServer?.(ref.task_id) || row?._ovTaskServerHint;
+        const machines = Array.from(document.querySelectorAll('[data-project-catalog-servers] option'));
+        const name = id => machines.find(el => el.value === id)?.textContent;
+        const selectedName = server === 'local' ? 'Local' : server && name(server);
+        const remoteAvailable = window._taskHasRemoteServers ?? machines.length > 0;
+        if (selectedName && (owner || remoteAvailable || server !== 'local')) {
+            return {name:selectedName, known:true, isOwner:server === (owner || 'local')};
+        }
+        // The owner sizes the placeholder but may differ from the saved destination.
+        if (owner) return {name:name(owner) || task?.machine};
+        if (remoteAvailable) return {name:'Local'};
+        // An offline saved destination can still override the owner's model.
+        if (server !== 'local' && document.querySelector('[data-project-catalog-servers][data-has-saved-servers]')) return {};
+    }
+    // The board badge alone may just be the default. Only trust a matching assignment.
+    function taskModelLabel(task, id) {
+        if (!id || id === 'default' || id === 'auto') return;
+        if (task?.model_id === id && task.model && task.model !== 'No Model') return task.model;
+        return window.ovModelPicker?.cachedModelLabel(task?.project_id, id);
+    }
+    function showLoading(pane, task) {
         const spinner = document.createElement('div');
         spinner.className = 'task-pane-loading';
         // The opening shell is inert, so announce loading from its slot.
@@ -98,14 +144,18 @@
             pane.element.replaceChildren(spinner);
             return;
         }
-        const shell = clonePane();
+        const row = taskRow(pane.ref.task_id);
+        const destination = openingTaskServer(pane.ref, row, task);
+        // The task model applies only to a fixed or confirmed owner destination.
+        const model = (!destination || destination.isOwner) && taskModelLabel(task, task?.model_id);
+        const shell = clonePane(destination, model);
         const {root} = shell;
         // Document handlers must not treat the opening pane as a live thread.
         root.removeAttribute('data-task-pane');
         root.inert = true;
         root.setAttribute('hx-disable', '');
         root.addEventListener('submit', blockSubmit, true);
-        root.querySelector('[data-breadcrumb-title]').textContent = title || 'Task';
+        root.querySelector('[data-breadcrumb-title]').textContent = task?.title || pane.ref.title || row?.querySelector('.task-list-title')?.textContent || 'Task';
         const view = root.querySelector('[data-task-thread-view]');
         view.removeAttribute('data-task-thread-view');
         const messages = view.querySelector('[data-chat-transcript]');
@@ -219,7 +269,7 @@
         return !!exec && !!pane.element.querySelector('[data-execution-pair][data-exec-id="' + CSS.escape(exec) + '"]');
     }
     window.openVibelyTaskPaneHost = {
-        prepare,
+        prepare, showInspectorLayout, showOpeningPickers, taskModelLabel,
         handlesLiveEvent(data, type) {
             if (executionQuestion(data, type)) return Array.from(notifications.values()).some(pane => matches(pane, data, type));
             const pane = notifications.get(data.task_id);
@@ -328,9 +378,10 @@
                     } catch (_) { return; }
                 }
                 const section = panel.querySelector('[data-deferred-panel="' + tab.dataset.tab + '"]');
+                tab.setAttribute('aria-selected', 'true');
                 tab.classList.add('tab-active');
                 section.classList.remove('hidden');
-                section.textContent = 'Loading…';
+                showInspectorLayout(section);
                 panel.hidden = false;
                 const layout = window.createSidePanel({root, panel, storageKey:'task-inspector-width'});
                 pane.releasePanel = () => {
@@ -338,6 +389,7 @@
                     panel.hidden = true;
                     section.textContent = '';
                     section.classList.add('hidden');
+                    tab.setAttribute('aria-selected', 'false');
                     tab.classList.remove('tab-active');
                 };
             }
@@ -543,8 +595,7 @@
                     }
                     let shell;
                     const showPending = () => {
-                        if (!pane.loaded && !shell) shell = showLoading(pane, initialTask?.title || pane.ref.title ||
-                            document.querySelector('[data-task-list-row="' + CSS.escape(pane.ref.task_id) + '"] .task-list-title')?.textContent);
+                        if (!pane.loaded && !shell) shell = showLoading(pane, initialTask);
                     };
                     const preview = pane.element.querySelector('[data-task-thread-view]');
                     const previewModel = cached || memory
@@ -812,6 +863,11 @@
                     for (const pane of panes.values()) {
                         if (!pane.element.hidden && !visibleIDs.has(pane.ref.task_id)) {
                             window.openVibelyThreadPositions?.remember(pane.element);
+                            // Keep the last selection only for the lifetime of the sidebar row.
+                            // The next pane response still owns the actual destination.
+                            const selected = pane.element.querySelector('[data-composer-server]')?.dataset.currentValue;
+                            const row = selected && taskRow(pane.ref.task_id);
+                            if (row) row._ovTaskServerHint = selected;
                         }
                     }
                     if (changedSelection || restoreViews) {
@@ -903,6 +959,18 @@
                     }
                     suspended = false;
                     return true;
+                },
+                reconnectTask(id) {
+                    const pane = panes.get(id);
+                    if (!pane) return;
+                    if (suspended || pane.element.hidden) {
+                        if (!pane.loaded) return discard(id);
+                        pane.refreshPending = true;
+                    } else if (!pane.loaded) {
+                        // A cold launch offline has no editor yet. Retry just that pane.
+                        load(pane);
+                        layoutLoadingPanel(pane);
+                    }
                 },
                 refreshVisible() {
                     for (const pane of panes.values()) {

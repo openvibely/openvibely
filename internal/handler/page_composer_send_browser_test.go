@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPageComposerSingleSendBrowser(t *testing.T) {
+func TestBrowserFunctional_PageComposerSingleSendBrowser(t *testing.T) {
 	for _, liveFirst := range []bool{true, false} {
 		name := "send-response-first"
 		if liveFirst {

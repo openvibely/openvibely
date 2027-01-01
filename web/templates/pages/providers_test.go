@@ -119,3 +119,37 @@ func TestProviderCardSignOutMenuStates(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderCardBadges(t *testing.T) {
+	for _, tc := range []struct {
+		method                models.AuthMethod
+		guest                 bool
+		visible               int
+		authLabel, countLabel string
+	}{
+		{models.AuthMethodAPIKey, false, 0, "API Key", "0 available models"},
+		{models.AuthMethodOAuth, false, 1, "OAuth", "1 available model"},
+		{models.AuthMethodOAuth, true, 2, "Free guest", "2 available models"},
+	} {
+		t.Run(tc.authLabel, func(t *testing.T) {
+			p := models.ProviderConnection{
+				AuthMethod: tc.method, Guest: tc.guest,
+				Catalog: []models.DiscoveredModel{{Visible: false}},
+			}
+			for range tc.visible {
+				p.Catalog = append(p.Catalog, models.DiscoveredModel{Visible: true})
+			}
+			var out bytes.Buffer
+			require.NoError(t, ProvidersContent([]models.ProviderConnection{p}).Render(t.Context(), &out))
+			_, rest, found := strings.Cut(out.String(), "data-provider-badges")
+			require.True(t, found)
+			badges, _, found := strings.Cut(rest, "</div>")
+			require.True(t, found)
+			require.Contains(t, badges, ">"+tc.authLabel+"</span>")
+			require.Contains(t, badges, ">"+tc.countLabel+"</span>")
+			if tc.guest {
+				require.NotContains(t, badges, ">OAuth</span>")
+			}
+		})
+	}
+}

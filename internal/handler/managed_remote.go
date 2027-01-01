@@ -153,7 +153,7 @@ func (h *Handler) syncManagedRemoteOrg(ctx context.Context, org string) error {
 		// Refresh even without a workspace, so one provisioned after sign-in appears.
 		if cfg.OAuthExpiresAt > 0 && cfg.OAuthExpiresAt <= time.Now().Add(2*time.Minute).UnixMilli() {
 			callCtx, cancel := context.WithTimeout(actorCtx, 20*time.Second)
-			_ = h.refreshCustomCompatibleOAuth(callCtx, cfg, customauth.NewHTTPClient(15*time.Second, false), cfg.OAuthAccessToken)
+			_ = h.refreshCustomCompatibleOAuth(callCtx, cfg, customauth.NewHTTPClient(15*time.Second), cfg.OAuthAccessToken)
 			cancel()
 			// A transient refresh failure must not delete the stable server entry.
 			// Invalid grants mark the credential as needing reauthentication.
@@ -284,7 +284,7 @@ func (h *Handler) managedRemoteHeader(server pages.SavedServer, org string) func
 			return err
 		}
 		if cfg.OAuthExpiresAt > 0 && cfg.OAuthExpiresAt <= time.Now().Add(2*time.Minute).UnixMilli() {
-			if err := h.refreshCustomCompatibleOAuth(ctx, cfg, customauth.NewHTTPClient(15*time.Second, false), cfg.OAuthAccessToken); err != nil {
+			if err := h.refreshCustomCompatibleOAuth(ctx, cfg, customauth.NewHTTPClient(15*time.Second), cfg.OAuthAccessToken); err != nil {
 				return err
 			}
 			cfg, err = h.managedRemoteCredential(ctx, server)
@@ -342,7 +342,7 @@ func (h *Handler) revokeManagedAccount(ctx context.Context, cfg *models.LLMConfi
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	client := h.managedAccountClient
 	if client == nil {
-		client = customauth.NewHTTPClient(15*time.Second, false)
+		client = customauth.NewHTTPClient(15 * time.Second)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

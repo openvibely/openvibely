@@ -13,6 +13,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/repokey"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/stretchr/testify/require"
 )
@@ -39,6 +40,29 @@ func TestGroupSharedProjects(t *testing.T) {
 
 	remoteOnly := groupSharedProjects(nil, servers)
 	require.Equal(t, "Foo remote", remoteOnly[0].Name, "without a local copy the first server's name is used")
+}
+
+func TestGroupSharedProjectsWithIPv6Origins(t *testing.T) {
+	key := func(origin string) string {
+		t.Helper()
+		dir := t.TempDir()
+		runGit(t, dir, "init", "-q")
+		runGit(t, dir, "remote", "add", "origin", origin)
+		return repokey.For("", dir)
+	}
+	local := []models.ProjectAPIItem{
+		{ID: "l1", Name: "App", RepoKey: key("git@[2001:db8::1]:/team/app.git")},
+	}
+	servers := []layout.RemoteServer{{ID: "s1", Name: "Box", Projects: []layout.RemoteProject{
+		{ID: "r-s1-a", Name: "App", RepoKey: key("ssh://git@[2001:db8::1]/team/app.git")},
+		{ID: "r-s1-b", Name: "Other", RepoKey: key("git@[2001:db8::2]:/team/app.git")},
+	}}}
+
+	got := groupSharedProjects(local, servers)
+	require.Len(t, got, 2)
+	require.Equal(t, models.SharedProjectID("2001:db8::1/team/app"), got[0].ID)
+	require.Equal(t, []string{"l1", "r-s1-a"}, sharedMemberIDs(&got[0]))
+	require.Equal(t, []string{"r-s1-b"}, sharedMemberIDs(&got[1]))
 }
 
 func TestTwoClonesOnOneMachineShareATab(t *testing.T) {

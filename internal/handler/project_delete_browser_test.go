@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestProjectCleanupWarningSurvivesRedirectInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectCleanupWarningSurvivesRedirectInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -96,7 +96,7 @@ func TestProjectCleanupWarningSurvivesRedirectInChrome(t *testing.T) {
 	}
 }
 
-func TestProjectDeletionConfirmationAndSuccessfulFlowInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectDeletionConfirmationAndSuccessfulFlowInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

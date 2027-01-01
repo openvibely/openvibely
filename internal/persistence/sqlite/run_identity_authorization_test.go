@@ -35,6 +35,10 @@ func TestBindTaskRechecksRequiredRoleTransactionally(t *testing.T) {
 			actor := models.WithPrincipal(ctx, models.Principal{UserID: "runner", Role: "owner"})
 			var before int
 			require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM project_audit_events WHERE target_id=? AND action='task.run_as'`, task.ID).Scan(&before))
+			moves := []persistence.ActiveLaneTaskMove{{ID: task.ID, ExpectedCategory: task.Category, ExpectedStatus: task.Status}}
+			admissions, err := NewTaskRepo(db, nil).MoveTasksToActiveLane(actor, task.ProjectID, moves, models.StatusPending)
+			require.ErrorContains(t, err, "task not found in project")
+			require.Empty(t, admissions)
 			require.ErrorIs(t, identities.BindTask(actor, task.ID), persistence.ErrProjectDenied)
 			saved, err := identities.TaskUser(ctx, task.ID)
 			require.NoError(t, err)

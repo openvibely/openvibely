@@ -17,8 +17,10 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestProjectQuestionPickerInChrome(t *testing.T) { testProjectQuestionPickerInChrome(t, false) }
-func TestAllProjectsChatQuestionPickerInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectQuestionPickerInChrome(t *testing.T) {
+	testProjectQuestionPickerInChrome(t, false)
+}
+func TestBrowserFunctional_AllProjectsChatQuestionPickerInChrome(t *testing.T) {
 	testProjectQuestionPickerInChrome(t, true)
 }
 func testProjectQuestionPickerInChrome(t *testing.T, all bool) {
@@ -69,7 +71,7 @@ func testProjectQuestionPickerInChrome(t *testing.T, all bool) {
  choices[1].click(); check(!list.classList.contains('hidden'),'picker closed after second selection');
  check(group.querySelectorAll('[data-project-remove]').length===2,'missing selection chips');
  search.value='website';search.dispatchEvent(new Event('input',{bubbles:true}));
- check(choices[0].classList.contains('hidden')&&!choices[1].classList.contains('hidden'),'search failed');
+ check(!choices[0].checkVisibility()&&choices[1].checkVisibility(),'search failed');
  // Escape dismisses results before navigation; outside clicks only dismiss.
  search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
  check(list.classList.contains('hidden'),'Escape did not dismiss project results');

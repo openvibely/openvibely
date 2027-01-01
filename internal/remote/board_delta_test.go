@@ -84,3 +84,10 @@ func TestBoardDeltaConcurrentReaders(t *testing.T) {
 	release()
 	require.Empty(t, cache.reading)
 }
+
+func TestSidebarAndBoardUseSeparateSnapshots(t *testing.T) {
+	board := Read{Store: "Tasks", Method: "ListBoardByProjectWithCategorySorts"}
+	sidebar := board
+	sidebar.Sidebar = true
+	require.NotEqual(t, board.boardKey(), sidebar.boardKey())
+}

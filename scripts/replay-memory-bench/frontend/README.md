@@ -220,8 +220,8 @@ below loads a real task page, uses the production websocket and history endpoint
 and exercises concurrent paging, late results, navigation, and completion:
 
 ```sh
-go test ./internal/handler -run '^TestRunningOutputWindowInChrome$' -count=5 -v > /tmp/running-window.log
-OV_RUNNING_WINDOW_FULL_SEED=1 go test ./internal/handler -run '^TestRunningOutputWindowInChrome$' -count=5 -v > /tmp/running-full-seed.log
+go test ./internal/handler -run '^TestBrowserFunctional_RunningOutputWindowInChrome$' -count=5 -v > /tmp/running-window.log
+OV_RUNNING_WINDOW_FULL_SEED=1 go test ./internal/handler -run '^TestBrowserFunctional_RunningOutputWindowInChrome$' -count=5 -v > /tmp/running-full-seed.log
 ```
 
 The second command is a test-only control: it substitutes the full transcript in

@@ -17,19 +17,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
+func TestBrowserFunctional_SharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
 	for _, page := range []string{"draft", "existing", "remote"} {
 		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
 	}
 }
 
-func TestSharedTabDeletedTaskOnReconnectInChrome(t *testing.T) {
+func TestBrowserFunctional_SharedTabDeletedTaskOnReconnectInChrome(t *testing.T) {
 	for _, page := range []string{"delete-local", "delete-remote", "delete-local-settings", "delete-remote-settings"} {
 		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
 	}
 }
 
-func TestSharedTabDeletedTaskOnReconcileInChrome(t *testing.T) {
+func TestBrowserFunctional_SharedTabDeletedTaskOnReconcileInChrome(t *testing.T) {
 	for _, page := range []string{"delete-local-loss", "delete-remote-loss", "delete-local-loss-settings", "delete-remote-loss-settings", "delete-remote-peer-loss", "delete-remote-peer-loss-settings"} {
 		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
 	}
@@ -243,6 +243,9 @@ func testSharedTabOffline(t *testing.T, page string) {
 				err = target.taskRepo.Delete(ctx, id)
 			} else {
 				_, err = actDeleteTask(target, ctx, TaskRef{TaskID: id})
+				if err == nil {
+					err = target.taskSvc.PurgeTask(ctx, id)
+				}
 			}
 			if err != nil {
 				http.Error(w, err.Error(), 500)

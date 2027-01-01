@@ -340,7 +340,7 @@ func TestAllProjectsTaskCardMutationScope(t *testing.T) {
 			app.ServeHTTP(rec, req)
 			if action == "run" {
 				require.Equal(t, http.StatusNoContent, rec.Code)
-				require.Contains(t, rec.Header().Get("HX-Trigger"), "Task queued to run now")
+				require.NotContains(t, rec.Header().Get("HX-Trigger"), "openvibelyToast")
 				updated, err := stores.Tasks.GetByID(targetOwnerContext(t), task.ID)
 				require.NoError(t, err)
 				require.Equal(t, models.CategoryActive, updated.Category)

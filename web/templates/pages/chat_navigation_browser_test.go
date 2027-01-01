@@ -29,7 +29,7 @@ func TestBrowserFunctional_ChatNavigationStateAndActiveStreamInChrome(t *testing
 		t.Fatalf("read pinned HTMX fixture: %v", err)
 	}
 
-	performanceScripts := `<script src="` + static.URL("task-mentions.js") + `"></script><script src="` + static.URL("chat-input-requests.js") + `"></script><script src="` + static.URL("thread-navigation.js") + `"></script><script src="` + static.URL("chat-virtual-list.js") + `"></script>`
+	performanceScripts := `<script src="` + static.URL("conversation-renderer.js") + `"></script><script src="` + static.URL("task-mentions.js") + `"></script><script src="` + static.URL("chat-input-requests.js") + `"></script><script src="` + static.URL("thread-navigation.js") + `"></script><script src="` + static.URL("chat-virtual-list.js") + `"></script>`
 
 	history := make([]models.Execution, 0, 14)
 	for i := 0; i < 14; i++ {
@@ -140,27 +140,28 @@ window.addEventListener('DOMContentLoaded', function() {
     await reportResult('progress', 'attachment-uploaded');
 
     var draft = document.getElementById('message-input');
-    var draftKey = 'chat-draft-project-browser';
+    var draftKey = 'openvibely-chat-draft-project-browser';
     draft.value = 'still typing';
     draft.dispatchEvent(new Event('input', {bubbles: true}));
-    if (localStorage.getItem(draftKey)) fail('ordinary typing should remain debounced');
+    if (localStorage.getItem('chat-draft-project-browser') !== null || sessionStorage.getItem(draftKey) !== draft.value) fail('typing should save only in this tab');
     draft.dispatchEvent(new Event('blur'));
-    if (localStorage.getItem(draftKey) !== draft.value) fail('blur lost pending text');
-    localStorage.setItem(draftKey, 'other tab');
+    if (sessionStorage.getItem(draftKey) !== draft.value) fail('blur lost pending text');
+    ovThreadDrafts.save(ovThreadDrafts.chat('project-browser'), 'other view');
     draft.dispatchEvent(new Event('blur'));
-    if (localStorage.getItem(draftKey) !== 'other tab') fail('blur overwrote a newer draft without an edit');
+    if (sessionStorage.getItem(draftKey) !== 'other view') fail('blur overwrote a newer draft without an edit');
     // The document paste handler inserts text after the editor receives paste.
     draft.dispatchEvent(new Event('paste', {bubbles: true}));
     draft.value = 'pasted text';
     draft.dispatchEvent(new Event('input', {bubbles: true}));
     await new Promise(function(resolve) { setTimeout(resolve, 0); });
-    if (localStorage.getItem(draftKey) !== draft.value) fail('paste did not save the inserted text');
+    if (sessionStorage.getItem(draftKey) !== draft.value) fail('paste did not save the inserted text');
     draft.dispatchEvent(new Event('paste', {bubbles: true}));
     draft.value = 'accepted';
     draft.dispatchEvent(new Event('input', {bubbles: true}));
-    window.clearChatDraftState();
+    draft.value = '';
+    draft.dispatchEvent(new Event('input', {bubbles:true}));
     await new Promise(function(resolve) { setTimeout(resolve, 0); });
-    if (localStorage.getItem(draftKey) !== null) fail('paste callback resurrected an accepted draft');
+    if (sessionStorage.getItem(draftKey) !== null) fail('paste callback resurrected an accepted draft');
     // The mention handler intercepts paste before it reaches the editor.
     draft.focus();
     var clipboard = new DataTransfer();
@@ -168,7 +169,7 @@ window.addEventListener('DOMContentLoaded', function() {
     clipboard.setData('application/x-openvibely-task-mentions', '[Example](ov://task/project-browser/abc)');
     draft.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: clipboard}));
     if (draft.value !== '[Example](ov://task/abc)') fail('mention paste lost the task reference');
-    if (localStorage.getItem(draftKey) !== draft.value) fail('mention paste did not save immediately');
+    if (sessionStorage.getItem(draftKey) !== draft.value) fail('mention paste did not save immediately');
     draft.value = 'unsent browser draft';
     draft.dispatchEvent(new Event('input', {bubbles: true}));
 
@@ -187,6 +188,7 @@ window.addEventListener('DOMContentLoaded', function() {
     await window.openVibelyNavigate('/chat?project_id=project-browser');
 	    await waitForChat('direct in-app return');
 	    assertComposerState('direct in-app return');
+    if (document.getElementById('message-input') !== draft) fail('direct return replaced the retained editor');
 	    await waitFor(function() { return rawStream() === 'héllo'; }, 'offset-aware direct-return stream catch-up');
     if (streamNode().getAttribute('data-initial-byte-length') !== '6') fail('direct-return stream offset was not advanced to six UTF-8 bytes');
     if (bottomDistance() > 1) fail('direct in-app return did not restore pinned bottom: ' + bottomDistance());
@@ -223,6 +225,8 @@ window.addEventListener('DOMContentLoaded', function() {
 	    await reportResult('progress', 'reading-state=' + JSON.stringify(readingState));
 	    await window.openVibelyNavigate('/other');
 	    await waitForOther();
+	    // A queued scroll from the last wheel gesture can arrive after parking.
+	    readingMessages.dispatchEvent(new Event('scroll'));
 	    var awayReadingState = window.getChatTranscriptScrollState('chat-scroll-project-browser');
 	    if (!awayReadingState || !awayReadingState.userScrolledUp || Math.abs(awayReadingState.scrollTop - 80) > 2) fail('navigation-away capture overwrote reading state: ' + JSON.stringify(awayReadingState));
 	    history.back();
@@ -241,16 +245,27 @@ window.addEventListener('DOMContentLoaded', function() {
     submittedDraft.value = 'submitted browser draft';
     submittedDraft.dispatchEvent(new Event('input', {bubbles: true}));
     var submittedForm = document.getElementById('chat-form');
+    var nested = submittedForm.querySelector('button');
+    nested.dispatchEvent(new CustomEvent('htmx:afterRequest', {bubbles:true, detail:{elt:nested, successful:true, xhr:{responseText:'ok'}}}));
+    if (sessionStorage.getItem(draftKey) !== 'submitted browser draft') fail('nested action cleared the reply');
     // The composer captures the draft on the request before clearing an accepted send.
     var xhr = {status: 200, responseText: '<div>accepted</div>', getResponseHeader: function() { return null; }};
     submittedForm.dispatchEvent(new CustomEvent('htmx:beforeRequest', {bubbles: true, detail: {elt: submittedForm, xhr: xhr}}));
     submittedForm.dispatchEvent(new CustomEvent('htmx:afterRequest', {bubbles: true, detail: {
       elt: submittedForm, successful: true, xhr: xhr
     }}));
-    await wait(600);
-    if (submittedDraft.value !== '' || localStorage.getItem('chat-draft-project-browser') !== null) {
-      fail('successful send did not clear the live draft and cancel its pending debounce');
+    if (submittedDraft.value !== '' || sessionStorage.getItem(draftKey) !== null) {
+      fail('successful send did not clear the live and saved draft');
     }
+
+    submittedDraft.value = 'first reply';
+    submittedDraft.dispatchEvent(new Event('input', {bubbles: true}));
+    var pending = {status: 200, responseText: 'accepted', getResponseHeader: () => null};
+    submittedForm.dispatchEvent(new CustomEvent('htmx:beforeRequest', {detail: {elt: submittedForm, xhr: pending}}));
+    submittedDraft.value = 'newer reply';
+    submittedDraft.dispatchEvent(new Event('input', {bubbles: true}));
+    submittedForm.dispatchEvent(new CustomEvent('htmx:afterRequest', {detail: {elt: submittedForm, successful: true, xhr: pending}}));
+    if (submittedDraft.value !== 'newer reply' || sessionStorage.getItem(draftKey) !== 'newer reply') fail('late send cleared newer edits');
 
     var root = document.getElementById('chat-page-root');
     root.setAttribute('data-test-result', 'pass');

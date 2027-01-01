@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestOrganizationSettingsBrowser(t *testing.T) {
+func TestBrowserFunctional_OrganizationSettingsBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

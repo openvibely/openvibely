@@ -18,13 +18,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTaskProjectReturnIgnoresLateFragmentInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskProjectReturnIgnoresLateFragmentInChrome(t *testing.T) {
 	testTaskProjectReturn(t, "fragment")
 }
-func TestTaskProjectReturnIgnoresLateHTTPFragmentInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskProjectReturnIgnoresLateHTTPFragmentInChrome(t *testing.T) {
 	testTaskProjectReturn(t, "http-fragment")
 }
-func TestTaskProjectReturnIgnoresLatePollInChrome(t *testing.T) { testTaskProjectReturn(t, "poll") }
+func TestBrowserFunctional_TaskProjectReturnIgnoresLatePollInChrome(t *testing.T) {
+	testTaskProjectReturn(t, "poll")
+}
 
 func testTaskProjectReturn(t *testing.T, mode string) {
 	if testing.Short() {
@@ -52,7 +54,9 @@ func testTaskProjectReturn(t *testing.T, mode string) {
 	}
 	current := &models.Execution{ID: "new-followup", TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "CURRENT RUN PROMPT", IsFollowup: true}
 	path := "/tasks/" + task.ID
-	url := path + "?project_id=" + project.ID
+	// A task deep link with a fragment uses standalone page navigation,
+	// which exercises the HTMX refresh rather than a sidebar pane.
+	url := path + "?project_id=" + project.ID + "#thread"
 	runner := fmt.Sprintf(`<script>
 window.addEventListener('DOMContentLoaded',()=>{
 const mode=%q;
@@ -109,7 +113,7 @@ async function until(fn,label){for(let i=0;i<600;i++){if(fn())return;await wait(
  await until(()=>!latest.hidden,'latest message button visible');
  latest.click();
  await until(()=>messages().scrollHeight-messages().scrollTop-messages().clientHeight<20,'following running output');
- sessionStorage.setItem('openvibely.project-location.'+%q, %q);
+ sessionStorage.setItem((window.openVibelyWorkspacePrefix || '')+'openvibely.project-location.'+%q, %q);
  const selector=document.getElementById('project-selector');
  selector.value=%q; selector.dispatchEvent(new Event('change',{bubbles:true}));
  await until(()=>new URL(location.href).searchParams.get('project_id')===%q && view()?.dataset.taskId!==%q,'away');

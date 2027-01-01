@@ -16,7 +16,7 @@ func (h *Handler) authorizeTaskResource(c echo.Context) error {
 	path := c.Path()
 	taskID := ""
 	permission := authz.Edit
-	if c.Request().Method == http.MethodGet || c.Request().Method == http.MethodHead || path == "/tasks/:taskId/changes/live" || path == "/attachments/:id/download" || path == "/tasks/:taskId/subscription" {
+	if c.Request().Method == http.MethodGet || c.Request().Method == http.MethodHead || path == "/tasks/:taskId/changes/live" || path == "/attachments/:id/download" || path == "/tasks/:taskId/subscription" || path == "/tasks/:taskId/pin" || path == "/tasks/:taskId/unpin" {
 		permission = authz.View
 	}
 	switch {

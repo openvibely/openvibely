@@ -97,7 +97,7 @@ func (r *AutomationRepo) ResumeAutomation(ctx context.Context, projectID, automa
 	// Older pauses stranded pending trigger tasks in Backlog. Restore only tasks
 	// bound to the same node as their schedule, without starting them on resume.
 	if _, err := conn.ExecContext(ctx, `UPDATE tasks SET category = 'scheduled', updated_at = CURRENT_TIMESTAMP
-		WHERE project_id = ? AND category = 'backlog' AND status = 'pending' AND id IN (
+		WHERE project_id = ? AND category = 'backlog' AND status = 'pending' AND archived_at IS NULL AND trashed_at IS NULL AND id IN (
 			SELECT s.task_id FROM automation_trigger_owners o
 			JOIN schedules s ON s.id = o.schedule_id
 			JOIN automation_definition_resources r ON r.project_id = o.project_id
@@ -108,6 +108,7 @@ func (r *AutomationRepo) ResumeAutomation(ctx context.Context, projectID, automa
 		return nil, err
 	}
 
+	var reactivated []string
 	admittedTaskIDs := []string{}
 	admittedTaskSet := map[string]bool{}
 	nodesByKey := make(map[string]models.AutomationDraftNode, len(candidate.Nodes))
@@ -240,6 +241,14 @@ func (r *AutomationRepo) ResumeAutomation(ctx context.Context, projectID, automa
 				return nil, err
 			}
 			if affected, _ := result.RowsAffected(); affected == 1 {
+				// Admission to Active restores the task in the same transaction.
+				changed, err := reactivateHiddenTask(ctx, conn, taskID)
+				if err != nil {
+					return nil, err
+				}
+				if changed {
+					reactivated = append(reactivated, taskID)
+				}
 				admittedTaskIDs = append(admittedTaskIDs, taskID)
 				nextOrder++
 			}
@@ -263,7 +272,10 @@ func (r *AutomationRepo) ResumeAutomation(ctx context.Context, projectID, automa
 	finishImmediate()
 
 	admittedTasks := make([]models.Task, 0, len(admittedTaskIDs))
-	taskRepo := NewTaskRepo(r.db, nil)
+	taskRepo := NewTaskRepo(r.db, r.broadcaster)
+	for _, taskID := range reactivated {
+		taskRepo.visibilityChanged(ctx, projectID, taskID)
+	}
 	for _, taskID := range admittedTaskIDs {
 		task, err := taskRepo.GetByID(ctx, taskID)
 		if err != nil {
@@ -372,7 +384,7 @@ func (r *AutomationRepo) SetAutomationLifecycle(ctx context.Context, projectID, 
 		return err
 	}
 	if _, err := conn.ExecContext(ctx, `UPDATE tasks SET category = 'backlog', updated_at = CURRENT_TIMESTAMP
-		WHERE project_id = ? AND status = 'pending' AND (category = 'active' OR (? AND category = 'scheduled'))
+		WHERE project_id = ? AND archived_at IS NULL AND trashed_at IS NULL AND status = 'pending' AND (category = 'active' OR (? AND category = 'scheduled'))
 		  AND (id IN (SELECT resource_id FROM automation_definition_resources
 			WHERE project_id = ? AND automation_id = ? AND version_id = ? AND resource_type = 'task')
 		  OR id IN (SELECT resource.resource_id FROM automation_activity_resources resource
@@ -492,7 +504,8 @@ func (r *AutomationRepo) deleteAutomations(ctx context.Context, projectID string
 		FROM automation_trigger_owners owner
 		JOIN schedules schedule ON schedule.id = owner.schedule_id
 		JOIN tasks task ON task.id = schedule.task_id AND task.project_id = owner.project_id
-		WHERE `+analyticsProjectPredicate(ctx, "owner.project_id", projectID)+` AND owner.automation_id IN (`+placeholders+`)`, args...)
+		WHERE task.archived_at IS NULL AND task.trashed_at IS NULL
+		  AND `+analyticsProjectPredicate(ctx, "owner.project_id", projectID)+` AND owner.automation_id IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return nil, nil, err
 	}

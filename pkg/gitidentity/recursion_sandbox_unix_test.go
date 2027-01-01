@@ -4,7 +4,6 @@ package gitidentity
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,46 +12,32 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 const forkProbe = "probe-fork-limit"
 
-// Invoked before TestMain initializes anything. Apply limits only to this child,
-// then replace it with the wrapper. A limit of one forbids additional forks even
-// when the identity guard is removed. Never lower the parent test runner's limit.
-func runRecursionSandboxHelper() {
-	target := os.Getenv("OV_TEST_RECURSION_EXECUTABLE")
-	if target == "" {
-		return
-	}
-	if os.Geteuid() == 0 {
-		fmt.Fprintln(os.Stderr, "process limits are not enforced for root")
-		os.Exit(124)
-	}
-	if err := unix.Setrlimit(unix.RLIMIT_NPROC, &unix.Rlimit{Cur: 1, Max: 1}); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(124)
-	}
-	if target == forkProbe {
-		// Check the kernel refusal directly. Some shells retry fork until the
-		// sandbox deadline expires, while others exit immediately.
-		pid, err := syscall.ForkExec("/bin/sh", []string{"sh", "-c", "exit 0"}, &syscall.ProcAttr{})
-		if err == syscall.EAGAIN {
-			os.Exit(0)
-		}
-		if err == nil {
-			_, _ = syscall.Wait4(pid, nil, 0, nil)
-		}
-		fmt.Fprintf(os.Stderr, "expected fork refusal, got pid=%d err=%v\n", pid, err)
-		os.Exit(1)
-	}
-	if err := syscall.Exec(target, []string{target, "--version"}, os.Environ()); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(124)
-	}
-}
+// Linux counts threads against RLIMIT_NPROC. Apply the limit in a single-threaded
+// child so the Go runtime cannot race exec by starting another OS thread.
+// Probe fork directly because some shells retry until the deadline expires.
+const recursionSandbox = `
+import errno, os, resource, sys
+
+resource.setrlimit(resource.RLIMIT_NPROC, (1, 1))
+target = sys.argv[1]
+if target != "` + forkProbe + `":
+    os.execv(target, [target, "--version"])
+
+try:
+    pid = os.fork()
+except OSError as err:
+    if err.errno == errno.EAGAIN:
+        sys.exit(0)
+    raise
+if pid == 0:
+    os._exit(0)
+os.waitpid(pid, 0)
+sys.exit("expected fork refusal")
+`
 
 func runIsolatedRecursionCommand(cmd *exec.Cmd) ([]byte, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -80,9 +65,8 @@ func runLimitedWrapper(t *testing.T, target, real string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0])
+	cmd := exec.CommandContext(ctx, "python3", "-I", "-S", "-c", recursionSandbox, target)
 	cmd.Env = []string{
-		"OV_TEST_RECURSION_EXECUTABLE=" + target,
 		"OV_GIT_REAL_EXECUTABLE=" + real,
 		"PATH=" + os.Getenv("PATH"),
 	}

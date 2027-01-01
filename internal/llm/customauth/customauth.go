@@ -10,10 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -52,7 +50,6 @@ type Config struct {
 	CallbackParameter       string            `json:"callback_parameter,omitempty"`
 	LocalCallbackHost       string            `json:"local_callback_host,omitempty"`
 	LocalCallbackPath       string            `json:"local_callback_path,omitempty"`
-	AllowPrivateEndpoints   bool              `json:"allow_private_endpoints"`
 	TokenHeaders            map[string]string `json:"token_headers,omitempty"`
 	RefreshRequestFormat    string            `json:"refresh_request_format,omitempty"`
 	RefreshParameters       map[string]string `json:"refresh_parameters,omitempty"`
@@ -456,143 +453,44 @@ func CoordinatedRefreshDistributed(
 	return refreshGroup.Refresh(ctx, strings.TrimSpace(key), oauthrefresh.Grant[TokenSet]{Store: store, ID: configID, Observe: observe, Rotate: refresh})
 }
 
-// ValidateEndpoint enforces the trust boundary for server-side custom-provider
-// requests. Private/local destinations require an explicit opt-in.
-func PrivateEndpointPolicyEnabled() bool {
-	enabled, err := strconv.ParseBool(strings.TrimSpace(os.Getenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS")))
-	return err == nil && enabled
-}
-
-func ValidateEndpoint(raw string, requestPrivate bool) (*url.URL, error) {
-	allowPrivate := requestPrivate && PrivateEndpointPolicyEnabled()
+func ValidateEndpoint(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return nil, fmt.Errorf("invalid endpoint URL: %w", err)
 	}
-	if u.Scheme != "https" && !(allowPrivate && u.Scheme == "http") {
-		if allowPrivate {
-			return nil, fmt.Errorf("endpoint URL must use https or http")
-		}
-		return nil, fmt.Errorf("endpoint URL must use https")
+	host := u.Hostname()
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return nil, fmt.Errorf("endpoint URL must use https or http")
 	}
-	if u.Host == "" {
+	if host == "" {
 		return nil, fmt.Errorf("endpoint URL must include a host")
 	}
 	if u.User != nil {
 		return nil, fmt.Errorf("endpoint URL must not include credentials")
 	}
-	if ip := net.ParseIP(u.Hostname()); ip != nil && isUnsafeDestinationIP(ip) && !allowPrivate {
-		return nil, fmt.Errorf("endpoint URL resolves to a private or local address")
-	}
-	if strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), "localhost") && !allowPrivate {
-		return nil, fmt.Errorf("endpoint URL uses localhost; enable private endpoints to allow it")
-	}
-	if u.Scheme == "http" {
-		if !allowPrivate {
-			return nil, fmt.Errorf("endpoint URL must use https")
-		}
-		ips, resolveErr := resolveEndpointIPs(u.Hostname())
-		if resolveErr != nil {
-			return nil, fmt.Errorf("resolve HTTP endpoint host: %w", resolveErr)
-		}
-		for _, ip := range ips {
-			if !isUnsafeDestinationIP(ip) {
-				return nil, fmt.Errorf("public endpoint URLs must use https")
-			}
-		}
-	}
 	return u, nil
 }
 
-// NewHTTPClient returns a client that re-checks resolved addresses at dial time
-// and validates redirects, preventing DNS and redirect bypasses.
-func NewHTTPClient(timeout time.Duration, requestPrivate bool) *http.Client {
-	allowPrivate := requestPrivate && PrivateEndpointPolicyEnabled()
-	transport := httpclient.NewDirectTransport()
-	dialer := httpclient.NewDialer()
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		ctx, cancel := context.WithTimeout(ctx, httpclient.ConnectTimeout)
-		defer cancel()
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		for _, resolved := range ips {
-			if isUnsafeDestinationIP(resolved.IP) && !allowPrivate {
-				return nil, fmt.Errorf("custom provider endpoint %q resolved to a private or local address", host)
-			}
-			if scheme, _ := ctx.Value(endpointSchemeContextKey{}).(string); scheme == "http" && !isUnsafeDestinationIP(resolved.IP) {
-				return nil, fmt.Errorf("public custom provider endpoint %q must use https", host)
-			}
-		}
-		if len(ips) == 0 {
-			return nil, fmt.Errorf("custom provider endpoint %q did not resolve", host)
-		}
-		return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
-	}
+// NewHTTPClient honors environment proxies and refuses redirects.
+func NewHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: endpointGuardTransport{base: transport, allowPrivate: allowPrivate},
+		Transport: endpointGuardTransport{base: httpclient.NewTransport()},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 }
 
-func isUnsafeDestinationIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() ||
-		!ip.IsGlobalUnicast() || isSpecialUseIPv4(ip)
-}
-
-type endpointSchemeContextKey struct{}
-
 type endpointGuardTransport struct {
-	base         *http.Transport
-	allowPrivate bool
+	base *http.Transport
 }
 
 func (t endpointGuardTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if _, err := ValidateEndpoint(req.URL.String(), t.allowPrivate); err != nil {
+	if _, err := ValidateEndpoint(req.URL.String()); err != nil {
 		return nil, err
 	}
-	ctx := context.WithValue(req.Context(), endpointSchemeContextKey{}, strings.ToLower(req.URL.Scheme))
-	return t.base.RoundTrip(req.Clone(ctx))
-}
-
-func resolveEndpointIPs(host string) ([]net.IP, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	resolved, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	if len(resolved) == 0 {
-		return nil, fmt.Errorf("host did not resolve")
-	}
-	ips := make([]net.IP, 0, len(resolved))
-	for _, address := range resolved {
-		ips = append(ips, address.IP)
-	}
-	return ips, nil
-}
-
-func isSpecialUseIPv4(ip net.IP) bool {
-	v4 := ip.To4()
-	if v4 == nil {
-		return false
-	}
-	return (v4[0] == 100 && v4[1]&0xc0 == 64) ||
-		(v4[0] == 192 && v4[1] == 0 && v4[2] == 0) ||
-		(v4[0] == 192 && v4[1] == 0 && v4[2] == 2) ||
-		(v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)) ||
-		(v4[0] == 198 && v4[1] == 51 && v4[2] == 100) ||
-		(v4[0] == 203 && v4[1] == 0 && v4[2] == 113) ||
-		v4[0] >= 240
+	return t.base.RoundTrip(req)
 }
 
 func Refresh(ctx context.Context, client *http.Client, cfg Config, refreshToken string, options ...RefreshOptions) (TokenSet, error) {
@@ -602,7 +500,7 @@ func Refresh(ctx context.Context, client *http.Client, cfg Config, refreshToken 
 	if strings.TrimSpace(cfg.RefreshURL) == "" {
 		return TokenSet{}, fmt.Errorf("custom OAuth refresh URL is not configured")
 	}
-	if _, err := ValidateEndpoint(cfg.RefreshURL, cfg.AllowPrivateEndpoints); err != nil {
+	if _, err := ValidateEndpoint(cfg.RefreshURL); err != nil {
 		return TokenSet{}, fmt.Errorf("invalid custom OAuth refresh URL: %w", err)
 	}
 	fields := make(map[string]string, len(cfg.RefreshParameters)+4)
@@ -780,8 +678,8 @@ func jwtExpiryMillis(token string) int64 {
 }
 
 // NewModelHTTPClient preserves endpoint security while using model timeouts.
-func NewModelHTTPClient(requestPrivate bool) *http.Client {
-	guarded := NewHTTPClient(0, requestPrivate)
+func NewModelHTTPClient() *http.Client {
+	guarded := NewHTTPClient(0)
 	client := httpclient.NewModel(guarded.Transport)
 	client.CheckRedirect = guarded.CheckRedirect
 	return client

@@ -2134,6 +2134,22 @@ func TestTaskRepo_UpdateCategory(t *testing.T) {
 	}
 }
 
+func TestTaskRepo_UpdateCategoryCompletionPreservesNewRun(t *testing.T) {
+	repo := NewTaskRepo(testutil.NewTestDB(t), nil)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	task := &models.Task{ProjectID: "default", Title: "Follow-up", Category: models.CategoryActive, Status: models.StatusCompleted, Prompt: "p"}
+	if err := repo.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	completion := persistence.WithTaskVisibilitySelection(ctx, task)
+	if err := repo.UpdateStatus(ctx, task.ID, models.StatusPending); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateCategory(completion, task.ID, models.CategoryCompleted); !errors.Is(err, persistence.ErrTaskEditConflict) {
+		t.Fatalf("expected stale completion to be rejected, got %v", err)
+	}
+}
+
 func TestTaskRepo_CountByProjectAndCategory(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
@@ -5042,7 +5058,7 @@ func TestTaskRepo_ListWithSchedulesByProject_UsesCalendarProjection(t *testing.T
 	}
 
 	withSchedule := byID[scheduledWithSchedule.ID]
-	if withSchedule.Task.ProjectID != "default" || withSchedule.Task.Title != scheduledWithSchedule.Title || withSchedule.Task.Category != models.CategoryActive || withSchedule.Task.Status != models.StatusPending {
+	if withSchedule.Task.ProjectID != "default" || withSchedule.Task.Title != scheduledWithSchedule.Title || withSchedule.Task.Category != models.CategoryScheduled || withSchedule.Task.Status != models.StatusPending {
 		t.Fatalf("calendar task fields changed: %+v", withSchedule.Task)
 	}
 	if withSchedule.AutomationScheduleName != "Automation Node Override" {

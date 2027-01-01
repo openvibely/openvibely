@@ -337,6 +337,7 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 	}
 
 	var runnable []models.Task
+	var restoredIDs []string
 	for _, write := range in.Tasks {
 		taskID := taskIDs[write.NodeKey]
 		category := write.Category
@@ -447,6 +448,13 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 			return nil, nil, fmt.Errorf("loading saved task for node %q: %w", write.NodeKey, err)
 		}
 		if automation.LifecycleState == models.AutomationActive && storedCategory == models.CategoryActive && storedStatus == models.StatusPending && !storedParentID.Valid {
+			restored, err := reactivateHiddenTask(ctx, conn, taskID)
+			if err != nil {
+				return nil, nil, fmt.Errorf("restoring runnable task for node %q: %w", write.NodeKey, err)
+			}
+			if restored {
+				restoredIDs = append(restoredIDs, taskID)
+			}
 			runnable = append(runnable, models.Task{ID: taskID, ProjectID: in.ProjectID, Title: write.Title, Prompt: write.Prompt,
 				Category: storedCategory, Priority: write.Priority, Status: storedStatus, AgentID: write.AgentID, AgentDefinitionID: write.AgentDefinitionID,
 				ChainConfig: chainConfig, CreatedVia: persistence.AutomationCompilerTaskCreatedVia(in.AutomationID, write.NodeKey)})
@@ -619,6 +627,12 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 		return nil, nil, err
 	}
 
+	if len(restoredIDs) > 0 {
+		notifier := NewTaskRepo(r.db, r.broadcaster)
+		for _, id := range restoredIDs {
+			notifier.visibilityChanged(ctx, in.ProjectID, id)
+		}
+	}
 	r.PublishInvalidation(events.AutomationDefinitionUpdated, in.ProjectID, models.AutomationBinding{AutomationID: in.AutomationID, VersionID: in.GraphID})
 	return definition, runnable, nil
 }

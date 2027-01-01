@@ -106,6 +106,14 @@ func (r *TaskRepo) ActivateAutomationChainedTask(ctx context.Context, parent mod
 	if affected, _ := result.RowsAffected(); affected != 1 {
 		return nil, nil, false, errors.New("automation chain child is unavailable")
 	}
+	activate := admitted && effectiveCategory == models.CategoryActive
+	var restored bool
+	if activate {
+		restored, err = reactivateHiddenTask(ctx, conn, child.ID)
+		if err != nil {
+			return nil, nil, false, err
+		}
+	}
 	workItem, activity, err := recordProjectionEventWithExecutor(ctx, conn, event)
 	if err != nil {
 		return nil, nil, false, err
@@ -115,6 +123,12 @@ func (r *TaskRepo) ActivateAutomationChainedTask(ctx context.Context, parent mod
 	}
 	child.Status = models.StatusPending
 	child.Category = effectiveCategory
+	if activate {
+		child.ArchivedAt, child.TrashedAt = nil, nil
+	}
+	if restored {
+		r.visibilityChanged(ctx, child.ProjectID, child.ID)
+	}
 	if r.broadcaster != nil {
 		if previousStatus != models.StatusPending {
 			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskStatusChanged, ProjectID: child.ProjectID, TaskID: child.ID,
@@ -139,7 +153,8 @@ func (r *TaskRepo) ConfirmAutomationChainedTaskAdmission(ctx context.Context, pr
 	}
 	var admitted int
 	err := r.db.QueryRowContext(ctx, `SELECT CASE WHEN a.lifecycle_state = 'active'
-		AND a.published_version_id = ? AND t.category = 'active' AND t.status = 'pending' THEN 1 ELSE 0 END
+		AND a.published_version_id = ? AND t.category = 'active' AND t.status = 'pending'
+		AND t.archived_at IS NULL AND t.trashed_at IS NULL THEN 1 ELSE 0 END
 		FROM automations a
 		JOIN automation_definition_resources resource ON resource.project_id = a.project_id
 			AND resource.automation_id = a.id AND resource.version_id = a.published_version_id

@@ -146,7 +146,7 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 			return
 		}
 		if cfg.IsManagedGuest() {
-			fresh, err := managedinference.EnsureGuest(work, h.llmConfigRepo, *cfg, llmcustomauth.NewHTTPClient(10*time.Second, false))
+			fresh, err := managedinference.EnsureGuest(work, h.llmConfigRepo, *cfg, llmcustomauth.NewHTTPClient(10*time.Second))
 			if err != nil {
 				_ = recordFailure(err.Error(), cfg.DiscoveryFingerprint())
 				return
@@ -195,14 +195,9 @@ func providerDiscoveryConfig(cfg models.LLMConfig) models.LLMConfig {
 }
 
 func (h *Handler) fetchProviderCatalog(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
-	private := cfg.Provider == models.ProviderOllama || openAICompatiblePresetUsesPrivateEndpoints(cfg.PresetSlug)
-	auth, parseErr := llmcustomauth.ParseConfig(cfg.CustomAuthConfigJSON)
-	if parseErr == nil {
-		private = private || auth.AllowPrivateEndpoints
-	}
 	fetch := h.providerCatalogFetch
 	if fetch == nil {
-		client := llmcustomauth.NewHTTPClient(25*time.Second, private)
+		client := llmcustomauth.NewHTTPClient(25 * time.Second)
 		if cfg.IsManagedGuest() {
 			client = managedinference.GuestHTTPClient(client, h.llmConfigRepo, cfg)
 		}
@@ -303,7 +298,7 @@ func newProviderConfig(c echo.Context) (*models.LLMConfig, error) {
 				endpoint = "http://localhost:8000/v1"
 			}
 		}
-		if _, err := llmcustomauth.ValidateEndpoint(endpoint, true); err != nil {
+		if _, err := llmcustomauth.ValidateEndpoint(endpoint); err != nil {
 			return nil, echo.NewHTTPError(400, err.Error())
 		}
 		cfg.Model = "pending-discovery"
@@ -311,7 +306,6 @@ func newProviderConfig(c echo.Context) (*models.LLMConfig, error) {
 		cfg.BaseURL = endpoint
 		cfg.PresetSlug = kind
 		cfg.Transport = "chat_completions"
-		cfg.CustomAuthConfigJSON = llmcustomauth.MarshalConfig(llmcustomauth.Config{AllowPrivateEndpoints: true})
 		if kind == "ollama" {
 			cfg.Provider = models.ProviderOllama
 			cfg.OllamaBaseURL = endpoint

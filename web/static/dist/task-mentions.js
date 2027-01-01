@@ -1,3 +1,40 @@
+// Shared by ov-editor and server moves that arrive before an editor mounts.
+// Keep the existing task map and session keys. An empty string records a clear.
+window.ovThreadDrafts = {
+    task(id) { return id ? 'task-thread-draft-' + id : ''; },
+    chat(project) { return project ? 'chat-draft-' + project : ''; },
+    storageKey(key) { return (window.openVibelyWorkspacePrefix || '') + 'openvibely-' + key; },
+    read(key) {
+        if (!key) return;
+        const drafts = window._taskThreadDrafts ||= {};
+        if (drafts[key] === undefined) {
+            try {
+                const saved = sessionStorage.getItem(this.storageKey(key));
+                if (saved !== null) drafts[key] = saved;
+            } catch (_) { /* In-memory edits still work without session storage. */ }
+        }
+        return drafts[key];
+    },
+    save(key, text) {
+        if (!key) return false;
+        const drafts = window._taskThreadDrafts ||= {};
+        drafts[key] = text;
+        try {
+            if (text) sessionStorage.setItem(this.storageKey(key), text);
+            else sessionStorage.removeItem(this.storageKey(key));
+            return true;
+        } catch (_) { return false; }
+    },
+    // Retire a moved reply only after its destination was persisted.
+    removeIfUnchanged(key, ...expected) {
+        if (!key || !expected.includes(this.read(key))) return;
+        try {
+            sessionStorage.removeItem(this.storageKey(key));
+            delete window._taskThreadDrafts[key];
+        } catch (_) { /* Keep the source if storage is unavailable. */ }
+    }
+};
+
 // The editable DOM is the draft. Serialize badges only at text boundaries.
 // Keep the grammar in sync with internal/taskmention.
 (() => {
@@ -108,15 +145,21 @@
 
     // Native undo cannot replay DOM replacements such as inserting a badge.
     const histories = new WeakMap();
-    function remember(input, type, caret) {
+    const pendingEdits = new WeakMap();
+    function snapshot(input, type) {
+        const caret = input.selectionStart;
+        const merge = type === 'insertText' && histories.get(input)?.typingAt === caret && caret === input.selectionEnd;
+        return {value:input.value, caret, type, merge};
+    }
+    function remember(input, state) {
+        pendingEdits.delete(input);
         let history = histories.get(input);
         if (!history) {
             history = {undo: [], redo: []};
             histories.set(input, history);
         }
-        const merge = type === 'insertText' && history.typingAt === caret && input.selectionStart === input.selectionEnd;
-        if (!merge) {
-            history.undo.push({value:input.value, caret});
+        if (!state.merge) {
+            history.undo.push({value:state.value, caret:state.caret});
             if (history.undo.length > 100) history.undo.shift();
         }
         history.redo.length = 0;
@@ -131,6 +174,7 @@
     function restore(event, input, redo) {
         const history = histories.get(input);
         if (!input) return;
+        pendingEdits.delete(input);
         if (!history || input.disabled) { event.preventDefault(); return; }
         const from = redo ? history.redo : history.undo;
         event.preventDefault();
@@ -156,11 +200,19 @@
         if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
             restore(event, input, event.inputType === 'historyRedo');
         } else {
-            remember(input, event.inputType, input.selectionStart);
+            // Boundary deletions can emit beforeinput without any input.
+            // Keep redo and typing history intact until the value actually changes.
+            pendingEdits.set(input, snapshot(input, event.inputType));
         }
     });
     document.addEventListener('input', event => {
         const input = event.target;
+        const pending = pendingEdits.get(input);
+        pendingEdits.delete(input);
+        if (pending && pending.type === event.inputType) {
+            if (pending.value === input.value) return;
+            remember(input, pending);
+        }
         const history = histories.get(input);
         if (!history) return;
         // Sends, history recall and draft replacement start a new editing session.
@@ -172,7 +224,7 @@
     }, true);
 
     function replace(input, start, end, text) {
-        remember(input, 'replace', input.selectionStart);
+        remember(input, snapshot(input, 'replace'));
         input.setRangeText(text, start, end);
         input.dispatchEvent(new Event('input', {bubbles:true}));
         focus(input, start + text.length);
@@ -237,6 +289,7 @@
         get value() { return serialize(this); }
         set value(text) {
             text = String(text).replace(/\r\n?/g, '\n');
+            pendingEdits.delete(this);
             if (!histories.get(this)?.editing) histories.delete(this);
             render(this, text, editorRefs(this, text));
             this.setSelectionRange(text.length, text.length);
@@ -398,7 +451,7 @@
         search.placeholder = people ? 'Search people and tasks' : 'Search Tasks';
         root.querySelector('label').textContent = search.placeholder;
         dialog.setAttribute('aria-label', people ? 'Mention a person or link a task' : 'Select Task');
-        search.value = '';
+        const ui = picker.searchable(root);
         results.replaceChildren();
         const events = new AbortController();
         const observer = new ResizeObserver(() => {
@@ -457,10 +510,12 @@
             results.inert = false;
             if (!dialog.open) return;
             results.scrollTo(0, 0);
-            const rows = Array.from(results.querySelectorAll('[data-searchable-selector-option]'));
-            const query = search.value.trim().toLowerCase();
-            const exact = query && (rows.find(row => row.dataset.mentionUsername?.toLowerCase() === query.replace(/^@/, '')) ||
-                rows.find(row => row.querySelector('.truncate')?.textContent.trim().toLowerCase() === query));
+            const rows = ui.items();
+            const query = search.value.trim();
+            const username = window.ovMenuController.searchPattern(query.replace(/^@/, ''), true);
+            const title = window.ovMenuController.searchPattern(query, true);
+            const exact = query && (rows.find(row => row.dataset.mentionUsername && username.test(row.dataset.mentionUsername)) ||
+                rows.find(row => title.test(row.querySelector('.truncate')?.textContent.trim() ?? '')));
             if (pendingKey) (exact || rows[0])?.click();
             else if (pasted && exact && !exact.dataset.mentionUsername && rows.length === 1) exact.click();
             else if (exact) {
@@ -488,7 +543,7 @@
             finish(link(row.querySelector('.truncate').textContent, id, input.dataset.mentionProject === owner ? null : owner));
         }, {signal:events.signal});
         search.addEventListener('keydown', event => {
-            if (event.isComposing) return;
+            if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
             if ((event.key === 'Enter' || event.key === 'Tab') && (results.inert || !results.childElementCount)) {
                 event.preventDefault();
                 // A single matching row in the complete task menu can be picked
@@ -517,7 +572,7 @@
             if (!dialog.open) finish();
         });
         visibility.observe(dialog, {attributes:true, attributeFilter:['open']});
-        root.querySelector('[data-searchable-selector-trigger]').click();
+        picker.open(root);
     }
 
     const rawID = id => id.replace(/^r-[0-9a-f]{16}-/, '');
@@ -636,14 +691,21 @@
         event.clipboardData.setData('text/plain', plain ? plain.textContent : sel.toString());
         // The copy event can target the body. Resolve the selection before losing its pane context.
         const project = originProject(range.commonAncestorContainer);
+        const unavailable = [];
         if (project) {
             for (const button of fragment.querySelectorAll(badge)) {
                 const owner = sourceProject(project, button.dataset.originProject, button.dataset.taskMention);
-                if (!owner) return;
+                if (!owner) {
+                    // Only this badge loses its link. Its text stays and the other badges keep theirs.
+                    unavailable.push(button.textContent);
+                    button.replaceWith(button.textContent);
+                    continue;
+                }
                 button.dataset.originProject = owner;
                 button.dataset.taskMention = rawID(button.dataset.taskMention);
             }
         }
+        if (unavailable.length) window.showToast?.(`${unavailable.map(name => '@' + name).join(', ')} could not be kept in the clipboard because its computer is unavailable.`, 'error');
         event.clipboardData.setData(clipboardType, serialize(fragment));
         if (cursor) replace(input, ...cursor, '');
     }
@@ -673,8 +735,6 @@
         }
         if (pasted !== null) {
             replace(input, input.selectionStart, input.selectionEnd, pasted);
-            // Capture stopped the paste before Chat's own listener could save it.
-            input._flushPendingDraft?.();
         }
     }, true);
     document.addEventListener('click', event => {

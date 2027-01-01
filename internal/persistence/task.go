@@ -101,6 +101,7 @@ type ProjectedTaskCategoryChange struct {
 // TaskReference is the compact task projection used by machine-facing reference
 // lookup. It deliberately omits detail-only task payloads.
 type TaskReference struct {
+	RestoredActive           bool
 	ID                       string
 	ProjectID                string
 	Title                    string
@@ -203,4 +204,16 @@ type TaskWithSchedule struct {
 	Task                   models.Task
 	Schedule               *models.Schedule
 	AutomationScheduleName string
+}
+
+type visibilitySelectionKey struct{}
+
+// WithTaskVisibilitySelection fences a change against the caller's observed state.
+func WithTaskVisibilitySelection(ctx context.Context, task *models.Task) context.Context {
+	return context.WithValue(ctx, visibilitySelectionKey{}, *task)
+}
+
+func TaskVisibilitySelection(ctx context.Context) (models.Task, bool) {
+	task, ok := ctx.Value(visibilitySelectionKey{}).(models.Task)
+	return task, ok
 }

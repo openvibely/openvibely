@@ -178,7 +178,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   /* sRGB equivalent of the light theme's base-300 color for older WebKit. */
   [data-theme="light"] #desktop-project-titlebar { background-color: #E8E8E8; }
   #desktop-project-titlebar button, #desktop-project-titlebar [data-project-selector], #desktop-project-titlebar dialog { --wails-draggable: no-drag; }
-  #desktop-project-titlebar button:focus-visible:not([role="tab"]) { outline: 1px solid oklch(var(--bc) / .5); outline-offset: -2px; }
+  #desktop-project-titlebar button:focus-visible:not([role="tab"], .ov-menu-option) { outline: 1px solid oklch(var(--bc) / .5); outline-offset: -2px; }
   /* The project selector already communicates focus through its hover/open surface. */
   #desktop-project-titlebar #project-selector-trigger:focus-visible { outline: none; }
   #desktop-project-titlebar :is([data-project-tab],[data-workspace-tab]):focus-visible { outline: none; }
@@ -347,7 +347,11 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    });
    var tabFor = window.openVibelyProjectTab, pageFor = window.openVibelyProjectPage;
    var recoveredTabs = (window.openVibelyRecoveredProjectPreferences || {}).pinned_project_ids;
-   function has(id) { return Array.from(select.options).some(function(option) { return option.value === id; }); }
+   function has(id) {
+    // Keep the current page and its edits until the user leaves the project.
+    return Array.from(select.options).some(option => option.value === id &&
+     (!option.hasAttribute('data-retained-project') || (option.selected && workspaceTabs.selectedProject === id)));
+   }
    // A partial selector cannot tell us which saved tabs have been closed.
    const pendingPins = document.getElementById('workspace-pending-pins');
    let catalogPending = !!pendingPins;
@@ -370,7 +374,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    }
    const available = availability && reconcilePins(availability);
    function shown() { return ids.filter(has); }
- var workspaceTabs = window.openVibelyInstallWorkspaceTabs({available:available, list:list, tabTooltip:tabTooltip, select:select, add:add, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
+ var workspaceTabs = window.openVibelyInstallWorkspaceTabs({available:available, shown:shown, list:list, tabTooltip:tabTooltip, select:select, add:add, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
  var closedActive = "";
  var pendingCloses = new Set();
    function saveTabs() {
@@ -405,7 +409,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
      close.disabled = shown().length <= 1 || pendingCloses.has(close.dataset.closeProject) || close.dataset.closeProject === tabFor(window.openVibelyProtectedProjectID);
     });
     if (workspaceTabs) workspaceTabs.sync(!taskTab);
-    var activeTab = list.querySelector('[aria-selected="true"]');
+    var activeTab = list.querySelector('[role="tab"][aria-selected="true"]');
     if (activeTab) window.openVibelyScrollIntoPanel(activeTab, {container: list});
    }
    var pendingTabRender = false;
@@ -416,17 +420,17 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     pendingTabRender = false;
     var grouped = Array.from(new Set(ids.map(tabFor)));
     if (!catalogPending && JSON.stringify(grouped) !== JSON.stringify(ids)) { ids = grouped; saveTabs(); }
-    var selectorInStrip = add.parentNode === list;
-    list.replaceChildren();
+    // Detaching a modal dialog drops its focus and removes it from the top layer.
+    const anchor = add.parentNode === list ? add : null;
+    list.querySelectorAll(':scope > .desktop-project-tab').forEach(tab => tab.remove());
     shown().forEach(function(id) {
      var option = Array.from(select.options).find(function(option) { return option.value === id; });
      var wrapper = document.createElement('div'); wrapper.className = 'desktop-project-tab';
      var tab = document.createElement('button'); tab.type = 'button'; tab.setAttribute('role', 'tab'); tab.dataset.projectTab = id; tab.textContent = option.textContent.trim();
      var close = document.createElement('button'); close.type = 'button'; close.dataset.closeProject = id; close.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6m0-6-6 6"/></svg>'; close.setAttribute('aria-label', 'Close project tab: ' + tab.textContent);
      close.disabled = shown().length <= 1 || pendingCloses.has(close.dataset.closeProject) || close.dataset.closeProject === tabFor(window.openVibelyProtectedProjectID);
-     wrapper.append(tab, close); list.append(wrapper);
+     wrapper.append(tab, close); list.insertBefore(wrapper, anchor);
     });
-    if (selectorInStrip) list.append(add);
     if (workspaceTabs) workspaceTabs.decorate();
     sync();
    }
@@ -650,13 +654,13 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
       if (!switchProject(next, request) || !request.navigation || !await request.navigation) return;
       if (tabFor(select.value) !== next) return;
      }
-     // Navigation may have allowed other tab changes while this close was pending.
+     // Switching away may already have hidden the disconnected tab.
      index = ids.indexOf(closingID);
-     if (index < 0 || shown().length <= 1) return;
+     if (index < 0 || !shown().some(id => id !== closingID)) return;
      // Closing another background tab must not repin the sidebar project.
      if (closingID === tabFor(select.value)) closedActive = closingID;
      ids.splice(index, 1); render(); saveTabs();
-     var focus = list.querySelector('[aria-selected="true"]') || list.querySelector('[data-project-tab]') || add;
+     var focus = list.querySelector('[role="tab"][aria-selected="true"]') || list.querySelector('[data-project-tab]') || add;
      focus.focus({preventScroll: true});
      window.openVibelyScrollIntoPanel(focus, {container: list});
     } finally {
@@ -707,6 +711,12 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     event.preventDefault();
     index = (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
     workspaceTabs.activateTab(tabs[index]);
+   });
+   window.addEventListener('openvibely-task-tab-selection', function() {
+    const retained = select.querySelector('[data-retained-project]');
+    if (!retained || !ids.includes(retained.value)) return;
+    const tab = list.querySelector('[data-project-tab="' + CSS.escape(retained.value) + '"]');
+    if (!!tab !== has(retained.value)) render();
    });
    window.openVibelyProjectTabsSync = sync;
    window.openVibelyProjectTabsRender = render;

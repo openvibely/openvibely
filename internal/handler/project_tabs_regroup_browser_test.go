@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestProjectTabsRegroupWhileServerModalOpen(t *testing.T) {
+func TestBrowserFunctional_ProjectTabsRegroupWhileServerModalOpen(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -131,10 +131,11 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
      if(filterBy('Box')!==2) throw Error('missing original server search matches');
      row.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
      const hoverTitle=()=>document.querySelector('.task-list-hovercard:not([hidden]) strong')?.textContent;
-     await waitFor(()=>hoverTitle()?.endsWith(' · Box'));
+     const hoverSource=()=>document.querySelector('.task-list-hovercard:not([hidden]) .task-list-hovercard-meta-right span')?.textContent;
+     await waitFor(()=>hoverTitle()==='Remote task' && hoverSource()==='Box');
      document.body.dispatchEvent(new CustomEvent('servers-saved',{bubbles:true}));
      if(matches()!==0) throw Error('active search retained old server matches');
-     if(hoverTitle() && !hoverTitle().endsWith(' · Mac Mini')) throw Error('stale open hover title');
+     if(hoverSource() && hoverSource()!=='Mac Mini') throw Error('stale open hover source');
      function checkRename(){
        if(filterBy('Mac Mini')!==2 || filterBy('Box')!==0) throw Error('stale server search results');
        filterBy('');
@@ -146,7 +147,7 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
      checkRename();
      document.getElementById('task-list-groups').dispatchEvent(new MouseEvent('mouseleave'));
      row.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
-     await waitFor(()=>hoverTitle()?.endsWith(' · Mac Mini'));
+     await waitFor(()=>hoverTitle()==='Remote task' && hoverSource()==='Mac Mini');
      auto.remove();
      await fetch('/edit-other',{method:'POST'});
      await waitFor(()=>hasCard('Edited task'));
@@ -307,7 +308,8 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 			require.NotNil(t, remaining)
 			require.Equal(t, models.StatusCancelled, remaining.Status)
 		} else {
-			require.Nil(t, remaining, "bulk delete missed the local task")
+			require.NotNil(t, remaining)
+			require.NotNil(t, remaining.TrashedAt, "bulk delete missed the local task")
 		}
 		remaining, err = owner.taskRepo.GetByID(testOrgContext(t), remoteTask.ID)
 		require.NoError(t, err)
@@ -318,7 +320,8 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 			require.NotNil(t, remaining)
 			require.Equal(t, models.StatusCancelled, remaining.Status)
 		} else {
-			require.Nil(t, remaining, "bulk delete missed the remote task")
+			require.NotNil(t, remaining)
+			require.NotNil(t, remaining.TrashedAt, "bulk delete missed the remote task")
 		}
 	case <-time.After(50 * time.Second):
 		t.Fatal("browser timed out")

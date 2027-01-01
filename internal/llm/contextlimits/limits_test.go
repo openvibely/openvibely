@@ -120,6 +120,31 @@ func TestResolveCompatiblePreservesOutputForLargerWindows(t *testing.T) {
 	}
 }
 
+func TestHostedOutputBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name                               string
+		window, reported, configured, want int
+	}{
+		{"automatic", 1048576, 65536, 0, 65536},
+		{"user limit", 1048576, 65536, 32768, 32768},
+		{"hosted ceiling", 1048576, 8192, 65536, 8192},
+		{"unknown limit", 1048576, 0, 0, 16384},
+		{"output equals context", 65536, 65536, 0, 16384},
+		{"small window", 8192, 65536, 0, 2048},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Resolve(models.LLMConfig{
+				Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely",
+				ProviderContextWindow: tc.window, ProviderMaxOutputTokens: tc.reported,
+				DefaultMaxTokens: tc.configured,
+			})
+			if got.EffectiveOutputCap != tc.want {
+				t.Fatalf("output = %d, want %d", got.EffectiveOutputCap, tc.want)
+			}
+		})
+	}
+}
+
 func TestOllamaUsesDiscoveredAllocation(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string

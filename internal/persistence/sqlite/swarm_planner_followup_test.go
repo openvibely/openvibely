@@ -19,6 +19,8 @@ func TestPreparePlannerFollowupRollsBackBothTasks(t *testing.T) {
 			require.NoError(t, tasks.Create(owner, &parent))
 			child := models.Task{ProjectID: "default", Title: "Child", Priority: 2, Category: models.CategoryCompleted, Status: models.StatusCompleted, SwarmRole: role, ParentTaskID: &parent.ID}
 			require.NoError(t, tasks.Create(owner, &child))
+			_, err := db.Exec(`UPDATE tasks SET archived_at=CURRENT_TIMESTAMP,trashed_at=CURRENT_TIMESTAMP WHERE id IN (?,?)`, parent.ID, child.ID)
+			require.NoError(t, err)
 			p, err := tasks.GetByID(ctx, parent.ID)
 			require.NoError(t, err)
 			c, err := tasks.GetByID(ctx, child.ID)
@@ -63,6 +65,8 @@ func TestPreparePlannerFollowupRollsBackBothTasks(t *testing.T) {
 			require.NoError(t, err)
 			savedChild, err := tasks.GetByID(ctx, c.ID)
 			require.NoError(t, err)
+			require.False(t, savedParent.Hidden())
+			require.False(t, savedChild.Hidden())
 			require.Equal(t, models.StatusRunning, savedParent.Status)
 			require.Equal(t, models.CategoryActive, savedParent.Category)
 			require.Equal(t, next.Prompt, savedChild.Prompt)

@@ -18,7 +18,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestAgentEditModalIgnoresOutOfOrderLifecycleResponsesInChrome(t *testing.T) {
+func TestBrowserFunctional_AgentEditModalIgnoresOutOfOrderLifecycleResponsesInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

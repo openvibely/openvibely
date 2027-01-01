@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestProjectRelatedModalClosePositionStaysStationaryInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectRelatedModalClosePositionStaysStationaryInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -161,7 +161,7 @@ func TestProjectRelatedModalClosePositionStaysStationaryInChrome(t *testing.T) {
 	}
 }
 
-func TestProjectSelectorSearchesOnProductionRenderedPageInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectSelectorSearchesOnProductionRenderedPageInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -218,6 +218,17 @@ func TestProjectSelectorSearchesOnProductionRenderedPageInChrome(t *testing.T) {
 			if (visible.length !== 1) fail('production project search painted ' + visible.length + ' rows instead of the sole match: query=' + JSON.stringify(search.value) + ', options=' + optionStates());
 			if (visible[0].dataset.projectName !== 'Swarm Workspace') fail('production project search did not paint only Swarm Workspace: ' + visible.map(function(option) { return option.dataset.projectName; }).join(','));
 			if (visible.some(function(option) { return option.dataset.projectName === 'Unrelated Workspace'; })) fail('production project search retained an unrelated row');
+			visible[0].focus();
+			await new Promise(function(resolve, reject) {
+				const timeout = setTimeout(() => reject(new Error('project catalog did not refresh')), 5000);
+				window.addEventListener('openvibely-project-catalog-updated', () => { clearTimeout(timeout); resolve(); }, {once:true});
+				window.dispatchEvent(new Event('openvibely-servers-changed'));
+			});
+			const refreshed = visibleOptions();
+			if (!dialog.matches(':modal') || search.value !== 'swarm' || refreshed.length !== 1 || refreshed[0] === visible[0] ||
+				refreshed[0].dataset.projectId !== visible[0].dataset.projectId || document.activeElement !== refreshed[0] ||
+				!refreshed[0].hasAttribute('data-selector-active')) fail('project catalog refresh lost the modal, query or focused result');
+			search.focus();
 			search.value = '';
 			search.dispatchEvent(new Event('input', {bubbles:true}));
 			await new Promise(function(resolve) { requestAnimationFrame(resolve); });

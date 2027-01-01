@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAllProjectsOwnershipInChrome(t *testing.T) {
+func TestBrowserFunctional_AllProjectsOwnershipInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -35,7 +35,13 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
 		require.NoError(t, stores.Agents.Create(testOrgContext(t), &models.Agent{Name: p.Name + " agent", Scope: models.AgentScopeProject, ProjectID: p.ID, Key: p.ID + "-review", Model: "inherit", Enabled: true, SelectableAsPrimary: true, SystemPrompt: p.Name + " prompt"}))
 		writeAgentOwnedSkillForTest(t, filepath.Join(p.RepoPath, ".openvibely"), p.ID+"-review", "owned-review", p.Name+" owned skill", p.Name+" skill body")
 		writeStandaloneSkillWithBody(t, filepath.Join(p.RepoPath, ".openvibely"), "same-skill", "Same skill", "Same description", "project", p.Name+" body")
-		require.NoError(t, stores.Webhooks.Create(testOrgContext(t), &models.WebhookEndpoint{ProjectID: p.ID, Name: p.Name + " webhook", Enabled: true, DefaultPriority: 2, SystemInstructions: "Preserve this instruction"}))
+		hook := &models.WebhookEndpoint{ProjectID: p.ID, Name: p.Name + " webhook", Enabled: true, DefaultPriority: 2, SystemInstructions: "Preserve this instruction"}
+		if p == a {
+			old := "https://github.com/team/old"
+			hook.GitAutoAction, hook.MergeTargetBranch = models.GitCreatePR, "develop"
+			hook.TaskDefaults.AutoPRTargetURL = &old
+		}
+		require.NoError(t, stores.Webhooks.Create(testOrgContext(t), hook))
 	}
 	require.NoError(t, stores.Agents.Create(testOrgContext(t), &models.Agent{Name: "Shared webhook agent", Scope: models.AgentScopeGlobal, Key: "shared-webhook-agent", Model: "inherit", Enabled: true, SelectableAsPrimary: true, SystemPrompt: "Shared"}))
 	runner := `<script>(async function(){
@@ -76,6 +82,7 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  }
  openWebhookCreateModal();
  const ownerChoice=document.getElementById('webhook_project_owner');
+ assert(document.getElementById('webhook_auto_pr_target').value==='inherit','new webhook must inherit project PR target');
  assert(!document.getElementById('webhook_agent_list').textContent.includes('Owner Alpha agent')&&!document.getElementById('webhook_agent_list').textContent.includes('Owner Beta agent'),'unassigned webhook offers project Agents');
  const switchProject=id=>{
   ownerChoice.value=id;ownerChoice.dispatchEvent(new Event('change',{bubbles:true}));
@@ -114,6 +121,8 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
   assert(document.getElementById('webhook_secret_display').type==='password','unmasked webhook secret');
   return document.getElementById('webhook_form');
  };
+ const originalGitFetch=window.fetch;
+ window.fetch=(url,...args)=>String(url).startsWith('/api/tasks/git-targets?')?Promise.resolve(Response.json({repositories:[{url:'https://github.com/me/fork',name:'me/fork'},{url:'https://github.com/team/repo',name:'team/repo',upstream:true}],project_default:'https://github.com/me/fork',default_branch:'main'})):originalGitFetch(url,...args);
  const webhook=await editWebhook();
  await wait(()=>document.getElementById('webhook_agent_list').textContent.includes('Owner Alpha agent'));
  const selectedAgent=selectAgent('Owner Alpha agent');
@@ -145,8 +154,30 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  webhook.querySelector('details').open=true;
  const mode=webhook.elements.swarm_mode;
  if(!mode.checked)mode.click();
-
- tab('git');pick('git_auto_action','create_pr');pick('git_auto_trigger','goal_achieved');
+ tab('git');
+ if(webhook.elements.git_auto_action.value==='create_pr'){
+  const repoLabel=()=>webhook.querySelector('[data-detail-property=auto_pr_target] [data-property-label]').textContent;
+  if(webhook.elements.auto_pr_target.value==='upstream'){
+   await wait(()=>repoLabel()==='team/old' && document.querySelector('#webhook-picker [data-value=upstream]').textContent==='team/repo');
+   assert(new FormData(webhook).get('auto_pr_target')==='upstream','lookup changed saved upstream');
+   pick('auto_pr_target','upstream');
+   assert(repoLabel()==='team/repo' && new FormData(webhook).get('auto_pr_target')==='upstream:team/repo','failed to reselect renamed upstream');
+  }else await wait(()=>repoLabel()==='me/fork');
+  assert(webhook.querySelector('[data-detail-property=merge_target_branch] [data-property-label]').textContent==='develop','saved branch missing');
+  pick('git_auto_action','off');
+ }
+ pick('git_auto_action','create_pr');pick('git_auto_trigger','goal_achieved');
+ const repository=webhook.querySelector('[data-detail-property=auto_pr_target]');
+ assert(!repository.hidden,'Create PR must show repository picker');
+ await wait(()=>repository.querySelector('[data-property-label]').textContent==='me/fork');
+ assert(webhook.querySelector('[data-detail-property=merge_target_branch] [data-property-label]').textContent==='main','missing default PR branch');
+ pick('auto_pr_target','upstream');
+ assert(repository.querySelector('[data-property-label]').textContent==='team/repo','missing upstream repository');
+ assert(new FormData(webhook).get('auto_pr_target')==='upstream:team/repo','initial upstream selection must identify the parent');
+ window.fetch=originalGitFetch;
+ pick('git_auto_action','merge');
+ assert(repository.hidden && webhook.elements.auto_pr_target.value==='inherit','local merge kept webhook PR target');
+ pick('git_auto_action','create_pr');
  const target=webhook.querySelector('[data-detail-property=merge_target_branch]');
  const branchPicker=document.getElementById('webhook-picker');
  const enterPicker=()=>document.getElementById('webhook-picker').querySelector('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
@@ -163,6 +194,7 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
   assert(target.hidden && webhook.elements.merge_target_branch.value==='','Auto Off kept hidden target');
   pick('git_auto_action','create_pr');
   assert(!target.hidden && target.dataset.value==='','Auto restored old target');
+  pick('auto_pr_target','project');
   target.click();respond(new Response(JSON.stringify(['develop'])));
   await wait(branch);branch().click();
   target.click();
@@ -188,6 +220,7 @@ func TestAllProjectsOwnershipInChrome(t *testing.T) {
  assert(saved.prompt_template.value==='Preserve this instruction','lost or duplicated webhook instructions');
  assert(saved.category.value==='backlog'&&saved.tag.value==='Incident'&&saved.goal.value==='Verify incident'&&saved.swarm_mode.checked,'lost webhook task settings');
  assert(saved.merge_target_branch.value==='develop'&&saved.git_auto_action.value==='create_pr'&&saved.git_auto_trigger.value==='goal_achieved','lost Git settings');
+ assert(saved.auto_pr_target.value==='project','lost webhook PR repository');
  assert(saved.agent_id.value===selectedModel,'lost webhook model');
  closeWebhookModal();
  const catalogFetch=window.fetch;

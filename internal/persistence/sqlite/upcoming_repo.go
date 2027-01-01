@@ -75,21 +75,21 @@ const upcomingRunningTasksQuery = `SELECT ` + upcomingTaskListColumns + `,
 	` + upcomingTaskListWithoutScheduleColumns + `
  FROM tasks t
  LEFT JOIN agent_configs ac ON ac.id = t.agent_id
- WHERE t.project_id = ? AND t.status = 'running' AND t.category NOT IN ('chat','page_chat')
+ WHERE t.project_id = ? AND t.archived_at IS NULL AND t.trashed_at IS NULL AND t.status = 'running' AND t.category NOT IN ('chat','page_chat')
  ORDER BY t.updated_at DESC`
 
 const upcomingWaitingActiveTasksQuery = `SELECT ` + upcomingTaskListColumns + `,
 	` + upcomingTaskListWithoutScheduleColumns + `
  FROM tasks t
  LEFT JOIN agent_configs ac ON ac.id = t.agent_id
- WHERE t.project_id = ? AND t.category = 'active' AND t.status IN ('pending', 'queued')
+ WHERE t.project_id = ? AND t.archived_at IS NULL AND t.trashed_at IS NULL AND t.category = 'active' AND t.status IN ('pending', 'queued')
  ORDER BY t.priority DESC, t.display_order ASC`
 
 const upcomingBlockedTasksQuery = `SELECT ` + upcomingTaskListColumns + `,
 	` + upcomingTaskListWithoutScheduleColumns + `
  FROM tasks t
  LEFT JOIN agent_configs ac ON ac.id = t.agent_id
- WHERE t.project_id = ? AND t.category NOT IN ('chat','page_chat') AND t.status = 'blocked'
+ WHERE t.project_id = ? AND t.archived_at IS NULL AND t.trashed_at IS NULL AND t.category NOT IN ('chat','page_chat') AND t.status = 'blocked'
  ORDER BY t.priority DESC, t.display_order ASC, t.updated_at ASC, t.id ASC
  LIMIT ?`
 
@@ -98,7 +98,7 @@ const upcomingScheduledTasksQuery = `SELECT ` + upcomingTaskListColumns + `,
  FROM tasks t
  JOIN schedules s ON s.task_id = t.id
  LEFT JOIN agent_configs ac ON ac.id = t.agent_id
- WHERE t.project_id = ? AND s.enabled = 1 AND s.next_run IS NOT NULL AND s.next_run <= ?
+ WHERE t.project_id = ? AND t.archived_at IS NULL AND t.trashed_at IS NULL AND s.enabled = 1 AND s.next_run IS NOT NULL AND s.next_run <= ?
  ORDER BY s.next_run ASC`
 
 // ListRunningTasks returns tasks currently being executed for a project
@@ -246,7 +246,7 @@ func (r *UpcomingRepo) GetTaskSummary(ctx context.Context, projectID string, now
 	// Get counts by status (excluding chat and completed-category tasks)
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT status, COUNT(*) FROM tasks
-		 WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND category NOT IN ('chat','page_chat')
+		 WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND archived_at IS NULL AND trashed_at IS NULL AND category NOT IN ('chat','page_chat')
 		 GROUP BY status`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("getting task status counts: %w", err)
@@ -278,7 +278,7 @@ func (r *UpcomingRepo) GetTaskSummary(ctx context.Context, projectID string, now
 	// Get counts by category (excluding chat)
 	rows, err = r.db.QueryContext(ctx,
 		`SELECT category, COUNT(*) FROM tasks
-		 WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND category NOT IN ('chat','page_chat')
+		 WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND archived_at IS NULL AND trashed_at IS NULL AND category NOT IN ('chat','page_chat')
 		 GROUP BY category`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("getting task category counts: %w", err)
@@ -304,7 +304,7 @@ func (r *UpcomingRepo) GetTaskSummary(ctx context.Context, projectID string, now
 	// Get counts by priority for non-completed tasks (active + backlog + scheduled)
 	rows, err = r.db.QueryContext(ctx,
 		`SELECT priority, COUNT(*) FROM tasks
-		 WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND category IN ('active', 'backlog', 'scheduled')
+		 WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND archived_at IS NULL AND trashed_at IS NULL AND category IN ('active', 'backlog', 'scheduled')
 		   AND status NOT IN ('completed', 'cancelled')
 		 GROUP BY priority`, projectID)
 	if err != nil {
@@ -341,7 +341,7 @@ func (r *UpcomingRepo) GetTaskSummary(ctx context.Context, projectID string, now
 			COALESCE(SUM(CASE WHEN s.next_run < ? THEN 1 ELSE 0 END), 0)
 		 FROM tasks t
 		 JOIN schedules s ON s.task_id = t.id
-		 WHERE `+analyticsProjectPredicate(ctx, "t.project_id", projectID)+` AND s.enabled = 1 AND s.next_run IS NOT NULL`,
+		 WHERE `+analyticsProjectPredicate(ctx, "t.project_id", projectID)+` AND t.archived_at IS NULL AND t.trashed_at IS NULL AND s.enabled = 1 AND s.next_run IS NOT NULL`,
 		endOfToday, endOfWeek, now, projectID).
 		Scan(&s.ScheduledToday, &s.ScheduledThisWeek, &s.OverdueCount)
 	if err != nil {

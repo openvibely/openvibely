@@ -551,6 +551,110 @@ func TestFirstMarkdownParagraph_TruncatesAtUTF8Boundary(t *testing.T) {
 	}
 }
 
+func TestImportSkillPackage_LFAndCRLFDeriveSameDescription(t *testing.T) {
+	const wantDesc = "Summarize sales."
+	lfContent := "# Reports\n\nSummarize sales.\n\nRun weekly.\n"
+	crlfContent := strings.ReplaceAll(lfContent, "\n", "\r\n")
+
+	for name, content := range map[string]string{"LF": lfContent, "CRLF": crlfContent} {
+		t.Run(name, func(t *testing.T) {
+			imp, _, root := newImporter(t)
+			pkg := "reports_" + strings.ToLower(name)
+			res, err := imp.ImportSkillPackage(context.Background(), content, pkg, "project", nil)
+			if err != nil {
+				t.Fatalf("ImportSkillPackage: %v", err)
+			}
+			skillPath := filepath.Join(root, "skills", pkg, "SKILL.md")
+			for _, path := range res.ChangedPaths {
+				if path == skillPath || strings.HasSuffix(path, "SKILL.md") {
+					skillPath = path
+					break
+				}
+			}
+			raw, err := os.ReadFile(skillPath)
+			if err != nil {
+				t.Fatalf("read SKILL.md: %v", err)
+			}
+			decl, body, err := ParseDeclaration(string(raw))
+			if err != nil {
+				t.Fatalf("ParseDeclaration: %v", err)
+			}
+			if decl.Skill.Description != wantDesc {
+				t.Fatalf("description = %q, want %q", decl.Skill.Description, wantDesc)
+			}
+			if !strings.Contains(body, "Run weekly.") {
+				t.Fatalf("body missing instruction paragraph: %q", body)
+			}
+			if strings.Contains(decl.Skill.Description, "weekly") {
+				t.Fatalf("description leaked second paragraph: %q", decl.Skill.Description)
+			}
+		})
+	}
+}
+
+func TestImportSkillPackage_CRLFWithoutHeadingUsesFirstParagraph(t *testing.T) {
+	lfContent := "Summarize sales.\n\nRun weekly.\n"
+	crlfContent := strings.ReplaceAll(lfContent, "\n", "\r\n")
+	imp, _, root := newImporter(t)
+	res, err := imp.ImportSkillPackage(context.Background(), crlfContent, "reports_no_heading", "project", nil)
+	if err != nil {
+		t.Fatalf("ImportSkillPackage: %v", err)
+	}
+	skillPath := filepath.Join(root, "skills", "reports_no_heading", "SKILL.md")
+	for _, path := range res.ChangedPaths {
+		if strings.Contains(path, "reports_no_heading") && strings.HasSuffix(path, "SKILL.md") {
+			skillPath = path
+			break
+		}
+	}
+	raw, err := os.ReadFile(skillPath)
+	if err != nil {
+		t.Fatalf("read SKILL.md: %v", err)
+	}
+	decl, body, err := ParseDeclaration(string(raw))
+	if err != nil {
+		t.Fatalf("ParseDeclaration: %v", err)
+	}
+	if decl.Skill.Description != "Summarize sales." {
+		t.Fatalf("description = %q, want Summarize sales.", decl.Skill.Description)
+	}
+	if !strings.Contains(body, "Run weekly.") {
+		t.Fatalf("body missing Run weekly.: %q", body)
+	}
+}
+
+func TestFirstMarkdownParagraph_CRLFBlankLines(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{
+			name:    "CRLF after heading",
+			content: "# Reports\r\n\r\nSummarize sales.\r\n\r\nRun weekly.\r\n",
+			want:    "Summarize sales.",
+		},
+		{
+			name:    "LF control",
+			content: "# Reports\n\nSummarize sales.\n\nRun weekly.\n",
+			want:    "Summarize sales.",
+		},
+		{
+			name:    "CRLF no heading",
+			content: "Summarize sales.\r\n\r\nRun weekly.\r\n",
+			want:    "Summarize sales.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := firstMarkdownParagraph(tt.content)
+			if got != tt.want {
+				t.Fatalf("firstMarkdownParagraph() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestNormalizeStandaloneSkillPackage_RawMarkdownUnicodeTruncation(t *testing.T) {
 	content := "# Raw Chinese Skill\n\n" + strings.Repeat("界", 54) + "\n"
 	decl, body, err := NormalizeStandaloneSkillPackage(content, "raw_chinese_skill", "project")

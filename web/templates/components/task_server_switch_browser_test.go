@@ -377,7 +377,7 @@ setTimeout(async()=>{try{
  await checkPending('',true);
  document.body.style.setProperty('--bc','85%% 0 0');
  const unknown=document.querySelector('[data-composer-server]'),icon=unknown.querySelector('svg'),label=unknown.querySelector('.chat-custom-select-label');
- if(unknown.getAttribute('aria-busy')!=='true'||!getComputedStyle(label).backgroundImage.includes('gradient')||getComputedStyle(icon).visibility!=='hidden')throw Error('missing server shimmer: '+getComputedStyle(label).backgroundImage+' '+getComputedStyle(icon).visibility+' '+unknown.outerHTML);
+ if(unknown.getAttribute('aria-busy')!=='true'||!getComputedStyle(unknown,'::after').backgroundImage.includes('gradient')||getComputedStyle(icon).visibility!=='hidden')throw Error('missing server shimmer: '+getComputedStyle(unknown,'::after').backgroundImage+' '+getComputedStyle(icon).visibility+' '+unknown.outerHTML);
  const height=unknown.offsetHeight;
  finishCatalog('<option value="0123456789abcdef">Cloud</option>');
  await wait(()=>!unknown.disabled);
@@ -726,7 +726,7 @@ window.addEventListener('load',async()=>{try{
  if(warnings.length)throw Error('false warning: '+warnings.join(', '));
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
-</script>`, otherPath, switcher.String(), delayedSend, moved, moved, mode != "control", mode == "failedSelection" || mode == "deniedSelection" || mode == "failedSettings", mode == "failedSelection" || mode == "failedSettings")
+</script>`, otherPath, static.InlineChatScript("task-mentions.js")+switcher.String(), delayedSend, moved, moved, mode != "control", mode == "failedSelection" || mode == "deniedSelection" || mode == "failedSettings", mode == "failedSelection" || mode == "failedSettings")
 				default:
 					http.NotFound(w, r)
 				}
@@ -782,7 +782,7 @@ window.addEventListener('load',async()=>{try{
  if(warnings.length!==1||location.pathname!=='/tasks/%s')throw Error('retry failed to open final task');
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
-</script>`, switcher.String(), moved, final)
+</script>`, static.InlineChatScript("task-mentions.js")+switcher.String(), moved, final)
 		default:
 			http.NotFound(w, r)
 		}
@@ -871,10 +871,15 @@ window.addEventListener('load',async()=>{try{
    btn.click();
    if(!form._destinationPicker.isOpen()||!panel.querySelector('[data-value=cloud]')||panel.querySelector('.loading-spinner'))throw Error('open menu stale');
    const search=panel.querySelector('input');search.value='cloud';search.dispatchEvent(new Event('input'));
+   const focusedServer=panel.querySelector('[data-value=cloud]');focusedServer.focus();
    push(cloud,{id:'other',name:'Other'});
    if(!panel.querySelector('[data-value=other]').hidden||search.value!=='cloud')throw Error('search reset');
+   if(focusedServer.isConnected||document.activeElement!==panel.querySelector('[data-value=cloud]'))throw Error('server refresh lost keyboard focus');
+   search.value='other';search.dispatchEvent(new Event('input'));
+   panel.querySelector('[data-value=other]').focus();
    push(cloud);
    if(panel.querySelector('[data-value=other]'))throw Error('offline server still listed');
+   if(document.activeElement!==search||search.value!=='other')throw Error('missing server did not return focus to search');
    form._destinationPicker.close();
   }
   if(id==='right'){

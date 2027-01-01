@@ -147,6 +147,9 @@ func (h *Handler) taskInspectorSection(ctx context.Context, task *models.Task, n
 		if err == nil {
 			data.attachments, err = h.attachmentRepo.ListByTask(ctx, task.ID)
 		}
+		if err == nil {
+			data.schedules, err = h.scheduleRepo.ListByTask(ctx, task.ID)
+		}
 	case "schedules":
 		data.schedules, err = h.scheduleRepo.ListByTask(ctx, task.ID)
 	case "chaining":

@@ -24,7 +24,7 @@ import (
 
 // Real Chromium, real WebSocket server, real streaming renderer. The only
 // synthetic component is the producer: deterministic output replaces a model.
-func TestLiveWebSocketBrowserSharedConnection(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserSharedConnection(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

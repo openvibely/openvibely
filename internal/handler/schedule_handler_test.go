@@ -1326,7 +1326,7 @@ func TestDeleteSchedule_Redirect(t *testing.T) {
 	}
 }
 
-func TestDeleteSchedule_BrowserDeletePreservesScheduledTaskCategory(t *testing.T) {
+func TestDeleteSchedule_BrowserDeleteLastScheduleReturnsTaskToBacklog(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
 	task := tc.CreateTask(project.ID).
@@ -1344,8 +1344,8 @@ func TestDeleteSchedule_BrowserDeletePreservesScheduledTaskCategory(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.Category != models.CategoryScheduled {
-		t.Fatalf("browser delete changed category to %s, want %s", stored.Category, models.CategoryScheduled)
+	if stored.Category != models.CategoryBacklog {
+		t.Fatalf("browser delete changed category to %s, want %s", stored.Category, models.CategoryBacklog)
 	}
 	schedules, err := tc.scheduleRepo.ListByTask(targetOwnerContext(t), task.ID)
 	if err != nil {

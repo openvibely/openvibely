@@ -23,15 +23,15 @@ import (
 
 // Exercise the actual HTTP handlers, stores, upload sessions and WebSocket
 // transport through the visible shell and its HTTP-mounted task panes.
-func TestBrowserWorkspaceTabsRealHandlers(t *testing.T) {
+func TestBrowserFunctional_BrowserWorkspaceTabsRealHandlers(t *testing.T) {
 	runWorkspaceTabsHandlers(t, false, false)
 }
 
-func TestBrowserWorkspaceTabsRemoteHandlers(t *testing.T) {
+func TestBrowserFunctional_BrowserWorkspaceTabsRemoteHandlers(t *testing.T) {
 	runWorkspaceTabsHandlers(t, true, false)
 }
 
-func TestBrowserWorkspaceTabsMissedNotifications(t *testing.T) {
+func TestBrowserFunctional_BrowserWorkspaceTabsMissedNotifications(t *testing.T) {
 	for _, remote := range []bool{false, true} {
 		t.Run(fmt.Sprintf("remote=%v", remote), func(t *testing.T) {
 			runWorkspaceTabsHandlers(t, remote, true)
@@ -667,6 +667,14 @@ const workspaceTabsRealBrowserScript = `
  const property=(i,field)=>root(i).querySelector('[data-detail-property="'+field+'"]');
  await wait(()=>openVibelyTasks.enabled&&!openVibelyTasks.tasks.has(refs[1].task_id),'independent inspector feed');
  for(const [field,value,label] of [['priority','4','Urgent'],['tag','bug','Bug'],['agent_id','','Auto'],['category','backlog','backlog']]) {
+  if(field==='category') {
+   await reveal(1,'schedules','[data-schedule-delete]');
+   const schedule=root(1).querySelector('[data-schedule-delete]');
+   const endpoint=new URL(schedule.getAttribute('hx-delete'),location.href);
+   endpoint.searchParams.delete('from');
+   const removed=await fetch(endpoint,{method:'DELETE',headers:{'HX-Request':'true'}});
+   if(!removed.ok)throw Error('remove schedule: '+await removed.text());
+  }
   const other=property(0,field).dataset.value;
   if(field==='priority') {
    property(1,field).click();
@@ -714,7 +722,7 @@ const workspaceTabsRealBrowserScript = `
 })().catch(error=>fetch('/browser-result',{method:'POST',body:String(error.stack||error)}));
 `
 
-func TestRemoteSwarmCatalogUpdatesInChrome(t *testing.T) {
+func TestBrowserFunctional_RemoteSwarmCatalogUpdatesInChrome(t *testing.T) {
 	chrome := handlerTestChromePath(t)
 	hub := &remote.Hub{}
 	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})

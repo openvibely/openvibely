@@ -2188,6 +2188,15 @@ func TestBrowserFunctional_TaskAndAutomationCardKebabMenuRowHeightParityAndDropZ
 		    if (hitY <= Math.max(menuRect.top, zoneRect.top)) fail('menu has no visible area outside the card');
 		    var hit = document.elementFromPoint(menuRect.left + 12, hitY);
 		    if (!hit || !menu.contains(hit)) fail('menu is not hit-testable outside the card bounds; geometry=' + JSON.stringify({menu:{left:menuRect.left,top:menuRect.top,right:menuRect.right,bottom:menuRect.bottom},zone:{left:zoneRect.left,top:zoneRect.top,right:zoneRect.right,bottom:zoneRect.bottom},card:{left:cardRect.left,top:cardRect.top,right:cardRect.right,bottom:cardRect.bottom},hitY:hitY}) + ' hit=' + (hit && hit.outerHTML));
+		    // A menu taller than the visible column must scroll without moving its rows outside the popup.
+		    var extraRow = document.createElement('li');
+		    extraRow.style.minHeight = zoneRect.height + 'px';
+		    menu.appendChild(extraRow);
+		    if (menu.getBoundingClientRect().bottom > visibleBottom + 1) fail('tall menu escaped the visible scroll boundary');
+		    menu.scrollTop = menu.scrollHeight;
+		    if (!menu.scrollTop || getComputedStyle(menu).overflowY !== 'auto') fail('tall menu cannot scroll to the last action');
+		    extraRow.remove();
+		    menu.scrollTop = 0;
 		    var local = menu.querySelector('[data-task-card-local-submenu]');
 		    var localTrigger = local && local.querySelector(':scope > button');
 		    var localPanel = local && local.querySelector(':scope > ul');

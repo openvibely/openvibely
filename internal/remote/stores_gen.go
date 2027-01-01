@@ -687,10 +687,12 @@ var paramNames = map[string]map[string][]string{
 		"AcknowledgeTaskMoveImport":                        {"taskID", "transferID"},
 		"ActivateAllBacklog":                               {"projectID"},
 		"ActivateAutomationChainedTask":                    {"parent", "child", "event"},
+		"ActivateBlockedChild":                             {"child"},
 		"ActiveMergeConflictOwner":                         {"projectID"},
 		"AdmitScheduledCalendarOccurrence":                 {"schedule", "now", "next"},
 		"ApplyModelEffort":                                 {"taskID", "agent"},
 		"ApplySwarmPlan":                                   {"commit"},
+		"AutoArchiveTask":                                  {"projectID", "taskID", "cutoff"},
 		"BeginGitAction":                                   {"id", "executionID", "output", "tokens", "duration", "deferred"},
 		"BeginTaskMove":                                    {"taskID", "destination"},
 		"ClaimAutomationDispatch":                          {"dispatchID", "claimant"},
@@ -717,6 +719,7 @@ var paramNames = map[string]map[string][]string{
 		"DeleteWithCleanupManifest":                        {"id", "beforeDelete"},
 		"DeleteWithCleanupManifestIfCategory":              {"id", "projectID", "category", "beforeDelete"},
 		"DeleteWithCleanupManifestIfObserved":              {"task", "beforeDelete"},
+		"DeleteWithCleanupManifestIfTrashed":               {"projectID", "taskID", "cutoff", "beforeDelete"},
 		"FailWebhookStartup":                               {"taskID", "message"},
 		"FilterNonChatTaskIDs":                             {"ids"},
 		"FinalizeExecutionCancellation":                    {"taskID", "executionID"},
@@ -740,6 +743,7 @@ var paramNames = map[string]map[string][]string{
 		"ImportTaskMove":                                   {"snapshot"},
 		"IsPageConversation":                               {"id"},
 		"ListActivePendingAdmissions":                      {},
+		"ListAutoArchiveCandidates":                        {"cutoff"},
 		"ListAutomationReusableTasks":                      {"projectID", "limit"},
 		"ListBacklogByPriority":                            {"projectID", "priority"},
 		"ListBoardByProjectWithCategorySorts":              {"projectID", "category", "backlogSort", "completedSort"},
@@ -749,6 +753,8 @@ var paramNames = map[string]map[string][]string{
 		"ListByTags":                                       {"tags", "projectID", "category", "minPriority", "status"},
 		"ListChatContextByProject":                         {"projectID"},
 		"ListCustomTags":                                   {"projectID"},
+		"ListExpiredTrash":                                 {"cutoff"},
+		"ListHiddenTasks":                                  {"projectID", "trash"},
 		"ListReservedActiveLaneAdmissions":                 {},
 		"ListRunningChatTaskIDs":                           {"projectID"},
 		"ListStaleQueuedTasks":                             {"staleDuration"},
@@ -785,6 +791,8 @@ var paramNames = map[string]map[string][]string{
 		"SetModelServiceTier":                              {"taskID", "agent", "tier"},
 		"SetPendingIfNotRunningOrQueued":                   {"id"},
 		"SetPendingIfNotRunningOrQueuedForEnabledSchedule": {"id", "scheduleID"},
+		"SetTaskPinned":                                    {"projectID", "taskID", "pinned"},
+		"SetTaskVisibility":                                {"projectID", "taskID", "action"},
 		"TaskExecutionHistoryCutoff":                       {"taskID"},
 		"TaskModelSettings":                                {"taskID", "selectedID"},
 		"Update":                                           {"t"},
@@ -5119,6 +5127,13 @@ func (s *TaskStore) ActivateAutomationChainedTask(ctx context.Context, a1 models
 	return s.local.ActivateAutomationChainedTask(ctx, a1, a2, a3)
 }
 
+func (s *TaskStore) ActivateBlockedChild(ctx context.Context, a1 *models.Task) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "ActivateBlockedChild", []any{a1}, func() []any { r0 = s.local.ActivateBlockedChild(ctx, a1); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.ActivateBlockedChild(ctx, a1)
+}
+
 func (s *TaskStore) ActiveMergeConflictOwner(ctx context.Context, a1 string) (r0 string, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "ActiveMergeConflictOwner", []any{a1}, func() []any { r0, r1 = s.local.ActiveMergeConflictOwner(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5145,6 +5160,13 @@ func (s *TaskStore) ApplySwarmPlan(ctx context.Context, a1 persistence.SwarmPlan
 		return
 	}
 	return s.local.ApplySwarmPlan(ctx, a1)
+}
+
+func (s *TaskStore) AutoArchiveTask(ctx context.Context, a1 string, a2 string, a3 time.Time) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "AutoArchiveTask", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.AutoArchiveTask(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.AutoArchiveTask(ctx, a1, a2, a3)
 }
 
 func (s *TaskStore) BeginGitAction(ctx context.Context, a1 string, a2 string, a3 string, a4 int, a5 int64, a6 bool) (r0 error) {
@@ -5337,6 +5359,14 @@ func (s *TaskStore) DeleteWithCleanupManifestIfObserved(ctx context.Context, a1 
 	return s.local.DeleteWithCleanupManifestIfObserved(ctx, a1, a2)
 }
 
+func (s *TaskStore) DeleteWithCleanupManifestIfTrashed(ctx context.Context, a1 string, a2 string, a3 time.Time, a4 func(persistence.TaskDeletionManifest) error) (r0 persistence.TaskDeletionManifest, r1 bool, r2 error) {
+	if s.r.Refuse(ctx, "Tasks", "DeleteWithCleanupManifestIfTrashed", []any{a1, a2, a3, nil}) {
+		r2 = ErrUnsupported
+		return
+	}
+	return s.local.DeleteWithCleanupManifestIfTrashed(ctx, a1, a2, a3, a4)
+}
+
 func (s *TaskStore) FailWebhookStartup(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "FailWebhookStartup", []any{a1, a2}, func() []any { r0, r1 = s.local.FailWebhookStartup(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5498,6 +5528,13 @@ func (s *TaskStore) ListActivePendingAdmissions(ctx context.Context) (r0 []persi
 	return s.local.ListActivePendingAdmissions(ctx)
 }
 
+func (s *TaskStore) ListAutoArchiveCandidates(ctx context.Context, a1 time.Time) (r0 []models.Task, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "ListAutoArchiveCandidates", []any{a1}, func() []any { r0, r1 = s.local.ListAutoArchiveCandidates(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ListAutoArchiveCandidates(ctx, a1)
+}
+
 func (s *TaskStore) ListAutomationReusableTasks(ctx context.Context, a1 string, a2 int) (r0 []models.Task, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "ListAutomationReusableTasks", []any{a1, a2}, func() []any { r0, r1 = s.local.ListAutomationReusableTasks(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5565,6 +5602,20 @@ func (s *TaskStore) ListCustomTags(ctx context.Context, a1 string) (r0 []string,
 		return
 	}
 	return s.local.ListCustomTags(ctx, a1)
+}
+
+func (s *TaskStore) ListExpiredTrash(ctx context.Context, a1 time.Time) (r0 []models.Task, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "ListExpiredTrash", []any{a1}, func() []any { r0, r1 = s.local.ListExpiredTrash(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ListExpiredTrash(ctx, a1)
+}
+
+func (s *TaskStore) ListHiddenTasks(ctx context.Context, a1 string, a2 bool) (r0 []models.Task, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "ListHiddenTasks", []any{a1, a2}, func() []any { r0, r1 = s.local.ListHiddenTasks(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ListHiddenTasks(ctx, a1, a2)
 }
 
 func (s *TaskStore) ListReservedActiveLaneAdmissions(ctx context.Context) (r0 []persistence.ActiveLaneTaskAdmission, r1 error) {
@@ -5821,6 +5872,20 @@ func (s *TaskStore) SetPendingIfNotRunningOrQueuedForEnabledSchedule(ctx context
 		return
 	}
 	return s.local.SetPendingIfNotRunningOrQueuedForEnabledSchedule(ctx, a1, a2)
+}
+
+func (s *TaskStore) SetTaskPinned(ctx context.Context, a1 string, a2 string, a3 bool) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "SetTaskPinned", []any{a1, a2, a3}, func() []any { r0 = s.local.SetTaskPinned(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SetTaskPinned(ctx, a1, a2, a3)
+}
+
+func (s *TaskStore) SetTaskVisibility(ctx context.Context, a1 string, a2 string, a3 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "SetTaskVisibility", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.SetTaskVisibility(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.SetTaskVisibility(ctx, a1, a2, a3)
 }
 
 func (s *TaskStore) TaskExecutionHistoryCutoff(ctx context.Context, a1 string) (r0 int64, r1 error) {

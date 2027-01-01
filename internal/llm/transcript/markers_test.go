@@ -2,9 +2,41 @@ package transcript
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestMarkdownCodeRanges_InlineSpansStopAtBlankLines(t *testing.T) {
+	for _, newline := range []string{"\n", "\r\n", "\r"} {
+		for _, blank := range []string{"", " ", "\t", " \t "} {
+			prefix := strings.Join([]string{"[Thinking]", "Check the ` character.", blank, "[/Thinking]", "Run "}, newline)
+			const command = "`go test`"
+			input := prefix + command + "."
+			want := MarkdownCodeRange{Start: len(prefix), End: len(prefix) + len(command)}
+			if got := MarkdownCodeRanges(input); len(got) != 1 || got[0] != want {
+				t.Errorf("%q: got %#v, want only %#v", input, got, want)
+			}
+		}
+	}
+}
+
+func TestMarkdownCodeRanges_MultilineCodeAroundBlankLines(t *testing.T) {
+	for _, newline := range []string{"\n", "\r\n", "\r"} {
+		inline := strings.Join([]string{"`example", "[/Thinking]", "`"}, newline)
+		fence := strings.Join([]string{"```go", "package main", "", `const marker = "[/Thinking]"`, "```"}, newline)
+		prefix := "Notes é" + newline + newline
+		beforeFence := prefix + inline + newline + newline
+		input := beforeFence + fence
+		want := []MarkdownCodeRange{
+			{Start: len(prefix), End: len(prefix) + len(inline)},
+			{Start: len(beforeFence), End: len(input)},
+		}
+		if got := MarkdownCodeRanges(input); !slices.Equal(got, want) {
+			t.Errorf("%q: got %#v, want %#v", input, got, want)
+		}
+	}
+}
 
 func TestMarkdownCodeRanges_ProtectsMultilineInlineSpansWithMatchingDelimiterRuns(t *testing.T) {
 	input := "Before `single\nline [Thinking]coded[/Thinking]` after.\n" +

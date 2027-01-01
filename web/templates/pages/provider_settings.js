@@ -336,17 +336,22 @@
       select.addEventListener('change', () => syncSelect(select));
     }
     const results = wrapper.querySelector('[data-searchable-selector-results]');
-    results.replaceChildren(...[...select.options].map(option => {
+    const rows = Array.from(select.options, option => {
       const button = document.createElement('button'); button.type = 'button';
       button.className = wrapper.querySelector('dialog').dataset.searchableSelectorOptionClass;
       button.setAttribute('data-searchable-selector-option','');
       button.dataset.searchableSelectorId = option.value; button.dataset.searchableSelectorName = option.textContent;
       const label = document.createElement('span'); label.textContent = option.textContent; button.append(label);
       if (option.dataset.default === 'true') { const badge = document.createElement('span'); badge.className = 'badge badge-sm ov-badge-default'; badge.textContent = 'Default'; button.append(badge); }
+      button.disabled = option.disabled;
       return button;
-    }));
-    wrapper.querySelector('[data-searchable-selector-trigger]').disabled = select.disabled;
-    window.openVibelySearchableSelector?.sync(wrapper,select.value);
+    });
+    const picker = window.openVibelySearchableSelector;
+    picker.refresh(wrapper, () => {
+      results.replaceChildren(...rows);
+      wrapper.querySelector('[data-searchable-selector-trigger]').disabled = select.disabled;
+      picker.sync(wrapper, select.value);
+    });
   }
   function syncFormSelects(form) { form.querySelectorAll('select').forEach(syncSelect); }
   api.EditAuth = function(form) {

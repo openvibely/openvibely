@@ -388,6 +388,7 @@ templ changesSplitActionScript() {
    const options=find('.ov-changes-options'),search=options.querySelector('input'),list=options.querySelector('[data-options]');
    const status=options.querySelector('[role="status"]'),branchRetry=find('[data-branch-retry]');
    let active=null,hasMore=true,loading=false,branchError='';
+   const picker=window.ovMenuController.searchable({search,list,options:()=>list.children,fallback:()=>active?.previousElementSibling});
    if(!nativePopover)options.removeAttribute('popover');
    function positionOptions(){
     if(!active)return;
@@ -413,11 +414,11 @@ templ changesSplitActionScript() {
     if(exact.value!==previous)window.openVibelyScrollIntoPanel(exact,{container:list});
    }
    search.addEventListener('focus',()=>highlightExact());
+   search.addEventListener('blur',()=>list.querySelector('[data-active]')?.removeAttribute('data-active'));
    function renderOptions(added=null){
     const query=search.value.trim(),remote=active===branch;
     const contains=window.ovMenuController.searchPattern(query);
     const rows=document.createDocumentFragment();
-    const focused=document.activeElement;
     for(const option of added||active.options){
      if(!option.value||option.hidden||!contains.test(option.textContent))continue;
      const row=document.createElement('button');
@@ -426,11 +427,9 @@ templ changesSplitActionScript() {
      row.setAttribute('aria-pressed',String(option.selected));
      rows.append(row);
     }
-    const restore=!added&&list.contains(focused);
     const previous=list.querySelector('[data-active]')?.value;
-    if(added)list.append(rows);else list.replaceChildren(rows);
-    if(restore)Array.from(list.children).find(row=>row.value===focused.value)?.focus({preventScroll:true});
-    if(focused===search)highlightExact(previous);
+    if(added)list.append(rows);else picker.refresh(()=>list.replaceChildren(rows));
+    if(document.activeElement===search)highlightExact(previous);
     branchRetry.hidden=!remote||!branchError;
     status.textContent=remote&&branchError?branchError:remote&&loading?'Loading branches…':list.childElementCount?'':'No matches';
     positionOptions();
@@ -444,12 +443,12 @@ templ changesSplitActionScript() {
      button.setAttribute('aria-expanded','true');
      options.setAttribute('aria-label',button.dataset.changesPicker);
      search.parentElement.hidden=select!==branch&&select!==localBranch;
-     search.value='';options.hidden=false;
+     options.hidden=false;
      if(nativePopover)options.showPopover();
-     list.scrollTop=0;renderOptions();
+     picker.open();renderOptions();
      const selected=list.querySelector('[aria-pressed="true"]:enabled');
      window.openVibelyScrollIntoPanel(selected,{container:list});
-     (search.parentElement.hidden?selected||list.querySelector(':enabled'):search)?.focus({preventScroll:true});
+     if(search.parentElement.hidden)(selected||picker.items()[0])?.focus({preventScroll:true});
     });
    }
    panel.addEventListener('click',event=>{
@@ -466,24 +465,26 @@ templ changesSplitActionScript() {
     select.value=row.value;select.dispatchEvent(new Event('change',{bubbles:true}));
    });
    search.addEventListener('input',()=>{list.scrollTop=0;renderOptions();});
+   // The shared menu backdrop moves Tab focus during capture. Observe where
+   // focus lands, leaving clicks on the picker triggers to their own toggles.
+   options.addEventListener('focusout',event=>{
+    const next=event.relatedTarget;
+    if(next && !options.contains(next) && !next.closest('[data-changes-picker]')) closeOptions();
+   });
    options.addEventListener('keydown',event=>{
     if(event.isComposing)return;
-    if(event.key==='Tab'){closeOptions(true);return;}
-    const exact=list.querySelector('[data-active]');
+    const exact=event.target===search&&list.querySelector('[data-active]');
     if(event.key==='Enter'&&event.target===search){
-     event.preventDefault();
-     if(!exact&&active===branch&&hasMore&&search.value.trim())return;
-     (exact||options.querySelector('button:enabled:not([hidden])'))?.click();
+     // A later page can contain a case-sensitive exact match.
+     if(!exact&&active===branch&&hasMore&&search.value.trim()){event.preventDefault();return;}
+     picker.keydown(event,{current:exact||search});
      return;
     }
     if(!['ArrowDown','ArrowUp'].includes(event.key))return;
-    event.preventDefault();
-    const rows=Array.from(list.querySelectorAll(':enabled'));
-    if(!search.parentElement.hidden)rows.unshift(search);
-    if(!branchRetry.hidden)rows.push(branchRetry);
-    const start=event.target===search&&exact?exact:event.target;
-    const index=rows.indexOf(start)+(event.key==='ArrowDown'?1:-1);
-    if(rows[index]){exact?.removeAttribute('data-active');rows[index].focus();}
+    const items=picker.items();
+    if(!search.parentElement.hidden)items.unshift(search);
+    if(!branchRetry.hidden)items.push(branchRetry);
+    picker.keydown(event,{items,current:exact||event.target});
    });
    function resetBranches(){
     closeOptions();page=0;branchVersion++;hasMore=true;loading=false;branchError='';

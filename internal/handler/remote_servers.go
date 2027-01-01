@@ -852,6 +852,8 @@ func (h *Handler) connectedServer(userID, id string) bool {
 }
 
 // remoteServerGroups loads projects from every connected server concurrently.
+// Keep the result non-nil when saved servers exist but none are connected.
+// The opening task composer must still wait for a possible offline destination.
 func (h *Handler) remoteServerGroups(ctx context.Context) []layout.RemoteServer {
 	return memoProjectLookup(ctx, func(c *projectLookupCache) map[string][]layout.RemoteServer { return c.servers }, func() []layout.RemoteServer {
 		servers, err := h.loadSavedServers(ctx)
@@ -875,7 +877,7 @@ func (h *Handler) remoteServerGroups(ctx context.Context) []layout.RemoteServer 
 			}(i, server)
 		}
 		wg.Wait()
-		var out []layout.RemoteServer
+		out := make([]layout.RemoteServer, 0, len(groups))
 		for _, group := range groups {
 			if group != nil {
 				out = append(out, *group)

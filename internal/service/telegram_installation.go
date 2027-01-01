@@ -366,7 +366,7 @@ func (s *TelegramService) DeliverInstallation(ctx context.Context, a channel.Act
 		if err == nil {
 			return nil
 		}
-		if len(splitMessage(a.Body, maxMessageLength)) > 1 {
+		if len(splitTelegramMessage(a.Body)) > 1 {
 			// A previous chunk may have reached the chat. Never replay the whole message.
 			return errors.New("telegram delivery unconfirmed")
 		}

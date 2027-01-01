@@ -14,7 +14,6 @@ import (
 )
 
 func TestCustomOAuthPermanentRefreshFailureRequiresReconnect(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	for _, managed := range []bool{false, true} {
 		name := "custom"
 		if managed {
@@ -32,7 +31,7 @@ func TestCustomOAuthPermanentRefreshFailureRequiresReconnect(t *testing.T) {
 				_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"secret-token"}`))
 			}))
 			defer server.Close()
-			cfg := models.LLMConfig{Name: "OAuth", Model: "test", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, BaseURL: "https://example.com/v1", OAuthAccessToken: "old", OAuthRefreshToken: "revoked", CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{RefreshURL: server.URL, AllowPrivateEndpoints: true})}
+			cfg := models.LLMConfig{Name: "OAuth", Model: "test", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, BaseURL: "https://example.com/v1", OAuthAccessToken: "old", OAuthRefreshToken: "revoked", CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{RefreshURL: server.URL})}
 			if managed {
 				cfg.PresetSlug = "openvibely"
 				cfg.BaseURL = "https://openvibely.ai/inference/v1"

@@ -51,6 +51,10 @@ func TestBrowserFunctional_TaskScheduleDraftRemoval(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "draft-schedule-removal", func(b *composerFocusCDP) {
 		b.waitFor("panel ready", `String(!!document.querySelector('[data-schedule-editor]')?.openScheduleEditor)`, "true")
+		b.waitFor("empty schedule has the same gap as empty Workflow", `String(Math.abs(
+			document.querySelector('[data-schedule-empty]').getBoundingClientRect().top -
+			document.querySelector('[data-task-schedule-panel] h3').getBoundingClientRect().bottom - 12
+		) < 1)`, "true")
 		b.evaluate(`window.draftData=()=>JSON.stringify(Object.fromEntries(new FormData(document.getElementById('task-thread-form')))); window.setEditor=(date,repeat='once',interval='1',clear=true)=>{const f=document.querySelector('[data-schedule-editor-form]');f.elements.run_at.value=date;f.elements.repeat_type.value=repeat;f.elements.repeat_type.dispatchEvent(new Event('change'));f.elements.repeat_interval.value=interval;f.querySelector('[type="checkbox"]').checked=clear;window.refreshScheduleDateTimes(f);}; 'ready'`)
 		initial := b.evaluate(`draftData()`)
 		b.click(`[aria-label="Add schedule"]`)

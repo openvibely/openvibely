@@ -100,7 +100,7 @@ func TestExecutionInputSnapshotLiveAndReconnect(t *testing.T) {
 	require.NotContains(t, frame.Data, q.ID)
 }
 
-func TestExecutionInputSnapshotInChrome(t *testing.T) {
+func TestBrowserFunctional_ExecutionInputSnapshotInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

@@ -249,7 +249,7 @@ func TestOrganizationAuthOffSelection(t *testing.T) {
 	require.Equal(t, 200, orgRequest(e, "POST", "/organization/switch", url.Values{"org_id": {"default"}}, cookie).Code)
 }
 
-func TestOrganizationSwitchBrowser(t *testing.T) {
+func TestBrowserFunctional_OrganizationSwitchBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -371,11 +371,14 @@ func TestOrganizationSwitchBrowser(t *testing.T) {
  };
  editName('Team Two');await checkDiscard(()=>input.form.requestSubmit());
  await ready('Team Two');await wait(()=>win().openVibelyTaskTabs,'empty tabs');open();assert(q('#sidebar-org-badge').textContent==='TT','badge');
+ const menuOrder=()=>Array.from(q('#account-org-list').children,row=>row.dataset.name).join('|');
+ assert(menuOrder()==='My Organization|Team Two','new organization should stay in alphabetical order');
  assert(q('[aria-current=true] .account-menu-role')?.textContent==='owner','owner');
  assert(!q('#account-org-search').hidden && q('[data-org-id=default] .account-menu-role').textContent==='member','membership');
  assert(!q('#project-selector').innerText.includes('First workspace project')&&!JSON.stringify(win().openVibelyTaskTabs?.snapshot()).includes(project),'stale workspace');
  const invalid=await fetch('/organization/switch',{method:'POST',body:new URLSearchParams({org_id:'missing'})});assert(invalid.status===403,'invalid switch');
  await checkDiscard(()=>q('[data-org-id=default]').click());await ready('My Organization');
+ assert(menuOrder()==='My Organization|Team Two' && q('#account-org-list [aria-current=true]').dataset.orgId==='default','switch should change the highlight and keep organization order');
  assert(q('#project-selector').value===project,'saved project');
  await wait(()=>win().openVibelyTaskTabs?.snapshot().tabs.some(t=>t.id==='another'),'saved tabs');
  const taskID='`+task.ID+`';

@@ -23,8 +23,17 @@ func Normalize(raw string) string {
 			return ""
 		}
 		host, path = u.Hostname(), u.Path
-	} else if at := strings.Index(s, "@"); at > 0 && strings.Contains(s[at:], ":") && !strings.Contains(s[:at], "/") {
-		host, path, _ = strings.Cut(s[at+1:], ":")
+	} else if at := strings.Index(s, "@"); at > 0 && !strings.Contains(s[:at], "/") {
+		remote := s[at+1:]
+		if literal, ok := strings.CutPrefix(remote, "["); ok {
+			// Colons inside a bracketed IPv6 host are part of the address.
+			host, path, _ = strings.Cut(literal, "]:")
+		} else {
+			host, path, _ = strings.Cut(remote, ":")
+		}
+		if strings.ContainsAny(host, "[]/") {
+			return ""
+		}
 	} else {
 		return ""
 	}

@@ -1030,7 +1030,7 @@ func TestHandler_RunTask_HTMXFromScheduleRefreshesSchedulePage(t *testing.T) {
 	require.Contains(t, rec.Body.String(), `id="schedule-content"`)
 	require.Contains(t, rec.Body.String(), `id="schedule-context-menu"`)
 	require.Contains(t, rec.Body.String(), "Schedule page run now")
-	require.Contains(t, rec.Header().Get("HX-Trigger"), "Task queued to run now")
+	require.NotContains(t, rec.Header().Get("HX-Trigger"), "openvibelyToast")
 }
 
 func TestHandler_RunTaskRejectsForeignProjectScope(t *testing.T) {

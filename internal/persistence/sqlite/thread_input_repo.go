@@ -112,9 +112,45 @@ func (r *ThreadInputRepo) CreateQueued(ctx context.Context, input *models.Thread
 	if input.InputStatus == "" {
 		input.InputStatus = models.ThreadInputPending
 	}
-	return withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
-		return r.createQueuedWithExecutor(ctx, exec, input)
+	return r.queueAndBind(ctx, input, nil)
+}
+
+// Retries and system continuations are not new user messages.
+func submittedFollowup(input *models.ThreadInput) bool {
+	return input.RetrySourceExecutionID == "" && input.Source != models.TaskOriginSystemAgent && input.OriginAgent == ""
+}
+
+func (r *ThreadInputRepo) queueFollowup(ctx context.Context, tx sqlExecutor, input *models.ThreadInput) (bool, error) {
+	if err := r.createQueuedWithExecutor(ctx, tx, input); err != nil {
+		return false, err
+	}
+	if input.Scope != models.ThreadInputScopeTask || input.InputStatus != models.ThreadInputPending || !submittedFollowup(input) {
+		return false, nil
+	}
+	changed, err := reactivateHiddenTask(ctx, tx, input.TaskID)
+	if err != nil || !changed {
+		return false, err
+	}
+	// An accepted queued message brings the task back immediately, even
+	// when another turn still owns the execution status.
+	_, err = tx.ExecContext(ctx, `UPDATE tasks SET category='active', display_order=`+activeBoardTailOrderExpression+`, updated_at=datetime('now') WHERE id=?`, input.TaskID)
+	return true, err
+}
+
+func (r *ThreadInputRepo) queueAndBind(ctx context.Context, input *models.ThreadInput, bind func(sqlExecutor) error) error {
+	var changed bool
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var err error
+		changed, err = r.queueFollowup(ctx, tx, input)
+		if err != nil || bind == nil {
+			return err
+		}
+		return bind(tx)
 	})
+	if err == nil && changed {
+		NewTaskRepo(r.db, r.broadcaster).visibilityChanged(ctx, input.ProjectID, input.TaskID)
+	}
+	return err
 }
 
 // CreateQueuedWithAutomationContext persists a normal queued input and its
@@ -131,10 +167,7 @@ func (r *ThreadInputRepo) CreateQueuedWithAutomationContext(ctx context.Context,
 	if bindingKey == "" {
 		return errors.New("automation binding key is required")
 	}
-	return withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
-		if err := r.createQueuedWithExecutor(ctx, exec, input); err != nil {
-			return err
-		}
+	return r.queueAndBind(ctx, input, func(exec sqlExecutor) error {
 		return bindAutomationThreadInputWithExecutor(ctx, exec, input.ID, automationContext, bindingKey)
 	})
 }
@@ -839,6 +872,7 @@ func (r *ThreadInputRepo) ListRecoverableQueuedTaskIDsAfter(ctx context.Context,
 		  AND ti.input_status = 'pending'
 		  AND COALESCE(ti.task_id, '') != ''
 		  AND ti.task_id > ?
+		  AND t.archived_at IS NULL AND t.trashed_at IS NULL
 		  AND (ti.run_execution_id IS NULL OR guarded.status IN ('completed', 'failed', 'cancelled'))
 		  AND NOT EXISTS (
 		    SELECT 1 FROM executions active
@@ -1413,6 +1447,7 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 
 	var claimedEffort string
 	var claimedTier string
+	var restored bool
 	err = withImmediateTx(ctx, r.db, func(dbexec sqlExecutor) error {
 		promoted, err := scanThreadInput(dbexec.QueryRowContext(ctx, `SELECT `+threadInputSelectColumns+`
             FROM thread_inputs i
@@ -1462,6 +1497,10 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 			}
 			return persistence.ErrActiveTurnChanged
 		}
+		restored, err = restoreActiveSelection(ctx, dbexec, exec.TaskID)
+		if err != nil {
+			return err
+		}
 		var taskAdmissionPredicate = `status NOT IN ('running', 'queued') AND category != 'page_chat'`
 		if pageChat {
 			taskAdmissionPredicate = `status NOT IN ('running', 'queued') AND category = 'page_chat'`
@@ -1474,7 +1513,7 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 		if err := dbexec.QueryRowContext(ctx, `
 			SELECT 1
 			FROM tasks
-			WHERE id = ? AND `+taskAdmissionPredicate+`
+			WHERE id = ? AND archived_at IS NULL AND trashed_at IS NULL AND `+taskAdmissionPredicate+`
 			  AND NOT EXISTS (SELECT 1 FROM automation_task_run_reservations r WHERE r.task_id = tasks.id)
               AND NOT EXISTS (SELECT 1 FROM task_computer_sessions c WHERE c.task_id = tasks.id AND c.handoff_kind <> '')`, args...).Scan(&surfaceOK); err != nil {
 			if err == sql.ErrNoRows {
@@ -1603,6 +1642,10 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 	}
 	if err == nil {
 		*destination = exec
+		if restored {
+			selected, _ := persistence.TaskVisibilitySelection(ctx)
+			NewTaskRepo(r.db, r.broadcaster).visibilityChanged(ctx, selected.ProjectID, exec.TaskID)
+		}
 		persistence.NotifyTaskAdmitted(ctx, exec.TaskID)
 	}
 	return err

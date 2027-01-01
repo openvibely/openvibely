@@ -16,7 +16,7 @@ import (
 // Run the production transport in Chromium with controlled network completions
 // and clocks. The native proxy deliberately ignores aborts to exercise both a
 // stalled response and a late response after another attempt has succeeded.
-func TestLiveWebSocketBrowserByteReplayAndNativeTicketRecovery(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserByteReplayAndNativeTicketRecovery(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

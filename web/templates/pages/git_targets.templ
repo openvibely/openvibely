@@ -6,7 +6,7 @@ var gitTargetsOnce = templ.NewOnceHandle()
 templ gitTargetsScript() {
  @gitTargetsOnce.Once() {
  <script>
- window.ovGitTargets = window.ovGitTargets || function({project, row, picker, select, input, saved, signal}) {
+ window.ovGitTargets = window.ovGitTargets || function({project, row, picker, pickerUI, select, input, saved, signal}) {
   let key, data, request;
   const options=select || picker.querySelector('[data-options="auto_pr_target"]');
   const option=value=>options.querySelector('[value="'+value+'"],[data-value="'+value+'"]');
@@ -18,7 +18,14 @@ templ gitTargetsScript() {
    const field=button.dataset.detailProperty==='auto_pr_target'?'Target repository':'Target branch';
    button.setAttribute('aria-label',field+': '+text);
   };
-  function render(data={}){
+  const branches=picker?.querySelector('[data-options="merge_target_branch"]');
+  function render(data){
+   // Metadata can rename or disable the focused option under a live filter.
+   if(pickerUI?.isOpen() && (!options.hidden || !branches.hidden)){
+    pickerUI.refresh(()=>renderTargets(data), {verifySaved:false});
+   }else renderTargets(data);
+  }
+  function renderTargets(data={}){
    const repo=row?.('auto_pr_target'), branch=row?.('merge_target_branch');
    const pr=enabled();
    const value=selected();
@@ -66,7 +73,7 @@ templ gitTargetsScript() {
      note.hidden=!pr || !remote || !base || remote===base || !!branch.dataset.value;
      if(!note.hidden) note.textContent='The local default is '+base+'. The target repository defaults to '+remote+'.';
     }
-    picker.querySelector('[data-options="merge_target_branch"] [data-value=""]').textContent=pr && data.default_branch?'Default branch · '+data.default_branch:'Default branch';
+    branches.querySelector('[data-value=""]').textContent=pr && data.default_branch?'Default branch · '+data.default_branch:'Default branch';
    }
    if(input && pr){
     input.placeholder=data.default_branch || 'Default branch';

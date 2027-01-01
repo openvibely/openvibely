@@ -321,7 +321,6 @@ func TestResolveProviderAndAuth(t *testing.T) {
 }
 
 func TestListOpenAICompatibleAvailableModelsUsesBaseModelsEndpoint(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, _ := setupTestHandler(t)
 	var gotPath string
 	var gotAuth string
@@ -333,7 +332,7 @@ func TestListOpenAICompatibleAvailableModelsUsesBaseModelsEndpoint(t *testing.T)
 	}))
 	defer srv.Close()
 
-	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?allow_private=1&base_url="+url.QueryEscape(srv.URL+"/v1"), nil)
+	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?base_url="+url.QueryEscape(srv.URL+"/v1"), nil)
 	req.Header.Set("X-OpenAI-Compatible-API-Key", "sk-test")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
@@ -357,7 +356,6 @@ func TestListOpenAICompatibleAvailableModelsUsesBaseModelsEndpoint(t *testing.T)
 }
 
 func TestListOpenAICompatibleAvailableModelsUsesSavedCustomHeaders(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, repo := setupTestHandler(t)
 	var gotAPIKey, gotRequiredHeader string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -404,7 +402,6 @@ func TestListOpenAICompatibleAvailableModelsUsesSavedCustomHeaders(t *testing.T)
 }
 
 func TestListOpenAICompatibleAvailableModelsUsesLiveEditsForSavedAPIKeyConfig(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, repo := setupTestHandler(t)
 	var gotLiveKey, gotStoredKey, gotRequiredHeader string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -429,9 +426,8 @@ func TestListOpenAICompatibleAvailableModelsUsesLiveEditsForSavedAPIKeyConfig(t 
 		AuthHeaderValuePrefix: "Token ",
 		ExtraHeadersJSON:      `{"X-Required-Header":"stored"}`,
 		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{
-			ModelsArrayPath:       "data",
-			ModelIDField:          "id",
-			AllowPrivateEndpoints: true,
+			ModelsArrayPath: "data",
+			ModelIDField:    "id",
 		}),
 	}
 	if err := repo.Create(targetOwnerContext(t), agent); err != nil {
@@ -475,7 +471,6 @@ func TestListOpenAICompatibleAvailableModelsUsesLiveEditsForSavedAPIKeyConfig(t 
 }
 
 func TestListOpenAICompatibleAvailableModelsUsesUnsavedCustomRequestSettings(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, _ := setupTestHandler(t)
 	// Discovery probes endpoints concurrently, so the captured headers need a lock.
 	var mu sync.Mutex
@@ -490,7 +485,7 @@ func TestListOpenAICompatibleAvailableModelsUsesUnsavedCustomRequestSettings(t *
 	}))
 	defer srv.Close()
 
-	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?allow_private=1&base_url="+url.QueryEscape(srv.URL), nil)
+	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?base_url="+url.QueryEscape(srv.URL), nil)
 	req.Header.Set(openAICompatibleAPIKeyHeader, "live-key")
 	req.Header.Set(openAICompatibleAuthHeaderNameHeader, "X-API-Key")
 	req.Header.Set(openAICompatibleAuthHeaderPrefixHeader, "")
@@ -514,7 +509,6 @@ func TestListOpenAICompatibleAvailableModelsUsesUnsavedCustomRequestSettings(t *
 }
 
 func TestCustomOAuthModelDiscoveryUsesSharedExtraHeaders(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	var gotRequiredHeader string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotRequiredHeader = r.Header.Get("X-Required-Header")
@@ -534,8 +528,7 @@ func TestCustomOAuthModelDiscoveryUsesSharedExtraHeaders(t *testing.T) {
 		OAuthAccessToken: "access-token",
 		ExtraHeadersJSON: `{"X-Required-Header":"required"}`,
 		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{
-			Enabled:               true,
-			AllowPrivateEndpoints: true,
+			Enabled: true,
 		}),
 	}
 	if err := repo.Create(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID), agent); err != nil {
@@ -544,7 +537,7 @@ func TestCustomOAuthModelDiscoveryUsesSharedExtraHeaders(t *testing.T) {
 
 	found, err := h.fetchCustomOpenAICompatibleModels(
 		persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID),
-		llmcustomauth.NewHTTPClient(time.Second, true),
+		llmcustomauth.NewHTTPClient(time.Second),
 		agent.ModelsURL,
 		*agent,
 	)
@@ -591,7 +584,6 @@ func TestListOpenAICompatibleAvailableModelsRejectsUnsavedEndpointChanges(t *tes
 }
 
 func TestCustomOAuthModelDiscoveryRejectsStaleConfigurationBeforeRequest(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	requested := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requested = true
@@ -601,7 +593,7 @@ func TestCustomOAuthModelDiscoveryRejectsStaleConfigurationBeforeRequest(t *test
 	defer server.Close()
 
 	h, _, repo := setupTestHandler(t)
-	cfg := llmcustomauth.Config{Enabled: true, AllowPrivateEndpoints: true}
+	cfg := llmcustomauth.Config{Enabled: true}
 	agent := &models.LLMConfig{
 		Name:                 "Revision guarded discovery",
 		Provider:             models.ProviderOpenAICompatible,
@@ -627,7 +619,7 @@ func TestCustomOAuthModelDiscoveryRejectsStaleConfigurationBeforeRequest(t *test
 
 	_, err = h.fetchCustomOpenAICompatibleModels(
 		persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID),
-		llmcustomauth.NewHTTPClient(time.Second, true),
+		llmcustomauth.NewHTTPClient(time.Second),
 		snapshot.ModelsURL,
 		snapshot,
 	)
@@ -640,7 +632,6 @@ func TestCustomOAuthModelDiscoveryRejectsStaleConfigurationBeforeRequest(t *test
 }
 
 func TestListOpenAICompatibleAvailableModelsFallsBackToV1Models(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, _ := setupTestHandler(t)
 	var mu sync.Mutex
 	var paths []string
@@ -665,7 +656,7 @@ func TestListOpenAICompatibleAvailableModelsFallsBackToV1Models(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?allow_private=1&base_url="+url.QueryEscape(srv.URL), nil)
+	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?base_url="+url.QueryEscape(srv.URL), nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
@@ -691,7 +682,6 @@ func TestListOpenAICompatibleAvailableModelsFallsBackToV1Models(t *testing.T) {
 }
 
 func TestListOpenAICompatibleAvailableModelsRacesSlowModelsWithFastV1Fallback(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, _ := setupTestHandler(t)
 	modelsStarted := make(chan struct{})
 	modelsFinished := make(chan struct{})
@@ -732,7 +722,7 @@ func TestListOpenAICompatibleAvailableModelsRacesSlowModelsWithFastV1Fallback(t 
 	}))
 	defer srv.Close()
 
-	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?allow_private=1&base_url="+url.QueryEscape(srv.URL), nil)
+	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?base_url="+url.QueryEscape(srv.URL), nil)
 	rec := httptest.NewRecorder()
 	served := make(chan struct{})
 	go func() {
@@ -767,7 +757,6 @@ func TestListOpenAICompatibleAvailableModelsRacesSlowModelsWithFastV1Fallback(t 
 }
 
 func TestListOpenAICompatibleAvailableModelsCancelsProviderRequestWhenClientContextCancels(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, _ := setupTestHandler(t)
 	started := make(chan struct{})
 	providerCancelled := make(chan struct{})
@@ -784,7 +773,7 @@ func TestListOpenAICompatibleAvailableModelsCancelsProviderRequestWhenClientCont
 	defer srv.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?allow_private=1&base_url="+url.QueryEscape(srv.URL+"/v1"), nil).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?base_url="+url.QueryEscape(srv.URL+"/v1"), nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
@@ -811,7 +800,6 @@ func TestListOpenAICompatibleAvailableModelsCancelsProviderRequestWhenClientCont
 }
 
 func TestListOpenAICompatibleAvailableModelsExplicitModelsURLOnlyRequestsExplicitURL(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, _ := setupTestHandler(t)
 	var mu sync.Mutex
 	var paths []string
@@ -829,9 +817,8 @@ func TestListOpenAICompatibleAvailableModelsExplicitModelsURLOnlyRequestsExplici
 	defer srv.Close()
 
 	query := url.Values{
-		"allow_private": {"1"},
-		"base_url":      {srv.URL + "/v1"},
-		"models_url":    {srv.URL + "/custom/catalog"},
+		"base_url":   {srv.URL + "/v1"},
+		"models_url": {srv.URL + "/custom/catalog"},
 	}
 	req := httptest.NewRequest(http.MethodGet, "/models/openai-compatible/available?"+query.Encode(), nil)
 	rec := httptest.NewRecorder()
@@ -2201,7 +2188,7 @@ func TestCreateModel_OpenAICompatibleRejectsInvalidBaseURL(t *testing.T) {
 	}
 }
 
-func TestCreateModel_OpenAICompatibleRejectsPublicHTTPBaseURL(t *testing.T) {
+func TestCreateModel_OpenAICompatibleAllowsPublicHTTPBaseURL(t *testing.T) {
 	_, e, _ := setupTestHandler(t)
 
 	form := url.Values{}
@@ -2209,7 +2196,7 @@ func TestCreateModel_OpenAICompatibleRejectsPublicHTTPBaseURL(t *testing.T) {
 	form.Set("provider", "openai_compatible")
 	form.Set("model", "model")
 	form.Set("api_key", "sk-test")
-	form.Set("base_url", "http://example.com/v1")
+	form.Set("base_url", "http://8.8.8.8/v1")
 	form.Set("temperature", "0")
 
 	req := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(form.Encode()))
@@ -2217,21 +2204,20 @@ func TestCreateModel_OpenAICompatibleRejectsPublicHTTPBaseURL(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
-func TestCreateModel_OpenAICompatibleRequiresOptInForPrivateModelsURL(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
+func TestCreateModel_OpenAICompatibleAllowsPrivateBaseAndModelsURLs(t *testing.T) {
 	_, e, _ := setupTestHandler(t)
 
 	form := url.Values{}
 	form.Set("name", "Private Models API")
 	form.Set("provider", "openai_compatible")
 	form.Set("model", "model")
-	form.Set("base_url", "https://api.example.test/v1")
-	form.Set("models_url", "http://127.0.0.1:8000/models")
+	form.Set("base_url", "http://192.168.1.10:8000/v1")
+	form.Set("models_url", "http://192.168.1.10:8000/models")
 	form.Set("preset_slug", "custom")
 	form.Set("temperature", "0")
 
@@ -2240,13 +2226,12 @@ func TestCreateModel_OpenAICompatibleRequiresOptInForPrivateModelsURL(t *testing
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 without per-model private endpoint opt-in, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 for private provider URLs, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
 func TestCreateModel_OpenAICompatibleAllowsLocalHTTPBaseURL(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, llmConfigRepo := setupTestHandler(t)
 
 	form := url.Values{}
@@ -2280,22 +2265,21 @@ func TestCreateModel_OpenAICompatibleAllowsLocalHTTPBaseURL(t *testing.T) {
 	t.Fatal("created model not found")
 }
 
-func TestCreateModel_OpenAICompatibleRejectsLocalURLWithoutServerPolicy(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "")
+func TestCreateModel_OpenAICompatibleAllowsPublicHTTPForLocalPreset(t *testing.T) {
 	_, e, _ := setupTestHandler(t)
 	form := url.Values{
-		"name":        {"Blocked Local Compatible"},
+		"name":        {"Public HTTP preset"},
 		"provider":    {"openai_compatible"},
 		"model":       {"local-model"},
-		"base_url":    {"http://127.0.0.1:8000/v1"},
+		"base_url":    {"http://8.8.8.8:8000/v1"},
 		"preset_slug": {"vllm"},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -3062,7 +3046,6 @@ func TestUpdateModel_SwitchOpenAIOAuthToAnthropicOAuthClearsStaleOAuthState(t *t
 }
 
 func TestUpdateModel_SwitchToOpenAICompatibleBlankAPIKeyClearsStaleCredential(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, llmConfigRepo := setupTestHandler(t)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
@@ -3264,7 +3247,6 @@ func TestUpdateModel_CustomOAuthEmptyDisplayedValuesClearSavedSecrets(t *testing
 }
 
 func TestUpdateModel_SwitchProviderWithoutAPIKeyFieldClearsStaleCredential(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, llmConfigRepo := setupTestHandler(t)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 
@@ -3351,6 +3333,31 @@ func TestUpdateModel_SwitchAwayFromOpenAICompatibleClearsEndpointFields(t *testi
 	}
 	if updated.BaseURL != "" || updated.Transport != "" || updated.PresetSlug != "" {
 		t.Fatalf("expected compatible fields cleared, got %+v", updated)
+	}
+}
+
+func TestUpdateModel_OllamaOfflineHost(t *testing.T) {
+	_, e, repo := setupTestHandler(t)
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	agent := &models.LLMConfig{Name: "Offline Ollama", Provider: models.ProviderOllama, Model: "llama3.1:8b", OllamaBaseURL: "http://offline.invalid:11434"}
+	if err := repo.Create(ctx, agent); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"provider": {"ollama"}, "name": {agent.Name}, "model": {"mistral:7b"}, "ollama_base_url": {agent.OllamaBaseURL}}
+	req := httptest.NewRequest(http.MethodPut, "/models/"+agent.ID, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update returned %d: %s", rec.Code, rec.Body.String())
+	}
+	saved, err := repo.GetByID(ctx, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Model != "mistral:7b" || saved.OllamaBaseURL != agent.OllamaBaseURL {
+		t.Fatalf("unexpected saved model %q or URL %q", saved.Model, saved.OllamaBaseURL)
 	}
 }
 
@@ -4513,7 +4520,6 @@ func TestEnrichCompatibleModelsUsesCustomDiscoveryMappings(t *testing.T) {
 }
 
 func TestCompatibleContextLimitsPersistThroughCreateAndEdit(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	_, e, repo := setupTestHandler(t)
 	form := url.Values{
 		"name": {"Context regression"}, "provider": {"openai_compatible_vllm"}, "model": {"qwen"},
@@ -4642,4 +4648,14 @@ func TestDisconnectModelOAuthConnectionJSON(t *testing.T) {
 	require.True(t, loaded.OAuthNeedsReauth)
 	require.Equal(t, cfg.OAuthConnectionID, loaded.OAuthConnectionID)
 	require.Empty(t, loaded.OAuthAccessToken)
+}
+
+func TestCustomOAuthConfigChangesIgnoreRetiredFields(t *testing.T) {
+	saved := `{"enabled":true,"retired_field":true,"refresh_url":"http://192.168.1.5/token"}`
+	if customOAuthConfigChanged(saved, `{"enabled":true,"refresh_url":"http://192.168.1.5/token"}`) {
+		t.Fatal("dropping a retired field would disconnect OAuth")
+	}
+	if !customOAuthConfigChanged(saved, `{"enabled":true,"refresh_url":"http://192.168.1.6/token"}`) {
+		t.Fatal("changing the token endpoint must require reauthorization")
+	}
 }

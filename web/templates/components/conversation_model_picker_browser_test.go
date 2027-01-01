@@ -195,12 +195,23 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 const defaultIndex=menuRows.findIndex(e=>e.querySelector('[data-model="default"]'));
 	 assert(firstFavIndex===0&&firstFavIndex<autoIndex&&autoIndex<defaultIndex,'Favorites tab puts pinned models on top above Auto and Default');
 	 // Search across all providers.
-	 const search=panel.querySelector('input');search.value='GPT';search.dispatchEvent(new Event('input'));
+	 const search=panel.querySelector('input');search.focus();
+	 const press=(key,extra={})=>{const event=new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra});document.activeElement.dispatchEvent(event);return event.defaultPrevented;};
+	 search.value='.*';search.dispatchEvent(new Event('input'));
+	 assert(panel.querySelector('.ov-mp-empty')&&!panel.querySelector('.ov-mp-pick'),'model search treats punctuation literally');
+	 search.value=' GPT ';search.dispatchEvent(new Event('input'));
 	 const matchingModels=[...panel.querySelectorAll('.ov-mp-pick')].map(button=>button.dataset.model);
 	 assert(matchingModels.slice(0,3).join(',')==='m2,m1,m0','search results use descending version order');
-	 search.value='Configuration 23';search.dispatchEvent(new Event('input'));
+	 assert(!press('Enter',{isComposing:true})&&trigger.dataset.currentValue==='m0','composition does not select a model');
+	 assert(press('ArrowUp')&&document.activeElement.dataset.model===matchingModels.at(-1),'ArrowUp from search reaches the last result');
+	 assert(press('ArrowDown')&&document.activeElement.dataset.model==='m2','ArrowDown wraps to the first result');
+	 const star=panel.querySelector('.ov-mp-star[data-id=m2]');star.focus();
+	 search.dispatchEvent(new Event('input'));
+	 assert(!star.isConnected&&document.activeElement===panel.querySelector('.ov-mp-star[data-id=m2]'),'refresh keeps focus on the same favorite action');
+	 assert(press('ArrowDown')&&document.activeElement.dataset.model==='m1','arrows move by model from a favorite action');
+	 search.focus();search.value='Configuration 23';search.dispatchEvent(new Event('input'));
 	 assert(panel.querySelectorAll('.ov-mp-pick').length===1,'search all providers');
-	 panel.querySelector('.ov-mp-pick').click();
+	 assert(press('Enter'),'Enter from search activates the first result');
 	 assert(!panel.hidden && trigger.dataset.currentValue==='m23','select keeps picker open');
 	 await trigger._ovModelState.ready;
 	 const slider=panel.querySelector('input[type=range]');
@@ -302,6 +313,9 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 const optionList=trigger.parentElement.querySelector('ul');
 	 const extraProviders=['Cerebras','DeepInfra','DeepSeek','Fireworks','Google Gemini','Groq','LM Studio','Local vLLM','Mistral','Mixture','Moonshot','NVIDIA NIM','Ollama','OpenRouter','Together'];
 	 const addedOptions=extraProviders.map((p,i)=>{const li=document.createElement('li');li.dataset.value='extra-'+i;li.dataset.pickerName=p+' Model';li.dataset.pickerModel='m-'+i;li.dataset.pickerProvider=p;li.textContent=p+' Model';optionList.append(li);return li;});
+	 const previousTab=document.activeElement;
+	 search.dispatchEvent(new Event('input'));
+	 assert(!previousTab.isConnected&&document.activeElement.dataset.provider==='Anthropic','a rebuilt rail retains the focused provider');
 	 window.ovModelPicker.close(false);trigger.click();await favoritesSettled();
 	 const manyRect=panel.getBoundingClientRect();
 	 assert(Math.abs(manyRect.height-heightWithTwoProviders)<2,'many providers do not stretch menu height: '+manyRect.height+' vs '+heightWithTwoProviders);

@@ -25,7 +25,7 @@ import (
 
 // Exercise actual HTTP hydration, history endpoint, websocket offsets and renderer
 // together: a synthetic renderer-only fixture cannot detect replaying omitted bytes.
-func TestRunningOutputWindowInChrome(t *testing.T) {
+func TestBrowserFunctional_RunningOutputWindowInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser")
 	}

@@ -157,7 +157,9 @@ window.SpeechRecognition = class {
  pasteTitle('Tab expansion');
  await wait(()=>dialog.querySelectorAll('[data-searchable-selector-option]').length===2);
  check(dialog.open && document.activeElement===pastedTitle && dialog.querySelector('[data-selector-active]')?.dataset.searchableSelectorId==='t2','exact title should be highlighted');
- key(pastedTitle,'ArrowUp');key(pastedTitle,'Enter');
+ key(pastedTitle,'ArrowUp');
+ check(document.activeElement===pastedTitle && dialog.querySelector('[data-selector-active]')?.dataset.searchableSelectorId==='t1','arrow navigation moved focus out of mention search');
+ key(pastedTitle,'Enter');
  check(input.value==='Review\n[Debug JSON error in Tab expansion](ov://task/t1) ','could not choose partial match');
  set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
  pasteTitle('One');await wait(()=>!dialog.open);
@@ -395,12 +397,55 @@ window.SpeechRecognition = class {
  window.openVibelySharedProjects.__repo_1234567890abcdef=['p'];warning='';
  check(!send() && warning.includes('@1+1=') && thread.value===cross,'disconnected server must preserve the draft');
  set(thread,'delete [1+1=](ov://task/pending-p/t3) ');
- const offlineBadge=thread.querySelector('[data-task-mention]');
+ let offlineBadge=thread.querySelector('[data-task-mention]');
  window.visited='';warning='';offlineBadge.click();
  check(!window.visited && warning.includes('unavailable') && !send(),'offline badge must not target local task');
+ thread.focus();selection.selectAllChildren(thread);
+ const offlineCut=new DataTransfer();warning='';
+ thread.dispatchEvent(new ClipboardEvent('cut',{bubbles:true,cancelable:true,clipboardData:offlineCut}));
+ check(thread.value==='' && !thread.querySelector('[data-task-mention]'),'offline cut left text behind '+thread.value);
+ check(offlineCut.getData('text/plain').includes('1+1=') && !offlineCut.getData('text/plain').includes('ov://') && warning.includes('@1+1='),'offline cut clipboard '+offlineCut.getData('text/plain')+' '+warning);
+ undo(thread);
+ check(thread.value==='delete [1+1=](ov://task/pending-p/t3) ' && thread.querySelector('[data-task-mention]'),'undo offline cut lost pending link '+thread.value);
+ undo(thread,true);
+ check(thread.value==='' && !thread.querySelector('[data-task-mention]'),'redo offline cut kept text '+thread.value);
+ const selectBeforeAfter=()=>{
+   const beforeText=thread.firstChild, afterText=thread.querySelector('[data-task-mention]').nextSibling;
+   const rangeAround=document.createRange();rangeAround.setStart(beforeText,5);rangeAround.setEnd(afterText,0);
+   selection.removeAllRanges();selection.addRange(rangeAround);
+ };
+ const offlineDraft='Keep before [1+1=](ov://task/pending-p/t3) and after';
+ set(thread,offlineDraft);selectBeforeAfter();
+ const rangeCut=new DataTransfer();warning='';
+ thread.dispatchEvent(new ClipboardEvent('cut',{bubbles:true,cancelable:true,clipboardData:rangeCut}));
+ check(thread.value==='Keep  and after' && !thread.querySelector('[data-task-mention]'),'offline range cut removed wrong text '+thread.value);
+ check(rangeCut.getData('text/plain').includes('before') && rangeCut.getData('text/plain').includes('1+1=') && !rangeCut.getData('text/plain').includes('ov://') && warning.includes('@1+1='),'offline range clipboard '+rangeCut.getData('text/plain')+' '+warning);
+ undo(thread);
+ check(thread.value===offlineDraft && thread.querySelector('[data-task-mention]'),'undo offline range cut lost pending link '+thread.value);
+ undo(thread,true);
+ check(thread.value==='Keep  and after' && !thread.querySelector('[data-task-mention]'),'redo offline range cut kept text '+thread.value);
+ set(thread,offlineDraft);selectBeforeAfter();
+ const offlineCopy=new DataTransfer();warning='';
+ thread.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:offlineCopy}));
+ check(thread.value===offlineDraft && thread.querySelector('[data-task-mention]'),'offline copy changed draft '+thread.value);
+ check(offlineCopy.getData('text/plain').includes('1+1=') && !offlineCopy.getData('text/plain').includes('ov://') && warning.includes('@1+1='),'offline copy clipboard '+offlineCopy.getData('text/plain')+' '+warning);
+ const mixedDraft='Keep [1+1=](ov://task/pending-p/t3) [Tab](ov://task/t2) end';
+ set(thread,mixedDraft);thread.focus();selection.selectAllChildren(thread);
+ const mixedCopy=new DataTransfer();warning='';
+ thread.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:mixedCopy}));
+ const mixedLinks=mixedCopy.getData('application/x-openvibely-task-mentions');
+ check(thread.value===mixedDraft && mixedLinks.includes('t2') && !mixedLinks.includes('pending-p') && warning.includes('@1+1='),'mixed copy dropped connected link '+mixedLinks+' '+warning);
+ set(thread,'delete [1+1=](ov://task/pending-p/t3) ');
+ offlineBadge=thread.querySelector('[data-task-mention]');
  window.openVibelySharedProjects.__repo_1234567890abcdef=previousCopies;
  offlineBadge.click();
  check(window.visited==='/tasks/r-1234567890abcdef-t3?project_id=r-1234567890abcdef-p' && send()===cross,'reconnected badge lost remote identity');
+ const restoredCut=new DataTransfer();warning='';
+ thread.focus();selection.selectAllChildren(thread);
+ thread.dispatchEvent(new ClipboardEvent('cut',{bubbles:true,cancelable:true,clipboardData:restoredCut}));
+ check(thread.value==='' && !thread.querySelector('[data-task-mention]'),'reconnected cut left text behind '+thread.value);
+ pasteSent(thread,restoredCut);
+ check(!warning && thread.value==='delete [1+1=](ov://task/r-1234567890abcdef-p/t3) ' && send()===cross,'reconnected cut and paste lost task identity '+warning+' '+thread.value);
  set(thread,cross);
  const xhr={status:400,responseText:'Remote task unavailable in this project'};
  document.dispatchEvent(new CustomEvent('htmx:responseError',{detail:{xhr}}));
@@ -411,6 +456,26 @@ window.SpeechRecognition = class {
  check(send()==='[Current checkout](ov://task/t5) ','same computer must use active checkout');
  set(input,'Keep this');warning='';pasteSent(input,localClip);
  check(input.value==='Keep this' && warning.includes('@Tab expansion'),'fixed composer accepted another computer');
+ // A boundary deletion can fire beforeinput without ever changing the draft
+ // or firing input. Neither an empty undo entry nor redo loss should result.
+ for (const editor of [input,thread]) {
+   set(editor,'');
+   const draft='Please review';
+   const insertText=text=>{
+     editor.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertText',data:text,bubbles:true,cancelable:true}));
+     document.execCommand('insertText',false,text);
+   };
+   insertText(draft);
+   check(editor.value===draft,'draft insertion failed');
+   undo(editor);check(editor.value==='','draft undo failed');
+   for (const type of ['deleteContentBackward','deleteContentForward','deleteContentBackward']) {
+     editor.dispatchEvent(new InputEvent('beforeinput',{inputType:type,bubbles:true,cancelable:true}));
+   }
+   undo(editor,true);check(editor.value===draft && editor.selectionStart===draft.length,'boundary deletion lost redo');
+   undo(editor);check(editor.value==='','boundary deletion polluted undo history');
+   insertText('New');
+   undo(editor,true);check(editor.value==='New','new edit did not clear redo');
+ }
  $('#browser-result').textContent='PASS';document.body.dataset.testResult='pass';
  }catch(error){document.body.dataset.testError=error.message+' '+input.value+' active='+document.activeElement.id;document.body.dataset.testResult='fail';$('#browser-result').textContent='FAIL:'+error.message}
  });</script></body></html>`)

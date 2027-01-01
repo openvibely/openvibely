@@ -150,7 +150,7 @@ func TestFilePreviewReportsUnsupportedEncoding(t *testing.T) {
 	require.Equal(t, []byte("caf\xe9"), rec.Body.Bytes())
 }
 
-func TestHTMLPreviewKeepsTabOrganization(t *testing.T) {
+func TestBrowserFunctional_HTMLPreviewKeepsTabOrganization(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

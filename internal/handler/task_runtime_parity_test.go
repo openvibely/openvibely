@@ -21,7 +21,6 @@ import (
 // Exercise the production initial-run builder, including its application handler
 // provider, through a real provider request. Compare against the follow-up policy.
 func TestInitialTaskRuntimeMatchesFollowupPolicy(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, _, configs := setupTestHandler(t)
 	ctx := targetOwnerContext(t)
 	project := createProject(t, h, "Runtime parity")
@@ -270,7 +269,6 @@ func TestDynamicSwarmScopedMessaging(t *testing.T) {
 // A lead and a worker each keep their own slot during the tool round trip
 // through provider, task admission, shared checkout and finalization together.
 func TestDynamicSwarmTwoSlotRoundTrip(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, _, configs := setupTestHandler(t)
 	ctx, cancel := context.WithTimeout(targetOwnerContext(t), 20*time.Second)
 	defer cancel()

@@ -105,7 +105,7 @@ type ModifyAbsoluteScheduleRequest struct {
 }
 
 type scheduleTaskLifecycleOptions struct {
-	PromoteToScheduled     bool
+	ScheduleCreated        bool
 	ResetTerminal          bool
 	RequireEnabledSchedule bool
 }
@@ -146,6 +146,25 @@ func (s *ScheduleActionService) CreateForTask(ctx context.Context, req CreateSch
 		Enabled:             true,
 		ClearContextOnStart: clearContext,
 	}
+	// Serialize the queue handoff with Stop and manual admission. A task
+	// already claimed by a worker will no longer be pending in the transaction.
+	if s.workerSvc != nil {
+		unlock := persistence.LockTaskLifecycle(req.TaskID)
+		defer unlock()
+		if s.workerSvc.hasPendingTask(req.TaskID) {
+			task, err := s.taskRepo.GetByID(ctx, req.TaskID)
+			if err != nil {
+				return nil, err
+			}
+			if task != nil && task.Category == models.CategoryActive && task.Status == models.StatusPending && !task.LegacySwarmParent() && !task.SharedWorker() {
+				runCtx, err := s.workerSvc.runPrincipalContext(persistence.WithServerMaintenance(context.Background()), *task)
+				if err != nil {
+					return nil, err
+				}
+				ctx = persistence.WithSchedulePendingRun(ctx, persistence.SchedulePendingRun{TaskID: task.ID, RunContext: runCtx, Submit: s.workerSvc.SubmitReserved})
+			}
+		}
+	}
 	// ScheduleRepo.Create owns the lower-level initial NextRun rule: absent
 	// NextRun starts at RunAt so past recurring schedules are due immediately.
 	if err := s.scheduleRepo.Create(ctx, schedule); err != nil {
@@ -177,7 +196,7 @@ func (s *ScheduleActionService) CreateAbsoluteForTask(ctx context.Context, req C
 		return result, actionError(ScheduleActionPersistError, "", err)
 	}
 	s.applyScheduleTaskLifecycle(ctx, result, scheduleTaskLifecycleOptions{
-		ResetTerminal: schedule.RepeatType == models.RepeatOnce && schedule.NextRun != nil,
+		ScheduleCreated: true, ResetTerminal: schedule.RepeatType == models.RepeatOnce && schedule.NextRun != nil,
 	})
 	return result, nil
 }
@@ -355,10 +374,9 @@ func (s *ScheduleActionService) Create(ctx context.Context, projectID string, re
 		return result, actionError(ScheduleActionPersistError, "", err)
 	}
 	result.Schedule = schedule
-	categoryChanged := s.applyScheduleTaskLifecycle(ctx, result, scheduleTaskLifecycleOptions{PromoteToScheduled: true})
-	if repeatType == models.RepeatOnce && !categoryChanged {
-		s.applyScheduleTaskLifecycle(ctx, result, scheduleTaskLifecycleOptions{ResetTerminal: true})
-	}
+	s.applyScheduleTaskLifecycle(ctx, result, scheduleTaskLifecycleOptions{
+		ScheduleCreated: true, ResetTerminal: repeatType == models.RepeatOnce,
+	})
 	return result, nil
 }
 
@@ -568,15 +586,12 @@ func (s *ScheduleActionService) Delete(ctx context.Context, projectID string, re
 	if err := s.scheduleRepo.Delete(ctx, schedule.ID); err != nil {
 		return result, actionError(ScheduleActionPersistError, "", err)
 	}
-	remaining, err := s.scheduleRepo.ListByTask(ctx, task.ID)
+	// Deletion decides the destination atomically with the outstanding run.
+	current, err := s.taskRepo.GetByID(ctx, task.ID)
 	if err != nil {
 		result.Warnings = append(result.Warnings, err)
-		return result, nil
-	}
-	if len(remaining) == 0 && task.Category == models.CategoryScheduled {
-		if err := s.taskRepo.UpdateCategory(ctx, task.ID, models.CategoryBacklog); err != nil {
-			result.Warnings = append(result.Warnings, err)
-		}
+	} else if current != nil {
+		result.Task = current
 	}
 	return result, nil
 }
@@ -595,25 +610,49 @@ func (s *ScheduleActionService) applyPrimaryAgentAssignment(ctx context.Context,
 	return nil
 }
 
-func (s *ScheduleActionService) applyScheduleTaskLifecycle(ctx context.Context, result *ScheduleActionResult, opts scheduleTaskLifecycleOptions) bool {
+func (s *ScheduleActionService) applyScheduleTaskLifecycle(ctx context.Context, result *ScheduleActionResult, opts scheduleTaskLifecycleOptions) {
 	if result == nil || result.Task == nil || s.taskRepo == nil {
-		return false
+		return
 	}
 	task := result.Task
 	if task.Category == models.CategoryChat && (result.Schedule == nil || !result.Schedule.Enabled) {
-		return false
+		return
 	}
 	categoryChanged := false
 	// Scheduling a conversation opts it into the ordinary worker execution path.
-	if (opts.PromoteToScheduled || task.Category == models.CategoryChat) && task.Category != models.CategoryScheduled {
-		if err := s.taskRepo.UpdateCategory(ctx, task.ID, models.CategoryScheduled); err != nil {
+	if task.Category == models.CategoryChat {
+		// Check schedule presence in the same transaction as the conversion.
+		if err := s.taskRepo.UpdateCategory(persistence.WithTaskVisibilitySelection(ctx, task), task.ID, models.CategoryScheduled); err != nil {
 			result.Warnings = append(result.Warnings, err)
 		} else {
 			task.Category = models.CategoryScheduled
 			categoryChanged = true
 		}
+	} else if opts.ScheduleCreated {
+		// The schedule insert owns the category. A second write here could
+		// undo a concurrent deletion of the last schedule.
+		current, err := s.taskRepo.GetByID(ctx, task.ID)
+		if err != nil {
+			result.Warnings = append(result.Warnings, err)
+			return
+		}
+		if current == nil {
+			return
+		}
+		categoryChanged = task.Category != current.Category
+		result.Task, task = current, current
+		if task.Category != models.CategoryScheduled {
+			return
+		}
 	}
-	shouldResetStatus := task.Status != models.StatusPending && task.Status != models.StatusRunning && (opts.ResetTerminal || categoryChanged)
+	// Attaching or editing a schedule must not reset an outstanding run.
+	if task.Status == models.StatusRunning || task.Status == models.StatusQueued {
+		return
+	}
+	shouldResetStatus := task.Status != models.StatusPending && (opts.ResetTerminal || categoryChanged)
+	if opts.ScheduleCreated && shouldResetStatus {
+		opts.RequireEnabledSchedule = true
+	}
 	scheduleEligible := false
 	if opts.RequireEnabledSchedule {
 		scheduleID := ""
@@ -621,10 +660,8 @@ func (s *ScheduleActionService) applyScheduleTaskLifecycle(ctx context.Context, 
 			scheduleID = result.Schedule.ID
 		}
 		if scheduleID == "" {
-			if task.Status != models.StatusRunning && task.Status != models.StatusQueued {
-				result.Warnings = append(result.Warnings, fmt.Errorf("scheduled lifecycle reset requires a schedule"))
-			}
-		} else if task.Status != models.StatusRunning && task.Status != models.StatusQueued {
+			result.Warnings = append(result.Warnings, fmt.Errorf("scheduled lifecycle reset requires a schedule"))
+		} else {
 			// Run the schedule guard even when the task is already pending. A
 			// successful resume must clear stale cancellation intent without
 			// allowing a paused schedule to do so.
@@ -639,9 +676,11 @@ func (s *ScheduleActionService) applyScheduleTaskLifecycle(ctx context.Context, 
 			}
 		}
 	} else if shouldResetStatus {
-		if err := s.taskRepo.UpdateStatus(ctx, task.ID, models.StatusPending); err != nil {
+		// A follow-up may have queued since the initial task read.
+		updated, err := s.taskRepo.SetPendingIfNotRunningOrQueued(ctx, task.ID)
+		if err != nil {
 			result.Warnings = append(result.Warnings, err)
-		} else {
+		} else if updated {
 			task.Status = models.StatusPending
 		}
 	}
@@ -650,7 +689,6 @@ func (s *ScheduleActionService) applyScheduleTaskLifecycle(ctx context.Context, 
 			s.workerSvc.ClearCancellationRequested(task.ID)
 		}
 	}
-	return categoryChanged
 }
 
 func (s *ScheduleActionService) resolveTask(ctx context.Context, projectID, taskID, title string) (*models.Task, error) {

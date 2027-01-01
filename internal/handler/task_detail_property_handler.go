@@ -23,8 +23,9 @@ func (h *Handler) UpdateTaskDetailProperty(c echo.Context) error {
 	}
 	field := c.FormValue("field")
 	args := taskPropertyArgs{
-		TaskRef: TaskRef{TaskID: c.Param("taskId"), ProjectID: projectID},
-		Field:   field, Value: strings.TrimSpace(c.FormValue("value")),
+		TaskRef:          TaskRef{TaskID: c.Param("taskId"), ProjectID: projectID},
+		OriginalCategory: models.TaskCategory(c.FormValue("original_category")),
+		Field:            field, Value: strings.TrimSpace(c.FormValue("value")),
 	}
 	update := actTaskProperty
 	if field == "prompt" && c.Request().Form.Has("original_prompt") {
@@ -51,9 +52,10 @@ func (h *Handler) UpdateTaskDetailProperty(c echo.Context) error {
 
 type taskPropertyArgs struct {
 	TaskRef
-	Field          string
-	Value          string
-	OriginalPrompt *string `remote:"raw"`
+	Field            string
+	Value            string
+	OriginalCategory models.TaskCategory
+	OriginalPrompt   *string `remote:"raw"`
 }
 
 func (a taskPropertyArgs) ref() TaskRef { return a.TaskRef }
@@ -66,6 +68,9 @@ func taskPropertyOwner(h *Handler, ctx context.Context, a taskPropertyArgs) (str
 }
 
 func updateTaskProperty(h *Handler, ctx context.Context, a taskPropertyArgs) (*models.Task, error) {
+	if a.Field == "category" {
+		defer persistence.LockTaskSettings(a.TaskID)()
+	}
 	task, err := h.loadTask(ctx, a.TaskID)
 	if err != nil {
 		return nil, err
@@ -152,33 +157,14 @@ func updateTaskProperty(h *Handler, ctx context.Context, a taskPropertyArgs) (*m
 			return nil, err
 		}
 	case "category":
-		valid := false
-		for _, category := range models.SelectableCategories {
-			if string(category) == value {
-				valid = true
-			}
+		if a.OriginalCategory != "" && a.OriginalCategory != task.Location() {
+			return nil, statusErr(http.StatusConflict, persistence.ErrTaskEditConflict.Error())
 		}
-		if !valid {
-			return nil, statusErr(http.StatusBadRequest, "invalid category")
+		dest := models.TaskCategory(value)
+		if err := h.validateDetailCategory(ctx, task, dest); err != nil {
+			return nil, err
 		}
-		if value == string(models.CategoryScheduled) {
-			schedules, err := h.scheduleRepo.ListByTask(ctx, task.ID)
-			if err != nil {
-				return nil, err
-			}
-			if len(schedules) == 0 {
-				return nil, statusErr(http.StatusBadRequest, "Add a schedule first")
-			}
-		}
-		// Match task edit semantics: do not start work merely by changing a property.
-		if task.Category != models.TaskCategory(value) {
-			if task.Category == models.CategoryActive && (task.Status == models.StatusRunning || task.Status == models.StatusQueued) {
-				err = h.taskSvc.UpdateCategory(ctx, task.ID, models.TaskCategory(value))
-			} else {
-				err = h.taskRepo.UpdateCategory(ctx, task.ID, models.TaskCategory(value))
-			}
-		}
-		return task, err
+		return task, h.moveDetailCategory(ctx, task, dest)
 	default:
 		return nil, statusErr(http.StatusBadRequest, "unsupported task property")
 	}
@@ -275,6 +261,13 @@ var actGitTargets = defineAction("task.git-targets", func(h *Handler, ctx contex
 })
 
 // GetGitTargets resolves repository names for task, schedule and webhook editors.
+// @Summary List repository and branch defaults for task Git automation
+// @Tags tasks
+// @Produce json
+// @Param project_id query string true "Project ID"
+// @Param task_id query string false "Task ID"
+// @Success 200 {object} gitTargets
+// @Router /api/tasks/git-targets [get]
 func (h *Handler) GetGitTargets(c echo.Context) error {
 	id, err := h.getCurrentProjectID(c)
 	if err != nil {

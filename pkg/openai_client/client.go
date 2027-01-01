@@ -65,7 +65,7 @@ var oauthHTTPClient = httpclient.New(httpclient.OAuthTimeout)
 var defaultHTTPClient = newDefaultHTTPClient()
 
 func newDefaultHTTPClient() *http.Client {
-	client := httpclient.NewModel(httpclient.NewDirectTransport())
+	client := httpclient.NewModel(nil)
 	client.Transport = &loggingRoundTripper{base: client.Transport}
 	return client
 }

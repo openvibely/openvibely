@@ -65,5 +65,9 @@ templ FileJSONNode(node jsonPreviewNode, depth int) {
  <p>{fmt.Sprintf("%d more items",node.Count-len(node.Children))}</p>
  }
  </details>
- } else { <div class="file-json-value"><span>{node.Label}</span>{": " + node.Value}</div> }
+ } else if depth==0 {
+ <div class="file-json-value">{node.Value}</div>
+ } else {
+ <div class="file-json-value"><span>{node.Label}</span>{": " + node.Value}</div>
+ }
 }

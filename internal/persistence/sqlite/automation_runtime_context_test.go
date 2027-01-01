@@ -403,6 +403,10 @@ func TestAutomationScheduledCustomCategoryValidationPrecedesAdmissionSkip(t *tes
 			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 			fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
 			repo := NewAutomationRepo(db)
+			// Simulate a legacy inconsistent row to exercise the admission guard.
+			if _, err := db.Exec(`DROP TRIGGER schedule_attached`); err != nil {
+				t.Fatal(err)
+			}
 			task := createRuntimeScheduledTask(t, ctx, NewTaskRepo(db, nil), fixture.ProjectID, "Invalid custom category")
 			if _, err := db.ExecContext(ctx, `UPDATE tasks SET status = ?, category = 'active' WHERE id = ?`, testCase.status, task.ID); err != nil {
 				t.Fatalf("set invalid custom task state: %v", err)
@@ -740,7 +744,7 @@ func TestAutomationRepoTerminalExecutionBearingDispatchFailureConvergesAndAllows
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM automation_task_run_reservations WHERE dispatch_id = ?`, dispatch.ID).Scan(&reservations); err != nil {
 		t.Fatalf("load terminal reservation count: %v", err)
 	}
-	if taskStatus != string(models.StatusFailed) || taskCategory != string(models.CategoryCompleted) || !taskCompletedAt.Valid ||
+	if taskStatus != string(models.StatusFailed) || taskCategory != string(models.CategoryScheduled) || taskCompletedAt.Valid ||
 		executionStatus != string(models.ExecFailed) || executionError != "prepared recovery exhausted" || !executionCompletedAt.Valid ||
 		dispatchStatus != "failed" || invocationStatus != string(models.AutomationInvocationFailed) || !invocationCompletedAt.Valid ||
 		activityStatus != string(models.AutomationActivityFailed) || !activityCompletedAt.Valid || reservations != 0 {
@@ -817,8 +821,8 @@ func TestAutomationRepoDispatchRetryAndAbandonQueued(t *testing.T) {
 		Scan(&failedStatus, &failedCategory, &failedCompletedAt); err != nil {
 		t.Fatalf("load terminal dispatch task: %v", err)
 	}
-	if failedStatus != string(models.StatusFailed) || failedCategory != string(models.CategoryCompleted) || !failedCompletedAt.Valid {
-		t.Fatalf("terminal dispatch task = %q/%q completed=%v, want failed/completed with completion time",
+	if failedStatus != string(models.StatusFailed) || failedCategory != string(models.CategoryScheduled) || failedCompletedAt.Valid {
+		t.Fatalf("terminal dispatch task = %q/%q completed=%v, want failed/scheduled without a category completion time",
 			failedStatus, failedCategory, failedCompletedAt.Valid)
 	}
 
@@ -835,8 +839,8 @@ func TestAutomationRepoDispatchRetryAndAbandonQueued(t *testing.T) {
 	if err := repo.MarkDispatchQueued(ctx, abandonLease.ID, "abandon-owner"); err != nil {
 		t.Fatalf("MarkDispatchQueued: %v", err)
 	}
-	if err := taskRepo.UpdateCategory(ctx, abandonTask.ID, models.CategoryBacklog); err != nil {
-		t.Fatalf("move task out of runnable category: %v", err)
+	if err := taskRepo.UpdateStatus(ctx, abandonTask.ID, models.StatusCancelled); err != nil {
+		t.Fatalf("cancel task waiting for capacity: %v", err)
 	}
 	abandoned, err := repo.ListAbandonedQueuedDispatches(ctx, 0)
 	if err != nil || len(abandoned) != 1 || abandoned[0].ID != abandonDispatch.ID {
@@ -916,76 +920,85 @@ func TestAutomationRepoCancelsQueuedDispatchAndPreparedExecution(t *testing.T) {
 		}
 	})
 
-	t.Run("prepared execution", func(t *testing.T) {
-		db := testutil.NewTestDB(t)
-		ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
-		fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
-		repo := NewAutomationRepo(db)
-		taskRepo := NewTaskRepo(db, nil)
-		task := createRuntimeScheduledTask(t, ctx, taskRepo, fixture.ProjectID, "Prepared execution cancellation")
-		schedule := createRuntimeAutomationSchedule(t, ctx, db, fixture, task.ID, fixture.Nodes["trigger"], time.Now().UTC().Add(-time.Minute))
-		_, dispatch, err := repo.ClaimScheduledOccurrence(ctx, schedule, time.Now().UTC(), schedule.ComputeNextRun(time.Now().UTC()))
-		if err != nil {
-			t.Fatalf("claim prepared occurrence: %v", err)
+	for _, hide := range []bool{false, true} {
+		name := "prepared execution"
+		if hide {
+			name += " for archive"
 		}
-		leased, err := repo.LeaseNextDispatch(ctx, "prepared-cancellation-owner", time.Now().UTC(), time.Minute)
-		if err != nil || leased == nil || leased.ID != dispatch.ID {
-			t.Fatalf("lease prepared dispatch = %#v, %v", leased, err)
-		}
-		execution, err := taskRepo.ClaimAutomationDispatch(ctx, dispatch.ID, "prepared-cancellation-owner")
-		if err != nil {
-			t.Fatalf("claim prepared execution: %v", err)
-		}
-		asyncRepo := NewOpenAIAsyncToolCallRepo(db)
-		asyncCall := createAsyncToolCallFixture(t, asyncRepo, fixture.ProjectID, task.ID, execution.ID, "call_cancel_dispatch", time.Now().UTC().Add(time.Hour))
-		if err := repo.MarkDispatchSubmitted(ctx, dispatch.ID, "prepared-cancellation-owner", execution.ID); err != nil {
-			t.Fatalf("mark prepared dispatch submitted: %v", err)
-		}
-		cancelledIDs, err := repo.CancelDispatchesForTaskReturningIDs(ctx, task.ID, "prepared execution cancelled")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(cancelledIDs) != 1 || cancelledIDs[0] != execution.ID {
-			t.Fatalf("cancelled IDs = %v, want %s", cancelledIDs, execution.ID)
-		}
-		again, err := repo.CancelDispatchesForTaskReturningIDs(ctx, task.ID, "prepared execution cancelled")
-		if err != nil || len(again) != 0 {
-			t.Fatalf("repeated cancellation IDs=%v err=%v", again, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
+			fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
+			repo := NewAutomationRepo(db)
+			taskRepo := NewTaskRepo(db, nil)
+			task := createRuntimeScheduledTask(t, ctx, taskRepo, fixture.ProjectID, "Prepared execution cancellation")
+			schedule := createRuntimeAutomationSchedule(t, ctx, db, fixture, task.ID, fixture.Nodes["trigger"], time.Now().UTC().Add(-time.Minute))
+			_, dispatch, err := repo.ClaimScheduledOccurrence(ctx, schedule, time.Now().UTC(), schedule.ComputeNextRun(time.Now().UTC()))
+			if err != nil {
+				t.Fatalf("claim prepared occurrence: %v", err)
+			}
+			leased, err := repo.LeaseNextDispatch(ctx, "prepared-cancellation-owner", time.Now().UTC(), time.Minute)
+			if err != nil || leased == nil || leased.ID != dispatch.ID {
+				t.Fatalf("lease prepared dispatch = %#v, %v", leased, err)
+			}
+			execution, err := taskRepo.ClaimAutomationDispatch(ctx, dispatch.ID, "prepared-cancellation-owner")
+			if err != nil {
+				t.Fatalf("claim prepared execution: %v", err)
+			}
+			asyncRepo := NewOpenAIAsyncToolCallRepo(db)
+			asyncCall := createAsyncToolCallFixture(t, asyncRepo, fixture.ProjectID, task.ID, execution.ID, "call_cancel_dispatch", time.Now().UTC().Add(time.Hour))
+			if err := repo.MarkDispatchSubmitted(ctx, dispatch.ID, "prepared-cancellation-owner", execution.ID); err != nil {
+				t.Fatalf("mark prepared dispatch submitted: %v", err)
+			}
+			if hide {
+				ctx = persistence.WithTaskVisibilitySelection(ctx, task)
+			}
+			cancelledIDs, err := repo.CancelDispatchesForTaskReturningIDs(ctx, task.ID, "prepared execution cancelled")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cancelledIDs) != 1 || cancelledIDs[0] != execution.ID {
+				t.Fatalf("cancelled IDs = %v, want %s", cancelledIDs, execution.ID)
+			}
+			again, err := repo.CancelDispatchesForTaskReturningIDs(ctx, task.ID, "prepared execution cancelled")
+			if err != nil || len(again) != 0 {
+				t.Fatalf("repeated cancellation IDs=%v err=%v", again, err)
+			}
 
-		var taskStatus, taskCategory, executionStatus, dispatchStatus, invocationStatus, activityStatus string
-		var reservations int
-		if err := db.QueryRowContext(ctx, `SELECT status, category FROM tasks WHERE id = ?`, task.ID).Scan(&taskStatus, &taskCategory); err != nil {
-			t.Fatalf("load prepared task state: %v", err)
-		}
-		if err := db.QueryRowContext(ctx, `SELECT status FROM executions WHERE id = ?`, execution.ID).Scan(&executionStatus); err != nil {
-			t.Fatalf("load prepared execution status: %v", err)
-		}
-		if err := db.QueryRowContext(ctx, `SELECT status FROM automation_dispatch_outbox WHERE id = ?`, dispatch.ID).Scan(&dispatchStatus); err != nil {
-			t.Fatalf("load prepared dispatch status: %v", err)
-		}
-		if err := db.QueryRowContext(ctx, `SELECT status FROM automation_invocations WHERE id = ?`, dispatch.InvocationID).Scan(&invocationStatus); err != nil {
-			t.Fatalf("load prepared invocation status: %v", err)
-		}
-		if err := db.QueryRowContext(ctx, `SELECT status FROM automation_activities WHERE invocation_id = ? AND activity_key = ?`, dispatch.InvocationID, "dispatch:"+dispatch.ID+":execute").Scan(&activityStatus); err != nil {
-			t.Fatalf("load prepared activity status: %v", err)
-		}
-		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM automation_task_run_reservations WHERE dispatch_id = ?`, dispatch.ID).Scan(&reservations); err != nil {
-			t.Fatalf("load prepared reservation count: %v", err)
-		}
-		asyncState, err := asyncRepo.GetByExecutionCallID(ctx, execution.ID, asyncCall.CallID)
-		if err != nil {
-			t.Fatalf("load async cancellation state: %v", err)
-		}
-		if asyncState == nil || asyncState.Status != models.OpenAIAsyncToolCallCancelled {
-			t.Fatalf("async state after CancelDispatchesForTask = %#v, want cancelled", asyncState)
-		}
-		if taskStatus != string(models.StatusCancelled) || taskCategory != string(models.CategoryBacklog) || executionStatus != string(models.ExecCancelled) ||
-			dispatchStatus != "failed" || invocationStatus != string(models.AutomationInvocationCancelled) || activityStatus != string(models.AutomationActivityCancelled) || reservations != 0 {
-			t.Fatalf("prepared cancellation state task=%q/%q execution=%q dispatch=%q invocation=%q activity=%q reservations=%d",
-				taskStatus, taskCategory, executionStatus, dispatchStatus, invocationStatus, activityStatus, reservations)
-		}
-	})
+			var taskStatus, taskCategory, executionStatus, dispatchStatus, invocationStatus, activityStatus string
+			var reservations int
+			if err := db.QueryRowContext(ctx, `SELECT status, category FROM tasks WHERE id = ?`, task.ID).Scan(&taskStatus, &taskCategory); err != nil {
+				t.Fatalf("load prepared task state: %v", err)
+			}
+			if err := db.QueryRowContext(ctx, `SELECT status FROM executions WHERE id = ?`, execution.ID).Scan(&executionStatus); err != nil {
+				t.Fatalf("load prepared execution status: %v", err)
+			}
+			if err := db.QueryRowContext(ctx, `SELECT status FROM automation_dispatch_outbox WHERE id = ?`, dispatch.ID).Scan(&dispatchStatus); err != nil {
+				t.Fatalf("load prepared dispatch status: %v", err)
+			}
+			if err := db.QueryRowContext(ctx, `SELECT status FROM automation_invocations WHERE id = ?`, dispatch.InvocationID).Scan(&invocationStatus); err != nil {
+				t.Fatalf("load prepared invocation status: %v", err)
+			}
+			if err := db.QueryRowContext(ctx, `SELECT status FROM automation_activities WHERE invocation_id = ? AND activity_key = ?`, dispatch.InvocationID, "dispatch:"+dispatch.ID+":execute").Scan(&activityStatus); err != nil {
+				t.Fatalf("load prepared activity status: %v", err)
+			}
+			if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM automation_task_run_reservations WHERE dispatch_id = ?`, dispatch.ID).Scan(&reservations); err != nil {
+				t.Fatalf("load prepared reservation count: %v", err)
+			}
+			asyncState, err := asyncRepo.GetByExecutionCallID(ctx, execution.ID, asyncCall.CallID)
+			if err != nil {
+				t.Fatalf("load async cancellation state: %v", err)
+			}
+			if asyncState == nil || asyncState.Status != models.OpenAIAsyncToolCallCancelled {
+				t.Fatalf("async state after CancelDispatchesForTask = %#v, want cancelled", asyncState)
+			}
+			if taskStatus != string(models.StatusCancelled) || taskCategory != string(models.CategoryScheduled) || executionStatus != string(models.ExecCancelled) ||
+				dispatchStatus != "failed" || invocationStatus != string(models.AutomationInvocationCancelled) || activityStatus != string(models.AutomationActivityCancelled) || reservations != 0 {
+				t.Fatalf("prepared cancellation state task=%q/%q execution=%q dispatch=%q invocation=%q activity=%q reservations=%d",
+					taskStatus, taskCategory, executionStatus, dispatchStatus, invocationStatus, activityStatus, reservations)
+			}
+		})
+	}
 }
 
 func TestAutomationRepoTerminalDispatchFailurePreservesCancelledTask(t *testing.T) {
@@ -1042,7 +1055,7 @@ func TestAutomationRepoTerminalDispatchFailurePreservesCancelledTask(t *testing.
 	if asyncState == nil || asyncState.Status != models.OpenAIAsyncToolCallCancelled {
 		t.Fatalf("async state after FailDispatch cancellation = %#v, want cancelled", asyncState)
 	}
-	if taskStatus != string(models.StatusCancelled) || taskCategory != string(models.CategoryBacklog) ||
+	if taskStatus != string(models.StatusCancelled) || taskCategory != string(models.CategoryScheduled) ||
 		executionStatus != string(models.ExecCancelled) || invocationStatus != string(models.AutomationInvocationCancelled) ||
 		activityStatus != string(models.AutomationActivityCancelled) {
 		t.Fatalf("cancel race state task=%q/%q execution=%q invocation=%q activity=%q",
@@ -1109,7 +1122,7 @@ func TestAutomationRepoCompleteDispatchCancelledCancelsCompletedAsyncToolCalls(t
 	}
 }
 
-func TestAutomationRepoTerminalAutomationFailureMovesScheduledTaskToCompleted(t *testing.T) {
+func TestAutomationRepoTerminalAutomationFailureKeepsScheduledCategory(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	fixture := seedAutomationLiveCountsDefinition(t, db, map[string]string{"trigger": "trigger"})
@@ -1140,8 +1153,8 @@ func TestAutomationRepoTerminalAutomationFailureMovesScheduledTaskToCompleted(t 
 	if err != nil {
 		t.Fatalf("load terminal failure task: %v", err)
 	}
-	if stored == nil || stored.Status != models.StatusFailed || stored.Category != models.CategoryCompleted {
-		t.Fatalf("terminal Automation failure task = %#v, want failed/completed", stored)
+	if stored == nil || stored.Status != models.StatusFailed || stored.Category != models.CategoryScheduled {
+		t.Fatalf("terminal Automation failure task = %#v, want failed/scheduled", stored)
 	}
 }
 func TestAutomationRepoLifecyclePauseCancelsScheduledCapacityQueue(t *testing.T) {

@@ -489,7 +489,7 @@ func TestLiveBoardNavigationRequiresMatchingSnapshot(t *testing.T) {
 	}
 }
 
-func TestLiveTasksComposerSettingsInChrome(t *testing.T) {
+func TestBrowserFunctional_LiveTasksComposerSettingsInChrome(t *testing.T) {
 	for _, scenario := range []string{"switch and reset", "controls only", "pending local edit", "Details and Send recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			bus := events.NewBroadcaster()
@@ -571,7 +571,7 @@ func TestLiveTasksComposerSettingsInChrome(t *testing.T) {
 	}
 }
 
-func TestLiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
+func TestBrowserFunctional_LiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
 	bus := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
@@ -607,7 +607,7 @@ func TestLiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
 	runTaskModelScenario(t, e, path, setup+`checkAuto();`)
 }
 
-func TestLiveTasksDeletedModelReplacementInChrome(t *testing.T) {
+func TestBrowserFunctional_LiveTasksDeletedModelReplacementInChrome(t *testing.T) {
 	bus := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
@@ -656,7 +656,7 @@ func TestLiveTasksMentionPreview(t *testing.T) {
 	require.Equal(t, task.Prompt, stored.Prompt)
 }
 
-func TestBlockedSwarmGroupingInChrome(t *testing.T) {
+func TestBrowserFunctional_BlockedSwarmGroupingInChrome(t *testing.T) {
 	for _, category := range []models.TaskCategory{models.CategoryActive, models.CategoryBacklog} {
 		t.Run(string(category), func(t *testing.T) {
 			testBlockedSwarmGrouping(t, category)
@@ -839,4 +839,22 @@ func TestSharedBoardRefreshAfterDelayedMembershipReload(t *testing.T) {
 		require.Never(t, func() bool { return count() > tc.want }, 150*time.Millisecond, 5*time.Millisecond, tc.name)
 		t.Logf("%s: %d board reads", tc.name, count())
 	}
+}
+
+func TestLiveTasksPaneInspectorLocation(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b}), stores)
+	task := createTask(t, tc.handler, "default", "Inspector location", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	client, next := watchTaskState(t, tc.handler, "default")
+	next()
+	client.send(t, liveCommand{ID: "pane", Op: "live", TaskPane: true, TaskID: task.ID, ProjectID: "default"})
+	client.next(t, "pane", "task_inspector")
+	ctx := targetOwnerContext(t)
+	require.NoError(t, tc.handler.taskSvc.ArchiveTask(ctx, task.ID))
+	fields := client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.NotZero(t, fields["archived_at"])
+	require.NoError(t, tc.handler.taskSvc.TrashTask(ctx, task.ID))
+	fields = client.next(t, "pane", "task_inspector").Data.(map[string]any)
+	require.NotZero(t, fields["trashed_at"])
 }

@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestOneCopyRepoUsesOneTabInChrome(t *testing.T) {
+func TestBrowserFunctional_OneCopyRepoUsesOneTabInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -94,7 +94,7 @@ func TestOneCopyRepoUsesOneTabInChrome(t *testing.T) {
 	}
 }
 
-func TestOpenPageFollowsRemoteServerInChrome(t *testing.T) {
+func TestBrowserFunctional_OpenPageFollowsRemoteServerInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -192,7 +192,7 @@ func TestOpenPageFollowsRemoteServerInChrome(t *testing.T) {
 	}
 }
 
-func TestRemoteTextLinksGetServerOnClickInChrome(t *testing.T) {
+func TestBrowserFunctional_RemoteTextLinksGetServerOnClickInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -215,9 +215,9 @@ func TestRemoteTextLinksGetServerOnClickInChrome(t *testing.T) {
  document.body.appendChild(box);
  box.addEventListener('click',e=>e.preventDefault());
  for (const id of ['r1','r2','l1']) document.getElementById(id).click();
- assert(document.getElementById('r1').getAttribute('href')==='/tasks/` + remote + `?project_id=` + remote + `#out','remote link: '+document.getElementById('r1').getAttribute('href'));
+ assert(document.getElementById('r1').getAttribute('href')==='/tasks/` + remote + `?project_id=` + remote + `&ov_org=default#out','remote link: '+document.getElementById('r1').getAttribute('href'));
  assert(document.getElementById('r2').getAttribute('href')==='https://example.com/tasks/` + hex + `','external link changed');
- assert(document.getElementById('l1').getAttribute('href')==='/tasks/` + hex + `','local link changed');
+ assert(document.getElementById('l1').href===location.origin+'/tasks/` + hex + `?ov_org=default','local link changed');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
  })();</script>`

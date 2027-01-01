@@ -436,7 +436,7 @@ func listFilesRecursiveFS(filesystem FileSystem, root, pattern string) (string, 
 		if strings.HasPrefix(name, ".") && info.IsDir() {
 			return filepath.SkipDir
 		}
-		if name == "node_modules" || name == "vendor" || name == "__pycache__" {
+		if info.IsDir() && (name == "node_modules" || name == "vendor" || name == "__pycache__") {
 			return filepath.SkipDir
 		}
 

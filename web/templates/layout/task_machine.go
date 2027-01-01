@@ -9,7 +9,7 @@ import (
 	"sync"
 )
 
-type TaskMachine struct{ Name, Kind, Icon string }
+type TaskMachine struct{ Name, Kind, Icon, Host string }
 type taskMachinesKey struct{}
 
 func WithTaskMachines(ctx context.Context, machines map[string]TaskMachine) context.Context {
@@ -58,4 +58,37 @@ func TaskServerName(ctx context.Context, projectID string) string {
 		return "Local"
 	}
 	return taskMachine(ctx, projectID).Name
+}
+
+// TaskServerOption keeps the filter key stable even when server names change.
+func TaskServerOption(ctx context.Context, projectID string) (id, label string) {
+	id, remote := remoteid.ServerOf(projectID)
+	if !remote {
+		return "local", "Local"
+	}
+	load, _ := ctx.Value(taskMachinesKey{}).(func() map[string]TaskMachine)
+	if load == nil {
+		return id, "Remote server (" + id + ")"
+	}
+	machines := load()
+	m, ok := machines[id]
+	if !ok {
+		return id, "Remote server (" + id + ")"
+	}
+	duplicate := m.Name == "Local"
+	for otherID, other := range machines {
+		if otherID != id && other.Name == m.Name {
+			duplicate = true
+			if other.Host == m.Host {
+				return id, m.Name + " (" + id + ")"
+			}
+		}
+	}
+	if !duplicate {
+		return id, m.Name
+	}
+	if m.Host == "" {
+		m.Host = id
+	}
+	return id, m.Name + " (" + m.Host + ")"
 }

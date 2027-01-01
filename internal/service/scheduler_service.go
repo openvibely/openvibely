@@ -32,6 +32,7 @@ type SchedulerService struct {
 	taskRepo       persistence.TaskStore
 	automationRepo persistence.AutomationStore
 	workerSvc      *WorkerService
+	taskSvc        *TaskService
 	worktreeSvc    *WorktreeService
 	swarmStarter   SwarmPlannerStarter
 	interval       time.Duration
@@ -52,7 +53,10 @@ func NewSchedulerService(scheduleRepo persistence.ScheduleStore, taskRepo persis
 	}
 }
 
-// SetWorktreeService sets the worktree service for automatic cleanup.
+func (s *SchedulerService) SetTaskService(tasks *TaskService) {
+	s.taskSvc = tasks
+}
+
 func (s *SchedulerService) SetAutomationRepo(repo persistence.AutomationStore) {
 	s.automationRepo = repo
 }
@@ -78,6 +82,14 @@ func (s *SchedulerService) Start(ctx context.Context) {
 		defer s.wg.Done()
 		s.run(schedulerCtx)
 	}()
+	// Permanent cleanup can touch the filesystem. Keep it off the dispatch loop.
+	if s.taskSvc != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.runTaskRetention(schedulerCtx, time.Hour)
+		}()
+	}
 	applog.Infof("[scheduler] started, checking every %s", s.interval)
 }
 
@@ -159,6 +171,10 @@ func (s *SchedulerService) checkDueTasks(ctx context.Context) {
 			if err := s.scheduleRepo.DeleteOrphan(ctx, sched.ID, sched.TaskID); err != nil {
 				applog.Infof("[scheduler] checkDueTasks error deleting orphaned schedule %s: %v", sched.ID, err)
 			}
+			continue
+		}
+
+		if task.Hidden() {
 			continue
 		}
 

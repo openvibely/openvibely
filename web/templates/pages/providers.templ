@@ -44,6 +44,28 @@ func providerConnectionLabel(p models.ProviderConnection) string {
 	}
 	return "Existing connection"
 }
+
+func providerAuthLabel(p models.ProviderConnection) string {
+	if p.Guest {
+		return "Free guest"
+	}
+	switch p.AuthMethod {
+	case models.AuthMethodAPIKey:
+		return "API Key"
+	case models.AuthMethodOAuth:
+		return "OAuth"
+	default:
+		return string(p.AuthMethod)
+	}
+}
+
+func providerModelCountLabel(count int) string {
+	if count == 1 {
+		return "1 available model"
+	}
+	return fmt.Sprintf("%d available models", count)
+}
+
 func visibleProviderModels(p models.ProviderConnection) int {
 	n := 0
 	for _, m := range p.Catalog {
@@ -104,11 +126,8 @@ if !p.Builtin {
                                 if !p.Guest && p.AccountIdentity != "" {
                                     <span class="badge badge-outline badge-sm max-w-full" title={ p.AccountIdentity } data-provider-account-identity><span class="truncate">{ p.AccountIdentity }</span></span>
                                 }
-								if p.Guest {
- <span class="badge badge-outline badge-sm">Free guest</span>
- } else {
- <span class="badge badge-outline badge-sm">{ string(p.AuthMethod) }</span>
- }<span class="badge badge-outline badge-sm">{ fmt.Sprintf("%d available models",visibleProviderModels(p)) }</span>
+								<span class="badge badge-outline badge-sm">{ providerAuthLabel(p) }</span>
+								<span class="badge badge-outline badge-sm">{ providerModelCountLabel(visibleProviderModels(p)) }</span>
 								if p.NeedsReauth {
                                     <span class="badge badge-warning badge-sm">Reconnect required</span>
                                 } else if p.LastError!="" {

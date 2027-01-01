@@ -2113,7 +2113,7 @@ func (s *TelegramService) sendLegacyMessage(ctx context.Context, chatID int64, t
 		_, err := s.sendConfig(config)
 		return err
 	}
-	for _, msg := range splitMessage(text, maxMessageLength) {
+	for _, msg := range splitTelegramMessage(text) {
 		err := send(escapeTelegramMarkdownV2(msg), "MarkdownV2")
 		if isTelegramFormattingRejection(err) {
 			err = send(msg, "")
@@ -2218,6 +2218,13 @@ func messagePrefix(text string, limit int) string {
 		limit--
 	}
 	return text[:limit]
+}
+
+// Telegram rejects whitespace-only messages. Keep spacing intact in all other chunks.
+func splitTelegramMessage(text string) []string {
+	return slices.DeleteFunc(splitMessage(text, maxMessageLength), func(chunk string) bool {
+		return strings.TrimSpace(chunk) == ""
+	})
 }
 
 // splitMessage prefers line breaks for Telegram and Discord.

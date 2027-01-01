@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 )
@@ -98,5 +99,40 @@ func TestTaskListGroupsBlockedSwarm(t *testing.T) {
 				t.Fatalf("child %s: expected saved %s task in %s, got %+v", tt.child, saved, tt.want, groups)
 			}
 		}
+	}
+}
+
+func TestTaskListPersonalGroups(t *testing.T) {
+	now := time.Now()
+	earlier := now.Add(-time.Hour)
+	parent := "pinned"
+	tasks := []models.Task{
+		{ID: "pinned", Category: models.CategoryCompleted, Pinned: true},
+		{ID: "child", Category: models.CategoryActive, ParentTaskID: &parent, Pinned: true},
+		{ID: "completed", Category: models.CategoryCompleted},
+		{ID: "older", Category: models.CategoryCompleted, ArchivedAt: &earlier},
+		{ID: "newer", Category: models.CategoryBacklog, ArchivedAt: &now, Pinned: true},
+		{ID: "deleted", Category: models.CategoryCompleted, ArchivedAt: &now, TrashedAt: &now},
+	}
+	groups := TaskListGroups(tasks)
+	if len(groups) != 2 || groups[0].Label != "Pinned" || groups[1].Label != "Completed" {
+		t.Fatalf("unexpected groups: %v", groups)
+	}
+	for i, want := range [][]string{{"pinned", "child"}, {"completed"}} {
+		if len(groups[i].Tasks) != len(want) {
+			t.Fatalf("%s has %d tasks", groups[i].Label, len(groups[i].Tasks))
+		}
+		for j, id := range want {
+			if groups[i].Tasks[j].ID != id {
+				t.Errorf("%s task %d = %q, want %q", groups[i].Label, j, groups[i].Tasks[j].ID, id)
+			}
+		}
+	}
+	var out bytes.Buffer
+	if err := TaskListPanelContent("project", nil).Render(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), `data-task-list-group="Pinned"`) || strings.Contains(out.String(), `data-task-list-group="Archive"`) {
+		t.Fatal("empty sidebar must omit Archive and Pinned")
 	}
 }

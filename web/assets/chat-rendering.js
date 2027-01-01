@@ -407,7 +407,7 @@
 
 					this._handlers.scroll = function() {
 						if (!self.element || !self.element.isConnected) return;
-						if (self.element.closest('[data-workspace-hidden="true"]')) return;
+						if (self.element.closest('[data-workspace-hidden="true"], [data-retained-thread]')) return;
 						var el = self.element;
 						var atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
 						if (self._userInteracting) {
@@ -608,7 +608,7 @@
 						if (disposed || reconcileFrame !== null) return;
 						reconcileFrame = requestAnimationFrame(function() {
 							reconcileFrame = null;
-							if (!messages.isConnected) return;
+							if (!messages.isConnected || messages.closest('[data-retained-thread]')) return;
 							var tracker = currentTracker();
 							if (!tracker || !tracker.shouldAutoScroll()) return;
 							// Mutations can leave the scroll geometry unchanged. Avoid cancelling

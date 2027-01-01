@@ -194,6 +194,28 @@ definitions:
       queued_tasks:
         type: integer
     type: object
+  handler.changesRepositoryChoice:
+    properties:
+      default_branch:
+        type: string
+      name:
+        type: string
+      upstream:
+        type: boolean
+      url:
+        type: string
+    type: object
+  handler.gitTargets:
+    properties:
+      default_branch:
+        type: string
+      project_default:
+        type: string
+      repositories:
+        items:
+          $ref: '#/definitions/handler.changesRepositoryChoice'
+        type: array
+    type: object
   handler.pluginBridgeResponse:
     properties:
       error:
@@ -1230,10 +1252,15 @@ definitions:
       agent_id:
         description: 'Optional: LLM config (model) to use; uses default if nil'
         type: string
+      archived_at:
+        type: string
       auto_merge:
         type: boolean
       auto_merge_on_goal_achieved:
         type: boolean
+      auto_pr_target_url:
+        description: Nil inherits, empty selects the project repository.
+        type: string
       base_branch:
         description: Git branch this task should base its worktree on (from parent
           lineage)
@@ -1291,12 +1318,16 @@ definitions:
       parent_task_id:
         description: 'Optional: references parent task for chaining or swarm grouping'
         type: string
+      pinned:
+        type: boolean
       priority:
         type: integer
       project_id:
         type: string
       prompt:
         type: string
+      restored_active:
+        type: boolean
       status:
         $ref: '#/definitions/models.TaskStatus'
       swarm_children:
@@ -1326,6 +1357,8 @@ definitions:
         type: integer
       title:
         type: string
+      trashed_at:
+        type: string
       updated_at:
         type: string
       worktree_branch:
@@ -1341,6 +1374,8 @@ definitions:
     - scheduled
     - chat
     - page_chat
+    - archive
+    - trash
     type: string
     x-enum-comments:
       CategoryChat: Internal category for chat messages (not displayed in UI)
@@ -1352,6 +1387,8 @@ definitions:
     - ""
     - Internal category for chat messages (not displayed in UI)
     - Internal category for page side-chat history
+    - ""
+    - ""
     x-enum-varnames:
     - CategoryActive
     - CategoryCompleted
@@ -1359,6 +1396,8 @@ definitions:
     - CategoryScheduled
     - CategoryChat
     - CategoryPageChat
+    - LocationArchive
+    - LocationTrash
   models.TaskStatus:
     enum:
     - pending
@@ -3316,6 +3355,28 @@ paths:
               type: string
             type: array
       summary: List local task target branches
+      tags:
+      - tasks
+  /api/tasks/git-targets:
+    get:
+      parameters:
+      - description: Project ID
+        in: query
+        name: project_id
+        required: true
+        type: string
+      - description: Task ID
+        in: query
+        name: task_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.gitTargets'
+      summary: List repository and branch defaults for task Git automation
       tags:
       - tasks
   /api/tasks/reference-catalog:

@@ -164,10 +164,10 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 										<span class="label-text">Category</span>
 									</label>
 									<select name="category" class="select select-bordered">
-										for _, cat := range models.AllCategoriesIncludingScheduled {
+										for _, cat := range task.DetailCategories(len(schedules) > 0) {
 											<option
 												value={ string(cat) }
-												if cat == task.Category {
+												if cat == task.Location() {
 													selected
 												}
 											>
@@ -395,7 +395,7 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 		</div>
 		<!-- End Tab: Details -->
         if only == "details" {
-            @TaskDetailEditors(task, agents, agentDefs)
+            @TaskDetailEditors(task, agents, agentDefs, schedules...)
         }
     }
     if only == "" || only == "schedules" {
@@ -427,18 +427,10 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 			<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-lifecycle") } class={ "task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "lifecycle") }>
 				<div class="flex flex-col min-w-0 flex-1 min-h-0">
 					<div class="flex flex-col flex-1 min-h-0">
-							<div class="flex items-center justify-between mb-3 flex-shrink-0" style="height:20px">
-								<h3 class="text-sm font-semibold">Lifecycle</h3>
-								<button type="button" class="btn btn-ghost btn-sm lifecycle-refresh" aria-label="Refresh lifecycle" data-tooltip-disabled onclick={ templ.ComponentScript{Call: "refreshLifecycleActivity('" + task.ID + "', '" + task.ProjectID + "')"} }>
-									<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-										<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
-									</svg>
-								</button>
-							</div>
+							@lifecycleHeader(task)
 							<style>
-                            :is(#tab-lifecycle,[id^=tab-lifecycle--]) .lifecycle-refresh { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; min-height:28px; padding:0; flex-shrink:0; }
-                            :is(#tab-lifecycle,[id^=tab-lifecycle--]) .lifecycle-refresh svg { width:16px; height:16px; flex-shrink:0; }
                             :is(#lifecycle-activity-scroll,[id^=lifecycle-activity-scroll--]) { box-sizing:border-box; width:calc(100% + 24px); margin-inline:-12px; padding:0 16px 0 12px; }
+                            [data-lifecycle-scrollport] > :has(> [data-lifecycle-loading]) { height:100%; }
                             .lifecycle-entry summary { box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:12px; list-style:none; cursor:pointer; padding:4px 12px; width:calc(100% + 12px); margin-left:-12px; margin-right:0; border-radius:8px; }
                             .lifecycle-entry summary::-webkit-details-marker { display:none; }
                             .lifecycle-entry summary:hover { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 5%,transparent); }
@@ -453,7 +445,7 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
                         </style>
                         <div id={ components.TaskPaneDOMID(ctx, task.ID, "lifecycle-activity-scroll") } data-task-id={ task.ID } data-project-id={ task.ProjectID } data-lifecycle-scrollport="true" tabindex="0" aria-label="Lifecycle activity" class="flex-1 min-h-0 overflow-y-auto pr-1">
 							<div id={ components.TaskPaneDOMID(ctx, task.ID, "lifecycle-activity-list") } data-task-id={ task.ID } data-project-id={ task.ProjectID } class="space-y-2">
-								<p class="text-sm opacity-50">Loading lifecycle activity...</p>
+								<div data-lifecycle-loading class="h-full">@inspectorSpinner("Loading lifecycle activity…")</div>
 							</div>
 						</div>
 					</div>
@@ -464,6 +456,7 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 						var states = window._taskLifecycleActivityStates = window._taskLifecycleActivityStates || {};
 						var root = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');
 						if (!root) return;
+						var loadingMarkup = root.querySelector('[data-lifecycle-loading]').outerHTML;
 						var handlers = window._taskLifecycleActivityHandlers;
 						if (!(handlers instanceof Map)) handlers = window._taskLifecycleActivityHandlers = new Map();
 						var previousHandlers = handlers.get(root);
@@ -682,7 +675,7 @@ templ TaskInspectorSections(only string, task *models.Task, goal *models.TaskGoa
 							var html = '';
 							if (state.order.length === 0) {
 								if (state.initialLoading) {
-									html = '<p data-lifecycle-loading class="text-sm opacity-50">Loading lifecycle activity...</p>';
+									html = loadingMarkup;
 												} else if (state.refreshLoading) {
 													html = '<p data-lifecycle-refresh-loading class="text-sm opacity-50">Refreshing lifecycle activity...</p>';
 												} else if (state.refreshError) {									html = '<p data-lifecycle-error class="text-sm text-error">' + escapeText(state.refreshError) + ' <button type="button" data-lifecycle-retry="refresh" class="btn btn-ghost btn-xs">Retry</button></p>';
@@ -1433,6 +1426,18 @@ templ taskDetailContent(lazy bool, task *models.Task, goal *models.TaskGoal, met
 			</a>
 			<span id={ components.TaskPaneDOMID(ctx, task.ID, "task-automations-separator") } class="text-2xl text-base-content/30 flex-shrink-0" hidden>/</span>
 			<a
+				data-workspace-list-return
+				data-task-library-root
+				href={ templ.SafeURL(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))) }
+				hx-get={ fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
+				hx-target="#main-content"
+				hx-swap="innerHTML"
+				hx-push-url="true"
+				class="text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0"
+				hidden
+			>Tasks</a>
+			<span data-task-library-root class="text-2xl text-base-content/30 flex-shrink-0" hidden>/</span>
+			<a
 				id={ components.TaskPaneDOMID(ctx, task.ID, "task-back-btn") }
 				href={ templ.SafeURL(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))) }
 				hx-get={ fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
@@ -1498,7 +1503,13 @@ templ taskDetailContent(lazy bool, task *models.Task, goal *models.TaskGoal, met
 						btn.toggleAttribute('data-swarm-diff-return', from === 'swarm-diff' && params.get('tab') === 'changes');
 						var url = btn.dataset.tasksUrl;
 						var text = 'Tasks';
-						if (from === 'schedule') {
+						var fromLibrary = from === 'archive' || from === 'trash';
+						breadcrumbOwner.querySelectorAll('[data-task-library-root]').forEach(el => el.hidden = !fromLibrary);
+						if (fromLibrary) {
+							url = '/tasks/archive?project_id=' + encodeURIComponent(btn.dataset.projectId);
+							if (from === 'trash') url += '&view=trash';
+							text = from === 'trash' ? 'Trash' : 'Archive';
+						} else if (from === 'schedule') {
 							url = btn.dataset.scheduleUrl;
 							text = 'Schedule';
 						} else if (from === 'chat') {
@@ -2130,7 +2141,7 @@ var handlers = window._taskDetailFileChangesHandlers;
 			}
 		</script>
         if !lazy {
-            @TaskDetailEditors(task, agents, agentDefs)
+            @TaskDetailEditors(task, agents, agentDefs, schedules...)
         }
 		@TaskWorkspaceScript()
 		if components.TaskPaneDOMID(ctx, task.ID, "task-thread-view") != "task-thread-view" {
@@ -2260,7 +2271,7 @@ templ TaskDetailMetricsWithGoal(task *models.Task, metrics models.TaskExecutionM
 					<span class="opacity-60">Project</span><span>{ label }</span>
 				</section>
 			}
-			@TaskPropertyRow("Category", "category", string(task.Category), string(task.Category))
+			@TaskPropertyRow("Category", "category", string(task.Location()), string(task.Location()))
 			@TaskPropertyRow("Priority", "priority", fmt.Sprint(task.Priority), components.PriorityLabel(task.Priority))
 			@TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag), task.ID)
 		</section>
@@ -2349,4 +2360,21 @@ func taskAgentLabelFromDefinitions(task *models.Task, agentDefs []persistence.Ag
 		}
 	}
 	return ""
+}
+
+templ lifecycleHeader(task *models.Task) {
+ <div inert?={ task == nil } class="flex items-center justify-between mb-3 flex-shrink-0" style="height:20px">
+  <h3 class="text-sm font-semibold">Lifecycle</h3>
+  <button type="button" class="btn btn-ghost btn-sm lifecycle-refresh" aria-label="Refresh lifecycle" data-tooltip-disabled
+   if task == nil {
+    disabled
+   } else {
+    onclick={ templ.ComponentScript{Call: "refreshLifecycleActivity('" + task.ID + "', '" + task.ProjectID + "')"} }
+   }
+  >
+   <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+   </svg>
+  </button>
+ </div>
 }

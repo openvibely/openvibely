@@ -2400,7 +2400,7 @@ func (ws *WorktreeService) CleanupWorktree(ctx context.Context, task *models.Tas
 		if err != nil {
 			return err
 		}
-		if fresh == nil || fresh.WorktreePath != task.WorktreePath || fresh.WorktreeBranch != task.WorktreeBranch || !models.IsTerminalStatus(fresh.Status) {
+		if fresh == nil || fresh.Hidden() || fresh.WorktreePath != task.WorktreePath || fresh.WorktreeBranch != task.WorktreeBranch || !models.IsTerminalStatus(fresh.Status) {
 			return ErrMergeEligibilityChanged
 		}
 		task = fresh
@@ -2497,7 +2497,7 @@ func GetWorktreeDiff(repoDir string, branchName string, targetBranch string) str
 		return ""
 	}
 	limiter := llmgitdiff.NewLimiter()
-	cmd := exec.Command("git", "diff", targetBranch+"..."+branchName)
+	cmd := exec.Command("git", "diff", "--no-color", targetBranch+"..."+branchName)
 	cmd.Dir = repoDir
 	if err := limiter.RunGit(cmd); err != nil {
 		applog.Infof("[worktree] error getting worktree diff repo=%s target=%s branch=%s: %v", repoDir, targetBranch, branchName, err)
@@ -2577,7 +2577,7 @@ func captureWorktreeDiffAgainstTarget(limiter *llmgitdiff.Limiter, worktreePath,
 	if mergeBase == "" {
 		return false
 	}
-	cmd := exec.Command("git", "diff", mergeBase)
+	cmd := exec.Command("git", "diff", "--no-color", mergeBase)
 	cmd.Dir = worktreePath
 	if err := limiter.RunGit(cmd); err != nil {
 		applog.Infof("[worktree] error getting live worktree diff path=%s target=%s: %v", worktreePath, targetBranch, err)
@@ -2700,7 +2700,7 @@ func captureTrackedDiffFile(ctx context.Context, worktreePath string, base strin
 	if len(pathspecs) == 0 {
 		return "", false
 	}
-	args := append([]string{"diff", base, "--"}, pathspecs...)
+	args := append([]string{"diff", "--no-color", base, "--"}, pathspecs...)
 	cmd := diffGitCommand(ctx, args...)
 	cmd.Dir = worktreePath
 	out, err := cmd.CombinedOutput()
@@ -2722,7 +2722,7 @@ func captureCommittedDiffFile(ctx context.Context, repoDir string, revision stri
 	if fileIndex < 0 || fileIndex >= len(targets) {
 		return "", false
 	}
-	args := append([]string{"diff", revision, "--"}, targets[fileIndex].Pathspecs...)
+	args := append([]string{"diff", "--no-color", revision, "--"}, targets[fileIndex].Pathspecs...)
 	cmd := diffGitCommand(ctx, args...)
 	cmd.Dir = repoDir
 	out, err := cmd.CombinedOutput()
@@ -3041,7 +3041,7 @@ func (ws *WorktreeService) validateAutomaticMerge(ctx context.Context, taskID st
 	if err != nil || fresh == nil {
 		return fmt.Errorf("%w: task could not be refreshed", ErrMergeEligibilityChanged)
 	}
-	if fresh.ProjectID != project.ID || fresh.Status == models.StatusFailed || fresh.Status == models.StatusCancelled {
+	if fresh.Hidden() || fresh.ProjectID != project.ID || fresh.Status == models.StatusFailed || fresh.Status == models.StatusCancelled {
 		return errAutomaticMergeNotNeeded
 	}
 	if trigger.goalTriggered {
@@ -3232,7 +3232,7 @@ func (ws *WorktreeService) cleanupCompletedMerge(ctx context.Context, task *mode
 func (ws *WorktreeService) reconcileMergedWorktree(ctx context.Context, taskID, projectID, repoDir string, cleanupOnly bool) {
 	_ = ws.WithRepositoryMutation(repoDir, func() error {
 		fresh, err := ws.taskRepo.GetByID(ctx, taskID)
-		if err != nil || fresh == nil || fresh.ProjectID != projectID || fresh.WorktreeBranch == "" {
+		if err != nil || fresh == nil || fresh.Hidden() || fresh.ProjectID != projectID || fresh.WorktreeBranch == "" {
 			return errAutomaticMergeNotNeeded
 		}
 		project, err := ws.projectRepo.GetByID(ctx, projectID)
@@ -3490,7 +3490,7 @@ func (ws *WorktreeService) cleanupMergedWorktrees(ctx context.Context, reference
 
 			// Cleanup does not establish that an app merge occurred. Preserve merge status.
 			// Cleanup the worktree and delete the branch
-			if err := ws.CleanupWorktree(ctx, &task, repoDir, true); err != nil {
+			if err := ws.cleanupScannedWorktree(ctx, &task, repoDir); err != nil {
 				applog.Infof("[worktree] cleanup: failed to cleanup task %s: %v", task.ID, err)
 			} else {
 				cleanedCount++
@@ -3569,7 +3569,7 @@ func (ws *WorktreeService) cleanupOrphanedWorktrees(ctx context.Context, referen
 		// Get all tasks for this project. We need both:
 		// 1) knownPaths (worktree path already recorded in DB)
 		// 2) knownTaskIDs (task exists but may not have worktree_path persisted yet)
-		allTasks, err := ws.taskRepo.ListByProject(ctx, project.ID, "")
+		allTasks, err := ws.taskRepo.ListByProject(persistence.WithTaskInventory(ctx), project.ID, "")
 		if err != nil {
 			applog.Infof("[worktree] cleanup: failed to list tasks for project %s: %v", project.ID, err)
 			continue
@@ -3683,7 +3683,7 @@ func (ws *WorktreeService) cleanupOrphanedWorktree(ctx context.Context, project 
 			return nil
 		}
 
-		allTasks, err := ws.taskRepo.ListByProject(ctx, project.ID, "")
+		allTasks, err := ws.taskRepo.ListByProject(persistence.WithTaskInventory(ctx), project.ID, "")
 		if err != nil {
 			return err
 		}
@@ -3796,7 +3796,7 @@ func (ws *WorktreeService) clearMissingWorktreeInfoUnlocked(ctx context.Context,
 	if err != nil || fresh == nil {
 		return err
 	}
-	if fresh.ProjectID != task.ProjectID || fresh.WorktreePath != task.WorktreePath || fresh.WorktreeBranch != task.WorktreeBranch {
+	if fresh.Hidden() || fresh.ProjectID != task.ProjectID || fresh.WorktreePath != task.WorktreePath || fresh.WorktreeBranch != task.WorktreeBranch {
 		return nil
 	}
 	if fresh.Status == models.StatusRunning || fresh.Status == models.StatusPending || fresh.Status == models.StatusQueued || !missingTaskWorktree(repoDir, fresh) {
@@ -4053,4 +4053,20 @@ func sharedWorkersIdle(ctx context.Context, repo persistence.TaskStore, t *model
 		}
 	}
 	return true, nil
+}
+
+// Revalidate after the scan and serialize removal with archive/trash. Dynamic
+// leads already acquire this lock and revalidate inside CleanupWorktree.
+func (ws *WorktreeService) cleanupScannedWorktree(ctx context.Context, task *models.Task, repoDir string) error {
+	if task.SwarmStatus != models.DynamicSwarm || task.SwarmRole != models.SwarmRoleParent {
+		defer persistence.LockTaskLifecycle(task.ID)()
+		fresh, err := ws.taskRepo.GetByID(ctx, task.ID)
+		if err != nil {
+			return err
+		}
+		if fresh == nil || fresh.Hidden() || fresh.WorktreePath != task.WorktreePath || fresh.WorktreeBranch != task.WorktreeBranch || fresh.Status != task.Status {
+			return ErrMergeEligibilityChanged
+		}
+	}
+	return ws.CleanupWorktree(ctx, task, repoDir, true)
 }

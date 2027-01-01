@@ -24,7 +24,8 @@ func TestAllProjectsViewsAndOwnership(t *testing.T) {
 	for _, p := range []*models.Project{first, second} {
 		task := models.Task{ProjectID: p.ID, Title: p.Name + " task", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
 		require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), &task))
-		schedule := models.Schedule{TaskID: task.ID, RunAt: time.Now().UTC(), RepeatType: models.RepeatOnce, RepeatInterval: 1}
+		trigger := createTask(t, h, p.ID, p.Name+" trigger", func(task *models.Task) { task.Category = models.CategoryScheduled })
+		schedule := models.Schedule{TaskID: trigger.ID, RunAt: time.Now().UTC(), RepeatType: models.RepeatOnce, RepeatInterval: 1}
 		require.NoError(t, stores.Schedules.Create(targetOwnerContext(t), &schedule))
 		_, _, err := stores.Automations.PublishRegistered(t.Context(), models.AutomationRegisteredPublication{
 			ProjectID: p.ID, StableKey: "all-projects-test", Name: p.Name + " automation", AutomationType: "scheduled", AdapterKey: "custom", CreatedVia: "test",
@@ -353,7 +354,7 @@ func TestAllProjectsDeleteTaskReturnList(t *testing.T) {
 	h, app, _, stores := setupTestHandlerWithStores(t)
 	project := createProject(t, h, "Delete destination")
 	for _, returnList := range []string{"/tasks?project_id=__all_projects__&search=Review&filter_project=" + project.ID, "https://example.com/tasks?project_id=__all_projects__", "//example.com/tasks?project_id=__all_projects__", "/automations?project_id=__all_projects__", "/tasks?project_id=default"} {
-		task := models.Task{ProjectID: project.ID, Title: "Review", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
+		task := models.Task{ProjectID: project.ID, Title: "Review " + returnList, Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2}
 		require.NoError(t, stores.Tasks.Create(targetOwnerContext(t), &task))
 		req := httptest.NewRequest(http.MethodDelete, "/tasks/"+task.ID+"?project_id=__all_projects__&redirect=list&return_list="+url.QueryEscape(returnList), nil)
 		req.Header.Set("HX-Request", "true")

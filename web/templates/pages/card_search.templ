@@ -129,7 +129,7 @@ func collectionToolbarConfig(pageKey, projectID, search string) CardListToolbarC
 		config.Sort, config.SortOptions = "newest", cardListOptions("newest", "Newest", "oldest", "Oldest", "severity", "Severity", "unread_first", "Unread first")
 	case "automations":
 		config.Action, config.Placeholder, config.EntityType, config.BulkDeleteURL = "/automations", "Search automations...", "automations", "/automations/bulk"
-		config.BulkDeleteDescription = "Automation-owned trigger tasks and schedules will be deleted. Implementation, outcome, issue-created, and other independent tasks remain. This cannot be undone."
+		config.BulkDeleteDescription = "Automation-owned schedules will be deleted. Trigger tasks in Archive or Trash stay there. Other automation-owned trigger tasks will be deleted. Implementation, outcome, issue-created, and other independent tasks remain. This cannot be undone."
 		config.Filters = []CardListFilter{
 			{Key: "lifecycle_state", Label: "Lifecycle", Options: cardListOptions("active", "Active", "paused", "Paused", "draft", "Draft", "archived", "Archived")},
 			{Key: "health_state", Label: "Health", Options: cardListOptions("unknown", "Unknown", "healthy", "Healthy", "degraded", "Degraded", "unhealthy", "Unhealthy")},

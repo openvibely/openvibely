@@ -16,7 +16,7 @@ import (
 	"github.com/openvibely/openvibely/internal/service"
 )
 
-func TestChangesMergeFailureRetryAndIneligibleStatesInChrome(t *testing.T) {
+func TestBrowserFunctional_ChangesMergeFailureRetryAndIneligibleStatesInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

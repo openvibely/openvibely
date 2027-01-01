@@ -2,6 +2,84 @@
     const chatVersion = document.currentScript?.dataset?.chatVersion;
     // One owner for full-page fragment navigation, including sidebar links.
     let currentPageRequest = null;
+    // Borrow only the unbound composer from the existing task template. No
+    // task owner, action, checklist or inspector should enter the live page.
+    let openingChat;
+    function openingChatServer(url) {
+        const project = url.searchParams.get('project_id');
+        const scope = window.openVibelyProjectTab(project);
+        const copies = window.openVibelySharedProjectMachines?.[scope];
+        if (!copies || copies.length < 2) return;
+        let selected = url.searchParams.get('chat_project') || project;
+        if (selected === scope) {
+            try { selected = localStorage.getItem('ov.composer.destination.' + scope); } catch (_) {}
+        }
+        const match = copies.find(copy => copy.ID === selected);
+        if (match?.Machine) return {name:match.Machine, known:true};
+        return {name:copies.find(copy => !copy.ID.startsWith('r-'))?.Machine || 'Select a server'};
+    }
+    function showChatOpening(main, url) {
+        const header = document.getElementById('ov-chat-loading-header')?.content.firstElementChild;
+        const source = document.getElementById('ov-task-pane-template')?.content.querySelector('.chat-input-shadow-gutter');
+        if (!header || !source) return;
+        const frame = document.createElement('div');
+        frame.className = 'h-full w-full flex flex-col min-w-0';
+        frame.dataset.chatOpening = '';
+        frame.setAttribute('hx-disable', '');
+        const spinner = document.createElement('div');
+        spinner.className = 'task-pane-loading flex-1 min-h-0';
+        spinner.setAttribute('role', 'status');
+        spinner.setAttribute('aria-label', 'Loading conversation');
+        const gutter = source.cloneNode(true);
+        gutter.inert = true;
+        gutter.dataset.chatOpeningGutter = '';
+        gutter.querySelector('form').removeAttribute('data-composer-auto-focus');
+        gutter.setAttribute('hx-disable', '');
+        gutter.querySelector('[data-task-change-activity]')?.parentElement.remove();
+        gutter.querySelectorAll('ov-task-checklist, [data-composer-destination-picker]').forEach(el => el.remove());
+        gutter.querySelector('ov-editor').setAttribute('disabled', '');
+        // Match the responsive width limits of Chat's project selector on the borrowed task button.
+        gutter.querySelector('[data-composer-server]').classList.add('min-w-0', 'max-w-[8rem]', 'sm:max-w-[200px]');
+        window.openVibelyTaskPaneHost.showOpeningPickers(gutter, openingChatServer(url));
+        gutter.querySelector('[data-task-server-picker]').removeAttribute('data-task-server-picker');
+        frame.append(header.cloneNode(true), spinner, gutter);
+        main.append(frame);
+    }
+    // Remove the transient frame before HTMX snapshots or parks the old page.
+    // Rebind only uninitialized nodes, never a previous project's live form.
+    document.addEventListener('htmx:beforeSwap', function(event) {
+        const {target, xhr, shouldSwap} = event.detail;
+        if (target?.id !== 'main-content' || xhr !== currentPageRequest || !shouldSwap) return;
+        const frame = target.querySelector(':scope > [data-chat-opening]');
+        const shared = target.querySelector(':scope > #shared-chat-root');
+        if (frame || (shared?.hasAttribute('data-chat-resolving') && xhr._ovResolvingChat)) {
+            openingChat = {button: (frame || shared).querySelector('[aria-controls="chat-actions-menu"]'),
+                gutter: (frame || shared).querySelector('[data-chat-opening-gutter]')};
+            frame?.remove();
+        }
+    }, true);
+    window.ovTakeChatOpening = function(root) {
+        if (!openingChat || !root) return;
+        const {button, gutter} = openingChat;
+        openingChat = null;
+        if (button) root.querySelector('[aria-controls="chat-actions-menu"]').replaceWith(button);
+        return gutter;
+    };
+    window.ovBindChatOpening = function(incoming) {
+        const gutter = window.ovTakeChatOpening(incoming.closest('#chat-page-root'));
+        if (!gutter) return incoming;
+        const form = gutter.querySelector('form');
+        const editor = form.querySelector('ov-editor');
+        function bind(node, next) {
+            for (const attr of Array.from(node.attributes)) node.removeAttribute(attr.name);
+            for (const attr of next.attributes) node.setAttribute(attr.name, attr.value);
+            node.replaceChildren(...next.childNodes);
+            next.replaceWith(node);
+        }
+        bind(editor, incoming.querySelector('ov-editor'));
+        bind(form, incoming);
+        return form;
+    };
     let pageNavigationGeneration = 0;
     window.openVibelyNavigationGeneration = function() { return pageNavigationGeneration; };
     let pendingSelectionURL = null;
@@ -39,9 +117,16 @@
             syncNavigationSelection(new URL(detail.pathInfo?.finalRequestPath || detail.requestConfig.path, location.href).href);
         }
         if (previous && previous !== detail.xhr && previous.readyState !== 4) previous.abort();
+        clearPageLoading();
+        // The shared draft already displays its own loading state. Do not
+        // replace it with a cached conversation before checking for a draft.
+        if (detail.xhr._ovResolvingChat) return;
         const cached = window.showCachedThreadNavigation && window.showCachedThreadNavigation(detail);
         if (!cached && detail.requestConfig?.verb === 'get') {
-            detail.target.setAttribute('data-page-loading', '');
+            const url = new URL(pendingSelectionURL, location.href);
+            if (url.pathname === '/chat') showChatOpening(detail.target, url);
+            // Keep the board visible until the Archive response can replace it.
+            if (!archiveBoard(detail.target, detail.requestConfig.path)) detail.target.setAttribute('data-page-loading', '');
         }
     });
     // Only full-page GET requests get an error screen. Automatic moves and
@@ -137,6 +222,7 @@
     document.addEventListener('htmx:timeout', showTransportFailure);
     function clearPageLoading() {
         const main = document.getElementById('main-content');
+        main?.querySelector(':scope > [data-chat-opening]')?.remove();
         if (main) main.removeAttribute('data-page-loading');
     }
     document.addEventListener('htmx:beforeHistorySave', clearPageLoading);
@@ -147,6 +233,7 @@
     });
     document.addEventListener('htmx:afterRequest', function(event) {
         if (event.detail.xhr !== currentPageRequest) return;
+        openingChat = null;
         // The request no longer owns selection. Follow the displayed page
         // again, including later workspace/history changes. An aborted
         // older request must not clear a newer request's selection.
@@ -157,12 +244,33 @@
     document.addEventListener('htmx:sendAbort', function(event) {
         if (event.detail.target && event.detail.target.id === 'main-content' && !currentPageRequest) clearPageLoading();
     });
+    function archiveBoard(main, url) {
+        if (!url || main?.id !== 'main-content') return;
+        const next = new URL(url, location.href);
+        if (next.pathname !== '/tasks/archive') return;
+        const board = main.querySelector(':scope > [data-tasks-view]:not([inert])');
+        if (board && board.querySelector('#tasks-page')?.dataset.projectId === next.searchParams.get('project_id')) return board;
+    }
     document.addEventListener('htmx:beforeSwap', function(event) {
         const detail = event.detail;
         if (detail.target && detail.target.id === 'main-content' && detail.xhr !== currentPageRequest) {
             detail.shouldSwap = false;
             event.preventDefault();
             return;
+        }
+        if (detail.shouldSwap && detail.xhr?.status === 200 && detail.requestConfig?.verb === 'get') {
+            const board = archiveBoard(detail.target, detail.xhr.responseURL);
+            if (board) {
+                // Like Settings, retain the live workspace instead of serializing every card for history.
+                const host = document.createElement('div');
+                host.dataset.archiveHost = '';
+                host.className = 'h-full min-h-0';
+                host.setAttribute('hx-history', 'false');
+                board.before(host);
+                board.inert = true;
+                board.style.display = 'none';
+                detail.target = host;
+            }
         }
         if (detail.xhr?.status >= 400 && !event.defaultPrevented) {
             const failure = pageLoadError(detail);
@@ -205,6 +313,10 @@
         // it swaps a waiting page or follows the reconnect redirect.
         source.addEventListener('htmx:beforeOnLoad', function(event) {
             const xhr = event.detail.xhr;
+            if (options?.resolveChat && (xhr.status < 200 || xhr.status >= 300 || !options.resolveChat(xhr.responseText))) {
+                event.preventDefault();
+                return;
+            }
             // Keep a visible thread on transport and server failures, but replace it on denied or deleted content.
             if (options?.refreshVisibleThread && xhr.status < 500) xhr._ovOwnsRecovery = ownsRecovery;
             // HTMX otherwise follows HX-Location outside this request's promise.
@@ -229,6 +341,7 @@
         }
         source.addEventListener('htmx:beforeRequest', function(event) {
             navigationXHR = event.detail.xhr;
+            if (options?.resolveChat) navigationXHR._ovResolvingChat = true;
             navigationXHR._ovOwnsRecovery = ownsRecovery || options?.refreshVisibleThread;
             if (signal?.aborted) event.preventDefault();
         });

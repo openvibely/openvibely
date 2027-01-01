@@ -18,7 +18,7 @@ func (r *TaskRepo) ReserveCalendarPlanner(ctx context.Context, parentID string, 
 		var live, clear bool
 		var scheduleID, runUser string
 		if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schedule_dispatch_admissions a JOIN tasks t ON t.id = a.task_id
-   WHERE a.task_id = ? AND a.execution_id IS NULL AND t.swarm_role = 'swarm_parent' AND t.status = 'pending' AND t.category IN ('active','scheduled'))`, parentID).Scan(&live); err != nil {
+   WHERE a.task_id = ? AND a.execution_id IS NULL AND t.archived_at IS NULL AND t.trashed_at IS NULL AND t.swarm_role = 'swarm_parent' AND t.status = 'pending' AND t.category IN ('active','scheduled'))`, parentID).Scan(&live); err != nil {
 			return err
 		}
 		if !live {

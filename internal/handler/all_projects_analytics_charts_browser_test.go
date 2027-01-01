@@ -18,7 +18,7 @@ import (
 )
 
 // Exercise real chart instances against real HTTP handlers and two-project data.
-func TestAllProjectsEveryAnalyticsChartInChrome(t *testing.T) {
+func TestBrowserFunctional_AllProjectsEveryAnalyticsChartInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -60,7 +60,8 @@ func TestAllProjectsEveryAnalyticsChartInChrome(t *testing.T) {
 					require.NoError(t, stores.SkillAnalytics.RecordEvent(ctx, &models.SkillAnalyticsEvent{ProjectID: project.ID, TaskID: task.ID, ExecutionID: run.ID, ThreadID: run.ID, AgentID: agent.ID, SkillScope: models.SkillScopeGlobal, SkillHandle: "audit", EventType: event, CreatedAt: started}))
 				}
 			}
-			schedule := &models.Schedule{TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1}
+			trigger := createTask(t, h, project.ID, task.Title+" trigger", func(task *models.Task) { task.Category = models.CategoryScheduled })
+			schedule := &models.Schedule{TaskID: trigger.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1}
 			require.NoError(t, stores.Schedules.Create(ctx, schedule))
 			definition, _, err := stores.Automations.PublishRegistered(ctx, models.AutomationRegisteredPublication{ProjectID: project.ID, StableKey: task.ID, Name: name + " automation", AutomationType: "scheduled", AdapterKey: "custom", CreatedVia: "test", Resources: []models.AutomationResourceBinding{{NodeKey: "trigger", ResourceType: "schedule", ResourceID: schedule.ID, Relation: "owned"}}, Nodes: []models.AutomationNodeSpec{{Key: "trigger", Name: "Trigger", Type: models.AutomationNodeTrigger, Role: "trigger"}}})
 			require.NoError(t, err)

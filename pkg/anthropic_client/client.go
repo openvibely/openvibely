@@ -72,7 +72,7 @@ func catalogDefaultModel() string {
 
 // defaultHTTPClient is a shared HTTP client with connection pooling.
 // Reusing a single client avoids repeated TCP/TLS handshakes across API calls.
-var defaultHTTPClient = httpclient.NewModel(httpclient.NewDirectTransport())
+var defaultHTTPClient = httpclient.NewModel(nil)
 
 // StoredAuth holds OAuth tokens or an API key.
 type StoredAuth struct {

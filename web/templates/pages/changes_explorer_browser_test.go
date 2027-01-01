@@ -174,9 +174,9 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 	defer server.Close()
 	if !saved {
 		openSwarmDiff := func(b *composerFocusCDP) {
-			b.waitFor("swarm board ready", `String(document.readyState==='complete' && !!document.querySelector('details.group summary') && !!window.htmx)`, "true")
-			b.click(`details.group summary`)
-			b.click(`details.group a[href*="tab=changes"]`)
+			b.waitFor("swarm board ready", `String(document.readyState==='complete' && !!document.querySelector('details.task-card-swarm summary') && !!window.htmx)`, "true")
+			b.click(`details.task-card-swarm summary`)
+			b.click(`details.task-card-swarm a[href*="tab=changes"]`)
 		}
 		runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id="+project.ID, "swarm-diff-return", func(b *composerFocusCDP) {
 			openSwarmDiff(b)

@@ -429,6 +429,7 @@
         discovery = null;
     }
     function clearChat(project) {
+        window.releaseChatThread?.(project);
         const key = threadKey(project, 'chat');
         pages.forEach((page, id) => { if (page.threadKey === key) pages.delete(id); });
         runs.forEach(run => { if (group(run) === key) discard(run); });
@@ -455,7 +456,11 @@
     for (const name of ['sse-task-event','sse-chat-live-event']) window.addEventListener(name, event => {
         const data = event.detail;
         if (!data?.task_id || !data.project_id) return;
-        invalidatePane(threadKey(data.project_id, data.task_id));
+        const key = threadKey(data.project_id, data.task_id);
+        invalidatePane(key);
+        if (data.type === 'task_deleted') {
+            runs.forEach(run => { if (group(run) === key) discard(run); });
+        }
     });
     const interval = setInterval(sweep, 60000);
     window.addEventListener('pagehide', () => { stopped = true; clearInterval(interval); clear(); });

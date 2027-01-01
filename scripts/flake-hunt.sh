@@ -14,7 +14,7 @@
 #
 # Modes:
 #   browser             Browser functional tests (TestBrowserFunctional_*) in
-#                       web/templates/components and web/templates/pages, under load.
+#                       internal/handler, web/templates/components and web/templates/pages, under load.
 #                       Each package's test binary is built once, then WORKERS copies
 #                       run in parallel, each running every test PASSES times.
 #   unit                The CI "all tests" step (go test ./..., browser tests skipped),
@@ -103,6 +103,7 @@ summarize() {
 case "$mode" in
   browser)
     start_load
+    run_loaded handler ./internal/handler '^TestBrowserFunctional_'
     run_loaded components ./web/templates/components '^TestBrowserFunctional_'
     run_loaded pages ./web/templates/pages '^TestBrowserFunctional_'
     ;;

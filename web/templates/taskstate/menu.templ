@@ -2,6 +2,8 @@ package taskstate
 
 import (
 	"fmt"
+	"net/url"
+
 	"github.com/openvibely/openvibely/internal/models"
 )
 
@@ -68,9 +70,23 @@ templ MergePlaceholder(task models.Task, projectID string) {
 	</li>
 }
 
+templ LibraryActions(task models.Task) {
+	{{ owner := fmt.Sprintf(`{"project_id":%q}`, task.ProjectID) }}
+	<li class="ov-menu-rule" role="separator"></li>
+	<li>
+		if task.Pinned {
+			<button type="button" data-task-pin hx-post={ "/tasks/" + task.ID + "/unpin?project_id=" + url.QueryEscape(task.ProjectID) } hx-vals={ owner } hx-swap="none">Unpin</button>
+		} else {
+			<button type="button" data-task-pin hx-post={ "/tasks/" + task.ID + "/pin?project_id=" + url.QueryEscape(task.ProjectID) } hx-vals={ owner } hx-swap="none">Pin</button>
+		}
+	</li>
+	<li><button type="button" data-task-archive-action hx-post={ "/tasks/" + task.ID + "/archive?project_id=" + url.QueryEscape(task.ProjectID) } hx-vals={ owner } hx-swap="none">Archive</button></li>
+}
+
 templ ListMenu(task models.Task) {
 	@Actions(task, string(task.Category), "#task-list-groups", "none")
 	@MergePlaceholder(task, task.ProjectID)
+	@LibraryActions(task)
 	@CancelAndDelete(task, "#task-list-groups", "none")
 }
 

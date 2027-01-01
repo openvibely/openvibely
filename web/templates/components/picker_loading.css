@@ -1,27 +1,45 @@
-/* Reserve the label slot while a picker is loading. */
+/* Keep the label and chevron in flow, but paint one bar across the control. */
 [data-picker-skeleton] .chat-custom-select-label,
 .composer-action-skeleton {
-  --shimmer-ink: var(--fallback-bc, oklch(var(--bc) / 1));
-  --shimmer-base: color-mix(in srgb, var(--ov-text-muted, var(--shimmer-ink)) var(--shimmer-low, 30%), transparent);
-  --shimmer-peak: color-mix(in srgb, var(--ov-text, var(--shimmer-ink)) var(--shimmer-high, 46%), transparent);
   flex: none;
   width: 78px;
   height: 12px;
-  border-radius: 5px;
-  color: transparent;
-  background: linear-gradient(103deg, var(--shimmer-base) 25%, var(--shimmer-peak) 49%, var(--shimmer-base) 73%) 100% 0 / 240% 100%;
 }
-[data-theme="light"] [data-picker-skeleton],
-[data-theme="light"] .composer-action-skeleton {
-  --shimmer-low: 20%;
-  --shimmer-high: 32%;
+:is([data-composer-server], .chat-project-select)[data-picker-skeleton] .chat-custom-select-label:not(:empty) {
+  width: auto;
 }
+:is(.ov-changes-split, [data-composer-changes-action]):has(> button:not([hidden]) > .composer-action-skeleton),
+[data-picker-skeleton]:has(> .chat-custom-select-label) {
+  position: relative;
+  &::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    height: 12px;
+    pointer-events: none;
+  }
+}
+[data-picker-skeleton] .chat-custom-select-label { color: transparent; }
 [data-picker-skeleton] svg,
 [data-composer-changes-action] > button:not([hidden]):has(> .composer-action-skeleton) + button svg { visibility: hidden; }
-@keyframes ov-model-shimmer { to { background-position: 0% 0; } }
-@media (prefers-reduced-motion: no-preference) {
-  [data-picker-skeleton] .chat-custom-select-label,
-  .composer-action-skeleton {
+.ov-changes-split:has(> button:not([hidden]) > .composer-action-skeleton) > [data-changes-settings-toggle]::before { visibility: hidden; }
+[data-picker-skeleton]:has(> .chat-custom-select-label)::after,
+:is(.ov-changes-split, [data-composer-changes-action]):has(> button:not([hidden]) > .composer-action-skeleton)::after,
+.composer-action-skeleton:not(button > *),
+.toggle-skeleton {
+  --shimmer-ink: var(--fallback-bc, oklch(var(--bc) / 1));
+  --shimmer-base: color-mix(in srgb, var(--ov-text-muted, var(--shimmer-ink)) var(--shimmer-low, 30%), transparent);
+  --shimmer-peak: color-mix(in srgb, var(--ov-text, var(--shimmer-ink)) var(--shimmer-high, 46%), transparent);
+  border-radius: 5px;
+  background: linear-gradient(103deg, var(--shimmer-base) 25%, var(--shimmer-peak) 49%, var(--shimmer-base) 73%) 100% 0 / 240% 100%;
+  @media (prefers-reduced-motion: no-preference) {
     animation: ov-model-shimmer 1.75s ease-in-out infinite;
   }
 }
+[data-theme="light"] :is([data-picker-skeleton], .composer-action-skeleton, .toggle-skeleton, .ov-changes-split, [data-composer-changes-action]) {
+  --shimmer-low: 20%;
+  --shimmer-high: 32%;
+}
+@keyframes ov-model-shimmer { to { background-position: 0% 0; } }

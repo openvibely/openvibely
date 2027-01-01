@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func TestPluginAsset_ModuleLoadsInSandbox(t *testing.T) {
+func TestBrowserFunctional_PluginAsset_ModuleLoadsInSandbox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser test")
 	}

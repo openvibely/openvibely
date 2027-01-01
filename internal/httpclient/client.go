@@ -53,7 +53,7 @@ func NewTransport() *http.Transport {
 }
 
 // NewDirectTransport retains direct routing for clients that do not use
-// environment proxies, including guarded endpoints and local Unix sockets.
+// environment proxies, such as local Unix sockets.
 func NewDirectTransport() *http.Transport {
 	transport := NewTransport()
 	transport.Proxy = nil

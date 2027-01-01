@@ -448,7 +448,6 @@ func TestStandardOAuthCallbackFencesConcurrentRefreshWrites(t *testing.T) {
 }
 
 func TestExchangeCustomOAuthRejectsMissingRequiredProfileMetadata(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -466,12 +465,11 @@ func TestExchangeCustomOAuthRejectsMissingRequiredProfileMetadata(t *testing.T) 
 
 	h, _, repo, _ := setupTestHandlerWithStores(t)
 	cfg := llmcustomauth.Config{
-		Enabled:               true,
-		AccessTokenField:      "token",
-		UserAgent:             "custom-client/1.0",
-		ProfileURL:            server.URL + "/profile",
-		ProfileInstancePath:   "instances.0.instance_id",
-		AllowPrivateEndpoints: true,
+		Enabled:             true,
+		AccessTokenField:    "token",
+		UserAgent:           "custom-client/1.0",
+		ProfileURL:          server.URL + "/profile",
+		ProfileInstancePath: "instances.0.instance_id",
 	}
 	model := &models.LLMConfig{
 		Name:                 "Missing profile metadata",
@@ -499,7 +497,6 @@ func TestExchangeCustomOAuthRejectsMissingRequiredProfileMetadata(t *testing.T) 
 }
 
 func TestExchangeCustomOAuthRejectsMissingRequiredTeamMetadata(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -515,12 +512,11 @@ func TestExchangeCustomOAuthRejectsMissingRequiredTeamMetadata(t *testing.T) {
 
 	h, _, repo, _ := setupTestHandlerWithStores(t)
 	cfg := llmcustomauth.Config{
-		Enabled:               true,
-		AccessTokenField:      "token",
-		ProfileURL:            server.URL + "/profile",
-		ProfileInstancePath:   "instances.0.instance_id",
-		ProfileTeamPath:       "instances.0.teams.0.id",
-		AllowPrivateEndpoints: true,
+		Enabled:             true,
+		AccessTokenField:    "token",
+		ProfileURL:          server.URL + "/profile",
+		ProfileInstancePath: "instances.0.instance_id",
+		ProfileTeamPath:     "instances.0.teams.0.id",
 	}
 	model := &models.LLMConfig{
 		Name:                 "Missing team metadata",
@@ -548,7 +544,6 @@ func TestExchangeCustomOAuthRejectsMissingRequiredTeamMetadata(t *testing.T) {
 }
 
 func TestExchangeCustomOAuthRejectsInvalidProfileHeaderMetadataBeforePersistence(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -564,12 +559,11 @@ func TestExchangeCustomOAuthRejectsInvalidProfileHeaderMetadataBeforePersistence
 
 	h, _, repo, _ := setupTestHandlerWithStores(t)
 	cfg := llmcustomauth.Config{
-		Enabled:               true,
-		AccessTokenField:      "token",
-		ProfileURL:            server.URL + "/profile",
-		ProfileInstancePath:   "instance_id",
-		ProfileTeamPath:       "team_id",
-		AllowPrivateEndpoints: true,
+		Enabled:             true,
+		AccessTokenField:    "token",
+		ProfileURL:          server.URL + "/profile",
+		ProfileInstancePath: "instance_id",
+		ProfileTeamPath:     "team_id",
 	}
 	model := &models.LLMConfig{
 		Name:                 "Invalid profile metadata",
@@ -598,7 +592,6 @@ func TestExchangeCustomOAuthRejectsInvalidProfileHeaderMetadataBeforePersistence
 }
 
 func TestExchangeCustomOAuthRechecksRevisionBeforeProfileRequest(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	invalidated := make(chan error, 1)
 	profileRequests := make(chan struct{}, 1)
 	invalidate := func() {}
@@ -619,11 +612,10 @@ func TestExchangeCustomOAuthRechecksRevisionBeforeProfileRequest(t *testing.T) {
 
 	h, _, repo, _ := setupTestHandlerWithStores(t)
 	cfg := llmcustomauth.Config{
-		Enabled:               true,
-		AccessTokenField:      "token",
-		ProfileURL:            server.URL + "/profile",
-		ProfileInstancePath:   "instance_id",
-		AllowPrivateEndpoints: true,
+		Enabled:             true,
+		AccessTokenField:    "token",
+		ProfileURL:          server.URL + "/profile",
+		ProfileInstancePath: "instance_id",
 	}
 	model := &models.LLMConfig{
 		Name:                 "Profile revision guard",
@@ -659,7 +651,6 @@ func TestExchangeCustomOAuthRechecksRevisionBeforeProfileRequest(t *testing.T) {
 }
 
 func TestExchangeCustomOAuthRejectsStaleGenerationBeforeNetworkRequest(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	requested := false
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		requested = true
@@ -667,7 +658,7 @@ func TestExchangeCustomOAuthRejectsStaleGenerationBeforeNetworkRequest(t *testin
 	defer server.Close()
 
 	h, _, repo, _ := setupTestHandlerWithStores(t)
-	cfg := llmcustomauth.Config{Enabled: true, AllowPrivateEndpoints: true}
+	cfg := llmcustomauth.Config{Enabled: true}
 	model := &models.LLMConfig{
 		Name:                 "Stale custom OAuth",
 		Provider:             models.ProviderOpenAICompatible,
@@ -2889,7 +2880,6 @@ func TestDesktopOAuthErrorsReturnToApp(t *testing.T) {
 }
 
 func TestOpenVibelyOAuthCompletionRefreshesSharedUsage(t *testing.T) {
-	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -2897,7 +2887,7 @@ func TestOpenVibelyOAuthCompletionRefreshesSharedUsage(t *testing.T) {
 	}))
 	defer server.Close()
 	h, _, repo, env := setupTestHandlerWithStores(t)
-	cfg := llmcustomauth.Config{Enabled: true, AccessTokenField: "access_token", AllowPrivateEndpoints: true}
+	cfg := llmcustomauth.Config{Enabled: true, AccessTokenField: "access_token"}
 	model := &models.LLMConfig{
 		Name: "OpenVibely", Provider: models.ProviderOpenAICompatible,
 		PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth,

@@ -306,6 +306,31 @@ func TestXIDNASeparatorsPreserveEmptyInnerSegments(t *testing.T) {
 	}
 }
 
+func TestXURLProtocolAndDomain(t *testing.T) {
+	tests := []struct {
+		candidate      string
+		protocolLength int
+		domain         string
+	}{
+		{"", 0, ""},
+		{"example.com", 0, "example.com"},
+		{"example.com?query", 0, "example.com"},
+		{"http://example.com:8080/path", len("http://"), "example.com"},
+		{"https://例え.テスト#part", len("https://"), "例え.テスト"},
+		{"HTTPS://EXAMPLE.COM/Path?X=Y", len("https://"), "EXAMPLE.COM"},
+		{"HtTp://example.org", len("http://"), "example.org"},
+		{"https:/example.org", 0, "https"},
+	}
+	for _, tt := range tests {
+		if got := xURLProtocolLength(tt.candidate); got != tt.protocolLength {
+			t.Errorf("xURLProtocolLength(%q) = %d, want %d", tt.candidate, got, tt.protocolLength)
+		}
+		if got := xURLDomain(tt.candidate); got != tt.domain {
+			t.Errorf("xURLDomain(%q) = %q, want %q", tt.candidate, got, tt.domain)
+		}
+	}
+}
+
 func TestXURLRangesFollowTwitterTextEntityBoundaries(t *testing.T) {
 	maxURL := "https://example.com/" + strings.Repeat("a", xMaxURLLength-len("https://example.com/"))
 	overlongURL := maxURL + "a"
