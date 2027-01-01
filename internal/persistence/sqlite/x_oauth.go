@@ -120,6 +120,36 @@ func (s *ChannelStore) XRotateApp(ctx context.Context, project string, g persist
 	})
 }
 
+// XProjectStatus loads the grant fields needed for connection health without
+// retrieving app credentials or tokens. Management still requires XAdmin.
+func (s *ChannelStore) XProjectStatus(ctx context.Context, project string) ([]persistence.XGrant, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.id,c.scope,c.account,c.display_name,c.enabled,c.revision,c.config,
+ g.problem,a.cap,g.cap,g.estimate,
+ coalesce((SELECT sum(amount) FROM x_cost WHERE connection=c.id AND at>unixepoch()-86400),0),
+ coalesce((SELECT sum(amount) FROM x_cost WHERE client=a.client AND at>unixepoch()-86400),0)
+ FROM channel_assignments p JOIN channel_connections c ON c.id=p.connection_id
+ JOIN project_organizations o ON o.project_id=p.project_id AND o.org_id=c.org_id
+ JOIN x_grants g ON g.connection=c.id AND g.client=c.scope
+ JOIN x_apps a ON a.client=g.client AND a.owner=c.owner_id
+ WHERE `+analyticsProjectPredicate(ctx, "p.project_id", project)+` AND p.active=1
+ AND c.provider='x' AND c.legacy=0 AND c.credential_ref='x_grants' AND c.owner_kind='organization'
+ AND c.owner_id=o.org_id AND length(g.sealed)>0 AND g.problem<>'disconnected' ORDER BY c.id`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var grants []persistence.XGrant
+	for rows.Next() {
+		var g persistence.XGrant
+		c := &g.C
+		if err := rows.Scan(&c.ID, &c.Scope, &c.Account, &c.DisplayName, &c.Enabled, &c.Revision, &c.Config, &g.Problem, &g.AppCap, &g.Cap, &g.Estimate, &g.Used, &g.AppUsed); err != nil {
+			return nil, err
+		}
+		grants = append(grants, g)
+	}
+	return grants, rows.Err()
+}
+
 func (s *ChannelStore) XLoad(ctx context.Context, id string) (g persistence.XGrant, err error) {
 	c := &g.C
 	c.ID = id

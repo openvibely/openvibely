@@ -4263,7 +4263,7 @@ func TestChannelServiceListChannelsManagedX(t *testing.T) {
 	slack.SetChannelMessageRouter(x.router)
 	discord.SetChannelMessageRouter(x.router)
 	telegram.SetChannelMessageRouter(x.router)
-	check := func(projectID string, configured, connected bool, count int) {
+	check := func(ctx context.Context, projectID string, configured, connected bool, count int) {
 		t.Helper()
 		for name, handlers := range map[string]map[string]chatcontrol.RuntimeActionHandler{
 			"slack":    slack.slackActionHandlers(projectID, slackActionContext{}, nil),
@@ -4289,9 +4289,14 @@ func TestChannelServiceListChannelsManagedX(t *testing.T) {
 			require.NotContains(t, out, "refresh-11")
 		}
 	}
-	check(project.ID, true, true, 1)
-	check(other.ID, false, false, 0)
+	check(ctx, project.ID, true, true, 1)
+	check(ctx, other.ID, false, false, 0)
+	uid := discordTestMember(t, env, "x-reader")
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, uid, "editor"))
+	reader := models.WithPrincipal(t.Context(), models.Principal{UserID: uid, OrgID: models.DefaultOrgID})
+	check(reader, project.ID, true, true, 1)
 	_, err := x.Manage(ctx, project.ID, XManage{Operation: "disable", Connection: grant.C.ID, Revision: grant.C.Revision})
 	require.NoError(t, err)
-	check(project.ID, true, false, 1)
+	check(ctx, project.ID, true, false, 1)
+	check(reader, project.ID, true, false, 1)
 }

@@ -69,6 +69,7 @@ type XConnectionHealth struct {
 }
 
 type XStore interface {
+	XProjectStatus(context.Context, string) ([]XGrant, error)
 	XHealth(context.Context, []string) (map[string]XConnectionHealth, error)
 	XKeyProbe(context.Context) (*XGrant, error)
 	XSavePoll(context.Context, channel.Connection, string, string, string) error

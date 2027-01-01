@@ -45,18 +45,25 @@ func (x *XAccounts) ConfiguredAccounts(ctx context.Context, project string) ([]X
 	return slices.DeleteFunc(accounts, func(a XStatus) bool { return a.Problem == "disconnected" }), err
 }
 
-// ProjectStatus summarizes the project's managed X accounts for Settings and chat.
+// ProjectStatus summarizes active project assignments without requiring account management.
 func (x *XAccounts) ProjectStatus(ctx context.Context, project string) XConnectionStatus {
-	accounts, err := x.ConfiguredAccounts(ctx, project)
-	if err != nil || len(accounts) == 0 {
+	if x == nil {
+		return XConnectionStatus{}
+	}
+	grants, err := x.db.XProjectStatus(x.router.projectContext(ctx), project)
+	if err != nil || len(grants) == 0 {
 		return XConnectionStatus{}
 	}
 	status := XConnectionStatus{Configured: true}
-	if len(accounts) == 1 {
-		status.Username = accounts[0].Connection.DisplayName
+	if len(grants) == 1 {
+		status.Username = grants[0].C.DisplayName
 	}
 	var problems []string
-	for _, a := range accounts {
+	for _, g := range grants {
+		a, err := x.connectionStatus(ctx, g)
+		if err != nil {
+			return XConnectionStatus{}
+		}
 		status.Accounts = append(status.Accounts, ReplyAccountStatus{
 			ConnectionID: a.Connection.ID, Name: a.Connection.DisplayName, Enabled: a.Connection.Enabled, SendResponses: new(a.Options.Responses),
 		})
@@ -111,7 +118,15 @@ func (x *XAccounts) list(ctx context.Context, project string, allProjects bool) 
 		if err != nil {
 			return nil, err
 		}
-		v := XStatus{CardProject: source, AppRevision: xAppRevision(g), Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Problem: g.Problem}
+		v, err := x.connectionStatus(ctx, g)
+		if err != nil {
+			return nil, err
+		}
+		v.CardProject, v.AppRevision, v.Assignment = source, xAppRevision(g), a
+		v.AppCap, v.Cap, v.Estimate, v.AppUsed, v.Used, v.LastGap = g.AppCap, g.Cap, g.Estimate, g.AppUsed, g.Used, g.LastGap
+		if v.Problem == errXBudget.Error() {
+			v.Paused, _ = x.db.XResumeAt(ctx, g)
+		}
 		v.AssignmentSetRevision, err = x.db.XAssignmentSetRevision(ctx, c.ID)
 		if err != nil {
 			return nil, err
@@ -120,45 +135,51 @@ func (x *XAccounts) list(ctx context.Context, project string, allProjects bool) 
 		if err != nil {
 			return nil, err
 		}
-		if json.Unmarshal([]byte(g.C.Config), &v.Options) != nil {
-			return nil, channel.ErrUnavailable
-		}
-		var fallbackReason string
-		x.mu.Lock()
-		if s := x.streams[c.Scope]; s != nil && s.connected && s.members[c.Account] != nil && s.members[c.Account].c.ID == c.ID && s.members[c.Account].c.Revision == g.C.Revision && g.C.Enabled {
-			v.Streaming = true
-		}
-		if f, ok := x.fallbacks[c.ID]; ok && f.runtime.c.Revision == c.Revision && c.Enabled && !v.Streaming {
-			v.Polling = true
-			v.PollHealthy = f.healthy && !xBudgetExhausted(g) && g.Problem != "reauthorize"
-			// No bearer is a supported polling configuration.
-			if !v.PollHealthy || !f.retry.IsZero() || f.runtime.bearerID != xDigest("") {
-				fallbackReason = f.reason
-			}
-			if !f.retry.IsZero() {
-				v.StreamRetryAt = f.retry.Unix()
-			}
-		}
-		x.mu.Unlock()
-		if v.Problem == "" || v.Problem == errXBudget.Error() {
-			v.Problem = ""
-			if xBudgetExhausted(g) {
-				v.Problem = errXBudget.Error()
-				v.Paused, _ = x.db.XResumeAt(ctx, g)
-			}
-		}
-		if v.Polling && v.Problem == "" {
-			v.Problem = fallbackReason
-		}
-		if v.Options.Intake && v.Connection.Enabled && !v.Streaming && !v.Polling && v.Problem == "" {
-			v.Problem = "X Activity HTTP stream unavailable"
-			if on, e := x.db.XListening(ctx, c.ID); e == nil && !on {
-				v.Problem = "Mention intake disabled by policy"
-			}
-		}
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// Both Chat and the connection cards use the same stream and polling health.
+func (x *XAccounts) connectionStatus(ctx context.Context, g persistence.XGrant) (XStatus, error) {
+	c := g.C
+	v := XStatus{Connection: c, Health: x.router.manager.Status(c.ID, 2*time.Hour), Problem: g.Problem}
+	if json.Unmarshal([]byte(g.C.Config), &v.Options) != nil {
+		return XStatus{}, channel.ErrUnavailable
+	}
+	var fallbackReason string
+	x.mu.Lock()
+	if s := x.streams[c.Scope]; s != nil && s.connected && s.members[c.Account] != nil && s.members[c.Account].c.ID == c.ID && s.members[c.Account].c.Revision == g.C.Revision && g.C.Enabled {
+		v.Streaming = true
+	}
+	if f, ok := x.fallbacks[c.ID]; ok && f.runtime.c.Revision == c.Revision && c.Enabled && !v.Streaming {
+		v.Polling = true
+		v.PollHealthy = f.healthy && !xBudgetExhausted(g) && g.Problem != "reauthorize"
+		// No bearer is a supported polling configuration.
+		if !v.PollHealthy || !f.retry.IsZero() || f.runtime.bearerID != xDigest("") {
+			fallbackReason = f.reason
+		}
+		if !f.retry.IsZero() {
+			v.StreamRetryAt = f.retry.Unix()
+		}
+	}
+	x.mu.Unlock()
+	if v.Problem == "" || v.Problem == errXBudget.Error() {
+		v.Problem = ""
+		if xBudgetExhausted(g) {
+			v.Problem = errXBudget.Error()
+		}
+	}
+	if v.Polling && v.Problem == "" {
+		v.Problem = fallbackReason
+	}
+	if v.Options.Intake && v.Connection.Enabled && !v.Streaming && !v.Polling && v.Problem == "" {
+		v.Problem = "X Activity HTTP stream unavailable"
+		if on, e := x.db.XListening(ctx, c.ID); e == nil && !on {
+			v.Problem = "Mention intake disabled by policy"
+		}
+	}
+	return v, nil
 }
 
 func xAppRevision(g persistence.XGrant) string {
