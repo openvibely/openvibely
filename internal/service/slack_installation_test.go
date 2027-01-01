@@ -70,6 +70,9 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 		}
 	case "/api/conversations.info":
 		body = `{"ok":true,"channel":{"id":"C1","context_team_id":"T1","is_member":true}}`
+		if req.FormValue("channel") == "D2" {
+			body = `{"ok":true,"channel":{"id":"D2","is_im":true,"user":"U1","context_team_id":"T1"}}`
+		}
 		if req.FormValue("channel") == "C2" {
 			body = `{"ok":false,"error":"missing_scope"}`
 		}

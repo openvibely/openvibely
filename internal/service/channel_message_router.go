@@ -634,22 +634,28 @@ func parseSendMessageTarget(raw string) (platform, ref, threadID string, err err
 
 func fromStoredTarget(target models.ChannelTarget) resolvedMessageTarget {
 	kind := strings.ToLower(strings.TrimSpace(target.TargetKind))
-	directUser := kind == "user"
+	platform := strings.ToLower(strings.TrimSpace(target.Platform))
+	id := strings.TrimSpace(target.TargetID)
 	return resolvedMessageTarget{
 		Saved:          true,
 		ConnectionID:   target.ConnectionID,
-		Platform:       strings.ToLower(strings.TrimSpace(target.Platform)),
+		Platform:       platform,
 		TargetKind:     kind,
-		TargetID:       strings.TrimSpace(target.TargetID),
+		TargetID:       id,
 		ThreadID:       strings.TrimSpace(target.ThreadID),
 		DefaultSubject: strings.TrimSpace(target.DefaultSubject),
-		DirectUser:     directUser,
+		DirectUser:     kind == "user" && !isSlackDMConversation(platform, id),
 	}
 }
 
 var slackNativeTargetPattern = regexp.MustCompile(`^[CGD][A-Z0-9]+$`)
 var slackUserTargetPattern = regexp.MustCompile(`^U[A-Z0-9]+$`)
 var discordSnowflakePattern = regexp.MustCompile(`^[0-9]+$`)
+
+// Existing Slack DMs use user permissions but already have a conversation to post to.
+func isSlackDMConversation(platform, id string) bool {
+	return platform == "slack" && strings.HasPrefix(id, "D") && slackNativeTargetPattern.MatchString(id)
+}
 
 func isNativeTarget(platform, ref string) bool {
 	ref = strings.TrimSpace(ref)
@@ -719,10 +725,10 @@ func NormalizeOutboundChannelTarget(target models.ChannelTarget) (models.Channel
 		return target, fmt.Errorf("Target ID is required")
 	}
 	if target.TargetKind == "user" {
-		if err := validateOutboundUserDMTarget(target.Platform, target.TargetID); err != nil {
-			return target, err
+		if isSlackDMConversation(target.Platform, target.TargetID) {
+			return target, nil
 		}
-		return target, nil
+		return target, validateOutboundUserDMTarget(target.Platform, target.TargetID)
 	}
 	if target.Platform == "email" {
 		normalized, err := NormalizeOutboundEmailForTarget(target.TargetID)
