@@ -195,7 +195,7 @@ The plugin adapter is `internal/pageplugins/conversation.go`. Shared persistence
 - Reopening resumes the same conversation. Disabling/removing the page explicitly cancels its AI work and stops its backend through the existing enabled-lifetime mechanism.
 - A retired or expired handle closes existing server subscriptions immediately. Organization access is rechecked before each event and on the 25-second heartbeat.
 - Bridge subscribers receive `event` with `{type:"page.refresh"}` after subscribing and whenever the event connection opens/reconnects. Reload relevant data with a read operation. The Sales example handles this event and ignores out-of-order report responses. It also awaits context publication before Analyze.
-- Browser lifecycle regression checks can be run with `node --test web/tests/page_lifecycle.test.cjs` using a development-only JavaScript runner. Node is not an application or plugin runtime dependency.
+- The JavaScript Logic CI job runs the page lifecycle checks through `make test-ui-logic`. Run them alone with `node --test web/tests/page_lifecycle.test.cjs`. Node is not an application or plugin runtime dependency.
 
 ## Known limitations
 

@@ -1153,32 +1153,40 @@ func TestBrowserFunctional_TaskListPreviewPinning(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TaskTitleFade(t *testing.T) {
+func TestBrowserComponent_TaskTitleFade(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	project := models.Project{ID: "project", Name: "Project"}
-	tasks := []models.Task{{ID: "fade", ProjectID: project.ID, Title: strings.Repeat("Long title ", 40), Category: models.CategoryActive, Status: models.StatusPending}}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
+	// Base registers the custom element before its unrelated sidebar startup functions.
+	base, err := fragmentBase()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registration string
+	for node := range base.Descendants() {
+		if node.Data == "script" && node.FirstChild != nil {
+			script, _, _ := strings.Cut(node.FirstChild.Data, "(function()")
+			if strings.Contains(script, "customElements.define('ov-task-title'") {
+				registration = script
+				break
+			}
 		}
-		var page templ.Component
-		switch r.URL.Path {
-		case "/tasks/sidebar":
-			page = layout.TaskListPanelContent(project.ID, layout.TaskListGroups(tasks))
-		case "/":
-			page = Tasks([]models.Project{project}, &project, tasks, nil, nil, "", "")
-		default:
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if err := page.Render(r.Context(), w); err != nil {
-			t.Error(err)
-		}
-	}))
+	}
+	if registration == "" {
+		t.Fatal("missing ov-task-title registration in Base")
+	}
+	task := models.Task{ID: "fade", ProjectID: "project", Title: strings.Repeat("Long title ", 40), Category: models.CategoryActive, Status: models.StatusPending}
+	content := templ.Join(
+		templ.Raw(`<aside id="task-list-panel"><div id="task-list-groups">`),
+		layout.TaskListPanelContent(task.ProjectID, layout.TaskListGroups([]models.Task{task})),
+		templ.Raw(`</div></aside><div style="width:320px">`),
+		components.TaskCard(task, task.ProjectID, "", nil, nil),
+		templ.Raw(`</div><script>`+registration+`</script>`),
+	)
+	server := fragmentFixture(t, content, http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "task-title-fade", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "task-title-fade", func(b *composerFocusCDP) {
 		b.waitFor("sidebar loaded", `String(!!document.querySelector('[data-task-list-row="fade"]'))`, "true")
-		b.evaluate(`document.querySelector('.task-list-group').open = true;
+		b.evaluate(`document.documentElement.setAttribute('data-shell-frame', '');
+			document.querySelector('.task-list-group').open = true;
 			window.labels = [document.querySelector('[data-task-list-row="fade"] .task-list-title'), document.querySelector('#task-fade [data-task-title]')]; 'ready'`)
 		b.waitFor("clipped titles fade", `String(labels.every(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'clip' && getComputedStyle(el).maskImage.includes('18px')))`, "true")
 		b.evaluate(`labels.forEach(el => el.textContent = 'Short'); 'renamed'`)
