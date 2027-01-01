@@ -1005,7 +1005,7 @@ func (s *DiscordService) discordActionHandlersForTask(projectID, callerTaskID st
 		DiscordAuthRepo:   s.discordAuthRepo,
 		EmailStatus:       s.emailStatus,
 		WebhookRepo:       s.webhookRepo,
-		ChannelTargets:    channelTargetsFromRouter(s.channelMessageRouter),
+		ChannelRouter:     s.channelMessageRouter,
 	}))
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{
 		ProjectID:     projectID,
