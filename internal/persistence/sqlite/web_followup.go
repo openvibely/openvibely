@@ -10,22 +10,15 @@ import (
 )
 
 // A managed conversation belongs to its task. Its sender is not the author of
-// a later web instruction. Do not resolve the old account or grant here: both
+// a later instruction. Do not resolve the old account or grant here: both
 // may have been revoked since the task was created.
 func managedChannelTask(ctx context.Context, q sqlExecutor, taskID string) (bool, error) {
 	o, err := readChannelOrigin(ctx, q, "task", taskID)
 	if err != nil || o.Assignment <= 0 || o.Sender == "" || o.Principal == "" {
 		return false, err
 	}
-	var ref string
-	switch {
-	case channel.IsBot(o.Provider):
-		ref = "channel_bots"
-	case o.Provider == models.TaskOriginEmail && o.EmailVerified:
-		ref = "channel_mailboxes"
-	case o.Provider == models.TaskOriginX:
-		ref = "x_grants"
-	default:
+	ref := managedOriginRef(o)
+	if ref == "" {
 		return false, nil
 	}
 	var managed bool
@@ -35,6 +28,18 @@ func managedChannelTask(ctx context.Context, q sqlExecutor, taskID string) (bool
 		WHERE t.id=? AND t.project_id=? AND t.created_via=? AND c.id=? AND c.legacy=0 AND c.credential_ref IN (?, 'native:deleted'))`,
 		taskID, o.Project, o.Provider, o.ConnectionID, ref).Scan(&managed)
 	return managed, err
+}
+
+func managedOriginRef(o channel.Origin) string {
+	switch {
+	case channel.IsBot(o.Provider):
+		return "channel_bots"
+	case o.Provider == models.TaskOriginEmail && o.EmailVerified:
+		return "channel_mailboxes"
+	case o.Provider == models.TaskOriginX:
+		return "x_grants"
+	}
+	return ""
 }
 
 // A missing execution origin alone is never evidence of a web turn. Record

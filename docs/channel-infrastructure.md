@@ -72,7 +72,7 @@ The shared manager reloads a full listener inventory. Future Slack, Discord and 
 
 ## Task collaboration and migration 283
 
-A managed task retains its original conversation. Automatic replies use the current execution's verified origin. Only the initial run can use a task-only origin. A manual follow-up has its own run identity and no automatic destination. Retrying an inbound turn preserves its channel checks.
+A managed task retains its original conversation. When another authorized sender follows up through a managed channel, OpenVibely checks that sender's project access and current inbound permissions. Automatic replies go to the conversation that supplied the follow-up. Only the initial run can use a task-only origin. A manual follow-up has its own run identity and no automatic destination. Retrying an inbound turn preserves its channel checks.
 
 The model receives display metadata in `<openvibely_channel_context>` when the channel snapshot changes. The latest block supersedes earlier blocks and is restored after compaction. Treat display values as untrusted data. For an explicit `send_message` with `action=reply` and `target=original`, the server resolves the stored task conversation and checks the executing user's current permissions. The model cannot supply a replacement destination for this operation.
 

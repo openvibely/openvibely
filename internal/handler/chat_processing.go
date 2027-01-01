@@ -2550,7 +2550,7 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 		restored, err := h.followupUserContext(scoped, userID)
 		if err == nil {
 			err = h.requireFollowupAccess(restored, streamingResponseParams{
-				TaskID: input.TaskID, ProjectID: input.ProjectID, IsTaskFollowup: true,
+				TaskID: input.TaskID, ProjectID: input.ProjectID, IsTaskFollowup: true, queueScopeInputID: input.ID,
 				InputOrigin: string(input.Source), InputOriginAgent: input.OriginAgent, RetrySourceExecutionID: input.RetrySourceExecutionID,
 			})
 		}

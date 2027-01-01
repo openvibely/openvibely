@@ -19,6 +19,7 @@ import (
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
@@ -834,8 +835,12 @@ func TestQueuedTaskChannelPermissions(t *testing.T) {
 }
 
 func testQueuedChannelPermissions(t *testing.T, scope models.ThreadInputScope) {
+	changes := []string{"sender revoked", "connection disabled"}
+	if scope == models.ThreadInputScopeTask {
+		changes = append(changes, "different task sender")
+	}
 	for _, provider := range []string{"telegram", "discord", "slack", "email", "x"} {
-		for _, change := range []string{"sender revoked", "connection disabled"} {
+		for _, change := range changes {
 			t.Run(provider+"/"+change, func(t *testing.T) {
 				h, _, configs, env := setupTestHandlerWithStores(t)
 				p := createProject(t, h, "Shared channel queue")
@@ -850,6 +855,16 @@ func testQueuedChannelPermissions(t *testing.T, scope models.ThreadInputScope) {
 				h.llmSvc.SetLLMCaller(caller)
 				agent := createAgent(t, configs)
 				db := env.ChannelConnections
+				senderID := models.BootstrapUserID
+				if change == "different task sender" {
+					org := service.NewOrganizationService(env.Organizations, "secret")
+					invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+					require.NoError(t, err)
+					bob, err := org.Accept(ctx, invite, "bob", "fixture-password-only", "")
+					require.NoError(t, err)
+					senderID = bob.UserID
+					require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, senderID, "editor"))
+				}
 				c := channel.Connection{ID: "queued-" + provider, Provider: provider, Scope: provider, Account: "42", CredentialRef: "channel_bots", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, Revision: 1}
 				in := &models.ThreadInput{Scope: scope, ProjectID: p.ID, AgentConfigID: agent.ID, Content: "channel message", Source: provider, ConnectionID: c.ID}
 				kind, sender, target, event := "channel", "17", "99", "message"
@@ -876,7 +891,7 @@ func testQueuedChannelPermissions(t *testing.T, scope models.ThreadInputScope) {
 					g, err := x.XLoad(ctx, c.ID)
 					require.NoError(t, err)
 					c = g.C
-					require.NoError(t, env.XAuth.Create(ctx, &models.XAuthorizedUser{ProjectID: p.ID, XUserID: sender, ApplicationUserID: models.BootstrapUserID}))
+					require.NoError(t, env.XAuth.Create(ctx, &models.XAuthorizedUser{ProjectID: p.ID, XUserID: sender, ApplicationUserID: senderID}))
 				} else {
 					require.NoError(t, db.Save(ctx, c, 0))
 					require.NoError(t, db.Assign(ctx, p.ID, c.ID, true, false, 0))
@@ -884,7 +899,7 @@ func testQueuedChannelPermissions(t *testing.T, scope models.ThreadInputScope) {
 				require.NoError(t, db.Acquire(ctx, c, "lease"))
 				o, err := db.Resolve(ctx, p.ID, provider, c.ID)
 				require.NoError(t, err)
-				o.Principal, o.Sender, o.TargetKind, o.Conversation, o.AdmissionTarget = models.BootstrapUserID, sender, kind, target, target
+				o.Principal, o.Sender, o.TargetKind, o.Conversation, o.AdmissionTarget = senderID, sender, kind, target, target
 				o.EmailVerified = provider == "email"
 				if provider == "x" {
 					o.Parent, o.Conversation = in.XReplyToTweetID, in.XConversationID
@@ -909,6 +924,10 @@ func testQueuedChannelPermissions(t *testing.T, scope models.ThreadInputScope) {
 					require.NoError(t, err)
 				}
 				setAccess("all")
+				if change == "different task sender" {
+					testManagedChannelHandoff(t, h, env, o, *in, setAccess)
+					return
+				}
 				if scope == models.ThreadInputScopeTask {
 					task := &models.Task{ProjectID: p.ID, Title: "Follow-ups", Category: models.CategoryActive, Status: models.StatusCompleted, AgentID: &agent.ID}
 					require.NoError(t, env.Tasks.Create(ctx, task))
@@ -949,6 +968,88 @@ func testQueuedChannelPermissions(t *testing.T, scope models.ThreadInputScope) {
 				}, 3*time.Second, 10*time.Millisecond)
 				require.Equal(t, 1, caller.CallCount())
 			})
+		}
+	}
+}
+
+// The sender of a new turn can differ from the original channel's Run as user.
+func testManagedChannelHandoff(t *testing.T, h *Handler, env *teststores.Env, caller channel.Origin, input models.ThreadInput, setAccess func(string)) {
+	owner := targetOwnerContext(t)
+	db := env.ChannelConnections
+	router := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	manager := channel.NewManager(1, db)
+	defer manager.Shutdown(owner)
+	router.ConfigureConnections(db, manager, db.Authorize)
+	router.SetProjectAuthorization(service.NewProjectAccessService(env.ProjectAccess), false)
+	router.OpenNative(nil, nil, "")
+	router.OpenBots(nil, nil, nil)
+	h.SetChannelMessageRouter(router)
+	actor, err := h.followupUserContext(owner, caller.Principal)
+	require.NoError(t, err)
+	admission := persistence.WithFollowupOrigin(actor, caller)
+	// Keep the original conversation, even when its connection is no longer active.
+	c := channel.Connection{ID: "original", Provider: "email", Account: "support@example.org", Scope: "imap.example.org", CredentialRef: "channel_mailboxes", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}
+	kind, sender, target := "email", "alice@example.org", "alice@example.org"
+	switch caller.Provider {
+	case models.TaskOriginEmail:
+		c.Provider, c.Scope, c.Account, c.CredentialRef = "telegram", "telegram", "55", "channel_bots"
+		kind, sender, target = "chat", "66", "-88"
+	case models.TaskOriginX:
+		c.Provider, c.Scope, c.Account, c.CredentialRef = "discord", "discord", "55", "channel_bots"
+		kind, sender, target = "channel", "66", "88"
+	}
+	require.NoError(t, db.Save(owner, c, 0))
+	require.NoError(t, db.Assign(owner, input.ProjectID, c.ID, true, false, 0))
+	original, err := db.Resolve(owner, input.ProjectID, c.Provider, c.ID)
+	require.NoError(t, err)
+	original.Principal, original.Sender, original.TargetKind, original.EmailVerified = models.BootstrapUserID, sender, kind, c.Provider == models.TaskOriginEmail
+	original.Conversation, original.AdmissionTarget = target, target
+	c.Enabled = false
+	require.NoError(t, db.Save(owner, c, original.Revision))
+	for _, queued := range []bool{false, true} {
+		task := models.Task{ProjectID: input.ProjectID, Title: fmt.Sprintf("Channel handoff queued=%t", queued), CreatedVia: c.Provider, Category: models.CategoryActive, Status: models.StatusCompleted, AgentID: &input.AgentConfigID}
+		require.NoError(t, env.Tasks.CreateWithGoalAndCallback(owner, &task, nil, func(tx persistence.Tx) error { return db.Remember(owner, tx, "task", task.ID, original) }))
+		in := input
+		in.TaskID = task.ID
+		exec := models.Execution{TaskID: task.ID, AgentConfigID: in.AgentConfigID, PromptSent: in.Content, IsFollowup: true}
+		if queued {
+			require.NoError(t, env.ThreadInputs.CreateQueued(admission, &in))
+			h.PromoteQueuedTaskThreadInput(task.ID)
+			row, err := env.ThreadInputs.GetByID(owner, in.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ThreadInputApplied, row.InputStatus)
+			exec.ID = row.RunExecutionID
+			// The fixture has no live bot listeners. Wait for the handler to release the turn.
+			require.Eventually(t, func() bool {
+				run, err := env.Executions.GetByID(owner, exec.ID)
+				if err != nil || run == nil || run.AuthorUserID != caller.Principal {
+					return false
+				}
+				if channel.IsBot(caller.Provider) {
+					return run.Status == models.ExecFailed && run.ErrorMessage == "Channel authorization unavailable"
+				}
+				return run.Status == models.ExecCompleted
+			}, 5*time.Second, 10*time.Millisecond)
+		} else {
+			started, err := env.Executions.CreateDirectTaskFollowupOrQueue(admission, &exec, &in)
+			require.NoError(t, err)
+			require.True(t, started)
+		}
+		params := streamingResponseParams{TaskID: task.ID, ProjectID: in.ProjectID, ExecID: exec.ID, ChannelReply: channelReplyFromThreadInput(in), Surface: surfaceForThreadInput(in), IsTaskFollowup: true, InputOrigin: in.Source}
+		require.NoError(t, h.requireFollowupAccess(actor, params))
+		require.ErrorIs(t, h.requireFollowupAccess(owner, params), authz.ErrDenied)
+		got, err := db.WorkOrigin(actor, task.ID, exec.ID)
+		require.NoError(t, err)
+		require.Equal(t, caller, got)
+		got, err = db.Origin(owner, "task", task.ID)
+		require.NoError(t, err)
+		require.Equal(t, original, got)
+		setAccess("off")
+		require.ErrorIs(t, h.requireFollowupAccess(actor, params), authz.ErrDenied)
+		setAccess("all")
+		if queued {
+			require.NoError(t, env.ProjectAccess.SetMember(owner, models.BootstrapUserID, task.ProjectID, caller.Principal, "viewer"))
+			require.ErrorIs(t, h.requireFollowupAccess(actor, params), authz.ErrDenied)
 		}
 	}
 }

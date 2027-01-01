@@ -13,16 +13,21 @@ func WebFollowupSource(source, agent string) bool {
 	return source == models.TaskOriginWeb && (agent == "" || strings.HasPrefix(agent, "task:") && len(agent) > len("task:"))
 }
 
-type webFollowupCheckKey struct{}
-
-// WithWebFollowupCheck scopes a single RequireChannelTaskProvenance call.
-// Before queue promotion there is no execution yet. A retry checks its source
-// execution. Once admitted, the store requires a durable web admission record.
-func WithWebFollowupCheck(ctx context.Context, executionID string) context.Context {
-	return context.WithValue(ctx, webFollowupCheckKey{}, executionID)
+// FollowupCheck identifies a single instruction for RequireChannelTaskProvenance.
+// The store verifies the saved origin against the task and actor. Before queue
+// promotion only InputID is available. Manual retries use the prior execution.
+type FollowupCheck struct {
+	ExecutionID, InputID string
+	AllowWeb             bool
 }
 
-func WebFollowupCheck(ctx context.Context) (string, bool) {
-	id, ok := ctx.Value(webFollowupCheckKey{}).(string)
-	return id, ok
+type followupCheckKey struct{}
+
+func WithFollowupCheck(ctx context.Context, check FollowupCheck) context.Context {
+	return context.WithValue(ctx, followupCheckKey{}, check)
+}
+
+func FollowupCheckFromContext(ctx context.Context) (FollowupCheck, bool) {
+	check, ok := ctx.Value(followupCheckKey{}).(FollowupCheck)
+	return check, ok
 }
