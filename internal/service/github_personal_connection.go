@@ -105,6 +105,9 @@ func (s *GitHubService) LookupPersonalGitHubIdentity(ctx context.Context, token,
 		Email string `json:"email"`
 	}
 	if err := s.doGitHubJSON(req, &profile); err != nil {
+		if manualConnectionTest(ctx) {
+			return nil, githubTestError(err)
+		}
 		return nil, fmt.Errorf("could not look up GitHub identity; check the token and endpoint")
 	}
 	result := &models.GitHubConnection{Login: profile.Login, AuthorName: profile.Name, AuthorEmail: profile.Email, APIEndpoint: base}

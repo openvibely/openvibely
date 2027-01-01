@@ -314,6 +314,9 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 	if c.Provider == "email" && n.mail == nil || c.Provider == "github" && n.github == nil {
 		return channel.ErrUnavailable
 	}
+	if op.Operation == "test" {
+		ctx = context.WithValue(ctx, manualConnectionTestKey{}, true)
+	}
 	if channel.IsBot(c.Provider) {
 		return r.manageBot(ctx, project, c, op)
 	}
@@ -369,10 +372,16 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 			if checkServers {
 				client, err := n.mail.connectIMAP(ctx, cfg)
 				if err != nil {
+					if op.Operation == "test" {
+						return mailboxTestError(err, channel.ErrUnavailable)
+					}
 					return channel.ErrUnavailable
 				}
 				logoutEmailIMAP(ctx, client)
 				if err := n.mail.verifySMTP(ctx, cfg); err != nil {
+					if op.Operation == "test" {
+						return mailboxTestError(err, ErrMailboxSMTP)
+					}
 					return ErrMailboxSMTP
 				}
 			}
@@ -432,6 +441,9 @@ func (n *NativeAccounts) verifyGitHub(ctx context.Context, c *channel.Connection
 			return err
 		}
 		identity, err := g.LookupPersonalGitHubIdentity(ctx, grant.PAT, api)
+		if err != nil && manualConnectionTest(ctx) {
+			return err
+		}
 		if err != nil || identity == nil || identity.Login == "" || grant.Login != "" && !strings.EqualFold(identity.Login, grant.Login) {
 			return channel.ErrUnavailable
 		}
@@ -456,6 +468,9 @@ func (n *NativeAccounts) verifyGitHub(ctx context.Context, c *channel.Connection
 			return err
 		}
 		login, _, err := g.fetchInstallationAccountMetadataAt(ctx, api, id)
+		if err != nil && manualConnectionTest(ctx) {
+			return githubTestError(err)
+		}
 		if err != nil || login == "" {
 			return channel.ErrUnavailable
 		}

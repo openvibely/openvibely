@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/stretchr/testify/require"
 )
 
@@ -140,4 +143,67 @@ func TestBotRateLimitAfterPartialDelivery(t *testing.T) {
 	require.Equal(t, 1, result.NextPart)
 	require.Equal(t, time.Minute, result.RetryAfter)
 	require.False(t, deliveryRetryDue(time.Now(), result).IsZero())
+}
+
+func TestManualBotConnectionTest(t *testing.T) {
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			ctx, env, _, _, _, _, _, project, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+			ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+			m := channel.NewManager(1, nil)
+			defer m.Shutdown(ctx)
+			r.ConfigureConnections(env.ChannelConnections, m, env.ChannelConnections.Authorize)
+			r.OpenNative(&EmailService{}, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+			var calls int
+			var response *http.Response
+			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				calls++
+				if response == nil {
+					return nil, errors.New("private transport detail")
+				}
+				return response, nil
+			})}
+			r.OpenBots(&SlackService{httpClient: client}, &DiscordService{httpClient: client}, &TelegramService{installationClient: client})
+			c := channel.Connection{ID: "test", Provider: provider, OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, Account: "41", Scope: provider, Config: "{}", CredentialRef: "channel_bots"}
+			sealed := r.native.vault.Seal(nil, nil, []byte(`{}`), botLabel(c))
+			require.NoError(t, r.native.db.SaveNative(ctx, "", c, channel.Assignment{}, sealed, false))
+			op := NativeChange{Global: true, ID: c.ID, Revision: 1, Provider: provider, Operation: "test", BotValues: map[string]string{provider + "_bot_token": "41:fixture"}}
+			if provider != "discord" {
+				t.Run("API limit without delay", func(t *testing.T) {
+					body := `{"ok":false,"error":"ratelimited"}`
+					if provider == "telegram" {
+						body = `{"ok":false,"error_code":429,"description":"Too Many Requests"}`
+					}
+					response = botLimitedResponse("", body)
+					response.StatusCode = http.StatusOK
+					require.ErrorIs(t, r.ManageNative(ctx, project.ID, op), channel.RetryAfter{})
+					require.Equal(t, 1, calls)
+				})
+			}
+			for _, tc := range []struct {
+				name         string
+				status       int
+				header, body string
+				want         error
+			}{
+				{"delay", 429, "300", "", channel.RetryAfter{Delay: 5 * time.Minute}},
+				{"no delay", 429, "", "", channel.RetryAfter{}},
+				{"invalid token", 401, "", "", channel.ErrAuthentication},
+				{"outage", 503, "", "private server detail", ErrConnectionTestTemporary},
+				{"network", 0, "", "", ErrConnectionTestNetwork},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					response = botLimitedResponse(tc.header, tc.body)
+					response.StatusCode = tc.status
+					if tc.status == 0 {
+						response = nil
+					}
+					calls = 0
+					err := r.ManageNative(ctx, project.ID, op)
+					require.ErrorIs(t, err, tc.want)
+					require.Equal(t, 1, calls)
+				})
+			}
+		})
+	}
 }

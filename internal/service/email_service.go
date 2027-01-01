@@ -892,6 +892,10 @@ func connectEmailIMAP(ctx context.Context, cfg EmailRuntimeConfig, config *tls.C
 	}
 	if err != nil {
 		closeConn()
+		if manualConnectionTest(ctx) {
+			// Keep the original rejection until the test can distinguish throttling from a bad password.
+			return nil, err
+		}
 		return nil, emailLoginError(err)
 	}
 	client.Timeout = emailIMAPCommandTimeout

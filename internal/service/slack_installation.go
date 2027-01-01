@@ -130,7 +130,7 @@ func (s *SlackService) VerifyInstallation(ctx context.Context) (string, string, 
 	client := slack.New(token, slack.OptionAppLevelToken(appToken), slack.OptionHTTPClient(managedBotClient(s.httpClient)), slack.OptionAPIURL(strings.TrimRight(s.oauthBaseURL, "/")+"/"))
 	identity, err := client.AuthTestContext(ctx)
 	if err != nil {
-		return "", "", slackVerifyError(err)
+		return "", "", slackVerifyError(ctx, err)
 	}
 	team, bot := identity.TeamID, identity.UserID
 	if !slackTeamPattern.MatchString(team) || !slackUserTargetPattern.MatchString(bot) || identity.BotID == "" ||
@@ -155,14 +155,14 @@ func (s *SlackService) VerifyInstallation(ctx context.Context) (string, string, 
 		if slices.Contains(strings.Split(strings.ReplaceAll(granted, " ", ""), ","), "users:read") {
 			info, err := client.GetBotInfoContext(ctx, slack.GetBotInfoParameters{Bot: identity.BotID, TeamID: team})
 			if err != nil {
-				return "", "", slackVerifyError(err)
+				return "", "", slackVerifyError(ctx, err)
 			}
 			if info.AppID != app || info.ID != identity.BotID || info.UserID != bot || info.Deleted {
 				return "", "", channel.ErrAuthentication
 			}
 		}
 		if _, socketURL, err := client.StartSocketModeContext(ctx); err != nil {
-			return "", "", slackVerifyError(err)
+			return "", "", slackVerifyError(ctx, err)
 		} else if !strings.HasPrefix(socketURL, "wss://") {
 			return "", "", channel.ErrAuthentication
 		}
@@ -197,9 +197,9 @@ func slackRateLimit(err error) (time.Duration, bool) {
 	return 0, errors.As(err, &apiErr) && apiErr.Err == "ratelimited"
 }
 
-func slackVerifyError(err error) error {
+func slackVerifyError(ctx context.Context, err error) error {
 	if delay, limited := slackRateLimit(err); limited {
-		return botRetryAfter(delay)
+		return botRequestRetryAfter(ctx, delay)
 	}
 	// Slack also returns temporary failures in HTTP 200 responses. Only
 	// confirmed authentication failures should stop connection retries.
@@ -210,7 +210,7 @@ func slackVerifyError(err error) error {
 			return channel.ErrAuthentication
 		}
 	}
-	return channel.ErrUnavailable
+	return botLookupError(err)
 }
 
 func (s *SlackService) StartInstallation() error {
