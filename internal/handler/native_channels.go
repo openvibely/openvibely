@@ -100,10 +100,14 @@ func (h *Handler) manageNativeChannel(c echo.Context) error {
 		if errors.Is(err, channel.ErrConflict) {
 			return echo.NewHTTPError(409, "Connection changed. Refresh and try again.")
 		}
-		if op.Operation == "test" {
-			return nativeConnectionTestFailure(c, err)
+		fallback := echo.NewHTTPError(http.StatusBadRequest, "Check the account, project access and credentials.")
+		switch op.Operation {
+		case "test":
+			return connectionVerificationFailure(c, err, nil)
+		case "save":
+			return connectionVerificationFailure(c, err, fallback)
 		}
-		return echo.NewHTTPError(http.StatusBadRequest, "Check the account, project access and credentials.")
+		return fallback
 	}
 	if op.Operation == "test" {
 		return c.String(200, "Connection verified")
@@ -112,7 +116,7 @@ func (h *Handler) manageNativeChannel(c echo.Context) error {
 }
 
 // Only fixed messages and the numeric delay may reach the connection dialog.
-func nativeConnectionTestFailure(c echo.Context, err error) error {
+func connectionVerificationFailure(c echo.Context, err, fallback error) error {
 	var retry channel.RetryAfter
 	switch {
 	case errors.As(err, &retry):
@@ -141,6 +145,9 @@ func nativeConnectionTestFailure(c echo.Context, err error) error {
 	case errors.Is(err, service.ErrConnectionTestTemporary):
 		return c.String(http.StatusServiceUnavailable, "Service temporarily unavailable. Try again later.")
 	default:
+		if fallback != nil {
+			return fallback
+		}
 		return c.String(http.StatusUnprocessableEntity, "Could not verify the connection. Check the account settings and access.")
 	}
 }

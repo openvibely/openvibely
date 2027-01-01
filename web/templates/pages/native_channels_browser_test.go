@@ -31,6 +31,7 @@ func TestMailboxVerificationWarning(t *testing.T) {
 func TestBrowserFunctional_NativeChannels(t *testing.T) {
 	v := defaultChannelsSettingsView("p")
 	v.NativeAvailable = true
+	v.ManagedBots = true
 	v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Connection: channel.Connection{ID: "gh", Provider: "github", Enabled: true, DisplayName: "Work"}, GitHub: &service.GitHubChannel{ID: "gh", Name: "Work", Mode: "pat", Default: true, Enabled: true, Revision: 3}})
 	for i, id := range []string{"one", "two"} {
 		v.NativeAccounts = append(v.NativeAccounts, service.NativeAccount{Mailbox: &service.MailboxSettings{Provider: "custom", IMAPHost: "imap.example.org", IMAPPort: 999, SMTPHost: "smtp.example.org", SMTPPort: 587, PollSeconds: 27, SkipAttachments: i == 0, MarkExistingSeenOnStart: i == 0}, Status: []string{"Authentication failed", "Reconnecting"}[i], Connection: channel.Connection{ID: id, DisplayName: id + "@example.org", Provider: "email", Enabled: true}, Assignment: channel.Assignment{Active: true}})
@@ -50,6 +51,20 @@ func TestBrowserFunctional_NativeChannels(t *testing.T) {
 	defer s.Close()
 	runComposerFocusCDP(t, chatNavigationChromePath(t), s.URL, "channels", func(b *composerFocusCDP) {
 		b.waitFor("render", `document.readyState`, "complete")
+		require.Equal(t, "ok", b.evaluate(`(()=>{
+			for (const id of ['add-email','add-slack','add-discord','add-telegram','github_config_modal']) {
+				const dialog = document.getElementById(id), form = dialog.querySelector('form');
+				const field = form.elements.installation || form.elements.address || form.elements.github_name;
+				dialog.showModal();
+				field.value = 'bot@example.org';
+				const xhr = {status:429, responseText:'Rate limited. Try again in 5 minutes.'};
+				new Function('event', form.getAttribute('hx-on::response-error')).call(form, {detail:{xhr}});
+				const out = form.querySelector('output');
+				if (!dialog.open || field.value !== 'bot@example.org' || out.textContent !== xhr.responseText || !out.classList.contains('text-warning')) return id;
+				dialog.close();
+			}
+			return 'ok';
+		})()`))
 		require.Equal(t, service.ErrMailboxSettingsUnreadable.Error(), b.evaluate(`(()=>{
 			const form = document.querySelector('#account-one form');
 			const xhr = {status:422, responseText:`+strconv.Quote(service.ErrMailboxSettingsUnreadable.Error())+`};

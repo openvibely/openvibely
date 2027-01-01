@@ -316,8 +316,8 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 	if c.Provider == "email" && n.mail == nil || c.Provider == "github" && n.github == nil {
 		return channel.ErrUnavailable
 	}
-	if op.Operation == "test" {
-		ctx = context.WithValue(ctx, manualConnectionTestKey{}, true)
+	if op.Operation == "test" || op.Operation == "save" {
+		ctx = withManualConnectionTest(ctx)
 	}
 	if channel.IsBot(c.Provider) {
 		return r.manageBot(ctx, project, c, op)
@@ -383,14 +383,14 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 			if checkServers {
 				client, err := n.mail.connectIMAP(ctx, cfg)
 				if err != nil {
-					if op.Operation == "test" {
+					if manualConnectionTest(ctx) {
 						return mailboxTestError(err, channel.ErrUnavailable)
 					}
 					return channel.ErrUnavailable
 				}
 				logoutEmailIMAP(ctx, client)
 				if err := n.mail.verifySMTP(ctx, cfg); err != nil {
-					if op.Operation == "test" {
+					if manualConnectionTest(ctx) {
 						return mailboxTestError(err, ErrMailboxSMTP)
 					}
 					return ErrMailboxSMTP

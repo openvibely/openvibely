@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -66,9 +67,22 @@ func TestNativeConnectionTestFailure(t *testing.T) {
 	} {
 		rec := httptest.NewRecorder()
 		c := echo.New().NewContext(httptest.NewRequest("POST", "/channels/account", nil), rec)
-		require.NoError(t, nativeConnectionTestFailure(c, tc.err))
+		require.NoError(t, connectionVerificationFailure(c, tc.err, nil))
 		require.Equal(t, tc.status, rec.Code)
 		require.Equal(t, tc.retry, rec.Header().Get("Retry-After"))
 		require.Equal(t, tc.message, rec.Body.String())
 	}
+}
+
+func TestNativeConnectionSaveFailure(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c := echo.New().NewContext(httptest.NewRequest("POST", "/channels/github/configure", nil), rec)
+	fallback := echo.NewHTTPError(http.StatusBadRequest, "Invalid GitHub settings")
+	require.ErrorIs(t, connectionVerificationFailure(c, errors.New("invalid form"), fallback), fallback)
+	require.False(t, c.Response().Committed)
+	wrapped := fallback.SetInternal(channel.RetryAfter{Delay: 5 * time.Minute})
+	require.NoError(t, connectionVerificationFailure(c, errors.Unwrap(wrapped), wrapped))
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+	require.Equal(t, "300", rec.Header().Get("Retry-After"))
+	require.Equal(t, "Rate limited. Try again in 5 minutes.", rec.Body.String())
 }
