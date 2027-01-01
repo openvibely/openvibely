@@ -163,6 +163,14 @@ func TestChannelPermissionsXMentions(t *testing.T) {
 }
 
 func TestQueuedChatPermissionLookupRetry(t *testing.T) {
+	testQueuedPermissionLookupRetry(t, models.ThreadInputScopeChat)
+}
+
+func TestQueuedTaskPermissionLookupRetry(t *testing.T) {
+	testQueuedPermissionLookupRetry(t, models.ThreadInputScopeTask)
+}
+
+func testQueuedPermissionLookupRetry(t *testing.T, scope models.ThreadInputScope) {
 	for _, provider := range []string{"email", "x"} {
 		t.Run(provider, func(t *testing.T) {
 			db := testutil.NewTestDB(t)
@@ -172,7 +180,12 @@ func TestQueuedChatPermissionLookupRetry(t *testing.T) {
 			store := NewChannelStore(db)
 			inputs := NewThreadInputRepo(db)
 			c := channel.Connection{ID: "inbox", Provider: provider, OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}
-			in := models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project, AgentConfigID: agent.ID, Source: provider, Content: "hello"}
+			in := models.ThreadInput{Scope: scope, ProjectID: project, AgentConfigID: agent.ID, Source: provider, Content: "hello"}
+			if scope == models.ThreadInputScopeTask {
+				task := &models.Task{ProjectID: project, Title: "Follow-ups", Category: models.CategoryActive, Status: models.StatusCompleted, AgentID: &agent.ID}
+				require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
+				in.TaskID = task.ID
+			}
 			changes := channel.Changes{Provider: provider, Edits: []channel.Edit{{IDs: []string{c.ID}, Field: "inbound.sender", Op: "mode", Mode: "all"}}}
 			tables := []string{"channel_permissions", "channel_assignments"}
 			if provider == "email" {
@@ -205,6 +218,9 @@ func TestQueuedChatPermissionLookupRetry(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, inputs.CreateQueued(persistence.WithFollowupOrigin(ctx, o), &in))
 			claim := func() error {
+				if scope == models.ThreadInputScopeTask {
+					return inputs.ClaimQueuedForTaskExecution(ctx, in.ID, &models.Execution{TaskID: in.TaskID, AgentConfigID: agent.ID, IsFollowup: true})
+				}
 				task := &models.Task{ProjectID: project, Category: models.CategoryChat, CreatedVia: provider, Title: "Queued", Status: models.StatusRunning, Priority: 2}
 				return inputs.ClaimQueuedForChatExecution(ctx, in.ID, task, &models.Execution{AgentConfigID: agent.ID, Status: models.ExecRunning}, nil, nil, nil)
 			}
@@ -222,9 +238,12 @@ func TestQueuedChatPermissionLookupRetry(t *testing.T) {
 			}
 			require.NoError(t, claim())
 
-			// A queued message can also be steered into the active Chat turn.
+			// A queued message can also be steered into an active turn.
 			active, err := inputs.GetByID(ctx, in.ID)
 			require.NoError(t, err)
+			if scope == models.ThreadInputScopeTask {
+				require.NoError(t, NewExecutionRepo(db).MarkRunning(ctx, active.RunExecutionID))
+			}
 			in.ID, in.InputStatus, in.RunExecutionID = "", models.ThreadInputPending, active.RunExecutionID
 			require.NoError(t, inputs.CreateQueued(persistence.WithFollowupOrigin(ctx, o), &in))
 			require.NoError(t, requireInputProvenance(ctx, db, in.ID))

@@ -826,6 +826,14 @@ func TestManagedBotTurnAccess(t *testing.T) {
 }
 
 func TestQueuedChatChannelPermissions(t *testing.T) {
+	testQueuedChannelPermissions(t, models.ThreadInputScopeChat)
+}
+
+func TestQueuedTaskChannelPermissions(t *testing.T) {
+	testQueuedChannelPermissions(t, models.ThreadInputScopeTask)
+}
+
+func testQueuedChannelPermissions(t *testing.T, scope models.ThreadInputScope) {
 	for _, provider := range []string{"telegram", "discord", "slack", "email", "x"} {
 		for _, change := range []string{"sender revoked", "connection disabled"} {
 			t.Run(provider+"/"+change, func(t *testing.T) {
@@ -843,7 +851,7 @@ func TestQueuedChatChannelPermissions(t *testing.T) {
 				agent := createAgent(t, configs)
 				db := env.ChannelConnections
 				c := channel.Connection{ID: "queued-" + provider, Provider: provider, Scope: provider, Account: "42", CredentialRef: "channel_bots", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, Revision: 1}
-				in := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: p.ID, AgentConfigID: agent.ID, Content: "channel message", Source: provider, ConnectionID: c.ID}
+				in := &models.ThreadInput{Scope: scope, ProjectID: p.ID, AgentConfigID: agent.ID, Content: "channel message", Source: provider, ConnectionID: c.ID}
 				kind, sender, target, event := "channel", "17", "99", "message"
 				switch provider {
 				case "telegram":
@@ -901,13 +909,20 @@ func TestQueuedChatChannelPermissions(t *testing.T) {
 					require.NoError(t, err)
 				}
 				setAccess("all")
-				ok, err := db.Accept(ctx, channel.Event{Origin: o, Lease: "lease", ID: "111", Checkpoint: "111", Kind: event, TargetKind: kind, WorkKind: "input"}, func(tx persistence.Tx) (string, error) {
-					err := env.ThreadInputs.CreateQueuedInTx(ctx, tx, in)
-					return in.ID, err
-				})
-				require.NoError(t, err)
-				require.True(t, ok)
-				web := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: p.ID, AgentConfigID: agent.ID, Content: "authorized web message", Source: models.TaskOriginWeb}
+				if scope == models.ThreadInputScopeTask {
+					task := &models.Task{ProjectID: p.ID, Title: "Follow-ups", Category: models.CategoryActive, Status: models.StatusCompleted, AgentID: &agent.ID}
+					require.NoError(t, env.Tasks.Create(ctx, task))
+					in.TaskID = task.ID
+					require.NoError(t, env.ThreadInputs.CreateQueued(persistence.WithFollowupOrigin(ctx, o), in))
+				} else {
+					ok, err := db.Accept(ctx, channel.Event{Origin: o, Lease: "lease", ID: "111", Checkpoint: "111", Kind: event, TargetKind: kind, WorkKind: "input"}, func(tx persistence.Tx) (string, error) {
+						err := env.ThreadInputs.CreateQueuedInTx(ctx, tx, in)
+						return in.ID, err
+					})
+					require.NoError(t, err)
+					require.True(t, ok)
+				}
+				web := &models.ThreadInput{Scope: scope, TaskID: in.TaskID, ProjectID: p.ID, AgentConfigID: agent.ID, Content: "authorized web message", Source: models.TaskOriginWeb}
 				require.NoError(t, env.ThreadInputs.CreateQueued(ctx, web))
 				if change == "connection disabled" {
 					c.Enabled = false
@@ -915,7 +930,11 @@ func TestQueuedChatChannelPermissions(t *testing.T) {
 				} else {
 					setAccess("off")
 				}
-				h.PromoteQueuedChatInput(p.ID)
+				if scope == models.ThreadInputScopeTask {
+					h.PromoteQueuedTaskThreadInput(in.TaskID)
+				} else {
+					h.PromoteQueuedChatInput(p.ID)
+				}
 				first, err := env.ThreadInputs.GetByID(ctx, in.ID)
 				require.NoError(t, err)
 				require.Equal(t, models.ThreadInputCancelled, first.InputStatus)
