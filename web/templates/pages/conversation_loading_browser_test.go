@@ -86,7 +86,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 	history := []models.Execution{{ID: "lazy-exec", Status: models.ExecCompleted, PromptSent: "Hello", Output: "**Rendered first**\n\n```go\nvar answer = 42\n```\n\n[Thinking]Private reasoning[/Thinking]\n[Using tool: bash]\n[Tool bash done]\nTool output\n[/Tool]\n\n[Task](/tasks/lazy-task)", StartedAt: time.Now()}}
 	task := &models.Task{ID: "lazy-task", ProjectID: project.ID, Title: "Renderer task", Status: models.StatusCompleted}
 	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/static/conversation-renderer.js" {
 			requests.Add(1)
 			time.Sleep(2300 * time.Millisecond)
@@ -140,10 +140,12 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 		if err := component.Render(r.Context(), w); err != nil {
 			t.Error(err)
 		}
-	}))
-	defer server.Close()
+	})
 	for _, entry := range []string{"/schedule", "/providers", "/chat", "/tasks/lazy-task", "/alerts", "/alerts?closed", "/organization", "/providers?preview"} {
 		t.Run(entry, func(t *testing.T) {
+			// Use a fresh origin so an immutable renderer cached by a previous case cannot bypass the delay.
+			server := httptest.NewServer(handler)
+			defer server.Close()
 			before := requests.Load()
 			initial := entry
 			if strings.HasPrefix(entry, "/alerts") {

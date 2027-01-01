@@ -882,6 +882,8 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 			// even though the drag completed successfully. Without this guard,
 			// openTaskDialog navigates away and the user never sees the reschedule.
 			var _schedDragActive = false;
+			// Escape can end the drag before release; keep its eventual click cancelled.
+			var _cancelledSchedulePointerId = null;
 
 			function clearScheduleSelection() {
 				selectedScheduleCards.forEach(function(card) { card.classList.remove('schedule-selected'); });
@@ -892,7 +894,9 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 
 			function handleScheduleSelect(event) {
 				var card = event.currentTarget;
-				if (!card || _schedDragActive) {
+				if (!card || _schedDragActive || (_cancelledSchedulePointerId !== null &&
+					(event.pointerId === _cancelledSchedulePointerId ||
+						(event.pointerId === undefined && event.detail > 0)))) {
 					event.preventDefault();
 					return;
 				}
@@ -1084,12 +1088,19 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 					}
 				}
 
+				function cancelSchedulePointerDrag() {
+					if (!_schedulePointerDrag) return;
+					_cancelledSchedulePointerId = _schedulePointerDrag.pointerId;
+					resetSchedulePointerDrag();
+				}
+
 				function handleSchedulePointerCancel(event) {
 					if (!_schedulePointerDrag || event.pointerId !== _schedulePointerDrag.pointerId) return;
 					resetSchedulePointerDrag();
 				}
 
 				function handleSchedulePointerDown(event) {
+					if (event.button === 0) _cancelledSchedulePointerId = null;
 					if (event.button !== 0 || _schedulePointerDrag || document.getElementById('schedule-content').dataset.calendarBusy === 'true') return;
 					var card = event.currentTarget;
                     if (card.dataset.runCount) return;

@@ -1008,7 +1008,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("shared project split with a task mention", `String(document.getElementById('project-selector').value==='`+currentProject+`' && document.querySelectorAll('[data-task-pane]').length===2 && document.querySelector('[data-task-thread-view] [data-task-mention=right]')?.checkVisibility({visibilityProperty:true}))`, "true")
 			require.Equal(t, "false", b.evaluate(`String(openVibelyTaskTabs.openTaskLink('/tasks/right?project_id=p2'))`))
 			b.evaluate(`window.originalPanes=[...document.querySelectorAll('[data-task-pane]')];'ready'`)
-			b.click(`[data-task-thread-view] [data-task-mention=right]`)
+			// Cold transcripts mount their links before hydration reveals them.
+			const mention = `[data-task-thread-view] [data-task-mention=right]`
+			b.waitFor("visible mention after transcript hydration", `String(document.querySelector('`+mention+`')?.checkVisibility({visibilityProperty:true}))`, "true")
+			b.click(mention)
 			b.waitFor("mention focuses the other pane", `new URLSearchParams(location.search).get('workspace_task') || location.pathname`, "right")
 			require.Equal(t, "true", b.evaluate(`String(openVibelyTaskTabs.snapshot().selected==='task:left' && originalPanes.every(p=>p.offsetWidth>0) &&
 				openVibelyTaskWorkspaces.current()===taskWorkspaceFor(originalPanes.find(p=>p.dataset.taskId==='right')) &&
@@ -1456,7 +1459,13 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("task tab", tab, "true")
 			b.waitFor("tab transcript ready", `String(document.querySelector('[data-task-pane-slot=left] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for left'))`, "true")
-			b.evaluate(`window.answerTop=root=>{
+			// Capture the settled picker, then start observing and switch tabs in the same browser turn.
+			b.waitFor("tab model picker ready", `String((()=>{
+                const picker=document.querySelector('[data-task-pane-slot=left]:not([aria-busy=true]) .chat-model-select');
+                return !!picker && !picker.matches('[aria-busy=true],[data-picker-skeleton]') && !picker.getAnimations().length;
+            })())`, "true")
+			last := `(()=>{const mac=/Mac|iPhone|iPad/.test(navigator.platform);return String(!document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true})))})()`
+			watch := `window.answerTop=root=>{
                 const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
                 while(walker.nextNode()){
                     if(!walker.currentNode.data.includes('Answer for left')) continue;
@@ -1498,9 +1507,8 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
                 if(pane===live && pane.innerText.includes('Answer for left') && pane.querySelector('textarea'))previewChecks.left=true;
                 if(document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-thread-view]')?.textContent.includes('Answer for third')) previewChecks.third=true;
                 if(document.querySelector('.task-pane-loading')) previewChecks.spinner=true;
-            }).observe(document.body,{childList:true,subtree:true});'watch'`)
-			last := `(()=>{const mac=/Mac|iPhone|iPad/.test(navigator.platform);return String(!document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true})))})()`
-			if b.evaluate(last) != "true" {
+            }).observe(document.body,{childList:true,subtree:true});`
+			if b.evaluate(watch+last) != "true" {
 				t.Fatal("task tab forgot the ordinary task")
 			}
 			b.waitFor("return to ordinary task", ordinary, "true")
@@ -1943,6 +1951,17 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			return
 		}
 		if splitMenu {
+			before := b.evaluate(`JSON.stringify(openVibelyTaskTabs.snapshot())`)
+			for _, modifiers := range []int{0, 8} {
+				b.evaluate(`document.querySelector('.workspace-paired-tab').focus();'focused'`)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "F10", "code": "F10", "windowsVirtualKeyCode": 121, "modifiers": 8}, nil)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "F10", "code": "F10", "windowsVirtualKeyCode": 121, "modifiers": 8}, nil)
+				b.waitFor("keyboard opens split menu", `String(!!document.activeElement.closest('[data-menu-open]') && document.querySelector('.workspace-paired-tab').getAttribute('aria-expanded')==='true')`, "true")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": modifiers}, nil)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": modifiers}, nil)
+				b.waitFor("Tab dismisses split menu", `String(!document.querySelector('[data-menu-open]') && document.querySelector('.workspace-paired-tab').getAttribute('aria-expanded')==='false' && !document.activeElement.closest('[role=menu]'))`, "true")
+				require.Equal(t, before, b.evaluate(`JSON.stringify(openVibelyTaskTabs.snapshot())`))
+			}
 			b.evaluate(`window.editor=document.createElement('div');editor.dataset.automationYamlBuilder='';editor.hasUnsavedAutomationChanges=()=>true;document.getElementById('main-content').appendChild(editor);'ready'`)
 			choose := func(label string) {
 				t.Helper()

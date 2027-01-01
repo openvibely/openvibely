@@ -212,3 +212,54 @@ for (const [text, expected] of [
 		t.Fatalf("spreadsheet worker CSV separators: %v\n%s", err, output)
 	}
 }
+
+func TestSpreadsheetWorkerDelimitedTableHeaders(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node required")
+	}
+	script := `
+const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
+const XLSX = require('../../static/dist/vendor/xlsx.full.min.js');
+const worker = fs.readFileSync('../../static/dist/file-spreadsheet-worker.js','utf8');
+for (const [format, separator] of [['csv', ','], ['tsv', '\t']]) {
+ const check = (bytes, expected) => {
+  let output;
+  const context = {XLSX, TextDecoder, TextEncoder, importScripts(){}, postMessage(value){output=structuredClone(value)}, close(){}};
+  vm.runInNewContext(worker, context);
+  context.onmessage({data:{buffer:Uint8Array.from(bytes).buffer, csv:format==='csv', tsv:format==='tsv'}});
+  const label = format + ' ' + bytes.toString();
+  assert.equal(output.error, undefined, label);
+  assert.equal(output.sheets.length, 1, label);
+  const sheet = output.sheets[0];
+  assert.equal(sheet.totalRows, expected.length, label);
+  assert.equal(sheet.totalColumns, expected[0]?.length || 0, label);
+  assert.deepEqual(sheet.rows, expected, label);
+  assert.equal(sheet.truncated, false, label);
+ };
+ const counts = header => [[header,'ROW_COUNT'],['orders','42'],['customers','17']];
+ const encode = rows => rows.map(row => row.join(separator)).join('\n') + '\n';
+ for (const header of ['TABLE_NAME', 'TABLE', 'TABL', '"TABLE_NAME"', 'Table_name']) {
+  check(Buffer.from(encode(counts(header))), counts(header.replaceAll('"', '')));
+ }
+ const rows = counts('TABLE_NAME');
+ const latin1 = [['TABLE_NAME','ROW_COUNT'],['café','42']];
+ check(Buffer.from(encode(latin1), 'latin1'), latin1);
+ const withBOM = '\uFEFF' + encode(rows);
+ check(Buffer.from(withBOM), rows);
+ check(Buffer.from(withBOM, 'utf16le'), rows);
+ check(Buffer.from(withBOM, 'utf16le').swap16(), rows);
+ check(Buffer.alloc(0), []);
+ if (format === 'csv') {
+  check(Buffer.from('TABLE_NAME;ROW_COUNT\norders;42\ncustomers;17\n'), rows);
+  check(Buffer.from('sep=;\nTABLE_NAME;ROW_COUNT\norders;42\ncustomers;17\n'), rows);
+  check(Buffer.from('TABLE_NAME,ROW_COUNT\n"orders, ""東京""",42\n'), [['TABLE_NAME','ROW_COUNT'],['orders, "東京"','42']]);
+ }
+}
+`
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(ctx, node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("spreadsheet worker delimited table headers: %v\n%s", err, output)
+	}
+}

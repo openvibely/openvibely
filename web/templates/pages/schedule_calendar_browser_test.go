@@ -468,6 +468,35 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    up();
    check(getComputedStyle(toolbar).visibility==='visible','selection panel returns after drag');
    var target=root.querySelector('.drop-zone[data-date="'+zone.dataset.date+'"][data-hour="10"]');
+   var beforeRequests=requests.length, beforeUndo=window._scheduleCalendarUndo;
+   var navigate=window.openVibelyNavigate, navigations=0, stopScroll=window.stopPointerAutoScroll, stops=0;
+   window.openVibelyNavigate=function(){navigations++;};
+   window.stopPointerAutoScroll=function(){stops++;return stopScroll.apply(this,arguments);};
+   try {
+    for(var grouped of [false,true]) {
+     clearScheduleSelection(); selectScheduleContextCard(a);
+     if(grouped)b.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
+     var source=a.getBoundingClientRect(), destination=target.getBoundingClientRect();
+     var parentA=a.parentElement,parentB=b.parentElement;
+     var send=function(type,x,y){a.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerType:'mouse',button:0,pointerId:19,clientX:x,clientY:y,detail:type==='click'?1:0}));};
+     send('pointerdown',source.left+5,source.top+5);send('pointermove',destination.left+10,destination.top+10);
+     check(a.classList.contains('dragging')&&(!grouped||b.classList.contains('dragging')),'cancel fixture starts card drag');
+     var motions=window._schedulePointerDrag.motions.slice(), lastDrop=window._schedulePointerDrag.dropZone, stopsBefore=stops;
+     check(lastDrop===target,'cancel fixture has valid drop target');
+     document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+     check(!window._schedulePointerDrag && selectedScheduleCards.size===0 && !a.classList.contains('dragging') && !b.classList.contains('dragging'),'Escape clears active drag and selection immediately');
+     check(!document.documentElement.classList.contains('drag-cursor-active')&&!document.body.classList.contains('drag-cursor-active')&&stops>stopsBefore && !lastDrop.style.outline && !lastDrop.style.backgroundColor,'Escape clears drag cursor, target feedback and autoscroll');
+     check(a.parentElement===parentA && b.parentElement===parentB && motions.every(m=>!m.placeholder.isConnected),'Escape restores original cards and placeholders');
+     await tick();send('pointermove',destination.left+10,destination.top+10);send('pointerup',destination.left+10,destination.top+10);await tick();send('click',destination.left+10,destination.top+10);
+     check(requests.length===beforeRequests && navigations===0 && window._scheduleCalendarUndo===beforeUndo,'cancelled release and delayed click do not move or navigate');
+    }
+    var fresh=a.getBoundingClientRect();
+    a.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerType:'mouse',button:0,pointerId:19,clientX:fresh.left+5,clientY:fresh.top+5}));
+    a.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:19,clientX:fresh.left+5,clientY:fresh.top+5}));await tick();
+    a.dispatchEvent(new PointerEvent('click',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:19,detail:1}));
+    check(navigations===1 && requests.length===beforeRequests,'fresh same-pointer click works after Escape');
+   } finally {window.openVibelyNavigate=navigate;window.stopPointerAutoScroll=stopScroll;}
+   selectScheduleContextCard(a);b.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
    ar=a.getBoundingClientRect();var tr=target.getBoundingClientRect();
    a.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerType:'mouse',button:0,pointerId:9,clientX:ar.left+5,clientY:ar.top+5}));
    a.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:9,clientX:tr.left+10,clientY:tr.top+10}));
