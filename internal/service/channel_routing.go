@@ -148,7 +148,7 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 			}
 		} else {
 			result = r.sendBound(ctx, a, nil)
-			if result.NextPart > 0 {
+			if result.NextPart > 0 && result.CanRetryDelivery() {
 				if deliveryID, err := r.queueRemaining(ctx, a, result); err == nil {
 					return SendMessageResult{DeliveryID: deliveryID, Queued: true}
 				}
@@ -159,6 +159,9 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		}
 		if result.Blocked && result.MessageID == "" {
 			return beforeSendError("channel delivery blocked before sending")
+		}
+		if result.NextPart > 0 {
+			return SendMessageResult{partial: true, Error: result.Progress().Report("unknown", result.RetryAfter > 0)}
 		}
 		if !result.OK {
 			return SendMessageResult{SafeToRetry: result.SafeToRetry, MessageID: result.MessageID, Error: "channel delivery blocked or unconfirmed"}
@@ -365,7 +368,7 @@ func (r *ChannelMessageRouter) receiveProject(ctx context.Context, e channel.Eve
 // explicitly rejected. Keep the full reviewed content for reauthorization.
 func (r *ChannelMessageRouter) queueRemaining(ctx context.Context, a channel.Action, result channel.Result) (string, error) {
 	id := persistence.NewID()
-	a.Progress.NextPart = result.NextPart
+	a.Progress = result.Progress()
 	ctx = withChannelActor(context.WithoutCancel(ctx), a.Origin.Principal)
 	return id, r.connections.Queue(ctx, id, a, deliveryRetryDue(time.Now(), result))
 }
@@ -619,7 +622,7 @@ func (r *ChannelMessageRouter) ReviewChannelAction(ctx context.Context, project,
 		result, err = r.sendReviewedIssue(ctx, review)
 	} else {
 		result = r.sendBound(ctx, review.Action, nil)
-		if result.NextPart > 0 {
+		if result.NextPart > 0 && result.CanRetryDelivery() {
 			if _, err = r.queueRemaining(ctx, review.Action, result); err == nil {
 				return true, nil
 			}

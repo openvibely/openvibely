@@ -2096,12 +2096,12 @@ func (s *TelegramService) sendMessage(ctx context.Context, chatID int64, text st
 }
 
 func (s *TelegramService) sendLegacyMessage(ctx context.Context, chatID int64, threadID int, text string) error {
-	_, err := s.sendLegacyChunks(ctx, chatID, threadID, text, 0)
+	_, _, err := s.sendLegacyChunks(ctx, chatID, threadID, text, 0)
 	return err
 }
 
-// Return the number of accepted chunks so queued sends can avoid replaying them.
-func (s *TelegramService) sendLegacyChunks(ctx context.Context, chatID int64, threadID int, text string, start int) (int, error) {
+// Count accepted and total chunks after removing blank messages.
+func (s *TelegramService) sendLegacyChunks(ctx context.Context, chatID int64, threadID int, text string, start int) (int, int, error) {
 	send := func(msg, mode string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -2121,7 +2121,7 @@ func (s *TelegramService) sendLegacyChunks(ctx context.Context, chatID int64, th
 	}
 	chunks := splitTelegramMessage(text)
 	if start < 0 || start > 0 && start >= len(chunks) {
-		return 0, channel.ErrUnavailable
+		return 0, len(chunks), channel.ErrUnavailable
 	}
 	for i := start; i < len(chunks); i++ {
 		msg := chunks[i]
@@ -2130,10 +2130,10 @@ func (s *TelegramService) sendLegacyChunks(ctx context.Context, chatID int64, th
 			err = send(msg, "")
 		}
 		if err != nil {
-			return i, err
+			return i, len(chunks), err
 		}
 	}
-	return len(chunks), nil
+	return len(chunks), len(chunks), nil
 }
 
 func (s *TelegramService) sendMessageToTarget(ctx context.Context, chatID int64, threadID int, text string) error {
