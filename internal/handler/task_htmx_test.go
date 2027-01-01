@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -600,5 +602,58 @@ func TestHandler_ListTasks_HTMXUpdate_ActiveDropZones_NoExtraPadding(t *testing.
 	activeDropZoneClass := `task-drop-zone category-drop-zone space-y-2 flex-1 rounded-lg border-2 border-dashed border-transparent transition-colors overflow-y-auto`
 	if strings.Count(body, activeDropZoneClass) < 2 {
 		t.Fatalf("expected both active sub-dropzones to share the same class without extra width-shrinking padding")
+	}
+}
+
+func TestHandler_ListTasks_HistoryRestoresBoardAndTitle(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).WithTitle("Review backlog").WithCategory(models.CategoryBacklog).Build()
+	for _, test := range []struct {
+		site, offer string
+		compressed  bool
+	}{
+		{"same-origin", "gzip, deflate, br", true},
+		{"same-origin", "gzip;q=0", false},
+		{"same-origin", "identity", false},
+		{"cross-site", "gzip", false},
+	} {
+		t.Run(test.site+" "+test.offer, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/tasks?project_id="+project.ID, nil)
+			req.Header.Set("HX-Request", "true")
+			req.Header.Set("HX-History-Restore-Request", "true")
+			req.Header.Set("Sec-Fetch-Site", test.site)
+			req.Header.Set("Accept-Encoding", test.offer)
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "private, no-store" {
+				t.Fatalf("unexpected response %d %v", rec.Code, rec.Header())
+			}
+			if got := rec.Header().Get("Content-Encoding") == "gzip"; got != test.compressed {
+				t.Fatalf("gzip = %v, want %v", got, test.compressed)
+			}
+			var r io.Reader = rec.Body
+			if test.compressed {
+				reader, err := gzip.NewReader(rec.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer reader.Close()
+				r = reader
+			}
+			body, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			html := string(body)
+			for _, marker := range []string{"<title>Tasks - OpenVibely</title>", `id="main-content" hx-history-elt`, `id="kanban-board"`, `id="task-` + task.ID + `"`} {
+				if !strings.Contains(html, marker) {
+					t.Errorf("missing %q", marker)
+				}
+			}
+			if strings.Contains(html, `id="ov-splash"`) {
+				t.Error("history should not transfer the application shell")
+			}
+		})
 	}
 }

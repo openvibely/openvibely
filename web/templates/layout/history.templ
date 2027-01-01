@@ -1,0 +1,17 @@
+package layout
+
+// HistoryDocument supplies the title and history element HTMX extracts on
+// a cache miss. The rest of the application shell stays mounted.
+templ HistoryDocument(title string, content templ.Component) {
+	<!DOCTYPE html>
+	<html>
+		<head>
+			<title>{ documentTitle(title) }</title>
+		</head>
+		<body>
+			<main id="main-content" hx-history-elt>
+				@content
+			</main>
+		</body>
+	</html>
+}
