@@ -317,6 +317,73 @@ func TestPublicationFromOutboundPermissions(t *testing.T) {
 	require.Equal(t, []string{"team@example.org|Report|copy"}, mock.calls)
 }
 
+func TestPublicationSlackDirectMessage(t *testing.T) {
+	for _, tc := range []struct{ id, conversation string }{{"D2", "D2"}, {"U1", "D1"}} {
+		t.Run(tc.id, func(t *testing.T) {
+			h := newAutomationSaveStoreHarness(t, "Publish a Slack DM")
+			project := h.project.ID
+			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+			owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+			store := h.stores.ChannelConnections
+			conn := channel.Connection{ID: "bot", Provider: "slack", Scope: "T1", Account: "U9", OwnerKind: "organization", OwnerID: "default", CredentialRef: "fixture", Enabled: true}
+			require.NoError(t, store.Save(owner, conn, 0))
+			require.NoError(t, store.Assign(owner, project, conn.ID, true, false, 0))
+			origin, err := store.Resolve(owner, project, conn.Provider, conn.ID)
+			require.NoError(t, err)
+			service := &SlackService{}
+			api := newSlackInstallationFixture(t, service)
+			bot := stagedSlack(t, service, conn.ID, "a", false)
+			verifySlackFixture(t, bot, conn.Scope)
+			require.NoError(t, bot.ValidateMember(owner, "outbound.user", tc.id))
+			require.NoError(t, store.RecordMember(owner, origin, "outbound.user", channel.Member{ID: tc.id}, false))
+			nativePolicy(t, owner, store, project, conn.Provider, nativeMode("actions.send", "ask"), nativeMode("actions.dm", "ask"), nativeMode("outbound.user", "list"), nativeList(conn.ID, "outbound.user", tc.id))
+			targets, err := h.stores.ChannelTargets.ListByProject(owner, project)
+			require.NoError(t, err)
+			require.Len(t, targets, 1)
+			require.Equal(t, "user", targets[0].TargetKind)
+			h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+			candidate := automationfixture.Publication()
+			publicationTargetForTask(candidate, "draft").Config["destination"] = targets[0].ID
+			saved, err := h.compiler.Save(owner, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: candidate})
+			require.NoError(t, err)
+			d := saved.Definition
+			binding := func(key string) models.AutomationBinding {
+				return models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, key).ID}
+			}
+			manager := channel.NewManager(1, store)
+			defer manager.Shutdown(ctx)
+			manager.Register(conn.Provider, func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+				return &botRuntime{botInstallation: bot, c: c, settings: &botSettings{values: map[string]string{}}}, nil
+			})
+			router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+			router.ConfigureConnections(store, manager, store.Authorize)
+			require.NoError(t, router.ReloadConnections(owner))
+			require.Eventually(t, func() bool { return manager.Status(conn.ID, 0).State == "ready" }, 5*time.Second, time.Millisecond)
+			svc := NewAlertService(h.stores.Alerts, nil)
+			source := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding("draft")}})
+			task := automationResourceID(t, d, "draft", "task")
+			approve := func() {
+				t.Helper()
+				a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: "Weekly report"})
+				require.NoError(t, err)
+				require.NotNil(t, a.Publication)
+				require.Equal(t, tc.id, a.Publication.Target.TargetID)
+				require.NoError(t, svc.deliverPublications(owner, router, project, binding("inbox")))
+				require.Empty(t, api.posts)
+				require.NoError(t, svc.ReviewPublication(owner, project, a.ID, a.Publication.Revision, "approve", "", ""))
+			}
+			approve()
+			require.NoError(t, svc.deliverPublications(owner, router, project, binding("inbox")))
+			require.Len(t, api.posts, 1)
+			require.Equal(t, "a/"+tc.conversation+"//Weekly report", <-api.posts)
+			approve()
+			nativePolicy(t, owner, store, project, conn.Provider, nativeMode("actions.dm", "off"))
+			require.NoError(t, svc.deliverPublications(owner, router, project, binding("inbox")))
+			require.Empty(t, api.posts)
+		})
+	}
+}
+
 func TestPublicationLifecycle(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Publish")
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
