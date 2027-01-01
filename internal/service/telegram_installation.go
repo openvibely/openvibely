@@ -126,10 +126,10 @@ func telegramInstallationError(err error) error {
 		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
 			return channel.ErrAuthentication
 		case http.StatusTooManyRequests:
-			return channel.RetryAfter{Delay: time.Duration(api.RetryAfter) * time.Second}
+			return botRetryAfter(time.Duration(api.RetryAfter) * time.Second)
 		}
 	}
-	return channel.ErrUnavailable
+	return botLookupError(err)
 }
 
 func (s *TelegramService) telegramBotWithContext(ctx context.Context) *tgbotapi.BotAPI {
@@ -309,7 +309,7 @@ func (s *TelegramService) ValidateMember(ctx context.Context, field, id string) 
 	bot := s.telegramBotWithContext(ctx)
 	res, err := bot.MakeRequest("getChat", tgbotapi.Params{"chat_id": chat})
 	if err != nil {
-		return channel.ErrUnavailable
+		return botLookupError(err)
 	}
 	var info struct {
 		tgbotapi.Chat
@@ -327,7 +327,7 @@ func (s *TelegramService) ValidateMember(ctx context.Context, field, id string) 
 	}
 	member, err := bot.GetChatMember(tgbotapi.GetChatMemberConfig{ChatConfigWithUser: tgbotapi.ChatConfigWithUser{ChatID: chatID, UserID: bot.Self.ID}})
 	if err != nil || member.User == nil || member.User.ID != bot.Self.ID {
-		return channel.ErrUnavailable
+		return botLookupError(err)
 	}
 	switch member.Status {
 	case "member", "administrator", "creator":
@@ -362,14 +362,19 @@ func (s *TelegramService) DeliverInstallation(ctx context.Context, a channel.Act
 		return nil
 	}
 	if err == nil || isTelegramRichFallbackError(err) {
-		err = sender.sendLegacyMessage(ctx, chatID, thread, a.Body)
+		var accepted int
+		accepted, err = sender.sendLegacyChunks(ctx, chatID, thread, a.Body)
 		if err == nil {
 			return nil
 		}
-		if len(splitTelegramMessage(a.Body)) > 1 {
-			// A previous chunk may have reached the chat. Never replay the whole message.
+		if accepted > 0 {
+			// Never replay a partially delivered message.
 			return errors.New("telegram delivery unconfirmed")
 		}
+	}
+	var retry channel.RetryAfter
+	if errors.As(err, &retry) {
+		return retry
 	}
 	var api *tgbotapi.Error
 	if errors.As(err, &api) {

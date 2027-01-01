@@ -127,7 +127,7 @@ func (s *SlackService) VerifyInstallation(ctx context.Context) (string, string, 
 		return "", "", channel.ErrAuthentication
 	}
 	appToken := strings.TrimSpace(values[SlackSettingAppToken])
-	client := slack.New(token, slack.OptionAppLevelToken(appToken), slack.OptionHTTPClient(s.httpClient), slack.OptionAPIURL(strings.TrimRight(s.oauthBaseURL, "/")+"/"))
+	client := slack.New(token, slack.OptionAppLevelToken(appToken), slack.OptionHTTPClient(managedBotClient(s.httpClient)), slack.OptionAPIURL(strings.TrimRight(s.oauthBaseURL, "/")+"/"))
 	identity, err := client.AuthTestContext(ctx)
 	if err != nil {
 		return "", "", slackVerifyError(err)
@@ -184,6 +184,10 @@ func (s *SlackService) VerifyInstallation(ctx context.Context) (string, string, 
 }
 
 func slackRateLimit(err error) (time.Duration, bool) {
+	var retry channel.RetryAfter
+	if errors.As(err, &retry) {
+		return retry.Delay, true
+	}
 	var throttled *slack.RateLimitedError
 	if errors.As(err, &throttled) {
 		return throttled.RetryAfter, true
@@ -194,7 +198,7 @@ func slackRateLimit(err error) (time.Duration, bool) {
 
 func slackVerifyError(err error) error {
 	if delay, limited := slackRateLimit(err); limited {
-		return channel.RetryAfter{Delay: delay}
+		return botRetryAfter(delay)
 	}
 	// Slack also returns temporary failures in HTTP 200 responses. Only
 	// confirmed authentication failures should stop connection retries.
@@ -381,10 +385,7 @@ func (i *slackInstallation) accepts(e slackevents.EventsAPIEvent) bool {
 // confirmed rate limit makes an otherwise unconfirmed post safe to retry.
 func slackDeliveryError(err, fallback error) error {
 	if delay, limited := slackRateLimit(err); limited {
-		if delay <= 0 {
-			delay = defaultDeliveryRetryDelay
-		}
-		return channel.RetryAfter{Delay: delay}
+		return botRetryAfter(delay)
 	}
 	return fallback
 }
@@ -400,7 +401,7 @@ func (s *SlackService) validateSlackMember(ctx context.Context, field, id string
 	// Only the policy-authorized send path may defer that check to Slack.
 	lookupError := func(err error) error {
 		if !sending {
-			return channel.ErrUnavailable
+			return botLookupError(err)
 		}
 		var slackErr slack.SlackErrorResponse
 		if errors.As(err, &slackErr) && slackErr.Err == "missing_scope" {
