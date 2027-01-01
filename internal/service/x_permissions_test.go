@@ -741,6 +741,45 @@ func TestChannelAccessGlobalXResume(t *testing.T) {
 	}
 }
 
+func TestSendMessageListXAllowAllRateWarnings(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		posts, dms bool
+		want       string
+	}{
+		{"mentions only", false, false, ""},
+		{"posts", true, false, "Posts rate limited"},
+		{"DMs", false, true, "DMs rate limited"},
+		{"both", true, true, "Posts and DMs rate limited"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := teststores.New(t)
+			_, base, _, _, p, _ := setupXServiceTestWithStores(t, env)
+			ctx, x, _, g, _ := setupXGrant(t, env, base, p.ID, time.Hour)
+			g.C.Config = `{"AutomationConsent":true,"Scopes":["tweet.write","dm.read","dm.write"],"DMOptIn":["77"]}`
+			require.NoError(t, x.db.XCommit(ctx, p.ID, g, false, false))
+			nativePolicy(t, ctx, x.db, p.ID, "x", nativeMode("actions.send", "allow"), nativeMode("actions.dm", "ask"),
+				nativeMode("outbound.account", "all"), nativeMode("outbound.user", "all"))
+			until := time.Now().Add(time.Hour).Unix()
+			require.NoError(t, x.db.XLimit(ctx, g.C.Scope, g.C.Account, "GET /users/:id/mentions", until))
+			if tc.posts {
+				require.NoError(t, x.db.XLimit(ctx, g.C.Scope, "", "POST /tweets", until))
+			}
+			if tc.dms {
+				require.NoError(t, x.db.XLimit(ctx, g.C.Scope, g.C.Account, "POST /dm_conversations/with/:id/messages", until))
+			}
+			out, err := ExecuteSendMessageTool(ctx, x.router, p.ID, []byte(`{"action":"list"}`))
+			require.NoError(t, err)
+			page := decodeChannelTargetListPage(t, out)
+			require.Len(t, page.Accounts, 1)
+			require.ElementsMatch(t, []string{"account", "user"}, page.Accounts[0].AllowAllKinds)
+			require.Equal(t, models.ConnectionWarning{Status: tc.want}, page.Accounts[0].ConnectionWarning)
+			warnings := x.router.ConnectionWarnings(ctx, map[string]string{g.C.ID: "x"})
+			require.Equal(t, "Rate limited", warnings[g.C.ID].Status)
+		})
+	}
+}
+
 func TestXConnectionWarningsForChatAndPublishing(t *testing.T) {
 	env := teststores.New(t)
 	_, base, _, _, p, _ := setupXServiceTestWithStores(t, env)
