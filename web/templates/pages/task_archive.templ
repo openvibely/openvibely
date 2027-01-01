@@ -310,7 +310,8 @@ templ archiveStyles() {
 		.archive-records :is(th,td):last-child { width:32px; text-align:right }
 		.archive-records td:nth-child(2) { padding-right:12px }
 		.archive-records tr[data-id] { cursor:pointer }
-		.archive-records tr[data-id]:hover, .archive-records tbody tr:has(input:checked) { background-color:var(--shell-row-selected) }
+		:where(html:not(.drag-cursor-active)) .archive-records tr:where([data-id]):hover { background-color:var(--ov-shell-row-hover, oklch(var(--bc) / .06)) }
+		.archive-records tbody tr:has(input:checked) { background-color:var(--shell-row-selected) }
 		.archive-records [data-sort] { display:flex; align-items:center; gap:5px; height:34px; font:inherit; color:inherit; cursor:pointer }
 		.archive-records [data-sort] svg { opacity:0; transform:rotate(var(--turn)) }
 		.archive-records th:has([data-sort]):is(:hover,:focus-within) { opacity:.9 }
