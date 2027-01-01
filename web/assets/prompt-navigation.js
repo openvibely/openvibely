@@ -60,7 +60,11 @@
                     (node.matches('[data-execution-pair], [data-earlier-loader], ' + userSelector) || node.querySelector(userSelector))))) refresh();
         });
         observer.observe(messages, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-transcript-hydrating']});
-        const resize = new ResizeObserver(() => schedule());
+        const resize = new ResizeObserver(changes => {
+            if (changes.some(change => change.target === preview)) updatePreviewFade();
+            if (changes.some(change => change.target !== preview)) schedule();
+        });
+        resize.observe(preview);
         resize.observe(messages);
         resize.observe(host);
         if (host.parentElement) resize.observe(host.parentElement);
@@ -179,6 +183,7 @@
             excerpt.hidden = !excerpt.textContent;
             preview.hidden = false;
             entry.marker.setAttribute('aria-describedby', preview.id);
+            updatePreviewFade();
             positionPreview(entry);
         }
         function loadPreview(entry) {
@@ -186,6 +191,20 @@
             history.preview(entry.execID).then(data => renderPreview(entry, data)).catch(() => {
                 renderPreview(entry, {response: 'Preview unavailable. Hover again to retry.'});
             });
+        }
+        function updatePreviewFade() {
+            if (preview.hidden) return;
+            title.toggleAttribute('data-overflow', title.scrollWidth > title.clientWidth);
+            const clipped = excerpt.scrollHeight > excerpt.clientHeight;
+            excerpt.toggleAttribute('data-overflow', clipped);
+            if (clipped) {
+                // A wrapped line can end well before the card edge. Fade the text itself.
+                const range = document.createRange();
+                range.selectNodeContents(excerpt);
+                const box = excerpt.getBoundingClientRect();
+                const last = Array.from(range.getClientRects()).findLast(rect => rect.top < box.bottom);
+                excerpt.style.setProperty('--line-end', last ? (last.right - box.left) + 'px' : '100%');
+            }
         }
         function positionPreview(entry) {
             const bounds = entry.marker.getBoundingClientRect();
