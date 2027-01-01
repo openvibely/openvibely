@@ -959,8 +959,8 @@ func automationLiveNodeAria(node models.AutomationLiveNode) string { return node
 
 func publicationDestinationLabel(t models.ChannelTarget) string {
 	parts := []string{strings.Title(t.Platform)}
-	if name := strings.TrimSpace(t.Name); name != "" && name != t.TargetID {
-		parts = append(parts, name)
+	if t.ConnectionID != "" && !strings.HasPrefix(t.ConnectionID, "legacy:") {
+		parts = append(parts, t.ConnectionID)
 	}
 	address := t.TargetID
 	if t.TargetKind != "" && t.TargetKind != t.Platform && !strings.HasPrefix(address, "#") && !strings.HasPrefix(address, "@") {
@@ -1167,13 +1167,13 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 								<label class="form-control mt-3">
 									<span class="label-text">Outbound destination</span>
 									<select class="select select-bordered w-full" name={ "node_" + node.Key + "_destination" }>
-										<option value="">Choose a saved target</option>
+										<option value="">Choose a destination</option>
 										for _, t := range page.OutboundTargets {
 											<option value={ t.ID } selected?={ node.Config["destination"] == t.ID }>{ publicationDestinationLabel(t) }</option>
 										}
 									</select>
 								</label>
-								<p class="mt-2 text-sm opacity-70">Fixed uses one saved target. Matching requires an exact saved recipient or thread. Other findings stay in Alerts for manual replies.</p>
+								<p class="mt-2 text-sm opacity-70">Choose a destination from Permissions → Outbound. Matching requires an exact recipient or thread. Other findings stay in Alerts for manual replies.</p>
 							}
 							if automationDraftHasConfig(node, "notification_type") {
 								<div class="mt-3 grid grid-cols-1 gap-3"><label class="form-control"><span class="label-text">Notification type</span><input class="input input-bordered" name={ "node_" + node.Key + "_notification_type" } value={ automationDraftStringConfig(node, "notification_type") } maxlength="100"/></label><label class="form-control"><span class="label-text">What needs review</span><textarea class="textarea textarea-bordered h-24" name={ "node_" + node.Key + "_instructions" } maxlength="2000">{ automationDraftStringConfig(node, "instructions") }</textarea></label></div>

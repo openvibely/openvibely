@@ -287,7 +287,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	ctx := c.Request().Context()
 	page := h.parseCardPageRequest(c)
 	ctx = c.Request().Context()
-	channelTypeFilter := allowlistedQuery(c, "type", "", "github", "slack", "telegram", "discord", "x", "email", "webhook", "outbound_targets")
+	channelTypeFilter := allowlistedQuery(c, "type", "", "github", "slack", "telegram", "discord", "x", "email", "webhook")
 	connectionStateFilter := allowlistedQuery(c, "connection_state", "", "connected", "configured", "disconnected")
 	webhookEnabledFilter := allowlistedQuery(c, "webhook_enabled", "", "true", "false")
 	channelSort := allowlistedQuery(c, "sort", "name_asc", "name_asc", "name_desc")
@@ -322,9 +322,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 				service.DiscordSettingBotToken,
 				service.DiscordSettingSendResponses,
 			)
-		}
-		if resolvedProjectID != "" {
-			keys = append(keys, service.SendMessageAllowExplicitTargetsSetting+":"+resolvedProjectID)
 		}
 		settingsValues, _ = h.settingsRepo.GetMany(ctx, keys)
 	}
@@ -453,17 +450,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	hasDiscordChannel := discordStatus.Configured || discordStatus.Connected || strings.TrimSpace(discordBotToken) != ""
 	hasXChannel := len(xCards) > 0
 
-	var channelTargets []models.ChannelTarget
-	sendMessageExplicitTargets := false
-	if resolvedProjectID != "" && h.channelTargetRepo != nil {
-		channelTargets, _ = h.channelTargetRepo.ListByProject(ctx, resolvedProjectID)
-	}
-	if resolvedProjectID != "" {
-		if val := setting(service.SendMessageAllowExplicitTargetsSetting + ":" + resolvedProjectID); strings.TrimSpace(val) != "" {
-			sendMessageExplicitTargets = strings.EqualFold(strings.TrimSpace(val), "true")
-		}
-	}
-
 	_, remoteProject := remoteid.ServerOf(resolvedProjectID)
 	globalWebhooks := h.channelMessageRouter.WebhookConnections()
 	useGlobal := globalWebhooks != nil && !remoteProject && h.channelMessageRouter.NativeAvailable()
@@ -509,8 +495,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	}
 	channelView := pages.ChannelsSettingsView{
 		GlobalWebhooks: useGlobal, ManagedBots: managedBots,
-		TargetMailboxes:        h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(ctx), resolvedProjectID),
-		TargetX:                h.xAccountCards(ctx, resolvedProjectID),
 		NativeAvailable:        h.channelMessageRouter.NativeAvailable() && resolvedProjectID != "" && !remoteProject,
 		NativeAccounts:         h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(ctx), models.AllProjectsID),
 		Projects:               projects,
@@ -548,21 +532,19 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		DiscordBotToken:      discordBotToken,
 		DiscordSendResponses: discordSendResponses,
 
-		HasTelegramChannel:         hasTelegramChannel,
-		HasGitHubChannel:           hasGitHubChannel,
-		HasSlackChannel:            hasSlackChannel,
-		HasDiscordChannel:          hasDiscordChannel,
-		HasXChannel:                hasXChannel,
-		Webhooks:                   webhooks,
-		WebhooksPageOffset:         page.Offset,
-		WebhooksSearch:             page.Search,
-		ChannelTypeFilter:          channelTypeFilter,
-		ConnectionStateFilter:      connectionStateFilter,
-		WebhookEnabledFilter:       webhookEnabledFilter,
-		Sort:                       channelSort,
-		WebhooksHasMore:            webhooksHasMore,
-		ChannelTargets:             channelTargets,
-		SendMessageExplicitTargets: sendMessageExplicitTargets,
+		HasTelegramChannel:    hasTelegramChannel,
+		HasGitHubChannel:      hasGitHubChannel,
+		HasSlackChannel:       hasSlackChannel,
+		HasDiscordChannel:     hasDiscordChannel,
+		HasXChannel:           hasXChannel,
+		Webhooks:              webhooks,
+		WebhooksPageOffset:    page.Offset,
+		WebhooksSearch:        page.Search,
+		ChannelTypeFilter:     channelTypeFilter,
+		ConnectionStateFilter: connectionStateFilter,
+		WebhookEnabledFilter:  webhookEnabledFilter,
+		Sort:                  channelSort,
+		WebhooksHasMore:       webhooksHasMore,
 	}
 	if managedBots && !remoteProject && !models.IsAggregateProject(resolvedProjectID) {
 		rows, err := h.channelMessageRouter.InboundMessages(h.projectRuntimePrincipalContext(ctx), resolvedProjectID)

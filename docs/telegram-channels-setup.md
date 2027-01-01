@@ -40,9 +40,9 @@ Users can send normal natural language messages (same idea as `/chat`).
 
 Managed bots use saved project assignments. Review them in **Permissions → Access** before inviting senders.
 
-## Outbound Targets
+## Outbound messages
 
-Chat can send outbound Telegram messages through the `send_message` tool when you save Telegram destinations in `Channels` -> `Outbound Message Targets`. Outbound Message Targets are project-scoped and separate from inbound permissions. Save the chat ID, optionally add a topic/thread ID, and give it a friendly name such as `alerts` so Chat can target `telegram:#alerts` within the current project. These sends reuse the configured Telegram bot.
+Check **Channels → Permissions → Actions** and **Outbound** for the Telegram bot. Ask Chat to send to a numeric chat ID such as `telegram:-1001234567890`. For a topic, include its number in both the permission entry (`-1001234567890:42`) and the message destination (`telegram:-1001234567890:42`).
 
 ## Task Follow-Ups
 

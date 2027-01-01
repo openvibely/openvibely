@@ -102,9 +102,6 @@ func TestChannelsSlackConfigure(t *testing.T) {
 	if !strings.Contains(body, "If no users are configured, access is denied until authorized users are added") {
 		t.Fatalf("expected deny-by-default helper copy in slack modal")
 	}
-	if !strings.Contains(body, "Outbound Message Targets remain project-specific") {
-		t.Fatalf("expected slack modal to preserve outbound target project-scoped copy")
-	}
 }
 
 func TestChannelsSlackConfigure_ManualOverrideMode(t *testing.T) {

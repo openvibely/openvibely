@@ -4394,7 +4394,7 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		require.NotContains(t, opened.Body.String(), "Save did not apply")
 		blocked := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{"project_id": {project.ID}, "builder_source": {"blank"}, "automation_yaml": {doc}, "save_changes": {"true"}}).Execute()
 		require.Contains(t, blocked.Body.String(), "Save did not apply")
-		require.Contains(t, blocked.Body.String(), "Select a saved outbound destination.")
+		require.Contains(t, blocked.Body.String(), "Select an outbound destination.")
 		require.Zero(t, automationHandlerState(t, tc).Automations)
 	}
 	for _, node := range candidate.Nodes {
@@ -4447,7 +4447,7 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		return rec.Body.String()
 	}
 	if change == "unchanged" {
-		const label = "Email · newsletter · newsletter@example.org"
+		const label = "Email · newsletter@example.org"
 		require.Contains(t, opened.Body.String(), label)
 		require.Contains(t, reviewHTML(), label)
 		live := tc.HTMX().Get("/automations/" + d.Automation.ID + "?project_id=" + project.ID).Execute()

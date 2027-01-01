@@ -21,7 +21,7 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
  const assert = (ok, message) => { if (!ok) throw Error(message); };
  const wait = () => new Promise(resolve => setTimeout(resolve, 50));
  const dialogs = ['channel_modal', 'github_config_modal', 'slack_config_modal', 'discord_config_modal'];
- const otherDialogs = ['webhook_modal', 'outbound_targets_modal'];
+ const otherDialogs = ['webhook_modal'];
  const allDialogs = dialogs.concat(otherDialogs);
  const request = (path, successful, source, trigger) => {
    const detail = {successful, xhr: {getResponseHeader: () => trigger || ''}};
@@ -187,11 +187,6 @@ func TestBrowserFunctional_ChannelConfigDismissal(t *testing.T) {
    request('/channels/webhooks/endpoint-1', true);
    assertOnlyClosed('webhook_modal');
    openAll();
-   request('/channels/send-message-explicit-targets', false, 'path', 'outbound-targets-card-refresh');
-   request('/channels/send-message-explicit-targets', true);
-   allDialogs.forEach(id => assert(field(id).open, 'Outbound save without successful refresh closed ' + id));
-   request('/channels/send-message-explicit-targets', true, 'path', 'outbound-targets-card-refresh');
-   assertOnlyClosed('outbound_targets_modal');
    field('reconnect-result').setAttribute('data-test-result', 'pass');
  } catch (error) {
    field('reconnect-result').setAttribute('data-test-result', 'fail');

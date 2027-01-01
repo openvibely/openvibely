@@ -388,9 +388,6 @@ func TestChannelsSortContractOrdersMixedVisibleCardsByName(t *testing.T) {
 		HasXChannel:      true,
 		XAccounts:        channelSortXAccounts(),
 		NativeAccounts:   []service.NativeAccount{{Connection: channel.Connection{ID: "mail", Provider: "email", DisplayName: "inbox"}}},
-		ChannelTargets: []models.ChannelTarget{
-			{ID: "outbound-target", Name: "Team destination", Platform: "slack", TargetID: "channel-1"},
-		},
 		Webhooks: []models.WebhookEndpoint{
 			{ID: "zulu-hook", Name: "Zulu webhook", Enabled: true},
 			{ID: "alpha-hook", Name: "Alpha webhook", Enabled: true},
@@ -403,8 +400,8 @@ func TestChannelsSortContractOrdersMixedVisibleCardsByName(t *testing.T) {
 		sort     string
 		expected []string
 	}{
-		{name: "ascending", sort: "name_asc", expected: []string{"Outbound Message Targets", "Alpha webhook", "Email inbox", "GitHub", "Slack", "X @company", "X @support", "Zulu webhook", "Äz webhook", "äa webhook"}},
-		{name: "descending", sort: "name_desc", expected: []string{"Outbound Message Targets", "äa webhook", "Äz webhook", "Zulu webhook", "X @support", "X @company", "Slack", "GitHub", "Email inbox", "Alpha webhook"}},
+		{name: "ascending", sort: "name_asc", expected: []string{"Alpha webhook", "Email inbox", "GitHub", "Slack", "X @company", "X @support", "Zulu webhook", "Äz webhook", "äa webhook"}},
+		{name: "descending", sort: "name_desc", expected: []string{"äa webhook", "Äz webhook", "Zulu webhook", "X @support", "X @company", "Slack", "GitHub", "Email inbox", "Alpha webhook"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			view := baseView
@@ -590,7 +587,7 @@ func TestEveryCollectionPageAcceptsAndRejectsItsFilterAndSortValues(t *testing.T
 			"enabled": {"true", "false"}, "scope": {"global", "project"}, "always_use": {"true", "false"}, "archived": {"true", "false"}, "source": {"global", "project"},
 		}, sorts: []string{"name_asc", "name_desc", "scope", "source"}, fallback: "name_asc"},
 		"channels": {path: "/channels?project_id=" + project.ID, filters: map[string][]string{
-			"type": {"github", "slack", "telegram", "discord", "x", "email", "webhook", "outbound_targets"}, "connection_state": {"connected", "configured", "disconnected"}, "webhook_enabled": {"true", "false"},
+			"type": {"github", "slack", "telegram", "discord", "x", "email", "webhook"}, "connection_state": {"connected", "configured", "disconnected"}, "webhook_enabled": {"true", "false"},
 		}, sorts: []string{"name_asc", "name_desc"}, fallback: "name_asc"},
 	}
 
@@ -645,7 +642,7 @@ func TestCollectionFilterAndSortAllowlists(t *testing.T) {
 		{"archived", "", []string{"true", "false"}}, {"source", "", []string{"global", "project"}},
 		{"provider", "", []string{"openai", "anthropic", "ollama", "openai_compatible", "mixture"}},
 		{"auth_status", "", []string{"connected", "not_connected", "not_required"}}, {"kind", "", []string{"direct", "mixture"}},
-		{"type", "", []string{"github", "slack", "telegram", "discord", "x", "email", "webhook", "outbound_targets"}},
+		{"type", "", []string{"github", "slack", "telegram", "discord", "x", "email", "webhook"}},
 		{"connection_state", "", []string{"connected", "configured", "disconnected"}}, {"webhook_enabled", "", []string{"true", "false"}},
 		{"sort", "name_asc", []string{"name_asc", "name_desc", "updated_desc", "created_desc"}},
 	}

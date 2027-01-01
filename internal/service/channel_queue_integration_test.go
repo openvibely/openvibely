@@ -447,7 +447,11 @@ func TestChannelQueuePinnedDelivery(t *testing.T) {
 			require.Len(t, writes, 1)
 			a := <-writes
 			require.Equal(t, channel.Action{Origin: o, Operation: "reply", Target: tc.conversation, Thread: tc.parent, Kind: tc.kind, Body: "original body"}, a)
-			req := SendMessageRequest{Target: tc.provider + ":#ops", Message: "saved"}
+			ref := tc.provider + ":" + tc.target + ":" + tc.thread
+			if tc.provider == "discord" {
+				ref = "discord:channel:" + tc.target + ":" + tc.thread
+			}
+			req := SendMessageRequest{ConnectionID: o.ConnectionID, Target: ref, Message: "pinned"}
 			scheduled := *r
 			scheduled.scheduledRun = true
 			res := scheduled.Send(ctx, o.Project, req)
@@ -459,6 +463,7 @@ func TestChannelQueuePinnedDelivery(t *testing.T) {
 			require.Equal(t, tc.target, sent.Target)
 			require.Equal(t, tc.thread, sent.Thread)
 			req.ConnectionID = "new"
+			req.Target = tc.provider + ":#ops"
 			require.False(t, r.Send(ctx, o.Project, req).OK)
 			for _, id := range []string{"lost", "uncertain", "blocked"} {
 				a.Body = id

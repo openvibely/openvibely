@@ -98,7 +98,7 @@ func TestChannelPermissionDispatch(t *testing.T) {
 		require.True(t, send("slack:C123").OK)
 		require.Equal(t, "C123", (<-writes).Target)
 		set("slack", map[string]string{"actions.dm": "ask"})
-		require.Equal(t, channel.ErrReview.Error(), send("slack:#private").Error)
+		require.Equal(t, channel.ErrReview.Error(), send("slack:D123").Error)
 		require.Empty(t, writes)
 		_, err := r.ReviewChannelAction(ctx, p.ID, pending(), "approved")
 		require.NoError(t, err)
@@ -120,7 +120,7 @@ func TestChannelPermissionDispatch(t *testing.T) {
 	require.False(t, draft().OK)
 	require.Empty(t, writes)
 	set("x", map[string]string{"actions.send": "ask", "outbound.account": "all"})
-	require.Equal(t, channel.ErrReview.Error(), send("x:#news").Error)
+	require.Equal(t, channel.ErrReview.Error(), send("x:me").Error)
 	require.Empty(t, writes)
 	id := pending()
 	require.Error(t, env.Alerts.SetDecision(ctx, p.ID, id, models.AlertDecisionApproved))
@@ -141,12 +141,12 @@ func TestChannelPermissionDispatch(t *testing.T) {
 	_, err = r.ReviewChannelAction(ctx, p.ID, id, "approved")
 	require.Error(t, err)
 	require.Empty(t, writes)
-	for _, target := range []string{"x", "x:#news", "x:me"} {
-		require.True(t, send(target).OK, target)
-	}
+	require.False(t, send("x").OK)
+	require.False(t, send("x:#news").OK)
+	require.True(t, send("x:me").OK)
 	require.True(t, draft().OK)
-	require.Len(t, writes, 4)
-	for range 4 {
+	require.Len(t, writes, 2)
+	for range 2 {
 		<-writes
 	}
 	o, err := store.Resolve(ctx, p.ID, "x", "x")
