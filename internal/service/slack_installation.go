@@ -474,7 +474,8 @@ func slackPostRejected(err error) bool {
 	if errors.As(err, &api) {
 		switch api.Err {
 		case "not_in_channel", "channel_not_found", "is_archived", "missing_scope", "no_permission",
-			"restricted_action", "restricted_action_read_only_channel", "invalid_auth", "not_authed",
+			"restricted_action", "restricted_action_read_only_channel", "restricted_action_thread_locked",
+			"restricted_action_non_threadable_channel", "restricted_action_thread_only_channel", "invalid_auth", "not_authed",
 			"account_inactive", "token_revoked", "token_expired", "msg_too_long", "thread_not_found",
 			"invalid_blocks", "cannot_reply_to_message", "invalid_arguments", "no_text":
 			return true

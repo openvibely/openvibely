@@ -330,6 +330,8 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 			result = beforeSendError(channel.ErrReview.Error())
 		case res.OK:
 			result = SendMessageResult{OK: true, MessageID: res.MessageID}
+		case res.RejectedBy != "":
+			result.Error = res.RejectionMessage()
 		default:
 			result.Error = "X reply blocked or unconfirmed"
 		}
