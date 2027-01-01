@@ -183,10 +183,18 @@ func (s *SlackService) VerifyInstallation(ctx context.Context) (string, string, 
 	return team, bot, nil
 }
 
-func slackVerifyError(err error) error {
+func slackRateLimit(err error) (time.Duration, bool) {
 	var throttled *slack.RateLimitedError
 	if errors.As(err, &throttled) {
-		return channel.RetryAfter{Delay: throttled.RetryAfter}
+		return throttled.RetryAfter, true
+	}
+	var apiErr slack.SlackErrorResponse
+	return 0, errors.As(err, &apiErr) && apiErr.Err == "ratelimited"
+}
+
+func slackVerifyError(err error) error {
+	if delay, limited := slackRateLimit(err); limited {
+		return channel.RetryAfter{Delay: delay}
 	}
 	// Slack also returns temporary failures in HTTP 200 responses. Only
 	// confirmed authentication failures should stop connection retries.
@@ -195,8 +203,6 @@ func slackVerifyError(err error) error {
 		switch apiErr.Err {
 		case "invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive":
 			return channel.ErrAuthentication
-		case "ratelimited":
-			return channel.RetryAfter{}
 		}
 	}
 	return channel.ErrUnavailable
@@ -371,6 +377,18 @@ func (i *slackInstallation) accepts(e slackevents.EventsAPIEvent) bool {
 	return false
 }
 
+// Slack can throttle a lookup, opening a DM or the post itself. Only a
+// confirmed rate limit makes an otherwise unconfirmed post safe to retry.
+func slackDeliveryError(err, fallback error) error {
+	if delay, limited := slackRateLimit(err); limited {
+		if delay <= 0 {
+			delay = defaultDeliveryRetryDelay
+		}
+		return channel.RetryAfter{Delay: delay}
+	}
+	return fallback
+}
+
 // ValidateMember is a read-only, installation-scoped lookup. A missing provider
 // read grant is not evidence of membership.
 func (s *SlackService) ValidateMember(ctx context.Context, field, id string) error {
@@ -380,9 +398,15 @@ func (s *SlackService) ValidateMember(ctx context.Context, field, id string) err
 func (s *SlackService) validateSlackMember(ctx context.Context, field, id string, sending bool) error {
 	// An existing grant may include write access without directory reads.
 	// Only the policy-authorized send path may defer that check to Slack.
-	missingReadGrant := func(err error) bool {
+	lookupError := func(err error) error {
+		if !sending {
+			return channel.ErrUnavailable
+		}
 		var slackErr slack.SlackErrorResponse
-		return sending && errors.As(err, &slackErr) && slackErr.Err == "missing_scope"
+		if errors.As(err, &slackErr) && slackErr.Err == "missing_scope" {
+			return nil
+		}
+		return slackDeliveryError(err, channel.ErrUnavailable)
 	}
 	i := s.installation
 	if i == nil || i.client == nil {
@@ -392,18 +416,18 @@ func (s *SlackService) validateSlackMember(ctx context.Context, field, id string
 	case "inbound.sender", "inbound.user", "outbound.user":
 		if field == "outbound.user" && strings.HasPrefix(id, "D") && slackNativeTargetPattern.MatchString(id) {
 			c, err := i.client.GetConversationInfoContext(ctx, &slack.GetConversationInfoInput{ChannelID: id})
-			if missingReadGrant(err) {
-				return nil
+			if err != nil {
+				return lookupError(err)
 			}
-			if err == nil && c.ID == id && c.IsIM && !c.IsUserDeleted && (c.ContextTeamID == "" || c.ContextTeamID == i.team) {
+			if c.ID == id && c.IsIM && !c.IsUserDeleted && (c.ContextTeamID == "" || c.ContextTeamID == i.team) {
 				return s.validateSlackMember(ctx, "inbound.user", c.User, sending)
 			}
 		} else if slackUserTargetPattern.MatchString(id) && id != i.bot {
 			u, err := i.client.GetUserInfoContext(ctx, id)
-			if missingReadGrant(err) {
-				return nil
+			if err != nil {
+				return lookupError(err)
 			}
-			if err == nil && u.ID == id && u.TeamID == i.team && !u.Deleted && !u.IsBot {
+			if u.ID == id && u.TeamID == i.team && !u.Deleted && !u.IsBot {
 				channel.CaptureProfile(ctx, u.Name, u.RealName)
 				return nil
 			}
@@ -413,10 +437,10 @@ func (s *SlackService) validateSlackMember(ctx context.Context, field, id string
 			return channel.ErrUnavailable
 		}
 		c, err := i.client.GetConversationInfoContext(ctx, &slack.GetConversationInfoInput{ChannelID: id})
-		if missingReadGrant(err) {
-			return nil
+		if err != nil {
+			return lookupError(err)
 		}
-		if err == nil && c.ID == id && !c.IsArchived && !c.IsIM && (c.IsMember || c.IsMpIM) && (c.ContextTeamID == "" || c.ContextTeamID == i.team) {
+		if c.ID == id && !c.IsArchived && !c.IsIM && (c.IsMember || c.IsMpIM) && (c.ContextTeamID == "" || c.ContextTeamID == i.team) {
 			return nil
 		}
 	}
@@ -457,7 +481,10 @@ func (s *SlackService) DeliverInstallation(ctx context.Context, a channel.Action
 				return channel.ErrUnavailable
 			}
 			dm, _, _, err := i.client.OpenConversationContext(ctx, &slack.OpenConversationParameters{ReturnIM: true, Users: []string{target}})
-			if err != nil || dm == nil || !strings.HasPrefix(dm.ID, "D") || !slackNativeTargetPattern.MatchString(dm.ID) || dm.User != "" && dm.User != target {
+			if err != nil {
+				return slackDeliveryError(err, channel.ErrUnavailable)
+			}
+			if dm == nil || !strings.HasPrefix(dm.ID, "D") || !slackNativeTargetPattern.MatchString(dm.ID) || dm.User != "" && dm.User != target {
 				return channel.ErrUnavailable
 			}
 			target = dm.ID
@@ -469,11 +496,7 @@ func (s *SlackService) DeliverInstallation(ctx context.Context, a channel.Action
 	}
 	_, timestamp, err := i.client.PostMessageContext(ctx, target, slack.MsgOptionPostMessageParameters(slack.PostMessageParameters{ThreadTimestamp: a.Thread}), slack.MsgOptionText(a.Body, false))
 	if err != nil || timestamp == "" {
-		var throttled *slack.RateLimitedError
-		if errors.As(err, &throttled) {
-			return channel.RetryAfter{Delay: throttled.RetryAfter}
-		}
-		return errors.New("Slack message delivery unconfirmed")
+		return slackDeliveryError(err, errors.New("Slack message delivery unconfirmed"))
 	}
 	return nil
 }
