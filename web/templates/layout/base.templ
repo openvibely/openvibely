@@ -4057,8 +4057,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar[data-platform="darwin"] #task-list-header { left: 80px; }
 				html[data-shell-frame] #desktop-project-titlebar > #sidebar-collapse-btn,
 				html[data-shell-frame] #desktop-project-titlebar .project-bar-brand { display: none !important; }
-				html[data-shell-frame]:not([data-tab-style="attached"]) #desktop-project-tabs { padding: 6px 0 6px 0; align-items: center; gap: 6px; }
-				html[data-shell-frame]:not([data-tab-style="attached"]) #desktop-project-titlebar [data-project-selector] { margin-left: 0; }
+				html[data-shell-frame]:not([data-tab-style="attached"]) #desktop-project-tabs { padding-block: 6px; align-items: center; }
+				html[data-shell-frame]:not([data-tab-style="attached"]) .project-tab-row { --tab-start: 0px; --tab-end: 0px; --tab-gap: 6px; }
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab { height: 35px; border-radius: var(--shell-tab-radius); }
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab[data-selected="true"]::before,
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab[data-selected="true"]::after,
@@ -4070,11 +4070,11 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] .desktop-project-tab[data-selected="true"] { outline: 1px solid var(--ov-surface-layered-border, transparent); outline-offset: -1px; }
 				/* Attached tabs flow into the page. The first tab's outer corner must clear the page's rounded top-left. */
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-titlebar { --project-tab-contour: var(--ov-surface-layered-border, transparent); }
-				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs { padding-left: 10px; }
+				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs { --tab-start: 10px; }
 				/* Clear the page corner when floating or when the list is hidden.
 				   macOS already reserves enough space for its left window controls. */
 				html[data-shell-frame][data-tab-style="attached"][data-layout="floating"]:not(.task-list-collapsed) #desktop-project-tabs,
-				html[data-shell-frame][data-tab-style="attached"].task-list-collapsed #desktop-project-titlebar:not([data-platform="darwin"]) #desktop-project-tabs { padding-left: calc(var(--shell-page-radius) + 10px); }
+				html[data-shell-frame][data-tab-style="attached"].task-list-collapsed #desktop-project-titlebar:not([data-platform="darwin"]) #desktop-project-tabs { --tab-start: calc(var(--shell-page-radius) + 10px); }
 				/* Leave the same top breathing room for attached and detached tabs in the 54px bar. */
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs { padding-top: 10px; }
 				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab [role="tab"] { padding-bottom: 10px; }
@@ -4096,8 +4096,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-chrome-style="new"] #desktop-project-titlebar[data-platform="darwin"],
 				html[data-shell-frame][data-chrome-style="new"] #desktop-project-titlebar[data-platform="darwin"] #task-list-header { padding-top: 2px; }
 				html[data-shell-frame][data-chrome-style="new"] #task-list-header .task-list-brand { font-size: 13.5px; }
-				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) #desktop-project-tabs { padding: 5px 0; gap: 5px; }
-				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) #desktop-project-titlebar [data-project-selector] { margin-left: -1px; }
+				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) #desktop-project-tabs { padding-block: 5px; }
+				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .project-tab-row { --tab-gap: 5px; }
 				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .desktop-project-tab { height: 32px; }
 				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"])::before { right: -5px; }
 				html[data-shell-frame][data-chrome-style="new"]:not([data-tab-style="attached"]) .desktop-project-tab [role="tab"],
