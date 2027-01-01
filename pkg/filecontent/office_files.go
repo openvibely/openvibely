@@ -388,14 +388,11 @@ func docxNumberingDefinitions(z *zip.Reader) (map[string]map[int]docxListLevel, 
 			if err != nil || ilvl < 0 || ilvl > 8 {
 				continue
 			}
-			start := 1
-			if parsed, err := strconv.Atoi(level.Start.Val); err == nil && parsed > 0 && parsed <= 1000000 {
-				start = parsed
-			}
 			format := strings.ToLower(strings.TrimSpace(level.NumFmt.Val))
 			if format == "" {
 				format = "bullet"
 			}
+			start := docxListStart(level.Start.Val, format, 1)
 			text := strings.TrimSpace(level.LvlText.Val)
 			if len(text) > 128 {
 				text = ""
@@ -423,7 +420,10 @@ func docxNumberingDefinitions(z *zip.Reader) (map[string]map[int]docxListLevel, 
 			if err != nil || ilvl < 0 || ilvl > 8 {
 				continue
 			}
-			level := levels[ilvl]
+			level, found := levels[ilvl]
+			if !found {
+				level.Start = 1
+			}
 			if override.Level != nil {
 				if format := strings.TrimSpace(override.Level.NumFmt.Val); format != "" {
 					level.Format = strings.ToLower(format)
@@ -431,13 +431,9 @@ func docxNumberingDefinitions(z *zip.Reader) (map[string]map[int]docxListLevel, 
 				if text := strings.TrimSpace(override.Level.LvlText.Val); text != "" && len(text) <= 128 {
 					level.Text = text
 				}
-				if start, err := strconv.Atoi(override.Level.Start.Val); err == nil && start > 0 && start <= 1000000 {
-					level.Start = start
-				}
+				level.Start = docxListStart(override.Level.Start.Val, level.Format, level.Start)
 			}
-			if start, err := strconv.Atoi(override.StartOverride.Val); err == nil && start > 0 && start <= 1000000 {
-				level.Start = start
-			}
+			level.Start = docxListStart(override.StartOverride.Val, level.Format, level.Start)
 			levels[ilvl] = level
 		}
 		definitions[item.ID] = levels
@@ -445,8 +441,28 @@ func docxNumberingDefinitions(z *zip.Reader) (map[string]map[int]docxListLevel, 
 	return definitions, nil
 }
 
+func docxListRequiresPositiveNumber(format string) bool {
+	switch format {
+	case "lowerletter", "upperletter", "lowerroman", "upperroman":
+		return true
+	default:
+		return false
+	}
+}
+
+func docxListStart(value, format string, fallback int) int {
+	if fallback == 0 && docxListRequiresPositiveNumber(format) {
+		fallback = 1
+	}
+	start, err := strconv.Atoi(value)
+	if err != nil || start < 0 || start > 1000000 || (start == 0 && docxListRequiresPositiveNumber(format)) {
+		return fallback
+	}
+	return start
+}
+
 func docxListNumber(format string, number int) string {
-	if number < 1 {
+	if number < 0 || (number == 0 && docxListRequiresPositiveNumber(format)) {
 		number = 1
 	}
 	switch format {
