@@ -612,7 +612,7 @@ templ AlertDetailWithState(alert models.Alert,state CardListState, options model
     </div>
  } else if alert.ManualResponse() {
     <div class="space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
-        <p>No exact saved reply destination. Respond manually if appropriate.</p>
+        <p>No matching reply destination. Check Permissions → Outbound or reply manually.</p>
         <strong>Suggested response</strong>
         <pre class="whitespace-pre-wrap break-words font-sans" dir="auto">{ alert.Body }</pre>
         <span hidden data-alert-copy-text data-alert-copy-base64={ alertBodyBase64(alert.Body) }></span>

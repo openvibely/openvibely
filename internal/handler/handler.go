@@ -1163,11 +1163,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/channels/permissions", h.channelPermissions)
 	e.POST("/channels/permissions", h.channelPermissions)
 	e.POST("/channels/account", h.manageNativeChannel)
-	e.GET("/channels/outbound-targets", h.handleOutboundTargetsFragment)
-	e.GET("/channels/outbound-targets/card", h.handleOutboundTargetsCardFragment)
-	e.POST("/channels/outbound-targets/test-draft", h.handleOutboundTargetDraftTest)
-	e.POST("/channels/outbound-targets/:id/test", h.handleOutboundTargetTest)
-	e.POST("/channels/send-message-explicit-targets", h.handleSendMessageExplicitTargets)
 
 	// Themes
 	e.GET("/themes", h.Themes)

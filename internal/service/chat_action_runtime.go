@@ -1030,8 +1030,6 @@ type OutboundTargetStatusSummary struct {
 
 type OutboundTargetPlatformSummary struct {
 	Total  int            `json:"total"`
-	Home   int            `json:"home"`
-	Named  int            `json:"named"`
 	ByKind map[string]int `json:"by_kind"`
 }
 
@@ -1044,8 +1042,6 @@ func OutboundTargetStatusSummaryFromRepoSummary(summary persistence.ChannelTarge
 	for platform, platformSummary := range summary.ByPlatform {
 		out.ByPlatform[platform] = OutboundTargetPlatformSummary{
 			Total:  platformSummary.Total,
-			Home:   platformSummary.Home,
-			Named:  platformSummary.Named,
 			ByKind: platformSummary.ByKind,
 		}
 	}

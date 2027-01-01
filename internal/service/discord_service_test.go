@@ -362,7 +362,7 @@ func TestDiscordActionHandlersSendMessageUsesChannelRouter(t *testing.T) {
 	}
 
 	handlers := svc.discordActionHandlers(project.ID, discordActionContext{UserID: "discord-user"}, nil)
-	out, err := handlers["send_message"](ctx, []byte(`{"target":"discord:#ops","message":"hello ops"}`))
+	out, err := handlers["send_message"](ctx, []byte(`{"target":"discord:channel:111:222","message":"hello ops"}`))
 	if err != nil {
 		t.Fatalf("send_message handler failed: %v", err)
 	}

@@ -537,16 +537,14 @@ func TestChannelManagedIsolationAndReplay(t *testing.T) {
 		require.Equal(t, p, reply.Origin.Project)
 		require.True(t, r.ForWork(task.ID, "execution"+id).HandleReply(ctx, task, ChannelReplyContext{}, "again", ""))
 		require.Empty(t, writes)
-		for _, ref := range []string{"x", "x:#announcements", "x:me"} {
-			result := r.Send(ctx, p, SendMessageRequest{Target: ref, Message: "post"})
-			require.True(t, result.OK, result.Error)
-			require.Equal(t, id, result.MessageID)
-			require.Equal(t, id, (<-writes).Origin.ConnectionID)
-		}
+		result := r.Send(ctx, p, SendMessageRequest{Target: "x:me", Message: "post"})
+		require.True(t, result.OK, result.Error)
+		require.Equal(t, id, result.MessageID)
+		require.Equal(t, id, (<-writes).Origin.ConnectionID)
 		require.False(t, r.Send(ctx, p, SendMessageRequest{Target: "x:me", Message: "deny"}).OK)
 		require.Empty(t, writes)
 	}
-	require.False(t, r.Send(ctx, second.ID, SendMessageRequest{Target: "x:#announcements", ConnectionID: "a", Message: "wrong"}).OK)
+	require.False(t, r.Send(ctx, second.ID, SendMessageRequest{Target: "x:me", ConnectionID: "a", Message: "wrong"}).OK)
 	require.NoError(t, s.Assign(ctx, first.ID, "b", true, false, 0))
 	_, err = s.Inbound(ctx, "b", "unbound", "")
 	require.ErrorIs(t, err, channel.ErrUnavailable)

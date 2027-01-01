@@ -160,7 +160,7 @@ The published documentation at <a href="https://docs.openvibely.ai" target="_bla
 
 In-repo user guides are also available in [`docs/user-guides.md`](./docs/user-guides.md), including:
 
-- [Channels setup and recovery](docs/channels-setup-and-recovery.md) for Slack, Telegram, Discord, Email, GitHub, X, webhooks and outbound message targets
+- [Channels setup and recovery](docs/channels-setup-and-recovery.md) for Slack, Telegram, Discord, Email, GitHub, X, webhooks and outbound permissions
 - Pages: Project Setup, Providers, Agents, Workers, Tasks, Chat, Schedule, Automation Graphs
 - Orchestration: task chains, swarm tasks, and Native or GitHub autonomous SDLC loops
 

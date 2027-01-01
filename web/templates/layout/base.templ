@@ -7537,9 +7537,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							var sortControl = state.root.querySelector('[data-card-sort]');
 							var descending = sortControl && sortControl.value === 'name_desc';
 							cards.sort(function(left, right) {
-								var leftPinned = left.getAttribute('data-channel-type') === 'outbound-targets';
-								var rightPinned = right.getAttribute('data-channel-type') === 'outbound-targets';
-								if (leftPinned !== rightPinned) return leftPinned ? -1 : 1;
 								var leftOriginal = left.getAttribute('data-card-sort-name') || '';
 								var rightOriginal = right.getAttribute('data-card-sort-name') || '';
 								var result = compareCardSortText(foldASCIICardSortName(leftOriginal), foldASCIICardSortName(rightOriginal));

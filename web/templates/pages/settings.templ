@@ -2,12 +2,10 @@ package pages
 
 import (
 	"fmt"
-	templateui "github.com/openvibely/openvibely/web/templates"
 	"sort"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
@@ -77,11 +75,6 @@ func asciiFoldCardSortName(value string) string {
 
 func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 	cards := make([]channelSettingsCard, 0, 7+len(view.Webhooks))
-	if channelCardMatchesFilters(view, "outbound_targets", len(view.ChannelTargets) > 0, len(view.ChannelTargets) > 0, "Outbound Message Targets send_message Slack Telegram Email Discord X") {
-		cards = append(cards, channelSettingsCard{Kind: "outbound_targets", Name: "Outbound Message Targets"})
-	}
-	// Outbound targets gate all outbound sends, so they stay first in every sort order.
-	pinned := len(cards)
 	for _, account := range view.NativeAccounts {
 		name := nativeName(account.Connection.Provider) + " " + account.Connection.DisplayName
 		cards = append(cards, channelSettingsCard{Kind: "native", Name: name, Native: account})
@@ -106,15 +99,14 @@ func channelSettingsCards(view ChannelsSettingsView) []channelSettingsCard {
 	for _, webhook := range view.Webhooks {
 		cards = append(cards, channelSettingsCard{Kind: "webhook", Name: webhook.Name, Webhook: webhook})
 	}
-	sortable := cards[pinned:]
-	sort.SliceStable(sortable, func(i, j int) bool {
-		left, right := asciiFoldCardSortName(sortable[i].Name), asciiFoldCardSortName(sortable[j].Name)
+	sort.SliceStable(cards, func(i, j int) bool {
+		left, right := asciiFoldCardSortName(cards[i].Name), asciiFoldCardSortName(cards[j].Name)
 		if left == right {
-			left, right = sortable[i].Name, sortable[j].Name
+			left, right = cards[i].Name, cards[j].Name
 		}
 		if left == right {
-			left = sortable[i].Kind + sortable[i].Webhook.ID + sortable[i].X.Selection
-			right = sortable[j].Kind + sortable[j].Webhook.ID + sortable[j].X.Selection
+			left = cards[i].Kind + cards[i].Webhook.ID + cards[i].X.Selection
+			right = cards[j].Kind + cards[j].Webhook.ID + cards[j].X.Selection
 		}
 		if view.Sort == "name_desc" {
 			return left > right
@@ -202,54 +194,6 @@ func telegramChannelStatusText(isBotRunning bool) string {
 		return "Running"
 	}
 	return "Not Running"
-}
-
-func outboundTargetProjectSummary(targets []models.ChannelTarget) persistence.ChannelTargetProjectSummary {
-	out := persistence.ChannelTargetProjectSummary{Total: len(targets), Configured: len(targets) > 0, ByPlatform: map[string]persistence.ChannelTargetPlatformSummary{}}
-	for _, target := range targets {
-		platform := strings.ToLower(strings.TrimSpace(target.Platform))
-		if platform == "" {
-			platform = "unknown"
-		}
-		kind := strings.ToLower(strings.TrimSpace(target.TargetKind))
-		if kind == "" {
-			kind = models.DefaultChannelTargetKind(platform)
-		}
-		platformSummary := out.ByPlatform[platform]
-		platformSummary.Total++
-		if target.Home {
-			platformSummary.Home++
-		}
-		if strings.TrimSpace(target.Name) != "" {
-			platformSummary.Named++
-		}
-		if platformSummary.ByKind == nil {
-			platformSummary.ByKind = map[string]int{}
-		}
-		platformSummary.ByKind[kind]++
-		out.ByPlatform[platform] = platformSummary
-	}
-	return out
-}
-
-func outboundTargetSummary(targets []models.ChannelTarget) string {
-	return outboundTargetProjectSummaryText(outboundTargetProjectSummary(targets))
-}
-
-func outboundTargetProjectSummaryText(summary persistence.ChannelTargetProjectSummary) string {
-	if summary.Total == 0 {
-		return "No saved outbound targets"
-	}
-	parts := []string{}
-	for _, platform := range []string{"email", "slack", "telegram", "discord"} {
-		if platformSummary := summary.ByPlatform[platform]; platformSummary.Total > 0 {
-			parts = append(parts, fmt.Sprintf("%s: %d", platform, platformSummary.Total))
-		}
-	}
-	if len(parts) == 0 {
-		return fmt.Sprintf("%d saved outbound target(s)", summary.Total)
-	}
-	return strings.Join(parts, " • ")
 }
 
 templ SettingsPage(projects []models.Project, view ChannelsSettingsView) {
@@ -345,9 +289,6 @@ if view.ManagedBots {
 			<div id="channel-card-list" data-card-pagination-list>
 				<div class="grid gap-4">
 					for _, card := range channelSettingsCards(view) {
-						if card.Kind == "outbound_targets" {
-							@OutboundTargetsCard(view.CurrentProjectID, outboundTargetProjectSummary(view.ChannelTargets), view.SendMessageExplicitTargets)
-						}
 						if card.Kind == "native" {
 							@nativeCard(view, card.Native)
 						}
@@ -759,7 +700,6 @@ if view.ManagedBots {
      @nativeDialog(view.CurrentProjectID,account.Connection.Provider,account)
     }
 			}
-			@OutboundTargetsModal(view.CurrentProjectID, view.ChannelTargets, view.TargetX, view.SendMessageExplicitTargets,view.TargetMailboxes...)
 			<dialog id="delete_channel_confirm_modal" class="modal">
 				<div class="modal-box">
 					<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeDeleteChannelConfirm()" aria-label="Close delete confirmation">
@@ -845,7 +785,7 @@ if !view.ManagedBots {
 							Authorized Users
 						</h4>
 						<p class="text-xs opacity-50 mb-3">
-							Authorized Telegram users are scoped to this project. If no users are added, the bot is open to everyone. Outbound Message Targets remain project-specific.
+							Authorized Telegram users are scoped to this project. If no users are added, the bot is open to everyone.
 						</p>
 						@components.TelegramAuthorizedUsersList(view.AuthorizedUsers, view.CurrentProjectID)
 					}
@@ -1132,7 +1072,7 @@ if !view.ManagedBots {
 							Authorized Users
 						</h4>
 						<p class="text-xs opacity-50 mb-3">
-							Authorized Slack users are scoped to this project. If no users are configured, access is denied until authorized users are added. Outbound Message Targets remain project-specific.
+							Authorized Slack users are scoped to this project. If no users are configured, access is denied until authorized users are added.
 						</p>
 						@components.SlackAuthorizedUsersList(view.SlackAuthorizedUsers, view.CurrentProjectID)
 					}
@@ -1194,7 +1134,7 @@ if !view.ManagedBots {
 					if view.CurrentProjectID != "" {
 						<div class="divider"></div>
 						<h4 class="font-semibold text-sm mb-2">Authorized Users</h4>
-						<p class="text-xs opacity-50 mb-3">Authorized Discord users are scoped to this project. If no users are configured, access is denied until authorized users are added. Outbound Message Targets remain project-specific.</p>
+						<p class="text-xs opacity-50 mb-3">Authorized Discord users are scoped to this project. If no users are configured, access is denied until authorized users are added.</p>
 						@components.DiscordAuthorizedUsersList(view.DiscordAuthorizedUsers, view.CurrentProjectID)
 					}
 					<div class="divider"></div>
@@ -1442,294 +1382,6 @@ if !view.ManagedBots {
 					modal.showModal();
 				}
 
-
-					function outboundTargetKindOnPlatformChange(platformSel) {
-						const platform = platformSel ? platformSel.value : '';
-						const wrapper = document.getElementById('outbound-target-kind-wrapper');
-						if (!wrapper) return;
-						const kindSel = wrapper.querySelector('select[name="target_kind"]');
-						const fixedLabel = document.getElementById('outbound-target-kind-fixed-label');
-						const fixedKind = platform === 'telegram' ? 'Chat' : platform === 'email' ? 'Email' : platform === 'x' ? 'Account' : null;
-						const form = platformSel ? platformSel.closest('form') : null;
-						const targetInput = form ? form.querySelector('input[name="target_id"]') : null;
-						const threadInput = form ? form.querySelector('input[name="thread_id"]') : null;
-						if (targetInput) {
-							const bot=form.elements.bot_account;
- if(bot){bot.disabled=!['slack','discord','telegram'].includes(platform);bot.required=!bot.disabled;bot.classList.toggle('hidden',bot.disabled);for(const option of bot.options){option.hidden=option.disabled=!!option.value && option.dataset.provider!==platform}if(bot.selectedOptions[0]?.disabled)bot.value='';}
- const mailbox = form.elements.mailbox;
-							mailbox.disabled = platform !== 'email';
-							mailbox.required = !mailbox.disabled;
-							mailbox.classList.toggle('hidden',mailbox.disabled);
-							const account = form.elements.x_account;
-							account.disabled = platform !== 'x';
-							account.required = platform === 'x';
-							account.classList.toggle('hidden', platform !== 'x');
-							targetInput.classList.toggle('hidden', platform === 'x');
-							if (platform === 'x') {
-								targetInput.value = 'me';
-								targetInput.readOnly = true;
-								targetInput.placeholder = 'authenticated account';
-							} else {
-								if (targetInput.readOnly && targetInput.value === 'me') targetInput.value = '';
-								targetInput.readOnly = false;
-								targetInput.placeholder = 'channel/chat/user ID or email';
-							}
-						}
-						if (threadInput) {
-							const direct = (platform === 'slack' || platform === 'discord') && kindSel.value === 'user';
-							threadInput.disabled = platform === 'x' || platform === 'email' || direct;
-							if (threadInput.disabled) threadInput.value = '';
-						}
-						if (fixedKind) {
-							if (kindSel) kindSel.classList.add('hidden');
-							if (fixedLabel) { fixedLabel.textContent = fixedKind; fixedLabel.classList.remove('hidden'); }
-						} else {
-							if (kindSel) kindSel.classList.remove('hidden');
-							if (fixedLabel) fixedLabel.classList.add('hidden');
-						}
-					}
-
-					function resetOutboundTargetAddForm() {
-						const form = document.getElementById('outbound-target-add-form');
-						if (form) {
-							form.reset();
-							delete form.dataset.editingRowKey;
-							const submit = form.querySelector('button[type="submit"]');
-							if (submit) submit.textContent = 'Add Target';
-						}
-						const platformSel = document.getElementById('outbound-target-platform-select');
-						if (platformSel) outboundTargetKindOnPlatformChange(platformSel);
-					}
-
-					function reloadOutboundTargetsModalDraft() {
-						const section = document.getElementById('outbound-targets-section');
-						if (!section || !window.htmx) return;
-						const modal = document.getElementById('outbound_targets_modal');
-						const projectID = (modal && modal.dataset.projectId) || section.getAttribute('data-project-id') || '';
-						window.htmx.ajax('GET', '/channels/outbound-targets?project_id=' + encodeURIComponent(projectID), {
-							target: '#outbound-targets-section',
-							swap: 'outerHTML'
-						});
-					}
-
-					function openOutboundTargetsModal() {
-						const modal = document.getElementById('outbound_targets_modal');
-						resetOutboundTargetAddForm();
-						reloadOutboundTargetsModalDraft();
-						if (modal) modal.showModal();
-					}
-
-					function closeOutboundTargetsModal() {
-						const modal = document.getElementById('outbound_targets_modal');
-						if (modal) modal.close();
-					}
-
-					function handleOutboundTargetsModalClose() {
-						resetOutboundTargetAddForm();
-						reloadOutboundTargetsModalDraft();
-					}
-
-					function outboundTargetsDraftInput(name, value) {
-						const input = document.createElement('input');
-						input.type = 'hidden';
-						input.name = name;
-						input.value = value || '';
-						return input;
-					}
-
-					function outboundTargetsFindDraftGroup(rowKey) {
-						const fields = document.getElementById('outbound-targets-draft-fields');
-						if (!fields) return null;
-						const groups = fields.querySelectorAll('[data-outbound-target-draft-key]');
-						for (let i = 0; i < groups.length; i++) {
-							if (groups[i].getAttribute('data-outbound-target-draft-key') === rowKey) return groups[i];
-						}
-						return null;
-					}
-
-					function outboundTargetsFindDraftRow(rowKey) {
-						const tbody = document.getElementById('outbound-targets-draft-tbody');
-						if (!tbody) return null;
-						const rows = tbody.querySelectorAll('tr[data-outbound-target-draft-key]');
-						for (let i = 0; i < rows.length; i++) {
-							if (rows[i].getAttribute('data-outbound-target-draft-key') === rowKey) return rows[i];
-						}
-						return null;
-					}
-
-					function outboundTargetsDraftValue(group, name) {
-						const input = group ? group.querySelector('input[name="' + name + '"]') : null;
-						return input ? input.value : '';
-					}
-
-					function outboundTargetsAppendDraftFields(rowKey, id, platform, targetKind, name, targetID, threadID, isHome, defaultSubject, connectionID) {
-						const fields = document.getElementById('outbound-targets-draft-fields');
-						if (!fields) return;
-						let group = outboundTargetsFindDraftGroup(rowKey);
-						if (!group) {
-							group = document.createElement('div');
-							group.id = 'outbound-target-draft-fields-' + rowKey;
-							group.setAttribute('data-outbound-target-draft-key', rowKey);
-							fields.appendChild(group);
-						}
-						while (group.firstChild) group.removeChild(group.firstChild);
-						group.appendChild(outboundTargetsDraftInput('target_row_id', id));
-						group.appendChild(outboundTargetsDraftInput('target_platform', platform));
-						group.appendChild(outboundTargetsDraftInput('target_connection_id', connectionID));
-						group.appendChild(outboundTargetsDraftInput('target_kind', targetKind));
-						group.appendChild(outboundTargetsDraftInput('target_name', name));
-						group.appendChild(outboundTargetsDraftInput('target_target_id', targetID));
-						group.appendChild(outboundTargetsDraftInput('target_thread_id', threadID));
-						group.appendChild(outboundTargetsDraftInput('target_is_home', isHome ? 'true' : 'false'));
-						group.appendChild(outboundTargetsDraftInput('target_default_subject', defaultSubject));
-					}
-
-					function outboundTargetsEscape(value) {
-						const div = document.createElement('div');
-						div.textContent = value || '';
-						return div.innerHTML;
-					}
-
-							function outboundTargetTestTestingHTML() {
-								return '<span class="inline-flex items-center gap-1"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span><span>Testing...</span></span>';
-							}
-
-							function outboundTargetTestFailedHTML() {
-								return '<span class="inline-flex items-center gap-1 text-error" data-tooltip-disabled><span aria-hidden="true">✕</span><span>Failed</span></span>';
-							}
-
-							function outboundTargetTestBefore(button) {
-								if (!button) return;
-								button.disabled = true;
-								button.setAttribute('aria-busy', 'true');
-								const label = button.querySelector('[data-outbound-target-test-label]');
-								if (label) label.innerHTML = outboundTargetTestTestingHTML();
-							}
-
-							function outboundTargetTestAfter(button, event) {
-								if (!button) return;
-								button.disabled = false;
-								button.removeAttribute('aria-busy');
-								if (event && event.detail && event.detail.successful === false) {
-									const label = button.querySelector('[data-outbound-target-test-label]');
-									if (label) label.innerHTML = outboundTargetTestFailedHTML();
-								}
-							}
-
-					function outboundTargetsRenderDraftRow(rowKey, platform, targetKind, name, targetID, threadID, isHome) {
-						const escapedRowKey = outboundTargetsEscape(rowKey);
-						const fieldsID = 'outbound-target-draft-fields-' + escapedRowKey;
-						const testLabelID = 'outbound-target-test-label-' + escapedRowKey;
-						const typeCell = targetKind === 'user' ? '<span class="badge badge-sm badge-outline">User DM</span>' : '<span class="opacity-60 text-xs">' + outboundTargetsEscape(targetKind) + '</span>';
-						return '<td>' + outboundTargetsEscape(platform) + '</td>' +
-							'<td>' + typeCell + '</td>' +
-							'<td>' + (name ? '<span>#' + outboundTargetsEscape(name) + '</span>' : '<span class="opacity-50">unnamed</span>') + '</td>' +
-							'<td class="font-mono text-xs break-all">' + outboundTargetsEscape(targetID) + '</td>' +
-							'<td class="font-mono text-xs">' + outboundTargetsEscape(threadID) + '</td>' +
-							'<td class="outbound-target-home-cell">' + (isHome ? '<span class="badge badge-sm badge-primary">Home</span>' : '') + '</td>' +
-							'<td class="text-right whitespace-nowrap"><span class="badge badge-sm badge-ghost mr-2">Unsaved</span><button type="button" class="btn btn-xs mr-1" onclick="editOutboundTargetDraft(this)">Edit</button><button type="button" class="btn btn-xs mr-1" hx-post="/channels/outbound-targets/test-draft" hx-include="#' + fieldsID + ', #outbound-targets-policy-form input[name=project_id]" hx-target="#' + testLabelID + '" hx-swap="innerHTML" hx-on::before-request="outboundTargetTestBefore(this)" hx-on::after-request="outboundTargetTestAfter(this, event)"><span id="' + testLabelID + '" data-outbound-target-test-label aria-live="polite">Test</span></button><button type="button" class="btn btn-xs btn-error" onclick="removeOutboundTargetDraft(this)">Delete</button></td>';
-					}
-
-					function editOutboundTargetDraft(button) {
-						const row = button ? button.closest('tr[data-outbound-target-draft-key]') : null;
-						const form = document.getElementById('outbound-target-add-form');
-						if (!row || !form) return;
-						const rowKey = row.getAttribute('data-outbound-target-draft-key') || '';
-						const group = outboundTargetsFindDraftGroup(rowKey);
-						if (!rowKey || !group) return;
-						form.reset();
-						form.elements.platform.value = outboundTargetsDraftValue(group, 'target_platform');
-						if(form.elements.bot_account&&!form.elements.bot_account.disabled)form.elements.bot_account.value=outboundTargetsDraftValue(group,'target_connection_id');
- if (form.elements.platform.value === 'email') form.elements.mailbox.value = outboundTargetsDraftValue(group,'target_connection_id');
-						if (form.elements.platform.value === 'x') {
-							const id = outboundTargetsDraftValue(group, 'target_connection_id');
-							if (id && id !== 'legacy:x') {
-								form.elements.x_account.value = id;
-								if (!form.elements.x_account.value) form.elements.x_account.value = '';
-							}
-						}
-						form.elements.target_kind.value = outboundTargetsDraftValue(group, 'target_kind') || 'channel';
-						form.elements.name.value = outboundTargetsDraftValue(group, 'target_name');
-						form.elements.target_id.value = outboundTargetsDraftValue(group, 'target_target_id');
-						form.elements.thread_id.value = outboundTargetsDraftValue(group, 'target_thread_id');
-						form.elements.is_home.checked = outboundTargetsDraftValue(group, 'target_is_home') === 'true';
-						form.elements.default_subject.value = outboundTargetsDraftValue(group, 'target_default_subject');
-						form.dataset.editingRowKey = rowKey;
-						const submit = form.querySelector('button[type="submit"]');
-						if (submit) submit.textContent = 'Update Target';
-						const platformSel = document.getElementById('outbound-target-platform-select');
-						if (platformSel) outboundTargetKindOnPlatformChange(platformSel);
-					}
-
-					function addOutboundTargetDraft(event) {
-						if (event) event.preventDefault();
-						const form = document.getElementById('outbound-target-add-form');
-						const tbody = document.getElementById('outbound-targets-draft-tbody');
-						if (!form || !tbody) return false;
-						const editingRowKey = form.dataset.editingRowKey || '';
-						const editingRow = editingRowKey ? outboundTargetsFindDraftRow(editingRowKey) : null;
-						const editingGroup = editingRowKey ? outboundTargetsFindDraftGroup(editingRowKey) : null;
-						if (editingRowKey && (!editingRow || !editingGroup)) return false;
-						const platform = (form.elements.platform.value || '').trim().toLowerCase();
-						const targetKind = platform === 'telegram' ? 'chat' : platform === 'email' ? 'email' : platform === 'x' ? 'account' : (form.elements.target_kind.value || 'channel').trim().toLowerCase();
-						const name = (form.elements.name.value || '').trim().replace(/^#+/, '').toLowerCase();
-						const targetID = (form.elements.target_id.value || '').trim();
-						const threadID = (form.elements.thread_id.value || '').trim();
-						const isHome = !!form.elements.is_home.checked;
-						const defaultSubject = (form.elements.default_subject.value || '').trim();
-						const connectionID = platform === 'x' ? form.elements.x_account.value : platform === 'email' ? form.elements.mailbox.value : form.elements.bot_account?.value || '';
-						if (!platform || !targetID || ((platform === 'x' || platform === 'email') && !connectionID)) return false;
-						const targetLabel = form.elements.bot_account && !form.elements.bot_account.disabled && connectionID ? targetID+' · '+form.elements.bot_account.selectedOptions[0].textContent : platform === 'email' && connectionID ? targetID+' · '+form.elements.mailbox.selectedOptions[0].textContent : connectionID ? form.elements.x_account.selectedOptions[0].textContent : targetID;
-						if (isHome) {
-							document.querySelectorAll('#outbound-targets-draft-tbody tr[data-platform="' + platform + '"] .outbound-target-home-cell').forEach(function(cell) {
-								cell.innerHTML = '';
-							});
-							document.querySelectorAll('#outbound-targets-draft-fields [data-outbound-target-draft-key]').forEach(function(group) {
-								const platformInput = group.querySelector('input[name="target_platform"]');
-								const homeInput = group.querySelector('input[name="target_is_home"]');
-								if (platformInput && homeInput && platformInput.value === platform) homeInput.value = 'false';
-							});
-						}
-						if (!editingRowKey) {
-							const rowKey = 'draft-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-							const emptyRow = document.getElementById('outbound-targets-empty-row');
-							if (emptyRow) emptyRow.remove();
-							const row = document.createElement('tr');
-							row.setAttribute('data-outbound-target-draft-key', rowKey);
-							row.setAttribute('data-platform', platform);
-							row.innerHTML = outboundTargetsRenderDraftRow(rowKey, platform, targetKind, name, targetLabel, threadID, isHome);
-							tbody.appendChild(row);
-							outboundTargetsAppendDraftFields(rowKey, '', platform, targetKind, name, targetID, threadID, isHome, defaultSubject, connectionID);
-							if (window.htmx && typeof window.htmx.process === 'function') window.htmx.process(row);
-						} else {
-							const id = outboundTargetsDraftValue(editingGroup, 'target_row_id');
-							editingRow.setAttribute('data-platform', platform);
-							editingRow.innerHTML = outboundTargetsRenderDraftRow(editingRowKey, platform, targetKind, name, targetLabel, threadID, isHome);
-							outboundTargetsAppendDraftFields(editingRowKey, id, platform, targetKind, name, targetID, threadID, isHome, defaultSubject, connectionID);
-							if (window.htmx && typeof window.htmx.process === 'function') window.htmx.process(editingRow);
-						}
-						resetOutboundTargetAddForm();
-						return false;
-					}
-
-					function removeOutboundTargetDraft(button) {
-						const row = button ? button.closest('tr[data-outbound-target-draft-key]') : null;
-						if (!row) return;
-						const rowKey = row.getAttribute('data-outbound-target-draft-key');
-						const form = document.getElementById('outbound-target-add-form');
-						row.remove();
-						const group = outboundTargetsFindDraftGroup(rowKey);
-						if (group) group.remove();
-						if (form && form.dataset.editingRowKey === rowKey) resetOutboundTargetAddForm();
-						const tbody = document.getElementById('outbound-targets-draft-tbody');
-						if (tbody && !tbody.querySelector('tr[data-outbound-target-draft-key]')) {
-							const empty = document.createElement('tr');
-							empty.id = 'outbound-targets-empty-row';
-							empty.innerHTML = '<td colspan="7" class="opacity-60">No outbound targets saved yet.</td>';
-							tbody.appendChild(empty);
-						}
-					}
-
 					function toggleSlackBotTokenMode(mode) {
 						const section = document.getElementById('slack_bot_token_override_section');				if (!section) {
 					return;
@@ -1801,15 +1453,6 @@ if !view.ManagedBots {
 							whModal.close();
 						}
 					}
-					if (rp === '/channels/send-message-explicit-targets' && detail.successful) {
-						const xhr = event.detail.xhr;
-						const triggerHeader = xhr && typeof xhr.getResponseHeader === 'function' ? (xhr.getResponseHeader('HX-Trigger') || '') : '';
-						if (triggerHeader.indexOf('outbound-targets-card-refresh') !== -1) {
-							const modal = document.getElementById('outbound_targets_modal');
-							if (modal) modal.close();
-							resetOutboundTargetAddForm();
-						}
-					}
 				});
 
 				}
@@ -1824,284 +1467,5 @@ if !view.ManagedBots {
 						toggleSlackBotTokenMode(slackModeSelect.value);
 					}
 				}, 0);		</script>
-	</div>
-}
-
-templ OutboundTargetsCard(currentProjectID string, summary persistence.ChannelTargetProjectSummary, explicitAllowed bool) {
-	<div
-		id="outbound-targets-card"
-		class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
-		data-channel-type="outbound-targets"
-		data-card-sort-name="Outbound Message Targets"
-		data-search-card
-		data-search-text="Outbound Message Targets send_message Slack Telegram Email Discord X"
-		hx-get={ "/channels/outbound-targets/card?project_id=" + currentProjectID }
-		hx-trigger="outbound-targets-card-refresh from:body"
-		hx-target="this"
-		hx-swap="outerHTML"
-		onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; openOutboundTargetsModal()"
-	>
-		<div class="card-body relative">
-			<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
-				@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for Outbound Message Targets"}) {
-						<li><button type="button" onclick="openOutboundTargetsModal()">Edit</button></li>
-								}
-			</div>
-			<div class="pr-12">
-				<h3 class="font-bold flex items-center gap-2">
-					<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.031 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
-					</svg>
-					Outbound Message Targets
-				</h3>
-				<p class="text-sm opacity-60">Safety controls for where the `send_message` chat tool can send.</p>
-				<div class="mt-2 flex flex-wrap items-center gap-2">
-					<span class="badge badge-sm badge-ghost">{ outboundTargetProjectSummaryText(summary) }</span>
-					if explicitAllowed {
-						<span class="badge badge-sm badge-warning">Explicit targets allowed</span>
-					} else if !models.IsAggregateProject(currentProjectID) {
-						<span class="badge badge-sm badge-success">Saved targets only</span>
-					}
-				</div>
-			</div>
-		</div>
-	</div>
-}
-
-templ OutboundTargetsModal(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, accounts ...service.NativeAccount) {
-		<dialog id="outbound_targets_modal" data-project-id={ currentProjectID } class="modal" onclose="handleOutboundTargetsModalClose()">
-		<div class="modal-box max-w-5xl">
-			<button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeOutboundTargetsModal()" aria-label="Close outbound message targets">
-				<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-			</button>
-			@OutboundTargetsSection(currentProjectID, targets, xAccounts, explicitAllowed, "", accounts...)
-		</div>
-		<form method="dialog" class="modal-backdrop">
-			<button>close</button>
-		</form>
-	</dialog>
-}
-
-templ OutboundTargetsFragment(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, notice string, accounts ...service.NativeAccount) {
-	@OutboundTargetsSection(currentProjectID, targets, xAccounts, explicitAllowed, notice, accounts...)
-}
-
-templ OutboundTargetsCardFragment(currentProjectID string, summary persistence.ChannelTargetProjectSummary, explicitAllowed bool) {
-	@OutboundTargetsCard(currentProjectID, summary, explicitAllowed)
-}
-
-func XTargetNames(accounts []XAccountCard) map[string]string {
-	names := make(map[string]string)
-	for _, account := range accounts {
-		if account.TargetConnectionID != "" {
-			names[account.TargetConnectionID] = "@" + account.Status.Username
-		}
-	}
-	return names
-}
-
-templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTarget, xAccounts []XAccountCard, explicitAllowed bool, notice string, accounts ...service.NativeAccount) {
-		{{ xNames := XTargetNames(xAccounts) }}
-		{{ mailboxes := service.SendingMailboxes(accounts) }}
-		<div id="outbound-targets-section" data-project-id={ currentProjectID }>
-			<div>
-				<div class="pr-10">
-					<h3 class="card-title">Outbound Message Targets</h3>
-				</div>
-				<div class="alert alert-info mt-3 mb-4 text-sm">
-					<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" class="stroke-current shrink-0 w-5 h-5">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-					</svg>
-					<div>
-						<p class="font-semibold">Saved destinations for send_message</p>
-						<p class="text-xs opacity-80 mt-1">These saved destinations are available to the `send_message` chat tool. Use names like `slack:#ops`, `telegram:#alerts`, `discord:#ops`, `x:#announcements`, or `email:#client`. Saved targets and Home targets are preferred first.</p>
-						<p class="text-xs opacity-70 mt-1">Authorized Users control who can talk to OpenVibely. Outbound targets control where agents may send messages.</p>
-						<p class="text-xs opacity-70 mt-1">Authorized channel users/senders can also be direct recipients, such as authorized Email senders, Telegram numeric user IDs, or Slack/Discord user DMs. Other arbitrary unsaved targets require the project policy below.</p>
-					</div>
-				</div>
-				if notice != "" {
-					<div class="alert alert-success py-2 text-sm mt-3">{ notice }</div>
-				}
-                if models.IsAggregateProject(currentProjectID) {
- <div class="mt-4 space-y-2">
-					<label class="form-control">
-						<span class="label-text">Project for new targets or policy settings</span>
-   <select class="select select-bordered select-sm" onchange="if(this.value)htmx.ajax('GET','/channels/outbound-targets?project_id='+encodeURIComponent(this.value),{target:'#outbound-targets-section',swap:'outerHTML'})">
-    <option value="">Choose project</option>
-    for _, project := range templateui.ProjectOptions(ctx) {
- <option value={ project.ID }>{ project.Name }</option>
- }
-   </select>
-  </label>
- </div>
- } else {
-				<form id="outbound-target-add-form" class="grid gap-3 md:grid-cols-6 mt-4" onclick="event.stopPropagation()" onsubmit="return addOutboundTargetDraft(event)">
-					<select name="platform" id="outbound-target-platform-select" class="select select-bordered select-sm" required onchange="outboundTargetKindOnPlatformChange(this)">
-					<option value="slack">Slack</option>
-					<option value="telegram">Telegram</option>
-					<option value="email" disabled?={ len(mailboxes) == 0 }>Email</option>
-					<option value="discord">Discord</option>
-					<option value="x">X</option>
-				</select>
-				<div id="outbound-target-kind-wrapper">
-					<select name="target_kind" class="select select-bordered select-sm w-full" onchange="outboundTargetKindOnPlatformChange(this.form.elements.platform)">
-						<option value="channel">Channel</option>
-						<option value="user">User DM</option>
-					</select>
-					<span id="outbound-target-kind-fixed-label" class="hidden select select-bordered select-sm w-full pointer-events-none opacity-60 flex items-center text-sm"></span>
-				</div>
-				<input name="name" class="input input-bordered input-sm" placeholder="name, e.g. ops"/>
-				if service.HasBotAccounts(accounts){
- <select name="bot_account" aria-label="Sending account" class="select select-bordered select-sm hidden" disabled>
- <option value="">Select account</option>
- for _,account:=range accounts{
- if account.Bot!=nil&&account.Connection.Enabled&&account.Assignment.Active{
- <option data-provider={account.Connection.Provider} value={account.Connection.ID}>{account.Connection.DisplayName}</option>
- }
- }
- </select>
- }
- <select name="mailbox" aria-label="Sending mailbox" class="select select-bordered select-sm hidden" disabled>
-					<option value="">Select mailbox</option>
-					for _, mailbox := range mailboxes {
-						<option value={ mailbox.ID }>{ mailbox.DisplayName }</option>
-					}
-				</select>
- <select name="x_account" aria-label="X account" class="select select-bordered select-sm md:col-span-2 hidden" disabled>
-					if len(xNames) == 0 {
-						<option value="">Connect an X account first</option>
-					} else {
-						<option value="">Select X account</option>
-						for _, account := range xAccounts {
-							if account.TargetConnectionID != "" {
-								<option value={ account.TargetConnectionID } selected?={ len(xNames) == 1 }>{ xNames[account.TargetConnectionID] }</option>
-							}
-						}
-					}
-				</select>
-				<input name="target_id" class="input input-bordered input-sm md:col-span-2" placeholder="channel/chat/user ID or email" required/>
-				<input name="thread_id" class="input input-bordered input-sm" placeholder="thread/topic ID"/>
-				<label class="label cursor-pointer justify-start gap-2 py-0">
-					<input type="checkbox" name="is_home" value="true" class="checkbox checkbox-sm"/>
-					<span class="label-text text-sm">Home</span>
-				</label>
-				<input name="default_subject" class="input input-bordered input-sm md:col-span-5" placeholder="default email subject (optional)"/>
-					<button type="submit" class="btn btn-primary btn-sm">Add Target</button>
-			</form>
- }
-				<div class="overflow-x-auto mt-4">
-					<table class="table table-sm">
-						<thead>
-							<tr>
-								<th>Platform</th>
-								<th>Type</th>
-								<th>Name</th>
-								<th>Target</th>
-								<th>Thread/Topic</th>
-								<th>Home</th>
-								<th></th>
-							</tr>
-						</thead>
-							<tbody id="outbound-targets-draft-tbody">
-								if len(targets) == 0 {
-									<tr id="outbound-targets-empty-row"><td colspan="7" class="opacity-60">No outbound targets saved yet.</td></tr>
-								}
-								for _, target := range targets {
-									<tr data-outbound-target-draft-key={ target.ID } data-platform={ target.Platform }>
-									<td>@components.ProjectBadge(target.ProjectID, true)<span>{ target.Platform }</span></td>
-									<td>
-										if target.TargetKind == "user" {
-											<span class="badge badge-sm badge-outline">User DM</span>
-										} else {
-											<span class="opacity-60 text-xs">{ target.TargetKind }</span>
-										}
-									</td>
-									<td>
-										if target.Name != "" {
-											<span>#{ target.Name }</span>
-										} else {
-											<span class="opacity-50">unnamed</span>
-										}
-									</td>
-									<td class="font-mono text-xs break-all">
-										if target.Platform != "x" || models.IsAggregateProject(currentProjectID) {
-											{ target.TargetID }
-											if target.Platform == "email" {
-												for _, account := range accounts {
-													if account.Connection.ID == target.ConnectionID {
-														<span> · {account.Connection.DisplayName}</span>
-													}
-												}
-											}
-										} else if xNames[target.ConnectionID] != "" {
-											{ xNames[target.ConnectionID] }
-										} else {
-											<span class="text-warning">Select X account</span>
-										}
-									</td>
-									<td class="font-mono text-xs">{ target.ThreadID }</td>
-									<td class="outbound-target-home-cell">
-										if target.Home {
-											<span class="badge badge-sm badge-primary">Home</span>
-										}
-									</td>
-									<td class="text-right whitespace-nowrap">
-										if models.IsAggregateProject(currentProjectID) {
- <button type="button" class="btn btn-xs mr-1" hx-get={ "/channels/outbound-targets?project_id=" + target.ProjectID } hx-target="#outbound-targets-section" hx-swap="outerHTML">Edit</button>
- } else {
- <button type="button" class="btn btn-xs mr-1" onclick="editOutboundTargetDraft(this)">Edit</button>
- }
-										<button type="button" class="btn btn-xs mr-1" hx-post={ "/channels/outbound-targets/" + target.ID + "/test?project_id=" + target.ProjectID } hx-target={ "#outbound-target-test-label-" + target.ID } hx-swap="innerHTML" hx-on::before-request="outboundTargetTestBefore(this)" hx-on::after-request="outboundTargetTestAfter(this, event)"><span id={ "outbound-target-test-label-" + target.ID } data-outbound-target-test-label aria-live="polite">Test</span></button>
-										if !models.IsAggregateProject(currentProjectID) {
- <button type="button" class="btn btn-xs btn-error" onclick="removeOutboundTargetDraft(this)">Delete</button>
- }
-									</td>
-								</tr>
-							}
-						</tbody>
-					</table>
-				</div>
-						if !models.IsAggregateProject(currentProjectID) {
- <form id="outbound-targets-policy-form" method="post" hx-post="/channels/send-message-explicit-targets" hx-target="#outbound-targets-section" hx-swap="outerHTML" class="modal-action flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between" onclick="event.stopPropagation()">
-							<input type="hidden" name="project_id" value={ currentProjectID }/>
-								<div id="outbound-targets-draft-fields" class="hidden">
-									for _, target := range targets {
-										<div id={ "outbound-target-draft-fields-" + target.ID } data-outbound-target-draft-key={ target.ID }>
-										<input type="hidden" name="target_row_id" value={ target.ID }/>
-										<input type="hidden" name="target_platform" value={ target.Platform }/>
-										<input type="hidden" name="target_connection_id" value={ target.ConnectionID }/>
-										<input type="hidden" name="target_kind" value={ target.TargetKind }/>
-										<input type="hidden" name="target_name" value={ target.Name }/>
-										<input type="hidden" name="target_target_id" value={ target.TargetID }/>
-										<input type="hidden" name="target_thread_id" value={ target.ThreadID }/>
-										<input type="hidden" name="target_is_home" value={ fmt.Sprintf("%t", target.Home) }/>
-										<input type="hidden" name="target_default_subject" value={ target.DefaultSubject }/>
-									</div>
-								}
-							</div>
-							<div class="form-control">
-								<label class="label cursor-pointer gap-3 justify-start px-0">
-							<input
-								type="checkbox"
-								name="enabled"
-								value="true"
-								class="toggle toggle-primary toggle-sm"
-								if explicitAllowed {
-									checked
-								}
-							/>
-									<div>
-										<span class="label-text text-sm font-semibold">Allow explicit unsaved targets</span>
-										<p class="text-xs opacity-50 mt-1">Permit send_message to use direct destinations that are not saved here.</p>
-									</div>
-								</label>
-							</div>
-							<div class="flex justify-end gap-2">
-								<button type="button" class="btn" onclick="closeOutboundTargetsModal()">Cancel</button>
-								<button type="submit" class="btn btn-primary">Save Settings</button>
-							</div>
-						</form>
- }
-		</div>
 	</div>
 }

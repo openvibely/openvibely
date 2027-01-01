@@ -2482,8 +2482,8 @@ func automationLiveNodeAria(node models.AutomationLiveNode) string {
 
 func publicationDestinationLabel(t models.ChannelTarget) string {
 	parts := []string{strings.Title(t.Platform)}
-	if name := strings.TrimSpace(t.Name); name != "" && name != t.TargetID {
-		parts = append(parts, name)
+	if t.ConnectionID != "" && !strings.HasPrefix(t.ConnectionID, "legacy:") {
+		parts = append(parts, t.ConnectionID)
 	}
 	address := t.TargetID
 	if t.TargetKind != "" && t.TargetKind != t.Platform && !strings.HasPrefix(address, "#") && !strings.HasPrefix(address, "@") {
@@ -3753,7 +3753,7 @@ func automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPro
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 291, "\"><option value=\"\">Choose a saved target</option> ")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 291, "\"><option value=\"\">Choose a destination</option> ")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -3799,7 +3799,7 @@ func automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPro
 							return templ_7745c5c3_Err
 						}
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 297, "</select></label><p class=\"mt-2 text-sm opacity-70\">Fixed uses one saved target. Matching requires an exact saved recipient or thread. Other findings stay in Alerts for manual replies.</p>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 297, "</select></label><p class=\"mt-2 text-sm opacity-70\">Choose a destination from Permissions → Outbound. Matching requires an exact recipient or thread. Other findings stay in Alerts for manual replies.</p>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

@@ -101,12 +101,12 @@ If you DM the bot or mention it and nothing happens:
 
 Important: OpenVibely's `Test` button validates bot auth/token health. It does not fully prove Socket Mode event delivery by itself.
 
-## Outbound Targets
+## Outbound messages
 
-Save Slack destinations in **Channels → Outbound Message Targets** for use with `send_message`. Configure outbound access separately in **Channels → Permissions**. Saving a destination does not authorize sends.
+Configure **Channels → Permissions → Actions** and **Outbound** for the Slack connection. Use an explicit address when asking Chat to send a message.
 
-- **Channel** – paste the Slack channel ID (e.g. `C0123ABC`), optionally add a thread timestamp, and give it a friendly name such as `ops` so Chat can target `slack:#ops`.
-- **User DM** – paste a Slack user ID (e.g. `U0AQYLJR14Y`) to identify the recipient. To reference a saved user DM target explicitly, use `slack:user:<user_id>`.
+- **Channel** — Use `slack:C0123ABC` or append the thread timestamp, as in `slack:C0123ABC:1234567890.123456`.
+- **User DM** — Use `slack:user:U0AQYLJR14Y` with the recipient’s Slack user ID.
 
 These sends reuse the configured Slack bot token and permissions. The bot must have `im:write` to open DM channels when using User DM targets.
 

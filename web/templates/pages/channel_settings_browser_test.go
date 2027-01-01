@@ -138,7 +138,7 @@ func TestBrowserFunctional_ChannelPermissionsBulkLayout(t *testing.T) {
 func TestBrowserFunctional_ChannelConnectionLayout(t *testing.T) {
 	runComposerFocusCDP(t, chatNavigationChromePath(t), serveChannelSettingsFixture(t)+"/channels?project_id=first", "connection-layout", func(b *composerFocusCDP) {
 		b.waitFor("render", `document.readyState`, "complete")
-		require.Equal(t, "outbound-targets", b.evaluate(`document.querySelector('[data-channel-type]').dataset.channelType`))
+		require.Equal(t, "0", b.evaluate(`String(document.querySelectorAll('[data-channel-type="outbound-targets"],#outbound_targets_modal').length)`))
 		for _, width := range []int{1280, 768, 375, 320} {
 			setChannelSettingsViewport(b, width)
 			assert.Equal(t, "ok", b.evaluate(`(()=>{

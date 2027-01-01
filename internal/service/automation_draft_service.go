@@ -1441,7 +1441,7 @@ func validateAutomationActionConfig(node models.AutomationDraftNode, role string
 		}
 		id, _ := node.Config["destination"].(string)
 		if strings.TrimSpace(id) == "" || len(id) > 128 {
-			return []models.AutomationValidationIssue{{NodeKey: node.Key, Code: "destination", Message: "Select a saved outbound destination."}}
+			return []models.AutomationValidationIssue{{NodeKey: node.Key, Code: "destination", Message: "Select an outbound destination."}}
 		}
 		return nil
 	}

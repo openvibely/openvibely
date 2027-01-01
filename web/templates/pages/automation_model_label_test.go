@@ -64,7 +64,7 @@ func TestPublicationDestinationLabel(t *testing.T) {
 	}{
 		{models.ChannelTarget{Platform: "telegram", TargetKind: "chat", Name: "  ", TargetID: "123"}, "Telegram · Chat 123"},
 		{models.ChannelTarget{Platform: "email", TargetKind: "email", TargetID: "team@example.org"}, "Email · team@example.org"},
-		{models.ChannelTarget{Platform: "slack", Name: "Announcements", TargetKind: "channel", TargetID: "#general", ThreadID: "123.45"}, "Slack · Announcements · #general · Thread 123.45"},
+		{models.ChannelTarget{Platform: "slack", ConnectionID: "bot1", Name: "Announcements", TargetKind: "channel", TargetID: "C123", ThreadID: "123.45"}, "Slack · bot1 · Channel C123 · Thread 123.45"},
 	} {
 		if got := publicationDestinationLabel(tc.target); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)

@@ -670,7 +670,7 @@ func AlertDetailWithState(alert models.Alert, state CardListState, options model
 				return templ_7745c5c3_Err
 			}
 		} else if alert.ManualResponse() {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "<div class=\"space-y-3 text-sm [overflow-wrap:anywhere]\" data-alert-detail-loaded><p>No exact saved reply destination. Respond manually if appropriate.</p><strong>Suggested response</strong><pre class=\"whitespace-pre-wrap break-words font-sans\" dir=\"auto\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "<div class=\"space-y-3 text-sm [overflow-wrap:anywhere]\" data-alert-detail-loaded><p>No matching reply destination. Check Permissions → Outbound or reply manually.</p><strong>Suggested response</strong><pre class=\"whitespace-pre-wrap break-words font-sans\" dir=\"auto\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

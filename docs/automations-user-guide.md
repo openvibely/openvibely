@@ -37,7 +37,7 @@ In Graph, select `Add node`, choose a supported capability, and drag from one no
 | `Create notification` | Creates a Native Alert notification when connected work runs. |
 | `Human approval` | Waits for a person to approve or reject the notification in Alerts. |
 | `Approved inbox` | Processes approved work on its schedule using the connected implementation or publication path. |
-| `Publish to Channel` | Sends approved messages to a fixed saved target or an exact saved reply destination. |
+| `Publish to Channel` | Sends approved messages to a fixed destination or an exact matching recipient or thread. |
 | `Native implementation` | Performs approved implementation work inside OpenVibely. |
 | `Create GitHub issue` | Creates a supported GitHub issue handoff. |
 | `Human assignment` | Waits for the issue to be assigned in GitHub. |
@@ -48,17 +48,17 @@ In Graph, select `Add node`, choose a supported capability, and drag from one no
 
 ## Publish reviewed messages
 
-1. Save a destination in the project's **Channels** settings. Choose a target for X, Slack, Discord, Telegram or Email that the existing outbound router supports. Check the connected account and recipient before drafting. Thread IDs are supported for Slack and Discord channels and Telegram topics. Leave the thread field blank for direct messages, email and X.
+1. Open **Channels → Permissions** for the project. Enable the send action and add the recipient, channel, chat or topic to the appropriate **Outbound** list. Check the sending account before drafting.
 2. Choose **New Automation → Custom**. Build the approval path in Graph or paste a definition in YAML and switch back to Graph. Configure the source task and the **Approved Inbox** schedule.
-3. Open **Publish to Channel**, choose **Fixed destination** and select the saved target. Save and choose **Run now**, or wait for the schedule.
+3. Open **Publish to Channel**, choose **Fixed destination** and select the account and destination. Save and choose **Run now**, or wait for the schedule.
 4. In **Alerts**, inspect the publication. Verify the source task, account identifier or fingerprint, target, subject and exact public message. Check the evidence under **Private context**. Only the public body and applicable subject go to Channels.
 5. Choose **Approve publication** to queue that version. The next Approved Inbox run sends it. **Run now** also checks the inbox and can start a new drafting run. Review the attempt in Alerts and the outcome on the automation graph.
 
 **Edit draft** and **Save for review** replace the proposed copy and clear any queued approval. Review the saved version again. **Regenerate** is available only while a draft is pending review. It rejects the draft only after OpenVibely queues its source task again. If queueing fails, the draft stays pending. A queued task can still fail or produce no new proposal. Review any new proposal separately. **Reject** stops the proposal. Once delivery begins, editing and cancellation of that send are unavailable.
 
-For example, a weekly release summary can follow `Schedule → Create notification → Human approval → Approved Inbox → Publish to Channel → Outcome`. Connect the **approved** result to the inbox. The action uses `role: publish_to_channel` and `config: {destination: "<saved project target ID>"}`. Choose the destination in Graph after generating a workflow with Describe. Credentials stay in Channels. Duplicating the workflow copies its configuration, never its approvals.
+For example, a weekly release summary can follow `Schedule → Create notification → Human approval → Approved Inbox → Publish to Channel → Outcome`. Connect the **approved** result to the inbox. The action uses `role: publish_to_channel` and `config: {destination: "<destination ID>"}`. Choose the destination in Graph after generating a workflow with Describe. Credentials stay in Channels. Duplicating the workflow copies its configuration, never its approvals.
 
-The scheduled task drafts the message and calls `create_notification` with the public text in `body`, private evidence in `message` and an optional subject in `metadata.subject`. The saved default subject or notification title supplies a missing subject. The review shows the saved text after trimming surrounding whitespace. The inbox and publication action run in Go without a model call or implementation task. You can omit `prompt` from the Approved Inbox configuration when it connects to Publish to Channel. If you omit `category` or `priority` on that inbox, OpenVibely defaults them to `scheduled` and `2` respectively. Saving also drops unused `goal`, `agent_ref`, and `model_config_id` values from that inbox. An implementation inbox still requires a prompt and validates any agent or model you select. A Native implementation approval can only authorize its existing implementation workflow.
+The scheduled task drafts the message and calls `create_notification` with the public text in `body`, private evidence in `message` and an optional subject in `metadata.subject`. If you omit the subject, new destinations use the notification title. The review shows the saved text after trimming surrounding whitespace. The inbox and publication action run in Go without a model call or implementation task. You can omit `prompt` from the Approved Inbox configuration when it connects to Publish to Channel. If you omit `category` or `priority` on that inbox, OpenVibely defaults them to `scheduled` and `2` respectively. Saving also drops unused `goal`, `agent_ref`, and `model_config_id` values from that inbox. An implementation inbox still requires a prompt and validates any agent or model you select. A Native implementation approval can only authorize its existing implementation workflow.
 
 ### Match individual replies
 
@@ -68,14 +68,15 @@ The source task calls `create_notification` once per finding. Put the suggested 
 
 | Field | Meaning |
 |---|---|
-| `platform` | Platform key as saved in Channels |
+| `platform` | Provider key, such as `telegram` |
+| `connection_id` | Exact sending connection from `send_message` with `action=list` |
 | `target_kind` | `user` or `email` for a recipient, `channel` or `chat` for a thread |
 | `target_id` | Exact recipient, channel or chat ID |
 | `thread_id` | Exact thread ID, or an empty string for a direct recipient |
 
-At creation, OpenVibely checks for one matching saved target in the project. A matching reply requires the same review and approval as fixed publishing. Check the recipient and thread against the source before approving. The link is for human inspection only. OpenVibely cannot verify that the proposed identifiers belong to the linked conversation.
+At creation, OpenVibely checks for one matching destination in the project. A matching reply requires the same review and approval as fixed publishing. Check the recipient and thread against the source before approving. The link is for human inspection only. OpenVibely cannot verify that the proposed identifiers belong to the linked conversation.
 
-Missing identifiers, ambiguous matches, account-wide posts and channels without a specific thread produce informational alerts. This also works when the project has no saved targets. Inspect the finding, use **Copy Response** and **Open Original** to reply manually, or **Dismiss** to mark it read and close it. **Open Original** appears only for a valid web link. These alerts never enter Approved Inbox, even if you add a matching target later.
+Missing identifiers, ambiguous matches, account-wide posts and channels without a specific thread produce informational alerts. This also works when the project has no configured destinations. Inspect the finding, use **Copy Response** and **Open Original** to reply manually, or **Dismiss** to mark it read and close it. **Open Original** appears only for a valid web link. These alerts never enter Approved Inbox, even if you add a matching target later.
 
 Publishing tasks restrict registered application tools that could bypass review. Other scheduled tasks use their ordinary permissions. A prompt asking for reports only does not enforce a permissions boundary.
 

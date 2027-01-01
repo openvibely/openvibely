@@ -388,7 +388,7 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 		}
 		b.evaluate(`document.querySelector('[data-node-key="publish"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination"]`)
-		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='newsletter';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
+		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='news@example.org';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
 		b.waitFor("saved outbound target", `document.querySelector('[name="node_publish_destination"]').value`, "saved-id")
 		b.waitFor("fixed target saved", `String(document.querySelector('[data-candidate-json]').value.includes('saved-id'))`, "true")
 		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination_mode"]`)
