@@ -195,15 +195,15 @@ jobs:
           files: coverage.filtered.out
           disable_search: true
 
-  ui:
-    name: UI tests (ubuntu-latest)
+  ui-logic:
+    name: UI — JavaScript Logic
     runs-on: ubuntu-latest
     env:
-      UI_COVERAGE_DIR: .
       TZ: America/New_York
 
     steps:
-      - name: Check out repo
+      - &ui-checkout
+        name: Check out repo
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - *apt-key
@@ -214,40 +214,122 @@ jobs:
       - *apt-install
       - *setup-go
 
-      - name: Validate browser test naming
+      - &ui-naming
+        name: Validate browser test naming
         id: naming
         run: scripts/check-browser-tests.sh
 
-      - name: JavaScript logic
+      - name: JavaScript Logic
         run: make test-ui-logic
 
-      # Run every level after successful setup, even if an earlier level failed.
+  ui-components:
+    name: UI — Components
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/New_York
+      UI_COVERAGE_DIR: .
+
+    steps:
+      - *ui-checkout
+      - *apt-key
+      - *apt-downloads
+      - *apt-metadata
+      - *apt-state
+      - *apt-mirror
+      - *apt-install
+      - *setup-go
+
+      - *ui-naming
+
       - name: Components
-        if: ${{ !cancelled() && steps.naming.outcome == 'success' }}
         run: make test-ui-components
 
-      - name: E2E
+      - name: Save handler coverage
         if: ${{ !cancelled() && steps.naming.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: handler-ui-components
+          path: coverage.handler-ui.components.out
+          if-no-files-found: error
+          overwrite: true
+
+  ui-e2e:
+    name: UI — E2E
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/New_York
+      UI_COVERAGE_DIR: .
+
+    steps:
+      - *ui-checkout
+      - *apt-key
+      - *apt-downloads
+      - *apt-metadata
+      - *apt-state
+      - *apt-mirror
+      - *apt-install
+      - *setup-go
+
+      - *ui-naming
+
+      - name: E2E
         run: make test-ui-e2e
 
-      - name: Performance
+      - name: Save handler coverage
         if: ${{ !cancelled() && steps.naming.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: handler-ui-e2e
+          path: coverage.handler-ui.e2e.out
+          if-no-files-found: error
+          overwrite: true
+
+  ui-performance:
+    name: UI — Performance
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/New_York
+      UI_COVERAGE_DIR: .
+
+    steps:
+      - *ui-checkout
+      - *apt-key
+      - *apt-downloads
+      - *apt-metadata
+      - *apt-state
+      - *apt-mirror
+      - *apt-install
+      - *setup-go
+
+      - *ui-naming
+
+      - name: Performance
         run: make test-ui-performance
 
-      - name: Merge and filter handler browser coverage
-        id: handler_coverage
+      - name: Save handler coverage
         if: ${{ !cancelled() && steps.naming.outcome == 'success' }}
-        run: |
-          python3 scripts/merge_ui_coverage.py "$UI_COVERAGE_DIR" > coverage.handler-ui.out
-          ./scripts/filter-coverage.sh coverage.handler-ui.out coverage.handler-ui.filtered.out
-
-      - name: Upload handler browser coverage to Codecov
-        if: ${{ !cancelled() && steps.handler_coverage.outcome == 'success' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: coverage.handler-ui.filtered.out
-          disable_search: true
+          name: handler-ui-performance
+          path: coverage.handler-ui.performance.out
+          if-no-files-found: error
+          overwrite: true
+
+  native-linux:
+    name: Native — Linux Desktop
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/New_York
+
+    steps:
+      - *ui-checkout
+      - *apt-key
+      - *apt-downloads
+      - *apt-metadata
+      - *apt-state
+      - *apt-mirror
+      - *apt-install
+      - *setup-go
 
       - name: Test native Linux caption controls and composer PNG drops
         env:
@@ -262,6 +344,32 @@ jobs:
             trap "kill $wm_pid $compositor_pid 2>/dev/null || true" EXIT
             OPENVIBELY_RUN_NATIVE_UI=1 go test -tags gtk3 ./cmd/desktop -run "^TestNativeLinux(WindowControls|ComposerPNGDrop)$" -count=1 -timeout 120s
           '
+
+  ui-coverage:
+    name: Handler browser coverage
+    needs: [ui-components, ui-e2e, ui-performance]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - *ui-checkout
+      - name: Download handler profiles
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: handler-ui-*
+          path: profiles
+          merge-multiple: true
+
+      - name: Merge and filter handler browser coverage
+        run: |
+          python3 scripts/merge_ui_coverage.py profiles > coverage.handler-ui.out
+          ./scripts/filter-coverage.sh coverage.handler-ui.out coverage.handler-ui.filtered.out
+
+      - name: Upload handler browser coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.handler-ui.filtered.out
+          disable_search: true
 
   packaged-update:
     name: Packaged update (${{ matrix.os }}, ${{ matrix.arch }})
@@ -437,7 +545,7 @@ jobs:
 
   notify-openvibely:
     name: Notify OpenVibely of main failure
-    needs: [test, ui, packaged-update]
+    needs: [test, ui-logic, ui-components, ui-e2e, ui-performance, native-linux, ui-coverage, packaged-update]
     if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -452,9 +560,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WEBHOOK_URL: ${{ secrets.OV_WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.OV_WEBHOOK_SECRET }}
-          TEST_RESULT: ${{ needs.test.result }}
-          UI_RESULT: ${{ needs.ui.result }}
-          PACKAGED_RESULT: ${{ needs.packaged-update.result }}
+          JOB_RESULTS: ${{ toJSON(needs) }}
         shell: bash
         run: |
           set -euo pipefail
@@ -489,13 +595,11 @@ jobs:
             --arg run_id "$GITHUB_RUN_ID" \
             --arg attempt "$GITHUB_RUN_ATTEMPT" \
             --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --arg test "$TEST_RESULT" \
-            --arg ui "$UI_RESULT" \
-            --arg packaged "$PACKAGED_RESULT" \
+            --argjson results "$JOB_RESULTS" \
             '{event_type: "main_ci_failed",
               title: "main CI failed @ \($sha[0:7])",
               repository: $repo, commit: $sha, run_id: $run_id, attempt: $attempt, url: $url,
-              jobs: {test: $test, ui: $ui, "packaged-update": $packaged},
+              jobs: ($results | map_values(.result)),
               failures: $failures}' | tr -d '\n' > body.json
           SIGNATURE=$(openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" < body.json | awk '{print $NF}')
           curl --fail-with-body --silent --show-error --connect-timeout 20 --max-time 60 --retry 3 --retry-all-errors \
