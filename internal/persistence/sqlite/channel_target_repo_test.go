@@ -79,7 +79,10 @@ func TestChannelPermissionDestinations(t *testing.T) {
 	require.Equal(t, targets[1:], remaining)
 	page, err = repo.ListByProjectPage(ctx, "default", 10, 0)
 	require.NoError(t, err)
-	require.Equal(t, remaining, page)
+	require.Empty(t, remaining[0].ConnectionName)
+	expected := remaining[0]
+	expected.ConnectionName = "bot2"
+	require.Equal(t, []models.ChannelTarget{expected}, page)
 	_, err = publicationTarget(ctx, db, "default", target.ID)
 	require.ErrorIs(t, err, errReviewChanged)
 	exec(`UPDATE channel_assignments SET active=1,grant_revision=2 WHERE connection_id='bot1'`)

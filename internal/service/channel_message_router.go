@@ -111,6 +111,7 @@ type ChannelMessageRouter struct {
 type ChannelTarget struct {
 	models.ConnectionWarning
 	ConnectionID   string `json:"connection_id,omitempty"`
+	ConnectionName string `json:"connection_name"`
 	ProjectID      string `json:"project_id"`
 	Platform       string `json:"platform"`
 	TargetKind     string `json:"target_kind,omitempty"`
@@ -240,7 +241,10 @@ func (r *ChannelMessageRouter) ListTargets(ctx context.Context, projectID string
 	r.annotateDestinations(ctx, stored, accounts)
 	out := make([]ChannelTarget, 0, len(stored))
 	for _, t := range stored {
-		out = append(out, ChannelTarget{ConnectionWarning: t.Warning, ConnectionID: t.ConnectionID, ProjectID: t.ProjectID, Platform: t.Platform, TargetKind: t.TargetKind, TargetID: t.TargetID, ThreadID: t.ThreadID})
+		out = append(out, ChannelTarget{
+			ConnectionWarning: t.Warning, ConnectionID: t.ConnectionID, ConnectionName: t.ConnectionName,
+			ProjectID: t.ProjectID, Platform: t.Platform, TargetKind: t.TargetKind, TargetID: t.TargetID, ThreadID: t.ThreadID,
+		})
 	}
 	page := ChannelTargetListPage{OK: true, Targets: out, Accounts: accounts, Limit: limit, Offset: offset, Returned: len(out), HasMore: hasMore}
 	if hasMore {
