@@ -43,6 +43,65 @@ func (b *simulatedBot) DeliverInstallation(_ context.Context, a channel.Action) 
 func (b *simulatedBot) DiscordDMRecipient(context.Context, string) (string, error)  { return "", nil }
 func (b *simulatedBot) DiscordThreadParent(context.Context, string) (string, error) { return "20", nil }
 
+func TestBotStaleNameEdit(t *testing.T) {
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			env := teststores.New(t)
+			db := env.ChannelConnections
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+			r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+			m := channel.NewManager(1, db)
+			defer m.Shutdown(ctx)
+			r.ConfigureConnections(db, m, db.Authorize)
+			r.OpenNative(&EmailService{}, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+			r.OpenBots(nil, nil, nil)
+			r.native.bots[provider] = func(_ context.Context, b persistence.SettingsStore) (botInstallation, error) {
+				return &simulatedBot{provider, b, nil}, nil
+			}
+			save := func(op NativeChange) error { return r.ManageNative(ctx, models.AllProjectsID, op) }
+			account := func() NativeAccount { return r.NativeAccounts(ctx, models.AllProjectsID)[0] }
+			require.NoError(t, save(NativeChange{Global: true, Provider: provider, Operation: "save", Installation: "Engineering", BotValues: map[string]string{provider + "_bot_token": "42"}}))
+			initial := account().Connection
+			edit := NativeChange{Global: true, Provider: provider, Operation: "save", ID: initial.ID, Revision: initial.Revision, OriginalName: &initial.DisplayName, Installation: "Development"}
+			require.NoError(t, save(edit))
+			require.NoError(t, save(edit), "two tabs chose the same name")
+			edit.Installation = initial.DisplayName
+			require.NoError(t, save(edit), "unchanged older form")
+			require.Equal(t, "Development", account().Connection.DisplayName)
+			edit.Installation = "Support"
+			require.ErrorIs(t, save(edit), channel.ErrConflict)
+			edit.BotValues = map[string]string{provider + "_send_responses": "false"}
+			require.ErrorIs(t, save(edit), channel.ErrConflict)
+			require.True(t, account().Bot.Responses, "conflicting edits are atomic")
+			edit.Installation = initial.DisplayName
+			require.NoError(t, save(edit))
+			saved := account()
+			require.Equal(t, "Development", saved.Connection.DisplayName)
+			require.False(t, saved.Bot.Responses)
+			require.ErrorIs(t, save(edit), channel.ErrConflict, "settings changes still advance the revision")
+
+			// Another tab renames the bot between loading and committing this edit.
+			edit.Revision = saved.Connection.Revision
+			edit.OriginalName = &saved.Connection.DisplayName
+			edit.Installation = saved.Connection.DisplayName
+			edit.BotValues[provider+"_send_responses"] = "true"
+			factory := r.native.bots[provider]
+			r.native.bots[provider] = func(ctx context.Context, b persistence.SettingsStore) (botInstallation, error) {
+				rename := saved.Connection
+				rename.DisplayName = "Operations"
+				ok, err := r.native.db.SaveBotLabels(ctx, "", rename, channel.Assignment{}, saved.Connection.DisplayName)
+				require.NoError(t, err)
+				require.True(t, ok)
+				return factory(ctx, b)
+			}
+			require.NoError(t, save(edit))
+			latest := account()
+			require.Equal(t, "Operations", latest.Connection.DisplayName)
+			require.True(t, latest.Bot.Responses)
+		})
+	}
+}
+
 func TestBotInstallations(t *testing.T) {
 	for _, provider := range []string{"slack", "discord", "telegram"} {
 		t.Run(provider, func(t *testing.T) {
@@ -296,7 +355,7 @@ func TestBotInstallations(t *testing.T) {
 			require.NoError(t, err)
 			// A policy edit during the provider lookup must abort the stale reconnect.
 			changed := false
-			err = r.native.db.ReconnectBot(ctx, project, detached, op.Assignment, sealed, func(context.Context, string, string) error {
+			err = r.native.db.SaveBot(ctx, project, detached, op.Assignment, sealed, detached.DisplayName, func(context.Context, string, string) error {
 				if !changed {
 					changed = true
 					require.NoError(t, save(nativeList("", field, destination+"3")))

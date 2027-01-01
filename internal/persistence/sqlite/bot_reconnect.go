@@ -11,6 +11,25 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
+// Renames do not advance the credential revision. Compare against the live
+// name under the write lock, including when credentials were just verified.
+func mergeBotName(ctx context.Context, q sqlExecutor, c *channel.Connection, original string) error {
+	var current string
+	err := q.QueryRowContext(ctx, `SELECT display_name FROM channel_connections WHERE id=? AND revision=? AND org_id=`+memberOrgSQL(ctx), c.ID, c.Revision).Scan(&current)
+	if err == sql.ErrNoRows {
+		return channel.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if c.DisplayName == original {
+		c.DisplayName = current
+	} else if current != original && current != c.DisplayName {
+		return channel.ErrConflict
+	}
+	return nil
+}
+
 // SaveBotLabels leaves the credential revision, lease and verified destinations
 // intact. A simultaneous project grant edit needs the normal full save instead.
 func (s *ChannelStore) SaveBotLabels(ctx context.Context, project string, c channel.Connection, a channel.Assignment, previousName string) (bool, error) {
@@ -29,10 +48,13 @@ func (s *ChannelStore) SaveBotLabels(ctx context.Context, project string, c chan
 				return nil
 			}
 		}
+		if err := mergeBotName(ctx, q, &c, previousName); err != nil {
+			return err
+		}
 		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET display_name=?,bot_username=?
-			WHERE id=? AND revision=? AND display_name=? AND provider=? AND scope=? AND account=?
+			WHERE id=? AND revision=? AND provider=? AND scope=? AND account=?
 			AND owner_kind=? AND owner_id=? AND credential_ref='channel_bots' AND legacy=0 AND org_id=`+memberOrgSQL(ctx),
-			c.DisplayName, c.BotUsername, c.ID, c.Revision, previousName, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID)); err != nil {
+			c.DisplayName, c.BotUsername, c.ID, c.Revision, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID)); err != nil {
 			return err
 		}
 		saved = true
@@ -90,10 +112,16 @@ func inheritedBotLists(ctx context.Context, q sqlExecutor, c channel.Connection,
 	return lists, rows.Err()
 }
 
-// Verify outside the SQLite writer. Publish the new credential and only the
-// successful inherited bindings together, fenced against concurrent edits.
-func (s *ChannelStore) ReconnectBot(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, validate func(context.Context, string, string) error) error {
-	if !channel.IsBot(c.Provider) || c.CredentialRef != "channel_bots" || c.Revision == 0 || validate == nil {
+// SaveBot verifies inherited bindings outside the writer on reconnect and
+// commits them with the new credential, fenced against concurrent edits.
+func (s *ChannelStore) SaveBot(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, originalName string, validate func(context.Context, string, string) error) error {
+	if !channel.IsBot(c.Provider) || c.CredentialRef != "channel_bots" {
+		return channel.ErrUnavailable
+	}
+	if validate == nil {
+		return s.saveMailbox(ctx, project, c, a, sealed, false, "", &originalName, nil)
+	}
+	if c.Revision == 0 {
 		return channel.ErrUnavailable
 	}
 	if err := s.CheckNativeOwner(ctx, project, c); err != nil {
@@ -129,7 +157,7 @@ func (s *ChannelStore) ReconnectBot(ctx context.Context, project string, c chann
 			}
 		}
 	}
-	return s.saveMailbox(ctx, project, c, a, sealed, false, "", func(q sqlExecutor) error {
+	return s.saveMailbox(ctx, project, c, a, sealed, false, "", &originalName, func(q sqlExecutor) error {
 		live, err := inheritedBotLists(ctx, q, c, project, a.Active)
 		if err != nil {
 			return err

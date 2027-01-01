@@ -305,6 +305,10 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		return err
 	}
 	v := b.values
+	originalName := c.DisplayName
+	if op.Operation == "save" && op.OriginalName != nil && strings.TrimSpace(op.Installation) != "" {
+		originalName = *op.OriginalName
+	}
 	resuming := !c.Enabled && op.Operation == "enable"
 	reconnect := c.Revision != 0 && !botFields(c, v).HasToken
 	var validate func(context.Context, string, string) error
@@ -400,7 +404,7 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		// Unchanged forms and label-only edits preserve the approval revision
 		// unless SaveBotLabels detects a project assignment change.
 		if original != nil && maps.Equal(original, effectiveBotSettings(c.Provider, v)) {
-			saved, err := n.db.SaveBotLabels(ctx, project, c, op.Assignment, before.DisplayName)
+			saved, err := n.db.SaveBotLabels(ctx, project, c, op.Assignment, originalName)
 			if err != nil {
 				return err
 			}
@@ -436,12 +440,7 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		return err
 	}
 	c.Config = string(config)
-	if validate != nil {
-		err = n.db.ReconnectBot(ctx, project, c, op.Assignment, sealed, validate)
-	} else {
-		err = n.db.SaveNative(ctx, project, c, op.Assignment, sealed, false)
-	}
-	if err != nil {
+	if err := n.db.SaveBot(ctx, project, c, op.Assignment, sealed, originalName, validate); err != nil {
 		return err
 	}
 	if !c.Enabled {

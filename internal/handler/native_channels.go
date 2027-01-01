@@ -28,6 +28,13 @@ func (h *Handler) manageNativeChannel(c echo.Context) error {
 	}
 	op := service.NativeChange{Global: true, Provider: c.FormValue("provider"), ID: c.FormValue("connection"), Revision: rev, Operation: c.FormValue("operation"), Installation: strings.TrimSpace(c.FormValue("installation"))}
 	if channel.IsBot(op.Provider) {
+		if op.ID != "" && (op.Operation == "save" || op.Operation == "oauth") {
+			if !c.Request().PostForm.Has("original_name") {
+				return echo.NewHTTPError(http.StatusConflict, "Connection changed. Refresh and try again.")
+			}
+			original := c.Request().PostForm.Get("original_name")
+			op.OriginalName = &original
+		}
 		v := map[string]string{op.Provider + "_send_responses": strconv.FormatBool(c.FormValue(op.Provider+"_send_responses") == "true")}
 		op.BotValues = v
 		switch op.Provider {
