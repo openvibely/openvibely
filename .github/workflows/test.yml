@@ -284,37 +284,6 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  ui-performance:
-    name: UI — Performance
-    runs-on: ubuntu-latest
-    env:
-      TZ: America/New_York
-      UI_COVERAGE_DIR: .
-
-    steps:
-      - *ui-checkout
-      - *apt-key
-      - *apt-downloads
-      - *apt-metadata
-      - *apt-state
-      - *apt-mirror
-      - *apt-install
-      - *setup-go
-
-      - *ui-naming
-
-      - name: Performance
-        run: make test-ui-performance
-
-      - name: Save handler coverage
-        if: ${{ !cancelled() && steps.naming.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: handler-ui-performance
-          path: coverage.handler-ui.performance.out
-          if-no-files-found: error
-          overwrite: true
-
   native-linux:
     name: Native — Linux Desktop
     runs-on: ubuntu-latest
@@ -347,7 +316,7 @@ jobs:
 
   ui-coverage:
     name: Handler browser coverage
-    needs: [ui-components, ui-e2e, ui-performance]
+    needs: [ui-components, ui-e2e]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -361,7 +330,7 @@ jobs:
 
       - name: Merge and filter handler browser coverage
         run: |
-          python3 scripts/merge_ui_coverage.py profiles > coverage.handler-ui.out
+          python3 scripts/merge_ui_coverage.py profiles --ci > coverage.handler-ui.out
           ./scripts/filter-coverage.sh coverage.handler-ui.out coverage.handler-ui.filtered.out
 
       - name: Upload handler browser coverage to Codecov
@@ -545,7 +514,7 @@ jobs:
 
   notify-openvibely:
     name: Notify OpenVibely of main failure
-    needs: [test, ui-logic, ui-components, ui-e2e, ui-performance, native-linux, ui-coverage, packaged-update]
+    needs: [test, ui-logic, ui-components, ui-e2e, native-linux, ui-coverage, packaged-update]
     if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

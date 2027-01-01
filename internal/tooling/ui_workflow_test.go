@@ -29,13 +29,15 @@ func TestUIWorkflowRouting(t *testing.T) {
 	}
 	jobs := workflow.Jobs
 	levels := map[string]string{
-		"ui-logic":       "UI — JavaScript Logic",
-		"ui-components":  "UI — Components",
-		"ui-e2e":         "UI — E2E",
-		"ui-performance": "UI — Performance",
+		"ui-logic":      "UI — JavaScript Logic",
+		"ui-components": "UI — Components",
+		"ui-e2e":        "UI — E2E",
+	}
+	if _, ok := jobs["ui-performance"]; ok {
+		t.Error("UI performance tests run locally only")
 	}
 	nativeSteps := 0
-	producers := []string{"ui-components", "ui-e2e", "ui-performance"}
+	producers := []string{"ui-components", "ui-e2e"}
 	notify := jobs["notify-openvibely"]
 	if len(notify.Needs) != len(jobs)-1 || !strings.Contains(notify.If, "failure()") ||
 		!strings.Contains(source, "JOB_RESULTS: ${{ toJSON(needs) }}") ||
@@ -85,7 +87,7 @@ func TestUIWorkflowRouting(t *testing.T) {
 	}
 	coverage := jobs["ui-coverage"]
 	if !slices.Equal(coverage.Needs, producers) || coverage.If != "${{ !cancelled() }}" {
-		t.Fatal("coverage must collect all three profiles even after test failures")
+		t.Fatal("coverage must collect both profiles even after test failures")
 	}
 	for _, id := range producers {
 		level := strings.TrimPrefix(id, "ui-")
@@ -127,7 +129,7 @@ func TestUIWorkflowRouting(t *testing.T) {
 	}
 	want := []string{
 		"download",
-		"python3 scripts/merge_ui_coverage.py profiles > coverage.handler-ui.out",
+		"python3 scripts/merge_ui_coverage.py profiles --ci > coverage.handler-ui.out",
 		"./scripts/filter-coverage.sh coverage.handler-ui.out coverage.handler-ui.filtered.out",
 		"coverage.handler-ui.filtered.out",
 	}
