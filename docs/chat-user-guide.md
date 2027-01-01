@@ -119,7 +119,7 @@ Send "standup moved to 10" to slack:C0123ABC.
 Message telegram:-1001234567890:42 that the backup completed.
 ```
 
-Specify the destination ID or email address. If several accounts can reach it, specify the sending account too. Ask Chat to list available destinations if you are unsure.
+Specify the destination ID or email address. If several accounts can reach it, specify the sending account too. Ask Chat to list available destinations and sending accounts if you are unsure. With **Allow all**, Chat can identify an account by name even when its access list is empty. You still need to provide the destination ID or address.
 
 ## Chat History
 

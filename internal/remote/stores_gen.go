@@ -294,10 +294,11 @@ var paramNames = map[string]map[string][]string{
 		"SetAutomationLifecycle":                       {"projectID", "automationID", "state"},
 	},
 	"ChannelTargets": {
-		"ListByProject":      {"projectID"},
-		"ListByProjectPage":  {"projectID", "limit", "offset"},
-		"RecordSend":         {"send"},
-		"SummarizeByProject": {"projectID"},
+		"ListAllowAllAccounts": {"projectID", "limit", "offset"},
+		"ListByProject":        {"projectID"},
+		"ListByProjectPage":    {"projectID", "limit", "offset"},
+		"RecordSend":           {"send"},
+		"SummarizeByProject":   {"projectID"},
 	},
 	"ChatAttachments": {
 		"CleanupOrphanedFiles": {"uploadsDir"},
@@ -2498,6 +2499,13 @@ type ChannelTargetStore struct {
 }
 
 func (s *ChannelTargetStore) Local() persistence.ChannelTargetStore { return s.local }
+
+func (s *ChannelTargetStore) ListAllowAllAccounts(ctx context.Context, a1 string, a2 int, a3 int) (r0 []models.ChannelSendingAccount, r1 error) {
+	if s.r.Remote(ctx, "ChannelTargets", "ListAllowAllAccounts", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.ListAllowAllAccounts(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ListAllowAllAccounts(ctx, a1, a2, a3)
+}
 
 func (s *ChannelTargetStore) ListByProject(ctx context.Context, a1 string) (r0 []models.ChannelTarget, r1 error) {
 	if s.r.Remote(ctx, "ChannelTargets", "ListByProject", []any{a1}, func() []any { r0, r1 = s.local.ListByProject(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
