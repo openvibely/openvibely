@@ -454,13 +454,15 @@ func (r *ChannelMessageRouter) dispatchDelivery(ctx context.Context, a channel.A
 	return r.sendBound(ctx, a, renew)
 }
 
+const defaultDeliveryRetryDelay = time.Minute
+
 func deliveryRetryDue(now time.Time, result channel.Result) time.Time {
 	if result.OK || result.Blocked || !result.SafeToRetry || result.MessageID != "" {
 		return time.Time{}
 	}
 	delay := result.RetryAfter
 	if delay <= 0 {
-		delay = time.Minute
+		delay = defaultDeliveryRetryDelay
 	}
 	// SQLite stores whole seconds. Round up so the provider window has elapsed.
 	due := now.Add(delay)
