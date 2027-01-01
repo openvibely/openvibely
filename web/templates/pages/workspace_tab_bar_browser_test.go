@@ -1048,6 +1048,12 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			require.Equal(t, "true", b.evaluate(`String(openVibelyTaskTabs.snapshot().selected==='task:left' && originalPanes.every(p=>p.offsetWidth>0) &&
 				openVibelyTaskWorkspaces.current()===taskWorkspaceFor(originalPanes.find(p=>p.dataset.taskId==='right')) &&
 				new URLSearchParams(location.search).get('project_id')==='`+currentProject+`')`))
+			// Opening a link in a new tab uses its href without running click handlers.
+			require.Equal(t, "true", b.evaluate(`originalPanes.every(p => {
+				const link = p.querySelector('[id^=task-back-btn]');
+				const rail = document.querySelector('a[data-nav-base="/tasks"]');
+				return link.href === rail.href && link.getAttribute('hx-get') === rail.getAttribute('hx-get');
+			}).toString()`))
 			b.click(`[data-task-pane][data-task-id=right] [id^=task-back-btn]`)
 			b.waitFor("Tasks breadcrumb opens the board", `String(!!document.querySelector('[data-project-page]') && !location.search.includes('workspace_tab'))`, "true")
 			require.Equal(t, currentProject, b.evaluate(`new URLSearchParams(location.search).get('project_id')`))
