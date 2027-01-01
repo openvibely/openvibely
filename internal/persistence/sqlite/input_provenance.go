@@ -18,7 +18,10 @@ func requireInputProvenance(ctx context.Context, tx sqlExecutor, inputID string)
 		return err
 	} else if channel.IsBot(o.Provider) && o.Assignment != 0 && managedBotOrigin(ctx, tx, o) {
 		var valid bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE id=? AND project_id=? AND channel_connection_id=? AND (source=? OR retry_source_execution_id<>'') AND author_user_id=?)`, inputID, o.Project, o.ConnectionID, o.Provider, o.Principal).Scan(&valid); err != nil || !valid {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE id=? AND project_id=? AND channel_connection_id=? AND (source=? OR retry_source_execution_id<>'') AND author_user_id=?)`, inputID, o.Project, o.ConnectionID, o.Provider, o.Principal).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
 			return persistence.ErrProjectDenied
 		}
 		if err := requireBotDelegation(ctx, tx, o); err != nil {

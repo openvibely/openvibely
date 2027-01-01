@@ -1009,8 +1009,11 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	email, bound := persistence.FollowupOrigin(ctx)
 	botBound := bound && channel.IsBot(email.Provider) && email.Assignment != 0 && managedBotOrigin(ctx, exec, email)
 	if botBound {
-		if email.Project != t.ProjectID || requireBotDelegation(ctx, exec, email) != nil {
+		if email.Project != t.ProjectID {
 			return persistence.ErrProjectDenied
+		}
+		if err := requireBotDelegation(ctx, exec, email); err != nil {
+			return err
 		}
 		t.CreatedVia = email.Provider
 	}

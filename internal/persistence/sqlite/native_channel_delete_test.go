@@ -103,6 +103,32 @@ func TestNativeChannelDeleteRevokesQueuedBotWork(t *testing.T) {
 			require.NoError(t, inputs.ClaimQueuedForTaskExecution(ctx, first, run))
 			identities := NewRunIdentityRepo(db)
 			require.NoError(t, identities.CheckExecutionGoal(ctx, run.ID, run.TaskID))
+			for _, table := range []string{"channel_assignments", "channel_permissions", "thread_inputs"} {
+				t.Run(table+" unavailable", func(t *testing.T) {
+					// Keep the saved sender readable while the live permission check fails.
+					_, err := db.ExecContext(ctx, `CREATE TEMP TABLE `+table+` (id TEXT)`)
+					require.NoError(t, err)
+					t.Cleanup(func() {
+						_, err := db.ExecContext(ctx, `DROP TABLE temp.`+table)
+						require.NoError(t, err)
+					})
+					checkFailure := func(cause error) {
+						t.Helper()
+						require.Error(t, cause)
+						status, message := persistence.AccessErrorOutcome(cause)
+						require.Equal(t, models.ExecFailed, status)
+						require.Equal(t, "Could not verify execution permissions", message)
+					}
+					checkFailure(requireInputProvenance(ctx, db, pending))
+					if table != "thread_inputs" {
+						checkFailure(identities.CheckExecutionGoal(ctx, run.ID, run.TaskID))
+						task := &models.Task{ProjectID: o.Project, Title: "Bot task"}
+						checkFailure(NewTaskRepo(db, nil).Create(persistence.WithFollowupOrigin(ctx, o), task))
+					}
+				})
+			}
+			require.NoError(t, identities.CheckExecutionGoal(ctx, run.ID, run.TaskID))
+			require.NoError(t, requireInputProvenance(ctx, db, pending))
 			require.NoError(t, store.RemoveNativeChannels(ctx, o.Project, []channel.Connection{c}, nil, nil, false))
 			t.Run("execution", func(t *testing.T) {
 				require.ErrorIs(t, identities.CheckExecutionGoal(ctx, run.ID, run.TaskID), persistence.ErrProjectDenied)
