@@ -46,6 +46,14 @@ func TestBrowserFunctional_TaskListGoalEventsAndSearch(t *testing.T) {
 		b.waitFor("initial completed icon", state, "completed")
 		b.waitFor("web toggle centered above icon rail", `(()=>{const root=document.documentElement; if(root.dataset.openvibelyRuntime!=='web')return 'wrong runtime';const toggle=document.getElementById('task-list-toggle').getBoundingClientRect();const rail=parseFloat(getComputedStyle(root).getPropertyValue('--rail-width'));return String(Math.abs(toggle.left+toggle.width/2-rail/2)<1)})()`, "true")
 		b.waitFor("web header actions stay inside task list", `(()=>{const panel=document.getElementById('task-list-panel').getBoundingClientRect();const actions=document.querySelector('#task-list-header .task-list-actions').getBoundingClientRect();return String(actions.right<=panel.right && actions.left>panel.left)})()`, "true")
+		b.evaluate(`window.previousLayout = document.documentElement.dataset.layout; document.documentElement.dataset.layout = 'unified'; 'ok'`)
+		b.waitFor("unified divider fades like the resize handle without a solid border", `(() => {
+			const panel = document.getElementById('task-list-panel');
+			const line = getComputedStyle(panel, '::after');
+			const handle = getComputedStyle(document.getElementById('task-list-divider'), '::after');
+			return String(getComputedStyle(panel).borderRightWidth === '0px' && line.width === '1px' &&
+				line.pointerEvents === 'none' && line.maskImage === handle.maskImage && line.maskImage.includes('82%'));
+		})()`, "true")
 		b.click("#task-list-divider")
 		b.waitFor("task list resize line fades below the project tabs", `(() => {
 			const handle = document.getElementById('task-list-divider');
@@ -54,6 +62,9 @@ func TestBrowserFunctional_TaskListGoalEventsAndSearch(t *testing.T) {
 			return String(handle.getBoundingClientRect().top === document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom &&
 				line.width === '1px' && halo.width === '6px' && line.maskImage.includes('18%') && line.maskImage.includes('82%') && halo.maskImage === line.maskImage);
 		})()`, "true")
+		b.evaluate(`document.documentElement.dataset.layout = 'floating'; 'ok'`)
+		b.waitFor("floating list has no resting divider", `getComputedStyle(document.getElementById('task-list-panel'), '::after').content`, "none")
+		b.evaluate(`document.documentElement.dataset.layout = window.previousLayout; 'ok'`)
 		b.click("#task-list-toggle")
 		b.waitFor("collapsed web detached tabs clear New task", `(()=>{const tab=document.querySelector('.desktop-project-tab').getBoundingClientRect();const add=document.getElementById('task-list-new').getBoundingClientRect();return String(document.documentElement.classList.contains('task-list-collapsed') && add.width > 0 && tab.left >= add.right)})()`, "true")
 		b.click("#task-list-toggle")

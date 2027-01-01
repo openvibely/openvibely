@@ -3814,7 +3814,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				}
 				html[data-shell-frame] #task-list-panel { padding: 8px 8px 0; background-color: var(--shell-rail); }
 				html[data-shell-frame] #main-content { margin: 0 !important; border-radius: var(--shell-page-radius) 0 0 0; }
-				html[data-shell-frame][data-layout="unified"] #task-list-panel { border-right: 1px solid var(--shell-divider); border-image: linear-gradient(transparent, var(--shell-divider) 18%, var(--shell-divider) 82%, transparent) 1; border-radius: var(--shell-page-radius) 0 0 0; }
+				/* Reserve the divider pixel in the gutter and fade only the line, like the resize handle. */
+				html[data-shell-frame][data-layout="unified"] #task-list-panel { padding-right: 9px; border-radius: var(--shell-page-radius) 0 0 0; }
+				html[data-shell-frame][data-layout="unified"] #task-list-panel::after {
+					content: ""; position: absolute; inset: 0 0 0 auto; width: 1px; pointer-events: none;
+					background: var(--shell-divider); -webkit-mask-image: var(--task-divider-mask); mask-image: var(--task-divider-mask);
+				}
 				html[data-shell-frame][data-layout="unified"]:not(.task-list-collapsed) #main-content { border-radius: 0; }
 				html[data-shell-frame][data-layout="floating"] #task-list-panel { margin-right: var(--shell-gap); border-radius: var(--shell-page-radius) var(--shell-page-radius) 0 0; }
 				html[data-shell-frame] .sidebar-aside { margin-bottom: 0; height: calc(100dvh - var(--project-titlebar-height, 54px)) !important; }
