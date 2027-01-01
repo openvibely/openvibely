@@ -1189,7 +1189,7 @@ func TestSwarmChildShowsParentTitleAndStatus(t *testing.T) {
 	if err := SwarmWorkflowSection(&child).Render(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`class="inspector-summary"`, ">Release Planning</span>", "Swarm parent · In progress", `class="inspector-chevron"`} {
+	for _, want := range []string{`class="inspector-summary"`, ">Release Planning</ov-task-title>", "Swarm parent · In progress", `class="inspector-chevron"`} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %s in parent link: %s", want, out.String())
 		}
