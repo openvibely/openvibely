@@ -568,8 +568,9 @@ func (r *ChannelMessageRouter) auditAndReturn(ctx context.Context, projectID, pl
 	}
 	if result.Target == "" && platform != "" && targetID != "" {
 		prefix := platform
-		// Discord uses numeric IDs for both channels and users. Preserve the kind for follow-up sends.
-		if platform == "discord" && (targetKind == "channel" || targetKind == "user") {
+		// Preserve the explicit kind required to reuse Discord destinations and X DMs.
+		if (platform == "discord" && (targetKind == "channel" || targetKind == "user")) ||
+			(platform == "x" && targetKind == "user") {
 			prefix += ":" + targetKind
 		}
 		result.Target = formatResolvedMessageTarget(prefix, targetID, threadID)
