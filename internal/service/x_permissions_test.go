@@ -82,6 +82,15 @@ func TestListChannelsXAllowAllRequiresConsentScopesAndDMOptIn(t *testing.T) {
 		require.NoError(t, err)
 		require.Zero(t, summary.Total)
 		require.Equal(t, tc.kinds, summary.ByPlatform["x"].AllowAllKinds, tc.config)
+		page, err := x.router.ListTargets(ctx, p.ID, 10, 0)
+		require.NoError(t, err)
+		if len(tc.kinds) == 0 {
+			require.Empty(t, page.Accounts)
+		} else {
+			require.Len(t, page.Accounts, 1)
+			require.Equal(t, g.C.ID, page.Accounts[0].ConnectionID)
+			require.Equal(t, tc.kinds, page.Accounts[0].AllowAllKinds)
+		}
 	}
 }
 
@@ -746,6 +755,7 @@ func TestXConnectionWarningsForChatAndPublishing(t *testing.T) {
 		require.NoError(t, x.db.RecordMember(ctx, o, field, channel.Member{ID: id}, false))
 	}
 	nativePolicy(t, ctx, x.db, p.ID, "x", nativeMode("actions.send", "allow"), nativeMode("actions.dm", "ask"), nativeList("", "outbound.user", "77"), nativeList("", "outbound.account", "me"))
+	nativePolicy(t, ctx, x.db, p.ID, "x", nativeMode("outbound.account", "all"))
 	picker, err := env.ChannelTargets.ListByProject(ctx, p.ID)
 	require.NoError(t, err)
 	require.Len(t, picker, 1)
@@ -754,6 +764,8 @@ func TestXConnectionWarningsForChatAndPublishing(t *testing.T) {
 		out, err := ExecuteSendMessageTool(ctx, x.router, p.ID, []byte(`{"action":"list"}`))
 		require.NoError(t, err)
 		page := decodeChannelTargetListPage(t, out)
+		require.Len(t, page.Accounts, 1)
+		require.Equal(t, account, page.Accounts[0].ConnectionWarning)
 		require.Len(t, page.Targets, 2)
 		require.Equal(t, account, page.Targets[0].ConnectionWarning)
 		require.Equal(t, dm, page.Targets[1].ConnectionWarning)

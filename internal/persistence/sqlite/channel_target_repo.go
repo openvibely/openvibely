@@ -25,10 +25,7 @@ func (r *ChannelTargetRepo) SummarizeByProject(ctx context.Context, projectID st
       SELECT platform,target_kind,target_id,0 AS allow_all FROM permitted
       UNION ALL
       -- A permission without a listed address must not increase the target count.
-      SELECT platform,target_kind,NULL,1 FROM eligible
-      WHERE coalesce(nullif(json_extract(overrides,'$."outbound.'||target_kind||'".mode'),''),
-                     json_extract(defaults,'$."outbound.'||target_kind||'".mode'))='all'
-      AND (platform<>'x' OR target_kind<>'user' OR json_array_length(x_config,'$.DMOptIn')>0)
+      SELECT platform,target_kind,NULL,1 FROM allow_all
     ) GROUP BY platform, target_kind ORDER BY platform, target_kind`, projectID)
 	if err != nil {
 		return out, fmt.Errorf("summarize channel targets: %w", err)
@@ -82,7 +79,7 @@ func outboundDestinationsSQL(ctx context.Context, project string, includeXDM boo
 	}
 	p, _ := models.PrincipalFromContext(ctx)
 	return `WITH accounts AS (
-   SELECT a.project_id,c.id AS connection_id,c.provider AS platform,c.revision,a.grant_revision,
+   SELECT a.project_id,c.id AS connection_id,c.provider AS platform,c.display_name,c.revision,a.grant_revision,
           CASE WHEN c.credential_ref='x_grants' THEN c.config END AS x_config,
           json_extract(r.rules,'$.""') AS defaults, own.value AS overrides
    FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
@@ -107,6 +104,11 @@ func outboundDestinationsSQL(ctx context.Context, project string, includeXDM boo
      WHEN 'user' THEN EXISTS (SELECT 1 FROM json_each(a.x_config,'$.Scopes') WHERE value='dm.read')
                   AND EXISTS (SELECT 1 FROM json_each(a.x_config,'$.Scopes') WHERE value='dm.write')
    END)
+ ), allow_all AS (
+   SELECT connection_id,platform,display_name,target_kind FROM eligible
+   WHERE coalesce(nullif(json_extract(overrides,'$."outbound.'||target_kind||'".mode'),''),
+                  json_extract(defaults,'$."outbound.'||target_kind||'".mode'))='all'
+   AND (platform<>'x' OR target_kind<>'user' OR json_array_length(x_config,'$.DMOptIn')>0)
  ), members AS (
    SELECT a.*,json_extract(m.value,'$.id') AS address
    FROM eligible a
@@ -157,6 +159,32 @@ func (r *ChannelTargetRepo) ListByProjectPage(ctx context.Context, projectID str
 		return []models.ChannelTarget{}, nil
 	}
 	return permissionDestinations(ctx, r.db, projectID, true, limit, max(offset, 0))
+}
+
+// ListAllowAllAccounts pages senders independently of their listed destinations.
+func (r *ChannelTargetRepo) ListAllowAllAccounts(ctx context.Context, projectID string, limit, offset int) ([]models.ChannelSendingAccount, error) {
+	accounts := []models.ChannelSendingAccount{}
+	if limit <= 0 {
+		return accounts, nil
+	}
+	rows, err := r.db.QueryContext(ctx, outboundDestinationsSQL(ctx, projectID, true)+`
+ SELECT connection_id,platform,display_name,group_concat(target_kind ORDER BY target_kind)
+ FROM allow_all GROUP BY platform,connection_id,display_name
+ ORDER BY platform,connection_id LIMIT ? OFFSET ?`, projectID, limit, max(offset, 0))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var account models.ChannelSendingAccount
+		var kinds string
+		if err := rows.Scan(&account.ConnectionID, &account.Platform, &account.Name, &kinds); err != nil {
+			return nil, err
+		}
+		account.AllowAllKinds = strings.Split(kinds, ",")
+		accounts = append(accounts, account)
+	}
+	return accounts, rows.Err()
 }
 
 func (r *ChannelTargetRepo) RecordSend(ctx context.Context, send models.ChannelMessageSend) error {

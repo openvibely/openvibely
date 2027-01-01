@@ -573,3 +573,72 @@ func TestBotConnectionAuthenticationAlerts(t *testing.T) {
 		})
 	}
 }
+
+func TestSendMessageListAllowAllBots(t *testing.T) {
+	for _, provider := range []string{"slack", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			env := teststores.New(t)
+			db := env.ChannelConnections
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+			const project = "default"
+			m := channel.NewManager(2, db)
+			defer m.Shutdown(ctx)
+			r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+			r.ConfigureConnections(db, m, db.Authorize)
+			r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
+			r.OpenNative(&EmailService{}, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+			r.OpenBots(nil, nil, nil)
+			sent := make(chan channel.Action, 2)
+			r.native.bots[provider] = func(_ context.Context, b persistence.SettingsStore) (botInstallation, error) {
+				return &simulatedBot{provider, b, sent}, nil
+			}
+			for name, token := range map[string]string{"Engineering": "111", "Support": "222"} {
+				require.NoError(t, r.ManageNative(ctx, project, NativeChange{Provider: provider, Operation: "save", Installation: name, Assignment: channel.Assignment{Active: true}, BotValues: map[string]string{provider + "_bot_token": token}}))
+			}
+			kind := models.DefaultChannelTargetKind(provider)
+			nativePolicy(t, ctx, db, project, provider, nativeMode("actions.send", "allow"), nativeMode("outbound."+kind, "all"))
+			list := func(input string) ChannelTargetListPage {
+				t.Helper()
+				out, err := ExecuteSendMessageTool(ctx, r, project, []byte(input))
+				require.NoError(t, err)
+				page := decodeChannelTargetListPage(t, out)
+				require.True(t, page.OK)
+				require.Empty(t, page.Targets)
+				require.Zero(t, page.Returned)
+				return page
+			}
+			first := list(`{"action":"list","limit":1}`)
+			require.True(t, first.HasMore)
+			require.NotNil(t, first.NextOffset)
+			require.Equal(t, 1, *first.NextOffset)
+			second := list(`{"action":"list","limit":1,"offset":1}`)
+			require.False(t, second.HasMore)
+			ids := map[string]string{}
+			for _, page := range []ChannelTargetListPage{first, second} {
+				require.Len(t, page.Accounts, 1)
+				a := page.Accounts[0]
+				require.Equal(t, provider, a.Platform)
+				require.Equal(t, []string{kind}, a.AllowAllKinds)
+				require.Eventually(t, func() bool { return m.Status(a.ConnectionID, 0).State == "ready" }, 3*time.Second, 5*time.Millisecond)
+				ids[a.Name] = a.ConnectionID
+			}
+			require.Contains(t, ids, "Engineering")
+			require.Contains(t, ids, "Support")
+			req := SendMessageRequest{Target: map[string]string{"slack": "slack:C12345678", "telegram": "telegram:-1001234567890"}[provider], Message: "Deployment completed"}
+			require.False(t, r.Send(ctx, project, req).OK, "ambiguous sends must still require a connection")
+			req.ConnectionID = ids["Engineering"]
+			require.True(t, r.Send(ctx, project, req).OK)
+			require.Len(t, sent, 1)
+			require.Equal(t, req.ConnectionID, (<-sent).Origin.ConnectionID)
+
+			nativePolicy(t, ctx, db, project, provider, nativeMode("actions.send", "ask"), channel.Edit{IDs: []string{ids["Support"]}, Field: "outbound." + kind, Op: "mode", Mode: "list"})
+			page := list(`{"action":"list"}`)
+			require.Len(t, page.Accounts, 1)
+			require.Equal(t, req.ConnectionID, page.Accounts[0].ConnectionID)
+			require.Equal(t, channel.ErrReview.Error(), r.Send(ctx, project, req).Error)
+			require.Empty(t, sent)
+			require.NoError(t, db.Assign(ctx, project, req.ConnectionID, false, false, 1))
+			require.Empty(t, list(`{"action":"list"}`).Accounts)
+		})
+	}
+}

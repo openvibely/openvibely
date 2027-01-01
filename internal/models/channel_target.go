@@ -77,6 +77,15 @@ func ParseTelegramThreadID(threadID string) (int, error) {
 	return id, nil
 }
 
+// ChannelSendingAccount identifies a sender even when no addresses are listed.
+type ChannelSendingAccount struct {
+	ConnectionWarning
+	ConnectionID  string   `json:"connection_id"`
+	Platform      string   `json:"platform"`
+	Name          string   `json:"name"`
+	AllowAllKinds []string `json:"allow_all_kinds"`
+}
+
 // ChannelTarget is an outbound destination on a project connection.
 type ChannelTarget struct {
 	// Presentation only. Runtime health must never change a publication or approval snapshot.

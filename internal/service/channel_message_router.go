@@ -43,6 +43,7 @@ const (
 type channelTargetStore interface {
 	ListByProject(ctx context.Context, projectID string) ([]models.ChannelTarget, error)
 	ListByProjectPage(ctx context.Context, projectID string, limit, offset int) ([]models.ChannelTarget, error)
+	ListAllowAllAccounts(ctx context.Context, projectID string, limit, offset int) ([]models.ChannelSendingAccount, error)
 	RecordSend(ctx context.Context, send models.ChannelMessageSend) error
 }
 
@@ -131,14 +132,16 @@ type SendMessageRequest struct {
 	Offset       int    `json:"offset,omitempty"`
 }
 
+// Targets and Accounts use the same limit and offset. Returned counts targets only.
 type ChannelTargetListPage struct {
-	OK         bool            `json:"ok"`
-	Targets    []ChannelTarget `json:"targets"`
-	Limit      int             `json:"limit"`
-	Offset     int             `json:"offset"`
-	Returned   int             `json:"returned"`
-	HasMore    bool            `json:"has_more"`
-	NextOffset *int            `json:"next_offset,omitempty"`
+	OK         bool                           `json:"ok"`
+	Targets    []ChannelTarget                `json:"targets"`
+	Accounts   []models.ChannelSendingAccount `json:"accounts"`
+	Limit      int                            `json:"limit"`
+	Offset     int                            `json:"offset"`
+	Returned   int                            `json:"returned"`
+	HasMore    bool                           `json:"has_more"`
+	NextOffset *int                           `json:"next_offset,omitempty"`
 }
 
 type SendMessageResult struct {
@@ -227,18 +230,21 @@ func (r *ChannelMessageRouter) ListTargets(ctx context.Context, projectID string
 	if err != nil {
 		return ChannelTargetListPage{}, err
 	}
-	hasMore := len(stored) > limit
-	if hasMore {
-		stored = stored[:limit]
+	accounts, err := r.targets.ListAllowAllAccounts(ctx, projectID, limit+1, offset)
+	if err != nil {
+		return ChannelTargetListPage{}, err
 	}
-	r.AnnotateDestinations(ctx, stored)
+	hasMore := len(stored) > limit || len(accounts) > limit
+	stored = stored[:min(limit, len(stored))]
+	accounts = accounts[:min(limit, len(accounts))]
+	r.annotateDestinations(ctx, stored, accounts)
 	out := make([]ChannelTarget, 0, len(stored))
 	for _, t := range stored {
 		out = append(out, ChannelTarget{ConnectionWarning: t.Warning, ConnectionID: t.ConnectionID, ProjectID: t.ProjectID, Platform: t.Platform, TargetKind: t.TargetKind, TargetID: t.TargetID, ThreadID: t.ThreadID})
 	}
-	page := ChannelTargetListPage{OK: true, Targets: out, Limit: limit, Offset: offset, Returned: len(out), HasMore: hasMore}
+	page := ChannelTargetListPage{OK: true, Targets: out, Accounts: accounts, Limit: limit, Offset: offset, Returned: len(out), HasMore: hasMore}
 	if hasMore {
-		next := offset + len(out)
+		next := offset + limit
 		page.NextOffset = &next
 	}
 	return page, nil
