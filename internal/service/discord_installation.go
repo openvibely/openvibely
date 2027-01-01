@@ -470,7 +470,13 @@ func (s *DiscordService) DeliverInstallation(ctx context.Context, a channel.Acti
 		}
 		return channel.ErrUnavailable
 	}
-	for i, chunk := range splitDiscordMessage(a.Body) {
+	chunks := splitDiscordMessage(a.Body)
+	start := a.Progress.NextPart
+	if start < 0 || start >= len(chunks) {
+		return channel.ErrUnavailable
+	}
+	for i := start; i < len(chunks); i++ {
+		chunk := chunks[i]
 		if ctx.Err() != nil || s.discordSession() != sess {
 			if i == 0 {
 				return channel.ErrUnavailable
@@ -484,11 +490,14 @@ func (s *DiscordService) DeliverInstallation(ctx context.Context, a channel.Acti
 			sent, err = sess.ChannelMessageSend(dest, chunk, discordgo.WithContext(ctx))
 		}
 		if err != nil || sent == nil || !discordID(sent.ID) {
+			if retry, ok := discordReadError(err).(channel.RetryAfter); ok {
+				if i > 0 {
+					return partialBotLimit{nextPart: i, delay: retry.Delay}
+				}
+				return retry
+			}
 			if i == 0 && err != nil {
 				var rejection *discordgo.RESTError
-				if retry := discordReadError(err); retry != channel.ErrUnavailable {
-					return retry
-				}
 				if errors.As(err, &rejection) && rejection.Response != nil && rejection.Response.StatusCode >= 400 && rejection.Response.StatusCode < 500 {
 					return channel.ErrUnavailable
 				}

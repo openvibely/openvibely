@@ -186,6 +186,10 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 		if a.ReviewedMedia != nil && (reviewID == "" || len(a.Media) != 1 || attachment.ReviewDigest(a.ReviewedMedia) != a.Media[0]) {
 			return channel.ErrUnavailable
 		}
+		// A new approval for the full message would replay its delivered prefix.
+		if a.Progress.NextPart > 0 && decision == channel.ErrReview && reviewID == "" {
+			return channel.ErrUnavailable
+		}
 		if decision == channel.ErrReview && o.Provider == "x" && a.Operation == "media" && reviewID == "" {
 			if len(a.Media) != 1 {
 				return channel.ErrUnavailable

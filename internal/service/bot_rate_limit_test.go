@@ -137,5 +137,7 @@ func TestBotRateLimitAfterPartialDelivery(t *testing.T) {
 	require.Len(t, f.posts, 1)
 	require.False(t, result.OK)
 	require.False(t, result.SafeToRetry)
-	require.Zero(t, deliveryRetryDue(time.Now(), result))
+	require.Equal(t, 1, result.NextPart)
+	require.Equal(t, time.Minute, result.RetryAfter)
+	require.False(t, deliveryRetryDue(time.Now(), result).IsZero())
 }

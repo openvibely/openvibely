@@ -228,6 +228,10 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 				TargetID: t.TargetID, ThreadID: t.ThreadID,
 			}
 			result = router.WithAuditContext("automation", p.ApprovedBy).SendDirectTarget(persistence.WithPublication(ctx, a), project, target, SendMessageRequest{Message: a.Body, Subject: p.Subject})
+			if result.Queued {
+				// A throttled multipart send keeps this claim until the queue finishes.
+				continue
+			}
 			if !result.OK {
 				if result.SafeToRetry && result.MessageID == "" {
 					problem = "Nothing was sent. Check channel configuration and message requirements before retrying. Changes to the message or account require a fresh review."

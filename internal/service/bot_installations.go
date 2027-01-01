@@ -239,8 +239,21 @@ func (b *botRuntime) DiscordDMRecipient(ctx context.Context, id string) (string,
 func (b *botRuntime) DiscordThreadParent(ctx context.Context, id string) (string, error) {
 	return b.botInstallation.(channel.DiscordThreadResolver).DiscordThreadParent(ctx, id)
 }
+
+// A partial rejection must not match RetryAfter. Only the queue can resume it.
+type partialBotLimit struct {
+	nextPart int
+	delay    time.Duration
+}
+
+func (partialBotLimit) Error() string { return "rate limited after partial delivery" }
+
 func (b *botRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 	err := b.DeliverInstallation(ctx, a)
+	var partial partialBotLimit
+	if errors.As(err, &partial) {
+		return channel.Result{NextPart: partial.nextPart, RetryAfter: partial.delay}
+	}
 	var retry channel.RetryAfter
 	if errors.As(err, &retry) {
 		return channel.Result{SafeToRetry: true, RetryAfter: retry.Delay}

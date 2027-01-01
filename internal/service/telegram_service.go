@@ -2096,12 +2096,12 @@ func (s *TelegramService) sendMessage(ctx context.Context, chatID int64, text st
 }
 
 func (s *TelegramService) sendLegacyMessage(ctx context.Context, chatID int64, threadID int, text string) error {
-	_, err := s.sendLegacyChunks(ctx, chatID, threadID, text)
+	_, err := s.sendLegacyChunks(ctx, chatID, threadID, text, 0)
 	return err
 }
 
 // Return the number of accepted chunks so queued sends can avoid replaying them.
-func (s *TelegramService) sendLegacyChunks(ctx context.Context, chatID int64, threadID int, text string) (int, error) {
+func (s *TelegramService) sendLegacyChunks(ctx context.Context, chatID int64, threadID int, text string, start int) (int, error) {
 	send := func(msg, mode string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -2120,7 +2120,11 @@ func (s *TelegramService) sendLegacyChunks(ctx context.Context, chatID int64, th
 		return err
 	}
 	chunks := splitTelegramMessage(text)
-	for i, msg := range chunks {
+	if start < 0 || start > 0 && start >= len(chunks) {
+		return 0, channel.ErrUnavailable
+	}
+	for i := start; i < len(chunks); i++ {
+		msg := chunks[i]
 		err := send(escapeTelegramMarkdownV2(msg), "MarkdownV2")
 		if isTelegramFormattingRejection(err) {
 			err = send(msg, "")
