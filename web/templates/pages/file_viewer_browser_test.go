@@ -651,6 +651,15 @@ func TestBrowserFunctional_SpreadsheetGridGrowsWithHeight(t *testing.T) {
 // pdfZoomRepaintServer serves a two-page landscape PDF on a page with a file preview.
 func pdfZoomRepaintServer() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A new PDF worker is started for each document. Require both lazy
+		// imports to use this build's versioned URLs, including after upgrades.
+		switch r.URL.Path {
+		case "/static/vendor/pdf.min.mjs", "/static/vendor/pdf.worker.min.mjs":
+			if r.URL.RequestURI() != static.URL(strings.TrimPrefix(r.URL.Path, static.Prefix)) {
+				http.Error(w, "Expected a versioned PDF asset", http.StatusBadRequest)
+				return
+			}
+		}
 		if static.ServeAsset(w, r) {
 			return
 		}
