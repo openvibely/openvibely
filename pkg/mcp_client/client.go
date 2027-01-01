@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 
 	"github.com/openvibely/openvibely/internal/applog"
 	"os"
@@ -510,13 +511,16 @@ func releaseServer(cfg models.MCPServerConfig) {
 func serverConfigKey(cfg models.MCPServerConfig) string {
 	name := strings.TrimSpace(strings.ToLower(cfg.Name))
 	kind := strings.TrimSpace(strings.ToLower(cfg.Type))
-	// Keep the URL's case: paths and queries are case-sensitive, so
-	// "/TeamA" and "/teama" address different workspaces.
-	url := strings.TrimSpace(cfg.URL)
+	// Fold DNS hostnames, preserving case-sensitive paths, queries and IPv6 zone IDs.
+	serverURL := strings.TrimSpace(cfg.URL)
+	if u, err := url.Parse(serverURL); err == nil && u.Host != "" && !strings.Contains(u.Host, "%") {
+		u.Host = strings.ToLower(u.Host)
+		serverURL = u.String()
+	}
 	cmd := strings.Join(trimmedSlice(cfg.Command), "\x1f")
 	env := canonicalMap(cfg.Env)
 	headers := canonicalMap(cfg.Headers)
-	return strings.Join([]string{name, kind, url, cmd, env, headers}, "\x1e")
+	return strings.Join([]string{name, kind, serverURL, cmd, env, headers}, "\x1e")
 }
 
 func trimmedSlice(parts []string) []string {

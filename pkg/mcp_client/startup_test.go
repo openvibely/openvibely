@@ -483,6 +483,14 @@ func TestNewMCPManager_WarmPersistentRepeatedAcquisition(t *testing.T) {
 	}
 }
 
+func TestServerConfigKeyIgnoresSchemeAndHostnameCase(t *testing.T) {
+	first := whoamiConfig("HTTPS://Example.COM:8443/TeamA?workspace=Docs")
+	second := whoamiConfig("https://example.com:8443/TeamA?workspace=Docs")
+	if serverConfigKey(first) != serverConfigKey(second) {
+		t.Fatal("scheme and hostname case should not prevent server reuse")
+	}
+}
+
 // URLs that differ only in path or query case address different workspaces and
 // must not share one running server.
 func TestNewMCPManager_CaseDistinctURLsDoNotShareServer(t *testing.T) {
