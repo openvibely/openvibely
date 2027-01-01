@@ -19,6 +19,13 @@ type ProjectBotConnection struct {
 	Sealed []byte `json:"-"`
 }
 
+// ProjectMailbox pairs the encrypted mailbox settings with only the effective sender mode.
+type ProjectMailbox struct {
+	channel.Connection
+	Sealed     []byte `json:"-"`
+	SenderMode string
+}
+
 // ChannelStore is internal. Mutations require the caller to enforce credential
 // ownership and organization authority. Never expose Desired to project clients.
 type ChannelStore interface {

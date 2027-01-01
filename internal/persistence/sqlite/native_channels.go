@@ -13,6 +13,41 @@ import (
 
 func (s *ChannelStore) SetEmailAuthOff(v bool) { s.emailAuthOff = v }
 
+// ProjectMailboxes reads assigned mailboxes without granting access to the
+// permissions editor, sender lists or delegated identities.
+func (s *ChannelStore) ProjectMailboxes(ctx context.Context, project string) ([]persistence.ProjectMailbox, error) {
+	p, _ := models.PrincipalFromContext(ctx)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.id,c.scope,c.account,c.display_name,c.enabled,m.sealed,
+  coalesce(nullif(json_extract(own.value,'$."inbound.sender".mode'),''),
+           json_extract(r.rules,'$.""."inbound.sender".mode'),'off')
+ FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+ JOIN project_organizations o ON o.project_id=a.project_id AND o.org_id=c.org_id
+ LEFT JOIN channel_mailboxes m ON m.connection_id=c.id
+ LEFT JOIN channel_permissions r ON r.project_id=a.project_id AND r.provider='email'
+ LEFT JOIN json_each(r.rules) own ON own.key=c.id
+ WHERE `+analyticsProjectPredicate(ctx, "a.project_id", project)+` AND a.active=1
+ AND c.provider='email' AND c.legacy=0 AND c.credential_ref='channel_mailboxes'
+ AND (c.owner_kind='organization' OR (c.owner_kind='user' AND c.owner_id=?)) ORDER BY c.id`, project, p.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []persistence.ProjectMailbox
+	for rows.Next() {
+		var mailbox persistence.ProjectMailbox
+		if err := rows.Scan(&mailbox.ID, &mailbox.Scope, &mailbox.Account, &mailbox.DisplayName, &mailbox.Enabled, &mailbox.Sealed, &mailbox.SenderMode); err != nil {
+			return nil, err
+		}
+		// All Projects can include the same mailbox with different sender policies.
+		if n := len(out); n > 0 && out[n-1].ID == mailbox.ID {
+			out[n-1].SenderMode = "unknown"
+			continue
+		}
+		out = append(out, mailbox)
+	}
+	return out, rows.Err()
+}
+
 // CheckNativeOwner runs before a credential test. SaveNative repeats the
 // check under the write lock to cover concurrent role changes.
 func (s *ChannelStore) CheckNativeOwner(ctx context.Context, project string, c channel.Connection) error {
