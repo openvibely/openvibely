@@ -234,8 +234,9 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 				continue
 			}
 			if !result.OK {
-				if result.partial {
+				if result.deliveryReport {
 					problem = result.Error
+					retryable = result.SafeToRetry && result.MessageID == ""
 				} else if result.SafeToRetry && result.MessageID == "" {
 					problem = "Nothing was sent. Check channel configuration and message requirements before retrying. Changes to the message or account require a fresh review."
 					retryable = true

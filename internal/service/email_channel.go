@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -101,6 +102,14 @@ func (m *mailboxRuntime) Run(ctx context.Context, g channel.Generation) error {
 		}
 	}
 }
+func mailboxDeliveryResult(err error) channel.Result {
+	var reply *textproto.Error
+	if errors.As(err, &reply) && reply.Code >= 400 && reply.Code < 600 {
+		return channel.Result{RejectedBy: "email"}
+	}
+	return channel.Result{OK: err == nil}
+}
+
 func (m *mailboxRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 	o := a.Origin
 	if o.ConnectionID != m.c.ID || o.Account != m.cfg.Address || o.Scope != m.cfg.IMAPHost || !channel.ValidAddress(a.Target) || containsEmailHeaderControl(a.Subject) || strings.TrimSpace(a.Body) == "" {
@@ -111,12 +120,12 @@ func (m *mailboxRuntime) Send(ctx context.Context, a channel.Action) channel.Res
 		if a.Thread != "" {
 			return channel.Result{Blocked: true}
 		}
-		return channel.Result{OK: m.base.sendMail(ctx, m.cfg, a.Target, defaultOutboundEmailSubject(a.Subject), a.Body, "", "", "") == nil}
+		return mailboxDeliveryResult(m.base.sendMail(ctx, m.cfg, a.Target, defaultOutboundEmailSubject(a.Subject), a.Body, "", "", ""))
 	case "reply":
 		if !m.AutomaticRepliesEnabled() || o.Sender != a.Target || o.Parent != a.Thread || !strings.HasPrefix(o.EmailSession, "mail:"+m.c.ID+":") {
 			return channel.Result{Blocked: true}
 		}
-		return channel.Result{OK: m.base.sendReply(ctx, m.cfg, a.Target, o.EmailSubject, a.Body, o.Parent, appendEmailReference(o.EmailReferences, o.Parent), o.Project, o.EmailSession) == nil}
+		return mailboxDeliveryResult(m.base.sendReply(ctx, m.cfg, a.Target, o.EmailSubject, a.Body, o.Parent, appendEmailReference(o.EmailReferences, o.Parent), o.Project, o.EmailSession))
 	}
 	return channel.Result{Blocked: true}
 }
