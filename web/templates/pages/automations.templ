@@ -1008,7 +1008,7 @@ func automationLiveCardFields(graph models.AutomationLiveGraph, node models.Auto
 			value = "Unavailable destination"
 			for _, target := range graph.OutboundTargets {
 				if target.ID == id {
-					value = publicationDestinationLabel(target)
+					value = publicationDestinationSummary(target)
 					break
 				}
 			}
@@ -1170,7 +1170,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 									<select class="select select-bordered w-full" name={ "node_" + node.Key + "_destination" }>
 										<option value="">Choose a destination</option>
 										for _, t := range page.OutboundTargets {
-											<option value={ t.ID } data-thread-channel?={ t.SupportsPublicationThread() } selected?={ node.Config["destination"] == t.ID }>{ publicationDestinationLabel(t) }</option>
+											<option value={ t.ID } { templ.Attributes{"disabled": t.Warning.Unavailable, "data-connection-status": t.Warning.Status}... } data-thread-channel?={ t.SupportsPublicationThread() } selected?={ node.Config["destination"] == t.ID }>{ publicationDestinationLabel(t) }</option>
 										}
 									</select>
 								</label>
@@ -3039,4 +3039,11 @@ templ automationImportModal(currentProjectID string) {
 			});
 		})();
 	</script>
+}
+
+// The read-only details panel has no picker to show the status separately.
+func publicationDestinationSummary(t models.ChannelTarget) string {
+	label := publicationDestinationLabel(t)
+	if t.Warning.Status != "" { label += " · " + t.Warning.Status }
+	return label
 }

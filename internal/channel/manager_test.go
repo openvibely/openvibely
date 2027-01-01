@@ -357,9 +357,10 @@ func TestChannelDiscordThreadParent(t *testing.T) {
 
 type discordDestinationFixture struct {
 	*fake
-	recipient string
-	err       error
-	writes    []Action
+	recipient  string
+	err        error
+	writes     []Action
+	retryAfter time.Duration
 }
 
 func (f *discordDestinationFixture) DiscordDMRecipient(context.Context, string) (string, error) {
@@ -367,6 +368,9 @@ func (f *discordDestinationFixture) DiscordDMRecipient(context.Context, string) 
 }
 func (f *discordDestinationFixture) Send(_ context.Context, a Action) Result {
 	f.writes = append(f.writes, a)
+	if f.retryAfter > 0 {
+		return Result{SafeToRetry: true, RetryAfter: f.retryAfter}
+	}
 	return Result{OK: true}
 }
 func TestChannelDiscordDestination(t *testing.T) {
@@ -408,6 +412,12 @@ func TestChannelDiscordDestination(t *testing.T) {
 	f.recipient = ""
 	require.True(t, m.Send(ctx, a, check).OK)
 	require.Equal(t, a, f.writes[1])
+
+	// A listening bot can be healthy and have a temporary send limit.
+	f.retryAfter = 100 * time.Millisecond
+	require.Equal(t, f.retryAfter, m.Send(ctx, a, check).RetryAfter)
+	require.True(t, m.Status(c.ID, 0).RateLimited)
+	require.Eventually(t, func() bool { return !m.Status(c.ID, 0).RateLimited }, time.Second, time.Millisecond*5)
 }
 
 func TestChannelTemporaryRefreshOutlastsStartupRetries(t *testing.T) {

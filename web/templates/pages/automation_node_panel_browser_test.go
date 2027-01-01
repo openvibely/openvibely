@@ -329,6 +329,9 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 	project := models.Project{ID: "publish-project", Name: "Publish"}
 	candidate := automationfixture.Publication()
 	for _, node := range candidate.Nodes {
+		if node.Role == "publish_to_channel" {
+			node.Config["destination"] = "unavailable"
+		}
 		if node.Role == "native_inbox" {
 			delete(node.Config, "prompt")
 			node.Config["model_config_id"] = "default"
@@ -336,7 +339,8 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 	}
 	page := models.AutomationBuilderPage{Source: "blank", OutboundTargets: []models.ChannelTarget{
 		{ID: "saved-id", ProjectID: project.ID, Platform: "email", Name: "newsletter", TargetID: "news@example.org"},
-		{ID: "slack-room", ProjectID: project.ID, Platform: "slack", TargetKind: "channel", TargetID: "C12345678"},
+		{ID: "unavailable", ProjectID: project.ID, Platform: "x", TargetKind: "account", TargetID: "me", Warning: models.ConnectionWarning{Status: "Reconnect required", Unavailable: true}},
+		{ID: "slack-room", ProjectID: project.ID, Platform: "slack", TargetKind: "channel", TargetID: "C12345678", Warning: models.ConnectionWarning{Status: "Rate limited"}},
 		{ID: "discord-room", ProjectID: project.ID, Platform: "discord", TargetKind: "channel", TargetID: "111"},
 	}}
 	candidate, err := service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
@@ -392,6 +396,11 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 		}
 		b.evaluate(`document.querySelector('[data-node-key="publish"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination"]`)
+		b.waitFor("existing destination retained", `String(document.querySelector('[name="node_publish_destination"]').value==='unavailable' && document.querySelector('[data-inspector-property="destination"] .text-error')?.textContent==='Reconnect required')`, "true")
+		b.waitFor("unavailable choice disabled", `String(document.querySelector('#automation-property-picker button[data-value="unavailable"]:disabled .text-error')?.textContent==='Reconnect required')`, "true")
+		b.waitFor("temporary choice available", `String(document.querySelector('#automation-property-picker button[data-value="slack-room"]:enabled .text-warning')?.textContent==='Rate limited')`, "true")
+		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='Reconnect required';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'checked'`)
+		b.waitFor("search does not replace saved destination", `JSON.parse(document.querySelector('[data-candidate-json]').value).nodes.find(n=>n.key==='publish').config.destination`, "unavailable")
 		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='news@example.org';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
 		b.waitFor("saved outbound target", `document.querySelector('[name="node_publish_destination"]').value`, "saved-id")
 		b.waitFor("fixed target saved", `String(document.querySelector('[data-candidate-json]').value.includes('saved-id'))`, "true")
@@ -401,6 +410,8 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 		b.waitFor("no thread for email", hidden, "true")
 		for _, tc := range []struct{ id, value string }{{"slack-room", "https://team.slack.com/archives/C12345678/p1734567890123456"}, {"discord-room", "222"}} {
 			b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination"]`)
+			b.evaluate(`document.querySelector('#automation-property-picker button[data-value="unavailable"]').click();'checked'`)
+			b.waitFor("cannot switch to a broken connection", `String(`+publishConfig+`.destination!=='unavailable')`, "true")
 			b.click(`#automation-property-picker button[data-value="` + tc.id + `"]`)
 			b.waitFor("channel thread field", hidden, "false")
 			b.waitFor("no previous thread", `String(!`+publishConfig+`.thread_id)`, "true")

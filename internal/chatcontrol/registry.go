@@ -1353,7 +1353,7 @@ var registry = []ActionDef{
 	// --- Messaging domain (RW in orchestrate) ---
 	{
 		Name:         "send_message",
-		Description:  "Send a message to an explicit channel ID or recipient address, or list outbound destinations. Use action=list when the exact destination is unclear. Ask the user if it remains ambiguous.",
+		Description:  "Send a message to an explicit channel ID or recipient address, or list outbound destinations. Use action=list when the exact destination is unclear. If unavailable is true, report connection_status instead of sending. Ask the user if the destination remains ambiguous.",
 		Domain:       DomainMessaging,
 		Access:       AccessWrite,
 		Sensitivity:  SensitivityNormal,

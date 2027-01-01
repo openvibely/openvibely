@@ -62,7 +62,14 @@ type XMention struct {
 	Sealed          []byte
 }
 
+// XConnectionHealth contains only the grant and rate-limit signals used by account lists.
+type XConnectionHealth struct {
+	Reconnect bool
+	Limited   map[string]bool
+}
+
 type XStore interface {
+	XHealth(context.Context, []string) (map[string]XConnectionHealth, error)
 	XKeyProbe(context.Context) (*XGrant, error)
 	XSavePoll(context.Context, channel.Connection, string, string, string) error
 	XAdvanceCheckpoint(context.Context, channel.Connection, string, string) error
