@@ -217,9 +217,8 @@ func (m *Manager) ReconnectFailed(c Connection) {
 	if m.closed || !c.Enabled || s == nil || !s.conn.Enabled || s.ctx.Err() != nil || s.conn.Revision != c.Revision {
 		return
 	}
-	if s.health.RateLimited || time.Now().Before(s.sendLimitedUntil) {
-		return
-	}
+	// A listener with a scheduled retry is in backoff. An outbound limit
+	// is independent and must not prevent recovery of a stopped listener.
 	switch s.health.State {
 	case "authentication_failed", "disconnected":
 		m.reconnectLocked(s)
@@ -230,6 +229,7 @@ func (m *Manager) reconnectLocked(s *slot) {
 	c := s.conn
 	c.DisplayName = s.displayName
 	m.start(c, true)
+	m.slots[c.ID].sendLimitedUntil = s.sendLimitedUntil
 }
 
 func (m *Manager) start(c Connection, force bool) {
