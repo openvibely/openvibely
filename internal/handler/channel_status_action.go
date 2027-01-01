@@ -125,7 +125,6 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 		ProjectID:                  projectID,
 		Settings:                   settings,
 		GitHubUsePersistedSettings: false,
-		Discord:                    service.DiscordConnectionStatus{SendResponses: true},
 	}
 	var webhooks []models.WebhookEndpoint
 

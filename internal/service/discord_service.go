@@ -47,13 +47,12 @@ const (
 var discordMentionRegex = regexp.MustCompile(`<@!?[0-9]+>`)
 
 type DiscordConnectionStatus struct {
-	Configured    bool
-	Connected     bool
-	Running       bool
-	BotUserID     string
-	SendResponses bool
-	HasBotToken   bool
-	LastError     string
+	Configured  bool
+	Connected   bool
+	Running     bool
+	BotUserID   string
+	HasBotToken bool
+	LastError   string
 }
 
 type DiscordService struct {
@@ -333,11 +332,10 @@ func (s *DiscordService) GetConnectionStatus(ctx context.Context) (DiscordConnec
 	botToken := strings.TrimSpace(s.getSetting(ctx, DiscordSettingBotToken))
 	running, lastErr := s.runtimeStatus()
 	status := DiscordConnectionStatus{
-		HasBotToken:   botToken != "",
-		BotUserID:     strings.TrimSpace(s.getSetting(ctx, DiscordSettingBotUserID)),
-		SendResponses: s.IsSendResponsesEnabled(ctx),
-		Running:       running,
-		LastError:     lastErr,
+		HasBotToken: botToken != "",
+		BotUserID:   strings.TrimSpace(s.getSetting(ctx, DiscordSettingBotUserID)),
+		Running:     running,
+		LastError:   lastErr,
 	}
 	status.Configured = status.HasBotToken
 	status.Connected = status.Configured && status.Running
