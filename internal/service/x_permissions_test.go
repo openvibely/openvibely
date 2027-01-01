@@ -14,6 +14,50 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSendMessageListXDMRecipients(t *testing.T) {
+	env := teststores.New(t)
+	_, base, _, _, p, _ := setupXServiceTestWithStores(t, env)
+	ctx, x, _, g, _ := setupXGrant(t, env, base, p.ID, time.Hour)
+	x.router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	db := env.ChannelConnections
+	o, err := db.Resolve(ctx, p.ID, "x", g.C.ID)
+	require.NoError(t, err)
+	for _, id := range []string{"77", "78"} {
+		require.NoError(t, db.RecordMember(ctx, o, "outbound.user", channel.Member{ID: id}, false))
+	}
+	nativePolicy(t, ctx, db, p.ID, "x", nativeMode("actions.send", "allow"), nativeMode("actions.dm", "ask"),
+		nativeList("", "outbound.user", "77"), nativeList("", "outbound.user", "78"))
+
+	// The grant can send DMs without public posting access. Only 77 opted in.
+	for _, tc := range []struct {
+		name, config string
+		visible      bool
+	}{
+		{"DM only", `{"AutomationConsent":true,"Scopes":["dm.read","dm.write"],"DMOptIn":["77"]}`, true},
+		{"opt-in withdrawn", `{"AutomationConsent":true,"Scopes":["dm.read","dm.write"]}`, false},
+		{"missing read", `{"AutomationConsent":true,"Scopes":["dm.write"],"DMOptIn":["77"]}`, false},
+		{"missing write", `{"AutomationConsent":true,"Scopes":["dm.read"],"DMOptIn":["77"]}`, false},
+		{"no consent", `{"AutomationConsent":false,"Scopes":["dm.read","dm.write"],"DMOptIn":["77"]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grant, err := x.db.XLoad(ctx, g.C.ID)
+			require.NoError(t, err)
+			grant.C.Config = tc.config
+			require.NoError(t, x.db.XCommit(ctx, p.ID, grant, false, false))
+			out, err := ExecuteSendMessageTool(ctx, x.router, p.ID, []byte(`{"action":"list","limit":1}`))
+			require.NoError(t, err)
+			page := decodeChannelTargetListPage(t, out)
+			require.True(t, page.OK)
+			require.False(t, page.HasMore)
+			if tc.visible {
+				require.Equal(t, []ChannelTarget{{ProjectID: p.ID, ConnectionID: g.C.ID, Platform: "x", TargetKind: "user", TargetID: "77"}}, page.Targets)
+			} else {
+				require.Empty(t, page.Targets)
+			}
+		})
+	}
+}
+
 func TestXPermissionNumericAddReusesIdentity(t *testing.T) {
 	testXPermissionAddReusesIdentity(t, "77")
 }

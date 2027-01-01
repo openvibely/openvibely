@@ -124,6 +124,8 @@ Inspect `Streaming`, `Polling`, `Problem`, `StreamRetryAt`, `Paused`, `RateLimit
 
 In **Channels → Permissions → Outbound**, choose the X account and add `me` to its posting destinations. Review the send permission in **Actions**.
 
+Chat’s `send_message` tool lists verified DM recipients from the account’s Outbound list when they have opted in and the account can send DMs. Each recipient appears with the sending connection ID. DMs still require human approval. **Publish to Channel** lists only X accounts that can publish posts.
+
 Use `send_message` with `x:me` for an original post. Specify the sending connection with `connection_id` to pin the account, especially for scheduled work. Scheduled `send_message` posts to a managed X account use the delivery queue. A posting rate limit delays retry until the reset time, with up to five attempts including the first. If approval is required, the post stays queued until you approve it in Alerts. Waiting for approval does not count as a send attempt. A confirmed rate limit can retry under the same approval while it remains valid. A result with `queued: true` and a `delivery_id` means the post is awaiting approval or retry. Do not submit it again. The send audit uses that delivery ID and updates the same entry as the queue retries, succeeds or stops. Unconfirmed posts are never retried automatically. A failed bound send cannot switch identities. Use `x:reply:POST_ID` from the original X conversation and `x:user:USER_ID` for a direct message. Explicit reads never feed inbound work.
 
 | Operation | Additional scopes and restrictions |
