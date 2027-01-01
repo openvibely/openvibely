@@ -751,7 +751,23 @@ func TestManagedBotTurnAccess(t *testing.T) {
 			params := streamingResponseParams{ProjectID: p.ID, TaskID: task.ID, ExecID: exec.ID, ChannelReply: tc.reply}
 			params.ChannelReply.Source, params.ChannelReply.ConnectionID = c.Provider, c.ID
 			require.NoError(t, h.requireFollowupAccess(ctx, params))
+			t.Run("sender lookup timeout", func(t *testing.T) {
+				release, err := env.SuspendIO(ctx)
+				require.NoError(t, err)
+				defer release()
+				blocked, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+				defer cancel()
+				cause := h.requireFollowupAccess(blocked, params)
+				require.ErrorIs(t, cause, context.DeadlineExceeded)
+				status, message := persistence.AccessErrorOutcome(cause)
+				require.Equal(t, models.ExecFailed, status)
+				require.Equal(t, "Could not verify execution permissions", message)
+			})
+			require.NoError(t, h.requireFollowupAccess(ctx, params))
 			wrong := params
+			wrong.ExecID = "missing-execution"
+			require.ErrorIs(t, h.requireFollowupAccess(ctx, wrong), authz.ErrDenied)
+			wrong = params
 			wrong.ChannelReply.ConnectionID = "other"
 			require.ErrorIs(t, h.requireFollowupAccess(ctx, wrong), authz.ErrDenied)
 			wrong = params

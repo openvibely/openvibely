@@ -55,8 +55,11 @@ func (h *Handler) requireBotSender(ctx context.Context, params streamingResponse
 		provider = string(params.Surface)
 	}
 	o, managed, err := h.channelMessageRouter.ManagedBotExecution(ctx, params.ExecID, reply.ConnectionID)
-	if err != nil {
+	if errors.Is(err, channel.ErrUnavailable) {
 		return authz.ErrDenied
+	}
+	if err != nil {
+		return err
 	}
 	if managed {
 		// CheckExecutionGoal below revalidates the grant and current inbound rules.

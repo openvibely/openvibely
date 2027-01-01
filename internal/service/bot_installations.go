@@ -126,7 +126,10 @@ func (r *ChannelMessageRouter) ManagedBotExecution(ctx context.Context, executio
 		return channel.Origin{}, false, channel.ErrUnavailable
 	}
 	o, managed, err := r.native.db.BotExecutionOrigin(ctx, execution)
-	if err != nil || o.ConnectionID != connection || o.Conversation == "" {
+	if err != nil {
+		return channel.Origin{}, false, err
+	}
+	if o.ConnectionID != connection || o.Conversation == "" {
 		return channel.Origin{}, false, channel.ErrUnavailable
 	}
 	return o, managed, nil

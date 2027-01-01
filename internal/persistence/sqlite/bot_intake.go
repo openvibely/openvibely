@@ -175,16 +175,30 @@ func requireBotDelegation(ctx context.Context, q sqlExecutor, o channel.Origin) 
 // A task's origin cannot stand in for a missing execution origin.
 func (s *ChannelStore) BotExecutionOrigin(ctx context.Context, execution string) (channel.Origin, bool, error) {
 	o, err := readChannelOrigin(ctx, s.db, "execution", execution)
-	if err != nil || !channel.IsBot(o.Provider) || o.ConnectionID == "" {
+	if err != nil {
+		return channel.Origin{}, false, err
+	}
+	if !channel.IsBot(o.Provider) || o.ConnectionID == "" {
 		return channel.Origin{}, false, channel.ErrUnavailable
 	}
-	return o, managedBotOrigin(ctx, s.db, o), nil
+	managed, err := lookupManagedBotOrigin(ctx, s.db, o)
+	return o, managed, err
+}
+
+func lookupManagedBotOrigin(ctx context.Context, q sqlExecutor, o channel.Origin) (bool, error) {
+	var ref string
+	err := q.QueryRowContext(ctx, `SELECT credential_ref FROM channel_connections WHERE id=?`, o.ConnectionID).Scan(&ref)
+	// Missing and deleted bots must still revalidate their grants. Older adapters keep their own checks.
+	if err == sql.ErrNoRows {
+		return true, nil
+	}
+	return ref == "channel_bots" || ref == "native:deleted", err
 }
 
 func managedBotOrigin(ctx context.Context, q sqlExecutor, o channel.Origin) bool {
-	var ref string
-	// Missing and deleted bots must still revalidate their grants. Older adapters keep their own checks.
-	return q.QueryRowContext(ctx, `SELECT credential_ref FROM channel_connections WHERE id=?`, o.ConnectionID).Scan(&ref) != nil || ref == "channel_bots" || ref == "native:deleted"
+	managed, err := lookupManagedBotOrigin(ctx, q, o)
+	// A failed lookup must never fall back to legacy authorization.
+	return err != nil || managed
 }
 
 // QueueBotNotice records a command response in the same transaction as its
