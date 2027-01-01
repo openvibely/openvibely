@@ -57,6 +57,9 @@ func (x *XAccounts) ProjectStatus(ctx context.Context, project string) XConnecti
 	}
 	var problems []string
 	for _, a := range accounts {
+		status.Accounts = append(status.Accounts, ReplyAccountStatus{
+			ConnectionID: a.Connection.ID, Name: a.Connection.DisplayName, Enabled: a.Connection.Enabled, SendResponses: new(a.Options.Responses),
+		})
 		status.SendResponses = status.SendResponses || a.Connection.Enabled && a.Options.Responses
 		status.Connected = status.Connected || a.Connected()
 		if a.RequiresReconnect() {

@@ -972,6 +972,8 @@ type channelGitHubStatusActionSummary struct {
 }
 
 type channelSlackStatusActionSummary struct {
+	Accounts []ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Connected           bool   `json:"connected"`
 	Running             bool   `json:"running"`
@@ -985,6 +987,8 @@ type channelSlackStatusActionSummary struct {
 }
 
 type channelTelegramStatusActionSummary struct {
+	Accounts []ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Running             bool   `json:"running"`
 	Status              string `json:"status"`
@@ -994,6 +998,8 @@ type channelTelegramStatusActionSummary struct {
 }
 
 type channelDiscordStatusActionSummary struct {
+	Accounts []ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Connected           bool   `json:"connected"`
 	Running             bool   `json:"running"`
@@ -1005,6 +1011,8 @@ type channelDiscordStatusActionSummary struct {
 }
 
 type channelXStatusActionSummary struct {
+	Accounts []ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Connected           bool   `json:"connected"`
 	Running             bool   `json:"running"`
@@ -1174,6 +1182,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 			PATConfigured: snapshot.GitHub.PATConfigured,
 		},
 		Slack: channelSlackStatusActionSummary{
+			Accounts:            snapshot.Slack.Accounts,
 			Configured:          snapshot.Slack.Configured,
 			Connected:           snapshot.Slack.Connected,
 			Running:             snapshot.Slack.Running,
@@ -1186,6 +1195,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 			AuthorizedUserCount: snapshot.Slack.AuthorizedUserCount,
 		},
 		Telegram: channelTelegramStatusActionSummary{
+			Accounts:            snapshot.Telegram.Accounts,
 			Configured:          snapshot.Telegram.Configured,
 			Running:             snapshot.Telegram.Running,
 			Status:              snapshot.Telegram.Status,
@@ -1194,6 +1204,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 			AuthorizedUserCount: snapshot.Telegram.AuthorizedUserCount,
 		},
 		Discord: channelDiscordStatusActionSummary{
+			Accounts:            snapshot.Discord.Accounts,
 			Configured:          snapshot.Discord.Configured,
 			Connected:           snapshot.Discord.Connected,
 			Running:             snapshot.Discord.Running,
@@ -1204,6 +1215,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 			AuthorizedUserCount: snapshot.Discord.AuthorizedUserCount,
 		},
 		X: channelXStatusActionSummary{
+			Accounts:            snapshot.X.Accounts,
 			Configured:          snapshot.X.Configured,
 			Connected:           snapshot.X.Connected,
 			Running:             snapshot.X.Running,

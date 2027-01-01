@@ -25,7 +25,7 @@ type ChannelStatusAuthorizationCounts struct {
 type ChannelStatusPreparationInput struct {
 	ProjectID   string
 	Settings    map[string]string
-	ManagedBots map[string]bool
+	ManagedBots map[string]ManagedBotStatus
 
 	GitHub                     GitHubConnectionStatus
 	GitHubUsePersistedSettings bool
@@ -70,7 +70,23 @@ type ChannelStatusGitHub struct {
 	AuthorizedActorCount int
 }
 
+// ReplyAccountStatus exposes only the assigned account identity and reply settings.
+// A nil SendResponses indicates that the saved settings could not be read.
+type ReplyAccountStatus struct {
+	ConnectionID   string `json:"connection_id"`
+	Name           string `json:"name"`
+	Enabled        bool   `json:"enabled"`
+	SendResponses  *bool  `json:"send_responses"`
+	RichMessagesV2 *bool  `json:"rich_messages_v2,omitempty"`
+}
+
+type ManagedBotStatus struct {
+	Accounts                                 []ReplyAccountStatus
+	Connected, SendResponses, RichMessagesV2 bool
+}
+
 type ChannelStatusSlack struct {
+	Accounts            []ReplyAccountStatus
 	Configured          bool
 	Connected           bool
 	Running             bool
@@ -84,6 +100,7 @@ type ChannelStatusSlack struct {
 }
 
 type ChannelStatusTelegram struct {
+	Accounts            []ReplyAccountStatus
 	Configured          bool
 	Running             bool
 	Status              string
@@ -93,6 +110,7 @@ type ChannelStatusTelegram struct {
 }
 
 type ChannelStatusDiscord struct {
+	Accounts            []ReplyAccountStatus
 	Configured          bool
 	Connected           bool
 	Running             bool
@@ -104,6 +122,7 @@ type ChannelStatusDiscord struct {
 }
 
 type ChannelStatusX struct {
+	Accounts            []ReplyAccountStatus
 	Configured          bool
 	Connected           bool
 	Running             bool
@@ -182,20 +201,34 @@ func LoadChannelStatusSettings(ctx context.Context, settingsRepo persistence.Set
 }
 
 // ProjectBotStatus includes each assigned provider once. A provider is ready if
-// any enabled bot is ready. Only legacy deployments use nil and global settings.
-func (r *ChannelMessageRouter) ProjectBotStatus(ctx context.Context, project string) map[string]bool {
+// any enabled bot is ready. Provider flags summarize enabled accounts, while
+// individual settings remain visible when a bot is disabled or offline.
+// Only legacy deployments use nil and global settings.
+func (r *ChannelMessageRouter) ProjectBotStatus(ctx context.Context, project string) map[string]ManagedBotStatus {
 	if !r.ManagedBots() {
 		return nil
 	}
-	ready := make(map[string]bool)
+	status := make(map[string]ManagedBotStatus)
 	bots, err := r.native.db.ProjectBotConnections(r.projectContext(ctx), project)
 	if err != nil {
-		return ready
+		return status
 	}
 	for _, bot := range bots {
-		ready[bot.Provider] = ready[bot.Provider] || (bot.Enabled && r.manager.Status(bot.ID, 2*time.Minute).State == "ready")
+		summary := status[bot.Provider]
+		summary.Connected = summary.Connected || (bot.Enabled && r.manager.Status(bot.ID, 2*time.Minute).State == "ready")
+		account := ReplyAccountStatus{ConnectionID: bot.ID, Name: bot.DisplayName, Enabled: bot.Enabled}
+		if values, err := r.native.decryptBotSettings(bot.Connection, bot.Sealed); err == nil {
+			account.SendResponses = new(botFlag(values[bot.Provider+"_send_responses"]))
+			summary.SendResponses = summary.SendResponses || bot.Enabled && *account.SendResponses
+			if bot.Provider == "telegram" {
+				account.RichMessagesV2 = new(botFlag(values[TelegramSettingRichMessagesV2]))
+				summary.RichMessagesV2 = summary.RichMessagesV2 || bot.Enabled && *account.RichMessagesV2
+			}
+		}
+		summary.Accounts = append(summary.Accounts, account)
+		status[bot.Provider] = summary
 	}
-	return ready
+	return status
 }
 
 // PrepareChannelStatus applies the common provider classification, safe
@@ -228,13 +261,18 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 
 	slack, discord := input.Slack, input.Discord
 	telegramConfigured := input.TelegramRunning
-	if bots := input.ManagedBots; bots != nil {
-		slack.Connected, slack.Configured = bots["slack"]
+	slackBots, telegramBots, discordBots := input.ManagedBots["slack"], input.ManagedBots["telegram"], input.ManagedBots["discord"]
+	if input.ManagedBots != nil {
+		slack.Configured, slack.Connected = len(slackBots.Accounts) > 0, slackBots.Connected
 		slack.Running = slack.Connected
-		input.TelegramRunning, telegramConfigured = bots["telegram"]
-		discord.Connected, discord.Configured = bots["discord"]
+		telegramConfigured, input.TelegramRunning = len(telegramBots.Accounts) > 0, telegramBots.Connected
+		discord.Configured, discord.Connected = len(discordBots.Accounts) > 0, discordBots.Connected
 		discord.Running = discord.Connected
 	} else {
+		slackBots.SendResponses = !isFalse(SlackSettingSendResponses)
+		telegramBots.SendResponses = !isFalse(TelegramSettingSendResponses)
+		telegramBots.RichMessagesV2 = !isFalse(TelegramSettingRichMessagesV2)
+		discordBots.SendResponses = !isFalse(DiscordSettingSendResponses)
 		slack.Configured = slack.Configured || slack.HasClientID || slack.HasClientSecret || slack.HasAppToken || slack.HasBotToken || slack.HasBotTokenOverride || get(SlackSettingClientID) != "" || get(SlackSettingClientSecret) != "" || get(SlackSettingAppToken) != "" || get(SlackSettingBotToken) != "" || get(SlackSettingBotTokenOverride) != ""
 		if slack.BotTokenSource == "" {
 			slack.BotTokenSource = strings.ToLower(get(SlackSettingBotTokenSource))
@@ -243,6 +281,7 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 		discord.Configured = discord.Configured || discord.HasBotToken || get(DiscordSettingBotToken) != ""
 	}
 	out.Slack = ChannelStatusSlack{
+		Accounts:            slackBots.Accounts,
 		Configured:          slack.Configured,
 		Connected:           slack.Connected,
 		Running:             slack.Running,
@@ -251,7 +290,7 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 		TeamID:              strings.TrimSpace(slack.TeamID),
 		BotUserID:           strings.TrimSpace(slack.BotUserID),
 		BotTokenSource:      strings.TrimSpace(slack.BotTokenSource),
-		SendResponses:       !isFalse(SlackSettingSendResponses),
+		SendResponses:       slackBots.SendResponses,
 		AuthorizedUserCount: input.AuthorizationCounts.SlackUsers,
 	}
 	if out.Slack.Configured {
@@ -259,29 +298,25 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 	}
 
 	out.Telegram = ChannelStatusTelegram{
+		Accounts:            telegramBots.Accounts,
 		Configured:          telegramConfigured,
 		Running:             input.TelegramRunning,
 		Status:              channelStatusRunning(telegramConfigured, input.TelegramRunning),
-		SendResponses:       !isFalse(TelegramSettingSendResponses),
-		RichMessagesV2:      !isFalse(TelegramSettingRichMessagesV2),
+		SendResponses:       telegramBots.SendResponses,
+		RichMessagesV2:      telegramBots.RichMessagesV2,
 		AuthorizedUserCount: input.AuthorizationCounts.TelegramUsers,
 	}
 	if out.Telegram.Configured {
 		out.ConfiguredChannels = append(out.ConfiguredChannels, "telegram")
 	}
 
-	if !discord.SendResponses && get(DiscordSettingSendResponses) == "" {
-		discord.SendResponses = true
-	}
-	if get(DiscordSettingSendResponses) != "" {
-		discord.SendResponses = !isFalse(DiscordSettingSendResponses)
-	}
 	out.Discord = ChannelStatusDiscord{
+		Accounts:            discordBots.Accounts,
 		Configured:          discord.Configured,
 		Connected:           discord.Connected,
 		Running:             discord.Running,
 		BotUserID:           strings.TrimSpace(discord.BotUserID),
-		SendResponses:       discord.SendResponses,
+		SendResponses:       discordBots.SendResponses,
 		LastError:           channelStatusSafeSingleLine(discord.LastError),
 		AuthorizedUserCount: input.AuthorizationCounts.DiscordUsers,
 	}
@@ -292,6 +327,7 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 
 	xStatus := input.X
 	out.X = ChannelStatusX{
+		Accounts:            xStatus.Accounts,
 		Configured:          xStatus.Configured,
 		Connected:           xStatus.Connected,
 		Running:             xStatus.Running,

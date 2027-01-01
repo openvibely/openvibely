@@ -540,10 +540,10 @@ func TestListChannelsProjectChatManagedBots(t *testing.T) {
 	h.SetChannelMessageRouter(router)
 	fixture := &retryDiscordFixture{started: make(chan channel.Generation, 1)}
 	manager.Register("slack", func(context.Context, channel.Connection) (channel.Runtime, error) { return fixture, nil })
-	bot := channel.Connection{ID: "online", Provider: "slack", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots"}
+	bot := channel.Connection{ID: "online", DisplayName: "Engineering", Provider: "slack", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, CredentialRef: "channel_bots"}
 	require.NoError(t, store.Save(ctx, bot, 0))
 	require.NoError(t, store.Assign(ctx, project.ID, bot.ID, true, false, 0))
-	bot.ID, bot.Account = "disabled", "43"
+	bot.ID, bot.Account, bot.DisplayName = "disabled", "43", "Support"
 	require.NoError(t, store.Save(ctx, bot, 0))
 	require.NoError(t, store.Assign(ctx, project.ID, bot.ID, true, false, 0))
 	bot.Enabled = false
@@ -558,13 +558,22 @@ func TestListChannelsProjectChatManagedBots(t *testing.T) {
 	require.Equal(t, "connected", status.Slack.Status)
 	require.Equal(t, []string{"slack"}, status.ConfiguredChannels)
 	require.False(t, status.NoneConfigured)
+	// Neither fixture has readable settings. Don't invent a reply preference.
+	require.ElementsMatch(t, []service.ReplyAccountStatus{
+		{ConnectionID: "online", Name: "Engineering", Enabled: true},
+		{ConnectionID: "disabled", Name: "Support", Enabled: false},
+	}, status.Slack.Accounts)
 
 	require.NoError(t, db.Settings.Set(ctx, service.SlackSettingBotToken, "old-global-token"))
-	require.True(t, h.buildChannelStatusSummary(ctx, other.ID).NoneConfigured)
+	otherStatus := h.buildChannelStatusSummary(ctx, other.ID)
+	require.True(t, otherStatus.NoneConfigured)
+	require.Empty(t, otherStatus.Slack.Accounts)
 	require.NoError(t, store.Assign(ctx, project.ID, "online", false, false, 1))
 	status = h.buildChannelStatusSummary(ctx, project.ID)
 	require.True(t, status.Slack.Configured)
 	require.False(t, status.Slack.Connected)
+	require.Len(t, status.Slack.Accounts, 1)
+	require.Equal(t, "disabled", status.Slack.Accounts[0].ConnectionID)
 	require.Equal(t, "configured_not_connected", status.Slack.Status)
 	require.NoError(t, store.Assign(ctx, project.ID, "disabled", false, false, 1))
 	require.True(t, h.buildChannelStatusSummary(ctx, project.ID).NoneConfigured)
