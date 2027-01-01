@@ -77,16 +77,37 @@ func TestManualMailboxConnectionTest(t *testing.T) {
 				return newFakeEmailIMAPClient(), nil
 			}
 			mail.verifySMTP = func(context.Context, EmailRuntimeConfig) error { smtpCalls++; return tc.smtp }
-			err := r.ManageNative(ctx, project.ID, NativeChange{Global: true, ID: c.ID, Revision: c.Revision, Provider: "email", Operation: "test"})
-			require.ErrorIs(t, err, tc.want)
-			require.Equal(t, 1, imapCalls)
-			if tc.imap == nil {
-				require.Equal(t, 1, smtpCalls)
-			} else {
-				require.Zero(t, smtpCalls)
+			op := NativeChange{Global: true, ID: c.ID, Revision: c.Revision, Provider: "email", Operation: "test"}
+			verify := func() {
+				t.Helper()
+				imapCalls, smtpCalls = 0, 0
+				require.ErrorIs(t, r.ManageNative(ctx, project.ID, op), tc.want)
+				require.Equal(t, 1, imapCalls)
+				if tc.imap == nil {
+					require.Equal(t, 1, smtpCalls)
+				} else {
+					require.Zero(t, smtpCalls)
+				}
+			}
+			verify()
+			if tc.want != nil {
+				op.Operation = "save"
+				op.Email.Password = "replacement"
+				verify()
+				op.ID, op.Revision, op.Email = "", 0, cfg
+				op.Email.Address = "new@example.org"
+				verify()
 			}
 		})
 	}
+	accounts = r.NativeAccounts(ctx, project.ID)
+	require.Len(t, accounts, 1)
+	require.Equal(t, c.Revision, accounts[0].Connection.Revision)
+	sealed, err := r.native.db.Mailbox(ctx, c)
+	require.NoError(t, err)
+	current, err := r.native.decrypt(c, sealed)
+	require.NoError(t, err)
+	require.Equal(t, cfg.Password, current.Password)
 }
 
 func TestNativeChannelMailboxes(t *testing.T) {
@@ -437,9 +458,13 @@ func TestNativeChannelGitHubHealth(t *testing.T) {
 		{401, nil, channel.ErrAuthentication},
 		{503, nil, ErrConnectionTestTemporary},
 	} {
-		code, failureHeader, failureCalls = tc.code, tc.header, 0
-		require.ErrorIs(t, r.ManageNative(ctx, project.ID, change), tc.want)
-		require.Equal(t, 1, failureCalls)
+		for _, operation := range []string{"test", "save"} {
+			op := change
+			op.Operation = operation
+			code, failureHeader, failureCalls = tc.code, tc.header, 0
+			require.ErrorIs(t, r.ManageNative(ctx, project.ID, op), tc.want)
+			require.Equal(t, 1, failureCalls)
+		}
 	}
 	code, failureHeader = 200, nil
 	require.NoError(t, r.ManageNative(ctx, project.ID, change))
@@ -534,6 +559,9 @@ func TestNativeChannelGitHubInstallations(t *testing.T) {
 	err = r.ManageNative(ctx, p.ID, NativeChange{Provider: "github", ID: card.ID, Revision: card.Revision, Operation: "test"})
 	require.ErrorIs(t, err, channel.RetryAfter{Delay: 2 * time.Minute})
 	require.Equal(t, 1, checks)
+	err = r.ManageNative(ctx, p.ID, NativeChange{Provider: "github", Installation: "13", Operation: "save"})
+	require.ErrorIs(t, err, channel.RetryAfter{Delay: 2 * time.Minute})
+	require.Equal(t, 2, checks)
 
 	// Rendering cards should only consult local configuration.
 	g.httpClient.Transport = githubRoundTripFunc(func(*http.Request) (*http.Response, error) {

@@ -204,6 +204,7 @@ func (s *GitHubService) SaveGitHubChannel(ctx context.Context, f GitHubChannel, 
 	if n.Secret == "" {
 		return errors.New("Enter GitHub credentials")
 	}
+	checkCtx := withManualConnectionTest(ctx)
 	if f.Mode == GitHubAuthModeApp {
 		id, err := strconv.ParseUint(f.Installation, 10, 63)
 		if err != nil || id == 0 || strconv.FormatUint(id, 10) != f.Installation || f.AppID == "" || f.AppSlug == "" {
@@ -213,7 +214,12 @@ func (s *GitHubService) SaveGitHubChannel(ctx context.Context, f GitHubChannel, 
 		n.AppSlug = f.AppSlug
 		n.Installation = f.Installation
 		n.Connection.Account = "app:" + f.Installation
-		n.Login, _, err = s.fetchInstallationAccountMetadataAt(context.WithValue(ctx, namedGitHubKey{}, n), api, f.Installation)
+		n.Login, _, err = s.fetchInstallationAccountMetadataAt(context.WithValue(checkCtx, namedGitHubKey{}, n), api, f.Installation)
+		if err != nil {
+			if failure := githubTestError(err); failure != channel.ErrUnavailable {
+				return failure
+			}
+		}
 		if err != nil || n.Login == "" {
 			return errors.New("Could not verify the GitHub App installation")
 		}
@@ -227,7 +233,11 @@ func (s *GitHubService) SaveGitHubChannel(ctx context.Context, f GitHubChannel, 
 				return errors.New("Invalid commit email")
 			}
 		}
-		identity, err := s.LookupPersonalGitHubIdentity(ctx, n.Secret, api)
+		identity, err := s.LookupPersonalGitHubIdentity(checkCtx, n.Secret, api)
+		var retry channel.RetryAfter
+		if errors.As(err, &retry) || err == channel.ErrAuthentication || err == ErrConnectionTestNetwork || err == ErrConnectionTestTemporary {
+			return err
+		}
 		if err != nil || identity.Login == "" {
 			return errors.New("Could not verify the GitHub token")
 		}

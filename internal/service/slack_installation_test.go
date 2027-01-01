@@ -302,7 +302,8 @@ func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 func TestSlackInstallationOAuthStaging(t *testing.T) {
 	ctx := t.Context()
 	p := &SlackService{}
-	newSlackInstallationFixture(t, p).checkScopes = true
+	fake := newSlackInstallationFixture(t, p)
+	fake.checkScopes = true
 	draft := stagedSlack(t, p, "one", "old", true)
 	require.NoError(t, draft.settingsRepo.SetMany(ctx, map[string]string{SlackSettingClientID: "id", SlackSettingClientSecret: "secret", SlackSettingTeamID: "T2", SlackSettingSendResponses: "false"}))
 	url, err := draft.ConnectURL(ctx, "https://local.invalid/callback")
@@ -310,6 +311,10 @@ func TestSlackInstallationOAuthStaging(t *testing.T) {
 	state := draft.getSetting(ctx, SlackSettingOAuthState)
 	require.NotEmpty(t, state)
 	require.Contains(t, url, state)
+	fake.limitedPath = "/api/oauth.v2.access"
+	require.ErrorIs(t, draft.HandleOAuthCallback(ctx, "code", state, "https://local.invalid/callback"), channel.RetryAfter{Delay: 5 * time.Minute})
+	require.Equal(t, "old", draft.resolveBotToken(ctx))
+	fake.limitedPath = ""
 	require.ErrorIs(t, draft.HandleOAuthCallback(ctx, "code", state, "https://local.invalid/callback"), channel.ErrAuthentication)
 	require.Equal(t, "old", draft.resolveBotToken(ctx))
 	require.NoError(t, draft.setSetting(ctx, SlackSettingTeamID, "T1"))
