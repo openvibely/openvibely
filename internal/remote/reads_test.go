@@ -32,7 +32,7 @@ var writeMethods = map[string][]string{
 		"SaveCurrentGraph", "SetAutomationLifecycle",
 	},
 	"ChannelTargets": {
-		"RecordSend", "ReplaceProjectTargets",
+		"RecordSend",
 	},
 	"ChatAttachments": {
 		"CleanupOrphanedFiles", "Create", "CreateInTx", "Delete", "DeleteByIDForProject",

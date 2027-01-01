@@ -227,16 +227,13 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 			if migrate {
 				// Never retire a shared legacy listener from one project.
 				var shared bool
-				if err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id<>?1 UNION ALL SELECT 1 FROM channel_targets WHERE project_id<>?1 AND platform='x' AND connection_id IN ('','legacy:x'))`, project).Scan(&shared); err != nil || shared {
+				if err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id<>?1)`, project).Scan(&shared); err != nil || shared {
 					return channel.ErrConflict
 				}
 				if org != "default" {
 					return channel.ErrUnavailable
 				}
 				if err = channelChange(q.ExecContext(ctx, `INSERT INTO channel_runtime(connection_id,checkpoint) SELECT ?,coalesce((SELECT value FROM app_settings WHERE key='x_mentions_since_id'),'') FROM app_settings WHERE key='x_account_id' AND value=?`, c.ID, c.Account)); err != nil {
-					return err
-				}
-				if _, err = q.ExecContext(ctx, `UPDATE channel_targets SET connection_id=? WHERE platform='x' AND project_id=? AND connection_id IN ('','legacy:x') AND target_id='me' AND NOT EXISTS(SELECT 1 FROM channel_connections WHERE id='legacy:x' AND account<>?)`, c.ID, project, c.Account); err != nil {
 					return err
 				}
 				if _, err = q.ExecContext(ctx, `INSERT OR IGNORE INTO channel_receipts SELECT ?1,'mention',r.tweet_id,r.project_id,r.task_id FROM x_inbound_receipts r JOIN x_task_context t ON t.task_id=r.task_id WHERE t.account_id=?2 AND r.project_id=?3 AND r.status='completed' AND r.tweet_id=t.reply_to_tweet_id`, c.ID, c.Account, project); err != nil {

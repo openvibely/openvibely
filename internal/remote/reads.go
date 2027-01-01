@@ -34,7 +34,6 @@ var readMethods = map[string]map[string]bool{
 		"ProjectScheduleResource": true, "ProjectTaskResource": true, "ReplayAutomationTransitionPage": true,
 	},
 	"ChannelTargets": {
-		"FindByName": true, "FindByTarget": true, "FindByTargetAndKind": true, "FindHome": true, "GetByID": true,
 		"ListByProject": true, "ListByProjectPage": true, "SummarizeByProject": true,
 	},
 	"ChatAttachments": {

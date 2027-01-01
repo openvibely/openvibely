@@ -127,13 +127,9 @@ func TestPublicationRetryRenewsOnlyExpiredManagedApproval(t *testing.T) {
 	require.Equal(t, expires, *a.DecidedAt)
 	require.False(t, publicationApprovalExpired(a, expires))
 
-	p.Target.ConnectionID = "legacy:email"
-	renewPublicationApproval(a, "alice", expires.Add(25*time.Hour))
-	require.Equal(t, "bob", p.ApprovedBy)
-	require.Equal(t, expires, *a.DecidedAt)
 }
 
-func TestPublicationLegacyAccountRequiresDefaultProject(t *testing.T) {
+func TestPublicationRequiresAssignedAccount(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
  INSERT INTO org_memberships VALUES('second','local-owner','owner');
@@ -147,11 +143,11 @@ func TestPublicationLegacyAccountRequiresDefaultProject(t *testing.T) {
 	ctx := persistence.WithServerMaintenance(t.Context())
 	for _, id := range []string{"", "legacy:slack"} {
 		p := models.AlertPublication{Target: models.ChannelTarget{ProjectID: "default", Platform: "slack", ConnectionID: id}}
-		require.NoError(t, loadPublicationAccount(ctx, db, &p))
-		require.Contains(t, p.Account, "default-team")
+		require.ErrorIs(t, loadPublicationAccount(ctx, db, &p), errReviewChanged)
+		require.Empty(t, p.Account)
 		p.Target.ProjectID = "p2"
 		p.Account = ""
-		require.ErrorIs(t, loadPublicationAccount(ctx, db, &p), persistence.ErrProjectDenied)
+		require.ErrorIs(t, loadPublicationAccount(ctx, db, &p), errReviewChanged)
 		require.Empty(t, p.Account)
 	}
 	managed := models.AlertPublication{Target: models.ChannelTarget{ProjectID: "p2", Platform: "slack", ConnectionID: "b"}}

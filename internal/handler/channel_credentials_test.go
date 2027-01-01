@@ -108,7 +108,7 @@ func TestChannelCredentialSave(t *testing.T) {
 	}
 }
 
-func TestChannelDiscordEditPreservesMigratedTarget(t *testing.T) {
+func TestChannelDiscordEditLeavesSavedTargetInactive(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	project := tc.CreateProject().WithName("Discord edit").Build()
@@ -129,11 +129,11 @@ func TestChannelDiscordEditPreservesMigratedTarget(t *testing.T) {
 	router.ConfigureConnections(tc.stores.ChannelConnections, nil, nil)
 	router.SetDiscordService(discord)
 	result := router.Send(ctx, project.ID, service.SendMessageRequest{Target: "discord:channel:" + target.TargetID, Message: "fixture"})
-	require.True(t, result.OK, result.Error)
-	require.Equal(t, target.TargetID, discord.channelID)
+	require.False(t, result.OK)
+	require.Empty(t, discord.channelID)
 }
 
-func TestChannelSlackEditPreservesMigratedTarget(t *testing.T) {
+func TestChannelSlackEditLeavesSavedTargetInactive(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	project := tc.CreateProject().WithName("Slack edit").Build()
@@ -164,7 +164,7 @@ func TestChannelSlackEditPreservesMigratedTarget(t *testing.T) {
 	router.ConfigureConnections(tc.stores.ChannelConnections, nil, nil)
 	router.SetSlackService(slack)
 	result := router.Send(ctx, project.ID, service.SendMessageRequest{Target: "slack:" + target.TargetID + ":" + target.ThreadID, Message: "fixture"})
-	require.True(t, result.OK, result.Error)
-	require.Equal(t, target.TargetID, slack.channelID)
-	require.Equal(t, target.ThreadID, slack.threadTS)
+	require.False(t, result.OK)
+	require.Empty(t, slack.channelID)
+	require.Empty(t, slack.threadTS)
 }

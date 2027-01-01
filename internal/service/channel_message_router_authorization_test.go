@@ -4,12 +4,14 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
 func TestChannelMessageRouterRechecksProjectRole(t *testing.T) {
 	ctx, env, _, _, _, _, _, project, router, slack, _, _, _ := setupChannelMessageRouterTest(t)
-	require.NoError(t, env.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "slack-home", ProjectID: project.ID, Platform: "slack", TargetID: "C123", Home: true}))
+	teststores.PermitOutbound(t, env, project.ID, "slack", "channel", "C123")
+	require.NoError(t, env.Settings.Set(ctx, SendMessageAllowExplicitTargetsSetting, "true"))
 	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
 
 	org := NewOrganizationService(env.Organizations, "secret")

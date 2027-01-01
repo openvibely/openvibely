@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
 
 func targetOwnerContext(t testing.TB) context.Context {
@@ -64,22 +64,8 @@ func TestAuthorizedUsersMutationDoesNotAffectOutboundTargets(t *testing.T) {
 	targetRepo := db.ChannelTargets
 	h.SetChannelTargetRepo(targetRepo)
 
-	// Seed two outbound targets: a Slack channel and a Discord user DM.
-	slackChannelTarget := models.ChannelTarget{
-		ID: persistence.NewID(), ProjectID: project.ID,
-		Platform: "slack", TargetKind: "channel", Name: "ops", TargetID: "COPS123",
-	}
-	discordUserTarget := models.ChannelTarget{
-		ID: persistence.NewID(), ProjectID: project.ID,
-		Platform: "discord", TargetKind: "user", Name: "", TargetID: "1518288288572641398",
-	}
-	if err := db.Fixtures.SeedChannelTarget(context.Background(), slackChannelTarget); err != nil {
-		t.Fatalf("upsert slack channel target: %v", err)
-	}
-	if err := db.Fixtures.SeedChannelTarget(context.Background(), discordUserTarget); err != nil {
-		t.Fatalf("upsert discord user target: %v", err)
-	}
-
+	teststores.PermitOutbound(t, db, project.ID, "slack", "channel", "COPS123")
+	teststores.PermitOutbound(t, db, project.ID, "discord", "user", "1518288288572641398")
 	assertTargetCount := func(label string, want int) {
 		t.Helper()
 		targets, err := targetRepo.ListByProject(targetOwnerContext(t), project.ID)

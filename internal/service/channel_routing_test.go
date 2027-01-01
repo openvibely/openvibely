@@ -381,9 +381,6 @@ func TestChannelWorkSurvivesConnectionEdits(t *testing.T) {
 	c := channel.Connection{ID: "bot", Provider: "x", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "original"}
 	require.NoError(t, store.Save(ctx, c, 0))
 	require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, false, 0))
-	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{
-		{ID: "home", ConnectionID: c.ID, Platform: "x", TargetKind: "account", TargetID: "me", Home: true},
-	}))
 	reload := func() channel.Generation {
 		t.Helper()
 		require.NoError(t, router.ReloadConnections(ctx))
@@ -489,7 +486,6 @@ func TestChannelManagedIsolationAndReplay(t *testing.T) {
 		require.ErrorIs(t, s.Save(context.Background(), c, 0), persistence.ErrProjectDenied)
 		require.NoError(t, s.Save(ctx, c, 0))
 		require.NoError(t, s.Assign(ctx, p, id, true, false, 0))
-		require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p, []models.ChannelTarget{{ID: "target" + id, ConnectionID: id, Platform: "x", TargetKind: "account", TargetID: "me", Name: "announcements", Home: true}}))
 	}
 	all, err := s.Desired(ctx)
 	require.NoError(t, err)
@@ -559,7 +555,6 @@ func TestChannelManagedIsolationAndReplay(t *testing.T) {
 	o, err = s.Resolve(ctx, first.ID, "x", "")
 	require.NoError(t, err)
 	require.Equal(t, "b", o.ConnectionID)
-	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, first.ID, []models.ChannelTarget{{ID: "targeta", ConnectionID: "a", Platform: "x", TargetID: "me", Name: "announcements"}, {ID: "targetb2", ConnectionID: "b", Platform: "x", TargetID: "me", Name: "second"}}))
 	req := SendMessageRequest{Target: "x:me", Message: "send"}
 	require.True(t, r.Send(ctx, first.ID, req).OK)
 	require.Equal(t, "b", (<-writes).Origin.ConnectionID)
@@ -815,14 +810,11 @@ func TestChannelSharedDestinationUsesOriginatingAccount(t *testing.T) {
 	})
 	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
 	router.ConfigureConnections(store, manager, func(context.Context, channel.Action) error { return nil })
-	var targets []models.ChannelTarget
 	for id := range started {
 		c := channel.Connection{ID: id, Provider: "slack", Scope: "team", Account: id, OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
 		require.NoError(t, store.Save(ctx, c, 0))
 		require.NoError(t, store.Assign(ctx, project.ID, id, true, false, 0))
-		targets = append(targets, models.ChannelTarget{ID: id, ProjectID: project.ID, Platform: "slack", ConnectionID: id, TargetKind: "channel", TargetID: "C123", Name: id})
 	}
-	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, targets))
 	require.NoError(t, router.ReloadConnections(ctx))
 	req := SendMessageRequest{Target: "slack:C123", Message: "fixture"}
 	require.False(t, router.Send(ctx, project.ID, req).OK)

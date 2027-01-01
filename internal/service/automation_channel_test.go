@@ -24,8 +24,7 @@ func TestPublicationCustomYAML(t *testing.T) {
 	s := h.drafts
 	c := automationfixture.Publication()
 	require.NotEmpty(t, s.ValidateCandidate(c))
-	target := models.ChannelTarget{ID: "saved", ProjectID: h.project.ID, Name: "bulletin", Platform: "slack", TargetKind: "channel", TargetID: "C123"}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, h.project.ID, []models.ChannelTarget{target}))
+	target := teststores.PermitOutbound(t, h.stores, h.project.ID, "slack", "channel", "C123")[0]
 	s.SetPublicationTargets(h.stores.ChannelTargets)
 	publicationTargetForTask(c, "draft").Config["destination"] = target.ID
 	publicationTargetForTask(c, "draft").Config["thread_id"] = "https://team.slack.com/archives/C123/p1734567890123456"
@@ -388,8 +387,7 @@ func TestPublicationLifecycle(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Publish")
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := h.project.ID
-	target := models.ChannelTarget{ConnectionID: teststores.AssignMailbox(t, h.stores.ChannelConnections, project), ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	target := teststores.PermitOutbound(t, h.stores, project, "email", "email", "team@example.org")[0]
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	c := automationfixture.Publication()
 	for i, n := range c.Nodes {
@@ -437,32 +435,17 @@ func TestPublicationLifecycle(t *testing.T) {
 	_, err = svc.CreateActionable(source, &models.Alert{ProjectID: project, Title: "Wrong task", SourceTaskID: &wrong, Body: "copy"})
 	require.Error(t, err)
 	a := draft()
-	invalidThread, zeroChat := target, target
-	invalidThread.ThreadID = "123"
-	zeroChat.Platform, zeroChat.TargetKind, zeroChat.TargetID = "telegram", "chat", "0"
-	for _, tc := range []struct {
-		name string
-		dest models.ChannelTarget
-		want string
-	}{
-		{"legacy email thread", invalidThread, "do not support thread IDs"},
-		{"legacy zero chat", zeroChat, "nonzero integer"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{tc.dest}))
-			defer func() {
-				require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
-			}()
-			issues, err := h.drafts.validateCandidateForProject(ctx, project, c)
-			require.NoError(t, err)
-			require.Len(t, issues, 1)
-			require.Equal(t, "destination", issues[0].Code)
-			require.Contains(t, issues[0].Message, tc.want)
-			_, err = svc.CreateActionable(source, &models.Alert{ProjectID: project, Title: "Invalid destination", SourceTaskID: &task, Body: "draft"})
-			require.ErrorContains(t, err, tc.want)
-			require.Error(t, review(a, "approve"))
-		})
-	}
+	// Old fixed IDs must be reselected even when the same address is now allowed.
+	old := target
+	old.ID, old.Name = "saved", "old"
+	require.NoError(t, h.stores.Fixtures.SeedChannelTarget(ctx, old))
+	node := publicationTargetForTask(c, "draft")
+	node.Config["destination"] = old.ID
+	issues, err := h.drafts.validateCandidateForProject(ctx, project, c)
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	require.Equal(t, "destination", issues[0].Code)
+	node.Config["destination"] = target.ID
 	require.Error(t, svc.SetDecision(ctx, project, a.ID, models.AlertDecisionApproved))
 	require.Error(t, svc.ReviewPublication(source, project, a.ID, a.Publication.Revision, "approve", "", ""))
 	require.Error(t, svc.ReviewPublication(human, "other", a.ID, a.Publication.Revision, "approve", "", ""))
@@ -508,20 +491,11 @@ func TestPublicationLifecycle(t *testing.T) {
 		sender := &publicationMock{}
 		setSender(sender)
 		defer setSender(mock)
-		defer func() {
-			require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
-		}()
-		saved := target
-		saved.Home = true
-		saved.DefaultSubject = "Old default"
-		require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{saved}))
 		post := draft()
 		require.NoError(t, review(post, "approve"))
-		saved.Home = false
-		saved.DefaultSubject = "New default"
-		home := saved
-		home.ID, home.Name, home.TargetID, home.Home = "other", "other", "other@example.org", true
-		require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{saved, home}))
+		home := target
+		home.ID, home.Name, home.TargetID, home.Home, home.DefaultSubject = "other", "other", "other@example.org", true, "New default"
+		require.NoError(t, h.stores.Fixtures.SeedChannelTarget(ctx, home))
 		run()
 		require.Equal(t, []string{"team@example.org|Subject|exact copy"}, sender.calls)
 		require.Equal(t, models.AlertProcessingCompleted, get(post).ProcessingState)
@@ -611,13 +585,13 @@ func TestPublicationLifecycle(t *testing.T) {
 	require.NoError(t, review(a, "retry"))
 	require.False(t, get(a).CanRetryPublication())
 	setSender(mock)
-	target.TargetID = "new@example.org"
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	require.NoError(t, h.stores.ChannelConnections.Assign(owner, project, target.ConnectionID, false, false, 3))
 	run()
 	stale := get(a)
 	require.Contains(t, stale.ProcessingError, "Review invalidated")
 	require.False(t, stale.CanRetryPublication())
 	require.Error(t, review(stale, "retry"))
+	require.NoError(t, h.stores.ChannelConnections.Assign(owner, project, target.ConnectionID, true, false, 4))
 	require.Len(t, mock.calls, 3)
 	a = draft()
 	require.NoError(t, review(a, "approve"))
@@ -650,8 +624,7 @@ func TestPublicationDeletionCancelsOutstandingWork(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Publication deletion")
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
 	project := h.project.ID
-	target := models.ChannelTarget{ConnectionID: teststores.AssignMailbox(t, h.stores.ChannelConnections, project), ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	target := teststores.PermitOutbound(t, h.stores, project, "email", "email", "team@example.org")[0]
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	c := scheduledPublication()
 	publicationTargetForTask(c, "schedule").Config["destination"] = target.ID
@@ -783,8 +756,7 @@ func TestPublicationWorkerDispatch(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Publish worker")
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := h.project.ID
-	target := models.ChannelTarget{ConnectionID: teststores.AssignMailbox(t, h.stores.ChannelConnections, project), ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	target := teststores.PermitOutbound(t, h.stores, project, "email", "email", "team@example.org")[0]
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	c := scheduledPublication()
 	for i, n := range c.Nodes {
@@ -892,8 +864,7 @@ func TestPublicationTaskRegeneration(t *testing.T) {
 			h := newAutomationSaveStoreHarness(t, "Regenerate draft")
 			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
 			project := h.project.ID
-			target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
-			require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+			target := teststores.PermitOutbound(t, h.stores, project, "email", "email", "team@example.org")[0]
 			h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 			c := automationfixture.Publication()
 			publicationTargetForTask(c, "draft").Config["destination"] = target.ID
@@ -1011,8 +982,7 @@ func TestPublicationScheduledSourceRegeneration(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Scheduled draft")
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
 	project := h.project.ID
-	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	target := teststores.PermitOutbound(t, h.stores, project, "email", "email", "team@example.org")[0]
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	c := scheduledPublication()
 	publicationTargetForTask(c, "schedule").Config["destination"] = "missing"
@@ -1029,12 +999,13 @@ func TestPublicationScheduledSourceRegeneration(t *testing.T) {
 	a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, Title: "Draft", SourceTaskID: &task, Body: "text"})
 	require.NoError(t, err)
 	require.True(t, a.Publication.ScheduledSource)
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, nil))
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	require.NoError(t, h.stores.ChannelConnections.Assign(owner, project, target.ConnectionID, false, false, 1))
 	require.Error(t, svc.ReviewPublication(ctx, project, a.ID, a.Publication.Revision, "regenerate", "", ""))
 	blocked, err := h.automationRepo.LeaseNextDispatch(ctx, "worker", time.Now().UTC(), time.Minute)
 	require.NoError(t, err)
 	require.Nil(t, blocked)
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	require.NoError(t, h.stores.ChannelConnections.Assign(owner, project, target.ConnectionID, true, false, 2))
 	require.NoError(t, svc.ReviewPublication(ctx, project, a.ID, a.Publication.Revision, "regenerate", "", ""))
 	dispatch, err := h.automationRepo.LeaseNextDispatch(ctx, "worker", time.Now().UTC(), time.Minute)
 	require.NoError(t, err)
@@ -1073,7 +1044,7 @@ func TestPublicationMatching(t *testing.T) {
 	task := automationResourceID(t, d, "schedule", "task")
 	svc := NewAlertService(h.stores.Alerts, nil)
 	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
-	mailboxID := teststores.AssignMailbox(t, h.stores.ChannelConnections, project)
+	mailboxID := teststores.PermitOutbound(t, h.stores, project, "email", "email", "team@example.org")[0].ConnectionID
 	propose := func(platform, kind, id, thread string) *models.Alert {
 		connection := ""
 		if platform == "email" {
@@ -1084,17 +1055,10 @@ func TestPublicationMatching(t *testing.T) {
 		return a
 	}
 	before := propose("slack", "channel", "C123", "123.456")
-	targets := []models.ChannelTarget{
-		{ID: "thread", ProjectID: project, Platform: "slack", TargetKind: "channel", Name: "thread", TargetID: "C123", ThreadID: "123.456"},
-		{ID: "channel", ProjectID: project, Platform: "slack", TargetKind: "channel", Name: "broad", TargetID: "C123", Home: true},
-		{ConnectionID: mailboxID, ID: "recipient", ProjectID: project, Platform: "email", TargetKind: "email", Name: "recipient", TargetID: "team@example.org"},
-		{ID: "zero-chat", ProjectID: project, Platform: "telegram", TargetKind: "chat", Name: "zero-chat", TargetID: "0", ThreadID: "42"},
-		{ID: "zero", ProjectID: project, Platform: "telegram", TargetKind: "chat", Name: "zero", TargetID: "-100123", ThreadID: "0"},
-		{ID: "negative", ProjectID: project, Platform: "telegram", TargetKind: "chat", Name: "negative", TargetID: "-100123", ThreadID: "-1"},
-	}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, targets))
+	require.NoError(t, h.stores.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "thread", ProjectID: project, Platform: "slack", TargetKind: "channel", Name: "thread", TargetID: "C123", ThreadID: "123.456"}))
 	for _, a := range []*models.Alert{
 		before,
+		propose("slack", "channel", "C123", "123.456"),
 		propose("telegram", "chat", "0", "42"),
 		propose("telegram", "chat", "-100123", "0"),
 		propose("telegram", "chat", "-100123", "-1"),
@@ -1122,70 +1086,29 @@ func TestPublicationMatching(t *testing.T) {
 		require.NotNil(t, a.Publication)
 		require.NoError(t, svc.ReviewPublication(human, project, a.ID, a.Publication.Revision, "approve", "", ""))
 	}
-	thread := propose("slack", "channel", "C123", "123.456")
 	email := propose("email", "email", "team@example.org", "")
 	run()
 	require.Empty(t, mock.calls)
-	approve(thread)
-	// Saving the same channel settings must preserve the pending approval.
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, targets))
-	run()
-	run()
-	require.Equal(t, []string{"C123|123.456|Reply"}, mock.calls)
 	approve(email)
-	targets[2].Name = "bulletin"
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, targets))
 	run()
-	require.Equal(t, []string{"C123|123.456|Reply", "team@example.org|Finding|Reply"}, mock.calls)
-	stale := propose("slack", "channel", "C123", "123.456")
+	run()
+	require.Equal(t, []string{"team@example.org|Finding|Reply"}, mock.calls)
+	stale := propose("email", "email", "team@example.org", "")
 	approve(stale)
-	targets[0].ThreadID = "123.457"
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, targets))
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	require.NoError(t, h.stores.ChannelConnections.Assign(owner, project, mailboxID, false, false, 1))
 	run()
-	require.Len(t, mock.calls, 2)
+	require.Len(t, mock.calls, 1)
 	current, err := svc.GetByID(ctx, project, stale.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.AlertProcessingFailed, current.ProcessingState)
-
-	t.Run("Slack sender verification", func(t *testing.T) {
-		for _, tc := range []struct {
-			key     string
-			deliver bool
-		}{
-			{SlackSettingAppToken, true},
-			{SlackSettingClientID, true},
-			{SlackSettingClientSecret, true},
-			{SlackSettingBotToken, false},
-			{SlackSettingBotUserID, false},
-			{SlackSettingTeamID, false},
-		} {
-			t.Run(tc.key, func(t *testing.T) {
-				require.NoError(t, h.stores.Settings.Set(ctx, tc.key, "original"))
-				post := propose("slack", "channel", "C123", targets[0].ThreadID)
-				approve(post)
-				before := len(mock.calls)
-				require.NoError(t, h.stores.Settings.Set(ctx, tc.key, "changed"))
-				run()
-				result, err := svc.GetByID(ctx, project, post.ID)
-				require.NoError(t, err)
-				if tc.deliver {
-					require.Equal(t, models.AlertProcessingCompleted, result.ProcessingState)
-					require.Equal(t, []string{"C123|123.457|Reply"}, mock.calls[before:])
-				} else {
-					require.Equal(t, models.AlertProcessingFailed, result.ProcessingState)
-					require.Len(t, mock.calls, before)
-				}
-			})
-		}
-	})
 }
 
 func TestPublicationAndImplementationInboxIsolation(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h := newAutomationSaveStoreHarness(t, "Mixed approvals")
 	project := h.project.ID
-	target := models.ChannelTarget{ID: "news", ProjectID: project, Platform: "email", Name: "news", TargetKind: "email", TargetID: "team@example.org"}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	target := teststores.PermitOutbound(t, h.stores, project, "email", "email", "team@example.org")[0]
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	c := scheduledPublication()
 	publicationTargetForTask(c, "schedule").Config["destination"] = target.ID
@@ -1237,8 +1160,7 @@ func TestPublicationXRequiresManagedAccount(t *testing.T) {
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h := newAutomationSaveStoreHarness(t, "X approvals")
 	project := h.project.ID
-	target := models.ChannelTarget{ID: "posts", ProjectID: project, Name: "posts", Platform: "x", TargetKind: "account", TargetID: "me"}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	target := teststores.PermitOutbound(t, h.stores, project, "x", "account", "me")[0]
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	c := scheduledPublication()
 	publicationTargetForTask(c, "schedule").Config["destination"] = target.ID
@@ -1255,7 +1177,7 @@ func TestPublicationXRequiresManagedAccount(t *testing.T) {
 	t.Run("oversized draft and previously approved post", func(t *testing.T) {
 		a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: strings.Repeat("x", 281)})
 		require.NoError(t, err)
-		require.Equal(t, "X OAuth 2.0 connection required", a.Publication.Account)
+		require.NotEmpty(t, a.Publication.Account)
 		rev := a.Publication.Revision
 		require.ErrorContains(t, svc.ReviewPublication(human, project, a.ID, rev, "approve", "", ""), "280 weighted characters")
 		// Simulate an approval saved before the service checked post length.
@@ -1303,8 +1225,7 @@ func testPublicationDraftDispatch(t *testing.T, scheduledRounds int, dragToRunni
 	h := newAutomationSaveStoreHarness(t, "Publish worker")
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
 	project := h.project.ID
-	target := models.ChannelTarget{ConnectionID: teststores.AssignMailbox(t, h.stores.ChannelConnections, project), ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	target := teststores.PermitOutbound(t, h.stores, project, "email", "email", "team@example.org")[0]
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	c := automationfixture.Publication()
 	if scheduledRounds == 0 {
@@ -1477,8 +1398,7 @@ func TestPublicationDispatchWithBusyModel(t *testing.T) {
 	ctx, cancel := context.WithCancel(persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID))
 	defer cancel()
 	project := h.project.ID
-	target := models.ChannelTarget{ConnectionID: teststores.AssignMailbox(t, h.stores.ChannelConnections, project), ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	target := teststores.PermitOutbound(t, h.stores, project, "email", "email", "team@example.org")[0]
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	c := scheduledPublication()
 	publicationTargetForTask(c, "schedule").Config["destination"] = target.ID
@@ -1552,10 +1472,8 @@ func testPublicationInboxScheduleEdit(t *testing.T, matching bool) {
 	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
 	h := newAutomationSaveStoreHarness(t, "Publish edit")
 	project := h.project.ID
-	target := models.ChannelTarget{ConnectionID: teststores.AssignMailbox(t, h.stores.ChannelConnections, project), ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
-	other := target
-	other.ID, other.Name, other.TargetID = "other", "other", "other@example.org"
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target, other}))
+	destinations := teststores.PermitOutbound(t, h.stores, project, "email", "email", "team@example.org", "other@example.org")
+	target, other := destinations[0], destinations[1]
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	c := scheduledPublication()
 	publish, _ := findDraftNode(c, "publish")

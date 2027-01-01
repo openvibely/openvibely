@@ -138,17 +138,10 @@ func TestChannelMessageRouter_ListTargets(t *testing.T) {
 	require.False(t, emptyPage.HasMore)
 	require.Nil(t, emptyPage.NextOffset)
 
-	fixtures := []models.ChannelTarget{
-		{ID: "slack-home", ProjectID: project.ID, Platform: "slack", Name: "ops", TargetID: "C123", Home: true, DefaultSubject: "ignored"},
-		{ID: "email-home", ProjectID: project.ID, Platform: "email", TargetKind: "email", Name: "team", TargetID: "team@example.com", Home: true, DefaultSubject: "Default Subject"},
-		{ID: "slack-alerts", ProjectID: project.ID, Platform: "slack", Name: "alerts", TargetID: "C222"},
-		{ID: "slack-user", ProjectID: project.ID, Platform: "slack", TargetKind: "user", TargetID: "U0AQYLJR14Y"},
-		{ID: "telegram-home", ProjectID: project.ID, Platform: "telegram", TargetKind: "chat", Name: "ops", TargetID: "-100123", Home: true, ThreadID: "42"},
-	}
-	for _, target := range fixtures {
-		require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, target))
-	}
-
+	email := teststores.PermitOutbound(t, storeEnv, project.ID, "email", "email", "team@example.com")[0]
+	slack := teststores.PermitOutbound(t, storeEnv, project.ID, "slack", "channel", "C123", "C222")
+	teststores.PermitOutbound(t, storeEnv, project.ID, "telegram", "chat", "-100123:42", "-100124:43")
+	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "ignored", ProjectID: project.ID, Platform: "slack", TargetID: "COLD"}))
 	first, err := ExecuteSendMessageTool(ctx, router, project.ID, json.RawMessage(`{"action":"list","limit":2,"offset":0}`))
 	require.NoError(t, err)
 	firstPage := decodeChannelTargetListPage(t, first)
@@ -158,14 +151,14 @@ func TestChannelMessageRouter_ListTargets(t *testing.T) {
 	require.True(t, firstPage.HasMore)
 	require.NotNil(t, firstPage.NextOffset)
 	require.Equal(t, 2, *firstPage.NextOffset)
-	require.Equal(t, []string{"email-home", "slack-home"}, channelTargetIDsForListPage(firstPage.Targets))
-	require.Equal(t, ChannelTarget{ProjectID: project.ID, Platform: "email", TargetKind: "email", TargetID: "team@example.com"}, firstPage.Targets[0])
-	require.Equal(t, ChannelTarget{ProjectID: project.ID, Platform: "slack", TargetKind: "channel", TargetID: "C123"}, firstPage.Targets[1])
+	require.Equal(t, []string{"team@example.com", "C123"}, channelTargetIDsForListPage(firstPage.Targets))
+	require.Equal(t, ChannelTarget{ConnectionID: email.ConnectionID, ProjectID: project.ID, Platform: "email", TargetKind: "email", TargetID: "team@example.com"}, firstPage.Targets[0])
+	require.Equal(t, ChannelTarget{ConnectionID: slack[0].ConnectionID, ProjectID: project.ID, Platform: "slack", TargetKind: "channel", TargetID: "C123"}, firstPage.Targets[1])
 
 	second, err := ExecuteSendMessageTool(ctx, router, project.ID, json.RawMessage(`{"action":"list","limit":2,"offset":2}`))
 	require.NoError(t, err)
 	secondPage := decodeChannelTargetListPage(t, second)
-	require.Equal(t, []string{"slack-user", "slack-alerts"}, channelTargetIDsForListPage(secondPage.Targets))
+	require.Equal(t, []string{"C222", "-100123"}, channelTargetIDsForListPage(secondPage.Targets))
 	require.True(t, secondPage.HasMore)
 	require.NotNil(t, secondPage.NextOffset)
 	require.Equal(t, 4, *secondPage.NextOffset)
@@ -173,7 +166,7 @@ func TestChannelMessageRouter_ListTargets(t *testing.T) {
 	third, err := ExecuteSendMessageTool(ctx, router, project.ID, json.RawMessage(`{"action":"list","limit":2,"offset":4}`))
 	require.NoError(t, err)
 	thirdPage := decodeChannelTargetListPage(t, third)
-	require.Equal(t, []string{"telegram-home"}, channelTargetIDsForListPage(thirdPage.Targets))
+	require.Equal(t, []string{"-100124"}, channelTargetIDsForListPage(thirdPage.Targets))
 	require.False(t, thirdPage.HasMore)
 	require.Nil(t, thirdPage.NextOffset)
 
@@ -182,7 +175,13 @@ func TestChannelMessageRouter_ListTargets(t *testing.T) {
 	capped := decodeChannelTargetListPage(t, defaultPage)
 	require.Equal(t, SendMessageListMaxLimit, capped.Limit)
 	require.Equal(t, 0, capped.Offset)
-	require.Equal(t, len(fixtures), capped.Returned)
+	require.Equal(t, 5, capped.Returned)
+
+	owner := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	require.NoError(t, storeEnv.ChannelConnections.Assign(owner, project.ID, email.ConnectionID, false, false, 1))
+	after, err := ExecuteSendMessageTool(ctx, router, project.ID, json.RawMessage(`{"action":"list"}`))
+	require.NoError(t, err)
+	require.Equal(t, []string{"C123", "C222", "-100123", "-100124"}, channelTargetIDsForListPage(decodeChannelTargetListPage(t, after).Targets))
 }
 
 func decodeChannelTargetListPage(t *testing.T, raw string) ChannelTargetListPage {
@@ -195,26 +194,9 @@ func decodeChannelTargetListPage(t *testing.T, raw string) ChannelTargetListPage
 func channelTargetIDsForListPage(targets []ChannelTarget) []string {
 	ids := make([]string, 0, len(targets))
 	for _, target := range targets {
-		ids = append(ids, targetIDFromListedTarget(target))
+		ids = append(ids, target.TargetID)
 	}
 	return ids
-}
-
-func targetIDFromListedTarget(target ChannelTarget) string {
-	switch {
-	case target.Platform == "email" && target.TargetID == "team@example.com":
-		return "email-home"
-	case target.Platform == "slack" && target.TargetID == "C123":
-		return "slack-home"
-	case target.Platform == "slack" && target.TargetID == "C222":
-		return "slack-alerts"
-	case target.Platform == "slack" && target.TargetID == "U0AQYLJR14Y":
-		return "slack-user"
-	case target.Platform == "telegram" && target.TargetID == "-100123":
-		return "telegram-home"
-	default:
-		return target.Platform + ":" + target.TargetID
-	}
 }
 
 func TestChannelMessageRouterRequiresExplicitAddresses(t *testing.T) {
@@ -225,28 +207,25 @@ func TestChannelMessageRouterRequiresExplicitAddresses(t *testing.T) {
 		require.False(t, result.OK)
 		require.Contains(t, result.Error, "explicit")
 	}
+	require.False(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "slack:C123", Message: "message"}).OK)
 	require.Empty(t, slack.channelID)
-	require.True(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "slack:C123", Message: "message"}).OK)
-	require.Equal(t, "C123", slack.channelID)
 }
 
 func TestChannelMessageRouter_ResolvesExplicitAndThreadTargets(t *testing.T) {
 	ctx, storeEnv, _, _, _, _, _, project, router, slack, telegram, email, discord := setupChannelMessageRouterTest(t)
-	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "slack-ops", ProjectID: project.ID, Platform: "slack", Name: "ops", TargetID: "COPS", ThreadID: "1690000000.000000"}))
+	require.NoError(t, storeEnv.Settings.Set(ctx, SendMessageAllowExplicitTargetsSetting, "true"))
 	require.True(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "slack:COPS:1690000000.000000", Message: "thread msg"}).OK)
 	require.Equal(t, "COPS", slack.channelID)
 	require.Equal(t, "1690000000.000000", slack.threadTS)
 
-	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "tg-topic", ProjectID: project.ID, Platform: "telegram", Name: "topic", TargetID: "-100123", ThreadID: "42"}))
 	require.True(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "telegram:-100123:42", Message: "topic msg"}).OK)
 	require.Equal(t, 42, telegram.threadID)
 
-	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ConnectionID: email.assign(t, storeEnv, project.ID, router), ID: "email-ops", ProjectID: project.ID, Platform: "email", Name: "ops", TargetID: "ops@example.com"}))
+	email.assign(t, storeEnv, project.ID, router)
 	require.True(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "email:ops@example.com", Message: "body", Subject: "Subject"}).OK)
 	require.Equal(t, "ops@example.com", email.to)
 	require.Equal(t, "Subject", email.subject)
 
-	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-thread", ProjectID: project.ID, Platform: "discord", Name: "ops", TargetID: "987654321", ThreadID: "111222333"}))
 	require.True(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "discord:channel:987654321:111222333", Message: "discord thread"}).OK)
 	require.Equal(t, "987654321", discord.channelID)
 	require.Equal(t, "111222333", discord.threadID)
@@ -479,15 +458,14 @@ func TestChannelMessageRouter_TelegramGroupTargetsDoNotUseAuthorizedUserFallback
 	require.Zero(t, telegram.chatID, "unsaved Telegram group/channel targets must not be authorized by a user allowlist")
 }
 
-func TestChannelMessageRouter_SavedTelegramTargetTakesPrecedenceOverAuthorizedUserID(t *testing.T) {
+func TestChannelMessageRouter_SavedTelegramTargetCannotAuthorizeTopic(t *testing.T) {
 	ctx, storeEnv, _, _, telegramAuthRepo, _, _, project, router, _, telegram, _, _ := setupChannelMessageRouterTest(t)
 	require.NoError(t, telegramAuthRepo.Create(ctx, &models.TelegramAuthorizedUser{ProjectID: project.ID, TelegramUserID: 123456789, AddedBy: "test"}))
 	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "telegram-topic", ProjectID: project.ID, Platform: "telegram", TargetID: "123456789", ThreadID: "42"}))
 
 	res := router.Send(ctx, project.ID, SendMessageRequest{Target: "telegram:123456789:42", Message: "topic body"})
-	require.True(t, res.OK, "saved Telegram targets should still take precedence: %#v", res)
-	require.Equal(t, int64(123456789), telegram.chatID)
-	require.Equal(t, 42, telegram.threadID)
+	require.False(t, res.OK)
+	require.Empty(t, telegram.chatID)
 }
 
 func TestChannelMessageRouter_ExplicitSlackTelegramAndDiscordChannelTargets(t *testing.T) {
@@ -536,16 +514,15 @@ func TestChannelMessageRouter_AuthorizedUserIDsResolveToDirectMessages(t *testin
 	require.Empty(t, discord.channelID, "authorized Discord user ID should not be treated as a channel ID")
 }
 
-func TestChannelMessageRouter_SavedDiscordTargetTakesPrecedenceOverAuthorizedUserID(t *testing.T) {
+func TestChannelMessageRouter_SavedDiscordTargetCannotOverrideAuthorizedUserID(t *testing.T) {
 	ctx, storeEnv, _, _, _, _, discordAuthRepo, project, router, _, _, _, discord := setupChannelMessageRouterTest(t)
 	require.NoError(t, discordAuthRepo.Create(ctx, &models.DiscordAuthorizedUser{ProjectID: project.ID, DiscordUserID: "1518288288572641398", DisplayName: "Discord User", AddedBy: "test"}))
 	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-channel", ProjectID: project.ID, Platform: "discord", TargetID: "1518288288572641398"}))
 
 	res := router.Send(ctx, project.ID, SendMessageRequest{Target: "discord:1518288288572641398", Message: "hi channel"})
-	require.True(t, res.OK, "saved Discord channel targets should still send as channels: %#v", res)
-	require.Equal(t, "1518288288572641398", discord.channelID)
-	require.Equal(t, "hi channel", discord.text)
-	require.Empty(t, discord.userID)
+	require.True(t, res.OK, res.Error)
+	require.Equal(t, "1518288288572641398", discord.userID)
+	require.Empty(t, discord.channelID)
 }
 
 func TestChannelMessageRouter_BareDiscordSnowflakeDoesNotFallThroughToChannel(t *testing.T) {
@@ -624,32 +601,16 @@ func TestChannelMessageRouter_UserDMSyntaxAllowsAuthorizedUsers(t *testing.T) {
 
 // TestChannelMessageRouter_SavedUserKindTargetRoutesAsDM verifies that saved targets with
 // target_kind='user' dispatch as direct messages without requiring the auth store.
-func TestChannelMessageRouter_SavedUserKindTargetRoutesAsDM(t *testing.T) {
-	ctx, storeEnv, _, _, _, _, _, project, router, slack, _, _, discord := setupChannelMessageRouterTest(t)
-
-	// Save a Slack user-kind target (no auth store entry needed).
-	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "slack-user-dm", ProjectID: project.ID, Platform: "slack", TargetKind: "user", TargetID: "U0AQYLJR14Y"}))
-
-	// Bare slack:U... reference finds saved user-kind target and dispatches as DM.
-	res := router.Send(ctx, project.ID, SendMessageRequest{Target: "slack:U0AQYLJR14Y", Message: "hi"})
-	require.True(t, res.OK, "saved user-kind Slack target must send as DM via bare reference: %#v", res)
-	require.Equal(t, "U0AQYLJR14Y", slack.userID)
-	require.Empty(t, slack.channelID)
-
-	// Explicit slack:user:<id> reference also finds the saved user-kind target.
-	slack.userID = ""
-	res = router.Send(ctx, project.ID, SendMessageRequest{Target: "slack:user:U0AQYLJR14Y", Message: "hi again"})
-	require.True(t, res.OK, "saved user-kind Slack target must send as DM via user syntax: %#v", res)
-	require.Equal(t, "U0AQYLJR14Y", slack.userID)
-
-	// Save a Discord user-kind target (no auth store entry needed).
-	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-user-dm", ProjectID: project.ID, Platform: "discord", TargetKind: "user", TargetID: "1518288288572641398"}))
-
-	// Explicit discord:user:<id> reference finds saved user-kind target and dispatches as DM.
-	res = router.Send(ctx, project.ID, SendMessageRequest{Target: "discord:user:1518288288572641398", Message: "hi"})
-	require.True(t, res.OK, "saved user-kind Discord target must send as DM via user syntax: %#v", res)
-	require.Equal(t, "1518288288572641398", discord.userID)
-	require.Empty(t, discord.channelID)
+func TestChannelMessageRouter_SavedUserDoesNotAuthorizeDM(t *testing.T) {
+	ctx, env, _, _, _, _, _, project, router, slack, _, _, discord := setupChannelMessageRouterTest(t)
+	for _, dest := range []models.ChannelTarget{{ID: "old-user", ProjectID: project.ID, Platform: "slack", TargetKind: "user", TargetID: "U0AQYLJR14Y"}, {ID: "old-discord", ProjectID: project.ID, Platform: "discord", TargetKind: "user", TargetID: "1518288288572641398"}} {
+		require.NoError(t, env.Fixtures.SeedChannelTarget(ctx, dest))
+		for _, prefix := range []string{":", ":user:"} {
+			require.False(t, router.Send(ctx, project.ID, SendMessageRequest{Target: dest.Platform + prefix + dest.TargetID, Message: "blocked"}).OK)
+		}
+	}
+	require.Empty(t, slack.userID)
+	require.Empty(t, discord.userID)
 }
 
 // TestChannelMessageRouter_DiscordChannelSyntaxSendsToChannel verifies that
@@ -675,21 +636,22 @@ func TestChannelMessageRouter_DiscordChannelSyntaxDoesNotResolveSavedUserTarget(
 	require.Empty(t, discord.userID, "discord:channel:<id> must not dispatch through a saved user-DM target")
 }
 
-func TestChannelMessageRouter_DiscordTypedTargetsRespectSavedTargetKind(t *testing.T) {
+func TestChannelMessageRouter_DiscordTypedTargetsIgnoreSavedTargets(t *testing.T) {
 	ctx, storeEnv, _, _, _, _, _, project, router, _, _, _, discord := setupChannelMessageRouterTest(t)
+	require.NoError(t, storeEnv.Settings.Set(ctx, SendMessageAllowExplicitTargetsSetting, "true"))
 	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-colliding-user", ProjectID: project.ID, Platform: "discord", TargetKind: "user", TargetID: "1518288288572641398"}))
 	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-colliding-channel", ProjectID: project.ID, Platform: "discord", TargetKind: "channel", TargetID: "1518288288572641398"}))
 	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-threaded-channel", ProjectID: project.ID, Platform: "discord", TargetKind: "channel", TargetID: "2518288288572641398", ThreadID: "987654321012345678"}))
 
 	res := router.Send(ctx, project.ID, SendMessageRequest{Target: "discord:channel:1518288288572641398", Message: "channel message"})
-	require.True(t, res.OK, "discord:channel:<id> must resolve the saved channel target when user and channel IDs collide: %#v", res)
+	require.True(t, res.OK, "discord:channel:<id> must resolve the channel target when user and channel IDs collide: %#v", res)
 	require.Equal(t, "1518288288572641398", discord.channelID)
 	require.Empty(t, discord.threadID)
 	require.Empty(t, discord.userID)
 
 	discord.channelID = ""
 	res = router.Send(ctx, project.ID, SendMessageRequest{Target: "discord:channel:2518288288572641398:987654321012345678", Message: "threaded channel message"})
-	require.True(t, res.OK, "discord:channel:<id>:<thread_id> must preserve saved thread handling: %#v", res)
+	require.True(t, res.OK, "discord:channel:<id>:<thread_id> must preserve thread handling: %#v", res)
 	require.Equal(t, "2518288288572641398", discord.channelID)
 	require.Equal(t, "987654321012345678", discord.threadID)
 	require.Empty(t, discord.userID)
@@ -697,7 +659,7 @@ func TestChannelMessageRouter_DiscordTypedTargetsRespectSavedTargetKind(t *testi
 	discord.channelID = ""
 	discord.threadID = ""
 	res = router.Send(ctx, project.ID, SendMessageRequest{Target: "discord:user:1518288288572641398", Message: "dm message"})
-	require.True(t, res.OK, "discord:user:<id> must still resolve the saved user-DM target: %#v", res)
+	require.True(t, res.OK, "discord:user:<id> must still resolve the user-DM target: %#v", res)
 	require.Equal(t, "1518288288572641398", discord.userID)
 	require.Empty(t, discord.channelID)
 }
@@ -723,14 +685,13 @@ func TestChannelMessageRouter_UserDMSyntaxInvalidIDRejected(t *testing.T) {
 // record target_kind for both channel and user DM sends.
 func TestChannelMessageRouter_AuditRowIncludesTargetKind(t *testing.T) {
 	ctx, storeEnv, _, _, _, _, _, project, router, slack, _, _, discord := setupChannelMessageRouterTest(t)
+	require.NoError(t, storeEnv.Settings.Set(ctx, SendMessageAllowExplicitTargetsSetting, "true"))
 
-	// Saved channel target send — audit row should record target_kind 'channel'.
-	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "slack-ch", ProjectID: project.ID, Platform: "slack", TargetKind: "channel", TargetID: "C123", Home: true}))
+	// Channel target send — audit row should record target_kind 'channel'.
 	require.True(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "slack:C123", Message: "channel msg"}).OK)
 	require.Equal(t, "C123", slack.channelID)
 
-	// Saved user-kind DM target send — audit row should record target_kind 'user'.
-	require.NoError(t, storeEnv.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "discord-dm", ProjectID: project.ID, Platform: "discord", TargetKind: "user", TargetID: "1518288288572641398"}))
+	// User-kind DM target send — audit row should record target_kind 'user'.
 	require.True(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "discord:user:1518288288572641398", Message: "dm msg"}).OK)
 	require.Equal(t, "1518288288572641398", discord.userID)
 
@@ -754,6 +715,7 @@ func TestChannelMessageRouter_AuditRowIncludesTargetKind(t *testing.T) {
 
 func TestChannelMessageRouterXRequiresOAuth2AndAuditsFailure(t *testing.T) {
 	ctx, storeEnv, _, _, _, _, _, project, router, _, _, _, _ := setupChannelMessageRouterTest(t)
+	require.NoError(t, storeEnv.Settings.Set(ctx, SendMessageAllowExplicitTargetsSetting, "true"))
 	target, err := NormalizeOutboundChannelTarget(models.ChannelTarget{ID: "x-home", ProjectID: project.ID, Platform: "x", TargetID: "me", Home: true})
 	require.NoError(t, err)
 	require.Equal(t, "account", target.TargetKind)
