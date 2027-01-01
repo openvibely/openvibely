@@ -968,7 +968,10 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					height: 100vh;
 					width: 100vw;
 				}
-                /* Decorate the truncating element so its ellipsis is included. */
+                ov-task-title[data-overflow] {
+                    text-overflow: clip;
+                    mask-image: linear-gradient(to right, black calc(100% - 18px), transparent);
+                }
                 .task-card-title-link:hover [data-task-title] {
                     text-decoration-line: underline;
                 }
@@ -5986,6 +5989,28 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				</div>
 				<!-- Apply sidebar collapsed state immediately after insertion; body marker was set before insertion to avoid layout jump. -->
 				<script>
+                        if (window.ResizeObserver && !customElements.get('ov-task-title')) {
+                            const titles = new ResizeObserver(entries => {
+                                for (const {target} of entries) {
+                                    target.toggleAttribute('data-overflow', target.scrollWidth > target.clientWidth);
+                                }
+                            });
+                            customElements.define('ov-task-title', class extends HTMLElement {
+                                // Live renames can change overflow without changing the title box.
+                                changes = new MutationObserver(() => {
+                                    titles.unobserve(this);
+                                    titles.observe(this);
+                                });
+                                connectedCallback() {
+                                    titles.observe(this);
+                                    this.changes.observe(this, {childList: true, characterData: true, subtree: true});
+                                }
+                                disconnectedCallback() {
+                                    titles.unobserve(this);
+                                    this.changes.disconnect();
+                                }
+                            });
+                        }
 						(function() {
 								var collapsed = document.documentElement.getAttribute('data-ui-sidebar-collapsed') === 'true';
 								if (collapsed) {
