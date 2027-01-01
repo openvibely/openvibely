@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -282,21 +283,20 @@ func savePublication(ctx context.Context, c sqlExecutor, a *models.Alert) error 
 
 // The queue owns recovery after the initial synchronous attempt. A provider
 // delay may exceed the 30-minute dispatch claim, but never the human approval.
-func queuePublicationClaim(ctx context.Context, q sqlExecutor, a *models.Alert, due time.Time) error {
+func queuePublicationClaim(ctx context.Context, q sqlExecutor, a *models.Alert, due time.Time, progress channel.DeliveryProgress) error {
 	if a.DecidedAt == nil || !due.Before(a.DecidedAt.Add(publicationApprovalTTL)) {
 		return errReviewChanged
 	}
-	return channelChange(q.ExecContext(ctx, `UPDATE alerts SET claim_expires_at=?
+	return channelChange(q.ExecContext(ctx, `UPDATE alerts SET claim_expires_at=?,updated_at=CURRENT_TIMESTAMP,
+  publication_json=json_set(publication_json,'$.attempts[#-1].delivered_parts',?,'$.attempts[#-1].total_parts',?)
   WHERE project_id=? AND id=? AND claimant=? AND processing_state='claimed'
-  AND decision_state='approved' AND claim_expires_at>?`, a.DecidedAt.Add(publicationApprovalTTL).UTC(), a.ProjectID, a.ID, a.Claimant, time.Now().UTC()))
+  AND decision_state='approved' AND claim_expires_at>?`, a.DecidedAt.Add(publicationApprovalTTL).UTC(),
+		progress.NextPart, progress.TotalParts, a.ProjectID, a.ID, a.Claimant, time.Now().UTC()))
 }
 
-// Complete a queued continuation atomically with the delivery receipt. A
+// Record a queued continuation atomically with the delivery receipt. A
 // revoked or expired claim must never finish a different publication attempt.
-func finishQueuedPublication(ctx context.Context, q sqlExecutor, project, id, claim, state, message string) error {
-	if state == "retry" {
-		return nil
-	}
+func finishQueuedPublication(ctx context.Context, q sqlExecutor, project, id, claim, state, message string, progress channel.DeliveryProgress) error {
 	a, err := scanAlert(q.QueryRowContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts WHERE project_id=? AND id=? AND claimant=? AND processing_state='claimed' AND publication_json IS NOT NULL`, project, id, claim))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -304,11 +304,24 @@ func finishQueuedPublication(ctx context.Context, q sqlExecutor, project, id, cl
 	if err != nil {
 		return err
 	}
-	problem := ""
-	if state != "sent" {
-		problem = message
+	attempts := a.Publication.Attempts
+	if len(attempts) == 0 || attempts[len(attempts)-1].ID != claim {
+		return errReviewChanged
 	}
-	if err := finishPublication(ctx, q, a, claim, "", problem, false); err != nil {
+	last := &attempts[len(attempts)-1]
+	last.DeliveredParts, last.TotalParts = progress.NextPart, progress.TotalParts
+	switch state {
+	case "retry":
+		return savePublication(ctx, q, a)
+	case "sent":
+		last.DeliveredParts = progress.TotalParts
+		message = ""
+	case "blocked":
+		if publicationApprovalExpired(a, time.Now()) {
+			message = progress.Report("expired", false)
+		}
+	}
+	if err := finishPublication(ctx, q, a, claim, "", message, false); err != nil {
 		return err
 	}
 	return savePublication(ctx, q, a)
@@ -643,7 +656,16 @@ func (r *AlertRepo) FinishPublication(ctx context.Context, project, id, claim, m
 }
 
 func interruptPublication(ctx context.Context, c *sql.Conn, a *models.Alert) error {
-	return finishPublication(ctx, c, a, a.Claimant, "", "Delivery interrupted or unconfirmed. Check the provider. Retry is blocked.", false)
+	problem := "Delivery interrupted or unconfirmed. Check the provider. Retry is blocked."
+	// Queued multipart claims run until the original approval deadline.
+	if attempts := a.Publication.Attempts; len(attempts) > 0 {
+		last := attempts[len(attempts)-1]
+		if last.DeliveredParts > 0 {
+			progress := channel.DeliveryProgress{NextPart: last.DeliveredParts, TotalParts: last.TotalParts}
+			problem = progress.Report("expired", false)
+		}
+	}
+	return finishPublication(ctx, c, a, a.Claimant, "", problem, false)
 }
 
 func finishPublication(ctx context.Context, c sqlExecutor, a *models.Alert, claim, messageID, problem string, retryable bool) error {

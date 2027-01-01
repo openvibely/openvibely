@@ -229,7 +229,8 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 			}
 			result = router.WithAuditContext("automation", p.ApprovedBy).SendDirectTarget(persistence.WithPublication(ctx, a), project, target, SendMessageRequest{Message: a.Body, Subject: p.Subject})
 			if result.Queued {
-				// A throttled multipart send keeps this claim until the queue finishes.
+				// The queued attempt now includes the confirmed part count.
+				s.publishProjectAlert(project, id)
 				continue
 			}
 			if !result.OK {
