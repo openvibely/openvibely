@@ -34,10 +34,13 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		task.WorktreeBranch = ""
 		task.MergeStatus = models.MergeStatusMerged
 	}
+	// Keep both inline bodies taller than the 2,000px scroll assertions.
+	// Every refresh also carries these hunks through the 350-file scenarios.
+	const lines = 72
 	diff := ""
 	for _, path := range []string{"src/first.go", "src/nested/second.go"} {
-		diff += fmt.Sprintf("diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1,160 +1,160 @@\n", path, path, path, path)
-		for line := 0; line < 160; line++ {
+		diff += fmt.Sprintf("diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1,%d +1,%d @@\n", path, path, path, path, lines, lines)
+		for line := 0; line < lines; line++ {
 			diff += fmt.Sprintf("-old %d\n+%s line %d\n", line, path, line)
 		}
 	}
