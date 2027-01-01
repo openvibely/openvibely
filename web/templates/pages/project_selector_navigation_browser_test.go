@@ -130,16 +130,20 @@ window.addEventListener('DOMContentLoaded', function() {
     if (trigger.hasAttribute('data-project-selector-caret') || trigger.classList.contains('bg-none')) fail('collapsed selector replaced the original select arrow');
     if (document.querySelectorAll('[data-project-selector-option]').length !== 29) fail('all identity-only project options are not rendered');
 
+    // Check left alignment with room to spare, then reopen at the production width.
+    dialog.style.width = trigger.getBoundingClientRect().width + 'px';
     trigger.focus();
     if (document.activeElement !== trigger) fail('project selector trigger could not receive focus: active=' + (document.activeElement && document.activeElement.outerHTML));
     key(trigger, 'Enter');
     if (!dialog.open) fail('Enter did not open the project selector');
+    if (Math.abs(dialog.getBoundingClientRect().left - trigger.getBoundingClientRect().left) > 2) fail('selector popup is not aligned underneath its trigger');
     if (document.activeElement !== search) fail('opening the selector did not focus search');
     if (document.querySelector('[data-selector-active]').getAttribute('aria-selected') !== 'true') fail('current project is not the initial keyboard selection');
     trigger.setAttribute('data-pointer-over', '');
     key(search, 'Enter');
     if (dialog.open || document.getElementById('project-selector').value !== 'default') fail('immediate Enter did not keep the current project');
     if (trigger.hasAttribute('data-pointer-over') || getComputedStyle(trigger).outlineStyle !== 'none') fail('project trigger retained its selection highlight');
+    dialog.style.width = '';
     key(trigger, 'Enter');
     var triggerRect = trigger.getBoundingClientRect();
     var dialogRect = dialog.getBoundingClientRect();
@@ -147,7 +151,8 @@ window.addEventListener('DOMContentLoaded', function() {
     var attachedBelow = Math.abs(dialogRect.top - (triggerRect.bottom + 4));
     var attachedAbove = Math.abs(dialogRect.bottom - (triggerRect.top - 4));
     if (Math.min(attachedBelow, attachedAbove) > 2) fail('selector popup is not attached to its trigger');
-    if (Math.abs(dialogRect.left - triggerRect.left) > 2) fail('selector popup is not aligned underneath its trigger');
+    var expectedLeft = Math.min(triggerRect.left, window.innerWidth - dialogRect.width - 8);
+    if (Math.abs(dialogRect.left - expectedLeft) > 2) fail('selector popup did not respect the viewport margin');
     if (visibleOptions().length !== 29) fail('initial project options are not all visible');
 
     if (!window.staleSearchableSelectorSignal || !window.staleSearchableSelectorSignal.aborted) fail('shared selector upgrade did not abort the stale controller');

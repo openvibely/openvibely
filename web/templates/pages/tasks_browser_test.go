@@ -1935,7 +1935,9 @@ func TestBrowserFunctional_TaskCardMergeMenuDirectActionNon2xxRetryAndCardRefres
 	stderrPath := filepath.Join(t.TempDir(), "task-card-merge-browser.stderr")
 	stderr, _ := os.Create(stderrPath)
 	defer stderr.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--disable-background-networking", fmt.Sprintf("--remote-debugging-port=%d", debugPort), "--window-size=390,760", server.URL+"/tasks?project_id="+project.ID)
+	// The side-by-side assertions need room for both panels (210px + 224px) and gutters.
+	// At 390px the submenu intentionally replaces its parent in headless shell.
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--disable-background-networking", fmt.Sprintf("--remote-debugging-port=%d", debugPort), "--window-size=500,760", server.URL+"/tasks?project_id="+project.ID)
 	cmd.Stderr = stderr
 	if err := startBrowserProcess(t, cmd); err != nil {
 		t.Fatal(err)
