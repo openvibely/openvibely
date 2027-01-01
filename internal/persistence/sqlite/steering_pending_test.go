@@ -184,6 +184,27 @@ func TestPrivilegedSteeringRechecksRequiredRole(t *testing.T) {
 	}
 }
 
+func TestEditorSteersOwnAutomationExecution(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := t.Context()
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	task := createThreadInputTask(t, owner, db, "default")
+	_, err := db.Exec(`UPDATE tasks SET created_via=? WHERE id=?`, persistence.AutomationCompilerTaskCreatedVia("automation", "node"), task.ID)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO users(id,username) VALUES('runner','runner'); INSERT INTO org_memberships VALUES('default','runner','member'); INSERT INTO project_members VALUES('default','runner','editor')`)
+	require.NoError(t, err)
+	actor := models.WithPrincipal(ctx, models.Principal{UserID: "runner"})
+	execution := &models.Execution{TaskID: task.ID, Status: models.ExecRunning}
+	require.NoError(t, NewExecutionRepo(db).Create(actor, execution))
+	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, ExpectedTurnID: execution.ID, Content: "instruction"}
+	repo := NewThreadInputRepo(db)
+	require.NoError(t, repo.CreateSteeringForActiveExecution(actor, input, execution.ID))
+	require.NoError(t, NewProjectAccessRepo(db).SetMember(ctx, models.BootstrapUserID, "default", "runner", "viewer"))
+	prepared, err := repo.PreparePendingSteering(ctx, execution.ID, execution.ID)
+	require.NoError(t, err)
+	require.Empty(t, prepared)
+}
+
 func TestSteeringAdmissionChecksRoleAndProjectBeforeWriting(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := t.Context()

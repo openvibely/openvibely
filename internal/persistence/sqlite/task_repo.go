@@ -1058,14 +1058,8 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 		if err := authorizeSlackHandoff(ctx, exec, identity.EventKey); err != nil {
 			return err
 		}
-		if persistence.TaskRunRequiresManage(t.CreatedVia) {
-			role, err := projectRole(ctx, exec, identity.UserID, t.ProjectID)
-			if err != nil {
-				return err
-			}
-			if role != "maintainer" && role != "owner" {
-				return persistence.ErrProjectDenied
-			}
+		if err := requireTaskRunRole(ctx, exec, identity.UserID, t.ProjectID); err != nil {
+			return err
 		}
 	}
 
@@ -1634,7 +1628,7 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 		}
 		// Recheck against the current role and task settings under the write lock.
 		if actor, ok := models.PrincipalFromContext(ctx); ok {
-			if err := requireTaskRunRole(ctx, exec, actor.UserID, task.ProjectID, task.CreatedVia, task.HasGitAutomation()); err != nil {
+			if err := requireTaskRunRole(ctx, exec, actor.UserID, task.ProjectID); err != nil {
 				return nil, err
 			}
 		}
@@ -1703,7 +1697,7 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 				agentID = *candidates[i].AgentID
 			}
 			execution := &models.Execution{TaskID: candidates[i].ID, AgentConfigID: agentID, Status: models.ExecQueued, PromptSent: candidates[i].Prompt, StartsNewContext: candidates[i].StartsNewContext}
-			if err := createExecutionWithExecutor(ctx, exec, execution); err != nil {
+			if err := createIdentifiedExecution(ctx, exec, execution); err != nil {
 				return nil, fmt.Errorf("reserving active lane execution for %s: %w", candidates[i].ID, err)
 			}
 			admission.ExecutionID = execution.ID
@@ -2527,7 +2521,7 @@ func (r *TaskRepo) ReserveScheduledRun(ctx context.Context, id string) (*persist
 func reserveScheduledRun(ctx context.Context, tx sqlExecutor, task *models.Task) (*persistence.ActiveLaneTaskAdmission, error) {
 	id := task.ID
 	if actor, ok := models.PrincipalFromContext(ctx); ok {
-		if err := requireTaskRunRole(ctx, tx, actor.UserID, task.ProjectID, task.CreatedVia, task.HasGitAutomation()); err != nil {
+		if err := requireTaskRunRole(ctx, tx, actor.UserID, task.ProjectID); err != nil {
 			return nil, err
 		}
 	}

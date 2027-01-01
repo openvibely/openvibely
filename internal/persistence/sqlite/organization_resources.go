@@ -142,7 +142,7 @@ func authorizeTaskWrite(ctx context.Context, db sqlExecutor, t *models.Task, exi
 		if err != nil {
 			return err
 		}
-		if role != "owner" && role != "maintainer" && (role != "editor" || t.CreatedVia == models.TaskOriginWebhook) {
+		if !canEditProject(role) || (!existing && t.CreatedVia == models.TaskOriginWebhook && role == "editor") {
 			return persistence.ErrProjectDenied
 		}
 	}
@@ -220,14 +220,7 @@ func requireTaskEdit(ctx context.Context, tx sqlExecutor, id string) error {
 		// taskWriteOwner checked the maintenance organization.
 		return nil
 	}
-	role, err := projectRole(ctx, tx, p.UserID, project)
-	if err != nil {
-		return err
-	}
-	if role == "owner" || role == "maintainer" || role == "editor" {
-		return nil
-	}
-	return persistence.ErrProjectDenied
+	return requireTaskRunRole(ctx, tx, p.UserID, project)
 }
 
 func executionReadScope(ctx context.Context) string {

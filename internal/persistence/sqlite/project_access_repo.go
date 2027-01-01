@@ -26,6 +26,12 @@ func (r *ProjectAccessRepo) Get(ctx context.Context, id string) (*models.Project
 	return p, err
 }
 
+// Task execution and project automations use the same contributor roles, regardless
+// of task origin, Git action or whether the run was requested by a schedule.
+func canEditProject(role string) bool {
+	return role == "editor" || role == "maintainer" || role == "owner"
+}
+
 // projectRole resolves explicit grants only. Organization membership alone grants no access. An org
 // admin or project owner has owner authority; departed/disabled users have none.
 func projectRole(ctx context.Context, db sqlExecutor, userID, projectID string) (string, error) {

@@ -138,14 +138,7 @@ func (h *Handler) requireFollowupAccess(ctx context.Context, params streamingRes
 			return err
 		}
 	}
-	permission := authz.Edit
-	if task.CreatedVia == models.TaskOriginWebhook {
-		permission = authz.Manage
-	}
-	if params.AutomationContext != nil && (params.AutomationContext.OriginTask || len(params.AutomationContext.Bindings) > 0) {
-		permission = authz.Manage
-	}
-	if err := h.projectAccessSvc.Require(ctx, task.ProjectID, permission); err != nil {
+	if err := h.projectAccessSvc.Require(ctx, task.ProjectID, authz.Edit); err != nil {
 		return err
 	}
 	if isGoalContinuation(params.InputOrigin, params.InputOriginAgent) {

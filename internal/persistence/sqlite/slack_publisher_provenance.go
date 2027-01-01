@@ -47,7 +47,7 @@ func requireSlackPublisher(ctx context.Context, tx sqlExecutor, id string) error
 	if err != nil {
 		return err
 	}
-	if role != "owner" && role != "maintainer" {
+	if !canEditProject(role) {
 		return persistence.ErrProjectDenied
 	}
 	return nil

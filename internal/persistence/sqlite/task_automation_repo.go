@@ -245,7 +245,7 @@ func (r *TaskRepo) claimAutomationDispatch(ctx context.Context, dispatchID, clai
 		if err != nil {
 			return nil, err
 		}
-		if role != "maintainer" && role != "owner" {
+		if !canEditProject(role) {
 			return nil, persistence.ErrProjectDenied
 		}
 	}
@@ -260,7 +260,7 @@ func (r *TaskRepo) claimAutomationDispatch(ctx context.Context, dispatchID, clai
 		if err != nil {
 			return nil, err
 		}
-		if role != "owner" && role != "maintainer" {
+		if !canEditProject(role) {
 			return nil, persistence.ErrProjectDenied
 		}
 		actor = models.Principal{UserID: initiatingUser}
@@ -343,7 +343,7 @@ func (r *TaskRepo) claimAutomationDispatch(ctx context.Context, dispatchID, clai
 		if err != nil {
 			return nil, err
 		}
-		if role != "maintainer" && role != "owner" {
+		if !canEditProject(role) {
 			return nil, persistence.ErrProjectDenied
 		}
 	}

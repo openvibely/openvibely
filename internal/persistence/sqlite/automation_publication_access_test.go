@@ -21,7 +21,7 @@ func TestAutomationPublicationPermissionAndAuditRollback(t *testing.T) {
 	in := persistence.AutomationSaveWrite{ProjectID: project.ID, AutomationID: persistence.NewID(), GraphID: persistence.NewID(), Candidate: models.AutomationDraftCandidate{SchemaVersion: 1, Name: "Published", AutomationType: "custom", AdapterKey: "custom"}}
 	_, _, err = repo.SaveCurrentGraph(actor, in)
 	require.ErrorIs(t, err, persistence.ErrProjectDenied)
-	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, project.ID, "publisher", "maintainer"))
+	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, project.ID, "publisher", "editor"))
 	_, err = db.Exec(`CREATE TRIGGER fail_publication_audit BEFORE INSERT ON project_audit_events WHEN NEW.action='automation.published' BEGIN SELECT RAISE(ABORT,'audit failure'); END`)
 	require.NoError(t, err)
 	_, _, err = repo.SaveCurrentGraph(actor, in)
@@ -59,6 +59,7 @@ func TestAutomationGeneratedScheduleRetainsPublisherIdentity(t *testing.T) {
 		{Key: "timer", Name: "Timer", Type: models.AutomationNodeTrigger, Role: "schedule", Config: map[string]any{"repeat_type": "daily"}},
 		{Key: "task", Name: "Task", Type: models.AutomationNodeAgentTask, Role: "task", Config: map[string]any{"prompt": "test"}},
 	}}, Tasks: []persistence.AutomationSaveTask{{NodeKey: "task", Title: "Task", Prompt: "test", Category: models.CategoryScheduled, Priority: 2}}, Schedules: []persistence.AutomationSaveSchedule{{NodeKey: "timer", TaskNodeKey: "task", RunAt: time.Now(), RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true}}}
+	in.Tasks[0].Goal = "Finish the scheduled work"
 	_, err := db.Exec(`CREATE TRIGGER fail_scheduled_publication BEFORE INSERT ON project_audit_events WHEN NEW.action='automation.published' BEGIN SELECT RAISE(ABORT,'audit failure'); END`)
 	require.NoError(t, err)
 	_, _, err = repo.SaveCurrentGraph(actor, in)
@@ -77,18 +78,38 @@ func TestAutomationGeneratedScheduleRetainsPublisherIdentity(t *testing.T) {
 	user, err = recovered.TaskUser(ctx, taskID)
 	require.NoError(t, err)
 	require.Equal(t, models.BootstrapUserID, user)
-	// Republishing an existing schedule must not silently reassign its creator.
-	_, err = db.Exec(`INSERT INTO users(id,username) VALUES('next-publisher','next-publisher'); INSERT INTO org_memberships VALUES('default','next-publisher','admin')`)
+	goals := NewTaskGoalRepo(db)
+	before, err := goals.GetByTaskID(actor, taskID)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	require.Equal(t, models.BootstrapUserID, before.RunAsUserID)
+	// Reusing a schedule must not let an editor run a changed prompt as its original publisher.
+	_, err = db.Exec(`INSERT INTO users(id,username) VALUES('next-publisher','next-publisher'); INSERT INTO org_memberships VALUES('default','next-publisher','member')`)
 	require.NoError(t, err)
 	in.ExpectedCurrentGraphID = in.GraphID
 	in.GraphID = persistence.NewID()
 	in.Tasks[0].ExistingTaskID = taskID
+	in.Tasks[0].Prompt = "updated by editor"
+	in.Schedules[0].PreserveTiming = true
+	access := NewProjectAccessRepo(db)
+	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, project.ID, "next-publisher", "editor"))
 	in.Schedules[0].ExistingScheduleID = scheduleID
 	_, _, err = repo.SaveCurrentGraph(models.WithPrincipal(ctx, models.Principal{UserID: "next-publisher"}), in)
 	require.NoError(t, err)
 	user, err = recovered.ScheduleUser(ctx, scheduleID)
 	require.NoError(t, err)
-	require.Equal(t, models.BootstrapUserID, user)
+	require.Equal(t, "next-publisher", user)
+	user, err = recovered.TaskUser(ctx, taskID)
+	require.NoError(t, err)
+	require.Equal(t, "next-publisher", user)
+	after, err := goals.GetByTaskID(actor, taskID)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	require.Equal(t, before.GoalID, after.GoalID)
+	require.Equal(t, before.Status, after.Status)
+	require.Equal(t, "next-publisher", after.RunAsUserID)
+	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, project.ID, user, "viewer"))
+	require.ErrorIs(t, requireAutomationPublisher(ctx, db, project.ID, in.GraphID), persistence.ErrProjectDenied)
 }
 
 func TestSlackPublicationProvenanceAndRollback(t *testing.T) {
@@ -177,4 +198,44 @@ func TestSlackPublisherRevocationAcrossDispatchAndExecution(t *testing.T) {
 	stored, err := NewExecutionRepo(db).GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), execution.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.ExecQueued, stored.Status)
+}
+
+func TestAutomationLifecycleRolesOnSharedDefinition(t *testing.T) {
+	for _, role := range []string{"viewer", "editor", "maintainer", "owner"} {
+		t.Run(role, func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			ctx := t.Context()
+			project := automationGraphTestProject(t, db, "Shared lifecycle")
+			owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+			repo := NewAutomationRepo(db)
+			in := persistence.AutomationSaveWrite{
+				ProjectID: project.ID, AutomationID: persistence.NewID(), GraphID: persistence.NewID(),
+				Candidate: models.AutomationDraftCandidate{SchemaVersion: 1, Name: "Shared", AutomationType: "custom", AdapterKey: "custom"},
+			}
+			_, _, err := repo.SaveCurrentGraph(owner, in)
+			require.NoError(t, err)
+			actor := owner
+			if role != "owner" {
+				_, err = db.Exec(`INSERT INTO users(id,username) VALUES('member','member'); INSERT INTO org_memberships VALUES('default','member','member')`)
+				require.NoError(t, err)
+				require.NoError(t, NewProjectAccessRepo(db).SetMember(ctx, models.BootstrapUserID, project.ID, "member", role))
+				actor = models.WithPrincipal(ctx, models.Principal{UserID: "member"})
+			}
+			err = repo.SetAutomationLifecycle(actor, project.ID, in.AutomationID, models.AutomationPaused)
+			if role == "viewer" {
+				require.ErrorIs(t, err, persistence.ErrProjectDenied)
+				require.NoError(t, repo.SetAutomationLifecycle(owner, project.ID, in.AutomationID, models.AutomationPaused))
+				_, err = repo.ResumeAutomation(actor, project.ID, in.AutomationID)
+				require.ErrorIs(t, err, persistence.ErrProjectDenied)
+				require.Error(t, repo.DeleteAutomation(actor, project.ID, in.AutomationID))
+				require.Equal(t, 1, automationGraphCountRows(t, db, `SELECT COUNT(*) FROM automations WHERE id=? AND lifecycle_state='paused'`, in.AutomationID))
+				return
+			}
+			require.NoError(t, err)
+			_, err = repo.ResumeAutomation(actor, project.ID, in.AutomationID)
+			require.NoError(t, err)
+			require.NoError(t, repo.DeleteAutomation(actor, project.ID, in.AutomationID))
+			require.Equal(t, 0, automationGraphCountRows(t, db, `SELECT COUNT(*) FROM automations WHERE id=?`, in.AutomationID))
+		})
+	}
 }

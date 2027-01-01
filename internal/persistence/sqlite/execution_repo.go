@@ -336,20 +336,15 @@ func authorizeExecutionActor(ctx context.Context, exec sqlExecutor, taskID, user
 	if err := authorizeSlackTaskMutation(ctx, exec, taskID); err != nil {
 		return "", err
 	}
-	var projectID, origin string
-	if err := exec.QueryRowContext(ctx, `SELECT project_id,created_via FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin); err != nil {
+	var projectID string
+	if err := exec.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", persistence.ErrProjectDenied
 		}
 		return "", err
 	}
-	role, err := projectRole(ctx, exec, userID, projectID)
-	if err != nil {
+	if err := requireTaskRunRole(ctx, exec, userID, projectID); err != nil {
 		return "", err
-	}
-	manage := persistence.TaskRunRequiresManage(origin)
-	if role != "owner" && role != "maintainer" && (role != "editor" || manage) {
-		return "", persistence.ErrProjectDenied
 	}
 	return projectID, nil
 }

@@ -1247,7 +1247,7 @@ func TestScheduledExecuteTasksAuthorizesCallerAndTargetSeparately(t *testing.T) 
 				allowed                bool
 			}{
 				{"ordinary", caller.ProjectID, "off", true},
-				{"PR", caller.ProjectID, "create_pr", role == "owner"},
+				{"PR", caller.ProjectID, "create_pr", true},
 				{"foreign", other.ID, "off", false},
 			} {
 				target := models.Task{ProjectID: tc.project, Title: tc.title, Prompt: "work", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2, GitAutoAction: tc.action}
