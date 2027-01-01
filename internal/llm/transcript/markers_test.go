@@ -194,6 +194,42 @@ func TestUnclosedMarkdownFence(t *testing.T) {
 
 // These fence checks used to be exercised through XML marker conversion.
 // Keep the Markdown coverage independent of any transcript transformation.
+func TestMarkdownCodeRanges_ListItemFencedCode(t *testing.T) {
+	for _, ending := range []string{"\n", "\r\n"} {
+		t.Run("unordered"+ending, func(t *testing.T) {
+			input := strings.Join([]string{
+				"- ~~~text",
+				"  build error",
+				"  ~~~",
+				"",
+				"[STATUS: FAILED | build failed]",
+			}, ending)
+			ranges := MarkdownCodeRanges(input)
+			statusIdx := strings.Index(input, "[STATUS: FAILED |")
+			if PositionInMarkdownCode(ranges, statusIdx) {
+				t.Fatalf("status marker inside code range: %#v", ranges)
+			}
+			if got := UnclosedMarkdownFence(input); got != "" {
+				t.Fatalf("expected closed fence, got unclosed delimiter %q", got)
+			}
+		})
+		t.Run("numbered"+ending, func(t *testing.T) {
+			input := strings.Join([]string{
+				"1. ```text",
+				"   build error",
+				"   ```",
+				"",
+				"[STATUS: FAILED | build failed]",
+			}, ending)
+			ranges := MarkdownCodeRanges(input)
+			statusIdx := strings.Index(input, "[STATUS: FAILED |")
+			if PositionInMarkdownCode(ranges, statusIdx) {
+				t.Fatalf("status marker inside code range: %#v", ranges)
+			}
+		})
+	}
+}
+
 func TestMarkdownCodeRanges_FenceBoundaries(t *testing.T) {
 	for _, ending := range []string{"\n", "\r\n", "\r"} {
 		for _, test := range []struct{ name, opener, misleading, closer string }{
