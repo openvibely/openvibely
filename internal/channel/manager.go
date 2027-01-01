@@ -203,11 +203,35 @@ func (m *Manager) Reconnect(id string) error {
 	if m.closed || s == nil || !s.conn.Enabled || s.ctx.Err() != nil {
 		return ErrUnavailable
 	}
+	m.reconnectLocked(s)
+	return nil
+}
+
+// ReconnectFailed resumes an unchanged connection only if its listener has
+// stopped retrying. Check the revision and health together so a concurrent
+// save cannot restart a newer listener or interrupt a scheduled retry.
+func (m *Manager) ReconnectFailed(c Connection) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.slots[c.ID]
+	if m.closed || !c.Enabled || s == nil || !s.conn.Enabled || s.ctx.Err() != nil || s.conn.Revision != c.Revision {
+		return
+	}
+	if s.health.RateLimited || time.Now().Before(s.sendLimitedUntil) {
+		return
+	}
+	switch s.health.State {
+	case "authentication_failed", "disconnected":
+		m.reconnectLocked(s)
+	}
+}
+
+func (m *Manager) reconnectLocked(s *slot) {
 	c := s.conn
 	c.DisplayName = s.displayName
 	m.start(c, true)
-	return nil
 }
+
 func (m *Manager) start(c Connection, force bool) {
 	var wait chan struct{}
 	if old := m.slots[c.ID]; old != nil {
