@@ -878,6 +878,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	automationCompiler := service.NewAutomationCompiler(automationRepo, taskSvc, taskRepo, scheduleRepo, automationSaveValidator)
 	automationCompiler.SetAgentRepository(agentRepo)
 	automationLifecycleSvc := service.NewAutomationLifecycleService(automationRepo, scheduleRepo, taskSvc)
+	automationLifecycleSvc.SetDispatchWake(automationDispatcher.Wake)
 	automationConfirmationSecret, confirmationSecretErr := loadAutomationConfirmationSecret(startupSettingsCtx, settingsRepo)
 	if confirmationSecretErr != nil {
 		closeDatabase()
