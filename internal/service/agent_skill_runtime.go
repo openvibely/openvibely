@@ -42,9 +42,11 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 		// their dependencies or wait for permission to install document tools.
 		var readers *llmcontracts.RuntimeTools
 		if library {
-			readers = agentskills.FilteredSkillRuntimeTools(catalog, files.Global, files.Project, inspector, func(path string) bool {
+			// Attach only the readers the agent explicitly grants. A discovery
+			// grant must not expose skill_view from the shared library bundle.
+			readers = restrictSkillReaderGrants(agent, agentskills.FilteredSkillRuntimeTools(catalog, files.Global, files.Project, inspector, func(path string) bool {
 				return curatorMayInspectSkill(files.Global, path)
-			})
+			}))
 		} else if agentExplicitlyAllowsTool(agent, "skill_view") {
 			readers = agentskills.InspectSelectedSkillRuntimeTools(catalog)
 		}
@@ -121,6 +123,32 @@ func (s *LLMService) agentSkillImporter(roots agentlibrary.SkillRoots) *agentlib
 		return nil
 	}
 	return agentlibrary.NewImporter(roots, agentlibrary.NewRepoApplier(s.agentRepo, s.lifecycleRepo))
+}
+
+// restrictSkillReaderGrants keeps each reader definition only when the agent
+// explicitly grants that tool. A discovery grant must not attach skill_view or
+// the other library readers from the shared bundle.
+func restrictSkillReaderGrants(agent *models.Agent, rt *llmcontracts.RuntimeTools) *llmcontracts.RuntimeTools {
+	if rt == nil {
+		return nil
+	}
+	out := *rt
+	out.Definitions = nil
+	for _, def := range rt.Definitions {
+		if agentExplicitlyAllowsTool(agent, def.Name) {
+			out.Definitions = append(out.Definitions, def)
+		}
+	}
+	out.Filter = func(name string) (bool, bool) {
+		if rt.HasDefinition(name) && !agentExplicitlyAllowsTool(agent, name) {
+			return false, true
+		}
+		if rt.Filter != nil {
+			return rt.Filter(name)
+		}
+		return false, false
+	}
+	return &out
 }
 
 func agentExplicitlyAllowsAnyTool(agent *models.Agent, names ...string) bool {

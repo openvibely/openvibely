@@ -215,6 +215,32 @@ func TestCuratorFiltersBundledCaseAliases(t *testing.T) {
 	}
 }
 
+func TestSkillsListGrantDoesNotAttachSkillView(t *testing.T) {
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	stores := teststores.New(t).Stores
+	project := createChatMemoryProject(t, ctx, stores.Projects)
+	root := t.TempDir()
+	writeLifecycleStandaloneSkill(t, root, "secret_runbook", "SECRET_RUNBOOK_INSTRUCTIONS")
+	svc := NewLLMService(nil, nil, nil, stores.Projects, nil, nil)
+	svc.SetGlobalSkillRoot(root)
+	agent := &models.Agent{ID: "agent", Key: "skill_curator", Enabled: true, SystemKind: models.AgentSystemKindSkillCurator, Tools: []string{"skills_list"}}
+	task := models.Task{ID: "curator-task", ProjectID: project.ID, Category: models.CategoryScheduled}
+	tools := svc.agentDeclaredSkillRuntimeTools(ctx, task, agent, "")
+	if tools == nil {
+		t.Fatal("missing skills_list reader")
+	}
+	for _, def := range tools.Definitions {
+		if def.Name == "skill_view" {
+			t.Fatalf("skill_view attached without grant; definitions=%v", tools.Definitions)
+		}
+	}
+	input := json.RawMessage(`{"handle":"standalone:secret_runbook"}`)
+	out, handled, failed, err := tools.Executor(ctx, "skill_view", input)
+	if handled || strings.Contains(out, "SECRET_RUNBOOK_INSTRUCTIONS") {
+		t.Fatalf("skill_view executed without grant: handled=%v failed=%v err=%v output=%s", handled, failed, err, out)
+	}
+}
+
 func TestSkillCuratorCatalogRefreshCanRetry(t *testing.T) {
 	for _, scope := range []string{"agent", "standalone"} {
 		t.Run(scope, func(t *testing.T) {
