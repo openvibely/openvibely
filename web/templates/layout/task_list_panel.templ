@@ -566,7 +566,7 @@ templ TaskListPanel(currentProjectID string) {
                 var next = event.detail.projectID;
                 var url = new URL(workspaceURL, location.href);
                 // Keep item pages bound to their owner. Lists follow the grouped tab.
-                if (['/tasks', '/analytics', '/automations'].includes(url.pathname)) {
+                if (['/tasks', '/tasks/archive', '/analytics', '/automations'].includes(url.pathname)) {
                     url.searchParams.set('project_id', next);
                     workspaceURL = url.pathname + url.search + url.hash;
                     workspaceURLs.set(next, workspaceURL);

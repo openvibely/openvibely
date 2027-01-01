@@ -484,6 +484,14 @@ func TestTaskLifecycleRemoteArchiveProjectLabels(t *testing.T) {
 		require.Equal(t, 2, strings.Count(rec.Body.String(), `data-label="Server">Mac Mini</td>`))
 	}
 	check(serversRequest(http.MethodGet, "/tasks/archive?project_id="+models.AllProjectsID, nil))
+	patch, err := env.Handler.readTaskChanges(targetOwnerContext(t), models.AllProjectsID, taskSortPreferences{}, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, patch.Tasks, 2)
+	for _, task := range patch.Tasks {
+		require.Equal(t, "Website", task.ProjectName)
+		require.Equal(t, "Mac Mini", task.ServerLabel)
+		require.NotEmpty(t, task.ArchivedExact+task.TrashedExact)
+	}
 	task := createTask(t, env.Handler, "default", "Local report", backlog)
 	postTaskLifecycle(t, env.Echo, task, "archive")
 	check(serversRequest(http.MethodPost, "/tasks/archive/restore", url.Values{"project_id": {models.AllProjectsID}, "task_id": {task.ID}, "view": {"archive"}}))

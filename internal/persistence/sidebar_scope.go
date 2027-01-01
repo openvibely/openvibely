@@ -4,8 +4,8 @@ import "context"
 
 type sidebarReadKey struct{}
 
-// WithSidebarTasks includes archived rows in the compact board projection used
-// by the sidebar and its live collection. Trash stays out of both projections.
+// WithSidebarTasks includes archived and trashed rows in the shared live
+// projection. Each view filters that collection by location.
 func WithSidebarTasks(ctx context.Context) context.Context {
 	return context.WithValue(ctx, sidebarReadKey{}, true)
 }

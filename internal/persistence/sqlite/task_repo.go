@@ -679,11 +679,9 @@ func (r *TaskRepo) readTaskRows(ctx context.Context, board bool, projectID, cate
 		args = append(args, category)
 	}
 
-	if (board && taskID == "") || !persistence.TaskInventory(ctx) {
-		query += ` AND t.trashed_at IS NULL`
-		if !board || !persistence.SidebarTasks(ctx) {
-			query += ` AND t.archived_at IS NULL`
-		}
+	live := board && persistence.SidebarTasks(ctx)
+	if !live && ((board && taskID == "") || !persistence.TaskInventory(ctx)) {
+		query += ` AND t.trashed_at IS NULL AND t.archived_at IS NULL`
 	}
 	query += " AND " + workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")
 	if taskID != "" {

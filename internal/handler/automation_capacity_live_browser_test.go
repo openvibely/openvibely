@@ -645,7 +645,7 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       deleteButton.click();
       await waitFor(() => deleteStatus, 'board delete response');
       if (deleteStatus !== 204) fail('expected live delete acknowledgement, got '+deleteStatus);
-      await waitFor(() => !store.tasks.has(removed) && !document.getElementById('task-'+removed), 'selected task deletion');
+      await waitFor(() => store.tasks.get(removed)?.trashed_at && !document.getElementById('task-'+removed), 'selected task deletion');
       // Delete moves the parent to Trash. Only permanent deletion detaches its child.
       if (store.tasks.get(child)?.parent !== removed || !chained()) fail('Trash detached the child');
       const purge = await fetch('/purge-parent', {method:'POST'});
@@ -679,7 +679,7 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       sidebarDelete().click();
       await waitFor(() => sidebarStatus, 'sidebar delete response');
       if (sidebarStatus !== 204) fail('expected live sidebar delete acknowledgement, got '+sidebarStatus);
-      await waitFor(() => !store.tasks.has(sidebarID) && !sidebarRow() && !document.getElementById('task-'+sidebarID), 'sidebar and board removal');
+      await waitFor(() => store.tasks.get(sidebarID)?.trashed_at && !sidebarRow() && !document.getElementById('task-'+sidebarID), 'sidebar and board removal');
       if (!boardBeforeDelete.isConnected || !childRow()) fail('sidebar delete disturbed remaining tasks');
 
       const cancel = async (root, source) => {
