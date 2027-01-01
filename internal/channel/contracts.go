@@ -115,6 +115,8 @@ func (r Result) RejectionMessage() string {
 	switch r.RejectedBy {
 	case "email":
 		return "Email rejected by the mail server."
+	case "x":
+		name = "X"
 	case "slack":
 		name = "Slack"
 	case "discord":
