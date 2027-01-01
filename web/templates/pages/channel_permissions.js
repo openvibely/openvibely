@@ -654,6 +654,15 @@
       input.placeholder = p.provider === 'email' ? 'name@example.com' : key === 'outbound.repository' ? 'host/owner/repository' : 'External ID';
       input.setAttribute('aria-label', 'External ID');
       const receivers = a.id ? subset.map((r) => r.a) : p.accounts;
+      // Labels never enter the submitted permission edits. Defaults may span workspaces.
+      const addedNames = new Map();
+      function destinationLabel(id) {
+        const names = new Set(receivers.filter(r => a.id || r.values[key]?.inherits_list)
+          .map(r => r.values[key]?.destination_names?.[id]).filter(Boolean));
+        const name = addedNames.has(id) ? addedNames.get(id) : names.size === 1 ? [...names][0] : '';
+        if (!name) return id;
+        return (key.endsWith('.channel') ? '#' : '') + name + ' · ' + id;
+      }
       if (xAccount) {
         input.readOnly = true;
         input.value = key === 'outbound.account' ? 'me' : receivers.map((r) => r.x_account).join(', ');
@@ -711,7 +720,7 @@
         entries.replaceChildren();
         members.forEach((m, i) => {
           const row = el('div', null, 'cp-line');
-          row.append(el('span', m.id));
+          row.append(el('span', destinationLabel(m.id)));
           if (p.direct_members && !multi && !rebind.has(m.id) && v.unverified_ids?.includes(m.id)) {
             row.append(el('span', a.id ? 'Unverified · inactive' : 'Unverified on some accounts', 'text-warning'));
           }
@@ -791,8 +800,9 @@
                 const affected = a.id ? receivers : receivers.filter(r => r.values[key].inherits_list);
                 if (!affected.length) throw Error('At least one enabled connection must inherit this list.');
                 const connections = affected.map(r => r.id);
-                await request({ verify_user: { provider: p.provider, version: p.version, connections,
+                const verified = await request({ verify_user: { provider: p.provider, version: p.version, connections,
                   draft: botDraftID(), field: key, id, refresh: !!previous } });
+                addedNames.set(id, verified.destination_name);
                 if (previous?.run_as) entry.run_as = previous.run_as;
               } else if (managedX) {
                 const result = await lookupX(id);
@@ -845,8 +855,8 @@
       }
       function filterEntries() {
         const term = xAccount ? '' : input.value.trim().toLowerCase();
-        Array.from(entries.children).forEach((row, i) => {
-          row.hidden = !members[i].id.toLowerCase().includes(term);
+        Array.from(entries.children).forEach((row) => {
+          row.hidden = !row.firstChild.textContent.toLowerCase().includes(term);
         });
       }
       input.oninput = filterEntries;

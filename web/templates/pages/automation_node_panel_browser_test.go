@@ -340,8 +340,8 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 	page := models.AutomationBuilderPage{Source: "blank", OutboundTargets: []models.ChannelTarget{
 		{ID: "saved-id", ProjectID: project.ID, Platform: "email", Name: "newsletter", TargetID: "news@example.org"},
 		{ID: "unavailable", ProjectID: project.ID, ConnectionID: "x-internal", ConnectionName: "engineering", Platform: "x", TargetKind: "account", TargetID: "me", Warning: models.ConnectionWarning{Status: "Reconnect required", Unavailable: true}},
-		{ID: "support-room", ProjectID: project.ID, ConnectionID: "slack-internal-2", ConnectionName: "Support Bot", Platform: "slack", TargetKind: "channel", TargetID: "C12345678"},
-		{ID: "slack-room", ProjectID: project.ID, ConnectionID: "slack-internal-1", ConnectionName: "Engineering Bot", Platform: "slack", TargetKind: "channel", TargetID: "C12345678", Warning: models.ConnectionWarning{Status: "Rate limited"}},
+		{ID: "support-room", ProjectID: project.ID, ConnectionID: "slack-internal-2", ConnectionName: "Support", BotUsername: "support_bot", DestinationName: "engineering", Platform: "slack", TargetKind: "channel", TargetID: "C12345678"},
+		{ID: "slack-room", ProjectID: project.ID, ConnectionID: "slack-internal-1", ConnectionName: "Support", BotUsername: "engineering_bot", DestinationName: "engineering", Platform: "slack", TargetKind: "channel", TargetID: "C12345678", Warning: models.ConnectionWarning{Status: "Rate limited"}},
 		{ID: "discord-room", ProjectID: project.ID, Platform: "discord", TargetKind: "channel", TargetID: "111"},
 	}}
 	candidate, err := service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
@@ -399,7 +399,7 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination"]`)
 		b.waitFor("existing destination retained", `String(document.querySelector('[name="node_publish_destination"]').value==='unavailable' && document.querySelector('[data-inspector-property="destination"] .text-error')?.textContent==='Reconnect required')`, "true")
 		b.waitFor("saved account name", `String(document.querySelector('#automation-property-picker button[data-value="unavailable"]')?.textContent.includes('X · @engineering'))`, "true")
-		b.waitFor("distinct senders for the same channel", `String(['slack-room','support-room'].every((id,i)=>document.querySelector('#automation-property-picker button[data-value="'+id+'"]')?.textContent.includes('Slack · '+['Engineering Bot','Support Bot'][i]+' · Channel C12345678')))`, "true")
+		b.waitFor("distinct senders for the same channel", `String(['slack-room','support-room'].every((id,i)=>document.querySelector('#automation-property-picker button[data-value="'+id+'"]')?.textContent.includes('Slack · Support (@'+['engineering_bot','support_bot'][i]+') · #engineering (C12345678)')))`, "true")
 		b.waitFor("unavailable choice disabled", `String(document.querySelector('#automation-property-picker button[data-value="unavailable"]:disabled .text-error')?.textContent==='Reconnect required')`, "true")
 		b.waitFor("temporary choice available", `String(document.querySelector('#automation-property-picker button[data-value="slack-room"]:enabled .text-warning')?.textContent==='Rate limited')`, "true")
 		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='Reconnect required';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'checked'`)

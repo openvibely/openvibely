@@ -21,8 +21,17 @@ type identityBot struct {
 	calls *atomic.Int32
 }
 
+func (b *identityBot) VerifyInstallation(ctx context.Context) (string, string, error) {
+	scope, id, err := b.simulatedBot.VerifyInstallation(ctx)
+	channel.CaptureProfile(ctx, "helper_"+id, "")
+	return scope, id, err
+}
+
 func (b *identityBot) ValidateMember(ctx context.Context, field, id string) error {
 	b.calls.Add(1)
+	if field == "outbound.channel" || field == "outbound.chat" {
+		channel.CaptureProfile(ctx, "", "Engineering")
+	}
 	return b.simulatedBot.ValidateMember(ctx, field, id)
 }
 
@@ -53,6 +62,7 @@ func TestChannelIdentityReuse(t *testing.T) {
 				require.NoError(t, err)
 				for _, a := range all {
 					if a.Provider == provider && a.Account == token {
+						require.Equal(t, "helper_"+token, a.BotUsername)
 						return a.ID
 					}
 				}
@@ -65,7 +75,21 @@ func TestChannelIdentityReuse(t *testing.T) {
 				_, err := r.Permissions(ctx, p, []channel.Changes{{Provider: provider, Version: read(p).Version, Edits: edits}}, true)
 				require.NoError(t, err)
 			}
+			verify := func(lookup channel.BotUserLookup) error {
+				_, err := r.VerifyBotMember(ctx, project, lookup)
+				return err
+			}
 			first := install("111")
+			// A connection created before the migration has no cached username.
+			existing, err := db.Desired(ctx)
+			require.NoError(t, err)
+			for _, c := range existing {
+				if c.ID == first {
+					c.BotUsername = ""
+					require.ErrorIs(t, r.native.db.RefreshBotUsername(ctx, c), persistence.ErrProjectDenied)
+					require.NoError(t, r.native.db.RefreshBotUsername(persistence.WithServerMaintenance(t.Context()), c))
+				}
+			}
 			require.Empty(t, toggleProjectAccess(t, ctx, r, project, first, true))
 			list := channel.Edit{IDs: []string{""}, Field: field, Op: "add"}
 			for i := range 100 {
@@ -78,27 +102,36 @@ func TestChannelIdentityReuse(t *testing.T) {
 			require.NoError(t, r.ReloadConnections(ctx))
 			require.Eventually(t, func() bool { return manager.Status(first, 0).State == "ready" }, 3*time.Second, 10*time.Millisecond)
 			opened.Store(0)
+			accounts := r.ProjectBotStatus(ctx, project)[provider].Accounts
+			require.Len(t, accounts, 1)
+			require.Equal(t, "helper_111", accounts[0].BotUsername)
+			for _, routing := range []bool{false, true} {
+				rows, _, err := r.ProjectChannels(ctx, project, nil, routing)
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				require.Equal(t, "Bot 111 (@helper_111)", rows[0].Name)
+			}
 			initial := read(project)
 			lookup := channel.BotUserLookup{Provider: provider, Version: initial.Version, Connections: []string{first}, Field: field}
 			for _, member := range list.Members {
 				lookup.ID = member.ID
-				require.NoError(t, r.VerifyBotMember(ctx, project, lookup))
+				require.NoError(t, verify(lookup))
 				require.EqualValues(t, 1, calls.Swap(0), "one new identity at Add")
 			}
 			require.Zero(t, opened.Load(), "Add reuses the running connection")
 			require.Equal(t, initial, read(project), "Cancel leaves all permissions untouched")
-			require.NoError(t, r.VerifyBotMember(ctx, project, lookup))
+			require.NoError(t, verify(lookup))
 			require.Zero(t, calls.Load(), "re-adding after Cancel reuses the identity")
 			bad := lookup
 			bad.ID = "invalid"
-			require.ErrorIs(t, r.VerifyBotMember(ctx, project, bad), channel.ErrInvalidPolicy)
+			require.ErrorIs(t, verify(bad), channel.ErrInvalidPolicy)
 			require.EqualValues(t, 1, calls.Swap(0))
 			bad = lookup
 			bad.Connections = []string{"unknown"}
-			require.ErrorIs(t, r.VerifyBotMember(ctx, project, bad), channel.ErrInvalidPolicy)
+			require.ErrorIs(t, verify(bad), channel.ErrInvalidPolicy)
 			bad = lookup
 			bad.Version = "stale"
-			require.ErrorIs(t, r.VerifyBotMember(ctx, project, bad), channel.ErrConflict)
+			require.ErrorIs(t, verify(bad), channel.ErrConflict)
 			for range 2 {
 				_, err := r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: initial.Version, Edits: []channel.Edit{list}}}, false)
 				require.NoError(t, err)
@@ -123,7 +156,7 @@ func TestChannelIdentityReuse(t *testing.T) {
 			lookup.Version = read(project).Version
 			lookup.Connections = []string{first, second}
 			lookup.Refresh = true
-			require.NoError(t, r.VerifyBotMember(ctx, project, lookup))
+			require.NoError(t, verify(lookup))
 			require.EqualValues(t, 1, calls.Swap(0), "one explicit recheck across compatible connections")
 			rebind := channel.Edit{IDs: []string{""}, Field: field, Op: "add", Members: []channel.Member{list.Members[99]}, Rebind: true}
 			preview, err := r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: lookup.Version, Edits: []channel.Edit{rebind}}}, false)
@@ -182,9 +215,11 @@ func TestChannelIdentityReuse(t *testing.T) {
 			// activate membership or repeat either bot's check.
 			baseline := read(project)
 			destination := channel.BotUserLookup{Provider: provider, Version: baseline.Version, Draft: "editor", Connections: []string{first, second}, Field: dest, ID: good}
-			require.NoError(t, r.VerifyBotMember(ctx, project, destination))
+			name, err := r.VerifyBotMember(ctx, project, destination)
+			require.NoError(t, err)
+			require.Equal(t, "Engineering", name)
 			require.EqualValues(t, 2, calls.Swap(0), "one destination check per bot on Add")
-			draft := channel.Changes{Provider: provider, Version: baseline.Version, Draft: destination.Draft, Edits: []channel.Edit{nativeList("", dest, good)}}
+			draft := channel.Changes{Provider: provider, Version: baseline.Version, Draft: destination.Draft, Edits: []channel.Edit{nativeList("", dest, good), nativeMode("actions.send", "allow"), nativeMode(dest, "list")}}
 			for range 2 {
 				_, err := r.Permissions(ctx, project, []channel.Changes{draft}, false)
 				require.NoError(t, err)
@@ -201,7 +236,18 @@ func TestChannelIdentityReuse(t *testing.T) {
 			require.Zero(t, calls.Load(), "Save reuses the per-bot checks")
 			for _, a := range read(project).Accounts {
 				require.Equal(t, []channel.Member{{ID: good}}, a.Values[dest].Members)
+				require.Equal(t, "Engineering", a.Values[dest].DestinationNames[good])
+				require.Contains(t, a.Name, "@helper_")
 				require.Empty(t, a.Values[dest].UnverifiedIDs)
+			}
+			out, err := ExecuteSendMessageTool(ctx, r, project, []byte(`{"action":"list"}`))
+			require.NoError(t, err)
+			page := decodeChannelTargetListPage(t, out)
+			require.Len(t, page.Targets, 2)
+			for _, target := range page.Targets {
+				require.Equal(t, good, target.TargetID)
+				require.Equal(t, "Engineering", target.DestinationName)
+				require.Equal(t, map[string]string{first: "helper_111", second: "helper_222"}[target.ConnectionID], target.BotUsername)
 			}
 			// Reset can be the first edit in a new draft, without an Add lookup.
 			save(project, channel.Edit{IDs: []string{first, second}, Field: dest, Op: "replace", Members: []channel.Member{}, Confirm: true})
@@ -234,6 +280,7 @@ func TestChannelIdentityReuse(t *testing.T) {
 					v := a.Values[dest]
 					require.True(t, v.InheritsList)
 					require.Len(t, v.Members, count)
+					require.Equal(t, "Engineering", v.DestinationNames[good])
 					if a.ID == second {
 						require.Equal(t, []string{blocked}, v.UnverifiedIDs)
 						op.Revision = a.Revision
@@ -263,7 +310,7 @@ func TestChannelIdentityReuse(t *testing.T) {
 			destination.Version = read(project).Version
 			destination.Connections = []string{first}
 			destination.ID = blocked
-			require.NoError(t, r.VerifyBotMember(ctx, project, destination))
+			require.NoError(t, verify(destination))
 			require.EqualValues(t, 1, calls.Swap(0))
 			draft.Version = destination.Version
 			draft.Edits = []channel.Edit{nativeList(second, dest, blocked)}
@@ -286,15 +333,15 @@ func TestBotPermissionDestinationExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var checks destinationChecks
 		keys := []destinationCheck{{draft: "editor", proof: channel.BotProof{Connection: "bot", Revision: 1, Field: "outbound.chat", ID: "-20"}}}
-		checks.record(keys, true)
-		require.True(t, checks.valid(keys[0]))
+		checks.record(t.Context(), keys, true)
+		require.True(t, checks.valid(t.Context(), keys[0]))
 		changed := keys[0]
 		changed.proof.Revision++
-		require.False(t, checks.valid(changed))
-		checks.record(keys, false)
-		require.False(t, checks.valid(keys[0]), "a failed recheck must not reuse the previous success")
-		checks.record(keys, true)
+		require.False(t, checks.valid(t.Context(), changed))
+		checks.record(t.Context(), keys, false)
+		require.False(t, checks.valid(t.Context(), keys[0]), "a failed recheck must not reuse the previous success")
+		checks.record(t.Context(), keys, true)
 		time.Sleep(15 * time.Minute)
-		require.False(t, checks.valid(keys[0]))
+		require.False(t, checks.valid(t.Context(), keys[0]))
 	})
 }

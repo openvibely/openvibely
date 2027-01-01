@@ -79,7 +79,7 @@ func outboundDestinationsSQL(ctx context.Context, project string, includeXDM boo
 	}
 	p, _ := models.PrincipalFromContext(ctx)
 	return `WITH accounts AS (
-   SELECT a.project_id,c.id AS connection_id,c.provider AS platform,c.display_name,c.revision,a.grant_revision,
+   SELECT a.project_id,c.id AS connection_id,c.provider AS platform,c.display_name,c.bot_username,c.revision,a.grant_revision,
           CASE WHEN c.credential_ref='x_grants' THEN c.config END AS x_config,
           json_extract(r.rules,'$.""') AS defaults, own.value AS overrides
    FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
@@ -105,7 +105,7 @@ func outboundDestinationsSQL(ctx context.Context, project string, includeXDM boo
                   AND EXISTS (SELECT 1 FROM json_each(a.x_config,'$.Scopes') WHERE value='dm.write')
    END)
  ), allow_all AS (
-   SELECT connection_id,platform,display_name,target_kind FROM eligible
+   SELECT connection_id,platform,display_name,bot_username,target_kind FROM eligible
    WHERE coalesce(nullif(json_extract(overrides,'$."outbound.'||target_kind||'".mode'),''),
                   json_extract(defaults,'$."outbound.'||target_kind||'".mode'))='all'
    AND (platform<>'x' OR target_kind<>'user' OR json_array_length(x_config,'$.DMOptIn')>0)
@@ -117,13 +117,13 @@ func outboundDestinationsSQL(ctx context.Context, project string, includeXDM boo
    WHERE a.platform<>'x' OR a.target_kind<>'user' OR EXISTS (
      SELECT 1 FROM json_each(a.x_config,'$.DMOptIn') WHERE value=json_extract(m.value,'$.id'))
  ), permitted AS (
-   SELECT project_id,connection_id,display_name,platform,target_kind,
+   SELECT m.project_id,m.connection_id,display_name,bot_username,platform,target_kind,coalesce(v.destination_name,'') AS destination_name,
      CASE WHEN platform='telegram' AND instr(address,':')>0 THEN substr(address,1,instr(address,':')-1) ELSE address END AS target_id,
      CASE WHEN platform='telegram' AND instr(address,':')>0 THEN substr(address,instr(address,':')+1) ELSE '' END AS thread_id
-   FROM members m WHERE address<>'' AND (platform='email' OR EXISTS (
-     SELECT 1 FROM channel_verified_members v WHERE v.project_id=m.project_id AND v.connection_id=m.connection_id
+   FROM members m LEFT JOIN channel_verified_members v ON v.project_id=m.project_id AND v.connection_id=m.connection_id
      AND v.field='outbound.'||m.target_kind AND v.native_id=m.address AND v.run_as=''
-     AND v.revision=m.revision AND v.grant_revision=m.grant_revision))
+     AND v.revision=m.revision AND v.grant_revision=m.grant_revision
+   WHERE address<>'' AND (platform='email' OR v.connection_id IS NOT NULL)
  ) `
 }
 
@@ -132,7 +132,7 @@ func outboundDestinationID(t models.ChannelTarget) string {
 }
 
 func permissionDestinations(ctx context.Context, q sqlExecutor, project string, forChat bool, limit, offset int) ([]models.ChannelTarget, error) {
-	rows, err := q.QueryContext(ctx, outboundDestinationsSQL(ctx, project, forChat)+`SELECT project_id,connection_id,display_name,platform,target_kind,target_id,thread_id
+	rows, err := q.QueryContext(ctx, outboundDestinationsSQL(ctx, project, forChat)+`SELECT project_id,connection_id,display_name,bot_username,platform,target_kind,target_id,thread_id,destination_name
  FROM permitted ORDER BY platform,connection_id,target_kind,target_id,thread_id LIMIT ? OFFSET ?`, project, limit, offset)
 	if err != nil {
 		return nil, err
@@ -141,7 +141,7 @@ func permissionDestinations(ctx context.Context, q sqlExecutor, project string, 
 	var out []models.ChannelTarget
 	for rows.Next() {
 		var t models.ChannelTarget
-		if err := rows.Scan(&t.ProjectID, &t.ConnectionID, &t.ConnectionName, &t.Platform, &t.TargetKind, &t.TargetID, &t.ThreadID); err != nil {
+		if err := rows.Scan(&t.ProjectID, &t.ConnectionID, &t.ConnectionName, &t.BotUsername, &t.Platform, &t.TargetKind, &t.TargetID, &t.ThreadID, &t.DestinationName); err != nil {
 			return nil, err
 		}
 		t.ID = outboundDestinationID(t)
@@ -168,8 +168,8 @@ func (r *ChannelTargetRepo) ListAllowAllAccounts(ctx context.Context, projectID 
 		return accounts, nil
 	}
 	rows, err := r.db.QueryContext(ctx, outboundDestinationsSQL(ctx, projectID, true)+`
- SELECT connection_id,platform,display_name,group_concat(target_kind ORDER BY target_kind)
- FROM allow_all GROUP BY platform,connection_id,display_name
+ SELECT connection_id,platform,display_name,bot_username,group_concat(target_kind ORDER BY target_kind)
+ FROM allow_all GROUP BY platform,connection_id,display_name,bot_username
  ORDER BY platform,connection_id LIMIT ? OFFSET ?`, projectID, limit, max(offset, 0))
 	if err != nil {
 		return nil, err
@@ -178,7 +178,7 @@ func (r *ChannelTargetRepo) ListAllowAllAccounts(ctx context.Context, projectID 
 	for rows.Next() {
 		var account models.ChannelSendingAccount
 		var kinds string
-		if err := rows.Scan(&account.ConnectionID, &account.Platform, &account.Name, &kinds); err != nil {
+		if err := rows.Scan(&account.ConnectionID, &account.Platform, &account.Name, &account.BotUsername, &kinds); err != nil {
 			return nil, err
 		}
 		account.AllowAllKinds = strings.Split(kinds, ",")

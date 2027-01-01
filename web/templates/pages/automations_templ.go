@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
@@ -2482,16 +2483,24 @@ func automationLiveNodeAria(node models.AutomationLiveNode) string {
 
 func publicationDestinationLabel(t models.ChannelTarget) string {
 	parts := []string{strings.Title(t.Platform)}
-	if name := strings.TrimSpace(t.ConnectionName); name != "" {
-		if t.Platform == "x" && t.TargetKind == "account" && t.TargetID == "me" {
-			return "X · @" + strings.TrimPrefix(name, "@")
-		}
-		parts = append(parts, name)
-	} else if t.ConnectionID != "" && !strings.HasPrefix(t.ConnectionID, "legacy:") {
-		parts = append(parts, t.ConnectionID)
+	name := channel.BotLabel(strings.TrimSpace(t.ConnectionName), t.BotUsername)
+	if name != "" && t.Platform == "x" && t.TargetKind == "account" && t.TargetID == "me" {
+		return "X · @" + strings.TrimPrefix(name, "@")
 	}
+	if name == "" && !strings.HasPrefix(t.ConnectionID, "legacy:") {
+		name = t.ConnectionID
+	}
+	if name != "" {
+		parts = append(parts, name)
+	}
+
 	address := t.TargetID
-	if t.Platform == "slack" && strings.HasPrefix(address, "D") {
+	if name := strings.TrimSpace(t.DestinationName); name != "" {
+		if t.TargetKind == "channel" {
+			name = "#" + strings.TrimPrefix(name, "#")
+		}
+		address = name + " (" + address + ")"
+	} else if t.Platform == "slack" && strings.HasPrefix(address, "D") {
 		address = "DM conversation " + address
 	} else if t.TargetKind != "" && t.TargetKind != t.Platform && !strings.HasPrefix(address, "#") && !strings.HasPrefix(address, "@") {
 		address = strings.TrimSpace(strings.Title(t.TargetKind) + " " + address)

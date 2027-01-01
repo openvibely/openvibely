@@ -39,10 +39,11 @@ type Field struct {
 }
 type Effective struct {
 	Rule
-	InheritsMode  bool     `json:"inherits_mode"`
-	InheritsList  bool     `json:"inherits_list"`
-	Count         int      `json:"count"`
-	UnverifiedIDs []string `json:"unverified_ids,omitempty"`
+	DestinationNames map[string]string `json:"destination_names,omitempty"`
+	InheritsMode     bool              `json:"inherits_mode"`
+	InheritsList     bool              `json:"inherits_list"`
+	Count            int               `json:"count"`
+	UnverifiedIDs    []string          `json:"unverified_ids,omitempty"`
 	// A provider lookup cannot restore a sender with an invalid Run as mapping.
 	IneligibleSenderIDs []string `json:"-"`
 }

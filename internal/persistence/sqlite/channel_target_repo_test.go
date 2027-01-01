@@ -38,7 +38,8 @@ func TestChannelPermissionDestinations(t *testing.T) {
 	for _, id := range []string{"bot1", "bot2"} {
 		exec(`INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,org_id) VALUES(?,'telegram','organization','default','telegram',?,?,'channel_bots',1,'default')`, id, id, "Name "+id)
 		exec(`INSERT INTO channel_assignments(project_id,connection_id,provider,grant_revision) VALUES('default',?,'telegram',1)`, id)
-		exec(`INSERT INTO channel_verified_members VALUES('default',?,'outbound.chat','-123:42','',1,1)`, id)
+		exec(`INSERT INTO channel_verified_members(project_id,connection_id,field,native_id,run_as,revision,grant_revision,destination_name) VALUES('default',?,'outbound.chat','-123:42','',1,1,?)`, id, "Group "+id)
+		exec(`UPDATE channel_connections SET bot_username=? WHERE id=?`, id+"_bot", id)
 	}
 	// A saved address can duplicate a current permission or exist only in old data.
 	exec(`INSERT INTO channel_targets(id,connection_id,project_id,platform,target_kind,name,target_id,thread_id) VALUES
@@ -65,13 +66,19 @@ func TestChannelPermissionDestinations(t *testing.T) {
 	dest, err := publicationTarget(ctx, db, "default", target.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Name bot1", target.ConnectionName)
-	target.ConnectionName = ""
+	require.Equal(t, "bot1_bot", target.BotUsername)
+	require.Equal(t, "Group bot1", target.DestinationName)
+	require.Equal(t, "Group bot2", page[0].DestinationName)
+	target.ConnectionName, target.BotUsername, target.DestinationName = "", "", ""
 	require.Equal(t, target, dest)
-	exec(`UPDATE channel_connections SET display_name='Renamed' WHERE id='bot1'`)
+	exec(`UPDATE channel_connections SET display_name='Renamed',bot_username='renamed_bot' WHERE id='bot1'`)
+	exec(`UPDATE channel_verified_members SET destination_name='New title' WHERE connection_id='bot1'`)
 	renamed, err := repo.ListByProject(ctx, "default")
 	require.NoError(t, err)
 	require.Len(t, renamed, 2)
 	require.Equal(t, "Renamed", renamed[0].ConnectionName)
+	require.Equal(t, "renamed_bot", renamed[0].BotUsername)
+	require.Equal(t, "New title", renamed[0].DestinationName)
 	require.Equal(t, target.ID, renamed[0].ID)
 	afterRename, err := publicationTarget(ctx, db, "default", target.ID)
 	require.NoError(t, err)

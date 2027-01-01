@@ -33,8 +33,14 @@ func TestChannelConnectionHealthBadges(t *testing.T) {
 					require.NoError(t, SettingsContent(view).Render(t.Context(), &buf))
 				} else {
 					c := channel.Connection{Provider: provider, Enabled: tc.state != "disabled"}
+					if channel.IsBot(provider) {
+						c.DisplayName, c.BotUsername = "Support", "acme_support"
+					}
 					a := service.NativeAccount{Connection: c, Running: tc.state == "ready", Status: label}
 					require.NoError(t, nativeCard(view, a).Render(t.Context(), &buf))
+					if channel.IsBot(provider) {
+						require.Contains(t, buf.String(), "Support (@acme_support)")
+					}
 				}
 				require.Contains(t, buf.String(), tc.badge+"</span>")
 			}

@@ -24,7 +24,7 @@ func (s *ChannelStore) ImportBot(ctx context.Context, c channel.Connection, seal
 		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_connections WHERE id=?)`, c.ID).Scan(&exists); err != nil || exists {
 			return err
 		}
-		if _, err := q.ExecContext(ctx, `INSERT INTO channel_connections(id,provider,owner_kind,owner_id,org_id,scope,account,display_name,credential_ref,enabled) VALUES(?,?,'organization',?,?,?,?,?,'channel_bots',1)`, c.ID, c.Provider, org, org, c.Scope, c.Account, c.DisplayName); err != nil {
+		if _, err := q.ExecContext(ctx, `INSERT INTO channel_connections(id,provider,owner_kind,owner_id,org_id,scope,account,display_name,bot_username,credential_ref,enabled) VALUES(?,?,'organization',?,?,?,?,?,?,'channel_bots',1)`, c.ID, c.Provider, org, org, c.Scope, c.Account, c.DisplayName, c.BotUsername); err != nil {
 			return err
 		}
 		if _, err := q.ExecContext(ctx, `INSERT INTO channel_mailboxes VALUES(?,?)`, c.ID, sealed); err != nil {
@@ -203,7 +203,7 @@ func (s *ChannelStore) ImportBot(ctx context.Context, c channel.Connection, seal
 			}
 			for field, rule := range rules {
 				for _, m := range rule.Members {
-					if _, err := q.ExecContext(ctx, `INSERT INTO channel_verified_members VALUES(?,?,?,?,?,1,1)`, project, c.ID, field, m.ID, m.RunAs); err != nil {
+					if _, err := q.ExecContext(ctx, `INSERT INTO channel_verified_members(project_id,connection_id,field,native_id,run_as,revision,grant_revision) VALUES(?,?,?,?,?,1,1)`, project, c.ID, field, m.ID, m.RunAs); err != nil {
 						return err
 					}
 				}
