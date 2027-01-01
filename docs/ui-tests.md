@@ -1,4 +1,4 @@
-# Sequential UI tests
+# UI tests
 
 Run `make test-ui` for the complete browser inventory. Use the following selectors during development. Each starts fresh Go test binaries with the test result cache disabled. Keep the normal browser, Node, OS and opt-in measurement prerequisites of the underlying tests.
 
@@ -9,15 +9,17 @@ Run `make test-ui` for the complete browser inventory. Use the following selecto
 | `make test-ui-e2e` | Real application or handler integration | `TestBrowserFunctional_` in all three packages |
 | `make test-ui-performance` | Measurement, work bounds and scalability | `TestBrowserPerformance_` in all three packages |
 
-### Package location and testing level
+## Package location and testing level
 
 The Go package identifies the code and helpers a test can use. The level describes the behavior it checks. Keep tests beside their code. For example, the provider modal uses a handler fixture and runs under Components. Workspace navigation in pages runs under E2E. `Component` always selects Components and `Functional` always selects E2E, regardless of package. `Performance` selects explicit measurements and work budgets. The current blank Chrome logic harness lives in pages.
 
 `make test-ui` checks names and runs the four levels above in order. Within each level, each selected package finishes before the next starts. If a package fails, the remaining tests still run and Make returns failure. The unit job excludes all four prefixes. Native host tests, ordinary Go tests (including WebSocket fixture and dump parser tests) and external profiling scripts have separate paths.
 
-In **Actions → Test → UI tests (ubuntu-latest)**, expand **JavaScript logic**, **Components**, **E2E** and **Performance**. Each step shows its own duration and runs the corresponding focused Make target. Local output includes `UI level … elapsed …s` for each level, including compilation, startup and teardown. The `ok` or `FAIL` lines from Go show individual package times. Runner hardware and caches can affect timings.
+In **Actions → Test**, the independent jobs **UI — JavaScript Logic**, **UI — Components**, **UI — E2E** and **UI — Performance** can run in parallel. Each runs its focused Make target once. All 490 E2E parents stay together. **Native — Linux Desktop** runs the Linux caption controls and composer PNG drop checks separately. The packaged-update matrix retains its platform checks.
 
-The three levels with handler tests each use `-coverpkg=./...`. CI saves one handler profile per level, merges by file and block coordinates, filters once and passes only `coverage.handler-ui.filtered.out` to Codecov. The merger unions hits for `set` and adds execution counts for `count` and `atomic`. It rejects missing, empty or incompatible profiles. To reproduce locally, use a fresh directory for one complete run.
+Open a job for its total time including setup, or expand the Make step for the level duration. Local output includes `UI level … elapsed …s` for each level, including compilation, startup and teardown. The `ok` or `FAIL` lines from Go show individual package times. Runner hardware and caches can affect timings.
+
+The three levels with handler tests each use `-coverpkg=./...`. Components, E2E and Performance each upload `coverage.handler-ui.<level>.out` as `handler-ui-<level>` even after a test failure. **Handler browser coverage** downloads all three artifacts into `profiles/`, merges by file and block coordinates, filters once and passes only `coverage.handler-ui.filtered.out` to Codecov. The merger unions hits for `set` and adds execution counts for `count` and `atomic`. It rejects missing, empty or incompatible profiles. To reproduce locally, use a fresh directory for one complete run.
 
 ```sh
 export UI_COVERAGE_DIR="$(mktemp -d)"
@@ -27,7 +29,7 @@ scripts/filter-coverage.sh "$UI_COVERAGE_DIR/coverage.handler-ui.out" "$UI_COVER
 go tool cover -func="$UI_COVERAGE_DIR/coverage.handler-ui.filtered.out" | tail -1
 ```
 
-Use `scripts/check-browser-tests.sh` to check declarations, including files excluded by local build tags. Template Chrome lookup also checks the outer name for indirect callers. Run `python3 -B scripts/test_ui_tooling.py` to verify coverage merging and confirm that the focused commands together select each browser declaration exactly once in the same order as the complete recipe.
+Use `scripts/check-browser-tests.sh` to check declarations, including files excluded by local build tags. Template Chrome lookup also checks the outer name for indirect callers. Run `python3 -B scripts/test_ui_tooling.py` to verify coverage merging and confirm that the focused commands together select each browser declaration exactly once in the same order as the complete recipe. `go test ./internal/tooling -run '^TestUIWorkflowRouting$'` checks job dependencies, focused targets, artifact paths, reporting and failure notifications without launching browsers.
 
 ## Classification review
 

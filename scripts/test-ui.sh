@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The full run and the four CI steps share the same level-to-package mapping.
+# The full run and the four CI jobs share the same level-to-package mapping.
 set -eu
 failed=0
 suite() {
