@@ -185,46 +185,46 @@ func (r *ChannelMessageRouter) EmailInputTools(ctx context.Context, input models
 // EmailProjectStatus lists only mailboxes assigned to the current project.
 func (r *ChannelMessageRouter) EmailProjectStatus(ctx context.Context, project string) EmailConnectionStatus {
 	var status EmailConnectionStatus
-	modes := map[string]string{}
-	if snapshots, err := r.Permissions(ctx, project, []channel.Changes{{Provider: "email"}}, false); err == nil {
-		for _, snapshot := range snapshots {
-			for _, account := range snapshot.Accounts {
-				switch account.Values["inbound.sender"].Mode {
-				case "list":
-					modes[account.ID] = "access_list"
-				case "all":
-					modes[account.ID] = "allow_all"
-				case "off":
-					modes[account.ID] = "off"
-				}
-			}
-		}
+	if r == nil || r.native == nil {
+		return status
 	}
-	for _, a := range r.NativeAccounts(ctx, project) {
-		c := a.Connection
-		if c.Provider != "email" || !a.Assignment.Active {
-			continue
-		}
-		m := EmailAccountStatus{ConnectionID: c.ID, Name: c.DisplayName, Address: c.Account, InboundSenders: modes[c.ID]}
-		if m.InboundSenders == "" {
+	mailboxes, err := r.native.db.ProjectMailboxes(r.projectContext(ctx), project)
+	if err != nil {
+		return status
+	}
+	for _, mailbox := range mailboxes {
+		c := mailbox.Connection
+		m := EmailAccountStatus{ConnectionID: c.ID, Name: c.DisplayName, Address: c.Account, Status: "disabled"}
+		switch mailbox.SenderMode {
+		case "list":
+			m.InboundSenders = "access_list"
+		case "all":
+			m.InboundSenders = "allow_all"
+		case "off":
+			m.InboundSenders = "off"
+		default:
 			m.InboundSenders = "unknown"
 		}
-		if a.Mailbox != nil {
-			m.Provider, m.SendResponses = a.Mailbox.Provider, a.Mailbox.SendResponses
+		if r.native.vault != nil {
+			if cfg, err := r.native.decrypt(c, mailbox.Sealed); err == nil {
+				m.Provider, m.SendResponses = NormalizeEmailProvider(cfg.Provider), cfg.SendResponses
+			}
 		}
-		switch {
-		case !c.Enabled:
-			m.Status = "disabled"
-		case a.Status != "":
-			m.Status = strings.ReplaceAll(strings.ToLower(a.Status), " ", "_")
-		case a.Running:
-			m.Status = "connected"
-		default:
-			m.Status = "configured"
+		if c.Enabled {
+			health := r.manager.Status(c.ID, 0)
+			label := ConnectionHealthLabel(health)
+			switch {
+			case health.State == "ready":
+				m.Status = "connected"
+				status.Running = true
+			case label != "":
+				m.Status = strings.ReplaceAll(strings.ToLower(label), " ", "_")
+			default:
+				m.Status = "configured"
+			}
 		}
 		status.Accounts = append(status.Accounts, m)
 		status.Configured = true
-		status.Running = status.Running || a.Running
 	}
 	return status
 }

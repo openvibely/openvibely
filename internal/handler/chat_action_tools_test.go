@@ -19,6 +19,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/openvibely/openvibely/internal/testutil/xfixture"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/pkg/toolschema"
 	"github.com/stretchr/testify/require"
@@ -577,6 +578,68 @@ func TestListChannelsProjectChatManagedBots(t *testing.T) {
 	require.Equal(t, "configured_not_connected", status.Slack.Status)
 	require.NoError(t, store.Assign(ctx, project.ID, "disabled", false, false, 1))
 	require.True(t, h.buildChannelStatusSummary(ctx, project.ID).NoneConfigured)
+}
+
+func TestListChannelsProjectChatEmailAndXAccess(t *testing.T) {
+	h, _, _, env := setupTestHandlerWithStores(t)
+	project := createProject(t, h, "Shared channels")
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	policy, err := env.ProjectAccess.Get(ctx, project.ID)
+	require.NoError(t, err)
+	policy.Visibility = "private"
+	require.NoError(t, env.ProjectAccess.Update(ctx, models.BootstrapUserID, *policy))
+	db := env.ChannelConnections.(persistence.XStore)
+	manager := channel.NewManager(2, db)
+	defer manager.Shutdown(ctx)
+	router := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	router.ConfigureConnections(db, manager, db.Authorize)
+	router.SetProjectAuthorization(service.NewProjectAccessService(env.ProjectAccess), false)
+	router.OpenNative(&service.EmailService{}, nil, "")
+	h.SetChannelMessageRouter(router)
+	s := service.NewXService(env.Settings, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil)
+	s.SetRuntime(nil, nil, nil, nil, nil, nil, nil, router)
+	h.SetXAccounts(service.OpenXAccounts(t.Context(), db, s, xfixture.Redirect, xfixture.LoadKey, &xfixture.API{}))
+	mail := teststores.AssignMailbox(t, db, project.ID)
+	c := channel.Connection{ID: "shared-x", Provider: "x", Scope: "app", OwnerID: models.DefaultOrgID, Account: "11", DisplayName: "updates", Config: `{"Responses":true,"DMOptIn":["private-recipient"]}`}
+	require.NoError(t, db.XCommit(ctx, project.ID, persistence.XGrant{C: c, App: []byte("app-secret"), Token: []byte("private-token"), AppCap: 500, Cap: 50, Estimate: 1}, false, false))
+	org := service.NewOrganizationService(env.Organizations, "secret")
+	invitation, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	member, err := org.Accept(t.Context(), invitation, "chat-member", "long-password-value", "")
+	require.NoError(t, err)
+	caller := models.WithPrincipal(t.Context(), models.Principal{UserID: member.UserID, OrgID: models.DefaultOrgID})
+	check := func(ctx context.Context, projectID string, visible bool) {
+		t.Helper()
+		out := h.executeListChannels(ctx, projectID)
+		var result channelStatusToolResponse
+		require.NoError(t, json.Unmarshal([]byte(out), &result))
+		require.Equal(t, visible, result.Email.Configured)
+		require.Equal(t, visible, result.X.Configured)
+		for _, private := range []string{"app-secret", "private-token", "private-recipient", "imap.example.org"} {
+			require.NotContains(t, out, private)
+		}
+		if visible {
+			require.Len(t, result.Email.Accounts, 1)
+			require.Equal(t, mail, result.Email.Accounts[0].ConnectionID)
+			require.Equal(t, []service.ReplyAccountStatus{{ConnectionID: c.ID, Name: c.DisplayName, Enabled: true, SendResponses: new(true)}}, result.X.Accounts)
+		} else {
+			require.Empty(t, result.Email.Accounts)
+			require.Empty(t, result.X.Accounts)
+		}
+	}
+	check(ctx, project.ID, true)
+	for _, role := range []string{"maintainer", "editor", "viewer", ""} {
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, member.UserID, role))
+		check(caller, project.ID, role != "")
+		check(caller, models.AllProjectsID, role != "")
+		_, err := h.xAccounts.ConfiguredAccounts(caller, project.ID)
+		require.Error(t, err)
+		require.Empty(t, router.NativeAccounts(caller, project.ID))
+	}
+	require.NoError(t, db.Assign(ctx, project.ID, mail, false, false, 1))
+	require.NoError(t, db.Assign(ctx, project.ID, c.ID, false, false, 1))
+	check(ctx, project.ID, false)
+	check(ctx, models.AllProjectsID, false)
 }
 
 func TestListChannelsProjectChatAllowAllWithApproval(t *testing.T) {

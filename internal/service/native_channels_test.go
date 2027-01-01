@@ -111,6 +111,17 @@ func TestNativeChannelMailboxes(t *testing.T) {
 		{ConnectionID: a.ID, Name: a.DisplayName, Address: a.Account, Provider: EmailProviderCustom, Status: "connected", SendResponses: true, InboundSenders: "allow_all"},
 		{ConnectionID: b.ID, Name: b.DisplayName, Address: b.Account, Provider: EmailProviderCustom, Status: "connected", SendResponses: true, InboundSenders: "access_list"},
 	}, summary.Email.Accounts)
+	uid := discordTestMember(t, h.env, "mail-reader")
+	require.NoError(t, h.env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project, uid, "editor"))
+	reader := models.WithPrincipal(t.Context(), models.Principal{UserID: uid, OrgID: models.DefaultOrgID})
+	memberOutput, err := channelListChannelsResult(reader, channelUtilityActionHandlerOptions{ProjectID: project, SettingsRepo: h.env.Settings, EmailStatus: r.EmailProjectStatus})
+	require.NoError(t, err)
+	var memberSummary channelStatusActionResponse
+	require.NoError(t, json.Unmarshal([]byte(memberOutput), &memberSummary))
+	require.ElementsMatch(t, summary.Email.Accounts, memberSummary.Email.Accounts)
+	for _, private := range []string{sender, "secret-", "imap.example.com", "smtp.example.com"} {
+		require.NotContains(t, memberOutput, private)
+	}
 	override.Mode = "list"
 	nativePolicy(t, ctx, db, project, "email", override)
 	send := func(id, target string) bool {
