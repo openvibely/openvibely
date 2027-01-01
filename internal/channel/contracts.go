@@ -47,6 +47,7 @@ type Origin struct {
 // NextPart counts confirmed chunks. Zero starts a new message.
 type DeliveryProgress struct {
 	NextPart                        int
+	TotalParts                      int    `json:",omitempty"` // Older jobs may not have a total.
 	PublicationID, PublicationClaim string `json:",omitempty"`
 }
 
@@ -92,13 +93,52 @@ type Result struct {
 	Data              []byte // Typed JSON response from a managed request.
 	MessageID         string
 	RetryAfter        time.Duration // Also used for rate-limit warnings after partial delivery.
-	NextPart          int           `json:"-"` // On a confirmed throttle only. Never replay the entire message.
+	// Count confirmed parts even on an uncertain response. Only a confirmed
+	// throttle permits resuming at NextPart.
+	NextPart, TotalParts int `json:"-"`
 }
 
 // CanRetryDelivery is for the durable queue only. A partially delivered message
 // can resume at NextPart, but is never safe to retry from the beginning.
 func (r Result) CanRetryDelivery() bool {
 	return !r.OK && !r.Blocked && r.MessageID == "" && (r.SafeToRetry || r.NextPart > 0 && r.RetryAfter > 0)
+}
+
+func (r Result) Progress() DeliveryProgress {
+	return DeliveryProgress{NextPart: r.NextPart, TotalParts: r.TotalParts}
+}
+
+// Report describes a multipart delivery without implying an uncertain part is safe to resend.
+func (p DeliveryProgress) Report(state string, limited bool) string {
+	confirmed, total := p.NextPart, p.TotalParts
+	if state == "sent" {
+		if total == 0 {
+			return "All parts delivered."
+		}
+		return fmt.Sprintf("%d of %d parts delivered.", total, total)
+	}
+	count := fmt.Sprintf("%d parts", confirmed)
+	if total > 0 {
+		count = fmt.Sprintf("%d of %d parts", confirmed, total)
+	} else if confirmed == 1 {
+		count = "1 part"
+	}
+	switch state {
+	case "retry":
+		if limited {
+			return count + " delivered. Rate limited. Queued to resume automatically."
+		}
+		return count + " delivered. Queued to resume automatically."
+	case "blocked":
+		return count + " delivered. Further delivery was blocked. Check the destination before resending."
+	case "exhausted":
+		return count + " delivered. Retry limit reached. Check the destination before resending."
+	default:
+		if limited {
+			return count + " delivered. Rate limited. Could not queue the rest. Check the destination before resending."
+		}
+		return fmt.Sprintf("%s confirmed. Delivery of part %d is uncertain. Check the destination before resending.", count, confirmed+1)
+	}
 }
 
 // ThreadReport keeps confirmed progress visible even when a later response is lost.

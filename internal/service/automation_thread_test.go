@@ -25,7 +25,10 @@ func (b publicationThreadBot) DiscordThreadParent(_ context.Context, id string) 
 func (b publicationThreadBot) Send(ctx context.Context, a channel.Action) channel.Result {
 	result := b.channelFixture.Send(ctx, a)
 	if a.Origin.Provider == "discord" && len(a.Body) > discordMessageLimit && a.Progress.NextPart == 0 {
-		return channel.Result{NextPart: 1, RetryAfter: time.Hour}
+		if strings.HasPrefix(a.Body, "timeout") {
+			return channel.Result{NextPart: 1, TotalParts: 2}
+		}
+		return channel.Result{NextPart: 1, TotalParts: 2, RetryAfter: time.Hour}
 	}
 	return result
 }
@@ -177,6 +180,32 @@ func TestPublicationChannelThread(t *testing.T) {
 					require.Equal(t, models.AlertProcessingCompleted, finished.ProcessingState)
 					require.Len(t, finished.Publication.Attempts, 1)
 					require.NotNil(t, finished.Publication.Attempts[0].Finished)
+
+					// A blocked continuation must warn reviewers that the first post is live.
+					partial = draft()
+					approve(partial)
+					deliver()
+					require.Len(t, writes, 1)
+					<-writes
+					nativePolicy(t, human, store, project, c.Provider, nativeMode("actions.send", "off"))
+					require.NoError(t, h.stores.Fixtures.AgeChannelDelivery(human, jobs.id, 3601))
+					require.NoError(t, router.RunDeliveryPass(t.Context()))
+					require.Empty(t, writes)
+					failed, err := svc.GetByID(human, project, partial.ID)
+					require.NoError(t, err)
+					require.Equal(t, "1 of 2 parts delivered. Further delivery was blocked. Check the destination before resending.", failed.ProcessingError)
+					require.False(t, failed.CanRetryPublication())
+					nativePolicy(t, human, store, project, c.Provider, nativeMode("actions.send", "ask"), nativeMode("outbound.channel", "list"), nativeList(c.ID, "outbound.channel", tc.parent))
+					body = "timeout" + body
+					partial = draft()
+					approve(partial)
+					deliver()
+					require.Len(t, writes, 1)
+					<-writes
+					failed, err = svc.GetByID(human, project, partial.ID)
+					require.NoError(t, err)
+					require.Contains(t, failed.ProcessingError, "1 of 2 parts confirmed. Delivery of part 2 is uncertain.")
+					require.False(t, failed.CanRetryPublication())
 					body = "Release notes"
 				}
 				queued := draft()

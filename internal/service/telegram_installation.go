@@ -369,16 +369,16 @@ func (s *TelegramService) DeliverInstallation(ctx context.Context, a channel.Act
 		}
 	}
 	if err == nil || isTelegramRichFallbackError(err) {
-		var accepted int
-		accepted, err = sender.sendLegacyChunks(ctx, chatID, thread, a.Body, a.Progress.NextPart)
+		var accepted, total int
+		accepted, total, err = sender.sendLegacyChunks(ctx, chatID, thread, a.Body, a.Progress.NextPart)
 		if err == nil {
 			return nil
 		}
 		if accepted > 0 {
 			if retry, ok := telegramInstallationError(ctx, err).(channel.RetryAfter); ok {
-				return partialBotLimit{nextPart: accepted, delay: retry.Delay}
+				return partialBotDelivery{nextPart: accepted, totalParts: total, delay: retry.Delay}
 			}
-			return errors.New("telegram delivery unconfirmed")
+			return partialBotDelivery{nextPart: accepted, totalParts: total}
 		}
 	}
 	var retry channel.RetryAfter
