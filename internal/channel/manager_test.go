@@ -324,6 +324,10 @@ func TestChannelDiscordThreadParent(t *testing.T) {
 	require.True(t, m.Send(ctx, a, allow).Blocked)
 	f.parent, f.lookupErr = a.Target, ErrUnavailable
 	require.True(t, m.Send(ctx, a, allow).Blocked)
+	require.False(t, m.Status(c.ID, 0).RateLimited)
+	f.lookupErr = RetryAfter{Delay: 5 * time.Minute}
+	require.Equal(t, Result{SafeToRetry: true, RetryAfter: 5 * time.Minute}, m.Send(ctx, a, allow))
+	require.True(t, m.Status(c.ID, 0).RateLimited)
 	require.Zero(t, f.writes)
 	f.lookupErr = nil
 	require.True(t, m.Send(ctx, a, allow).OK)
@@ -404,6 +408,11 @@ func TestChannelDiscordDestination(t *testing.T) {
 	require.False(t, m.Send(ctx, a, check).OK)
 	f.recipient, f.err = "", ErrUnavailable
 	require.True(t, m.Send(ctx, a, check).Blocked)
+	require.False(t, m.Status(c.ID, 0).RateLimited)
+	f.err = RetryAfter{Delay: 100 * time.Millisecond}
+	require.Equal(t, Result{SafeToRetry: true, RetryAfter: 100 * time.Millisecond}, m.Send(ctx, a, check))
+	require.True(t, m.Status(c.ID, 0).RateLimited)
+	require.Eventually(t, func() bool { return !m.Status(c.ID, 0).RateLimited }, time.Second, 5*time.Millisecond)
 	require.Empty(t, f.writes)
 	f.recipient, f.err = "333", nil
 	require.True(t, m.Send(ctx, a, check).OK)
