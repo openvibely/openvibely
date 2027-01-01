@@ -1152,3 +1152,36 @@ func TestBrowserFunctional_TaskListPreviewPinning(t *testing.T) {
 		b.waitFor("archived row omitted", `String(!document.querySelector('[data-task-list-row="stored"]'))`, "true")
 	})
 }
+
+func TestBrowserFunctional_TaskTitleFade(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "project", Name: "Project"}
+	tasks := []models.Task{{ID: "fade", ProjectID: project.ID, Title: strings.Repeat("Long title ", 40), Category: models.CategoryActive, Status: models.StatusPending}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		var page templ.Component
+		switch r.URL.Path {
+		case "/tasks/sidebar":
+			page = layout.TaskListPanelContent(project.ID, layout.TaskListGroups(tasks))
+		case "/":
+			page = Tasks([]models.Project{project}, &project, tasks, nil, nil, "", "")
+		default:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if err := page.Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "task-title-fade", func(b *composerFocusCDP) {
+		b.waitFor("sidebar loaded", `String(!!document.querySelector('[data-task-list-row="fade"]'))`, "true")
+		b.evaluate(`document.querySelector('.task-list-group').open = true;
+			window.labels = [document.querySelector('[data-task-list-row="fade"] .task-list-title'), document.querySelector('#task-fade [data-task-title]')]; 'ready'`)
+		b.waitFor("clipped titles fade", `String(labels.every(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'clip' && getComputedStyle(el).maskImage.includes('18px')))`, "true")
+		b.evaluate(`labels.forEach(el => el.textContent = 'Short'); 'renamed'`)
+		b.waitFor("short titles remain fully visible", `String(labels.every(el => getComputedStyle(el).maskImage === 'none'))`, "true")
+	})
+}

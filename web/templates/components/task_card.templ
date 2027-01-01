@@ -404,7 +404,7 @@ templ TaskCard(task models.Task, projectID string, viewingCategory string, llmMo
 						class="task-card-title-link font-medium cursor-pointer inline-flex items-start gap-2 min-w-0 max-w-full leading-snug"
 					>
 						@TaskStateIcon(task)
-						<span data-task-title class="min-w-0 flex-1 break-words sm:truncate">{ task.Title }</span>
+						<ov-task-title data-task-title class="min-w-0 flex-1 break-words sm:truncate">{ task.Title }</ov-task-title>
 					</a>
                     if task.Prompt != "" {
 						<p data-task-prompt class="text-sm opacity-60 mt-1 line-clamp-3 sm:line-clamp-2 break-words">{ taskmention.Readable(task.Prompt) }</p>
