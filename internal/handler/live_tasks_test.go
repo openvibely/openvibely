@@ -335,8 +335,11 @@ func TestLiveBoardDeleteSkipsBoardRead(t *testing.T) {
 			require.Contains(t, rec.Header().Get("HX-Trigger"), task.ID)
 			patch := next()
 			require.False(t, patch.Snapshot)
-			require.Equal(t, []string{task.ID}, patch.Removed)
-			require.Empty(t, patch.Tasks)
+			require.Empty(t, patch.Removed)
+			stored, err := tc.taskRepo.GetByID(persistence.WithTaskInventory(targetOwnerContext(t)), task.ID)
+			require.NoError(t, err)
+			require.NotNil(t, stored.TrashedAt)
+			require.Equal(t, stored.TrashedAt.UTC().Format(time.RFC3339Nano), patch.Tasks[task.ID].TrashedExact)
 			require.Equal(t, before, reads.lists.Load())
 		})
 	}

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -87,12 +88,19 @@ window.addEventListener('DOMContentLoaded', async () => {
    check(document.querySelectorAll('[data-task-list-row="'+active+'"]').length===1,'duplicate pinned row');
    check(visible(card(active)),'pinned task disappeared from board');
    const board=query('[data-tasks-view]');
+   const live=!!window.openVibelyTasks?.sequence;
+   let htmlRows;
+   document.addEventListener('htmx:beforeSwap',e=>{
+     if(e.detail.requestConfig.path.startsWith('/tasks/archive?')) htmlRows=e.detail.xhr.responseText.includes(match);
+   });
    board.querySelector('a[aria-label="Archive"]').click();
    check(!query('#main-content[data-page-loading]'),'board hidden by spinner');
    await until(()=>visible(row(match))&&visible(row(other)),'archive shortcut');
    check(!visible(row(trashed))&&!visible(row(active)),'archive showed another location');
    await until(()=>!query('#main-content.htmx-settling'),'archive controls ready');
    check(board.isConnected&&!visible(board),'board was not retained');
+   check(htmlRows===!live,'unexpected Archive row source');
+   const originalShell=query('[data-archive-shell]');
    const tabRequests=()=>requests.filter(([path])=>path.startsWith('/tasks/archive?')).length;
    const checkMenu=id=>{
      const records=archive('.archive-records'), more=row(id).querySelector('[data-more]');
@@ -158,11 +166,19 @@ window.addEventListener('DOMContentLoaded', async () => {
    check(visible(archive('dialog[open] [data-confirm-purge]'))&&visible(row(trashed)),'confirmation before purge');
    archive('[data-confirm-purge]').click();
    archive('[data-view=Archive]').click();
+   if(window.openVibelyTasks?.enabled) {
+     check(archive('[data-kanban-search-input]').value==='Orchid'&&!visible(row(other)),'restore lost search');
+     search(archive('[data-kanban-search-input]'),'');
+   }
    check(visible(row(other)),'return to Archive before purge response');
    await until(()=>document.body.innerText.includes('1 task permanently deleted. 1 task could not be deleted.'),'partial deletion toast');
    await until(()=>archive('[data-view=Trash] span')?.textContent==='1','updated Trash count');
    archive('[data-view=Trash]').click();
    check(!row(trashed)&&archive('tbody').textContent.includes('Busy draft'),'only busy task remains');
+   if(window.openVibelyTasks?.enabled) {
+     check(tabRequests()===beforeTabs && originalShell.isConnected,'live changes fetched Archive HTML');
+     check(!window.openVibelyTasks.tasks.has(trashed),'purged task retained');
+   }
    query('[data-nav-base="/tasks"]').click();
    await until(()=>visible(card(match))&&visible(card(active)),'restored task on board');
    check(board===query('[data-tasks-view]'),'board replaced on return');
@@ -180,7 +196,17 @@ window.addEventListener('DOMContentLoaded', async () => {
  }
 });
 </script>`, active.ID, match.ID, other.ID, trashed.ID)
-	runLiveBoardBrowser(t, chrome, e, project.ID, runner)
+	app := http.Handler(e)
+	if b == nil {
+		app = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/events/ws" {
+				http.Error(w, "offline", http.StatusServiceUnavailable)
+				return
+			}
+			e.ServeHTTP(w, r)
+		})
+	}
+	runLiveBoardBrowser(t, chrome, app, project.ID, runner)
 }
 
 func TestBrowserFunctional_TaskDetailCategoryPickerInChrome(t *testing.T) {
@@ -217,7 +243,7 @@ func TestBrowserFunctional_TaskDetailCategoryPickerInChrome(t *testing.T) {
  try {
  await wait(()=>window._sidebarSSE?.taskQueue && entry());
  choose('archive'); await wait(()=>entry()?.archived_at && row.dataset.value==='archive');
- choose('trash'); await wait(()=>!entry() && row.dataset.value==='trash');
+ choose('trash'); await wait(()=>entry()?.trashed_at && row.dataset.value==='trash');
  choose('archive'); await wait(()=>entry()?.archived_at && row.dataset.value==='archive');
  const target=%t?'scheduled':'completed';
  choose(target); await wait(()=>entry()?.category===target && !entry().archived_at && row.dataset.value===target);
@@ -227,4 +253,63 @@ func TestBrowserFunctional_TaskDetailCategoryPickerInChrome(t *testing.T) {
 			runLiveProjectBrowser(t, chrome, env.Echo, "/tasks/"+task.ID, task.ProjectID, runner)
 		})
 	}
+}
+
+func TestBrowserFunctional_ArchiveLiveChangesInChrome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome unavailable")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	a := createTask(t, env.Handler, "default", "First", backlog)
+	other := createTask(t, env.Handler, "default", "Other", backlog)
+	postTaskLifecycle(t, env.Echo, a, "archive")
+	runner := fmt.Sprintf(`<script>window.addEventListener('load',async()=>{
+ const wait=async fn=>{for(let i=0;i<250;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error('timeout '+fn)};
+ const shell=document.querySelector('[data-archive-shell]'), state=window.openVibelyTasks;
+ const q=s=>shell.querySelector(s), row=id=>q('tr[data-id="'+id+'"]');
+ const first=%q, other=%q;
+ // Use fetch to simulate another client. No HTMX triggers run in this window.
+ const mutate=async action=>{
+   const res=await fetch('/tasks/'+other+'/'+action,{method:'POST',body:new URLSearchParams({project_id:'default'})});
+   if(res.status!==204) throw Error(action+' '+res.status);
+ };
+ let result='pass';
+ try {
+   await wait(()=>state.sequence && row(first));
+   const retained=row(first);
+   retained.querySelector('input').click();
+   await mutate('archive');
+   await wait(()=>row(other));
+   await mutate('trash');
+   await wait(()=>!row(other) && q('[data-view=Trash] span').textContent==='1');
+   if(row(first)!==retained || !retained.querySelector('input').checked)throw Error('replaced selected row');
+   q('[data-view=Trash]').click();
+   if(row(other).querySelector('[data-expires]').textContent!=='14 days')throw Error('expiration');
+   row(other).querySelector('input').click();
+   q('[data-act=purge]').click();
+   const token=row(other).dataset.trashedAt;
+   await mutate('restore');
+   await wait(()=>!row(other));
+   await mutate('trash');
+   await wait(()=>row(other) && row(other).dataset.trashedAt!==token);
+   let status;
+   shell.addEventListener('htmx:afterRequest',e=>status=e.detail.xhr.status,{once:true});
+   q('[data-confirm-purge]').click();
+   await wait(()=>status===409);
+   if(row(other).querySelector('input').checked)throw Error('selection followed a different Trash entry');
+   const epoch=state.epoch;
+   document.dispatchEvent(new Event('visibilitychange'));
+   await wait(()=>state.epoch!==epoch);
+   if(!shell.isConnected || !row(other))throw Error('stale confirmation deleted a new Trash entry');
+   if(performance.getEntriesByType('resource').some(r=>new URL(r.name).pathname==='/tasks/archive'))throw Error('archive fetched HTML');
+ }catch(e){result=String(e)+' '+shell.innerText}
+ await fetch('/browser-result',{method:'POST',body:result});
+ });</script>`, a.ID, other.ID)
+	runLiveProjectBrowser(t, chrome, env.Echo, "/tasks/archive", "default", runner)
 }

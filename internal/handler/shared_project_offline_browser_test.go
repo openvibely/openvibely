@@ -17,7 +17,7 @@ import (
 )
 
 func TestBrowserFunctional_SharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
-	for _, page := range []string{"draft", "existing", "remote"} {
+	for _, page := range []string{"draft", "existing", "remote", "archive"} {
 		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
 	}
 }
@@ -155,6 +155,38 @@ func testSharedTabOffline(t *testing.T, page string) {
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
  })();</script>`
+	if page == "archive" {
+		local := createTask(t, h, localProject.ID, "Stored local")
+		remote := createTask(t, owner, remoteProject.ID, "Stored remote")
+		require.NoError(t, h.taskSvc.ArchiveTask(ctx, local.ID))
+		require.NoError(t, owner.taskSvc.ArchiveTask(ctx, remote.ID))
+		require.NoError(t, owner.taskSvc.TrashTask(ctx, remoteTask.ID))
+		runner = `<script>(async()=>{
+ const wait=async fn=>{for(let i=0;i<800;i++){if(fn())return;await new Promise(r=>setTimeout(r,50))}throw Error('timeout '+fn)};
+ const shell=document.querySelector('[data-archive-shell]');
+ const q=selector=>shell.querySelector(selector);
+ const local=()=>q('tr[data-id="` + local.ID + `"]');
+ const remote=()=>q('tr[data-id="` + remoteid.ID(savedBoxID, remote.ID) + `"]');
+ const count=()=>q('[data-view=Trash] span').textContent;
+ try {
+   await wait(()=>window.openVibelyTasks?.sequence && remote() && count()==='1');
+   if(!remote().querySelector('[data-col=server] svg'))throw Error('missing machine icon');
+   const input=q('[data-kanban-search-input]');
+   input.value='Stored';input.dispatchEvent(new Event('input'));
+   local().querySelector('input').click();
+   await fetch('/box?offline=1',{method:'POST'});
+   await wait(()=>!remote() && count()==='0');
+   await fetch('/box2?offline=1',{method:'POST'});
+   await wait(()=>shell.dataset.archiveShell==='` + localProject.ID + `' && local()?.querySelector('a').href.includes(shell.dataset.archiveShell));
+   await fetch('/box?offline=0',{method:'POST'});
+   await wait(()=>shell.dataset.archiveShell==='` + sharedID + `' && remote() && count()==='1');
+   if(!shell.isConnected || !local().querySelector('input').checked || input.value!=='Stored')throw Error('lost view state');
+   q('[data-view=Trash]').click();
+   if(!q('tr[data-trashed-at]')?.textContent.includes('Remote shared task'))throw Error('missing remote trash');
+   await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href+' '+shell.innerText})}
+ })();</script>`
+	}
 	head := "<head>"
 	deleting := strings.HasPrefix(page, "delete-")
 	if deleting {
@@ -311,7 +343,9 @@ func testSharedTabOffline(t *testing.T, page string) {
 	}))
 	defer server.Close()
 	path := "/tasks/new?project_id="
-	if page == "remote" || strings.HasPrefix(page, "delete-remote") {
+	if page == "archive" {
+		path = "/tasks/archive?project_id="
+	} else if page == "remote" || strings.HasPrefix(page, "delete-remote") {
 		path = "/tasks/" + remoteid.ID(savedBoxID, remoteTask.ID) + "?from=tasks&project_id="
 	} else if page == "existing" || strings.HasPrefix(page, "delete-local") {
 		path = "/tasks/" + opened.ID + "?from=tasks&project_id="

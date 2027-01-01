@@ -102,15 +102,18 @@ func TestTaskArchiveScopeColumns(t *testing.T) {
 		if err := TaskArchiveContent(&models.Project{ID: scope}, tasks, false).Render(ctx, &buf); err != nil {
 			t.Fatal(err)
 		}
-		for _, view := range strings.Split(strings.Split(buf.String(), "</template>")[0], "<template data-other-view") {
-			for key, want := range map[string]bool{"server": scope != remote, "project": scope == models.AllProjectsID} {
+		if strings.Contains(buf.String(), `data-archive-shell="`+scope+`" data-single`) != (scope == remote) {
+			t.Errorf("wrong server column visibility in %s", scope)
+		}
+		for _, view := range strings.Split(buf.String(), "<template data-other-view") {
+			for key, want := range map[string]bool{"server": true, "project": scope == models.AllProjectsID} {
 				for _, attr := range []string{"data-sort", "data-filter", "data-col"} {
 					if strings.Contains(view, attr+`="`+key+`"`) != want {
 						t.Errorf("scope %s %s %s expected %t", scope, attr, key, want)
 					}
 				}
 			}
-			if strings.Contains(view, ">Mac Mini</td>") != (scope != remote) || strings.Contains(view, ">Website</td>") != (scope == models.AllProjectsID) {
+			if !strings.Contains(view, ">Mac Mini</td>") || strings.Contains(view, ">Website</td>") != (scope == models.AllProjectsID) {
 				t.Errorf("wrong origin in %s", scope)
 			}
 		}

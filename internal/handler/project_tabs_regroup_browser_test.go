@@ -226,7 +226,7 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
      await waitFor(()=>live.tasks.size===2 && Array.from(live.tasks.values()).every(t=>t.status==='cancelled') &&
        board.querySelectorAll('.card[data-task-status="cancelled"]').length===2);
    }else{
-     await waitFor(()=>!live.tasks.size && !board.querySelector('.card[data-task-id]'));
+     await waitFor(()=>live.tasks.size===(open?3:2) && Array.from(live.tasks.values()).every(t=>t.trashed_at) && !board.querySelector('.card[data-task-id]'));
    }
    if(!board.isConnected) throw Error('bulk '+action+' replaced the board');
    await fetch('/browser-result',{method:'POST',body:'pass'});

@@ -714,24 +714,7 @@ func render(c echo.Context, status int, component templ.Component) error {
 			if err != nil {
 				return err
 			}
-			// Archive needs path hints for same-named projects. Reuse the repository
-			// catalog that also supplies the workspace groups below.
-			if strings.HasPrefix(c.Path(), "/tasks/archive") {
-				paths := make(map[string]string)
-				for _, project := range h.repositoryProjects(ctx) {
-					paths[project.ID] = project.RepoPath
-				}
-				for i := range projects {
-					projects[i].RepoPath = paths[projects[i].ID]
-				}
-			}
-			// The local service only supplies local projects. Include reachable remote
-			// copies in the composer catalog, including on HTMX refreshes.
-			for _, server := range servers {
-				for _, project := range server.Projects {
-					projects = append(projects, models.Project{ID: project.ID, Name: project.Name, RepoPath: project.RepoPath})
-				}
-			}
+			projects = h.allProjectOptions(ctx, projects, servers, strings.HasPrefix(c.Path(), "/tasks/archive"))
 			ctx = templateui.WithProjectNames(ctx, projects)
 			ctx = layout.WithSharedProjects(ctx, h.repoGroups(ctx, servers))
 		} else if models.IsSharedProjectID(workspace) {
@@ -788,4 +771,24 @@ func applyProjectKnowledgeForm(c echo.Context, p *models.Project) {
 		ReadSkills:             c.FormValue("read_skills") == "on", WriteSkills: c.FormValue("write_skills") == "on",
 		ReadMemories: c.FormValue("read_memories") == "on", WriteMemories: c.FormValue("write_memories") == "on",
 	}
+}
+
+// Include reachable remote copies and reuse the workspace repository catalog
+// when Archive needs to distinguish same-named projects on the same machine.
+func (h *Handler) allProjectOptions(ctx context.Context, projects []models.Project, servers []layout.RemoteServer, withPaths bool) []models.Project {
+	if withPaths {
+		paths := make(map[string]string)
+		for _, project := range h.repositoryProjects(ctx) {
+			paths[project.ID] = project.RepoPath
+		}
+		for i := range projects {
+			projects[i].RepoPath = paths[projects[i].ID]
+		}
+	}
+	for _, server := range servers {
+		for _, project := range server.Projects {
+			projects = append(projects, models.Project{ID: project.ID, Name: project.Name, RepoPath: project.RepoPath})
+		}
+	}
+	return projects
 }

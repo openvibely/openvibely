@@ -604,7 +604,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         if (!Array.from(sel.options).some(function(option) { return option.value === target; })) return;
                         const url = new URL(location.href);
                         const settings = window.isSettingsWorkspaceURL && window.isSettingsWorkspaceURL(url.href);
-                        const listPage = ['/tasks', '/analytics', '/automations'].includes(url.pathname);
+                        const listPage = ['/tasks', '/tasks/archive', '/analytics', '/automations'].includes(url.pathname);
                         // A draft's URL names its workspace, not its send destination.
                         // Repair stale URLs even when navigation already has the right scope.
                         if ((settings || listPage || url.pathname === '/tasks/new') && url.searchParams.get('project_id') !== target) {

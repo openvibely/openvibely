@@ -81,7 +81,7 @@ func TestBrowserFunctional_TaskArchiveRemoteFilters(t *testing.T) {
 			notify([first,second]);
 			if (field.value !== first.value || names() !== 'All projects|Website · Mac Mini (192.168.1.10)|Website · Mac Mini (192.168.1.20)') return 'project filter';
 			if (q('tbody input:checked')?.closest('tr').dataset.id !== 'r-1111111111111111-trash' || q('[data-act=purge]').disabled) return 'selection';
-			if (q('tbody [data-col=project]').textContent !== field.selectedOptions[0].text || document.querySelectorAll('tbody tr:not([hidden])').length !== 1) return 'project scope';
+			if (q('tbody [data-col=project]').title !== field.selectedOptions[0].text || document.querySelectorAll('tbody tr:not([hidden])').length !== 1) return 'project scope';
 			field.value = '';
 			field.dispatchEvent(new Event('change',{bubbles:true}));
 			switchTo('archive');
