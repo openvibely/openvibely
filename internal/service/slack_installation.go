@@ -162,7 +162,12 @@ func (s *SlackService) VerifyInstallation(ctx context.Context) (string, string, 
 			}
 		}
 		if _, socketURL, err := client.StartSocketModeContext(ctx); err != nil {
-			return "", "", slackVerifyError(ctx, err)
+			// apps.connections.open requires connections:write even when Slack omits needed.
+			verifyErr := slackVerifyError(ctx, err)
+			if errors.Is(verifyErr, ErrSlackMissingScope) {
+				return "", "", ErrSlackAppScope
+			}
+			return "", "", verifyErr
 		} else if !strings.HasPrefix(socketURL, "wss://") {
 			return "", "", channel.ErrAuthentication
 		}
@@ -206,6 +211,10 @@ func slackVerifyError(ctx context.Context, err error) error {
 	var apiErr slack.SlackErrorResponse
 	if errors.As(err, &apiErr) {
 		switch apiErr.Err {
+		case "missing_scope":
+			if manualConnectionTest(ctx) {
+				return ErrSlackMissingScope
+			}
 		case "invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive":
 			return channel.ErrAuthentication
 		}
