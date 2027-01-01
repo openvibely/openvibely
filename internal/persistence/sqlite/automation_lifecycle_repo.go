@@ -19,6 +19,11 @@ func (r *AutomationRepo) ResumeAutomation(ctx context.Context, projectID, automa
 		return nil, err
 	}
 	defer finishImmediate()
+	if actor, ok := models.PrincipalFromContext(ctx); ok {
+		if err := requireTaskRunRole(ctx, conn, actor.UserID, projectID); err != nil {
+			return nil, err
+		}
+	}
 
 	var current models.AutomationLifecycleState
 	var versionID sql.NullString
@@ -288,6 +293,11 @@ func (r *AutomationRepo) SetAutomationLifecycle(ctx context.Context, projectID, 
 		return err
 	}
 	defer finishImmediate()
+	if actor, ok := models.PrincipalFromContext(ctx); ok {
+		if err := requireTaskRunRole(ctx, conn, actor.UserID, projectID); err != nil {
+			return err
+		}
+	}
 	var current models.AutomationLifecycleState
 	var published sql.NullString
 	if err := conn.QueryRowContext(ctx, `SELECT lifecycle_state, published_version_id FROM automations WHERE project_id = ? AND id = ?`, projectID, automationID).Scan(&current, &published); err != nil {
@@ -443,7 +453,7 @@ func (r *AutomationRepo) deleteAutomations(ctx context.Context, projectID string
 		args = append(args, id)
 	}
 
-	rows, err := conn.QueryContext(ctx, `SELECT id, COALESCE(published_version_id, ''), project_id FROM automations WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND id IN (`+placeholders+`)`, args...)
+	rows, err := conn.QueryContext(ctx, `SELECT id, COALESCE(published_version_id, ''), project_id FROM automations WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return nil, nil, err
 	}

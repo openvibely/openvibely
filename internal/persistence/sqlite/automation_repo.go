@@ -363,12 +363,14 @@ func (r *AutomationRepo) PublishRegistered(ctx context.Context, in models.Automa
 	}
 	defer finishImmediate()
 	actor, identified := models.PrincipalFromContext(ctx)
+	editorPublish := false
 	if identified {
 		role, err := projectRole(ctx, conn, actor.UserID, in.ProjectID)
 		if err != nil {
 			return nil, false, err
 		}
-		if role != "maintainer" && role != "owner" {
+		editorPublish = role == "editor"
+		if !canEditProject(role) {
 			return nil, false, persistence.ErrProjectDenied
 		}
 	}
@@ -380,7 +382,7 @@ func (r *AutomationRepo) PublishRegistered(ctx context.Context, in models.Automa
 			return nil, false, err
 		}
 	}
-	if err := authorizeDiscordProject(ctx, conn, in.ProjectID, true); err != nil {
+	if err := authorizeDiscordProject(ctx, conn, in.ProjectID); err != nil {
 		return nil, false, err
 	}
 
@@ -505,6 +507,11 @@ func (r *AutomationRepo) PublishRegistered(ctx context.Context, in models.Automa
 				ownership_state = excluded.ownership_state, updated_at = CURRENT_TIMESTAMP`, binding.ResourceID, in.ProjectID,
 				a.ID, versionID, nodeID, ownershipState); err != nil {
 				return nil, false, fmt.Errorf("claiming trigger ownership: %w", err)
+			}
+			if editorPublish {
+				if err := bindPublishedSchedule(ctx, conn, binding.ResourceID, actor.UserID); err != nil {
+					return nil, false, err
+				}
 			}
 			enabled := effectiveLifecycle == models.AutomationActive
 			if _, err := conn.ExecContext(ctx, `UPDATE schedules SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, enabled, binding.ResourceID); err != nil {

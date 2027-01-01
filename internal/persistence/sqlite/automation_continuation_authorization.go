@@ -40,7 +40,7 @@ func requireAutomationContinuationBinding(ctx context.Context, tx sqlExecutor, p
 		if err != nil {
 			return err
 		}
-		if role != "owner" && role != "maintainer" {
+		if !canEditProject(role) {
 			return persistence.ErrProjectDenied
 		}
 	}
@@ -82,7 +82,7 @@ func requireAutomationContinuationExecution(ctx context.Context, tx sqlExecutor,
 }
 
 // Legacy un-attributed inputs retain compatibility; recorded authors must retain
-// the same manage permission required for automation execution.
+// the same edit permission required for automation execution.
 func requireAutomationContinuationAuthor(ctx context.Context, tx sqlExecutor, projectID, userID string) error {
 	if userID == "" {
 		return nil
@@ -91,7 +91,7 @@ func requireAutomationContinuationAuthor(ctx context.Context, tx sqlExecutor, pr
 	if err != nil {
 		return err
 	}
-	if role != "owner" && role != "maintainer" {
+	if !canEditProject(role) {
 		return persistence.ErrProjectDenied
 	}
 	return nil

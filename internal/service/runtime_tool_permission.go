@@ -56,7 +56,7 @@ func RuntimeToolPermission(name string) (authz.Permission, bool) {
 		if def.Access == chatcontrol.AccessRead && name != "preview_automation_description" {
 			return authz.View, true
 		}
-		return authz.Manage, true
+		return authz.Edit, true
 	default:
 		return "", false
 	}

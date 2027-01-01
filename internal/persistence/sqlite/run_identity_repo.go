@@ -37,6 +37,17 @@ func (r *RunIdentityRepo) TaskUser(ctx context.Context, taskID string) (string, 
 	return userID, nil
 }
 
+func requireTaskRunRole(ctx context.Context, tx sqlExecutor, userID, projectID string) error {
+	role, err := projectRole(ctx, tx, userID, projectID)
+	if err != nil {
+		return err
+	}
+	if !canEditProject(role) {
+		return persistence.ErrProjectDenied
+	}
+	return nil
+}
+
 func (r *RunIdentityRepo) BindTask(ctx context.Context, taskID string) error {
 	p, ok := models.PrincipalFromContext(ctx)
 	if !ok || p.UserID == "" {
@@ -52,29 +63,28 @@ func (r *RunIdentityRepo) BindTask(ctx context.Context, taskID string) error {
 		if err := authorizeSlackTaskMutation(ctx, tx, taskID); err != nil {
 			return err
 		}
-		var projectID, createdVia string
-		if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via FROM tasks WHERE id=?`, taskID).Scan(&projectID, &createdVia); err != nil {
+		var projectID string
+		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return persistence.ErrProjectDenied
 			}
 			return err
 		}
-		role, err := projectRole(ctx, tx, p.UserID, projectID)
-		if err != nil {
+		if err := requireTaskRunRole(ctx, tx, p.UserID, projectID); err != nil {
 			return err
 		}
-		manageRequired := persistence.TaskRunRequiresManage(createdVia)
-		if role != "maintainer" && role != "owner" && (role != "editor" || manageRequired) {
-			return persistence.ErrProjectDenied
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO task_run_identities(task_id,user_id) VALUES(?,?) ON CONFLICT(task_id) DO UPDATE SET user_id=excluded.user_id,updated_at=datetime('now')`, taskID, p.UserID); err != nil {
-			return err
-		}
-		if err := saveSlackTaskProvenance(ctx, tx, taskID); err != nil {
-			return err
-		}
-		return projectAudit(ctx, tx, projectID, p.UserID, "task.run_as", taskID, `{}`)
+		return saveTaskRunIdentity(ctx, tx, projectID, taskID, p.UserID)
 	})
+}
+
+func saveTaskRunIdentity(ctx context.Context, tx sqlExecutor, projectID, taskID, userID string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO task_run_identities(task_id,user_id) VALUES(?,?) ON CONFLICT(task_id) DO UPDATE SET user_id=excluded.user_id,updated_at=datetime('now')`, taskID, userID); err != nil {
+		return err
+	}
+	if err := saveSlackTaskProvenance(ctx, tx, taskID); err != nil {
+		return err
+	}
+	return projectAudit(ctx, tx, projectID, userID, "task.run_as", taskID, `{}`)
 }
 
 func (r *RunIdentityRepo) ScheduleUser(ctx context.Context, scheduleID string) (string, error) {

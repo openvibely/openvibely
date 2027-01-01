@@ -29,7 +29,7 @@ func requireAutomationPublisher(ctx context.Context, tx sqlExecutor, projectID, 
 	if err != nil {
 		return err
 	}
-	if role != "maintainer" && role != "owner" {
+	if !canEditProject(role) {
 		return persistence.ErrProjectDenied
 	}
 	return nil
@@ -66,7 +66,7 @@ func requireAutomationExecution(ctx context.Context, tx sqlExecutor, executionID
 		if err != nil {
 			return err
 		}
-		if role != "owner" && role != "maintainer" {
+		if !canEditProject(role) {
 			return persistence.ErrProjectDenied
 		}
 	}

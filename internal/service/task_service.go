@@ -1181,12 +1181,30 @@ func (s *TaskService) RunTask(ctx context.Context, id string) error {
 		}
 		return err
 	}
-	if task.Category != models.CategoryActive {
+	ctx, err = s.workerSvc.authorizeSubmission(ctx, *task)
+	if err != nil {
+		return err
+	}
+	if task.Category != models.CategoryActive && task.Category != models.CategoryScheduled {
 		if err := s.repo.UpdateCategory(ctx, id, models.CategoryActive); err != nil {
 			applog.Infof("[task-svc] RunTask error updating category: %v", err)
 			return fmt.Errorf("update category: %w", err)
 		}
 		task.Category = models.CategoryActive
+	}
+
+	if task.Category == models.CategoryScheduled && !task.LegacySwarmParent() {
+		if s.workerSvc == nil {
+			return errors.New("worker service unavailable")
+		}
+		admission, err := s.repo.ReserveScheduledRun(ctx, id)
+		if err != nil || admission == nil {
+			return err
+		}
+		s.workerSvc.ClearCancellationRequested(id)
+		s.resumeGoalStoppedByUser(ctx, id, "user")
+		s.workerSvc.SubmitReserved(admission.Task, admission.ExecutionID)
+		return nil
 	}
 
 	updated, err := s.repo.SetPendingIfNotRunningOrQueued(ctx, id)

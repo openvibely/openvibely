@@ -53,16 +53,16 @@ func TestAutomationHTTPAndRuntimePermissions(t *testing.T) {
 	}{
 		{"GET", "/automations", authz.View},
 		{"GET", "/automations/:automationId", authz.View},
-		{"GET", "/automations/:automationId/builder", authz.Manage},
-		{"GET", "/automations/:automationId/duplicate", authz.Manage},
-		{"POST", "/automations/builder", authz.Manage},
-		{"POST", "/automations/yaml/parse", authz.Manage},
-		{"POST", "/automations/:automationId/run-now", authz.Manage},
-		{"POST", "/automations/:automationId/pause", authz.Manage},
-		{"POST", "/automations/:automationId/resume", authz.Manage},
-		{"POST", "/automations/:automationId/delete", authz.Manage},
-		{"POST", "/automations/:automationId/refresh-external", authz.Manage},
-		{"DELETE", "/automations/bulk", authz.Manage},
+		{"GET", "/automations/:automationId/builder", authz.Edit},
+		{"GET", "/automations/:automationId/duplicate", authz.Edit},
+		{"POST", "/automations/builder", authz.Edit},
+		{"POST", "/automations/yaml/parse", authz.Edit},
+		{"POST", "/automations/:automationId/run-now", authz.Edit},
+		{"POST", "/automations/:automationId/pause", authz.Edit},
+		{"POST", "/automations/:automationId/resume", authz.Edit},
+		{"POST", "/automations/:automationId/delete", authz.Edit},
+		{"POST", "/automations/:automationId/refresh-external", authz.Edit},
+		{"DELETE", "/automations/bulk", authz.Edit},
 	}
 	e := echo.New()
 	e.Use(h.projectAccessBoundary)
@@ -101,7 +101,7 @@ func TestAutomationHTTPAndRuntimePermissions(t *testing.T) {
 			require.False(t, isError)
 			require.NoError(t, err)
 		}
-		if authz.Rank(role) < authz.Minimum(authz.Manage) {
+		if authz.Rank(role) < authz.Minimum(authz.Edit) {
 			_, _, isError, err = executor(userCtx, "pause_automation", json.RawMessage(`{"automation_id":"`+id+`"}`))
 			require.True(t, isError)
 			require.ErrorIs(t, err, authz.ErrDenied)
@@ -118,9 +118,22 @@ func TestAutomationHTTPAndRuntimePermissions(t *testing.T) {
 	other := h.chatActionExecutor(streamingResponseParams{ProjectID: "default"}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceAPI)
 	_, _, _, err = other(ownerCtx, "get_automation", json.RawMessage(`{"automation_id":"`+id+`"}`))
 	require.ErrorIs(t, err, authz.ErrDenied)
-	// Use the actual mutation handler; revocation must stop it before any writes.
+	// An Editor can pause the owner's automation over HTTP and resume it via a tool.
 	e.POST("/automations/:automationId/pause", h.PauseAutomation)
-	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, bob.UserID, "maintainer"))
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, bob.UserID, "editor"))
+	editor := models.WithPrincipal(ctx, bob.Principal)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest("POST", "/automations/"+id+"/pause?project_id="+project.ID, nil).WithContext(editor))
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	paused, err := tc.stores.Automations.GetDefinition(ctx, project.ID, id)
+	require.NoError(t, err)
+	require.Equal(t, models.AutomationPaused, paused.Automation.LifecycleState)
+	editorTool := h.chatActionExecutor(streamingResponseParams{ProjectID: project.ID}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceAPI)
+	_, handled, failed, err := editorTool(editor, "resume_automation", json.RawMessage(`{"automation_id":"`+id+`"}`))
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.False(t, failed)
+	// A downgrade must stop the same request before any writes.
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, bob.UserID, "viewer"))
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest("POST", "/automations/"+id+"/pause?project_id="+project.ID, nil).WithContext(models.WithPrincipal(ctx, bob.Principal)))
@@ -143,7 +156,7 @@ func TestAutomationRuntimePermissionClassification(t *testing.T) {
 	for _, name := range []string{"save_automation", "update_automation_template", "run_automation_now", "pause_automation", "resume_automation", "delete_automation", "preview_automation_description"} {
 		permission, protected := projectRuntimePermission(name)
 		require.True(t, protected, name)
-		require.Equal(t, authz.Manage, permission, name)
+		require.Equal(t, authz.Edit, permission, name)
 	}
 	for _, name := range []string{"list_automations", "get_automation"} {
 		permission, protected := projectRuntimePermission(name)

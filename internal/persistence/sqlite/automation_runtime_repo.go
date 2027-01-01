@@ -244,7 +244,7 @@ func claimAutomationTaskAdmission(ctx context.Context, conn sqlExecutor, input a
 		if err != nil {
 			return automationTaskAdmissionResult{}, err
 		}
-		if role != "owner" && role != "maintainer" {
+		if !canEditProject(role) {
 			return automationTaskAdmissionResult{}, persistence.ErrProjectDenied
 		}
 	}
@@ -357,7 +357,7 @@ func (r *AutomationRepo) ClaimManualAutomationRun(ctx context.Context, projectID
 		if err != nil {
 			return nil, nil, err
 		}
-		if role != "maintainer" && role != "owner" {
+		if !canEditProject(role) {
 			return nil, nil, persistence.ErrProjectDenied
 		}
 	}
@@ -521,7 +521,7 @@ func (r *AutomationRepo) ClaimScheduledOccurrence(ctx context.Context, schedule 
 		if err != nil {
 			return nil, nil, err
 		}
-		if role != "maintainer" && role != "owner" {
+		if !canEditProject(role) {
 			return nil, nil, persistence.ErrProjectDenied
 		}
 	}
@@ -558,7 +558,7 @@ func (r *AutomationRepo) ClaimScheduledOccurrence(ctx context.Context, schedule 
 			if err != nil {
 				return nil, nil, err
 			}
-			if role != "owner" && role != "maintainer" {
+			if !canEditProject(role) {
 				return nil, nil, persistence.ErrProjectDenied
 			}
 		}

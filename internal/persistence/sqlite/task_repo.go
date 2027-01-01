@@ -1026,14 +1026,8 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 		if err := authorizeSlackHandoff(ctx, exec, identity.EventKey); err != nil {
 			return err
 		}
-		if persistence.TaskRunRequiresManage(t.CreatedVia) {
-			role, err := projectRole(ctx, exec, identity.UserID, t.ProjectID)
-			if err != nil {
-				return err
-			}
-			if role != "maintainer" && role != "owner" {
-				return persistence.ErrProjectDenied
-			}
+		if err := requireTaskRunRole(ctx, exec, identity.UserID, t.ProjectID); err != nil {
+			return err
 		}
 	}
 
@@ -1558,6 +1552,11 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 		if task.Category != move.ExpectedCategory || task.Status != move.ExpectedStatus {
 			return nil, fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, move.ID)
 		}
+		if actor, ok := models.PrincipalFromContext(ctx); ok {
+			if err := requireTaskRunRole(ctx, exec, actor.UserID, task.ProjectID); err != nil {
+				return nil, err
+			}
+		}
 		if task.Category == models.CategoryActive && task.Status == status {
 			continue
 		}
@@ -1613,7 +1612,7 @@ func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID st
 				agentID = *candidates[i].AgentID
 			}
 			execution := &models.Execution{TaskID: candidates[i].ID, AgentConfigID: agentID, Status: models.ExecQueued, PromptSent: candidates[i].Prompt, StartsNewContext: candidates[i].StartsNewContext}
-			if err := createExecutionWithExecutor(ctx, exec, execution); err != nil {
+			if err := createIdentifiedExecution(ctx, exec, execution); err != nil {
 				return nil, fmt.Errorf("reserving active lane execution for %s: %w", candidates[i].ID, err)
 			}
 			admission.ExecutionID = execution.ID
@@ -1704,7 +1703,7 @@ func (r *TaskRepo) MoveCancelledToBacklogIfStillCancelled(ctx context.Context, i
 		if task == nil {
 			return fmt.Errorf("task not found: %s", id)
 		}
-		if task.Status != models.StatusCancelled {
+		if task.Status != models.StatusCancelled || task.Category == models.CategoryScheduled {
 			return nil
 		}
 		if task.Category == models.CategoryBacklog {
@@ -2389,9 +2388,65 @@ func (r *TaskRepo) ClaimTaskForDispatch(ctx context.Context, id string) (*persis
 	return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, true, nil
 }
 
+// ReserveScheduledRun uses the board's running-lane reservation for a manual
+// run. Only a calendar occurrence may advance the schedule or use its identity.
+func (r *TaskRepo) ReserveScheduledRun(ctx context.Context, id string) (*persistence.ActiveLaneTaskAdmission, error) {
+	var admission *persistence.ActiveLaneTaskAdmission
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		task, err := getTaskWithExecutor(ctx, tx, `SELECT `+taskSelectColumns+` FROM tasks WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		if task == nil || task.Category != models.CategoryScheduled || task.LegacySwarmParent() || task.SharedWorker() {
+			return persistence.ErrTaskEditConflict
+		}
+		admission, err = reserveScheduledRun(ctx, tx, task)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if admission != nil && r.broadcaster != nil {
+		r.broadcaster.Publish(events.TaskEvent{ActorUserID: models.ActorUserID(ctx), Type: events.TaskBoardUpdated, TaskID: id, TaskName: admission.Task.Title, ProjectID: admission.Task.ProjectID, Category: string(models.CategoryScheduled), Status: string(models.StatusRunning)})
+	}
+	return admission, nil
+}
+
+func reserveScheduledRun(ctx context.Context, tx sqlExecutor, task *models.Task) (*persistence.ActiveLaneTaskAdmission, error) {
+	id := task.ID
+	if actor, ok := models.PrincipalFromContext(ctx); ok {
+		if err := requireTaskRunRole(ctx, tx, actor.UserID, task.ProjectID); err != nil {
+			return nil, err
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE tasks
+			SET status = 'running', completed_at = NULL, updated_at = datetime('now'), display_order = `+activeBoardTailOrderExpression+`
+			WHERE id = ? AND status NOT IN ('running','queued')
+			  AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.task_id = tasks.id AND e.status IN ('running','queued'))
+			  AND NOT EXISTS (SELECT 1 FROM automation_task_run_reservations r WHERE r.task_id = tasks.id)
+			  AND NOT EXISTS (SELECT 1 FROM schedule_dispatch_admissions a WHERE a.task_id = tasks.id)
+			  AND NOT EXISTS (SELECT 1 FROM task_computer_sessions c WHERE c.task_id = tasks.id AND c.handoff_kind <> '')
+			  AND NOT `+taskThreadInputOwnsAdmissionPredicate, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return nil, err
+	}
+	execution := &models.Execution{TaskID: id, Status: models.ExecQueued, PromptSent: task.Prompt, StartsNewContext: task.StartsNewContext}
+	if task.AgentID != nil {
+		execution.AgentConfigID = *task.AgentID
+	}
+	if err := createIdentifiedExecution(ctx, tx, execution); err != nil {
+		return nil, err
+	}
+	task.Status, task.CompletedAt = models.StatusRunning, nil
+	return &persistence.ActiveLaneTaskAdmission{Task: *task, ExecutionID: execution.ID}, nil
+}
+
 func (r *TaskRepo) ListReservedActiveLaneAdmissions(ctx context.Context) ([]persistence.ActiveLaneTaskAdmission, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT t.id, e.id FROM tasks t JOIN executions e ON e.task_id = t.id
-		WHERE ((t.category = 'active' AND t.status = 'running') OR
+		WHERE ((t.category IN ('active','scheduled') AND t.status = 'running') OR
         (t.category IN ('active','scheduled') AND t.status = 'pending' AND EXISTS (SELECT 1 FROM schedule_dispatch_admissions a WHERE a.task_id = t.id AND a.execution_id = e.id)))
         AND e.status = 'queued' AND e.is_followup = 0 AND e.dispatch_id IS NULL
 		ORDER BY t.display_order ASC, e.started_at ASC, e.rowid ASC`)
@@ -2462,7 +2517,7 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schedule_dispatch_admissions WHERE task_id = ? AND execution_id = ?)`, id, executionID).Scan(&calendar); err != nil {
 		return nil, false, err
 	}
-	validTask := task.Status == models.StatusRunning && task.Category == models.CategoryActive
+	validTask := task.Status == models.StatusRunning && (task.Category == models.CategoryActive || task.Category == models.CategoryScheduled)
 	if calendar {
 		validTask = task.Status == models.StatusPending && (task.Category == models.CategoryActive || task.Category == models.CategoryScheduled)
 	}

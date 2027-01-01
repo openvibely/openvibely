@@ -10,10 +10,10 @@ import (
 )
 
 func authorizeDiscordTask(ctx context.Context, tx sqlExecutor, task models.Task) error {
-	return authorizeDiscordProject(ctx, tx, task.ProjectID, persistence.TaskRunRequiresManage(task.CreatedVia))
+	return authorizeDiscordProject(ctx, tx, task.ProjectID)
 }
 
-func authorizeDiscordProject(ctx context.Context, tx sqlExecutor, projectID string, manage bool) error {
+func authorizeDiscordProject(ctx context.Context, tx sqlExecutor, projectID string) error {
 	identity, ok := models.DiscordIngressIdentityFromContext(ctx)
 	if !ok {
 		return nil
@@ -26,14 +26,7 @@ func authorizeDiscordProject(ctx context.Context, tx sqlExecutor, projectID stri
 	if err := tx.QueryRowContext(ctx, `SELECT s.application_user_id FROM discord_sender_identities s JOIN discord_authorized_users a ON a.id=s.allowlist_id WHERE a.discord_user_id=? AND s.verified_by<>''`, identity.ExternalUserID).Scan(&mapped); err != nil || mapped != identity.UserID {
 		return persistence.ErrProjectDenied
 	}
-	role, err := projectRole(ctx, tx, mapped, projectID)
-	if err != nil {
-		return err
-	}
-	if role != "owner" && role != "maintainer" && (role != "editor" || manage) {
-		return persistence.ErrProjectDenied
-	}
-	return nil
+	return requireTaskRunRole(ctx, tx, mapped, projectID)
 }
 
 func saveDiscordTaskProvenance(ctx context.Context, tx sqlExecutor, taskID string) error {

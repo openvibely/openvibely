@@ -114,7 +114,7 @@ var writeMethods = map[string][]string{
 		"MoveCancelledToBacklogIfStillCancelled", "MoveCompletedActiveToCompleted", "MoveTasksToActiveLane",
 		"NormalizeProjectedActiveTerminalTasks", "PreparePlannerFollowup", "PrepareSwarmParentForActiveLane",
 		"PrepareSwarmRerun", "PrepareSwarmSuccessor", "ReclaimStaleQueuedTask", "ReorderTask", "ReorderTaskRelative",
-		"ReserveCalendarPlanner", "ResetOrphanedRunning", "RestoreBoardState", "SetActiveMergeConflictOwner",
+		"ReserveCalendarPlanner", "ReserveScheduledRun", "ResetOrphanedRunning", "RestoreBoardState", "SetActiveMergeConflictOwner",
 		"SetModelEffort", "SetModelOverrides", "SetModelServiceTier", "SetPendingIfNotRunningOrQueued",
 		"SetPendingIfNotRunningOrQueuedForEnabledSchedule", "TaskModelSettings", "Update", "UpdateAgentDefinition",
 		"BeginGitAction", "CompleteManagedGitRun", "FinishGitPublication", "UpdateAgentID", "UpdateAutoMerge", "UpdateAutoMergeSettings", "UpdateCategory", "UpdateDetailProperty",

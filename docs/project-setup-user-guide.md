@@ -241,7 +241,13 @@ All projects has its own saved Chat conversation. Select a destination project w
 
 Open Project Settings → Sharing to grant organization members viewer, editor, or maintainer access. Joining the organization does not grant project access. Project owners and organization admins/owners manage grants and ownership; maintainers manage project work but cannot change sharing. Save applies the staged sharing changes together.
 
-Editors can create and update GitHub issues, publish branches and pull requests, merge task branches, and enable Auto-PR or Auto-merge on tasks. Auto-merge updates the local target branch directly. Editors can also replace the history of a task-linked PR branch with explicit confirmation and the expected remote commit. Channel permissions, required approvals, credential ownership and repository rules still apply. Changing project settings, automations, routing or channel permissions requires Maintainer or Owner access.
+Editors can create and update GitHub issues, publish branches and pull requests, merge task branches, and enable Auto-PR or Auto-merge on tasks. Auto-merge updates the local target branch directly. Editors can also replace the history of a task-linked PR branch with explicit confirmation and the expected remote commit. Channel permissions, required approvals, credential ownership and repository rules still apply.
+
+Editors can create, edit, run, pause, resume and delete any automation in the project. They can also start existing tasks created by automations or webhooks. A manual run uses the person who starts it. Running a scheduled task manually leaves the next scheduled time and its Run as user unchanged.
+
+When an Editor publishes changes to an automation, the tasks, goals and schedules it owns run with that Editor’s permissions. OpenVibely checks access again before starting work. Editors can steer their own runs. Steering another user’s live webhook or automation run requires Maintainer or Owner access because steering keeps the original user’s permissions.
+
+Changing project settings, integrations, webhook configuration, routing or channel permissions requires Maintainer or Owner access.
 
 Project lists and live updates show only projects the user can access. Revoking access blocks new work and subscriptions, but does not automatically cancel work already running. These are application permissions, not process or filesystem isolation; private-project creation remains unavailable.
 

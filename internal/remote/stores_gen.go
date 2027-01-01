@@ -773,6 +773,7 @@ var paramNames = map[string]map[string][]string{
 		"ReorderTask":                                      {"taskID", "newPosition", "projectScope"},
 		"ReorderTaskRelative":                              {"taskID", "anchorID", "before", "projectScope"},
 		"ReserveCalendarPlanner":                           {"parentID", "makePlanner"},
+		"ReserveScheduledRun":                              {"id"},
 		"ResetOrphanedRunning":                             {},
 		"RestoreBoardState":                                {"task"},
 		"RetireTaskMove":                                   {"taskID", "transferID"},
@@ -5733,6 +5734,13 @@ func (s *TaskStore) ReserveCalendarPlanner(ctx context.Context, a1 string, a2 fu
 		return
 	}
 	return s.local.ReserveCalendarPlanner(ctx, a1, a2)
+}
+
+func (s *TaskStore) ReserveScheduledRun(ctx context.Context, a1 string) (r0 *persistence.ActiveLaneTaskAdmission, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "ReserveScheduledRun", []any{a1}, func() []any { r0, r1 = s.local.ReserveScheduledRun(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ReserveScheduledRun(ctx, a1)
 }
 
 func (s *TaskStore) ResetOrphanedRunning(ctx context.Context) (r0 int, r1 error) {

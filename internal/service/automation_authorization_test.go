@@ -11,7 +11,7 @@ import (
 )
 
 func TestAutomationDispatchAuthorizationBeforeAdmission(t *testing.T) {
-	for _, mode := range []string{"missing", "editor", "revoked", "maintainer", "auth-off"} {
+	for _, mode := range []string{"missing", "viewer", "editor", "revoked", "maintainer", "auth-off"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
 			ctx := t.Context()
@@ -29,6 +29,9 @@ func TestAutomationDispatchAuthorizationBeforeAdmission(t *testing.T) {
 				if mode == "maintainer" || mode == "revoked" {
 					require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "maintainer"))
 				}
+				if mode == "viewer" {
+					require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "viewer"))
+				}
 				if mode == "revoked" {
 					require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, ""))
 				}
@@ -39,7 +42,7 @@ func TestAutomationDispatchAuthorizationBeforeAdmission(t *testing.T) {
 			dispatcher := NewAutomationDispatcher(f.repo, f.taskRepo, worker)
 			found, err := dispatcher.DispatchOne(ctx)
 			require.True(t, found)
-			if mode == "maintainer" || mode == "auth-off" {
+			if mode == "editor" || mode == "maintainer" || mode == "auth-off" {
 				require.NoError(t, err)
 				require.Equal(t, 1, worker.QueueSize())
 			} else {
@@ -52,7 +55,7 @@ func TestAutomationDispatchAuthorizationBeforeAdmission(t *testing.T) {
 	}
 }
 
-func TestAutomationMaintainerDowngradeDeniesNextStart(t *testing.T) {
+func TestAutomationViewerDowngradeDeniesNextStart(t *testing.T) {
 	f := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
 	ctx := t.Context()
 	org := NewOrganizationService(f.stores.Organizations, "secret")
@@ -71,11 +74,13 @@ func TestAutomationMaintainerDowngradeDeniesNextStart(t *testing.T) {
 	running := authorized
 	require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "editor"))
 	_, err = worker.runPrincipalContext(automationCtx, f.task)
+	require.NoError(t, err)
+	require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "viewer"))
+	_, err = worker.runPrincipalContext(automationCtx, f.task)
 	require.ErrorIs(t, err, authz.ErrDenied, "waiting automation must recheck at worker admission")
 	require.NoError(t, running.Err(), "revocation does not stop a run already started")
-	// The same editor can still run ordinary tasks.
 	_, err = worker.runPrincipalContext(ctx, f.task)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, authz.ErrDenied)
 }
 
 func TestAutomationEnvelopeUsesInvocationIdentityBeforeExecution(t *testing.T) {
@@ -86,7 +91,7 @@ func TestAutomationEnvelopeUsesInvocationIdentityBeforeExecution(t *testing.T) {
 	require.NoError(t, err)
 	user, err := org.Accept(ctx, token, "invocation-runner", "long-password-value", "")
 	require.NoError(t, err)
-	require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "maintainer"))
+	require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, "editor"))
 	actor := models.WithPrincipal(ctx, user.Principal)
 	_, dispatches, err := f.repo.ClaimManualAutomationRun(actor, f.project.ID, f.definition.Automation.ID, time.Now().UTC())
 	require.NoError(t, err)

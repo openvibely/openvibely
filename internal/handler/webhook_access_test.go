@@ -48,6 +48,7 @@ func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 	require.NoError(t, err)
 	userCtx := models.WithPrincipal(ctx, user.Principal)
 	endpoint := &models.WebhookEndpoint{ProjectID: "default", Name: "Owned hook", Enabled: true, DefaultPriority: 2, RunAsUserID: models.BootstrapUserID}
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
 	require.ErrorIs(t, tc.webhookRepo.Create(userCtx, endpoint), authz.ErrDenied, "editor cannot create privileged webhook")
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "maintainer"))
 	require.NoError(t, tc.webhookRepo.Create(userCtx, endpoint))

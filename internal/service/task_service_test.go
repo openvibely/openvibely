@@ -1151,10 +1151,54 @@ func TestTaskService_RunTask_DoesNotRerunOriginalPromptWhenQueuedFollowupPromoti
 	}
 }
 
+func TestTaskService_RunTask_ScheduledReservationSurvivesRestart(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	task := &models.Task{ProjectID: "default", Title: "Manual scheduled run", Category: models.CategoryScheduled, Status: models.StatusPending, Prompt: "review"}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	require.NoError(t, env.Schedules.Create(ctx, &models.Schedule{TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}))
+	before, err := env.Schedules.ListByTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	worker := newTestWorkerService(t)
+	svc := NewTaskService(env.Tasks, env.Attachments, worker)
+	idle, err := svc.BoardTask(ctx, task.ProjectID, task.ID)
+	require.NoError(t, err)
+	require.False(t, idle.WorkerCapacityQueued)
+	require.NoError(t, svc.RunTask(ctx, task.ID))
+	require.NoError(t, svc.RunTask(ctx, task.ID))
+	id := worker.reserved[task.ID]
+	require.NotEmpty(t, id)
+	reset, err := env.Tasks.ResetOrphanedRunning(ctx)
+	require.NoError(t, err)
+	require.Zero(t, reset)
+	fresh := newTestWorkerService(t)
+	fresh.taskRepo = env.Tasks
+	fresh.admissionOpen = func() bool { return false } // Hold capacity while inspecting recovery.
+	fresh.Start(ctx)
+	defer fresh.Stop()
+	fresh.ReconcileReservedTasks(ctx)
+	require.Equal(t, 1, fresh.QueueSize())
+	require.Equal(t, id, fresh.reserved[task.ID])
+	claim, ok, err := env.Tasks.ClaimReservedTaskForDispatch(ctx, task.ID, id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, models.CategoryScheduled, claim.Task.Category)
+	require.False(t, claim.Task.ScheduledRun)
+	_, ok, err = env.Tasks.ClaimReservedTaskForDispatch(ctx, task.ID, id)
+	require.NoError(t, err)
+	require.False(t, ok)
+	after, err := env.Schedules.ListByTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
 func TestTaskService_RunTask_ResetsStatusAndSubmits(t *testing.T) {
 	env := teststores.New(t)
 	taskRepo := env.Tasks
 	workerSvc := newTestWorkerService(t)
+	workerSvc.execRepo = env.Executions
+	workerSvc.llmSvc = &LLMService{}
 	attachmentRepo := env.Attachments
 	svc := NewTaskService(taskRepo, attachmentRepo, workerSvc)
 	ctx := persistence.WithMaintenanceOrg(context.Background(), models.DefaultOrgID)
@@ -1165,7 +1209,8 @@ func TestTaskService_RunTask_ResetsStatusAndSubmits(t *testing.T) {
 		Category:  models.CategoryScheduled,
 		Prompt:    "do something",
 	}
-	svc.Create(ctx, task)
+	require.NoError(t, svc.Create(ctx, task))
+	require.NoError(t, env.Schedules.Create(ctx, &models.Schedule{TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: false}))
 
 	// Drain create submission
 	select {
@@ -1176,15 +1221,20 @@ func TestTaskService_RunTask_ResetsStatusAndSubmits(t *testing.T) {
 	// Manually set status to completed
 	taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted)
 
-	// RunTask should reset to pending and submit
+	// RunTask reserves the running lane while the execution waits for capacity.
 	if err := svc.RunTask(ctx, task.ID); err != nil {
 		t.Fatalf("RunTask: %v", err)
 	}
 
 	got, _ := taskRepo.GetByID(ctx, task.ID)
-	if got.Status != models.StatusPending {
-		t.Errorf("expected Status=pending after RunTask, got %q", got.Status)
-	}
+	require.Equal(t, models.CategoryScheduled, got.Category)
+	card, err := svc.BoardTask(ctx, task.ProjectID, task.ID)
+	require.NoError(t, err)
+	require.True(t, card.WorkerCapacityQueued)
+	observed, _, err := svc.ObserveTaskCancellation(ctx, task.ID)
+	require.NoError(t, err)
+	require.True(t, models.TaskIsUserCancellable(observed))
+	require.Equal(t, models.StatusRunning, got.Status)
 
 	select {
 	case submitted := <-workerSvc.Submitted():
@@ -1194,6 +1244,16 @@ func TestTaskService_RunTask_ResetsStatusAndSubmits(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 		t.Error("expected task to be submitted via RunTask")
 	}
+
+	require.NoError(t, svc.CancelTask(ctx, task.ID))
+	require.Zero(t, workerSvc.QueueSize())
+	queued, err := taskRepo.ListReservedActiveLaneAdmissions(ctx)
+	require.NoError(t, err)
+	require.Empty(t, queued)
+	got, err = taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.CategoryScheduled, got.Category)
+	require.Equal(t, models.StatusCancelled, got.Status)
 }
 
 func TestTaskService_RunTask_MovesBacklogToActive(t *testing.T) {

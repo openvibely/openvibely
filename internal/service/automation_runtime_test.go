@@ -1336,7 +1336,7 @@ func TestAutomationRuntimeCancelCapacityQueuedDispatchCleansQueueAndReservation(
 	storedTask, err := fixture.taskRepo.GetByID(ctx, fixture.task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.StatusCancelled, storedTask.Status)
-	require.Equal(t, models.CategoryBacklog, storedTask.Category)
+	require.Equal(t, models.CategoryScheduled, storedTask.Category)
 	require.Zero(t, worker.QueueSize(), "cancelled queued Automation work must leave the in-memory queue")
 
 	var dispatchStatus string
