@@ -20,6 +20,7 @@ import (
 )
 
 type nativeStore interface {
+	BotExecutionOrigin(context.Context, string) (channel.Origin, bool, error)
 	ProjectMailboxes(context.Context, string) ([]persistence.ProjectMailbox, error)
 	ProjectBotConnections(context.Context, string) ([]persistence.ProjectBotConnection, error)
 	GitHubCredential(context.Context, string) (persistence.GitHubCredential, error)
