@@ -2127,6 +2127,7 @@ func (s *LLMService) publishTaskThreadInputQueuedEvents(inputs []models.ThreadIn
 			ExecID:         input.RunExecutionID,
 			Message:        input.Content,
 			PendingInputID: input.ID,
+			InputAuthorID:  input.AuthorUserID,
 			HasAttachments: input.AttachmentSessionID != "",
 		})
 	}

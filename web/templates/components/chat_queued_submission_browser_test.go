@@ -211,6 +211,7 @@ func TestBrowserComponent_QueuedSteerUsesRowTurn(t *testing.T) {
 	bound.ID = "waiting-live"
 	lateRow := waiting
 	lateRow.ID = "late"
+	lateRow.IsAuthor = true
 	lateRow.RunExecutionID = "previous"
 	if err := ChatQueuedInputRowOOBForTask(lateRow.ID, "late message", TaskQueuedSteerEndpoint(lateRow), false, "task", lateRow.RunExecutionID).Render(context.Background(), &late); err != nil {
 		t.Fatal(err)

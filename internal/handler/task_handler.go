@@ -3758,9 +3758,9 @@ func (h *Handler) TaskThreadSteer(c echo.Context) error {
 		return err
 	}
 	if input.InputMode == models.ThreadInputModeQueued {
-		return render(c, http.StatusOK, components.ChatQueuedInputRowForTask(input.ID, input.Content, "", input.AttachmentSessionID != "", args.TaskID, input.RunExecutionID, input.AuthorName))
+		return render(c, http.StatusOK, components.ChatQueuedInputRowForTask(input.ID, input.Content, "", input.AttachmentSessionID != "", args.TaskID, input.RunExecutionID, true, input.AuthorName))
 	}
-	return render(c, http.StatusOK, components.ChatSteeringInputRowForTask(input.ID, input.Content, input.AttachmentSessionID != "", args.TaskID, input.AuthorName))
+	return render(c, http.StatusOK, components.ChatSteeringInputRowForTask(input.ID, input.Content, input.AttachmentSessionID != "", args.TaskID, true, input.AuthorName))
 }
 
 type threadSteerArgs struct {
@@ -3861,6 +3861,7 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 			ExecID:         input.RunExecutionID,
 			Message:        input.Content,
 			PendingInputID: input.ID,
+			InputAuthorID:  input.AuthorUserID,
 			HasAttachments: input.AttachmentSessionID != "",
 		})
 	}
