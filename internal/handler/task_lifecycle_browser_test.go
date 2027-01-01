@@ -95,7 +95,10 @@ window.addEventListener('DOMContentLoaded', async () => {
    check(board.isConnected&&!visible(board),'board was not retained');
    const tabRequests=()=>requests.filter(([path])=>path.startsWith('/tasks/archive?')).length;
    const checkMenu=id=>{
-     row(id).querySelector('[data-more]').click();
+     const records=archive('.archive-records'), more=row(id).querySelector('[data-more]');
+     const rightEdge=records.getBoundingClientRect().left+records.clientWidth;
+     check(rightEdge-more.getBoundingClientRect().right>=16,'row menu overlaps overlay scrollbar');
+     more.click();
      const menu=archive('#archive-menu');
      check(visible(menu)&&menu.offsetWidth<185,'menu should fit its actions');
      for(const button of menu.querySelectorAll('button')) check(button.offsetWidth===button.parentElement.clientWidth,'menu action width');
