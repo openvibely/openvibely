@@ -252,6 +252,16 @@ func TestChannelMessageRouter_ResolvesExplicitAndThreadTargets(t *testing.T) {
 	require.Equal(t, "111222333", discord.threadID)
 }
 
+func TestChannelMessageRouter_SlackDMConversation(t *testing.T) {
+	ctx, _, _, _, _, _, _, project, router, slack, _, _, _ := setupChannelMessageRouterTest(t)
+	result := router.SendDirectTarget(ctx, project.ID, ChannelTarget{Platform: "slack", TargetKind: "user", TargetID: "D123"}, SendMessageRequest{Message: "report"})
+	require.True(t, result.OK, result.Error)
+	require.Equal(t, "D123", slack.channelID)
+	require.Empty(t, slack.userID)
+	require.False(t, router.Send(ctx, project.ID, SendMessageRequest{Target: "slack:user:D123", Message: "wrong syntax"}).OK)
+	require.Equal(t, "report", slack.text)
+}
+
 func TestChannelMessageRouter_SendDirectTargetDoesNotRequireSavedOrExplicitPolicy(t *testing.T) {
 	ctx, storeEnv, _, _, _, _, _, project, router, _, _, email, discord := setupChannelMessageRouterTest(t)
 	res := router.SendDirectTarget(ctx, project.ID, ChannelTarget{ConnectionID: email.assign(t, storeEnv, project.ID, router), Platform: "email", TargetID: "Draft@Example.com", DefaultSubject: "Draft Subject"}, SendMessageRequest{Message: "draft test"})
@@ -334,6 +344,9 @@ func TestNormalizeOutboundChannelTargetDefaultsAndSharedValidation(t *testing.T)
 		{name: "email default normalizes address", target: models.ChannelTarget{Platform: "email", TargetID: "Recipient <MAILBOX@Example.com>"}, wantKind: "email", wantID: "mailbox@example.com"},
 		{name: "discord channel default", target: models.ChannelTarget{Platform: "discord", TargetID: "123456789"}, wantKind: "channel", wantID: "123456789"},
 		{name: "invalid telegram thread", target: models.ChannelTarget{Platform: "telegram", TargetID: "-100123", ThreadID: "topic"}, wantErr: "telegram thread id must be an integer"},
+		{name: "slack conversation", target: models.ChannelTarget{Platform: "slack", TargetKind: "user", TargetID: " D123 "}, wantKind: "user", wantID: "D123"},
+		{name: "invalid slack conversation", target: models.ChannelTarget{Platform: "slack", TargetKind: "user", TargetID: "D-123"}, wantErr: "Invalid Slack user ID"},
+		{name: "slack conversation thread", target: models.ChannelTarget{Platform: "slack", TargetKind: "user", TargetID: "D123", ThreadID: "123.456"}, wantErr: "direct messages do not support thread IDs"},
 		{name: "invalid slack user", target: models.ChannelTarget{Platform: "slack", TargetKind: "user", TargetID: "C123"}, wantErr: "Invalid Slack user ID"},
 		{name: "invalid discord user", target: models.ChannelTarget{Platform: "discord", TargetKind: "user", TargetID: "not-a-snowflake"}, wantErr: "Invalid Discord user ID"},
 	}

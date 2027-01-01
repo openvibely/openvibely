@@ -2486,7 +2486,9 @@ func publicationDestinationLabel(t models.ChannelTarget) string {
 		parts = append(parts, t.ConnectionID)
 	}
 	address := t.TargetID
-	if t.TargetKind != "" && t.TargetKind != t.Platform && !strings.HasPrefix(address, "#") && !strings.HasPrefix(address, "@") {
+	if t.Platform == "slack" && strings.HasPrefix(address, "D") {
+		address = "DM conversation " + address
+	} else if t.TargetKind != "" && t.TargetKind != t.Platform && !strings.HasPrefix(address, "#") && !strings.HasPrefix(address, "@") {
 		address = strings.TrimSpace(strings.Title(t.TargetKind) + " " + address)
 	}
 	if address != "" {
