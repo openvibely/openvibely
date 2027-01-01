@@ -1263,3 +1263,31 @@ func TestTaskDetailCategoryOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestEmptyTaskThreadBusyAndPageChat(t *testing.T) {
+	for _, status := range []models.TaskStatus{models.StatusRunning, models.StatusQueued} {
+		task := &models.Task{ID: "busy", Status: status}
+		var buf bytes.Buffer
+		if err := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), `openPanel('details')`) || strings.Contains(buf.String(), "select Run") {
+			t.Errorf("%s thread should only offer prompt review", status)
+		}
+		buf.Reset()
+		if err := TaskDetailActions(taskDetailActionMetadata(task)).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), "disabled") || strings.Contains(buf.String(), "hx-post") {
+			t.Errorf("%s Run action should be disabled", status)
+		}
+	}
+	ctx := components.WithThreadSurface(context.Background(), components.ThreadSurface{ProjectID: "project"})
+	var page bytes.Buffer
+	if err := components.TaskThreadView(&models.Task{ID: "page"}, nil, nil, nil, nil, nil, false, 30).Render(ctx, &page); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(page.String(), "Ask a question about this page.") || strings.Contains(page.String(), `openPanel('details')`) {
+		t.Error("page chat should keep its own empty state")
+	}
+}

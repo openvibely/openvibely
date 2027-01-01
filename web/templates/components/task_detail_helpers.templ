@@ -209,7 +209,18 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					@ChatEarlierMessagesLoader(TaskPaneDOMID(ctx, task.ID, "task-thread-messages"), threadEndpoint(ctx, task, "", fmt.Sprintf("before=%s&limit=%d", executions[0].ID, windowLimit)), windowLimit)
 				}
 				if len(executions) == 0 && len(pendingInputs) == 0 {
-					@ChatEmptyState(threadEmptyMessage(ctx))
+					@ChatEmptyState() {
+						if threadProjectID(ctx) != "" {
+							<p class="text-sm opacity-50">Ask a question about this page.</p>
+						} else {
+							<p class="text-sm">
+								Open <button type="button" class="font-semibold underline" onclick="window.taskWorkspaceFor(this).openPanel('details')">Details</button> to review the saved prompt.
+								if task.Status != models.StatusRunning && task.Status != models.StatusQueued {
+									Then select Run to start.
+								}
+							</p>
+						}
+					}
 				} else {
 					if preservedExecIDs != nil {
 						@ChatMessagesPoll(executions, task, chatAttachments, TaskPaneDOMID(ctx, task.ID, "task-thread-messages"), TaskPaneDOMID(ctx, task.ID, "task-thread-view"), hasEarlier, task.ProjectID, preservedExecIDs)
