@@ -62,10 +62,10 @@ func (s *ChannelStore) SaveNative(ctx context.Context, project string, c channel
 // A changed IMAP endpoint must fence the old lease and cursor in the
 // same transaction as the new encrypted settings, even on a port-only edit.
 func (s *ChannelStore) SaveMailbox(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool, resetScope string) error {
-	return s.saveMailbox(ctx, project, c, a, sealed, disconnect, resetScope, nil)
+	return s.saveMailbox(ctx, project, c, a, sealed, disconnect, resetScope, nil, nil)
 }
 
-func (s *ChannelStore) saveMailbox(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool, resetScope string, afterAssign func(sqlExecutor) error) error {
+func (s *ChannelStore) saveMailbox(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool, resetScope string, originalBotName *string, afterAssign func(sqlExecutor) error) error {
 	previousScope := c.Scope
 	if resetScope != "" {
 		if c.Provider != "email" || c.Revision == 0 || c.CredentialRef != "channel_mailboxes" {
@@ -79,6 +79,11 @@ func (s *ChannelStore) saveMailbox(ctx context.Context, project string, c channe
 	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
 		if err := authorizeChannelOwner(ctx, q, c.OwnerKind, c.OwnerID, project); err != nil {
 			return err
+		}
+		if originalBotName != nil && c.Revision != 0 {
+			if err := mergeBotName(ctx, q, &c, *originalBotName); err != nil {
+				return err
+			}
 		}
 		if c.Revision == 0 {
 			if err := channelChange(q.ExecContext(ctx, `INSERT INTO channel_connections(org_id,id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled,bot_username) VALUES(`+memberOrgSQL(ctx)+`,?,?,?,?,?,?,?,?,?,?,?)`, c.ID, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef, c.Config, c.DisplayName, c.Enabled, c.BotUsername)); err != nil {

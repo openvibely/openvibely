@@ -34,7 +34,7 @@ type nativeStore interface {
 	SaveBotLabels(context.Context, string, channel.Connection, channel.Assignment, string) (bool, error)
 	RefreshBotUsername(context.Context, channel.Connection) error
 	MarkBotDisconnected(context.Context, channel.Connection) error
-	ReconnectBot(context.Context, string, channel.Connection, channel.Assignment, []byte, func(context.Context, string, string) error) error
+	SaveBot(context.Context, string, channel.Connection, channel.Assignment, []byte, string, func(context.Context, string, string) error) error
 	SaveNative(context.Context, string, channel.Connection, channel.Assignment, []byte, bool) error
 	SaveMailbox(context.Context, string, channel.Connection, channel.Assignment, []byte, bool, string) error
 	MailboxAssigned(context.Context, channel.Connection) (bool, error)
@@ -249,6 +249,7 @@ func SendingMailboxes(accounts []NativeAccount) []channel.Connection {
 var ErrMailboxSettingsUnreadable = errors.New("Cannot decrypt mailbox settings. Restore the original mail-grant.key and restart OpenVibely before disconnecting. You can still disable this mailbox.")
 
 type NativeChange struct {
+	OriginalName                          *string // Bot name shown when the edit form opened.
 	Global                                bool
 	consent                               *SlackConsent
 	slackCallback                         bool
