@@ -5,13 +5,79 @@ Run `make test-ui` for the complete browser inventory. Use the following selecto
 | Command | Choose it for | Selector ownership |
 | --- | --- | --- |
 | `make test-ui-logic` | Shipped JavaScript decisions in a blank Chrome target | `TestBrowserLogic_` in pages |
-| `make test-ui-components` | Production fragments, layout, controllers and DOM events | `TestBrowserComponent_` in all three packages, plus `TestBrowserFunctional_` in components |
-| `make test-ui-e2e` | Real application or handler integration | `TestBrowserFunctional_` in pages and handler |
+| `make test-ui-components` | Production fragments, layout, controllers and DOM events | `TestBrowserComponent_` in all three packages |
+| `make test-ui-e2e` | Real application or handler integration | `TestBrowserFunctional_` in all three packages |
 | `make test-ui-performance` | Measurement, work bounds and scalability | `TestBrowserPerformance_` in all three packages |
 
-The complete recipe groups all handler tests into one invocation so CI can collect and filter a single coverage profile. It then runs logic, component-package functional tests, page components, page integration and the two template performance selectors in order. A failing package still makes the recipe fail after the remaining packages run. The CI steps use the same selectors. The unit job excludes all four prefixes. Keep native host jobs, ordinary Go tests (including WebSocket fixture and dump parser tests), and external profiling scripts on their existing paths.
+### Package location and testing level
 
-Use `scripts/check-browser-tests.sh` before review. It checks declarations, including files excluded by local build tags. Template Chrome lookup also checks the outer name for indirect callers. A new browser test needs exactly one owner in the table. A new test can stay beside its existing helpers.
+The Go package identifies the code and helpers a test can use. The level describes the behavior it checks. Keep tests beside their code. For example, the provider modal uses a handler fixture and runs under Components. Workspace navigation in pages runs under E2E. `Component` always selects Components and `Functional` always selects E2E, regardless of package. `Performance` selects explicit measurements and work budgets. The current blank Chrome logic harness lives in pages.
+
+`make test-ui` checks names and runs the four levels above in order. Within each level, each selected package finishes before the next starts. If a package fails, the remaining tests still run and Make returns failure. The unit job excludes all four prefixes. Native host tests, ordinary Go tests (including WebSocket fixture and dump parser tests) and external profiling scripts have separate paths.
+
+In **Actions → Test → UI tests (ubuntu-latest)**, expand **JavaScript logic**, **Components**, **E2E** and **Performance**. Each step shows its own duration and runs the corresponding focused Make target. Local output includes `UI level … elapsed …s` for each level, including compilation, startup and teardown. The `ok` or `FAIL` lines from Go show individual package times. Runner hardware and caches can affect timings.
+
+The three levels with handler tests each use `-coverpkg=./...`. CI saves one handler profile per level, merges by file and block coordinates, filters once and passes only `coverage.handler-ui.filtered.out` to Codecov. The merger unions hits for `set` and adds execution counts for `count` and `atomic`. It rejects missing, empty or incompatible profiles. To reproduce locally, use a fresh directory for one complete run.
+
+```sh
+export UI_COVERAGE_DIR="$(mktemp -d)"
+make test-ui
+python3 scripts/merge_ui_coverage.py "$UI_COVERAGE_DIR" > "$UI_COVERAGE_DIR/coverage.handler-ui.out"
+scripts/filter-coverage.sh "$UI_COVERAGE_DIR/coverage.handler-ui.out" "$UI_COVERAGE_DIR/coverage.handler-ui.filtered.out"
+go tool cover -func="$UI_COVERAGE_DIR/coverage.handler-ui.filtered.out" | tail -1
+```
+
+Use `scripts/check-browser-tests.sh` to check declarations, including files excluded by local build tags. Template Chrome lookup also checks the outer name for indirect callers. Run `python3 -B scripts/test_ui_tooling.py` to verify coverage merging and confirm that the focused commands together select each browser declaration exactly once in the same order as the complete recipe.
+
+## Classification review
+
+The [individual classification audit](ui-classification.csv) maps all 178 handler and 165 component-package browser parents from `7d9b358b9` to their current names and applied levels. Each row gives its source, previous and applied levels, fixture and assertion rationale, mixed cases, possible fixture work, and any subtest paths and local parent time observed **before** reclassification. The parent time includes its nested cases. Paths use ` | ` as the separator. A zero nested count can mean that scenarios run inside a single JavaScript program or an opt-in parent skipped before creating children.
+
+### Parent counts before and after reclassification
+
+| Package and assessment | JavaScript logic | Components | E2E | Performance | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `internal/handler` previous | 0 | 2 | 175 | 1 | 178 |
+| `internal/handler` applied | 0 | 21 | 155 | 2 | 178 |
+| `web/templates/components` previous | 0 | 154 | 0 | 11 | 165 |
+| `web/templates/components` applied | 0 | 128 | 20 | 17 | 165 |
+| Both packages previous | 0 | 156 | 175 | 12 | 343 |
+| Both packages applied | 0 | 149 | 175 | 19 | 343 |
+| `web/templates/pages` unchanged, outside this audit | 9 | 114 | 315 | 6 | 444 |
+| Complete suite previous | 9 | 270 | 490 | 18 | 787 |
+| Complete suite applied | 9 | 263 | 490 | 25 | 787 |
+
+**Selector correctness** means a parent has exactly one invocation. **Classification** asks what evidence would be lost in a smaller fixture. The review changed 46 assignments. A further 128 component checks kept their level and gained the explicit `Component` prefix. Twenty integrations in that package retained their `Functional` names and now run under E2E. All parents, assertions, scenarios, opt-in gates and fixture bodies remain in their original packages.
+
+- Of the 175 former handler E2E tests, 155 need integration. Nineteen primarily exercise individual controls, collections or controllers. One measures question-loading work across sizes and transport modes. Both existing provider components and the opt-in project stress test retain their levels.
+- Of 154 former functional tests beside components, 128 belong to Components. Twenty depend on navigation, reload, handoff or multiple controllers. Six directly enforce work budgets. The eleven existing performance tests retain their level. The equal E2E totals conceal twenty changes in each direction.
+- No complete audited parent can move to a blank JavaScript target without losing coverage or changing its purpose. The local retry test uses a fake socket and clock, but `live-transport.js` checks the loopback hostname, real visibility and online state. The quoted-tool scanner can run without layout, but its scan bound is a performance requirement.
+
+### Mixed cases and possible fixture work
+
+The Mixed column flags 28 handler and 44 component-package parents where substantial assertions suggest different levels. Each parent stays intact. The deciding evidence is the strongest required boundary or the primary explicit resource budget. A timeout alone is a synchronization guard. A count used to detect duplicate submissions is a correctness check. A limit on scans or layout writes as input grows protects performance.
+
+- Keep the 15 transport replay and native-ticket subtests together in their controlled browser host. The real shared-connection workflow separately verifies the socket and server. Keep real saves and stored membership checks in the channel editor even when individual dropdown decisions could run independently.
+- The browser history tests need real Back, Forward, cache hits and misses. The two Node prompt tests protect different boundaries. Pointer movement within one rail needs an actual browser component. History races across the rail, thread controller and pending sends require integration. Retain their existing Node paths.
+- A possible first pilot would render smaller collection hosts for card pagination, selection, mixed-card sorting and filtered Skills deletion. Retain the real query string, HTMX events, layout, focus, request counters, delayed responses and document scroll. For modal and project selector geometry, first verify that reducing the shell preserves inherited styles and every launch point.
+- Keep the opt-in disposable desktop and project stress cases on their existing gates. The stress parent covers 3×10 and 3×30 tasks with no delay, plus 3×30 at 150 ms with and without bursts. The default run skips before those four children start.
+
+A label change alone saves no fixture work. The incremental component fixture still reuses Chrome. Performance checks use the existing performance settings, including dedicated incremental launches and the 120-second component-package timeout. The added work under that timeout still needs a measured run. Before applying a fixture change, compare old and new assertions with a representative fault and measure the complete sequential suite including startup, cleanup and replacement checks. No runtime savings are attributed to reclassification.
+
+### Validation and partial local measurements
+
+The interrupted macOS run used the previous assignments and `make test-ui` with handler coverage. These times describe the earlier level boundaries only. No GitHub Actions timings or final post-move browser timings are available.
+
+| Previous level | Local elapsed | Parent results |
+| --- | ---: | --- |
+| JavaScript logic | 7s | 9 passed |
+| Components | 7m47s | 270 passed |
+| E2E | Interrupted | 379 passed, 1 opt-in skip, 1 pre-existing `NeutralControlFocus` failure and 1 unfinished parent |
+| Performance | Never reached | No measurements |
+
+The previous unified handler Go invocation finished successfully with 332 passes and two opt-in skips including nested cases. Its shell wrapper failed after Go finished because the script changed during execution. The complete Go profile was readable. For a partial comparison, only the two available profiles from Components and E2E were combined offline. Each of the 141,319 raw spans had the exact union of its input hits, with no duplicates. Filtering retained 107,964 spans and 150,447 statements in both reports. The partial merge hit 29,764 statements versus 29,773 in the unified profile. The unified run alone hit 30 statements and the partial merge alone hit 21. Both displayed 19.7% through `go tool cover -func`. These profiles differ and predate the moves. CI requires all three profiles and will reject a missing input.
+
+After the moves, static checks matched all 787 declarations exactly once across the four workflow selectors and confirmed the ordinary unit exclusion. The three packages were checked by compilation only. Browser execution, all three handler profiles together and the Codecov upload remain unverified for the new assignments.
 
 ## Choosing a fixture
 
@@ -66,7 +132,7 @@ Match by package, test suffix and complete subtest path. A prefix-only change pr
 
 Changes since the ancestor include the handler naming migration. After matching old unprefixed handler names, 27 handler, 27 page and one component parent have new names or no direct predecessor. Handler access, permissions, routing, swarm and task-pane cases retain the real server. Branch search, save recovery, inbound and searchable-menu checks use components. Restored card search remains a component. Full channel and project navigation, assignment, keyboard and bulk operations, archive filtering, offline tabs, thread visibility, appearance layout, shortcuts and process cleanup retain their page path. The timing inventory distinguishes exact-name matches from additions.
 
-## Matched local benchmark
+## Historical matched local benchmark
 
 Measured on the same Intel Mac with macOS 12.7.6, Go 1.27.5 darwin/amd64, Chrome 150.0.7871.125 and `TZ=America/New_York`. The `45c4bc870` baseline ran the existing CI selectors followed sequentially by the five page performance tests and two otherwise unselected component cases. The final run used `make test-ui`. Both recorded `go test -json -count=1` with `-coverpkg=./...` and a temporary handler coverage profile. No concurrent suites or additional runners. Wall times include setup, compilation, browser shutdown and package transitions. These are individual runs, not confidence intervals.
 

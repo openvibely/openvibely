@@ -199,6 +199,7 @@ jobs:
     name: UI tests (ubuntu-latest)
     runs-on: ubuntu-latest
     env:
+      UI_COVERAGE_DIR: .
       TZ: America/New_York
 
     steps:
@@ -214,32 +215,39 @@ jobs:
       - *setup-go
 
       - name: Validate browser test naming
+        id: naming
         run: scripts/check-browser-tests.sh
 
-      - name: Run handler browser tests
-        run: scripts/test-ui.sh handlers -coverprofile=coverage.handler-ui.out
+      - name: JavaScript logic
+        run: make test-ui-logic
 
-      - name: Filter handler browser coverage
-        run: ./scripts/filter-coverage.sh coverage.handler-ui.out coverage.handler-ui.filtered.out
+      # Run every level after successful setup, even if an earlier level failed.
+      - name: Components
+        if: ${{ !cancelled() && steps.naming.outcome == 'success' }}
+        run: make test-ui-components
+
+      - name: E2E
+        if: ${{ !cancelled() && steps.naming.outcome == 'success' }}
+        run: make test-ui-e2e
+
+      - name: Performance
+        if: ${{ !cancelled() && steps.naming.outcome == 'success' }}
+        run: make test-ui-performance
+
+      - name: Merge and filter handler browser coverage
+        id: handler_coverage
+        if: ${{ !cancelled() && steps.naming.outcome == 'success' }}
+        run: |
+          python3 scripts/merge_ui_coverage.py "$UI_COVERAGE_DIR" > coverage.handler-ui.out
+          ./scripts/filter-coverage.sh coverage.handler-ui.out coverage.handler-ui.filtered.out
 
       - name: Upload handler browser coverage to Codecov
+        if: ${{ !cancelled() && steps.handler_coverage.outcome == 'success' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.handler-ui.filtered.out
           disable_search: true
-
-      - name: Run JavaScript logic tests
-        run: make test-ui-logic
-
-      - name: Run component browser tests
-        run: scripts/test-ui.sh template-components
-
-      - name: Run page integration tests
-        run: scripts/test-ui.sh page-e2e
-
-      - name: Run browser performance regressions
-        run: scripts/test-ui.sh template-performance
 
       - name: Test native Linux caption controls and composer PNG drops
         env:

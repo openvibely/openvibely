@@ -2,7 +2,7 @@ package components
 
 import "testing"
 
-func TestBrowserFunctional_AsyncChatSanitizer(t *testing.T) {
+func TestBrowserComponent_AsyncChatSanitizer(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const unsafe = '<script>bad()<\/script><svg onload="bad()"></svg><math></math><iframe></iframe>' +
    '<a href="java&#x09;script:bad()" style="color:red" onclick="bad()">link</a><img src="data:text/html,unsafe" onerror="bad()">';
@@ -21,7 +21,7 @@ func TestBrowserFunctional_AsyncChatSanitizer(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_LargeMarkdownListChunks(t *testing.T) {
+func TestBrowserComponent_LargeMarkdownListChunks(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const text = '- abcdefgh\n'.repeat(7400);
  const result = await renderChatMarkdownAsync(text, {});

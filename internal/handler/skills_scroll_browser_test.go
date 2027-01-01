@@ -21,7 +21,7 @@ import (
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
-func TestBrowserFunctional_SkillsDeleteBrowserPreservesFilteredScrollAnchor(t *testing.T) {
+func TestBrowserComponent_SkillsDeleteBrowserPreservesFilteredScrollAnchor(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

@@ -13,7 +13,7 @@ import (
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestBrowserFunctional_MenuCleanupDoesNotScanLargePagePerElement(t *testing.T) {
+func TestBrowserPerformance_MenuCleanupDoesNotScanLargePagePerElement(t *testing.T) {
 	chrome := testChromePath(t)
 	var base bytes.Buffer
 	if err := layout.Base("Cleanup", nil, "").Render(context.Background(), &base); err != nil {

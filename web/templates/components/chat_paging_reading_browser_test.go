@@ -5,7 +5,7 @@ import "testing"
 // Keep the current message stable while the reader continues scrolling and
 // the preceding execution is still being hydrated. A newly visible tail must
 // not take ownership of the anchor while that message remains on screen.
-func TestBrowserFunctional_PagingWhileReadingKeepsCurrentExecution(t *testing.T) {
+func TestBrowserComponent_PagingWhileReadingKeepsCurrentExecution(t *testing.T) {
 	for _, id := range []string{"chat-messages", "task-thread-messages"} {
 		t.Run(id, func(t *testing.T) {
 			runIncrementalChatBrowser(t, `
@@ -49,7 +49,7 @@ func TestBrowserFunctional_PagingWhileReadingKeepsCurrentExecution(t *testing.T)
 
 // A prepend already compensated by paging must not be reapplied by the
 // virtualizer's deferred ResizeObserver snapshot on the following frame.
-func TestBrowserFunctional_PagingRebasesPendingVirtualLayout(t *testing.T) {
+func TestBrowserComponent_PagingRebasesPendingVirtualLayout(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');messages.style.width='640px';
  document.getElementById('pair').dataset.execStatus='completed';
@@ -73,7 +73,7 @@ func TestBrowserFunctional_PagingRebasesPendingVirtualLayout(t *testing.T) {
 
 // An older page must not expose a short, empty assistant bubble which expands
 // underneath a reader crossing the boundary on the following frame.
-func TestBrowserFunctional_PagingDoesNotRevealUnpreparedExecutions(t *testing.T) {
+func TestBrowserComponent_PagingDoesNotRevealUnpreparedExecutions(t *testing.T) {
 	for _, id := range []string{"chat-messages", "task-thread-messages"} {
 		t.Run(id, func(t *testing.T) {
 			runIncrementalChatBrowser(t, `

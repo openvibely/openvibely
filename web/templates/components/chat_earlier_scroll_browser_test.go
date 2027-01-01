@@ -12,7 +12,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestBrowserFunctional_EarlierPrependPreservesMovingReader(t *testing.T) {
+func TestBrowserComponent_EarlierPrependPreservesMovingReader(t *testing.T) {
 	chrome := testChromePath(t)
 	for _, id := range []string{"chat-messages", "task-thread-messages", "page-chat-messages", "custom-conversation"} {
 		for _, anchoring := range []string{"auto", "none"} {
@@ -110,7 +110,7 @@ func TestBrowserFunctional_EarlierPrependPreservesMovingReader(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_EarlierLoaderContinuousUpwardInput(t *testing.T) {
+func TestBrowserComponent_EarlierLoaderContinuousUpwardInput(t *testing.T) {
 	chrome := testChromePath(t)
 	for _, id := range []string{"chat-messages", "task-thread-messages", "page-chat-messages", "custom-conversation"} {
 		for _, input := range []string{"wheel", "touch"} {
@@ -181,7 +181,7 @@ window.addEventListener('load', async () => {
 	}
 }
 
-func TestBrowserFunctional_EarlierKeysOnlyPageFocusedTranscript(t *testing.T) {
+func TestBrowserComponent_EarlierKeysOnlyPageFocusedTranscript(t *testing.T) {
 	chrome := testChromePath(t)
 	var script bytes.Buffer
 	if err := ChatAutoScrollScript().Render(context.Background(), &script); err != nil {

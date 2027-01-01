@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBrowserFunctional_MessageAuthorVisibility(t *testing.T) {
+func TestBrowserComponent_MessageAuthorVisibility(t *testing.T) {
 	chrome := testChromePath(t)
 	ctx := templateui.WithMessageAuthors(t.Context(), true)
 	var base, page bytes.Buffer

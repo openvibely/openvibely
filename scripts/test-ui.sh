@@ -1,37 +1,52 @@
 #!/usr/bin/env bash
-# CI collects a single coverage profile for every handler browser test. The
-# focused commands select the corresponding subset of those same handlers.
+# The full run and the four CI steps share the same level-to-package mapping.
 set -eu
-mode=${1:?expected a UI suite}
-shift
 failed=0
 suite() {
   local package=$1 pattern=$2 timeout=$3
   shift 3
-  # Keep collecting results from later levels even if one package fails.
+  # Keep collecting results from later packages and levels after a failure.
   go test "./$package" -run "^TestBrowser${pattern}_" -count=1 -timeout "$timeout" -v "$@" || failed=1
 }
-handlers() { suite internal/handler "$1" 30m -coverpkg=./... "${@:2}"; }
-logic() { suite web/templates/pages Logic 10m; }
-components() {
-  suite web/templates/components '(Functional|Component)' 20m
-  suite web/templates/pages Component 20m
+
+handlers() {
+  local level=$1 pattern=$2
+  local flags=(-coverpkg=./...)
+  if [[ -n ${UI_COVERAGE_DIR:-} ]]; then
+    flags+=("-coverprofile=$UI_COVERAGE_DIR/coverage.handler-ui.$level.out")
+  fi
+  suite internal/handler "$pattern" 30m "${flags[@]}"
 }
-e2e() { suite web/templates/pages Functional 60m; }
-performance() {
-  suite web/templates/components Performance 120s
-  suite web/templates/pages Performance 60m
+
+run_level() {
+  local level=$1 start=$SECONDS
+  echo "Running UI level $level"
+  case "$level" in
+    logic)
+      suite web/templates/pages Logic 10m ;;
+    components)
+      handlers "$level" Component
+      suite web/templates/components Component 20m
+      suite web/templates/pages Component 20m ;;
+    e2e)
+      handlers "$level" Functional
+      suite web/templates/components Functional 20m
+      suite web/templates/pages Functional 60m ;;
+    performance)
+      handlers "$level" Performance
+      suite web/templates/components Performance 120s
+      suite web/templates/pages Performance 60m ;;
+    *) echo "Unknown UI level $level" >&2; exit 2 ;;
+  esac
+  echo "UI level $level elapsed $((SECONDS - start))s"
 }
-case "$mode" in
-  all) scripts/check-browser-tests.sh; handlers '(Functional|Component|Performance)'; logic; components; e2e; performance ;;
-  logic) logic ;;
-  components) handlers Component; components ;;
-  e2e) handlers Functional; e2e ;;
-  performance) handlers Performance; performance ;;
-  handlers) handlers '(Functional|Component|Performance)' "$@" ;;
-  template-components) components ;;
-  page-e2e) e2e ;;
-  template-performance) performance ;;
-  *) echo "Unknown UI suite $mode" >&2; exit 2 ;;
-esac
+
+if [[ ${1:?expected a UI level} == all ]]; then
+  scripts/check-browser-tests.sh
+  for level in logic components e2e performance; do
+    run_level "$level"
+  done
+else
+  run_level "$1"
+fi
 exit "$failed"

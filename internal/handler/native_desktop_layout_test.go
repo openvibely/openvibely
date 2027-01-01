@@ -29,7 +29,7 @@ func TestNativeDesktopTaskListAlignment(t *testing.T) {
 	testDesktopTaskListAlignment(t, host, true)
 }
 
-func TestBrowserFunctional_DesktopTaskListAlignmentInChrome(t *testing.T) {
+func TestBrowserComponent_DesktopTaskListAlignmentInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

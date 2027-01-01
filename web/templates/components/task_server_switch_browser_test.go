@@ -271,7 +271,7 @@ setTimeout(async()=>{try{
 	}
 }
 
-func TestBrowserFunctional_TaskServerPickerAfterCreation(t *testing.T) {
+func TestBrowserComponent_TaskServerPickerAfterCreation(t *testing.T) {
 	chrome := testChromePath(t)
 	var content bytes.Buffer
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "created", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(context.Background(), &content); err != nil {

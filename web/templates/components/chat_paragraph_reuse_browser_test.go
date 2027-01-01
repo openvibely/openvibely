@@ -2,7 +2,7 @@ package components
 
 import "testing"
 
-func TestBrowserFunctional_StreamingParagraphReuse(t *testing.T) {
+func TestBrowserComponent_StreamingParagraphReuse(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');
  messages.setAttribute('data-chat-transcript','');messages.style.width='640px';

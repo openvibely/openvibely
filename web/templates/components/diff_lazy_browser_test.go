@@ -17,11 +17,11 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
-func TestBrowserFunctional_DiffLazyFilesAndLayouts(t *testing.T) {
+func TestBrowserComponent_DiffLazyFilesAndLayouts(t *testing.T) {
 	runDiffLazyBrowser(t, "")
 }
 
-func TestBrowserFunctional_DiffLazyScrollPreservation(t *testing.T) {
+func TestBrowserComponent_DiffLazyScrollPreservation(t *testing.T) {
 	for _, kind := range []string{"added", "deleted", "mixed"} {
 		t.Run(kind, func(t *testing.T) { runDiffLazyBrowser(t, kind) })
 	}
@@ -233,7 +233,7 @@ func runDiffLazyBrowser(t *testing.T, scrollKind string) {
 	}
 }
 
-func TestBrowserFunctional_DiffOversizedFilePlaceholder(t *testing.T) {
+func TestBrowserComponent_DiffOversizedFilePlaceholder(t *testing.T) {
 	chrome := testChromePath(t)
 	diff := "diff --git a/small.go b/small.go\n--- a/small.go\n+++ b/small.go\n@@ -1 +1 @@\n-old\n+new\n" +
 		"diff --git a/huge.txt b/huge.txt\n--- a/huge.txt\n+++ b/huge.txt\n@@ -0,0 +1,20001 @@\n" + strings.Repeat("+x\n", gitdiff.MaxFileLines+1) +

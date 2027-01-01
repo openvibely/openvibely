@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func TestBrowserFunctional_ComposerLocalDefault(t *testing.T) {
+func TestBrowserComponent_ComposerLocalDefault(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
 			chrome := testChromePath(t)

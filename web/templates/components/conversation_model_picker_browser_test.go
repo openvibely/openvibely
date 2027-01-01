@@ -16,7 +16,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
+func TestBrowserComponent_ConversationModelPicker(t *testing.T) {
 	chrome := testChromePath(t)
 	var agents []models.LLMConfig
 	for i := 0; i < 24; i++ {
@@ -371,7 +371,7 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	runHeadlessChromeCDPFixture(t, chrome, srv.URL, "conversation picker", 1200, 900, 25*time.Second)
 }
 
-func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
+func TestBrowserComponent_TaskModelPickerPersistence(t *testing.T) {
 	chrome := testChromePath(t)
 	agents := []models.LLMConfig{
 		{ID: "a", Name: "First", Provider: models.ProviderOpenAI, Model: "gpt-5.5", ReasoningEffort: "medium", IsDefault: true},
@@ -572,7 +572,7 @@ func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
 	runHeadlessChromeCDPFixture(t, chrome, srv.URL, "task picker persistence", 400, 800, 25*time.Second)
 }
 
-func TestBrowserFunctional_TaskModelPickerQueuedSnapshot(t *testing.T) {
+func TestBrowserComponent_TaskModelPickerQueuedSnapshot(t *testing.T) {
 	chrome := testChromePath(t)
 	var content bytes.Buffer
 	agents := []models.LLMConfig{
@@ -699,7 +699,7 @@ func TestBrowserFunctional_TaskModelPickerQueuedSnapshot(t *testing.T) {
 	runHeadlessChromeCDPFixture(t, chrome, srv.URL, "queued model picker snapshot", 1000, 800, 25*time.Second)
 }
 
-func TestBrowserFunctional_ModelPickerFastMode(t *testing.T) {
+func TestBrowserComponent_ModelPickerFastMode(t *testing.T) {
 	chrome := testChromePath(t)
 	for _, scope := range []string{"chat", "task"} {
 		t.Run(scope, func(t *testing.T) {
@@ -870,7 +870,7 @@ document.body.dataset.testResult='pass';
 	}
 }
 
-func TestBrowserFunctional_SharedChatDestinationModels(t *testing.T) {
+func TestBrowserComponent_SharedChatDestinationModels(t *testing.T) {
 	chrome := testChromePath(t)
 	var content bytes.Buffer
 	var mu sync.Mutex
@@ -973,7 +973,7 @@ func TestBrowserFunctional_SharedChatDestinationModels(t *testing.T) {
 	runHeadlessChromeCDPFixture(t, chrome, srv.URL, "shared Chat destination", 1200, 900, 15*time.Second)
 }
 
-func TestBrowserFunctional_TaskDraftDoesNotSaveChatModel(t *testing.T) {
+func TestBrowserComponent_TaskDraftDoesNotSaveChatModel(t *testing.T) {
 	chrome := testChromePath(t)
 	var content bytes.Buffer
 	err := ChatInputForm(ChatInputFormConfig{
@@ -1008,7 +1008,7 @@ func TestBrowserFunctional_TaskDraftDoesNotSaveChatModel(t *testing.T) {
 	runHeadlessChromeCDPFixture(t, chrome, srv.URL, "task draft preference isolation", 1200, 900, 15*time.Second)
 }
 
-func TestBrowserFunctional_SavedHiddenAccountModel(t *testing.T) {
+func TestBrowserComponent_SavedHiddenAccountModel(t *testing.T) {
 	chrome := testChromePath(t)
 	personal := models.LLMConfig{ID: "personal", Name: "Personal", Provider: models.ProviderOpenAI, Model: "gpt-5.5", ProviderConnectionID: "personal-account", ProviderConnectionName: "Personal", DiscoveryVisible: true}
 	work := personal

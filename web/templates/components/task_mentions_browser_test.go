@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBrowserFunctional_TaskMentions(t *testing.T) {
+func TestBrowserComponent_TaskMentions(t *testing.T) {
 	chrome := testChromePath(t)
 	var page bytes.Buffer
 	ctx := context.Background()

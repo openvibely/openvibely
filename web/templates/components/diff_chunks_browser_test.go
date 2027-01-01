@@ -18,23 +18,23 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
-func TestBrowserFunctional_ProgressiveDiffChunks(t *testing.T) {
+func TestBrowserComponent_ProgressiveDiffChunks(t *testing.T) {
 	runProgressiveDiffBrowser(t, "")
 }
 
-func TestBrowserFunctional_DiffChunkLayoutAnchors(t *testing.T) {
+func TestBrowserComponent_DiffChunkLayoutAnchors(t *testing.T) {
 	for _, kind := range []string{"mixed", "deleted"} {
 		t.Run(kind, func(t *testing.T) { runProgressiveDiffBrowser(t, kind) })
 	}
 }
 
-func TestBrowserFunctional_DiffChunkRetryAfterEviction(t *testing.T) {
+func TestBrowserComponent_DiffChunkRetryAfterEviction(t *testing.T) {
 	for _, kind := range []string{"retry-recovered", "retry-fails-again", "retry-recovered-delayed", "retry-fails-again-delayed"} {
 		t.Run(kind, func(t *testing.T) { runProgressiveDiffBrowser(t, kind) })
 	}
 }
 
-func TestBrowserFunctional_DiffChunkLateReviewResponse(t *testing.T) {
+func TestBrowserComponent_DiffChunkLateReviewResponse(t *testing.T) {
 	for _, kind := range []string{"late-inline", "late-split"} {
 		t.Run(kind, func(t *testing.T) { runProgressiveDiffBrowser(t, kind) })
 	}

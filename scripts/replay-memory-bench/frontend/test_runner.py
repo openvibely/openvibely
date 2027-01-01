@@ -37,7 +37,10 @@ class BrowserHelperTests(unittest.TestCase):
                 self.archive.write_text(current)
                 install_browser_helper(suite, self.archive, self.source)
                 helper = result[len(self.prefix):-len(self.tests)]
-                self.assertIn(helper, self.archive.read_text())
+                updated = self.archive.read_text()
+                self.assertIn(helper, updated)
+                self.assertIn("func TestBrowserComponent_IncrementalChatRendering(", updated)
+                self.assertNotIn("func TestBrowserFunctional_IncrementalChatRendering(", updated)
 
     def test_other_suites_keep_revision_helper(self):
         self.archive.write_text(self.legacy)

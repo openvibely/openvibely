@@ -4,7 +4,7 @@ import "testing"
 
 // WebKit does not provide Chrome's automatic scroll anchoring. A row can
 // resize after paging settles (for example an image or diagram finishing).
-func TestBrowserFunctional_VirtualHistoryLateLayoutKeepsReadingPosition(t *testing.T) {
+func TestBrowserComponent_VirtualHistoryLateLayoutKeepsReadingPosition(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  messages.style.overflowAnchor='none'; messages.style.width='640px';

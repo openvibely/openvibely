@@ -82,8 +82,15 @@ def install_browser_helper(suite, destination, source):
         return
     original, current = destination.read_text(), source.read_text()
     begin = "func runIncrementalChatBrowser("
-    end = "func TestBrowserFunctional_IncrementalChatRendering("
-    helper = current[current.index(begin):current.index(end)]
+    # The adjacent test changed levels. Keep its revision-specific name and body.
+    def first_test(text):
+        for prefix in ("Component", "Functional"):
+            marker = f"func TestBrowser{prefix}_IncrementalChatRendering("
+            if marker in text:
+                return text.index(marker)
+        raise ValueError("missing incremental rendering test after browser helper")
+
+    helper = current[current.index(begin):first_test(current)]
     # Even unreachable calls to the shared UI harness break older Go builds.
     # Require explicit boundaries so a refactor cannot silently drop profiling.
     start = "\t// BEGIN shared incremental browser\n"
@@ -91,7 +98,7 @@ def install_browser_helper(suite, destination, source):
     if helper.count(start) != 1 or helper.count(stop) != 1 or helper.index(stop) < helper.index(start):
         raise ValueError("expected one shared incremental browser block in " + str(source))
     dedicated = helper[:helper.index(start)] + helper[helper.index(stop) + len(stop):]
-    destination.write_text(original[:original.index(begin)] + dedicated + original[original.index(end):])
+    destination.write_text(original[:original.index(begin)] + dedicated + original[first_test(original):])
 
 
 def main():

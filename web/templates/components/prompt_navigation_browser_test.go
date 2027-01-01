@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func TestBrowserFunctional_PromptNavigation(t *testing.T) {
+func TestBrowserComponent_PromptNavigation(t *testing.T) {
 	chrome := testChromePath(t)
 	sources := map[string][]byte{}
 	for _, name := range []string{"prompt-navigation.js", "prompt-navigation.css", "chat-virtual-list.js"} {
@@ -228,7 +228,7 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_PromptNavigationNativePointer(t *testing.T) {
+func TestBrowserComponent_PromptNavigationNativePointer(t *testing.T) {
 	chrome := testChromePath(t)
 	node, err := exec.LookPath("node")
 	if err != nil {

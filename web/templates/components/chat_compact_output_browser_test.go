@@ -2,7 +2,7 @@ package components
 
 import "testing"
 
-func TestBrowserFunctional_CompactToolOutput(t *testing.T) {
+func TestBrowserComponent_CompactToolOutput(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const source='I will check the files.\n[Using tool: bash]\n[Tool bash done]\nhello from tool\n[/Tool]\nHere is the answer.';
  const setMode = mode => {document.documentElement.setAttribute('data-output-detail',mode);document.dispatchEvent(new CustomEvent('openvibely:display-change',{detail:{name:'output',value:mode}}));};
@@ -49,7 +49,7 @@ func TestBrowserFunctional_CompactToolOutput(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_CompactToolOutputRemount(t *testing.T) {
+func TestBrowserComponent_CompactToolOutputRemount(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');messages.style.height='160px';messages.style.overflowAnchor='none';
  document.getElementById('pair').dataset.execStatus='completed';
@@ -86,7 +86,7 @@ func TestBrowserFunctional_CompactToolOutputRemount(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_CompactActivityHistoryAndStreaming(t *testing.T) {
+func TestBrowserComponent_CompactActivityHistoryAndStreaming(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='chat-messages';messages.setAttribute('data-chat-transcript','');
  const pair=document.getElementById('pair');pair.dataset.execStatus='completed';
@@ -127,7 +127,7 @@ func TestBrowserFunctional_CompactActivityHistoryAndStreaming(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_CompactFoldFocus(t *testing.T) {
+func TestBrowserComponent_CompactFoldFocus(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  document.documentElement.setAttribute('data-output-detail','compact');
  await renderIncrementalChatContent(stream,'[Using tool: bash | echo hello]\n',false);
@@ -139,7 +139,7 @@ func TestBrowserFunctional_CompactFoldFocus(t *testing.T) {
  return {};
  `)
 }
-func TestBrowserFunctional_CompactFoldVirtualization(t *testing.T) {
+func TestBrowserComponent_CompactFoldVirtualization(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  document.getElementById('messages').setAttribute('data-chat-transcript','');document.getElementById('messages').id='chat-messages';
  document.getElementById('pair').dataset.execStatus='completed';
@@ -166,7 +166,7 @@ func TestBrowserFunctional_CompactFoldVirtualization(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_CompactSnapshotExcludesExpandedLists(t *testing.T) {
+func TestBrowserComponent_CompactSnapshotExcludesExpandedLists(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='chat-messages';messages.setAttribute('data-chat-transcript','');
  document.getElementById('pair').dataset.execStatus='completed';
@@ -194,7 +194,7 @@ func TestBrowserFunctional_CompactSnapshotExcludesExpandedLists(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_CompactDeferredToolRemount(t *testing.T) {
+func TestBrowserComponent_CompactDeferredToolRemount(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='chat-messages';messages.setAttribute('data-chat-transcript','');messages.style.height='160px';
  document.getElementById('pair').dataset.execStatus='completed';
