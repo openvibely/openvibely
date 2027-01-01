@@ -171,6 +171,16 @@ func requireBotDelegation(ctx context.Context, q sqlExecutor, o channel.Origin) 
 	return nil
 }
 
+// BotExecutionOrigin uses the same managed/legacy distinction as CheckExecutionGoal.
+// A task's origin cannot stand in for a missing execution origin.
+func (s *ChannelStore) BotExecutionOrigin(ctx context.Context, execution string) (channel.Origin, bool, error) {
+	o, err := readChannelOrigin(ctx, s.db, "execution", execution)
+	if err != nil || !channel.IsBot(o.Provider) || o.ConnectionID == "" {
+		return channel.Origin{}, false, channel.ErrUnavailable
+	}
+	return o, managedBotOrigin(ctx, s.db, o), nil
+}
+
 func managedBotOrigin(ctx context.Context, q sqlExecutor, o channel.Origin) bool {
 	var ref string
 	// Missing and deleted bots must still revalidate their grants. Older adapters keep their own checks.

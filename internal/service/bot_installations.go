@@ -115,6 +115,23 @@ func (r *ChannelMessageRouter) OpenBots(slack *SlackService, discord *DiscordSer
 func (r *ChannelMessageRouter) ManagedBots() bool {
 	return r != nil && r.native != nil && r.native.bots != nil
 }
+
+// ManagedBotExecution identifies the sender bound at admission. Legacy adapters
+// retain their own sender lookup even when managed installations are enabled.
+func (r *ChannelMessageRouter) ManagedBotExecution(ctx context.Context, execution, connection string) (channel.Origin, bool, error) {
+	if !r.ManagedBots() || connection == "" || strings.HasPrefix(connection, "legacy:") {
+		return channel.Origin{}, false, nil
+	}
+	if execution == "" {
+		return channel.Origin{}, false, channel.ErrUnavailable
+	}
+	o, managed, err := r.native.db.BotExecutionOrigin(ctx, execution)
+	if err != nil || o.ConnectionID != connection || o.Conversation == "" {
+		return channel.Origin{}, false, channel.ErrUnavailable
+	}
+	return o, managed, nil
+}
+
 func botLabel(c channel.Connection) []byte {
 	return []byte("bot/" + c.Provider + "/" + c.ID + "/" + c.Scope + "/" + c.Account)
 }

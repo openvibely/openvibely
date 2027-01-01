@@ -3,8 +3,10 @@ package handler
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/openvibely/openvibely/internal/auth"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
@@ -39,55 +41,89 @@ func (h *Handler) followupUserContext(ctx context.Context, userID string) (conte
 	return models.WithPrincipal(ctx, user.Principal), nil
 }
 
-func (h *Handler) requireFollowupAccess(ctx context.Context, params streamingResponseParams) error {
-	ctx = h.followupAuthorizationContext(ctx)
-	if h.projectAccessSvc == nil {
+func (h *Handler) requireBotSender(ctx context.Context, params streamingResponseParams) error {
+	reply := params.ChannelReply
+	principal, ok := models.PrincipalFromContext(ctx)
+	if !ok || principal.UserID == "" {
+		return authz.ErrDenied
+	}
+	provider := reply.Source
+	if channel.IsBot(string(params.Surface)) {
+		if provider != "" && provider != string(params.Surface) {
+			return authz.ErrDenied
+		}
+		provider = string(params.Surface)
+	}
+	o, managed, err := h.channelMessageRouter.ManagedBotExecution(ctx, params.ExecID, reply.ConnectionID)
+	if err != nil {
+		return authz.ErrDenied
+	}
+	if managed {
+		// CheckExecutionGoal below revalidates the grant and current inbound rules.
+		if o.Assignment == 0 || o.Provider != provider || o.Project != params.ProjectID || o.Principal != principal.UserID || o.Sender == "" {
+			return authz.ErrDenied
+		}
+		switch provider {
+		case models.TaskOriginTelegram:
+			// Queued managed messages store the sender only in the origin.
+			if reply.TelegramUserID != 0 && strconv.FormatInt(reply.TelegramUserID, 10) != o.Sender {
+				return authz.ErrDenied
+			}
+		case models.TaskOriginDiscord:
+			if reply.DiscordUserID != o.Sender {
+				return authz.ErrDenied
+			}
+		case models.TaskOriginSlack:
+			if reply.SlackTeamID != o.Scope || reply.SlackUserID != o.Sender {
+				return authz.ErrDenied
+			}
+		}
 		return nil
 	}
-	if h.authMode != auth.AuthModeDisabled && (params.ChannelReply.Source == models.TaskOriginTelegram || params.Surface == chatcontrol.SurfaceTelegram) {
-		principal, ok := models.PrincipalFromContext(ctx)
-		sender := params.ChannelReply.TelegramUserID
+
+	// Historical turns depend on the original provider-specific sender binding.
+	var mapped string
+	switch provider {
+	case models.TaskOriginTelegram:
+		sender := reply.TelegramUserID
 		if identity, found := models.TelegramIngressIdentityFromContext(ctx); found && sender == 0 {
 			sender = identity.ExternalUserID
 		}
 		resolver, supported := h.telegramAuthRepo.(interface {
 			ResolveApplicationUser(context.Context, int64) (string, error)
 		})
-		if !ok || principal.UserID == "" || sender == 0 || !supported {
+		if sender == 0 || !supported {
 			return authz.ErrDenied
 		}
-		mapped, err := resolver.ResolveApplicationUser(ctx, sender)
-		if err != nil {
-			return err
-		}
-		if mapped != principal.UserID {
+		mapped, err = resolver.ResolveApplicationUser(ctx, sender)
+	case models.TaskOriginDiscord:
+		if h.discordAuthRepo == nil || reply.DiscordUserID == "" {
 			return authz.ErrDenied
 		}
+		mapped, err = h.discordAuthRepo.ResolveApplicationUser(ctx, params.ProjectID, reply.DiscordUserID)
+	case models.TaskOriginSlack:
+		if h.slackAuthRepo == nil || reply.SlackTeamID == "" || reply.SlackUserID == "" {
+			return authz.ErrDenied
+		}
+		mapped, err = h.slackAuthRepo.ResolveApplicationUser(ctx, params.ProjectID, reply.SlackTeamID, reply.SlackUserID)
 	}
-	if isDiscordChannelRun(params) && h.authMode != auth.AuthModeDisabled {
-		principal, ok := models.PrincipalFromContext(ctx)
-		if !ok || principal.UserID == "" || h.discordAuthRepo == nil || params.ChannelReply.DiscordUserID == "" {
-			return authz.ErrDenied
-		}
-		mapped, err := h.discordAuthRepo.ResolveApplicationUser(ctx, params.ProjectID, params.ChannelReply.DiscordUserID)
-		if err != nil {
-			return err
-		}
-		if mapped != principal.UserID {
-			return authz.ErrDenied
-		}
+	if err != nil {
+		return err
 	}
-	if isSlackChannelRun(params) && h.authMode != auth.AuthModeDisabled {
-		principal, ok := models.PrincipalFromContext(ctx)
-		if !ok || principal.UserID == "" || h.slackAuthRepo == nil || params.ChannelReply.SlackTeamID == "" || params.ChannelReply.SlackUserID == "" {
-			return authz.ErrDenied
-		}
-		mapped, err := h.slackAuthRepo.ResolveApplicationUser(ctx, params.ProjectID, params.ChannelReply.SlackTeamID, params.ChannelReply.SlackUserID)
-		if err != nil {
+	if mapped != principal.UserID {
+		return authz.ErrDenied
+	}
+	return nil
+}
+
+func (h *Handler) requireFollowupAccess(ctx context.Context, params streamingResponseParams) error {
+	ctx = h.followupAuthorizationContext(ctx)
+	if h.projectAccessSvc == nil {
+		return nil
+	}
+	if h.authMode != auth.AuthModeDisabled && isBotChannelRun(params) {
+		if err := h.requireBotSender(ctx, params); err != nil {
 			return err
-		}
-		if mapped != principal.UserID {
-			return authz.ErrDenied
 		}
 	}
 	if h.taskRepo == nil {
@@ -166,20 +202,16 @@ func (h *Handler) rejectUnauthorizedQueuedFollowup(ctx context.Context, input mo
 	return cause
 }
 
-func isDiscordChannelRun(params streamingResponseParams) bool {
-	return params.ChannelReply.Source == models.TaskOriginDiscord || params.Surface == chatcontrol.SurfaceDiscord
+func isBotChannelRun(params streamingResponseParams) bool {
+	return channel.IsBot(params.ChannelReply.Source) || channel.IsBot(string(params.Surface))
 }
 
 func isVerifiedChannelRun(params streamingResponseParams) bool {
-	return isEmailChannelRun(params) || isSlackChannelRun(params) || isDiscordChannelRun(params) || params.ChannelReply.Source == models.TaskOriginTelegram || params.Surface == chatcontrol.SurfaceTelegram
+	return isEmailChannelRun(params) || isBotChannelRun(params)
 }
 
 func isEmailChannelRun(params streamingResponseParams) bool {
 	return params.ChannelReply.Source == models.TaskOriginEmail || params.Surface == chatcontrol.SurfaceEmail
-}
-
-func isSlackChannelRun(params streamingResponseParams) bool {
-	return params.ChannelReply.Source == models.TaskOriginSlack || params.Surface == chatcontrol.SurfaceSlack
 }
 
 func (h *Handler) followupAuthorizationContext(ctx context.Context) context.Context {
