@@ -178,6 +178,8 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 20, "y": 200}, nil)
 					browser.evaluate(`window.testLabel=document.querySelector('[data-project-tab="p01"] > span');testLabel.textContent='Long project name '.repeat(5);'ready'`)
 					browser.waitFor(style+" long title fades near the divider", `String(getComputedStyle(testLabel).maskImage.includes('18px') && testLabel.closest('.desktop-project-tab').getBoundingClientRect().right-testLabel.getBoundingClientRect().right===8)`, "true")
+					// The second tab can end exactly at the scrollport edge, clipping its divider.
+					browser.evaluate(`testLabel.parentElement.scrollIntoView({inline:"center",block:"nearest",behavior:"instant"});'ready'`)
 					browser.evaluate(`window.labelLeft=testLabel.getBoundingClientRect().left;testLabel.parentElement.focus();'ready'`)
 					const clearsClose = `String(testLabel.getBoundingClientRect().left===labelLeft && testLabel.parentElement.nextElementSibling.getBoundingClientRect().left-testLabel.getBoundingClientRect().right===2)`
 					browser.waitFor(style+" focused title clears close", clearsClose, "true")

@@ -374,6 +374,8 @@ func runComposerFocusCDP(t *testing.T, chrome, targetURL, profileName string, ru
 
 func fixtureChromeCommand(chrome string) *exec.Cmd {
 	return exec.Command(chrome,
+		// Headless Linux may report no pointer even when CDP dispatches mouse events.
+		"--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
 		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
 		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
 		"--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
