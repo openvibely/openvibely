@@ -723,9 +723,6 @@ func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, pr
 	}
 	return channel.WithBotProofs(ctx, proofs), nil
 }
-func HasBotAccounts(accounts []NativeAccount) bool {
-	return slices.ContainsFunc(accounts, func(a NativeAccount) bool { return a.Bot != nil })
-}
 
 var ErrSlackReadScopes = errors.New("Slack did not confirm the read scopes needed for Permissions. Check the Slack app’s bot scopes and reconnect.")
 
