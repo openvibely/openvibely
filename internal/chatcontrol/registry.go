@@ -576,7 +576,7 @@ var sendMessageParams = &toolschema.Schema{
 		"action": {
 			Type:        "string",
 			Enum:        []any{"send", "list"},
-			Description: "send delivers a message. list returns explicit targets with target_kind and sending accounts with allow_all_kinds. Use the matching account’s connection_id with an explicit destination.",
+			Description: "send delivers a message. list returns explicit targets with target_kind and connection_name, plus sending accounts with allow_all_kinds. Use the matching account’s connection_id with an explicit destination.",
 		},
 		"connection_id": {Type: "string", Description: "Exact assigned sending account from action=list. Supported destinations: " + channel.SendDestinations()},
 		"target": {

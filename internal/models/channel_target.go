@@ -92,6 +92,7 @@ type ChannelTarget struct {
 	Warning ConnectionWarning `json:"-"`
 
 	ConnectionID   string    `json:"connection_id,omitempty"`
+	ConnectionName string    `json:"connection_name,omitempty"`
 	ID             string    `json:"id"`
 	ProjectID      string    `json:"project_id"`
 	Platform       string    `json:"platform"`

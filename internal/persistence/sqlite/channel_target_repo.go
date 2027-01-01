@@ -117,7 +117,7 @@ func outboundDestinationsSQL(ctx context.Context, project string, includeXDM boo
    WHERE a.platform<>'x' OR a.target_kind<>'user' OR EXISTS (
      SELECT 1 FROM json_each(a.x_config,'$.DMOptIn') WHERE value=json_extract(m.value,'$.id'))
  ), permitted AS (
-   SELECT project_id,connection_id,platform,target_kind,
+   SELECT project_id,connection_id,display_name,platform,target_kind,
      CASE WHEN platform='telegram' AND instr(address,':')>0 THEN substr(address,1,instr(address,':')-1) ELSE address END AS target_id,
      CASE WHEN platform='telegram' AND instr(address,':')>0 THEN substr(address,instr(address,':')+1) ELSE '' END AS thread_id
    FROM members m WHERE address<>'' AND (platform='email' OR EXISTS (
@@ -131,8 +131,8 @@ func outboundDestinationID(t models.ChannelTarget) string {
 	return fmt.Sprintf("outbound-%x", sha256.Sum256([]byte(strings.Join([]string{t.ProjectID, t.ConnectionID, t.Platform, t.TargetKind, t.TargetID, t.ThreadID}, "\x00"))))
 }
 
-func permissionDestinations(ctx context.Context, q sqlExecutor, project string, includeXDM bool, limit, offset int) ([]models.ChannelTarget, error) {
-	rows, err := q.QueryContext(ctx, outboundDestinationsSQL(ctx, project, includeXDM)+`SELECT project_id,connection_id,platform,target_kind,target_id,thread_id
+func permissionDestinations(ctx context.Context, q sqlExecutor, project string, forChat bool, limit, offset int) ([]models.ChannelTarget, error) {
+	rows, err := q.QueryContext(ctx, outboundDestinationsSQL(ctx, project, forChat)+`SELECT project_id,connection_id,display_name,platform,target_kind,target_id,thread_id
  FROM permitted ORDER BY platform,connection_id,target_kind,target_id,thread_id LIMIT ? OFFSET ?`, project, limit, offset)
 	if err != nil {
 		return nil, err
@@ -141,8 +141,13 @@ func permissionDestinations(ctx context.Context, q sqlExecutor, project string, 
 	var out []models.ChannelTarget
 	for rows.Next() {
 		var t models.ChannelTarget
-		if err := rows.Scan(&t.ProjectID, &t.ConnectionID, &t.Platform, &t.TargetKind, &t.TargetID, &t.ThreadID); err != nil {
+		var connectionName string
+		if err := rows.Scan(&t.ProjectID, &t.ConnectionID, &connectionName, &t.Platform, &t.TargetKind, &t.TargetID, &t.ThreadID); err != nil {
 			return nil, err
+		}
+		// Keep mutable display names out of publication approval snapshots.
+		if forChat {
+			t.ConnectionName = connectionName
 		}
 		t.ID = outboundDestinationID(t)
 		out = append(out, t)
