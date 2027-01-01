@@ -157,6 +157,7 @@ func (h *Handler) GetAutomationLive(c echo.Context) error {
 		for _, node := range graph.Nodes {
 			if node.Role == "publish_to_channel" {
 				graph.OutboundTargets, _ = h.channelTargetRepo.ListByProject(ctx, projectID)
+				h.channelMessageRouter.AnnotateDestinations(ctx, graph.OutboundTargets)
 				break
 			}
 		}

@@ -613,6 +613,9 @@
           "text-xs opacity-70",
         ),
       );
+      const warning = catalog.warnings?.[a.ID];
+      if (warning?.connection_status)
+        name.append(el("div", warning.connection_status, warning.unavailable ? "text-xs text-error" : "text-xs text-warning"));
       row.append(
         !canEditAccess(a)
           ? el("span")
@@ -810,6 +813,7 @@
     try {
       const result = await request(changes());
       status.textContent = result.warning || "Changes saved";
+      catalog.warnings = result.warnings;
       reset(result.accounts);
     } catch (e) {
       error.textContent = e.message;

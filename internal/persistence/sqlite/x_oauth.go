@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -393,6 +394,41 @@ func (s *ChannelStore) XReserve(ctx context.Context, g persistence.XGrant, cost 
 func (s *ChannelStore) XLimit(ctx context.Context, client, account, endpoint string, until int64) error {
 	return channelChange(execBoundSQLite(ctx, s.db, `INSERT INTO x_rate_limits(client,account,endpoint,until) VALUES(?,?,?,?)
  ON CONFLICT(client,account,endpoint) DO UPDATE SET until=max(until,excluded.until)`, client, account, endpoint, until))
+}
+
+// XHealth reads only the requested connections, without loading token material.
+func (s *ChannelStore) XHealth(ctx context.Context, ids []string) (map[string]persistence.XConnectionHealth, error) {
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT c.id, g.problem='reauthorize', coalesce(l.endpoint,'')
+ FROM channel_connections c JOIN x_grants g ON g.connection=c.id
+ LEFT JOIN x_rate_limits l ON l.client=g.client AND l.account IN ('',c.account) AND l.until>unixepoch()
+ WHERE c.id IN (SELECT value FROM json_each(?)) AND c.enabled AND c.provider='x' AND length(g.sealed)>0
+ AND c.org_id=`+readOrgSQL(ctx), string(data))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]persistence.XConnectionHealth)
+	for rows.Next() {
+		var id, endpoint string
+		var reconnect bool
+		if err := rows.Scan(&id, &reconnect, &endpoint); err != nil {
+			return nil, err
+		}
+		h := out[id]
+		h.Reconnect = reconnect
+		if endpoint != "" {
+			if h.Limited == nil {
+				h.Limited = make(map[string]bool)
+			}
+			h.Limited[endpoint] = true
+		}
+		out[id] = h
+	}
+	return out, rows.Err()
 }
 
 // Return the later reset when both the user and app have exhausted a bucket.

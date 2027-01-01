@@ -15,6 +15,7 @@ type Health struct {
 	Generation             uint64
 	LastSuccess, NextRetry time.Time
 	Retries                int
+	RateLimited            bool
 }
 type Manager struct {
 	mu         sync.Mutex
@@ -40,6 +41,9 @@ type slot struct {
 	attemptCtx context.Context
 	inflight   sync.WaitGroup
 	lease      string
+
+	// A bot may still receive events while its provider is throttling sends.
+	sendLimitedUntil time.Time
 }
 type Generation struct {
 	manager *Manager
@@ -126,7 +130,13 @@ func (m *Manager) Status(id string, stall time.Duration) Health {
 	h := s.health
 	if s.ctx.Err() != nil {
 		h.State = "stopped"
-	} else if h.State == "ready" && stall > 0 && time.Since(h.LastSuccess) > stall {
+		h.RateLimited = false
+		return h
+	}
+	if time.Now().Before(s.sendLimitedUntil) {
+		h.RateLimited = true
+	}
+	if h.State == "ready" && stall > 0 && time.Since(h.LastSuccess) > stall {
 		h.State = "stalled"
 	}
 	return h
@@ -284,6 +294,7 @@ func (m *Manager) loop(s *slot, f Factory) {
 		s.health.Generation = m.seq
 		s.health.State = "starting"
 		s.health.NextRetry = time.Time{}
+		s.health.RateLimited = false
 		m.mu.Unlock()
 		err := m.attempt(s, f)
 		if s.ctx.Err() != nil {
@@ -309,6 +320,7 @@ func (m *Manager) loop(s *slot, f Factory) {
 		delay = base + time.Duration(randv2.Int64N(int64(base)))
 		var retry RetryAfter
 		if errors.As(err, &retry) {
+			s.health.RateLimited = IsBot(s.conn.Provider)
 			delay = max(delay, retry.Delay)
 		}
 		s.health.Retries++
@@ -498,7 +510,17 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 	if attempt.Err() != nil || ctx.Err() != nil {
 		return fail
 	}
-	return r.Send(ctx, a)
+	result := r.Send(ctx, a)
+	// X tracks limits per endpoint separately. This timestamp is display only.
+	if result.RetryAfter > 0 && IsBot(s.conn.Provider) {
+		until := time.Now().Add(result.RetryAfter)
+		m.mu.Lock()
+		if until.After(s.sendLimitedUntil) {
+			s.sendLimitedUntil = until
+		}
+		m.mu.Unlock()
+	}
+	return result
 }
 func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()

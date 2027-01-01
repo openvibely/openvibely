@@ -409,6 +409,9 @@
       who.role = 'rowheader';
       who.append(el('strong', name));
       if (!defaults) who.append(el('div', label(r.p.provider), 'opacity-70 text-xs'));
+      const warning = !defaults && r.p.warnings?.[r.a.id];
+      if (warning?.connection_status)
+        who.append(el('div', warning.connection_status, warning.unavailable ? 'text-xs text-error' : 'text-xs text-warning'));
       const cells = el('div', null, 'cp-fields');
       cells.role = 'cell';
       cells.append(...r.keys.map((k) => fieldButton(r, k)));

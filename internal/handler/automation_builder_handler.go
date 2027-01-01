@@ -931,6 +931,7 @@ func (h *Handler) renderAutomationBuilder(c echo.Context, page models.Automation
 	projectID, _ := h.automationBuilderProjectID(c)
 	if h.channelTargetRepo != nil && !models.IsAggregateProject(projectID) {
 		page.OutboundTargets, _ = h.channelTargetRepo.ListByProject(c.Request().Context(), projectID)
+		h.channelMessageRouter.AnnotateDestinations(c.Request().Context(), page.OutboundTargets)
 	}
 	if !page.YAMLProvided && page.YAML == "" {
 		encodedYAML, err := service.EncodeAutomationDraftYAML(page.Result.Candidate)

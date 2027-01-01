@@ -540,10 +540,20 @@ func TestBotConnectionAuthenticationAlerts(t *testing.T) {
 					return true
 				}, 3*time.Second, 5*time.Millisecond)
 				require.Equal(t, label, r.NativeAccounts(ctx, "default")[0].Status)
+				if m.Status(id, 0).RateLimited {
+					label = "Rate limited"
+				}
+				want := models.ConnectionWarning{Status: label, Unavailable: state == "authentication_failed"}
+				require.Equal(t, want, r.ConnectionWarnings(ctx, map[string]string{id: provider})[id])
+				targets := []models.ChannelTarget{{Platform: provider, ConnectionID: id}, {Platform: provider, ConnectionID: "another"}}
+				r.AnnotateDestinations(ctx, targets)
+				require.Equal(t, want, targets[0].Warning)
+				require.Empty(t, targets[1].Warning)
 				return ids
 			}
 			results <- channel.RetryAfter{Delay: time.Minute}
 			check("backoff", "Reconnecting", 0)
+			require.True(t, m.Status(id, 0).RateLimited)
 			restart := func(err error) {
 				t.Helper()
 				require.NoError(t, m.Reconnect(id))
