@@ -161,14 +161,18 @@ func requireBotDelegation(ctx context.Context, q sqlExecutor, o channel.Origin) 
 		return persistence.ErrProjectDenied
 	}
 	live, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
-	o, ok = o.WithCurrentRevision(live)
-	if err != nil || !ok {
+	if err == nil {
+		o, ok = o.WithCurrentRevision(live)
+		if !ok {
+			return persistence.ErrProjectDenied
+		}
+		_, err = checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: o.TargetKind, Target: o.AdmissionTarget})
+	}
+	// Only a confirmed denial should cancel a turn. Preserve failed lookups.
+	if err == channel.ErrUnavailable || err == channel.ErrReview {
 		return persistence.ErrProjectDenied
 	}
-	if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: o.TargetKind, Target: o.AdmissionTarget}); err != nil {
-		return persistence.ErrProjectDenied
-	}
-	return nil
+	return err
 }
 
 // BotExecutionOrigin uses the same managed/legacy distinction as CheckExecutionGoal.
