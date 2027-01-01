@@ -131,6 +131,8 @@ func (p DeliveryProgress) Report(state string, limited bool) string {
 		return count + " delivered. Queued to resume automatically."
 	case "blocked":
 		return count + " delivered. Further delivery was blocked. Check the destination before resending."
+	case "expired":
+		return count + " delivered. Approval expired. Check the destination before resending."
 	case "exhausted":
 		return count + " delivered. Retry limit reached. Check the destination before resending."
 	default:

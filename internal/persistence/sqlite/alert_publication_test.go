@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
@@ -153,4 +154,25 @@ func TestPublicationRequiresAssignedAccount(t *testing.T) {
 	managed := models.AlertPublication{Target: models.ChannelTarget{ProjectID: "p2", Platform: "slack", ConnectionID: "b"}}
 	require.NoError(t, loadPublicationAccount(ctx, db, &managed))
 	require.Contains(t, managed.Account, "second-team")
+}
+
+func TestPublicationWorkerFirstAfterApprovalExpiry(t *testing.T) {
+	ctx := persistence.WithServerMaintenance(t.Context())
+	db := testutil.NewTestDB(t)
+	project := createTestProject(t, NewProjectRepo(db))
+	repo := NewAlertRepo(db)
+	a := createApprovedClaimedAlertForTest(t, repo, project.ID, "delivery", "Draft")
+	data, err := json.Marshal(models.AlertPublication{Attempts: []models.PublicationAttempt{{ID: "delivery"}}})
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE alerts SET publication_json=?,decided_at=?,claim_expires_at=? WHERE id=?`, string(data), time.Now().UTC().Add(-25*time.Hour), time.Now().UTC().Add(-time.Hour), a.ID)
+	require.NoError(t, err)
+	progress := channel.DeliveryProgress{NextPart: 1, TotalParts: 3}
+	require.NoError(t, withImmediateTx(ctx, db, func(q sqlExecutor) error {
+		return finishQueuedPublication(ctx, q, project.ID, a.ID, "delivery", "blocked", progress.Report("blocked", false), progress)
+	}))
+	failed, err := repo.GetByIDForProject(ctx, project.ID, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.AlertProcessingFailed, failed.ProcessingState)
+	require.Contains(t, failed.ProcessingError, "1 of 3 parts delivered. Approval expired.")
+	require.False(t, failed.CanRetryPublication())
 }

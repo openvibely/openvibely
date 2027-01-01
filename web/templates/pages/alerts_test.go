@@ -542,3 +542,30 @@ func TestOrganizationAlertCard(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicationReviewMultipartProgress(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		state         models.AlertProcessingState
+		delivered     int
+		finished      *time.Time
+		problem, want string
+	}{
+		{models.AlertProcessingClaimed, 1, nil, "", "1 of 3 parts delivered. Queued to resume automatically."},
+		{models.AlertProcessingCompleted, 3, &now, "", "3 of 3 parts delivered."},
+		{models.AlertProcessingFailed, 2, &now, "2 of 3 parts delivered. Approval expired.", "2 of 3 parts delivered. Approval expired."},
+	} {
+		t.Run(string(tc.state), func(t *testing.T) {
+			attempt := models.PublicationAttempt{DeliveredParts: tc.delivered, TotalParts: 3, Finished: tc.finished, Error: tc.problem}
+			a := models.Alert{DecisionState: models.AlertDecisionApproved, ProcessingState: tc.state, ProcessingError: tc.problem, Publication: &models.AlertPublication{Attempts: []models.PublicationAttempt{attempt}}}
+			var buf bytes.Buffer
+			if err := alertDetailForTest(a).Render(t.Context(), &buf); err != nil {
+				t.Fatal(err)
+			}
+			html := buf.String()
+			if strings.Count(html, tc.want) != 1 || strings.Contains(html, "never be resent") || strings.Contains(html, "Retry on next inbox run") || (tc.finished != nil && strings.Contains(html, "Queued to resume")) {
+				t.Fatalf("unexpected multipart status: %s", html)
+			}
+		})
+	}
+}
