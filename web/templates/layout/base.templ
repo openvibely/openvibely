@@ -3946,7 +3946,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				#task-list-divider:hover::after, html.task-list-resizing #task-list-divider::after { opacity: .18; }
 				#task-list-divider:focus-visible::after { opacity: .18; }
 				html.task-list-resizing, html.task-list-resizing * { cursor: col-resize !important; user-select: none !important; }
-				/* Keep New task beside the toggle in both states. */
+				/* Keep New task in the header when the list collapses. */
 				#task-list-header { display: none; }
 				html[data-shell-frame] #task-list-header { display: flex; align-items: center; gap: 4px; position: absolute; left: calc((var(--rail-width) - 32px) / 2); width: calc(var(--task-list-width, 300px) + var(--rail-width) / 2 + 16px); top: 0; height: 100%; padding: 0; --wails-draggable: drag; }
 				html[data-shell-frame] #desktop-project-titlebar[data-platform="darwin"] #task-list-header { left: 80px; width: calc(var(--header-sidebar-width) - 80px); }
@@ -3955,7 +3955,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				@container task-header (width < 180px) {
 					#task-list-header .task-list-brand { display: none; }
 					#task-list-header .task-list-actions { display: contents; }
-					#task-list-header .sidebar-toggle-btn { flex: 0 1 32px; min-width: 0; padding: 0; }
+					#task-list-header .sidebar-toggle-btn { flex: 1; min-width: 0; padding: 0; }
 					#task-list-header .sidebar-toggle-btn svg { max-width: 100%; }
 				}
 				/* Web has no native window buttons: center the toggle above the icon rail. */
@@ -3972,7 +3972,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar #task-list-header,
 				html.task-list-collapsed #task-list-header { width: 68px; }
 				html.task-list-collapsed #task-list-header .task-list-brand,
-				html.task-list-collapsed #task-list-header .task-list-actions { display: none; }
+				html.task-list-collapsed #task-list-search-toggle { display: none; }
 				html[data-shell-frame] body > .drawer > .drawer-content > .navbar { display: none; }
 				/* Board styles share the preview colors at every viewport width. */
 				html { --board-page-bg: var(--shell-page, oklch(var(--b2))); --board-column-bg: var(--shell-chrome, oklch(var(--b3))); }
