@@ -210,14 +210,14 @@ func archiveView(projectID string, tasks []models.Task, trash bool, counts map[b
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<div data-page-header class=\"tasks-page-header flex items-center gap-2 flex-shrink-0 min-w-0\"><a href=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<div data-page-header class=\"tasks-page-header flex items-center gap-2 flex-shrink-0 min-w-0\"><a data-workspace-list-return href=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var7 string
 		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.URL(boardURL)).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 78, Col: 32}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 78, Col: 59}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
 		if templ_7745c5c3_Err != nil {
@@ -230,7 +230,7 @@ func archiveView(projectID string, tasks []models.Task, trash bool, counts map[b
 		var templ_7745c5c3_Var8 string
 		templ_7745c5c3_Var8, templ_7745c5c3_Err = templruntime.NewAttributeExpression(boardURL).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 78, Col: 52}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 78, Col: 79}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var8)
 		if templ_7745c5c3_Err != nil {
@@ -263,14 +263,14 @@ func archiveView(projectID string, tasks []models.Task, trash bool, counts map[b
 		}
 		for _, tab := range []string{"Archive", "Trash"} {
 			href := taskArchiveURL(projectID, tab == "Trash")
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "<a href=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "<a data-workspace-list-return href=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var10 string
 			templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.URL(href)).ResolveURL(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 89, Col: 29}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 90, Col: 29}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
 			if templ_7745c5c3_Err != nil {
@@ -283,7 +283,7 @@ func archiveView(projectID string, tasks []models.Task, trash bool, counts map[b
 			var templ_7745c5c3_Var11 string
 			templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression(href).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 90, Col: 20}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 91, Col: 20}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
 			if templ_7745c5c3_Err != nil {
@@ -296,7 +296,7 @@ func archiveView(projectID string, tasks []models.Task, trash bool, counts map[b
 			var templ_7745c5c3_Var12 string
 			templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression(tab).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 93, Col: 22}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 94, Col: 22}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var12)
 			if templ_7745c5c3_Err != nil {
@@ -319,7 +319,7 @@ func archiveView(projectID string, tasks []models.Task, trash bool, counts map[b
 			var templ_7745c5c3_Var13 string
 			templ_7745c5c3_Var13, templ_7745c5c3_Err = templ.JoinStringErrs(tab)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 97, Col: 12}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 98, Col: 12}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var13))
 			if templ_7745c5c3_Err != nil {
@@ -332,7 +332,7 @@ func archiveView(projectID string, tasks []models.Task, trash bool, counts map[b
 			var templ_7745c5c3_Var14 string
 			templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.Itoa(counts[tab == "Trash"]))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 97, Col: 59}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 98, Col: 59}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var14))
 			if templ_7745c5c3_Err != nil {
@@ -364,7 +364,7 @@ func archiveView(projectID string, tasks []models.Task, trash bool, counts map[b
 		var templ_7745c5c3_Var15 string
 		templ_7745c5c3_Var15, templ_7745c5c3_Err = templruntime.NewAttributeExpression(label).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 106, Col: 29}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 107, Col: 29}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var15)
 		if templ_7745c5c3_Err != nil {
@@ -436,7 +436,7 @@ func archiveView(projectID string, tasks []models.Task, trash bool, counts map[b
 			var templ_7745c5c3_Var16 string
 			templ_7745c5c3_Var16, templ_7745c5c3_Err = templ.JoinStringErrs(label + " is empty")
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 140, Col: 27}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 141, Col: 27}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var16))
 			if templ_7745c5c3_Err != nil {
@@ -470,7 +470,7 @@ func archiveView(projectID string, tasks []models.Task, trash bool, counts map[b
 		var templ_7745c5c3_Var17 string
 		templ_7745c5c3_Var17, templ_7745c5c3_Err = templruntime.NewAttributeExpression(projectID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 166, Col: 59}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 167, Col: 59}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var17)
 		if templ_7745c5c3_Err != nil {
@@ -483,7 +483,7 @@ func archiveView(projectID string, tasks []models.Task, trash bool, counts map[b
 		var templ_7745c5c3_Var18 string
 		templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression(view).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 167, Col: 48}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 168, Col: 48}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var18)
 		if templ_7745c5c3_Err != nil {
@@ -536,7 +536,7 @@ func archiveHeading(label, key string) templ.Component {
 		var templ_7745c5c3_Var20 string
 		templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(key).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 180, Col: 19}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 181, Col: 19}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
 		if templ_7745c5c3_Err != nil {
@@ -549,7 +549,7 @@ func archiveHeading(label, key string) templ.Component {
 		var templ_7745c5c3_Var21 string
 		templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(key).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 181, Col: 39}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 182, Col: 39}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
 		if templ_7745c5c3_Err != nil {
@@ -562,7 +562,7 @@ func archiveHeading(label, key string) templ.Component {
 		var templ_7745c5c3_Var22 string
 		templ_7745c5c3_Var22, templ_7745c5c3_Err = templ.JoinStringErrs(label)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 182, Col: 10}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 183, Col: 10}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var22))
 		if templ_7745c5c3_Err != nil {
@@ -605,7 +605,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 		var templ_7745c5c3_Var24 string
 		templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(t.ID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 196, Col: 16}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 197, Col: 16}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
 		if templ_7745c5c3_Err != nil {
@@ -618,7 +618,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 		var templ_7745c5c3_Var25 string
 		templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(strconv.FormatInt(date.UnixMilli(), 10)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 197, Col: 53}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 198, Col: 53}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
 		if templ_7745c5c3_Err != nil {
@@ -636,7 +636,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 			var templ_7745c5c3_Var26 string
 			templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(t.TrashedAt.UTC().Format(time.RFC3339Nano)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 199, Col: 63}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 200, Col: 63}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
 			if templ_7745c5c3_Err != nil {
@@ -654,7 +654,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 		var templ_7745c5c3_Var27 string
 		templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(t.ID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 202, Col: 46}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 203, Col: 46}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
 		if templ_7745c5c3_Err != nil {
@@ -667,7 +667,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 		var templ_7745c5c3_Var28 string
 		templ_7745c5c3_Var28, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Select " + t.Title).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 202, Col: 81}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 203, Col: 81}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var28)
 		if templ_7745c5c3_Err != nil {
@@ -680,7 +680,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 		var templ_7745c5c3_Var29 string
 		templ_7745c5c3_Var29, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.URL(href)).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 203, Col: 31}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 204, Col: 31}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var29)
 		if templ_7745c5c3_Err != nil {
@@ -693,7 +693,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 		var templ_7745c5c3_Var30 string
 		templ_7745c5c3_Var30, templ_7745c5c3_Err = templruntime.NewAttributeExpression(href).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 203, Col: 47}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 204, Col: 47}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var30)
 		if templ_7745c5c3_Err != nil {
@@ -706,7 +706,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 		var templ_7745c5c3_Var31 string
 		templ_7745c5c3_Var31, templ_7745c5c3_Err = templ.JoinStringErrs(t.Title)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 203, Col: 104}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 204, Col: 104}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var31))
 		if templ_7745c5c3_Err != nil {
@@ -725,7 +725,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 			var templ_7745c5c3_Var32 string
 			templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(t.ProjectID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 206, Col: 63}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 207, Col: 63}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var32)
 			if templ_7745c5c3_Err != nil {
@@ -738,7 +738,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 			var templ_7745c5c3_Var33 string
 			templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(hint).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 206, Col: 87}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 207, Col: 87}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var33)
 			if templ_7745c5c3_Err != nil {
@@ -761,7 +761,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 			var templ_7745c5c3_Var34 string
 			templ_7745c5c3_Var34, templ_7745c5c3_Err = templ.JoinStringErrs(cmp.Or(name, "—"))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 206, Col: 171}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 207, Col: 171}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var34))
 			if templ_7745c5c3_Err != nil {
@@ -781,7 +781,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 			var templ_7745c5c3_Var35 string
 			templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(serverID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 210, Col: 50}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 211, Col: 50}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
 			if templ_7745c5c3_Err != nil {
@@ -794,7 +794,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 			var templ_7745c5c3_Var36 string
 			templ_7745c5c3_Var36, templ_7745c5c3_Err = templruntime.NewAttributeExpression(serverLabel).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 210, Col: 72}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 211, Col: 72}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var36)
 			if templ_7745c5c3_Err != nil {
@@ -807,7 +807,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 			var templ_7745c5c3_Var37 string
 			templ_7745c5c3_Var37, templ_7745c5c3_Err = templ.JoinStringErrs(serverLabel)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 210, Col: 108}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 211, Col: 108}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var37))
 			if templ_7745c5c3_Err != nil {
@@ -825,7 +825,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 		var templ_7745c5c3_Var38 string
 		templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(map[bool]string{true: "Deleted", false: "Archived"}[t.TrashedAt != nil]).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 212, Col: 106}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 213, Col: 106}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var38)
 		if templ_7745c5c3_Err != nil {
@@ -838,7 +838,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 		var templ_7745c5c3_Var39 string
 		templ_7745c5c3_Var39, templ_7745c5c3_Err = templruntime.NewAttributeExpression(date.Format(time.RFC1123)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 212, Col: 142}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 213, Col: 142}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var39)
 		if templ_7745c5c3_Err != nil {
@@ -851,7 +851,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 		var templ_7745c5c3_Var40 string
 		templ_7745c5c3_Var40, templ_7745c5c3_Err = templ.JoinStringErrs(date.Format("Jan 2, 2006"))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 212, Col: 173}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 213, Col: 173}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var40))
 		if templ_7745c5c3_Err != nil {
@@ -874,7 +874,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 				var templ_7745c5c3_Var41 string
 				templ_7745c5c3_Var41, templ_7745c5c3_Err = templruntime.NewAttributeExpression(strconv.FormatInt(deadline.UnixMilli(), 10)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 215, Col: 105}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 216, Col: 105}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var41)
 				if templ_7745c5c3_Err != nil {
@@ -887,7 +887,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 				var templ_7745c5c3_Var42 string
 				templ_7745c5c3_Var42, templ_7745c5c3_Err = templruntime.NewAttributeExpression(deadline.Format(time.RFC1123)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 215, Col: 145}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 216, Col: 145}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var42)
 				if templ_7745c5c3_Err != nil {
@@ -932,7 +932,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 			var templ_7745c5c3_Var45 string
 			templ_7745c5c3_Var45, templ_7745c5c3_Err = templ.JoinStringErrs(left)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 215, Col: 222}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 216, Col: 222}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var45))
 			if templ_7745c5c3_Err != nil {
@@ -950,7 +950,7 @@ func archiveRow(t models.Task, projectID, view string, now time.Time, hint strin
 		var templ_7745c5c3_Var46 string
 		templ_7745c5c3_Var46, templ_7745c5c3_Err = templruntime.NewAttributeExpression("More actions for " + t.Title).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 218, Col: 107}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 219, Col: 107}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var46)
 		if templ_7745c5c3_Err != nil {
@@ -1004,7 +1004,7 @@ func archiveToolbar(projectID string, trash bool) templ.Component {
 		var templ_7745c5c3_Var48 string
 		templ_7745c5c3_Var48, templ_7745c5c3_Err = templ.JoinStringErrs(map[bool]string{true: "Deleted", false: "Archived"}[trash])
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 241, Col: 87}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_archive.templ`, Line: 242, Col: 87}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var48))
 		if templ_7745c5c3_Err != nil {
@@ -1100,7 +1100,7 @@ func archiveScript() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "<script>\n\t(() => {\n\t\tconst shell = document.currentScript.closest('[data-archive-shell]');\n\t\tconst project = shell.dataset.archiveShell;\n\t\tconst other = shell.querySelector('template[data-other-view]').content;\n\t\tlet page = shell.querySelector('[data-task-archive]');\n\t\tlet refreshTimer, refreshPending = false;\n\t\tconst currentURL = () => page.querySelector('nav [aria-current]').href;\n\t\t// Keep the inactive table inert, including its form, selection and menu IDs.\n\t\tshell.showArchive = url => {\n\t\t\tif (url.pathname !== '/tasks/archive' || url.searchParams.get('project_id') !== project) return false;\n\t\t\tconst view = url.searchParams.get('view') === 'trash' ? 'trash' : 'archive';\n\t\t\tif (view === page.dataset.taskArchive) return true;\n\t\t\tconst next = other.firstElementChild;\n\t\t\tpage.querySelector('dialog[open]')?.close();\n\t\t\tpage.querySelector(':popover-open')?.hidePopover();\n\t\t\tpage.replaceWith(next);\n\t\t\tother.append(page);\n\t\t\tpage = next;\n\t\t\tif (!page.archiveControls) init(page);\n\t\t\telse page.archiveControls.filter();\n\t\t\twindow.syncOpenVibelyPageTitle?.(page);\n\t\t\tscheduleRefresh();\n\t\t\treturn true;\n\t\t};\n\t\t// The catalog may arrive before the fragment, or while either tab is inactive.\n\t\tfunction resolveProjects(event) {\n\t\t\tconst options = event?.detail?.options ?? document.getElementById('project-selector')?.options;\n\t\t\tif (!options) return;\n\t\t\tconst names = new Map(Array.from(options, option => [option.value, option.textContent]));\n\t\t\tfor (const view of [page,other.firstElementChild]) {\n\t\t\t\tlet changed = false;\n\t\t\t\tfor (const cell of view.querySelectorAll('[data-missing-project]')) {\n\t\t\t\t\tconst name = names.get(cell.dataset.archiveProjectId);\n\t\t\t\t\tif (!name) continue;\n\t\t\t\t\tcell.textContent = name;\n\t\t\t\t\tdelete cell.dataset.missingProject;\n\t\t\t\t\tchanged = true;\n\t\t\t\t}\n\t\t\t\tif (changed) view.archiveControls?.projectsChanged();\n\t\t\t}\n\t\t}\n\t\tif (page.querySelector('[data-missing-project]') || other.querySelector('[data-missing-project]')) {\n\t\t\tresolveProjects();\n\t\t\twindow.addEventListener('openvibely-project-catalog-updated',resolveProjects);\n\t\t}\n\t\tinit(page);\n\t\tconst dateTimer = setInterval(() => {\n\t\t\tif (!shell.isConnected) return clearInterval(dateTimer);\n\t\t\tpage.archiveControls.filter({keepSelection:true});\n\t\t}, 60000);\n\n\t\t// Refresh both views together without interrupting a selection or confirmation.\n\t\tfunction scheduleRefresh() {\n\t\t\tif (!refreshPending) return;\n\t\t\tclearTimeout(refreshTimer);\n\t\t\trefreshTimer = setTimeout(() => {\n\t\t\t\tif (!shell.isConnected || page.archiveControls.busy()) return;\n\t\t\t\trefreshPending = false;\n\t\t\t\thtmx.ajax('GET',currentURL(),{target:shell,swap:'outerHTML'});\n\t\t\t},350);\n\t\t}\n\t\tfunction invalidate(event) {\n\t\t\tconst data = event.detail;\n\t\t\tif (event.type === 'sse-task-event' && !['task_board_updated','task_deleted','task_category_changed'].includes(data.type)) return;\n\t\t\tif (data.project_id && !window.openVibelyProjectInScope(data.project_id,project)) return;\n\t\t\trefreshPending = true;\n\t\t\tscheduleRefresh();\n\t\t}\n\t\tshell.addEventListener('htmx:beforeSwap',event => {\n\t\t\tconst {target, requestConfig, xhr} = event.detail;\n\t\t\tif (target !== shell) return;\n\t\t\tconst refresh = requestConfig?.verb === 'get';\n\t\t\tconst view = refresh ? new URL(xhr.responseURL).searchParams.get('view') || 'archive' : requestConfig?.parameters?.view;\n\t\t\tif ((refresh && page.archiveControls.busy()) || (view && view !== page.dataset.taskArchive)) {\n\t\t\t\tevent.detail.shouldSwap = false;\n\t\t\t\trefreshPending = true;\n\t\t\t\tscheduleRefresh();\n\t\t\t}\n\t\t});\n\t\tfor (const event of ['toggle','close','focusout','change','input','click','keydown','htmx:afterRequest']) {\n\t\t\tshell.addEventListener(event,scheduleRefresh,true);\n\t\t}\n\t\twindow.addEventListener('sse-task-event',invalidate);\n\t\tdocument.body.addEventListener('taskUpdated',invalidate);\n\t\tshell.addEventListener('htmx:beforeCleanupElement',event => {\n\t\t\tif (event.detail.elt !== shell) return;\n\t\t\tclearTimeout(refreshTimer);\n\t\t\tclearInterval(dateTimer);\n\t\t\twindow.removeEventListener('openvibely-project-catalog-updated',resolveProjects);\n\t\t\twindow.removeEventListener('sse-task-event',invalidate);\n\t\t\tdocument.body.removeEventListener('taskUpdated',invalidate);\n\t\t});\n\n\t\tfunction init(page) {\n\t\t\t// A quick tab switch can detach the first table before HTMX settles.\n\t\t\twindow.htmx?.process(page);\n\t\t\tconst find = selector => page.querySelector(selector);\n\t\t\tconst trash = page.dataset.taskArchive === 'trash';\n\t\t\tconst search = find('[data-kanban-search-input]');\n\t\t\tconst panel = find('#archive-filters'), filters = find('[data-filters]');\n\t\t\tconst fields = Array.from(panel.querySelectorAll('select'));\n\t\t\tconst filtered = () => search.value.trim() || fields.some(field => field.value);\n\t\t\tconst day = 86400000;\n\t\t\tconst localDay = d => Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());\n\t\t\tconst body = find('tbody'), all = find('[data-check=all]');\n\t\t\tconst rows = Array.from(body.rows, row => {\n\t\t\t\tconst date = new Date(Number(row.dataset.date));\n\t\t\t\tconst cell = row.querySelector('[data-col=date]');\n\t\t\t\tcell.title = date.toLocaleString();\n\t\t\t\tconst expiry = row.querySelector('[data-expires]');\n\t\t\t\tconst expires = Number(expiry?.dataset.expires);\n\t\t\t\tif (expiry) expiry.title = new Date(expires).toLocaleString();\n\t\t\t\tconst server = row.querySelector('[data-col=server]');\n\t\t\t\tconst projectCell = row.querySelector('[data-col=project]');\n\t\t\t\treturn {row, check:row.querySelector('input'), task:row.querySelector('a').textContent,\n\t\t\t\t\tprojectCell, projectID:projectCell?.dataset.archiveProjectId,\n\t\t\t\t\tserver:server?.textContent, serverID:server?.dataset.serverId, date:+date, dateCell:cell, dateDay:localDay(date), expiry, expires};\n\t\t\t});\n\t\t\tconst filterValue = (item,key) => item[key+'ID'] ?? item[key];\n\t\t\tfunction projectLabels() {\n\t\t\t\tconst groups = new Map(), labels = new Map();\n\t\t\t\tfor (const {projectID,projectCell,server} of rows) {\n\t\t\t\t\tif (projectCell.hasAttribute('data-missing-project')) continue;\n\t\t\t\t\tconst name = projectCell.dataset.projectName ??= projectCell.textContent;\n\t\t\t\t\tif (!groups.has(name)) groups.set(name,new Map());\n\t\t\t\t\tgroups.get(name).set(projectID,{server,path:projectCell.dataset.pathHint});\n\t\t\t\t}\n\t\t\t\t// Only add a hint when distinct projects share a name in this tab.\n\t\t\t\tfor (const [name,group] of groups) {\n\t\t\t\t\tconst unique = key => new Set(Array.from(group.values(),p => p[key])).size === group.size;\n\t\t\t\t\tconst hint = group.size > 1 && ['server','path'].find(unique);\n\t\t\t\t\tfor (const [id,p] of group) {\n\t\t\t\t\t\tlet label = name;\n\t\t\t\t\t\tif (hint === 'server') label += ` · ${p.server}`;\n\t\t\t\t\t\telse if (group.size > 1) label += ` (${hint && p.path || id})`;\n\t\t\t\t\t\tlabels.set(id,label);\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t\tfor (const item of rows) {\n\t\t\t\t\titem.project = labels.get(item.projectID) || '';\n\t\t\t\t\tif (item.project && item.projectCell.textContent !== item.project) item.projectCell.textContent = item.project;\n\t\t\t\t}\n\t\t\t}\n\t\t\tfunction populate(field) {\n\t\t\t\tconst key = field.dataset.filter;\n\t\t\t\tif (key === 'project') projectLabels();\n\t\t\t\tconst previous = field.value;\n\t\t\t\tfield.options.length = 1;\n\t\t\t\tconst options = new Map(rows.filter(item => item[key]).map(item => [filterValue(item,key),item[key]]));\n\t\t\t\tfor (const [value,label] of [...options].sort((a,b)=>a[1].localeCompare(b[1]))) {\n\t\t\t\t\tfield.add(new Option(label,value));\n\t\t\t\t}\n\t\t\t\tfield.value = previous;\n\t\t\t}\n\t\t\tfor (const field of fields) {\n\t\t\t\tif (['project','server'].includes(field.dataset.filter)) populate(field);\n\t\t\t}\n\t\t\tfunction projectsChanged() {\n\t\t\t\tpopulate(find('#archive-project'));\n\t\t\t\tif (key === 'project') sort();\n\t\t\t\tfilter({keepSelection:true});\n\t\t\t}\n\t\t\tconst mobile = find('[data-mobile-sort]');\n\t\t\tconst menu = find('#archive-menu'), dialog = find('dialog');\n\t\t\tconst clear = find('[data-act=clear]'), purge = find('[data-act=purge]');\n\t\t\tlet key = 'date', desc = true, dateDesc = true, visible = rows, selected = [], menuRow, pending;\n\t\t\tconst headings = page.querySelectorAll('[data-sort]');\n\t\t\tfor (const button of headings) {\n\t\t\t\tconst label = button.textContent.trim();\n\t\t\t\tmobile.add(new Option(label+' ↑',button.dataset.sort));\n\t\t\t\tmobile.add(new Option(label+' ↓',button.dataset.sort+'-desc'));\n\t\t\t}\n\t\t\tfunction busy() {\n\t\t\t\treturn selected.length || filtered() || dialog.open || find(':popover-open, .htmx-request') || document.activeElement === search;\n\t\t\t}\n\t\t\tfunction grouped() { return key === 'server' || key === 'project'; }\n\t\t\tfunction sort() {\n\t\t\t\tif (menu.matches(':popover-open')) menu.hidePopover();\n\t\t\t\tif (key === 'date' || key === 'expires') dateDesc = desc;\n\t\t\t\tmobile.value = key+(desc ? '-desc' : '');\n\t\t\t\tfor (const button of headings) {\n\t\t\t\t\tconst col = button.dataset.sort, heading = button.parentElement;\n\t\t\t\t\tconst secondary = grouped() && col === 'date';\n\t\t\t\t\tconst down = secondary ? dateDesc : col === key ? desc : col === 'date';\n\t\t\t\t\tbutton.title = secondary ? 'Shift-click to reverse within groups' : 'Sort '+((col === key ? !desc : col === 'date') ? 'descending' : 'ascending');\n\t\t\t\t\tbutton.style.setProperty('--turn',down ? '0deg' : '180deg');\n\t\t\t\t\tbutton.querySelector('small').textContent = secondary ? '2' : grouped() && col === key ? '1' : '';\n\t\t\t\t\theading.toggleAttribute('data-secondary',secondary);\n\t\t\t\t\tif (col === key) heading.setAttribute('aria-sort',desc ? 'descending' : 'ascending');\n\t\t\t\t\telse heading.removeAttribute('aria-sort');\n\t\t\t\t}\n\t\t\t\trows.sort((a,b) => {\n\t\t\t\t\tconst primary = typeof a[key] === 'string' ? a[key].localeCompare(b[key]) : a[key]-b[key];\n\t\t\t\t\treturn primary ? (desc ? -primary : primary) : (dateDesc ? b.date-a.date : a.date-b.date);\n\t\t\t\t});\n\t\t\t\tbody.replaceChildren(...rows.map(item => item.row));\n\t\t\t}\n\t\t\tfunction selection() {\n\t\t\t\tselected = visible.filter(item => item.check.checked).map(item => item.row);\n\t\t\t\tconst n = selected.length;\n\t\t\t\tall.disabled = !visible.length;\n\t\t\t\tall.checked = n > 0 && n === visible.length;\n\t\t\t\tall.indeterminate = n > 0 && n < visible.length;\n\t\t\t\tclear.textContent = n + ' selected';\n\t\t\t\tclear.hidden = find('[data-act=restore]').hidden = !n;\n\t\t\t\tfilters.hidden = !!n;\n\t\t\t\tif (trash) {\n\t\t\t\t\tfind('.archive-retention').hidden = !!n;\n\t\t\t\t\tpurge.disabled = !n && (!rows.length || filtered());\n\t\t\t\t\tconst count = n || rows.length, noun = count === 1 ? 'task' : 'tasks';\n\t\t\t\t\tpurge.title = n ? `Delete ${n} selected ${noun} forever` : filtered() ? 'Clear search and filters to empty Trash' : `Empty Trash (${count} ${noun})`;\n\t\t\t\t\tpurge.setAttribute('aria-label',purge.title);\n\t\t\t\t} else {\n\t\t\t\t\tfind('[data-act=trash]').hidden = !n;\n\t\t\t\t}\n\t\t\t}\n\t\t\tfunction updateDates(item, today, now) {\n\t\t\t\tconst age = (today-item.dateDay)/day;\n\t\t\t\tconst label = age <= 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`;\n\t\t\t\tif (item.dateCell.textContent !== label) item.dateCell.textContent = label;\n\t\t\t\tif (!item.expiry) return;\n\t\t\t\tconst days = Math.ceil((item.expires-now)/day);\n\t\t\t\tconst left = days <= 0 ? 'Due now' : days === 1 ? '1 day' : `${days} days`;\n\t\t\t\tif (item.expiry.textContent !== left) item.expiry.textContent = left;\n\t\t\t\titem.expiry.classList.toggle('text-error',days <= 1);\n\t\t\t}\n\t\t\tfunction filter({keepSelection = false} = {}) {\n\t\t\t\tconst term = search.value.trim().toLowerCase();\n\t\t\t\tconst now = Date.now(), today = localDay(new Date(now));\n\t\t\t\tconst active = fields.filter(field => field.value);\n\t\t\t\tlet visibilityChanged = false;\n\t\t\t\tvisible = rows.filter(item => {\n\t\t\t\t\tupdateDates(item,today,now);\n\t\t\t\t\tconst hidden = !item.task.toLowerCase().includes(term) || !active.every(({dataset,value}) => {\n\t\t\t\t\t\tif (dataset.filter === 'expires') return item.expires-now <= Number(value)*day;\n\t\t\t\t\t\tif (dataset.filter !== 'date') return filterValue(item,dataset.filter) === value;\n\t\t\t\t\t\tif (value === 'today') return item.dateDay === today;\n\t\t\t\t\t\tconst days = Number(value);\n\t\t\t\t\t\treturn days < 0 ? now-item.date > -days*day : now-item.date <= days*day;\n\t\t\t\t\t});\n\t\t\t\t\tif (hidden !== item.row.hidden) {\n\t\t\t\t\t\tvisibilityChanged = true;\n\t\t\t\t\t\titem.row.hidden = hidden;\n\t\t\t\t\t}\n\t\t\t\t\tif (!keepSelection || hidden) item.check.checked = false;\n\t\t\t\t\treturn !hidden;\n\t\t\t\t});\n\t\t\t\tif (visibilityChanged && menu.matches(':popover-open')) menu.hidePopover();\n\t\t\t\tfind('[data-empty]').hidden = !!visible.length;\n\t\t\t\tfind('nav [aria-current] span').textContent = visible.length === rows.length ? rows.length : `${visible.length} of ${rows.length}`;\n\t\t\t\tfind('[data-kanban-search-status]').textContent = `${visible.length} matching tasks`;\n\t\t\t\tfilters.title = active.length ? `Filters (${active.length} active)` : 'Filters';\n\t\t\t\tfilters.setAttribute('aria-label',filters.title);\n\t\t\t\tfilters.classList.toggle('btn-active',!!active.length);\n\t\t\t\tfind('[data-reset-filters]').hidden = !active.length;\n\t\t\t\tselection();\n\t\t\t}\n\t\t\tfunction position(popover,x,y) {\n\t\t\t\tpopover.style.left = Math.max(8,Math.min(x,innerWidth-popover.offsetWidth-8))+'px';\n\t\t\t\tpopover.style.top = Math.max(8,Math.min(y,innerHeight-popover.offsetHeight-8))+'px';\n\t\t\t}\n\t\t\tfunction showMenu(row,point) {\n\t\t\t\tmenuRow = row;\n\t\t\t\tconst button = row.querySelector('[data-more]');\n\t\t\t\tconst rect = button.getBoundingClientRect();\n\t\t\t\tbutton.setAttribute('aria-expanded','true');\n\t\t\t\tmenu.showPopover();\n\t\t\t\tposition(menu,point?.clientX ?? rect.right-menu.offsetWidth,point?.clientY ?? rect.bottom);\n\t\t\t\tmenu.querySelector('button').focus({preventScroll:true});\n\t\t\t}\n\t\t\tmenu.onbeforetoggle = event => {\n\t\t\t\tif (event.newState === 'closed') menuRow.querySelector('[data-more]').setAttribute('aria-expanded','false');\n\t\t\t};\n\t\t\tbody.oncontextmenu = event => {\n\t\t\t\tconst row = event.target.closest('tr');\n\t\t\t\tif (!row || event.target.closest('a')) return;\n\t\t\t\tevent.preventDefault();\n\t\t\t\tif (menu.matches(':popover-open')) menu.hidePopover();\n\t\t\t\tshowMenu(row,event);\n\t\t\t};\n\t\t\tfind('.archive-records').onscroll = () => menu.hidePopover();\n\t\t\tconst filterMenu = window.ovMenuController.create({\n\t\t\t\ttrigger: filters,\n\t\t\t\tpanels: [panel],\n\t\t\t\tisOpen: () => panel.matches(':popover-open'),\n\t\t\t\topen: () => {\n\t\t\t\t\tpanel.showPopover();\n\t\t\t\t\tconst rect = filters.getBoundingClientRect();\n\t\t\t\t\tposition(panel,rect.right-panel.offsetWidth,rect.bottom+6);\n\t\t\t\t},\n\t\t\t\tclose: () => panel.hidePopover(),\n\t\t\t});\n\t\t\tfilters.onclick = event => filterMenu.toggle(event);\n\t\t\tpanel.onchange = filter;\n\t\t\tfind('[data-reset-filters]').onclick = () => {\n\t\t\t\tfor (const field of fields) field.value = '';\n\t\t\t\tfilterMenu.close(true);\n\t\t\t\tfilter();\n\t\t\t};\n\t\t\tconst form = find('[data-archive-request]');\n\t\t\tform.addEventListener('htmx:responseError',event => {\n\t\t\t\tif (event.detail.xhr.status !== 409) return;\n\t\t\t\twindow.showToast?.('Tasks changed. Review the refreshed list before trying again.', 'failed');\n\t\t\t\tsearch.value = '';\n\t\t\t\tfor (const field of fields) field.value = '';\n\t\t\t\tfilter();\n\t\t\t\trefreshPending = true;\n\t\t\t\tscheduleRefresh();\n\t\t\t});\n\t\t\tfunction field(name,value) {\n\t\t\t\tconst input = document.createElement('input');\n\t\t\t\tinput.type = 'hidden';\n\t\t\t\tinput.name = name;\n\t\t\t\tinput.value = value;\n\t\t\t\treturn input;\n\t\t\t}\n\t\t\tfunction request(action,targets) {\n\t\t\t\t// Bind confirmation to the exact trip to Trash shown in this tab.\n\t\t\t\tconst values = form.querySelector('div');\n\t\t\t\tvalues.replaceChildren();\n\t\t\t\tfor (const {dataset} of targets) {\n\t\t\t\t\tvalues.append(field('task_id',dataset.id));\n\t\t\t\t\tif (action === 'purge') values.append(field('trashed_at_'+dataset.id,dataset.trashedAt));\n\t\t\t\t}\n\t\t\t\tform.querySelector(`[hx-post$=\"/${action}\"]`).click();\n\t\t\t}\n\t\t\tfunction act(action,targets) {\n\t\t\t\tif (action === 'clear') return filter();\n\t\t\t\tconst empty = action === 'purge' && !targets.length;\n\t\t\t\tif (empty && !filtered()) targets = rows.map(item => item.row);\n\t\t\t\tif (!targets.length) return;\n\t\t\t\tif (action !== 'purge') return request(action,targets);\n\t\t\t\tpending = targets;\n\t\t\t\tconst count = targets.length + (targets.length === 1 ? ' task' : ' tasks');\n\t\t\t\tdialog.querySelector('h3').textContent = empty ? 'Empty Trash?' : `Delete ${count} forever?`;\n\t\t\t\tdialog.querySelector('p').textContent = `This permanently deletes ${count} and their history. This cannot be undone.`;\n\t\t\t\tdialog.showModal();\n\t\t\t}\n\t\t\tfind('[data-confirm-purge]').onclick = () => {\n\t\t\t\tdialog.close();\n\t\t\t\trequest('purge',pending);\n\t\t\t};\n\t\t\tpage.addEventListener('click',event => {\n\t\t\t\tconst button = event.target.closest('button');\n\t\t\t\tif (button?.hasAttribute('data-kanban-search-clear')) setTimeout(filter);\n\t\t\t\tif (button?.hasAttribute('data-more')) return showMenu(button.closest('tr'));\n\t\t\t\tif (button?.dataset.rowAction) {\n\t\t\t\t\tmenu.hidePopover();\n\t\t\t\t\treturn act(button.dataset.rowAction,[menuRow]);\n\t\t\t\t}\n\t\t\t\tif (button?.dataset.act) return act(button.dataset.act,selected);\n\t\t\t\tif (button?.dataset.sort) {\n\t\t\t\t\tconst col = button.dataset.sort;\n\t\t\t\t\tif (event.shiftKey && col === 'date' && grouped()) dateDesc = !dateDesc;\n\t\t\t\t\telse {\n\t\t\t\t\t\tdesc = key === col ? !desc : col === 'date';\n\t\t\t\t\t\tkey = col;\n\t\t\t\t\t}\n\t\t\t\t\treturn sort();\n\t\t\t\t}\n\t\t\t\tif (!event.target.closest('a,button,input')) event.target.closest('tr[data-id]')?.querySelector('a').click();\n\t\t\t});\n\t\t\tsearch.oninput = filter;\n\t\t\tmobile.onchange = () => { key = mobile.value.split('-')[0]; desc = mobile.value.endsWith('-desc'); sort(); };\n\t\t\tpage.addEventListener('change',event => {\n\t\t\t\tif (!event.target.hasAttribute('data-check')) return;\n\t\t\t\tif (event.target === all) for (const item of visible) item.check.checked = all.checked;\n\t\t\t\tselection();\n\t\t\t});\n\t\t\tpage.addEventListener('keydown',event => {\n\t\t\t\tif (event.key !== 'Escape' || dialog.open || find(':popover-open')) return;\n\t\t\t\tif (event.target === search) setTimeout(filter);\n\t\t\t\telse if (selected.length) filter();\n\t\t\t});\n\t\t\tsort();\n\t\t\tfilter();\n\t\t\tpage.archiveControls = {busy, filter, projectsChanged};\n\t\t}\n\t})();\n\t</script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, "<script>\n\t(() => {\n\t\tconst shell = document.currentScript.closest('[data-archive-shell]');\n\t\tconst project = shell.dataset.archiveShell;\n\t\tconst other = shell.querySelector('template[data-other-view]').content;\n\t\tlet page = shell.querySelector('[data-task-archive]');\n\t\tlet refreshTimer, refreshPending = false;\n\t\tconst currentURL = () => page.querySelector('nav [aria-current]').href;\n\t\t// Keep the inactive table inert, including its form, selection and menu IDs.\n\t\tshell.showArchive = url => {\n\t\t\tif (url.pathname !== '/tasks/archive' || url.searchParams.get('project_id') !== project) return false;\n\t\t\tconst view = url.searchParams.get('view') === 'trash' ? 'trash' : 'archive';\n\t\t\tif (view === page.dataset.taskArchive) return true;\n\t\t\tconst next = other.firstElementChild;\n\t\t\tpage.querySelector('dialog[open]')?.close();\n\t\t\tpage.querySelector(':popover-open')?.hidePopover();\n\t\t\tpage.replaceWith(next);\n\t\t\tother.append(page);\n\t\t\tpage = next;\n\t\t\twindow.openVibelySyncProjectLinks?.(page);\n\t\t\tif (!page.archiveControls) init(page);\n\t\t\telse page.archiveControls.filter();\n\t\t\twindow.syncOpenVibelyPageTitle?.(page);\n\t\t\tscheduleRefresh();\n\t\t\treturn true;\n\t\t};\n\t\t// The catalog may arrive before the fragment, or while either tab is inactive.\n\t\tfunction resolveProjects(event) {\n\t\t\tconst options = event?.detail?.options ?? document.getElementById('project-selector')?.options;\n\t\t\tif (!options) return;\n\t\t\tconst names = new Map(Array.from(options, option => [option.value, option.textContent]));\n\t\t\tfor (const view of [page,other.firstElementChild]) {\n\t\t\t\tlet changed = false;\n\t\t\t\tfor (const cell of view.querySelectorAll('[data-missing-project]')) {\n\t\t\t\t\tconst name = names.get(cell.dataset.archiveProjectId);\n\t\t\t\t\tif (!name) continue;\n\t\t\t\t\tcell.textContent = name;\n\t\t\t\t\tdelete cell.dataset.missingProject;\n\t\t\t\t\tchanged = true;\n\t\t\t\t}\n\t\t\t\tif (changed) view.archiveControls?.projectsChanged();\n\t\t\t}\n\t\t}\n\t\tif (page.querySelector('[data-missing-project]') || other.querySelector('[data-missing-project]')) {\n\t\t\tresolveProjects();\n\t\t\twindow.addEventListener('openvibely-project-catalog-updated',resolveProjects);\n\t\t}\n\t\twindow.openVibelySyncProjectLinks?.(page);\n\t\tinit(page);\n\t\tconst dateTimer = setInterval(() => {\n\t\t\tif (!shell.isConnected) return clearInterval(dateTimer);\n\t\t\tpage.archiveControls.filter({keepSelection:true});\n\t\t}, 60000);\n\n\t\t// Refresh both views together without interrupting a selection or confirmation.\n\t\tfunction scheduleRefresh() {\n\t\t\tif (!refreshPending) return;\n\t\t\tclearTimeout(refreshTimer);\n\t\t\trefreshTimer = setTimeout(() => {\n\t\t\t\tif (!shell.isConnected || page.archiveControls.busy()) return;\n\t\t\t\trefreshPending = false;\n\t\t\t\thtmx.ajax('GET',currentURL(),{target:shell,swap:'outerHTML'});\n\t\t\t},350);\n\t\t}\n\t\tfunction invalidate(event) {\n\t\t\tconst data = event.detail;\n\t\t\tif (event.type === 'sse-task-event' && !['task_board_updated','task_deleted','task_category_changed'].includes(data.type)) return;\n\t\t\tif (data.project_id && !window.openVibelyProjectInScope(data.project_id,project)) return;\n\t\t\trefreshPending = true;\n\t\t\tscheduleRefresh();\n\t\t}\n\t\tshell.addEventListener('htmx:beforeSwap',event => {\n\t\t\tconst {target, requestConfig, xhr} = event.detail;\n\t\t\tif (target !== shell) return;\n\t\t\tconst refresh = requestConfig?.verb === 'get';\n\t\t\tconst view = refresh ? new URL(xhr.responseURL).searchParams.get('view') || 'archive' : requestConfig?.parameters?.view;\n\t\t\tif ((refresh && page.archiveControls.busy()) || (view && view !== page.dataset.taskArchive)) {\n\t\t\t\tevent.detail.shouldSwap = false;\n\t\t\t\trefreshPending = true;\n\t\t\t\tscheduleRefresh();\n\t\t\t}\n\t\t});\n\t\tfor (const event of ['toggle','close','focusout','change','input','click','keydown','htmx:afterRequest']) {\n\t\t\tshell.addEventListener(event,scheduleRefresh,true);\n\t\t}\n\t\twindow.addEventListener('sse-task-event',invalidate);\n\t\tdocument.body.addEventListener('taskUpdated',invalidate);\n\t\tshell.addEventListener('htmx:beforeCleanupElement',event => {\n\t\t\tif (event.detail.elt !== shell) return;\n\t\t\tclearTimeout(refreshTimer);\n\t\t\tclearInterval(dateTimer);\n\t\t\twindow.removeEventListener('openvibely-project-catalog-updated',resolveProjects);\n\t\t\twindow.removeEventListener('sse-task-event',invalidate);\n\t\t\tdocument.body.removeEventListener('taskUpdated',invalidate);\n\t\t});\n\n\t\tfunction init(page) {\n\t\t\t// A quick tab switch can detach the first table before HTMX settles.\n\t\t\twindow.htmx?.process(page);\n\t\t\tconst find = selector => page.querySelector(selector);\n\t\t\tconst trash = page.dataset.taskArchive === 'trash';\n\t\t\tconst search = find('[data-kanban-search-input]');\n\t\t\tconst panel = find('#archive-filters'), filters = find('[data-filters]');\n\t\t\tconst fields = Array.from(panel.querySelectorAll('select'));\n\t\t\tconst filtered = () => search.value.trim() || fields.some(field => field.value);\n\t\t\tconst day = 86400000;\n\t\t\tconst localDay = d => Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());\n\t\t\tconst body = find('tbody'), all = find('[data-check=all]');\n\t\t\tconst rows = Array.from(body.rows, row => {\n\t\t\t\tconst date = new Date(Number(row.dataset.date));\n\t\t\t\tconst cell = row.querySelector('[data-col=date]');\n\t\t\t\tcell.title = date.toLocaleString();\n\t\t\t\tconst expiry = row.querySelector('[data-expires]');\n\t\t\t\tconst expires = Number(expiry?.dataset.expires);\n\t\t\t\tif (expiry) expiry.title = new Date(expires).toLocaleString();\n\t\t\t\tconst server = row.querySelector('[data-col=server]');\n\t\t\t\tconst projectCell = row.querySelector('[data-col=project]');\n\t\t\t\treturn {row, check:row.querySelector('input'), task:row.querySelector('a').textContent,\n\t\t\t\t\tprojectCell, projectID:projectCell?.dataset.archiveProjectId,\n\t\t\t\t\tserver:server?.textContent, serverID:server?.dataset.serverId, date:+date, dateCell:cell, dateDay:localDay(date), expiry, expires};\n\t\t\t});\n\t\t\tconst filterValue = (item,key) => item[key+'ID'] ?? item[key];\n\t\t\tfunction projectLabels() {\n\t\t\t\tconst groups = new Map(), labels = new Map();\n\t\t\t\tfor (const {projectID,projectCell,server} of rows) {\n\t\t\t\t\tif (projectCell.hasAttribute('data-missing-project')) continue;\n\t\t\t\t\tconst name = projectCell.dataset.projectName ??= projectCell.textContent;\n\t\t\t\t\tif (!groups.has(name)) groups.set(name,new Map());\n\t\t\t\t\tgroups.get(name).set(projectID,{server,path:projectCell.dataset.pathHint});\n\t\t\t\t}\n\t\t\t\t// Only add a hint when distinct projects share a name in this tab.\n\t\t\t\tfor (const [name,group] of groups) {\n\t\t\t\t\tconst unique = key => new Set(Array.from(group.values(),p => p[key])).size === group.size;\n\t\t\t\t\tconst hint = group.size > 1 && ['server','path'].find(unique);\n\t\t\t\t\tfor (const [id,p] of group) {\n\t\t\t\t\t\tlet label = name;\n\t\t\t\t\t\tif (hint === 'server') label += ` · ${p.server}`;\n\t\t\t\t\t\telse if (group.size > 1) label += ` (${hint && p.path || id})`;\n\t\t\t\t\t\tlabels.set(id,label);\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t\tfor (const item of rows) {\n\t\t\t\t\titem.project = labels.get(item.projectID) || '';\n\t\t\t\t\tif (item.project && item.projectCell.textContent !== item.project) item.projectCell.textContent = item.project;\n\t\t\t\t}\n\t\t\t}\n\t\t\tfunction populate(field) {\n\t\t\t\tconst key = field.dataset.filter;\n\t\t\t\tif (key === 'project') projectLabels();\n\t\t\t\tconst previous = field.value;\n\t\t\t\tfield.options.length = 1;\n\t\t\t\tconst options = new Map(rows.filter(item => item[key]).map(item => [filterValue(item,key),item[key]]));\n\t\t\t\tfor (const [value,label] of [...options].sort((a,b)=>a[1].localeCompare(b[1]))) {\n\t\t\t\t\tfield.add(new Option(label,value));\n\t\t\t\t}\n\t\t\t\tfield.value = previous;\n\t\t\t}\n\t\t\tfor (const field of fields) {\n\t\t\t\tif (['project','server'].includes(field.dataset.filter)) populate(field);\n\t\t\t}\n\t\t\tfunction projectsChanged() {\n\t\t\t\tpopulate(find('#archive-project'));\n\t\t\t\tif (key === 'project') sort();\n\t\t\t\tfilter({keepSelection:true});\n\t\t\t}\n\t\t\tconst mobile = find('[data-mobile-sort]');\n\t\t\tconst menu = find('#archive-menu'), dialog = find('dialog');\n\t\t\tconst clear = find('[data-act=clear]'), purge = find('[data-act=purge]');\n\t\t\tlet key = 'date', desc = true, dateDesc = true, visible = rows, selected = [], menuRow, pending;\n\t\t\tconst headings = page.querySelectorAll('[data-sort]');\n\t\t\tfor (const button of headings) {\n\t\t\t\tconst label = button.textContent.trim();\n\t\t\t\tmobile.add(new Option(label+' ↑',button.dataset.sort));\n\t\t\t\tmobile.add(new Option(label+' ↓',button.dataset.sort+'-desc'));\n\t\t\t}\n\t\t\tfunction busy() {\n\t\t\t\treturn selected.length || filtered() || dialog.open || find(':popover-open, .htmx-request') || document.activeElement === search;\n\t\t\t}\n\t\t\tfunction grouped() { return key === 'server' || key === 'project'; }\n\t\t\tfunction sort() {\n\t\t\t\tif (menu.matches(':popover-open')) menu.hidePopover();\n\t\t\t\tif (key === 'date' || key === 'expires') dateDesc = desc;\n\t\t\t\tmobile.value = key+(desc ? '-desc' : '');\n\t\t\t\tfor (const button of headings) {\n\t\t\t\t\tconst col = button.dataset.sort, heading = button.parentElement;\n\t\t\t\t\tconst secondary = grouped() && col === 'date';\n\t\t\t\t\tconst down = secondary ? dateDesc : col === key ? desc : col === 'date';\n\t\t\t\t\tbutton.title = secondary ? 'Shift-click to reverse within groups' : 'Sort '+((col === key ? !desc : col === 'date') ? 'descending' : 'ascending');\n\t\t\t\t\tbutton.style.setProperty('--turn',down ? '0deg' : '180deg');\n\t\t\t\t\tbutton.querySelector('small').textContent = secondary ? '2' : grouped() && col === key ? '1' : '';\n\t\t\t\t\theading.toggleAttribute('data-secondary',secondary);\n\t\t\t\t\tif (col === key) heading.setAttribute('aria-sort',desc ? 'descending' : 'ascending');\n\t\t\t\t\telse heading.removeAttribute('aria-sort');\n\t\t\t\t}\n\t\t\t\trows.sort((a,b) => {\n\t\t\t\t\tconst primary = typeof a[key] === 'string' ? a[key].localeCompare(b[key]) : a[key]-b[key];\n\t\t\t\t\treturn primary ? (desc ? -primary : primary) : (dateDesc ? b.date-a.date : a.date-b.date);\n\t\t\t\t});\n\t\t\t\tbody.replaceChildren(...rows.map(item => item.row));\n\t\t\t}\n\t\t\tfunction selection() {\n\t\t\t\tselected = visible.filter(item => item.check.checked).map(item => item.row);\n\t\t\t\tconst n = selected.length;\n\t\t\t\tall.disabled = !visible.length;\n\t\t\t\tall.checked = n > 0 && n === visible.length;\n\t\t\t\tall.indeterminate = n > 0 && n < visible.length;\n\t\t\t\tclear.textContent = n + ' selected';\n\t\t\t\tclear.hidden = find('[data-act=restore]').hidden = !n;\n\t\t\t\tfilters.hidden = !!n;\n\t\t\t\tif (trash) {\n\t\t\t\t\tfind('.archive-retention').hidden = !!n;\n\t\t\t\t\tpurge.disabled = !n && (!rows.length || filtered());\n\t\t\t\t\tconst count = n || rows.length, noun = count === 1 ? 'task' : 'tasks';\n\t\t\t\t\tpurge.title = n ? `Delete ${n} selected ${noun} forever` : filtered() ? 'Clear search and filters to empty Trash' : `Empty Trash (${count} ${noun})`;\n\t\t\t\t\tpurge.setAttribute('aria-label',purge.title);\n\t\t\t\t} else {\n\t\t\t\t\tfind('[data-act=trash]').hidden = !n;\n\t\t\t\t}\n\t\t\t}\n\t\t\tfunction updateDates(item, today, now) {\n\t\t\t\tconst age = (today-item.dateDay)/day;\n\t\t\t\tconst label = age <= 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`;\n\t\t\t\tif (item.dateCell.textContent !== label) item.dateCell.textContent = label;\n\t\t\t\tif (!item.expiry) return;\n\t\t\t\tconst days = Math.ceil((item.expires-now)/day);\n\t\t\t\tconst left = days <= 0 ? 'Due now' : days === 1 ? '1 day' : `${days} days`;\n\t\t\t\tif (item.expiry.textContent !== left) item.expiry.textContent = left;\n\t\t\t\titem.expiry.classList.toggle('text-error',days <= 1);\n\t\t\t}\n\t\t\tfunction filter({keepSelection = false} = {}) {\n\t\t\t\tconst term = search.value.trim().toLowerCase();\n\t\t\t\tconst now = Date.now(), today = localDay(new Date(now));\n\t\t\t\tconst active = fields.filter(field => field.value);\n\t\t\t\tlet visibilityChanged = false;\n\t\t\t\tvisible = rows.filter(item => {\n\t\t\t\t\tupdateDates(item,today,now);\n\t\t\t\t\tconst hidden = !item.task.toLowerCase().includes(term) || !active.every(({dataset,value}) => {\n\t\t\t\t\t\tif (dataset.filter === 'expires') return item.expires-now <= Number(value)*day;\n\t\t\t\t\t\tif (dataset.filter !== 'date') return filterValue(item,dataset.filter) === value;\n\t\t\t\t\t\tif (value === 'today') return item.dateDay === today;\n\t\t\t\t\t\tconst days = Number(value);\n\t\t\t\t\t\treturn days < 0 ? now-item.date > -days*day : now-item.date <= days*day;\n\t\t\t\t\t});\n\t\t\t\t\tif (hidden !== item.row.hidden) {\n\t\t\t\t\t\tvisibilityChanged = true;\n\t\t\t\t\t\titem.row.hidden = hidden;\n\t\t\t\t\t}\n\t\t\t\t\tif (!keepSelection || hidden) item.check.checked = false;\n\t\t\t\t\treturn !hidden;\n\t\t\t\t});\n\t\t\t\tif (visibilityChanged && menu.matches(':popover-open')) menu.hidePopover();\n\t\t\t\tfind('[data-empty]').hidden = !!visible.length;\n\t\t\t\tfind('nav [aria-current] span').textContent = visible.length === rows.length ? rows.length : `${visible.length} of ${rows.length}`;\n\t\t\t\tfind('[data-kanban-search-status]').textContent = `${visible.length} matching tasks`;\n\t\t\t\tfilters.title = active.length ? `Filters (${active.length} active)` : 'Filters';\n\t\t\t\tfilters.setAttribute('aria-label',filters.title);\n\t\t\t\tfilters.classList.toggle('btn-active',!!active.length);\n\t\t\t\tfind('[data-reset-filters]').hidden = !active.length;\n\t\t\t\tselection();\n\t\t\t}\n\t\t\tfunction position(popover,x,y) {\n\t\t\t\tpopover.style.left = Math.max(8,Math.min(x,innerWidth-popover.offsetWidth-8))+'px';\n\t\t\t\tpopover.style.top = Math.max(8,Math.min(y,innerHeight-popover.offsetHeight-8))+'px';\n\t\t\t}\n\t\t\tfunction showMenu(row,point) {\n\t\t\t\tmenuRow = row;\n\t\t\t\tconst button = row.querySelector('[data-more]');\n\t\t\t\tconst rect = button.getBoundingClientRect();\n\t\t\t\tbutton.setAttribute('aria-expanded','true');\n\t\t\t\tmenu.showPopover();\n\t\t\t\tposition(menu,point?.clientX ?? rect.right-menu.offsetWidth,point?.clientY ?? rect.bottom);\n\t\t\t\tmenu.querySelector('button').focus({preventScroll:true});\n\t\t\t}\n\t\t\tmenu.onbeforetoggle = event => {\n\t\t\t\tif (event.newState === 'closed') menuRow.querySelector('[data-more]').setAttribute('aria-expanded','false');\n\t\t\t};\n\t\t\tbody.oncontextmenu = event => {\n\t\t\t\tconst row = event.target.closest('tr');\n\t\t\t\tif (!row || event.target.closest('a')) return;\n\t\t\t\tevent.preventDefault();\n\t\t\t\tif (menu.matches(':popover-open')) menu.hidePopover();\n\t\t\t\tshowMenu(row,event);\n\t\t\t};\n\t\t\tfind('.archive-records').onscroll = () => menu.hidePopover();\n\t\t\tconst filterMenu = window.ovMenuController.create({\n\t\t\t\ttrigger: filters,\n\t\t\t\tpanels: [panel],\n\t\t\t\tisOpen: () => panel.matches(':popover-open'),\n\t\t\t\topen: () => {\n\t\t\t\t\tpanel.showPopover();\n\t\t\t\t\tconst rect = filters.getBoundingClientRect();\n\t\t\t\t\tposition(panel,rect.right-panel.offsetWidth,rect.bottom+6);\n\t\t\t\t},\n\t\t\t\tclose: () => panel.hidePopover(),\n\t\t\t});\n\t\t\tfilters.onclick = event => filterMenu.toggle(event);\n\t\t\tpanel.onchange = filter;\n\t\t\tfind('[data-reset-filters]').onclick = () => {\n\t\t\t\tfor (const field of fields) field.value = '';\n\t\t\t\tfilterMenu.close(true);\n\t\t\t\tfilter();\n\t\t\t};\n\t\t\tconst form = find('[data-archive-request]');\n\t\t\tform.addEventListener('htmx:responseError',event => {\n\t\t\t\tif (event.detail.xhr.status !== 409) return;\n\t\t\t\twindow.showToast?.('Tasks changed. Review the refreshed list before trying again.', 'failed');\n\t\t\t\tsearch.value = '';\n\t\t\t\tfor (const field of fields) field.value = '';\n\t\t\t\tfilter();\n\t\t\t\trefreshPending = true;\n\t\t\t\tscheduleRefresh();\n\t\t\t});\n\t\t\tfunction field(name,value) {\n\t\t\t\tconst input = document.createElement('input');\n\t\t\t\tinput.type = 'hidden';\n\t\t\t\tinput.name = name;\n\t\t\t\tinput.value = value;\n\t\t\t\treturn input;\n\t\t\t}\n\t\t\tfunction request(action,targets) {\n\t\t\t\t// Bind confirmation to the exact trip to Trash shown in this tab.\n\t\t\t\tconst values = form.querySelector('div');\n\t\t\t\tvalues.replaceChildren();\n\t\t\t\tfor (const {dataset} of targets) {\n\t\t\t\t\tvalues.append(field('task_id',dataset.id));\n\t\t\t\t\tif (action === 'purge') values.append(field('trashed_at_'+dataset.id,dataset.trashedAt));\n\t\t\t\t}\n\t\t\t\tform.querySelector(`[hx-post$=\"/${action}\"]`).click();\n\t\t\t}\n\t\t\tfunction act(action,targets) {\n\t\t\t\tif (action === 'clear') return filter();\n\t\t\t\tconst empty = action === 'purge' && !targets.length;\n\t\t\t\tif (empty && !filtered()) targets = rows.map(item => item.row);\n\t\t\t\tif (!targets.length) return;\n\t\t\t\tif (action !== 'purge') return request(action,targets);\n\t\t\t\tpending = targets;\n\t\t\t\tconst count = targets.length + (targets.length === 1 ? ' task' : ' tasks');\n\t\t\t\tdialog.querySelector('h3').textContent = empty ? 'Empty Trash?' : `Delete ${count} forever?`;\n\t\t\t\tdialog.querySelector('p').textContent = `This permanently deletes ${count} and their history. This cannot be undone.`;\n\t\t\t\tdialog.showModal();\n\t\t\t}\n\t\t\tfind('[data-confirm-purge]').onclick = () => {\n\t\t\t\tdialog.close();\n\t\t\t\trequest('purge',pending);\n\t\t\t};\n\t\t\tpage.addEventListener('click',event => {\n\t\t\t\tconst button = event.target.closest('button');\n\t\t\t\tif (button?.hasAttribute('data-kanban-search-clear')) setTimeout(filter);\n\t\t\t\tif (button?.hasAttribute('data-more')) return showMenu(button.closest('tr'));\n\t\t\t\tif (button?.dataset.rowAction) {\n\t\t\t\t\tmenu.hidePopover();\n\t\t\t\t\treturn act(button.dataset.rowAction,[menuRow]);\n\t\t\t\t}\n\t\t\t\tif (button?.dataset.act) return act(button.dataset.act,selected);\n\t\t\t\tif (button?.dataset.sort) {\n\t\t\t\t\tconst col = button.dataset.sort;\n\t\t\t\t\tif (event.shiftKey && col === 'date' && grouped()) dateDesc = !dateDesc;\n\t\t\t\t\telse {\n\t\t\t\t\t\tdesc = key === col ? !desc : col === 'date';\n\t\t\t\t\t\tkey = col;\n\t\t\t\t\t}\n\t\t\t\t\treturn sort();\n\t\t\t\t}\n\t\t\t\tif (!event.target.closest('a,button,input')) event.target.closest('tr[data-id]')?.querySelector('a').click();\n\t\t\t});\n\t\t\tsearch.oninput = filter;\n\t\t\tmobile.onchange = () => { key = mobile.value.split('-')[0]; desc = mobile.value.endsWith('-desc'); sort(); };\n\t\t\tpage.addEventListener('change',event => {\n\t\t\t\tif (!event.target.hasAttribute('data-check')) return;\n\t\t\t\tif (event.target === all) for (const item of visible) item.check.checked = all.checked;\n\t\t\t\tselection();\n\t\t\t});\n\t\t\tpage.addEventListener('keydown',event => {\n\t\t\t\tif (event.key !== 'Escape' || dialog.open || find(':popover-open')) return;\n\t\t\t\tif (event.target === search) setTimeout(filter);\n\t\t\t\telse if (selected.length) filter();\n\t\t\t});\n\t\t\tsort();\n\t\t\tfilter();\n\t\t\tpage.archiveControls = {busy, filter, projectsChanged};\n\t\t}\n\t})();\n\t</script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

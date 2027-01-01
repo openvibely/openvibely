@@ -75,7 +75,7 @@ templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[
 	<div data-task-archive={ view } class="flex flex-col h-full min-h-0 overflow-hidden">
 		@layout.PageTitle(label)
 		<div data-page-header class="tasks-page-header flex items-center gap-2 flex-shrink-0 min-w-0">
-			<a href={ templ.URL(boardURL) } hx-get={ boardURL } hx-target="#main-content" hx-push-url="true" class="text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0">Tasks</a>
+			<a data-workspace-list-return href={ templ.URL(boardURL) } hx-get={ boardURL } hx-target="#main-content" hx-push-url="true" class="text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0">Tasks</a>
 			<span class="text-2xl text-base-content/30 flex-shrink-0">/</span>
 			<h2 aria-current="page" class="min-w-0 truncate text-2xl font-bold">{ label }</h2>
 			<div class="icon-action-group flex-1 min-w-0 justify-end">@taskSearch(view)</div>
@@ -86,6 +86,7 @@ templ archiveView(projectID string, tasks []models.Task, trash bool, counts map[
 					for _, tab := range []string{"Archive", "Trash"} {
 						{{ href := taskArchiveURL(projectID, tab == "Trash") }}
 						<a
+							data-workspace-list-return
 							href={ templ.URL(href) }
 							hx-get={ href }
 							hx-target="#main-content"
@@ -366,6 +367,7 @@ templ archiveScript() {
 			page.replaceWith(next);
 			other.append(page);
 			page = next;
+			window.openVibelySyncProjectLinks?.(page);
 			if (!page.archiveControls) init(page);
 			else page.archiveControls.filter();
 			window.syncOpenVibelyPageTitle?.(page);
@@ -393,6 +395,7 @@ templ archiveScript() {
 			resolveProjects();
 			window.addEventListener('openvibely-project-catalog-updated',resolveProjects);
 		}
+		window.openVibelySyncProjectLinks?.(page);
 		init(page);
 		const dateTimer = setInterval(() => {
 			if (!shell.isConnected) return clearInterval(dateTimer);

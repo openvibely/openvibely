@@ -255,44 +255,33 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         if (isTaskTabURL(target) || target.origin !== location.origin || target.pathname !== path || target.searchParams.get('project_id') !== scope) return '';
                         return target.pathname + target.search + target.hash;
                     }
-                    // Task panes can outlive a project selection or a change in connected machines.
-                    // Keep the native link and HTMX destination in sync, including for new tabs.
-                    function syncTaskListLinks(root = document) {
+                    // Navigation follows the current repository as machines come and go.
+                    // Only list links change scope. Item links and actions keep their owner.
+                    function syncProjectLinks(root = document) {
                         if (!sel.value) return;
                         const selected = window.openVibelyProjectPage(window.openVibelyProjectTab(sel.value));
-                        root.querySelectorAll('a[data-nav-base="/tasks"], a[data-tasks-url], a[data-task-library-root]').forEach(link => {
-                            const owner = link.closest('#task-detail-content, [data-task-pane]')?.dataset.projectId;
-                            if (owner && new URL(link.href).pathname !== '/tasks') return;
+                        const links = root.querySelectorAll('a[data-nav-base]:not([data-settings-entry]), a[data-workspace-list-return], a[data-tasks-url], a[data-automations-url], [data-automation-breadcrumb] > a');
+                        for (const link of links) {
+                            const url = new URL(link.href, location.href);
+                            const breadcrumb = !link.dataset.navBase;
+                            if (url.origin !== location.origin || (breadcrumb && !['/tasks', '/tasks/archive', '/automations'].includes(url.pathname))) continue;
+                            const task = link.closest('#task-detail-content, [data-task-pane]');
+                            const owner = task?.dataset.taskId && task.dataset.projectId;
                             const scope = owner && !window.openVibelyProjectInScope(owner, selected)
                                 ? window.openVibelyProjectPage(window.openVibelyProjectTab(owner)) : selected;
-                            const saved = owner && window.openVibelyIsAggregateProject(scope) && savedAllProjectsList('/tasks', scope);
-                            const path = saved || '/tasks?project_id=' + encodeURIComponent(scope);
-                            if (link.getAttribute('href') === path && link.getAttribute('hx-get') === path) return;
+                            const saved = breadcrumb && window.openVibelyIsAggregateProject(scope) && savedAllProjectsList(url.pathname, scope);
+                            // Saved list filters belong to their original project only.
+                            if (breadcrumb && url.pathname !== '/tasks/archive') url.search = '';
+                            url.searchParams.set('project_id', scope);
+                            const path = saved || url.pathname + url.search + url.hash;
+                            if (link.getAttribute('href') === path && link.getAttribute('hx-get') === path) continue;
                             link.setAttribute('href', path);
                             link.setAttribute('hx-get', path);
                             htmx.process(link);
-                        });
+                        }
                     }
-                    function syncOtherNavLinks(projectID) {
-                        document.querySelectorAll('[data-nav-base]:not([data-settings-entry], [data-nav-base="/tasks"])').forEach(link => {
-                            const path = link.dataset.navBase + '?project_id=' + encodeURIComponent(projectID);
-                            link.setAttribute('href', path);
-                            link.setAttribute('hx-get', path);
-                            htmx.process(link);
-                        });
-                    }
-                    window.openVibelySyncTaskListLinks = syncTaskListLinks;
-                    document.addEventListener('click', function(event) {
-                        const link = event.target.closest(':is(#task-automations-back-btn,[id^=task-automations-back-btn--]), [data-automation-breadcrumb] a, [data-workspace-list-return]:not([data-task-library-root])');
-                        if (!link) return;
-                        const url = new URL(link.href, location.href);
-                        if (url.origin !== location.origin || !window.openVibelyIsAggregateProject(url.searchParams.get('project_id')) || !['/tasks', '/automations'].includes(url.pathname)) return;
-                        const saved = savedAllProjectsList(url.pathname, url.searchParams.get('project_id'));
-                        if (!saved) return;
-                        link.href = saved;
-                        link.setAttribute('hx-get', saved);
-                        htmx.process(link);
-                    }, true);
+                    window.openVibelySyncProjectLinks = syncProjectLinks;
+                    document.addEventListener('DOMContentLoaded', () => syncProjectLinks(), {once:true});
 					function rememberProjectLocation() {
 						if (!desktopProjectNavigation && !matchMedia('(min-width: 1024px)').matches) return;
 						const url = new URL(window.location.href);
@@ -317,7 +306,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						return (window.openVibelyIsAggregateProject(id) ? '/tasks' : '/chat') + '?project_id=' + encodeURIComponent(id);
 					}
 					function syncProjectSelector(url) {
-                        syncTaskListLinks();
+                        syncProjectLinks();
                         const settingsButton = document.getElementById('project-settings-btn');
                         if (settingsButton) settingsButton.disabled = window.openVibelyIsAggregateProject(sel.value);
 						if (window.openVibelySearchableSelector && typeof window.openVibelySearchableSelector.sync === 'function') {
@@ -384,9 +373,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 								window.openVibelyRetargetLiveEvents(newProjectId, '');
 							}
 
-							// Update all sidebar nav links with new project_id
 							if (typeof window.openVibelyRefreshPluginNav === 'function') window.openVibelyRefreshPluginNav(newProjectId);
-							syncOtherNavLinks(newProjectId);
 
 						// Determine which page to load based on current URL
 						const currentPath = window.location.pathname;
@@ -500,7 +487,6 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						previousProjectID = projectID;
 						syncProjectSelector(url);
 						if (typeof window.openVibelyRefreshPluginNav === 'function') window.openVibelyRefreshPluginNav(projectID);
-						syncOtherNavLinks(projectID);
 					}
                     // Explicit task-tab history restores panes itself, but still needs
                     // the same browsing scope as ordinary history navigation.
@@ -551,7 +537,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 					document.addEventListener('htmx:pushedIntoHistory', function() { syncProjectSelectorFromURL(); rememberProjectLocation(); });
                     // Ordinary task panes push their URL directly, without an HTMX history event.
                     window.addEventListener('openvibely-task-tab-selection', () => {
-                        syncTaskListLinks();
+                        syncProjectLinks();
                         const task = history.state?.sidebarTask;
                         if (task && window.openVibelyProjectInScope(task.project_id, new URLSearchParams(location.search).get('project_id'))) rememberProjectLocation();
                     });
