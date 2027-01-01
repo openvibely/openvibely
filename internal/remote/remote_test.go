@@ -162,7 +162,7 @@ func TestScrubValueClearsSecrets(t *testing.T) {
 var unwrappedMethods = map[string]string{
 	"Agents":               "GetByIDs List ListPickerOptions ListSelectableByName",
 	"AgentMutations":       "FindAppliedByIdempotencyKey ListForExecution ListForTask",
-	"Alerts":               "SetAutomationRepo",
+	"Alerts":               "SetAutomationRepo SetConnectionAlert",
 	"Attachments":          "DeleteByTask GetAllFilePaths",
 	"Automations":          "AbandonQueuedDispatch BindThreadInput BindingsForWorkItemKey FinalizeExecutionProjection FindActivityResource GetCustomTaskHandoff ListByProject ListPortfolioCardsPage ListSavedByProject PublishResourceInvalidations RenewDispatchLease SetBroadcaster SetThumbnailCanceler",
 	"ChannelTargets":       "Delete DeleteForProject DeleteProjectExcept ListSendsByProject Upsert",
