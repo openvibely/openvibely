@@ -161,3 +161,76 @@ func TestChannelPermissionsXMentions(t *testing.T) {
 	_, err = apply(read(), true, list("", jim))
 	require.ErrorIs(t, err, channel.ErrInvalidPolicy)
 }
+
+func TestQueuedChatPermissionLookupRetry(t *testing.T) {
+	for _, provider := range []string{"email", "x"} {
+		t.Run(provider, func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+			project := createThreadInputProject(t, ctx, db).ID
+			agent := createThreadInputLLMConfig(t, ctx, db)
+			store := NewChannelStore(db)
+			inputs := NewThreadInputRepo(db)
+			c := channel.Connection{ID: "inbox", Provider: provider, OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}
+			in := models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project, AgentConfigID: agent.ID, Source: provider, Content: "hello"}
+			changes := channel.Changes{Provider: provider, Edits: []channel.Edit{{IDs: []string{c.ID}, Field: "inbound.sender", Op: "mode", Mode: "all"}}}
+			tables := []string{"channel_permissions", "channel_assignments"}
+			if provider == "email" {
+				c.Account, c.Scope, c.CredentialRef = "team@example.org", "imap.example.org", "channel_mailboxes"
+				require.NoError(t, store.Save(ctx, c, 0))
+				require.NoError(t, store.Assign(ctx, project, c.ID, true, false, 0))
+				in.EmailFrom = "person@example.org"
+				changes.Edits[0].RunAs = models.BootstrapUserID
+			} else {
+				c.Account, c.Scope, c.Config = "42", "app", `{"Intake":true,"AutomationConsent":true,"Scopes":["tweet.read"]}`
+				require.NoError(t, store.XCommit(ctx, project, persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 50, Cap: 20, Estimate: 1}, false, false))
+				in.XAccountID, in.XUserID, in.XConversationID, in.XReplyToTweetID = c.Account, "77", "100", "101"
+				require.NoError(t, NewXAuthRepo(db).Create(ctx, &models.XAuthorizedUser{ProjectID: project, XUserID: in.XUserID, ApplicationUserID: models.BootstrapUserID}))
+				changes.Edits = append(changes.Edits, channel.Edit{IDs: []string{c.ID}, Field: "inbound.account", Op: "mode", Mode: "all"})
+				tables = append(tables, "x_authorized_users", "channel_verified_members")
+			}
+			o, err := store.Resolve(ctx, project, provider, c.ID)
+			require.NoError(t, err)
+			o.Principal = models.BootstrapUserID
+			if provider == "email" {
+				o.EmailVerified, o.Sender, o.TargetKind, o.AdmissionTarget, o.Conversation = true, in.EmailFrom, "email", in.EmailFrom, in.EmailFrom
+			} else {
+				o.Sender, o.TargetKind, o.AdmissionTarget, o.Conversation, o.Parent = in.XUserID, "account", c.Account, in.XConversationID, in.XReplyToTweetID
+				require.NoError(t, store.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: o.Sender, RunAs: o.Principal}, false))
+			}
+			rows, err := store.Permissions(ctx, project, []channel.Changes{{Provider: provider}}, false)
+			require.NoError(t, err)
+			changes.Version = rows[0].Version
+			_, err = store.Permissions(ctx, project, []channel.Changes{changes}, true)
+			require.NoError(t, err)
+			require.NoError(t, inputs.CreateQueued(persistence.WithFollowupOrigin(ctx, o), &in))
+			claim := func() error {
+				task := &models.Task{ProjectID: project, Category: models.CategoryChat, CreatedVia: provider, Title: "Queued", Status: models.StatusRunning, Priority: 2}
+				return inputs.ClaimQueuedForChatExecution(ctx, in.ID, task, &models.Execution{AgentConfigID: agent.ID, Status: models.ExecRunning}, nil, nil, nil)
+			}
+			for _, table := range tables {
+				_, err := db.ExecContext(ctx, `CREATE TEMP TABLE `+table+` (id TEXT)`)
+				require.NoError(t, err)
+				cause := claim()
+				_, err = db.ExecContext(ctx, `DROP TABLE temp.`+table)
+				require.NoError(t, err)
+				require.Error(t, cause)
+				require.NotErrorIs(t, cause, persistence.ErrProjectDenied)
+				queued, err := inputs.GetByID(ctx, in.ID)
+				require.NoError(t, err)
+				require.Equal(t, models.ThreadInputPending, queued.InputStatus)
+			}
+			require.NoError(t, claim())
+
+			// A queued message can also be steered into the active Chat turn.
+			active, err := inputs.GetByID(ctx, in.ID)
+			require.NoError(t, err)
+			in.ID, in.InputStatus, in.RunExecutionID = "", models.ThreadInputPending, active.RunExecutionID
+			require.NoError(t, inputs.CreateQueued(persistence.WithFollowupOrigin(ctx, o), &in))
+			require.NoError(t, requireInputProvenance(ctx, db, in.ID))
+			require.NoError(t, store.Assign(ctx, project, c.ID, false, false, 1))
+			_, err = inputs.ConvertQueuedToSteering(ctx, in.ID, active.RunExecutionID, active.RunExecutionID)
+			require.ErrorIs(t, err, persistence.ErrProjectDenied)
+		})
+	}
+}

@@ -32,11 +32,14 @@ func readRules(ctx context.Context, q sqlExecutor, project, provider string) (ch
 }
 
 func validXSender(ctx context.Context, q sqlExecutor, o channel.Origin, sender, principal string) bool {
+	valid, err := lookupXSender(ctx, q, o, sender, principal)
+	return err == nil && valid
+}
+
+func lookupXSender(ctx context.Context, q sqlExecutor, o channel.Origin, sender, principal string) (bool, error) {
 	var valid bool
-	if err := q.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM x_grants WHERE connection=?) OR EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id=? AND x_user_id=? AND verified_by<>'' AND application_user_id=?)`, o.ConnectionID, o.Project, sender, principal).Scan(&valid); err != nil || !valid {
-		return false
-	}
-	return true
+	err := q.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM x_grants WHERE connection=?) OR EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id=? AND x_user_id=? AND verified_by<>'' AND application_user_id=?)`, o.ConnectionID, o.Project, sender, principal).Scan(&valid)
+	return valid, err
 }
 
 // RecordMember is internal to trusted adapters. Never pass browser data here.
@@ -76,10 +79,10 @@ func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string,
 			return m, channel.ErrInvalidPolicy
 		}
 		if ref == "channel_mailboxes" {
-			if !channel.ValidAddress(m.ID) || m.RunAs != "" && (key != "inbound.sender" || !canChannelAct(ctx, q, project, m.RunAs, false)) {
+			if !channel.ValidAddress(m.ID) || m.RunAs != "" && key != "inbound.sender" {
 				return m, channel.ErrInvalidPolicy
 			}
-			return m, nil
+			return m, verifyMemberRole(ctx, q, project, m.RunAs)
 		}
 		if ref == "native:named" || ref == "native:personal" || ref == "native:app" {
 			if key != "outbound.repository" || m.RunAs != "" || !channel.ValidRepository(scope, m.ID) {
@@ -96,18 +99,24 @@ func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string,
 	if err == sql.ErrNoRows || m.RunAs != "" && run != m.RunAs {
 		return m, channel.ErrInvalidPolicy
 	}
-	if run != "" {
-		allowed, err := channelRoleAllows(ctx, q, project, run, false)
-		if err != nil {
-			return m, err
-		}
-		if !allowed {
-			return m, channel.ErrInvalidPolicy
-		}
-	}
 	m.RunAs = run
-	return m, nil
+	return m, verifyMemberRole(ctx, q, project, run)
 }
+
+func verifyMemberRole(ctx context.Context, q sqlExecutor, project, user string) error {
+	if user == "" {
+		return nil
+	}
+	allowed, err := channelRoleAllows(ctx, q, project, user, false)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return channel.ErrInvalidPolicy
+	}
+	return nil
+}
+
 func canChannelAct(ctx context.Context, q sqlExecutor, project, user string, manage bool) bool {
 	allowed, err := channelRoleAllows(ctx, q, project, user, manage)
 	return err == nil && allowed

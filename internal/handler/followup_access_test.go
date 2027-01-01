@@ -824,3 +824,112 @@ func TestManagedBotTurnAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestQueuedChatChannelPermissions(t *testing.T) {
+	for _, provider := range []string{"telegram", "discord", "slack", "email", "x"} {
+		for _, change := range []string{"sender revoked", "connection disabled"} {
+			t.Run(provider+"/"+change, func(t *testing.T) {
+				h, _, configs, env := setupTestHandlerWithStores(t)
+				p := createProject(t, h, "Shared channel queue")
+				ctx := targetOwnerContext(t)
+				h.SetAuthMode(auth.AuthModeLocal)
+				h.SetProjectAccessService(service.NewProjectAccessService(env.ProjectAccess))
+				h.SetOrganizationService(service.NewOrganizationService(env.Organizations, "secret"))
+				h.SetRunIdentityStore(env.RunIdentities)
+				h.executionStreamHub = events.NewExecutionStreamHub()
+				caller := testutil.NewMockLLMCaller()
+				caller.Response, caller.TextOnly = "done", "done"
+				h.llmSvc.SetLLMCaller(caller)
+				agent := createAgent(t, configs)
+				db := env.ChannelConnections
+				c := channel.Connection{ID: "queued-" + provider, Provider: provider, Scope: provider, Account: "42", CredentialRef: "channel_bots", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true, Revision: 1}
+				in := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: p.ID, AgentConfigID: agent.ID, Content: "channel message", Source: provider, ConnectionID: c.ID}
+				kind, sender, target, event := "channel", "17", "99", "message"
+				switch provider {
+				case "telegram":
+					kind, target, in.TelegramChatID = "chat", "-99", -99
+				case "discord":
+					in.DiscordUserID, in.DiscordChannelID = sender, target
+				case "slack":
+					c.Scope, c.Account, sender, target = "T99", "U42", "U17", "C99"
+					in.SlackTeamID, in.SlackUserID, in.SlackChannelID = c.Scope, sender, target
+				case "email":
+					c.Scope, c.Account, c.CredentialRef = "imap.example.org", "team@example.org", "channel_mailboxes"
+					kind, event, sender = "email", "mail", "sender@example.org"
+					target, in.EmailFrom = sender, sender
+				case "x":
+					kind, event, target = "account", "mention", c.Account
+					in.XAccountID, in.XUserID, in.XReplyToTweetID, in.XConversationID = c.Account, sender, "111", "110"
+				}
+				if provider == "x" {
+					x := db.(persistence.XStore)
+					c.Revision, c.Config = 0, `{"Intake":true,"AutomationConsent":true,"Scopes":["tweet.read"]}`
+					require.NoError(t, x.XCommit(ctx, p.ID, persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 50, Cap: 20, Estimate: 1}, false, false))
+					g, err := x.XLoad(ctx, c.ID)
+					require.NoError(t, err)
+					c = g.C
+					require.NoError(t, env.XAuth.Create(ctx, &models.XAuthorizedUser{ProjectID: p.ID, XUserID: sender, ApplicationUserID: models.BootstrapUserID}))
+				} else {
+					require.NoError(t, db.Save(ctx, c, 0))
+					require.NoError(t, db.Assign(ctx, p.ID, c.ID, true, false, 0))
+				}
+				require.NoError(t, db.Acquire(ctx, c, "lease"))
+				o, err := db.Resolve(ctx, p.ID, provider, c.ID)
+				require.NoError(t, err)
+				o.Principal, o.Sender, o.TargetKind, o.Conversation, o.AdmissionTarget = models.BootstrapUserID, sender, kind, target, target
+				o.EmailVerified = provider == "email"
+				if provider == "x" {
+					o.Parent, o.Conversation = in.XReplyToTweetID, in.XConversationID
+					require.NoError(t, db.RecordMember(ctx, o, "inbound.account", channel.Member{ID: c.Account}, false))
+					require.NoError(t, db.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: sender, RunAs: o.Principal}, false))
+				}
+				setAccess := func(mode string) {
+					t.Helper()
+					changes := []channel.Changes{{Provider: provider}}
+					rows, err := db.Permissions(ctx, p.ID, changes, false)
+					require.NoError(t, err)
+					changes[0].Version = rows[0].Version
+					edit := channel.Edit{IDs: []string{c.ID}, Field: "inbound.sender", Op: "mode", Mode: mode}
+					if mode == "all" && provider != "x" {
+						edit.RunAs = o.Principal
+					}
+					changes[0].Edits = []channel.Edit{edit}
+					if provider != "email" {
+						changes[0].Edits = append(changes[0].Edits, channel.Edit{IDs: []string{c.ID}, Field: "inbound." + kind, Op: "mode", Mode: "all"})
+					}
+					_, err = db.Permissions(ctx, p.ID, changes, true)
+					require.NoError(t, err)
+				}
+				setAccess("all")
+				ok, err := db.Accept(ctx, channel.Event{Origin: o, Lease: "lease", ID: "111", Checkpoint: "111", Kind: event, TargetKind: kind, WorkKind: "input"}, func(tx persistence.Tx) (string, error) {
+					err := env.ThreadInputs.CreateQueuedInTx(ctx, tx, in)
+					return in.ID, err
+				})
+				require.NoError(t, err)
+				require.True(t, ok)
+				web := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: p.ID, AgentConfigID: agent.ID, Content: "authorized web message", Source: models.TaskOriginWeb}
+				require.NoError(t, env.ThreadInputs.CreateQueued(ctx, web))
+				if change == "connection disabled" {
+					c.Enabled = false
+					require.NoError(t, db.Save(ctx, c, c.Revision))
+				} else {
+					setAccess("off")
+				}
+				h.PromoteQueuedChatInput(p.ID)
+				first, err := env.ThreadInputs.GetByID(ctx, in.ID)
+				require.NoError(t, err)
+				require.Equal(t, models.ThreadInputCancelled, first.InputStatus)
+				require.Empty(t, first.RunExecutionID)
+				require.Eventually(t, func() bool {
+					next, err := env.ThreadInputs.GetByID(ctx, web.ID)
+					if err != nil || next == nil || next.InputStatus != models.ThreadInputApplied {
+						return false
+					}
+					run, err := env.Executions.GetByID(ctx, next.RunExecutionID)
+					return err == nil && run != nil && run.Status == models.ExecCompleted && run.PromptSent == web.Content
+				}, 3*time.Second, 10*time.Millisecond)
+				require.Equal(t, 1, caller.CallCount())
+			})
+		}
+	}
+}

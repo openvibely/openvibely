@@ -16,11 +16,11 @@ import (
 
 func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (int64, error) {
 	o := a.Origin
-	// Bot intake freezes denials, including a zero-project admission. An
-	// inconclusive database read must instead abort intake or retry replay.
-	botIngest := a.Operation == "ingest" && channel.IsBot(o.Provider)
+	// A failed lookup during intake or queue promotion is retryable. Only
+	// explicit denials should cause a message to be discarded.
+	ingest := a.Operation == "ingest" && isChatProvider(o.Provider)
 	denied := func(err error) error {
-		if botIngest && err != nil && err != sql.ErrNoRows && err != channel.ErrInvalidPolicy {
+		if ingest && err != nil && err != sql.ErrNoRows && err != channel.ErrInvalidPolicy {
 			return err
 		}
 		return channel.ErrUnavailable
@@ -60,7 +60,7 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	}
 	if o.Provider == "email" && ref == "channel_mailboxes" {
 		if !channel.ValidAddress(a.Target) || o.Sender != "" && (!o.EmailVerified && o.Principal != models.BootstrapUserID || !verify("inbound.sender", channel.Member{ID: o.Sender})) {
-			return 0, channel.ErrUnavailable
+			return 0, denied(memberErr)
 		}
 	} else if ref == "channel_bots" && o.Sender != "" {
 		if o.Principal == "" {
@@ -69,8 +69,10 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	} else if o.Sender != "" && o.Provider != "webhook" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: o.Principal}) {
 		return 0, denied(memberErr)
 	}
-	if o.Provider == "x" && o.Sender != "" && !validXSender(ctx, q, o, o.Sender, o.Principal) {
-		return 0, channel.ErrUnavailable
+	if o.Provider == "x" && o.Sender != "" {
+		if valid, err := lookupXSender(ctx, q, o, o.Sender, o.Principal); err != nil || !valid {
+			return 0, denied(err)
+		}
 	}
 	d, rev, err := readRules(ctx, q, o.Project, o.Provider)
 	if err != nil {
@@ -86,7 +88,7 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 		}
 	}
 	decision := d.Evaluate(a, verify)
-	if botIngest && memberErr != nil {
+	if ingest && memberErr != nil {
 		return rev, denied(memberErr)
 	}
 	return rev, decision

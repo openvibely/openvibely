@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
@@ -14,9 +13,11 @@ import (
 // consuming an instruction. External reviewer trust is independent of the
 // application user who forwarded it, including for legacy anonymous inputs.
 func requireInputProvenance(ctx context.Context, tx sqlExecutor, inputID string) error {
-	if o, err := readChannelOrigin(ctx, tx, "input", inputID); err != nil {
+	o, err := readChannelOrigin(ctx, tx, "input", inputID)
+	if err != nil {
 		return err
-	} else if channel.IsBot(o.Provider) && o.Assignment != 0 && managedBotOrigin(ctx, tx, o) {
+	}
+	if channel.IsBot(o.Provider) && o.Assignment != 0 && managedBotOrigin(ctx, tx, o) {
 		var valid bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE id=? AND project_id=? AND channel_connection_id=? AND (source=? OR retry_source_execution_id<>'') AND author_user_id=?)`, inputID, o.Project, o.ConnectionID, o.Provider, o.Principal).Scan(&valid); err != nil {
 			return err
@@ -28,7 +29,7 @@ func requireInputProvenance(ctx context.Context, tx sqlExecutor, inputID string)
 			return err
 		}
 	}
-	if err := requireEmailInput(ctx, tx, inputID); err != nil {
+	if err := requireEmailOrXInput(ctx, tx, inputID, o); err != nil {
 		return err
 	}
 	if _, _, err := telegramInputContext(ctx, tx, inputID); err != nil {
@@ -128,33 +129,52 @@ func requireGitHubSenders(ctx context.Context, tx sqlExecutor, id string, execut
 }
 
 // Check both queue promotion and steering against the original delegation.
-func requireEmailInput(ctx context.Context, tx sqlExecutor, id string) error {
-	var raw []byte
-	var author, sender string
-	err := tx.QueryRowContext(ctx, `SELECT o.origin,i.author_user_id,COALESCE(i.email_from,'') FROM thread_inputs i
- LEFT JOIN channel_origins o ON o.kind='input' AND o.resource_id=i.id AND o.project_id=i.project_id AND o.connection_id=i.channel_connection_id
- WHERE i.id=? AND i.source='email' AND i.channel_connection_id<>''`, id).Scan(&raw, &author, &sender)
+func requireEmailOrXInput(ctx context.Context, tx sqlExecutor, id string, o channel.Origin) error {
+	// Start from the queued row so a missing origin cannot turn a managed
+	// message into a legacy input. Historical X rows have no managed grant.
+	var in models.ThreadInput
+	err := tx.QueryRowContext(ctx, `SELECT source, project_id, channel_connection_id, author_user_id,
+ COALESCE(email_from,''), COALESCE(x_account_id,''), COALESCE(x_user_id,''), COALESCE(x_reply_to_tweet_id,''), COALESCE(x_conversation_id,'')
+ FROM thread_inputs WHERE id=? AND channel_connection_id<>'' AND
+ (source='email' OR (source='x' AND scope='chat' AND channel_connection_id<>'legacy:x'))`, id).Scan(
+		&in.Source, &in.ProjectID, &in.ConnectionID, &in.AuthorUserID, &in.EmailFrom, &in.XAccountID, &in.XUserID, &in.XReplyToTweetID, &in.XConversationID)
 	if err == sql.ErrNoRows {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var o channel.Origin
-	if json.Unmarshal(raw, &o) != nil || o.Provider != "email" || o.Sender != sender {
+	if o.Provider != in.Source || o.Project != in.ProjectID || o.ConnectionID != in.ConnectionID {
+		return persistence.ErrProjectDenied
+	}
+	if in.Source == models.TaskOriginX {
+		if o.Assignment == 0 || o.Principal != in.AuthorUserID || o.Sender == "" || o.Sender != in.XUserID ||
+			o.Account != in.XAccountID || o.Parent != in.XReplyToTweetID || o.Conversation != in.XConversationID ||
+			o.TargetKind != "account" || o.AdmissionTarget != o.Account {
+			return persistence.ErrProjectDenied
+		}
+		return requireInboundAccess(ctx, tx, o, "account", o.Account)
+	}
+	if o.Sender != in.EmailFrom {
 		return persistence.ErrProjectDenied
 	}
 	if !o.EmailVerified {
 		if models.RequiredReviewerIdentity(ctx) {
 			return persistence.ErrProjectDenied
 		}
-		return nil
-	}
-	if o.Principal != author {
+		if o.Assignment == 0 {
+			return nil
+		}
+	} else if o.Principal != in.AuthorUserID {
 		return persistence.ErrProjectDenied
 	}
-	if _, err := checkChannelAction(ctx, tx, channel.Action{Origin: o, Operation: "ingest", Kind: "email", Target: o.Sender}); err != nil {
+	return requireInboundAccess(ctx, tx, o, "email", o.Sender)
+}
+
+func requireInboundAccess(ctx context.Context, tx sqlExecutor, o channel.Origin, kind, target string) error {
+	_, err := checkChannelAction(ctx, tx, channel.Action{Origin: o, Operation: "ingest", Kind: kind, Target: target})
+	if err == channel.ErrUnavailable || err == channel.ErrReview || err == channel.ErrEmailSenderDenied {
 		return persistence.ErrProjectDenied
 	}
-	return nil
+	return err
 }
