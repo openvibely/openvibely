@@ -1,34 +1,9 @@
 package pages
 
-import (
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
+import "testing"
 
-	"github.com/openvibely/openvibely/web/static"
-	"github.com/openvibely/openvibely/web/templates/components"
-	"github.com/openvibely/openvibely/web/templates/layout"
-)
-
-func TestBrowserFunctional_StreamingSVGPreview(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
-	base := renderTerminalBrowserComponent(t, layout.Base("Math", nil, ""))
-	shared := renderTerminalBrowserComponent(t, components.ChatAutoScrollScript())
-	fixture := strings.Replace(base, "</body>", shared+`<div id="chat-page-root" data-project-id="svg-test"><div id="chat-messages"><div id="math-stream"></div></div></div></body>`, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path != "/" {
-			w.WriteHeader(204)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(fixture))
-	}))
-	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "streaming-svg", func(b *composerFocusCDP) {
+func TestBrowserComponent_StreamingSVGPreview(t *testing.T) {
+	runTranscriptFragment(t, `<div id="chat-page-root" data-project-id="svg-test"><div id="chat-messages"><div id="math-stream"></div></div></div>`, func(b *composerFocusCDP) {
 		b.waitFor("streaming fixture ready", `String(document.readyState !== 'loading' && typeof window.renderLiveChatContent === 'function' && !!document.getElementById('math-stream'))`, "true")
 		b.evaluateAwait(`(async()=>{window.svgSource='<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000"><rect width="1000" height="1000" fill="red"/></svg>';await renderLiveChatContent(document.getElementById('math-stream'),svgSource);return 'ready'})()`)
 		b.waitFor("SVG decoded", `String(!!document.querySelector('.chat-svg-preview img')?.naturalWidth)`, "true")

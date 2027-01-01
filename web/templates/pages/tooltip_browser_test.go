@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestBrowserFunctional_SharedTooltips(t *testing.T) {
+func TestBrowserComponent_SharedTooltips(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<!doctype html><html><meta charset="utf-8"><body style="--bc:.95 0 0;--ov-menu-surface:#252a33"><button id="native" title="Review changes (⌘⇧D)" aria-describedby="existing">Changes</button><span id="existing">Description</span><button id="state" title="Collapse sidebar (Ctrl+B)" data-tip="Running">State</button><dialog id="dialog"><button id="help" data-model-help="Helpful explanation">Help</button></dialog><canvas id="chart"></canvas>`)
@@ -126,7 +126,7 @@ func TestBrowserFunctional_SharedTooltips(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_SharedTooltipFocusScrollIntoView(t *testing.T) {
+func TestBrowserComponent_SharedTooltipFocusScrollIntoView(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<!doctype html><html><meta charset="utf-8"><body><div style="height:5000px"></div><button id="help" data-model-help="Helpful explanation">Help</button><div style="height:5000px"></div>`)
@@ -145,7 +145,7 @@ func TestBrowserFunctional_SharedTooltipFocusScrollIntoView(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TaskCardBadgeTooltipContinuity(t *testing.T) {
+func TestBrowserComponent_TaskCardBadgeTooltipContinuity(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<!doctype html><html><head><style>.hidden, .dropdown-content { display:none }</style></head><body>`)
@@ -165,16 +165,19 @@ func TestBrowserFunctional_TaskCardBadgeTooltipContinuity(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TooltipDelayAndShortcutFocus(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<!doctype html><body><button id="a" data-ov-tooltip="First"><span>Badge</span></button><button id="b" data-ov-tooltip="Second">Second</button><script>
+// Drive production hover deadlines without changing animation frames or mutation observers.
+const tooltipClock = `<script>
    var clock=1000,jobs=new Map(),sequence=0;
    performance.now=()=>clock;
    window.setTimeout=(fn,delay)=>{jobs.set(++sequence,{fn,at:clock+delay});return sequence};
    window.clearTimeout=id=>jobs.delete(id);
    function advance(ms){clock+=ms;for(var [id,job] of Array.from(jobs)){if(job.at<=clock){jobs.delete(id);job.fn()}}}
-  </script>`)
+  </script>`
+
+func TestBrowserComponent_TooltipDelayAndShortcutFocus(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><body><button id="a" data-ov-tooltip="First"><span>Badge</span></button><button id="b" data-ov-tooltip="Second">Second</button>`+tooltipClock)
 		_ = templateui.Tooltips().Render(r.Context(), w)
 	}))
 	defer server.Close()
@@ -213,7 +216,7 @@ func TestBrowserFunctional_TooltipDelayAndShortcutFocus(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TooltipPointerExit(t *testing.T) {
+func TestBrowserComponent_TooltipPointerExit(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<!doctype html><html><body><button id="owner" title="Helpful tooltip" style="position:fixed;left:100px;top:100px;width:100px;height:40px">Owner</button>`)
@@ -235,7 +238,7 @@ func TestBrowserFunctional_TooltipPointerExit(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TooltipHelpClickAndDialogClose(t *testing.T) {
+func TestBrowserComponent_TooltipHelpClickAndDialogClose(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<!doctype html><body><button id="help" data-model-help="Help text">Help</button><dialog id="dialog"><button id="pending-help" title="Delayed help">Dialog help</button></dialog>`)
@@ -253,19 +256,19 @@ func TestBrowserFunctional_TooltipHelpClickAndDialogClose(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_TooltipHiddenOwner(t *testing.T) {
+func TestBrowserComponent_TooltipHiddenOwner(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<!doctype html><body><style>.concealed{display:none}</style><div id="parent"><button id="owner" title="Helpful hint">Owner</button></div>`)
+		fmt.Fprint(w, `<!doctype html><body><style>.concealed{display:none}</style><div id="parent"><button id="owner" title="Helpful hint">Owner</button></div>`+tooltipClock)
 		_ = templateui.Tooltips().Render(r.Context(), w)
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "tooltip-hidden-owner", func(b *composerFocusCDP) {
 		b.waitFor("controller", `typeof window.openVibelyTooltip`, "object")
 		for _, hide := range []string{`parent.hidden=true`, `parent.style.display='none'`, `parent.className='concealed'`, `parent.style.visibility='hidden'`, `parent.inert=true`} {
-			b.evaluate(`var parent=document.getElementById('parent'),owner=document.getElementById('owner'),tip=document.getElementById('ov-shared-tooltip');parent.hidden=false;parent.inert=false;parent.style.cssText='';parent.className='';owner.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));` + hide + `;window.hiddenCheck=null;setTimeout(()=>hiddenCheck=tip.hidden,500);'pending'`)
+			b.evaluate(`var parent=document.getElementById('parent'),owner=document.getElementById('owner'),tip=document.getElementById('ov-shared-tooltip');parent.hidden=false;parent.inert=false;parent.style.cssText='';parent.className='';owner.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));` + hide + `;advance(500);window.hiddenCheck=tip.hidden;'pending'`)
 			b.waitFor("hidden parent cancels pending hint: "+hide, `String(hiddenCheck)`, "true")
-			b.evaluate(`parent.hidden=false;parent.inert=false;parent.style.cssText='';parent.className='';owner.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));'visible'`)
+			b.evaluate(`parent.hidden=false;parent.inert=false;parent.style.cssText='';parent.className='';owner.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));advance(400);'visible'`)
 			b.waitFor("hint can reopen", `String(!tip.hidden)`, "true")
 			b.evaluate(hide + `;'hidden'`)
 			b.waitFor("hidden parent dismisses visible hint: "+hide, `String(tip.hidden && !owner.hasAttribute('aria-describedby'))`, "true")

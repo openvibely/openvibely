@@ -65,7 +65,7 @@ To capture a series:
 
 ```sh
 OV_RENDERER_TRACE_DIR=/tmp/renderer-after go test ./web/templates/pages \
-  -run '^TestBrowserFunctional_ConversationLoadingMeasurements$' \
+  -run '^TestBrowserPerformance_ConversationLoadingMeasurements$' \
   -count=1 -timeout=300s -v
 ```
 

@@ -1,9 +1,11 @@
 package pages
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,18 +43,31 @@ func TestBrowserFunctional_ChatWithEarlierReturnPaintsAtBottom(t *testing.T) {
 
 func testThreadReturn(t *testing.T, chat, running, earlier bool) {
 	t.Helper()
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "thread-return")
 	for _, mode := range []string{"full", "compact"} {
-		t.Run(mode, func(t *testing.T) { testThreadReturnMode(t, chat, running, earlier, mode) })
+		t.Run(mode, func(t *testing.T) { testThreadReturnMode(t, chat, running, earlier, mode, runPage) })
 	}
 }
 
-func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string) {
+func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string, runPage func(*testing.T, string, func(*composerFocusCDP))) {
 	t.Helper()
-	chrome := chatNavigationChromePath(t)
+	// The paint signal and request may arrive in either order. Never let a
+	// previous navigation release a later refresh.
+	var markup fixtureMarkup
+	var paints sync.Map
+	gate := func(id string) chan struct{} {
+		ch, _ := paints.LoadOrStore(id, make(chan struct{}))
+		return ch.(chan struct{})
+	}
 	projects := []models.Project{{ID: "one", Name: "One"}, {ID: "two", Name: "Two"}}
 	var updated, earlierRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/painted" {
+			close(gate(r.URL.Query().Get("id")))
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if r.URL.Query().Get("before") != "" {
@@ -78,20 +93,37 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
 			// A transcript shorter than the viewport must not page older messages by itself.
 			executions[0].Output = "A formatted **response**.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\nFinal answer"
 		}
-		if updated.Load() > 0 && id == "one" {
-			executions[0].Output += "\n\nUpdated server answer" + strings.Repeat(".", int(updated.Load()))
+		revision := updated.Load()
+		if revision > 0 && id == "one" {
+			executions[0].Output += "\n\nUpdated server answer" + strings.Repeat(".", int(revision))
 		}
 		if running {
 			executions[0].Status = models.ExecRunning
 			task.Status = models.StatusRunning
 		}
 		ctx := layout.WithUIPreferences(layout.WithDesktopMode(r.Context(), true), layout.UIPreferences{PinnedProjectIDs: []string{"one", "two"}, ProjectLocations: `{"one":"/tasks/one?project_id=one","two":"/tasks/two?project_id=two"}`})
+		key := fmt.Sprintf("%s/%d", id, revision)
+		if r.Header.Get("HX-Request") == "true" && (chat || r.Header.Get("X-OpenVibely-Thread-Refresh") == "true") {
+			id := r.Header.Get("X-Fixture-Paint")
+			if id == "" {
+				t.Errorf("missing paint gate for %s", r.URL)
+				return
+			}
+			select {
+			case <-gate(id):
+			case <-r.Context().Done():
+				return
+			case <-time.After(5 * time.Second):
+				t.Errorf("missing paint for %s", r.URL)
+				return
+			}
+		}
 		if chat {
 			ctx = layout.WithUIPreferences(ctx, layout.UIPreferences{PinnedProjectIDs: []string{"one", "two"}, ProjectLocations: `{"one":"/chat?project_id=one","two":"/chat?project_id=two"}`})
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			if r.Header.Get("HX-Request") == "true" {
-				time.Sleep(200 * time.Millisecond)
-				_ = ChatContent(nil, executions, id, nil, nil, nil, false, earlier, 30).Render(ctx, w)
+
+				markup.serve(t, w, "chat/"+key, ctx, ChatContent(nil, executions, id, nil, nil, nil, false, earlier, 30))
 			} else {
 				_ = Chat(projects, id, nil, executions, nil, nil, nil, false, earlier, 30).Render(ctx, w)
 			}
@@ -100,13 +132,13 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
 		thread := components.TaskThreadView(task, executions, nil, nil, nil, nil, earlier, 30)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if strings.HasSuffix(r.URL.Path, "/thread") {
-			_ = thread.Render(r.Context(), w)
+			markup.serve(t, w, "thread/"+key, r.Context(), thread)
 			return
 		}
 		if r.Header.Get("HX-Request") == "true" {
 			if r.Header.Get("X-OpenVibely-Thread-Refresh") == "true" {
-				time.Sleep(200 * time.Millisecond)
-				_ = TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil, thread).Render(r.Context(), w)
+
+				markup.serve(t, w, "refresh/"+key, r.Context(), TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil, thread))
 			} else {
 				_ = TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil).Render(r.Context(), w)
 			}
@@ -119,7 +151,7 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
 	if chat {
 		entry = "/chat?project_id=one"
 	}
-	runComposerFocusCDP(t, chrome, server.URL+entry, "thread-return", func(b *composerFocusCDP) {
+	runPage(t, server.URL+entry, func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1600, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("display preferences", `String(document.readyState==='complete' && !!window.openVibelyDisplay)`, "true")
 		b.evaluate(`window.openVibelyDisplay.set('output', '` + mode + `'); 'ok'`)
@@ -138,6 +170,16 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
 		}
 		result := b.evaluateAwait(`(async()=>{
  const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ // Keep real HTMX requests in flight through the cached paint and any
+ // scroll input from the caller, including on a slow renderer.
+ let ticket=0;
+ document.addEventListener('htmx:beforeRequest',event=>{
+  const path=new URL(event.detail.requestConfig.path,location.href).pathname;
+  if(!/^\/(chat|tasks\/(one|two))$/.test(path))return;
+  const id=++ticket;
+  event.detail.xhr.setRequestHeader('X-Fixture-Paint',String(id));
+  paint().then(paint).then(()=>fetch('/painted?id='+id));
+ });
  const messages=()=>document.querySelector('#task-thread-messages, #chat-messages');
  const trace=[];
  // Supply a complete retained index while exercising the real page replacement.
@@ -147,7 +189,7 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
  // Exercise asynchronous hydration while the server refresh is on screen.
  const renderVisible=window.renderVisibleChatRows;
  window.renderVisibleChatRows=async function(...args){
-  if(document.querySelector('[data-thread-refresh-preview]'))await new Promise(resolve=>setTimeout(resolve,60));
+  if(document.querySelector('[data-thread-refresh-preview]'))await paint();
   return renderVisible.apply(this,args);
  };
  let recording=false,seenVisible=false,blink=false,stopped=false,unsafePreview=false,overlap=false,missingFade=false;
@@ -257,6 +299,8 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
    await switchTo('two');
    seenVisible=false;railSeen=false;recording=true;transcripts.clear();
    await switchTo('one');recording=false;
+   // Each visit must paint. Earlier frames can mask an entirely hidden later return.
+   if(!seenVisible)throw Error('No visible frame on return '+(i+1));
    if(!messages().textContent.includes('Final answer'))throw Error('Lost preserved output');
    if(` + earlierJS + ` && !messages().querySelector('[data-earlier-loader]'))throw Error('Missing earlier-messages loader');
    if(!` + runningJS + ` && transcripts.size>1)throw Error('Unchanged server refresh replaced the visible transcript');

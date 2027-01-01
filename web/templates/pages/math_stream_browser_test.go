@@ -2,16 +2,13 @@ package pages
 
 import (
 	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 
-	"github.com/openvibely/openvibely/web/static"
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/web/templates/components"
-	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestBrowserFunctional_StreamingMath(t *testing.T) {
+func TestBrowserComponent_StreamingMath(t *testing.T) {
 	runStreamingMathBrowser(t, func(b *composerFocusCDP) {
 		b.waitFor("streaming fixture ready", `String(document.readyState !== 'loading' && typeof window.renderLiveChatContent === 'function' && !!document.getElementById('math-stream'))`, "true")
 		b.evaluateAwait(`(async()=>{window.mathSource='Bayes: \\(P(A \\mid B)=\\frac{P(B \\mid A)P(A)}{P(B)}\\).';await window.renderLiveChatContent(document.getElementById('math-stream'),window.mathSource);return 'ready'})()`)
@@ -39,26 +36,10 @@ func TestBrowserFunctional_StreamingMath(t *testing.T) {
 
 func runStreamingMathBrowser(t *testing.T, run func(*composerFocusCDP)) {
 	t.Helper()
-	chrome := chatNavigationChromePath(t)
-	base := renderTerminalBrowserComponent(t, layout.Base("Math", nil, ""))
-	shared := renderTerminalBrowserComponent(t, components.ChatAutoScrollScript())
-	fixture := strings.Replace(base, "</body>", shared+`<div data-chat-transcript id="chat-messages"><div id="math-stream"></div></div></body>`, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path != "/" {
-			w.WriteHeader(204)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(fixture))
-	}))
-	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "streaming-math", run)
+	runTranscriptFragment(t, `<div data-chat-transcript id="chat-messages"><div id="math-stream"></div></div>`, run)
 }
 
-func TestBrowserFunctional_StreamingMathWithLazyTools(t *testing.T) {
+func TestBrowserComponent_StreamingMathWithLazyTools(t *testing.T) {
 	runStreamingMathBrowser(t, func(b *composerFocusCDP) {
 		b.waitFor("streaming fixture ready", `String(document.readyState === 'complete' && typeof window.renderLiveChatContent === 'function' && !!window.installChatVirtualRows)`, "true")
 		b.evaluateAwait(`(async()=>{
@@ -104,7 +85,7 @@ func TestBrowserFunctional_StreamingMathWithLazyTools(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_StreamingMathPendingRefresh(t *testing.T) {
+func TestBrowserComponent_StreamingMathPendingRefresh(t *testing.T) {
 	for _, replace := range []bool{false, true} {
 		name := "unchanged-and-appended"
 		if replace {
@@ -149,4 +130,13 @@ func TestBrowserFunctional_StreamingMathPendingRefresh(t *testing.T) {
 			})
 		})
 	}
+}
+
+func runTranscriptFragment(t *testing.T, root string, run func(*composerFocusCDP)) {
+	t.Helper()
+	// Base normally installs the compact output default before renderer startup.
+	content := templ.Join(templ.Raw(`<script>document.documentElement.dataset.outputDetail="compact"</script>`), viewerFragment(t), components.ChatAutoScrollScript(), templ.Raw(root))
+	server := fragmentFixture(t, content, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }), "panel-scroll.js", "chat-input-requests.js", "chat-virtual-list.js")
+	defer server.Close()
+	runFragmentCDP(t, chatNavigationChromePath(t), server.URL, "streaming", run)
 }

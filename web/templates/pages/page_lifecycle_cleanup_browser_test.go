@@ -10,7 +10,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestBrowserFunctional_PageLifecycleCleanupInChrome(t *testing.T) {
+func TestBrowserComponent_PageLifecycleCleanupInChrome(t *testing.T) {
 	for _, name := range []string{"agents", "analytics"} {
 		t.Run(name, func(t *testing.T) {
 			var rendered bytes.Buffer

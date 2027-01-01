@@ -4,20 +4,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
-	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestBrowserFunctional_MermaidCompletedMessagesAndGallery(t *testing.T) {
+func TestBrowserComponent_MermaidCompletedMessagesAndGallery(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	base := renderTerminalBrowserComponent(t, layout.Base("Mermaid fixture", nil, ""))
-	shared := renderTerminalBrowserComponent(t, components.ChatAutoScrollScript())
-	fixture := strings.Replace(base, "</body>", shared+`<div id="chat-messages"></div><div id="task-thread-messages"></div></body>`, 1)
+	fixture := fragmentDocument(t, templ.Join(viewerFragment(t), components.ChatAutoScrollScript(), templ.Raw(`<div id="chat-messages"></div><div id="task-thread-messages"></div>`)), "panel-scroll.js", "chat-input-requests.js", "chat-virtual-list.js")
 	var failedLoads atomic.Int32
 	var loadAttempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,10 +33,10 @@ func TestBrowserFunctional_MermaidCompletedMessagesAndGallery(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(fixture))
+		_, _ = w.Write(fixture)
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "mermaid", func(browser *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "mermaid", func(browser *composerFocusCDP) {
 		browser.waitFor("shared renderer", `typeof window.renderStreamingContent`, "function")
 		got := browser.evaluateAwait("(async()=>{" + `
    const assert=(ok,message)=>{if(!ok)throw new Error(message)};
@@ -241,7 +238,7 @@ func TestBrowserFunctional_MermaidCompletedMessagesAndGallery(t *testing.T) {
 		// Each failure sequence needs a cold library cache, then a cache hit within the page.
 		recovery := httptest.NewServer(server.Config.Handler)
 		defer recovery.Close()
-		runComposerFocusCDP(t, chrome, recovery.URL, "mermaid-recovery", func(browser *composerFocusCDP) {
+		runFragmentCDP(t, chrome, recovery.URL, "mermaid-recovery", func(browser *composerFocusCDP) {
 			browser.waitFor("shared renderer", `typeof window.renderStreamingContent`, "function")
 			result := browser.evaluateAwait(`(async()=>{
     const assert=(ok,message)=>{if(!ok)throw new Error(message)};

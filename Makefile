@@ -109,3 +109,11 @@ docker-check-tools:
 # Clean build artifacts
 clean:
 	rm -rf bin/
+
+# Run the full browser inventory in one sequential recipe, even with make -j.
+.PHONY: test-ui test-ui-logic test-ui-components test-ui-e2e test-ui-performance
+test-ui:
+	scripts/test-ui.sh all
+
+test-ui-logic test-ui-components test-ui-e2e test-ui-performance:
+	scripts/test-ui.sh $(@:test-ui-%=%)

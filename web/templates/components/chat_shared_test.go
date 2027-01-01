@@ -3515,9 +3515,9 @@ func TestChatBubble_PreservesTaskIDMarkers(t *testing.T) {
 	}
 }
 
-// TestRenderStreamingContent_StripsProtocolArtifacts preserves tool output while
+// TestBrowserFunctional_RenderStreamingContent_StripsProtocolArtifacts preserves tool output while
 // removing stray protocol text from surrounding prose.
-func TestRenderStreamingContent_StripsProtocolArtifacts(t *testing.T) {
+func TestBrowserFunctional_RenderStreamingContent_StripsProtocolArtifacts(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const output = 'to=multi_tool_use.parallel literal log line';
  await renderStreamingContent(stream, 'to=multi_tool_use.parallel stray prose\n[Using tool: shell]\n[Tool shell done]\n'+output+'\n[/Tool]\nAnswer.', false);
@@ -6018,23 +6018,9 @@ func TestBrowserFunctional_TranscriptScrollCoordinatorInChrome(t *testing.T) {
 }
 
 func TestBrowserPerformance_LargeToolOutputHydrationIsLazyAndStatefulInChrome(t *testing.T) {
-	if os.Getenv("OPENVIBELY_SKIP_BROWSER_TESTS") == "1" {
-		t.Skip("browser tests run in an isolated CI step")
-	}
+	chrome := testChromePath(t)
 	if os.Getenv("OPENVIBELY_SKIP_BROWSER_PERF") == "1" {
 		t.Skip("browser performance fixture runs in an isolated CI step")
-	}
-	chrome := "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-	if _, err := os.Stat(chrome); err != nil {
-		for _, candidate := range []string{"google-chrome", "chromium", "chromium-browser"} {
-			if resolved, lookupErr := exec.LookPath(candidate); lookupErr == nil {
-				chrome = resolved
-				break
-			}
-		}
-		if _, err := os.Stat(chrome); err != nil {
-			t.Skip("Chrome or Chromium is required for integrated tool-output layout validation")
-		}
 	}
 
 	var baseHTML bytes.Buffer

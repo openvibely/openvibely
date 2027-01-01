@@ -20,7 +20,7 @@ import (
 func runThreadSendNavigation(t *testing.T, script string) {
 	t.Helper()
 	chrome := chatNavigationChromePath(t)
-	controller := renderTerminalBrowserComponent(t, components.ThreadControllerScript())
+	controller := renderBrowserComponent(t, components.ThreadControllerScript())
 	result := make(chan string, 1)
 	var revision atomic.Int32
 	release := make(chan struct{})

@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -83,15 +82,14 @@ func TestBrowserFunctional_OneCopyRepoUsesOneTabInChrome(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+foo.ID)
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(50 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	withLivePage(t, liveBrowser, chrome, server.URL+"/tasks?project_id="+foo.ID, func() {
+		select {
+		case outcome := <-result:
+			require.Equal(t, "pass", outcome)
+		case <-time.After(50 * time.Second):
+			t.Fatal("browser timed out")
+		}
+	})
 }
 
 func TestBrowserFunctional_OpenPageFollowsRemoteServerInChrome(t *testing.T) {
@@ -181,15 +179,14 @@ func TestBrowserFunctional_OpenPageFollowsRemoteServerInChrome(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+tab)
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(80 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	withLivePage(t, liveBrowser, chrome, server.URL+"/tasks?project_id="+tab, func() {
+		select {
+		case outcome := <-result:
+			require.Equal(t, "pass", outcome)
+		case <-time.After(80 * time.Second):
+			t.Fatal("browser timed out")
+		}
+	})
 }
 
 func TestBrowserFunctional_RemoteTextLinksGetServerOnClickInChrome(t *testing.T) {
@@ -246,13 +243,12 @@ func TestBrowserFunctional_RemoteTextLinksGetServerOnClickInChrome(t *testing.T)
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+foo.ID)
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(50 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	withLivePage(t, liveBrowser, chrome, server.URL+"/tasks?project_id="+foo.ID, func() {
+		select {
+		case outcome := <-result:
+			require.Equal(t, "pass", outcome)
+		case <-time.After(50 * time.Second):
+			t.Fatal("browser timed out")
+		}
+	})
 }

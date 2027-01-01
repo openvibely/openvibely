@@ -13,7 +13,7 @@ import (
 
 func TestBrowserFunctional_ThreadRefreshPreviewIsDisplayOnly(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	fixture := renderTerminalBrowserComponent(t, layout.Base("Refresh preview", nil, ""))
+	fixture := renderBrowserComponent(t, layout.Base("Refresh preview", nil, ""))
 	var metadata atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {

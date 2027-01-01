@@ -19,7 +19,7 @@ import (
 // production shell's other work. The baseline installs the old discovery observer.
 func mathDiscoveryServer(t *testing.T, initial string, afterScript ...string) *httptest.Server {
 	t.Helper()
-	base := renderTerminalBrowserComponent(t, layout.Base("Math discovery", nil, ""))
+	base := renderBrowserComponent(t, layout.Base("Math discovery", nil, ""))
 	script := `<script src="` + static.URL("file-math.js") + `"></script>`
 	var transcript strings.Builder
 	transcript.WriteString(`<div id="math-transcript">`)
@@ -109,8 +109,9 @@ func TestBrowserFunctional_MathElementLifecycle(t *testing.T) {
 			t.Fatal(result)
 		}
 		b.call("Page.navigate", map[string]any{"url": server.URL}, nil)
-		b.waitFor("parser-created equation rendered once", `String(window.mathRenders?.length===1 && !!document.querySelector('#parsed-equation .katex'))`, "true")
-		result := b.evaluateAwait(`(async()=>{
+		b.waitFor("parser-created equation rendered once", `String(document.readyState==='complete' && window.mathRenders?.length===1 && !!document.querySelector('#parsed-equation .katex'))`, "true")
+		// Keep the promise reachable in this document while CDP awaits the worker.
+		result := b.evaluateAwait(`window.mathWorkerCheck=(async()=>{
    const parsed=document.getElementById('parsed-equation');
    if(Array.from(parsed.childNodes).some(n=>n.nodeType===3&&n.textContent.trim()))throw Error('fallback text appended after typesetting');
    await ensureConversationRenderer();

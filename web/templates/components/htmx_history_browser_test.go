@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
@@ -475,20 +476,7 @@ func runHeadlessChromeFixture(t *testing.T, chrome, targetURL, name string, virt
 
 func testChromePath(t *testing.T) string {
 	t.Helper()
-	if os.Getenv("OPENVIBELY_SKIP_BROWSER_TESTS") == "1" {
-		t.Skip("browser tests run in an isolated CI step")
-	}
-	chrome := "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-	if _, err := os.Stat(chrome); err == nil {
-		return chrome
-	}
-	for _, candidate := range []string{"google-chrome", "chromium", "chromium-browser"} {
-		if resolved, err := exec.LookPath(candidate); err == nil {
-			return resolved
-		}
-	}
-	t.Skip("Chrome or Chromium is required for real HTMX history integration coverage")
-	return ""
+	return testutil.TemplateChromePath(t)
 }
 
 func historyFixtureDocument(title, page string, cacheMiss, runTest bool) string {

@@ -169,6 +169,59 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 		_, _ = w.Write([]byte(fixture))
 	}))
 	defer server.Close()
+	waitForReport := func(outputPath string, profilerDone chan error) json.RawMessage {
+		// Leave time for diagnostics and browser cleanup before Go kills the package.
+		timeout := 150 * time.Second
+		if deadline, ok := t.Deadline(); ok {
+			timeout = min(timeout, time.Until(deadline)-10*time.Second)
+		}
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case result := <-reports:
+			if result.Error != "" {
+				t.Fatalf("%s; %s", result.Error, diagnosticsText())
+			}
+			if profilerDone != nil {
+				if err := <-profilerDone; err != nil {
+					t.Fatalf("profiler failed: %v", err)
+				}
+			}
+			return result.Report
+		case err := <-profilerDone:
+			if err != nil {
+				browserOutput, _ := os.ReadFile(outputPath)
+				t.Fatalf("profiler failed: %v\n%s", err, browserOutput)
+			}
+			// The profiler releases the page before exiting; wait for its final report.
+			select {
+			case result := <-reports:
+				if result.Error != "" {
+					t.Fatal(result.Error)
+				}
+				return result.Report
+			case <-timer.C:
+				t.Fatal("missing report after profiling")
+			}
+		case <-timer.C:
+			browserOutput, _ := os.ReadFile(outputPath)
+			t.Fatalf("incremental browser fixture timed out; %s\nChrome output:\n%s", diagnosticsText(), browserOutput)
+		}
+		return nil
+	}
+
+	if profileDir == "" && strings.HasPrefix(t.Name(), "TestBrowserFunctional_") {
+		var report json.RawMessage
+		withComponentPage(t, &incrementalBrowser, chrome, 150*time.Second, func(call func(string, any, any) bool, logPath string) {
+			var navigation struct{ ErrorText string }
+			call("Page.navigate", map[string]any{"url": server.URL}, &navigation)
+			if navigation.ErrorText != "" {
+				t.Fatalf("navigate incremental chat fixture: %s", navigation.ErrorText)
+			}
+			report = waitForReport(logPath, nil)
+		})
+		return report
+	}
 	// Startup infobars can shrink the viewport after output is pinned (and
 	// change its 52vh scroll box). Test mode suppresses those browser UI bars.
 	cmd := exec.Command(chrome, "--headless=new", "--test-type", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--no-first-run", server.URL)
@@ -209,46 +262,8 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 		profilerDone = make(chan error, 1)
 		go func() { profilerDone <- profiler.Wait(); close(profilerDone) }()
 	}
-	// Leave time for diagnostics and browser cleanup before Go kills the package.
-	timeout := 150 * time.Second
-	if deadline, ok := t.Deadline(); ok {
-		timeout = min(timeout, time.Until(deadline)-10*time.Second)
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case result := <-reports:
-		if result.Error != "" {
-			t.Fatalf("%s; %s", result.Error, diagnosticsText())
-		}
-		if profilerDone != nil {
-			if err := <-profilerDone; err != nil {
-				t.Fatalf("profiler failed: %v", err)
-			}
-		}
-		return result.Report
-	case err := <-profilerDone:
-		if err != nil {
-			browserOutput, _ := os.ReadFile(outputPath)
-			t.Fatalf("profiler failed: %v\n%s", err, browserOutput)
-		}
-		// The profiler releases the page before exiting; wait for its final report.
-		select {
-		case result := <-reports:
-			if result.Error != "" {
-				t.Fatal(result.Error)
-			}
-			return result.Report
-		case <-timer.C:
-			t.Fatal("missing report after profiling")
-		}
-	case <-timer.C:
-		browserOutput, _ := os.ReadFile(outputPath)
-		t.Fatalf("incremental browser fixture timed out; %s\nChrome output:\n%s", diagnosticsText(), browserOutput)
-	}
-	return nil
+	return waitForReport(outputPath, profilerDone)
 }
-
 func TestBrowserFunctional_IncrementalChatRendering(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const full = document.createElement('div'); document.body.appendChild(full);

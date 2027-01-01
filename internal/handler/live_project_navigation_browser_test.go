@@ -674,15 +674,14 @@ func runLiveBrowser(t *testing.T, chrome, target string, app http.Handler) {
 		app.ServeHTTP(w, r)
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+target)
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case got := <-result:
-		require.Equal(t, "pass", got)
-	case <-time.After(45 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	withLivePage(t, liveBrowser, chrome, server.URL+target, func() {
+		select {
+		case got := <-result:
+			require.Equal(t, "pass", got)
+		case <-time.After(45 * time.Second):
+			t.Fatal("browser timed out")
+		}
+	})
 }
 
 // Hold the originating browser's save response until a newer change has
