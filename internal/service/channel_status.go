@@ -146,7 +146,7 @@ type ChannelStatusOutboundTargets struct {
 // LoadChannelStatusSettings loads the canonical settings inventory used by all
 // list_channels surfaces. Secrets are retained only in the in-process settings
 // map so configuration can be classified; they are never part of the snapshot.
-func LoadChannelStatusSettings(ctx context.Context, settingsRepo persistence.SettingsStore, projectID string) map[string]string {
+func LoadChannelStatusSettings(ctx context.Context, settingsRepo persistence.SettingsStore) map[string]string {
 	if settingsRepo == nil {
 		return map[string]string{}
 	}
@@ -171,9 +171,6 @@ func LoadChannelStatusSettings(ctx context.Context, settingsRepo persistence.Set
 		TelegramSettingRichMessagesV2,
 		DiscordSettingBotToken,
 		DiscordSettingSendResponses,
-	}
-	if strings.TrimSpace(projectID) != "" {
-		keys = append(keys, SendMessageAllowExplicitTargetsSetting+":"+strings.TrimSpace(projectID))
 	}
 	values, err := settingsRepo.GetMany(ctx, keys)
 	if err != nil {
@@ -203,7 +200,6 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 	settings := input.Settings
 	get := func(key string) string { return strings.TrimSpace(settings[key]) }
 	isFalse := func(key string) bool { return strings.EqualFold(get(key), "false") }
-	isTrue := func(key string) bool { return strings.EqualFold(get(key), "true") }
 
 	out.GitHub = prepareChannelStatusGitHub(input.GitHub, settings, input.GitHubUsePersistedSettings)
 	out.GitHub.AuthorizedActorCount = input.AuthorizationCounts.GitHubActors
@@ -301,7 +297,12 @@ func PrepareChannelStatus(input ChannelStatusPreparationInput) ChannelStatusSnap
 	if out.OutboundTargets.ByPlatform == nil {
 		out.OutboundTargets.ByPlatform = map[string]OutboundTargetPlatformSummary{}
 	}
-	out.OutboundTargets.ExplicitUnsavedTargetsAllowed = isTrue(SendMessageAllowExplicitTargetsSetting + ":" + projectID)
+	for _, platform := range out.OutboundTargets.ByPlatform {
+		if len(platform.AllowAllKinds) > 0 {
+			out.OutboundTargets.ExplicitUnsavedTargetsAllowed = true
+			break
+		}
+	}
 	out.OutboundTargets.MessagingAvailable = out.OutboundTargets.Configured || out.OutboundTargets.ExplicitUnsavedTargetsAllowed
 
 	out.ConfiguredChannelCount = len(out.ConfiguredChannels)

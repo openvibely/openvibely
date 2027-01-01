@@ -1029,8 +1029,9 @@ type OutboundTargetStatusSummary struct {
 }
 
 type OutboundTargetPlatformSummary struct {
-	Total  int            `json:"total"`
-	ByKind map[string]int `json:"by_kind"`
+	Total         int            `json:"total"`
+	ByKind        map[string]int `json:"by_kind"`
+	AllowAllKinds []string       `json:"allow_all_kinds,omitempty"`
 }
 
 func OutboundTargetStatusSummaryFromRepoSummary(summary persistence.ChannelTargetProjectSummary) OutboundTargetStatusSummary {
@@ -1041,8 +1042,9 @@ func OutboundTargetStatusSummaryFromRepoSummary(summary persistence.ChannelTarge
 	}
 	for platform, platformSummary := range summary.ByPlatform {
 		out.ByPlatform[platform] = OutboundTargetPlatformSummary{
-			Total:  platformSummary.Total,
-			ByKind: platformSummary.ByKind,
+			Total:         platformSummary.Total,
+			ByKind:        platformSummary.ByKind,
+			AllowAllKinds: platformSummary.AllowAllKinds,
 		}
 	}
 	return out
@@ -1080,7 +1082,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 	projectID := strings.TrimSpace(opts.ProjectID)
 	input := ChannelStatusPreparationInput{
 		ProjectID:                  projectID,
-		Settings:                   LoadChannelStatusSettings(ctx, opts.SettingsRepo, projectID),
+		Settings:                   LoadChannelStatusSettings(ctx, opts.SettingsRepo),
 		GitHubUsePersistedSettings: true,
 		Discord:                    DiscordConnectionStatus{SendResponses: true},
 	}

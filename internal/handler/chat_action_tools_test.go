@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/buildinfo"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
@@ -523,6 +524,31 @@ func TestListChannelsEmptyOutboundTargetSummaryKeepsEmptyByPlatform(t *testing.T
 	require.NotNil(t, result.OutboundTargets.ByPlatform)
 	require.Empty(t, result.OutboundTargets.ByPlatform)
 }
+
+func TestListChannelsProjectChatAllowAllWithApproval(t *testing.T) {
+	h, _, _, db := setupTestHandlerWithStores(t)
+	project := createProject(t, h, "Allow all recipients")
+	h.SetChannelTargetRepo(db.ChannelTargets)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	id := teststores.AssignMailbox(t, db.ChannelConnections, project.ID)
+	changes := []channel.Changes{{Provider: "email"}}
+	views, err := db.ChannelConnections.Permissions(ctx, project.ID, changes, false)
+	require.NoError(t, err)
+	changes[0].Version = views[0].Version
+	changes[0].Edits = []channel.Edit{
+		{IDs: []string{id}, Field: "actions.send", Op: "mode", Mode: "ask"},
+		{IDs: []string{id}, Field: "outbound.email", Op: "mode", Mode: "all"},
+	}
+	_, err = db.ChannelConnections.Permissions(ctx, project.ID, changes, true)
+	require.NoError(t, err)
+
+	var got channelStatusToolResponse
+	require.NoError(t, json.Unmarshal([]byte(h.executeListChannels(ctx, project.ID)), &got))
+	require.Zero(t, got.OutboundTargets.Total)
+	require.True(t, got.OutboundTargets.MessagingAvailable)
+	require.Equal(t, []string{"email"}, got.OutboundTargets.ByPlatform["email"].AllowAllKinds)
+}
+
 func TestViewSystemUpdateRuntimeTool_NotApplicableWithoutVisibleCoordinator(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

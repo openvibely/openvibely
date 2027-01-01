@@ -112,7 +112,7 @@ func (h *Handler) executeListChannels(ctx context.Context, projectID string) str
 
 func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID string) channelStatusToolResponse {
 	projectID = strings.TrimSpace(projectID)
-	settings := service.LoadChannelStatusSettings(ctx, h.settingsRepo, projectID)
+	settings := service.LoadChannelStatusSettings(ctx, h.settingsRepo)
 	input := service.ChannelStatusPreparationInput{
 		ProjectID:                  projectID,
 		Settings:                   settings,
