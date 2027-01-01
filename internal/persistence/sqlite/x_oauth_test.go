@@ -410,6 +410,42 @@ func TestXToggleAndReauthorizationPreserveRestrictedOutboundTargets(t *testing.T
 	require.ErrorIs(t, check(live, "follow", "public", "77"), channel.ErrUnavailable)
 	_, err = verifiedMember(ctx, db, project, "receiver-22", "outbound.user", channel.Member{ID: "77"})
 	require.Error(t, err)
+
+	// A verified account remains on the permissions list across reauthorization,
+	// but only a grant that can post should appear in Chat or Publish to Channel.
+	targets := NewChannelTargetRepo(db)
+	original, err := targets.ListByProject(ctx, project)
+	require.NoError(t, err)
+	require.Len(t, original, 1)
+	require.Equal(t, o.ConnectionID, original[0].ConnectionID)
+	for _, tc := range []struct {
+		name, config string
+		canPost      bool
+	}{
+		{"read only", `{"AutomationConsent":true,"Scopes":["tweet.read","users.read","offline.access"]}`, false},
+		{"no consent", `{"AutomationConsent":false,"Scopes":["tweet.read","tweet.write"]}`, false},
+		{"posting restored", `{"AutomationConsent":true,"Scopes":["tweet.read","tweet.write"]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grant, err := s.XLoad(ctx, o.ConnectionID)
+			require.NoError(t, err)
+			grant.C.Config = tc.config
+			require.NoError(t, s.XCommit(ctx, project, grant, false, false))
+			picker, err := targets.ListByProject(ctx, project)
+			require.NoError(t, err)
+			chat, err := targets.ListByProjectPage(ctx, project, 10, 0)
+			require.NoError(t, err)
+			require.Equal(t, picker, chat)
+			summary, err := targets.SummarizeByProject(ctx, project)
+			require.NoError(t, err)
+			require.Equal(t, len(picker), summary.Total)
+			if tc.canPost {
+				require.Equal(t, original, picker)
+			} else {
+				require.Empty(t, picker)
+			}
+		})
+	}
 }
 
 func TestXThreadProgressSurvivesRestart(t *testing.T) {
