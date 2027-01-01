@@ -74,7 +74,7 @@ func (w *WorkerService) checkRunPermission(ctx context.Context, task models.Task
 		}
 		check := ctx
 		if executionID, _ := ctx.Value(runExecutionKey{}).(string); executionID != "" {
-			check = persistence.WithWebFollowupCheck(ctx, executionID)
+			check = persistence.WithFollowupCheck(ctx, persistence.FollowupCheck{ExecutionID: executionID, AllowWeb: true})
 		}
 		if err := w.runIdentities.RequireChannelTaskProvenance(check, task.ID); err != nil {
 			return err

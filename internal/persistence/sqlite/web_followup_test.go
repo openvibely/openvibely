@@ -33,9 +33,14 @@ func TestEmailDelegationDatabaseFailureIsRetryable(t *testing.T) {
 	inputs := NewThreadInputRepo(db)
 	require.NoError(t, inputs.CreateQueued(actor, &in))
 	identities := NewRunIdentityRepo(db)
+	queued := persistence.WithFollowupCheck(ctx, persistence.FollowupCheck{InputID: in.ID})
+	require.NoError(t, identities.RequireChannelTaskProvenance(queued, task.ID))
 	require.NoError(t, identities.RequireChannelTaskProvenance(ctx, task.ID))
 	_, err = db.Exec(`ALTER TABLE channel_permissions RENAME TO temporarily_unavailable`)
 	require.NoError(t, err)
+	err = identities.RequireChannelTaskProvenance(queued, task.ID)
+	require.ErrorContains(t, err, "channel_permissions")
+	require.NotErrorIs(t, err, persistence.ErrProjectDenied)
 	err = identities.RequireChannelTaskProvenance(ctx, task.ID)
 	require.ErrorContains(t, err, "channel_permissions")
 	require.NotErrorIs(t, err, persistence.ErrProjectDenied)
@@ -57,7 +62,7 @@ func TestEmailDelegationDatabaseFailureIsRetryable(t *testing.T) {
 	c.Enabled = false
 	require.NoError(t, s.Save(ctx, c, o.Revision))
 	require.ErrorIs(t, identities.CheckExecutionGoal(ctx, exec.ID, task.ID), persistence.ErrProjectDenied)
-	require.ErrorIs(t, identities.RequireChannelTaskProvenance(persistence.WithWebFollowupCheck(ctx, exec.ID), task.ID), persistence.ErrProjectDenied)
+	require.ErrorIs(t, identities.RequireChannelTaskProvenance(persistence.WithFollowupCheck(ctx, persistence.FollowupCheck{ExecutionID: exec.ID, AllowWeb: true}), task.ID), persistence.ErrProjectDenied)
 }
 
 func TestManagedXFollowupRetry(t *testing.T) {

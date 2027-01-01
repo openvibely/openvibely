@@ -85,7 +85,7 @@ func authorizeGitHubRuntime(ctx context.Context, opts githubIssueRuntimeOptions,
 			}
 		}
 		if !worker.runAuthOff && authz.VerifiedChannelOrigin(task.CreatedVia) {
-			if err := worker.runIdentities.RequireChannelTaskProvenance(persistence.WithWebFollowupCheck(ctx, executionID), task.ID); err != nil {
+			if err := worker.runIdentities.RequireChannelTaskProvenance(persistence.WithFollowupCheck(ctx, persistence.FollowupCheck{ExecutionID: executionID, AllowWeb: true}), task.ID); err != nil {
 				return ctx, err
 			}
 		}

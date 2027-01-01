@@ -122,20 +122,25 @@ func (r *RunIdentityRepo) RequireChannelTaskProvenance(ctx context.Context, task
 	if err != nil {
 		return err
 	}
-	if id, candidate := persistence.WebFollowupCheck(ctx); candidate {
-		web := id == "" // preclaim, followed by transactional input authorization
-		if !web {
-			web, err = savedWebFollowup(ctx, r.db, taskID, id)
-			if err != nil {
-				return err
-			}
+	if check, ok := persistence.FollowupCheckFromContext(ctx); ok {
+		managed, err := managedChannelTask(ctx, r.db, taskID)
+		if err != nil {
+			return err
 		}
-		if web {
+		if managed {
 			if actor, ok := models.PrincipalFromContext(ctx); !ok || actor.UserID == "" {
 				return persistence.ErrProjectDenied
 			}
-			managed, err := managedChannelTask(ctx, r.db, taskID)
-			if err != nil || managed {
+			if check.AllowWeb {
+				web := check.ExecutionID == "" // preclaim, followed by transactional input authorization
+				if !web {
+					web, err = savedWebFollowup(ctx, r.db, taskID, check.ExecutionID)
+				}
+				if err != nil || web {
+					return err
+				}
+			}
+			if bound, err := r.managedFollowup(ctx, taskID, check); err != nil || bound {
 				return err
 			}
 		}
@@ -167,6 +172,60 @@ func (r *RunIdentityRepo) RequireChannelTaskProvenance(ctx context.Context, task
 		return persistence.ErrProjectDenied
 	}
 	return requireDiscordTaskProvenance(ctx, r.db, taskID, userID)
+}
+
+// Only a managed turn on this task can use its own sender. Initial runs and
+// legacy messages still require the original task binding. The queue claim
+// and CheckExecutionGoal revalidate live permissions before execution.
+func (r *RunIdentityRepo) managedFollowup(ctx context.Context, taskID string, check persistence.FollowupCheck) (bool, error) {
+	kind, id := "execution", check.ExecutionID
+	if id == "" {
+		kind, id = "input", check.InputID
+	}
+	if id == "" {
+		return false, nil
+	}
+	o, err := readChannelOrigin(ctx, r.db, kind, id)
+	if err != nil || o.ConnectionID == "" {
+		return false, err
+	}
+	ref := managedOriginRef(o)
+	if ref == "" || o.Assignment <= 0 || o.Sender == "" {
+		return false, nil
+	}
+	actor, _ := models.PrincipalFromContext(ctx)
+	if o.Principal != actor.UserID {
+		return false, persistence.ErrProjectDenied
+	}
+	// Check the resource that supplied the origin, never a different input or run.
+	var bound bool
+	if kind == "execution" {
+		err = r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executions e
+   JOIN execution_run_identities r ON r.execution_id=e.id JOIN tasks t ON t.id=e.task_id
+   WHERE e.id=? AND e.task_id=? AND t.project_id=? AND e.is_followup=1 AND r.goal_continuation=0 AND r.user_id=?)`,
+			id, taskID, o.Project, o.Principal).Scan(&bound)
+	} else {
+		err = r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE id=? AND task_id=? AND project_id=?
+   AND scope='task_thread' AND input_status='pending' AND input_mode='queued' AND author_user_id=? AND channel_connection_id=?
+   AND (source=? OR (source='web' AND retry_source_execution_id<>'')))`,
+			id, taskID, o.Project, o.Principal, o.ConnectionID, o.Provider).Scan(&bound)
+	}
+	if err != nil || !bound {
+		return false, err
+	}
+	var managed bool
+	err = r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND provider=? AND legacy=0 AND credential_ref=?)`, o.ConnectionID, o.Provider, ref).Scan(&managed)
+	if err != nil || !managed {
+		return false, err
+	}
+	switch o.Provider {
+	case models.TaskOriginEmail:
+		return true, requireEmailDelegation(ctx, r.db, o)
+	case models.TaskOriginX:
+		return true, requireXDelegation(ctx, r.db, o)
+	default:
+		return true, requireBotDelegation(ctx, r.db, o)
+	}
 }
 
 func (r *RunIdentityRepo) CheckExecutionGoal(ctx context.Context, executionID, taskID string) error {

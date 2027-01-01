@@ -43,7 +43,7 @@ func (h *Handler) StartChannelTaskRun(ctx context.Context, req service.ChannelTa
 	}
 	// Reject revoked channel identities before worktree or goal side effects.
 	accessParams := streamingResponseParams{ExecID: req.ExecID, TaskID: req.TaskID, ProjectID: req.ProjectID, ChannelReply: req.ReplyContext, Surface: req.Surface}
-	if h.projectAccessSvc != nil && isVerifiedChannelRun(accessParams) {
+	if h.projectAccessSvc != nil && (isVerifiedChannelRun(accessParams) || req.ReplyContext.Source == models.TaskOriginX) {
 		authorized, err := h.followupUserContext(ctx, strings.TrimPrefix(channelRunPrincipalID(ctx), "user:"))
 		if err == nil {
 			err = h.requireFollowupAccess(authorized, accessParams)

@@ -148,13 +148,14 @@ func (h *Handler) requireFollowupAccess(ctx context.Context, params streamingRes
 		if h.runIdentities == nil {
 			return authz.ErrDenied
 		}
-		check := ctx
+		check := persistence.FollowupCheck{ExecutionID: params.ExecID, InputID: params.queueScopeInputID}
 		if params.IsTaskFollowup && persistence.WebFollowupSource(params.InputOrigin, params.InputOriginAgent) &&
 			(params.Surface == "" || params.Surface == chatcontrol.SurfaceWeb) && params.ChannelReply.ConnectionID == "" &&
 			(params.ChannelReply.Source == "" || params.ChannelReply.Source == models.TaskOriginWeb) {
-			check = persistence.WithWebFollowupCheck(ctx, firstNonEmpty(params.ExecID, params.RetrySourceExecutionID))
+			check.AllowWeb = true
+			check.ExecutionID = firstNonEmpty(params.ExecID, params.RetrySourceExecutionID)
 		}
-		if err := h.runIdentities.RequireChannelTaskProvenance(check, task.ID); err != nil {
+		if err := h.runIdentities.RequireChannelTaskProvenance(persistence.WithFollowupCheck(ctx, check), task.ID); err != nil {
 			return err
 		}
 	}
