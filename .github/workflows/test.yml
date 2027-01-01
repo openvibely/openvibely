@@ -244,14 +244,21 @@ jobs:
       - name: Components
         run: make test-ui-components
 
-      - name: Save handler coverage
+      - name: Filter UI coverage
+        id: coverage
         if: ${{ !cancelled() && steps.naming.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        run: |
+          ./scripts/filter-coverage.sh coverage.handler-ui.components.out coverage.handler-ui.components.filtered.out
+          grep -q '^[^ ]*\.go:' coverage.handler-ui.components.filtered.out
+
+      - name: Upload UI coverage to Codecov
+        if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          name: handler-ui-components
-          path: coverage.handler-ui.components.out
-          if-no-files-found: error
-          overwrite: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+          name: ui-components
+          files: coverage.handler-ui.components.filtered.out
+          disable_search: true
 
   ui-e2e:
     name: UI — E2E
@@ -275,14 +282,21 @@ jobs:
       - name: E2E
         run: make test-ui-e2e
 
-      - name: Save handler coverage
+      - name: Filter UI coverage
+        id: coverage
         if: ${{ !cancelled() && steps.naming.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        run: |
+          ./scripts/filter-coverage.sh coverage.handler-ui.e2e.out coverage.handler-ui.e2e.filtered.out
+          grep -q '^[^ ]*\.go:' coverage.handler-ui.e2e.filtered.out
+
+      - name: Upload UI coverage to Codecov
+        if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          name: handler-ui-e2e
-          path: coverage.handler-ui.e2e.out
-          if-no-files-found: error
-          overwrite: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+          name: ui-e2e
+          files: coverage.handler-ui.e2e.filtered.out
+          disable_search: true
 
   native-linux:
     name: Native — Linux Desktop
@@ -313,32 +327,6 @@ jobs:
             trap "kill $wm_pid $compositor_pid 2>/dev/null || true" EXIT
             OPENVIBELY_RUN_NATIVE_UI=1 go test -tags gtk3 ./cmd/desktop -run "^TestNativeLinux(WindowControls|ComposerPNGDrop)$" -count=1 -timeout 120s
           '
-
-  ui-coverage:
-    name: Handler browser coverage
-    needs: [ui-components, ui-e2e]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    steps:
-      - *ui-checkout
-      - name: Download handler profiles
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: handler-ui-*
-          path: profiles
-          merge-multiple: true
-
-      - name: Merge and filter handler browser coverage
-        run: |
-          python3 scripts/merge_ui_coverage.py profiles --ci > coverage.handler-ui.out
-          ./scripts/filter-coverage.sh coverage.handler-ui.out coverage.handler-ui.filtered.out
-
-      - name: Upload handler browser coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: coverage.handler-ui.filtered.out
-          disable_search: true
 
   packaged-update:
     name: Packaged update (${{ matrix.os }}, ${{ matrix.arch }})
@@ -514,7 +502,7 @@ jobs:
 
   notify-openvibely:
     name: Notify OpenVibely of main failure
-    needs: [test, ui-logic, ui-components, ui-e2e, native-linux, ui-coverage, packaged-update]
+    needs: [test, ui-logic, ui-components, ui-e2e, native-linux, packaged-update]
     if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
