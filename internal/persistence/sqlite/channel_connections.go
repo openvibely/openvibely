@@ -490,6 +490,14 @@ func (s *ChannelStore) acceptEvent(ctx context.Context, q sqlExecutor, e channel
 	*accepted = true
 	return channelChange(q.ExecContext(ctx, `UPDATE channel_receipts SET work_id=? WHERE connection_id=? AND kind=? AND event_id=? AND project_id=?`, id, o.ConnectionID, e.Kind, e.ID, o.Project))
 }
+
+// The original action remains intact for permission and approval checks.
+// Old jobs have no Resume field and start at the first part.
+type queuedDelivery struct {
+	channel.Action
+	Resume *channel.DeliveryProgress `json:",omitempty"`
+}
+
 func (s *ChannelStore) Queue(ctx context.Context, id string, a channel.Action, due time.Time) error {
 	if id == "" || a.Origin.Assignment == 0 || a.Origin.Principal == "" || !channel.Supports(a.Origin.Provider, a.Operation, a.Kind) {
 		return channel.ErrUnavailable
@@ -504,11 +512,43 @@ func (s *ChannelStore) Queue(ctx context.Context, id string, a channel.Action, d
 	if role != "editor" && role != "maintainer" && role != "owner" {
 		return persistence.ErrProjectDenied
 	}
-	data, err := json.Marshal(a)
+	job := queuedDelivery{Action: a}
+	var review string
+	var publication *models.Alert
+	state, attempts := "queued", 0
+	if a.Progress.NextPart > 0 {
+		state, attempts = "retry", 1
+		job.Resume = &a.Progress
+		review = persistence.ChannelReview(ctx)
+		publication = persistence.ChannelPublication(ctx)
+		if publication != nil {
+			job.Resume.PublicationID, job.Resume.PublicationClaim = publication.ID, publication.Claimant
+		}
+	}
+	data, err := json.Marshal(job)
 	if err != nil {
 		return err
 	}
-	return channelChange(execBoundSQLite(ctx, s.db, `INSERT INTO channel_deliveries(id,project_id,connection_id,action,state,due) VALUES(?,?,?,?,'queued',?)`, id, a.Origin.Project, a.Origin.ConnectionID, string(data), due.Unix()))
+	const insert = `INSERT INTO channel_deliveries(id,project_id,connection_id,action,state,due,review_id,attempts) VALUES(?,?,?,?,?,?,?,?)`
+	args := []any{id, a.Origin.Project, a.Origin.ConnectionID, string(data), state, due.Unix(), review, attempts}
+	if review == "" && publication == nil {
+		return channelChange(execBoundSQLite(ctx, s.db, insert, args...))
+	}
+	// A synchronous approved send consumed the review before its first part.
+	// Return it to the queue only together with the confirmed continuation.
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		if err := channelChange(q.ExecContext(ctx, insert, args...)); err != nil {
+			return err
+		}
+		if publication != nil {
+			return queuePublicationClaim(ctx, q, publication, due)
+		}
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome='approved' WHERE alert_id=? AND outcome='unknown' AND expires>unixepoch()`, review)); err != nil {
+			return err
+		}
+		_, err := q.ExecContext(ctx, `UPDATE alerts SET message='Partially delivered. Queued to resume after rate limit.',updated_at=CURRENT_TIMESTAMP WHERE id=?`, review)
+		return err
+	})
 }
 
 // Due also returns expired claims so Claim can quarantine them without resending.
@@ -563,9 +603,13 @@ func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, st
 	if len(data) == 0 {
 		return a, "", channel.ErrUnavailable
 	}
-	err = json.Unmarshal(data, &a)
-	a.DeliveryReview = review
-	return a, claim, err
+	var job queuedDelivery
+	err = json.Unmarshal(data, &job)
+	job.DeliveryReview = review
+	if job.Resume != nil {
+		job.Progress = *job.Resume
+	}
+	return job.Action, claim, err
 }
 
 // Heartbeats only maintain ownership. A send may already be in flight.
@@ -608,29 +652,37 @@ func (s *ChannelStore) Finish(ctx context.Context, id, claim string, result chan
 		state = "sent"
 	} else if result.Blocked && result.MessageID == "" {
 		state = "blocked"
-	} else if result.SafeToRetry && result.MessageID == "" {
+	} else if result.CanRetryDelivery() {
 		state = "retry"
 		if due.IsZero() {
 			state = "blocked"
 		}
 	}
 	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
-		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_deliveries SET state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, state, state, due.Unix(), id, claim)); err != nil {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_deliveries SET
+			action=CASE WHEN ?>0 THEN json_set(action,'$.Resume.NextPart',?) ELSE action END,
+			state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, result.NextPart, result.NextPart, state, state, due.Unix(), id, claim)); err != nil {
 			return err
 		}
 		return finishDeliveryAudit(ctx, q, id)
 	})
 }
 
-// Only a confirmed unsent retry may reuse an approval. Preserve its original
+// Only a confirmed unsent part may reuse an approval. Preserve its original
 // expiry, reviewer and payload so Authorize rechecks them on every attempt.
 func finishDeliveryAudit(ctx context.Context, q sqlExecutor, id string) error {
 	if err := syncDeliveryAudit(ctx, q, id); err != nil {
 		return err
 	}
-	var review, state string
-	if err := q.QueryRowContext(ctx, `SELECT review_id,state FROM channel_deliveries WHERE id=?`, id).Scan(&review, &state); err != nil || review == "" {
+	var review, state, project, publication, claim string
+	if err := q.QueryRowContext(ctx, `SELECT review_id,state,project_id,coalesce(json_extract(action,'$.Resume.PublicationID'),''),coalesce(json_extract(action,'$.Resume.PublicationClaim'),'') FROM channel_deliveries WHERE id=?`, id).Scan(&review, &state, &project, &publication, &claim); err != nil {
 		return err
+	}
+	if publication != "" {
+		return finishQueuedPublication(ctx, q, project, publication, claim, state)
+	}
+	if review == "" {
+		return nil
 	}
 	message := "Channel delivery outcome: " + state
 	if state == "retry" {

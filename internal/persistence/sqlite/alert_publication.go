@@ -195,8 +195,10 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 	return loadPublicationAccount(ctx, c, p)
 }
 
+const publicationApprovalTTL = 24 * time.Hour
+
 func publicationApprovalExpired(a *models.Alert, now time.Time) bool {
-	return a.DecidedAt == nil || now.Sub(*a.DecidedAt) >= 24*time.Hour
+	return a.DecidedAt == nil || now.Sub(*a.DecidedAt) >= publicationApprovalTTL
 }
 
 func renewPublicationApproval(a *models.Alert, actor string, now time.Time) {
@@ -260,16 +262,54 @@ func (r *AlertRepo) publicationMutation(ctx context.Context, project, id string,
 		if err = fn(c, a); err != nil {
 			return err
 		}
-		raw, err := json.Marshal(a.Publication)
-		if err != nil {
-			return err
-		}
-		_, err = c.ExecContext(ctx, `UPDATE alerts SET publication_json=?,body=?,decision_state=?,decided_at=?,processing_state=?,processing_error=?,
-        claimant=NULLIF(?,''),claimed_at=?,claim_expires_at=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND id=?`, string(raw), a.Body, a.DecisionState, a.DecidedAt, a.ProcessingState, a.ProcessingError, a.Claimant, a.ClaimedAt, a.ClaimExpiresAt, project, id)
-		return err
+		return savePublication(ctx, c, a)
 	}, func() {
 		r.automationRepo.PublishResourceInvalidations(context.WithoutCancel(ctx), events.AutomationTransitionCreated, project, "alert", id)
 	})
+}
+
+func savePublication(ctx context.Context, c sqlExecutor, a *models.Alert) error {
+	raw, err := json.Marshal(a.Publication)
+	if err != nil {
+		return err
+	}
+	_, err = c.ExecContext(ctx, `UPDATE alerts SET publication_json=?,body=?,decision_state=?,decided_at=?,processing_state=?,processing_error=?,
+        claimant=NULLIF(?,''),claimed_at=?,claim_expires_at=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND id=?`, string(raw), a.Body, a.DecisionState, a.DecidedAt, a.ProcessingState, a.ProcessingError, a.Claimant, a.ClaimedAt, a.ClaimExpiresAt, a.ProjectID, a.ID)
+	return err
+}
+
+// The queue owns recovery after the initial synchronous attempt. A provider
+// delay may exceed the 30-minute dispatch claim, but never the human approval.
+func queuePublicationClaim(ctx context.Context, q sqlExecutor, a *models.Alert, due time.Time) error {
+	if a.DecidedAt == nil || !due.Before(a.DecidedAt.Add(publicationApprovalTTL)) {
+		return errReviewChanged
+	}
+	return channelChange(q.ExecContext(ctx, `UPDATE alerts SET claim_expires_at=?
+  WHERE project_id=? AND id=? AND claimant=? AND processing_state='claimed'
+  AND decision_state='approved' AND claim_expires_at>?`, a.DecidedAt.Add(publicationApprovalTTL).UTC(), a.ProjectID, a.ID, a.Claimant, time.Now().UTC()))
+}
+
+// Complete a queued continuation atomically with the delivery receipt. A
+// revoked or expired claim must never finish a different publication attempt.
+func finishQueuedPublication(ctx context.Context, q sqlExecutor, project, id, claim, state string) error {
+	if state == "retry" {
+		return nil
+	}
+	a, err := scanAlert(q.QueryRowContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts WHERE project_id=? AND id=? AND claimant=? AND processing_state='claimed' AND publication_json IS NOT NULL`, project, id, claim))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	problem := ""
+	if state != "sent" {
+		problem = "Partial delivery. Check the destination before sending again."
+	}
+	if err := finishPublication(ctx, q, a, claim, "", problem, false); err != nil {
+		return err
+	}
+	return savePublication(ctx, q, a)
 }
 
 // ReviewPublication is called only by the human Alerts action, never by decide_alert.
@@ -604,7 +644,7 @@ func interruptPublication(ctx context.Context, c *sql.Conn, a *models.Alert) err
 	return finishPublication(ctx, c, a, a.Claimant, "", "Delivery interrupted or unconfirmed. Check the provider. Retry is blocked.", false)
 }
 
-func finishPublication(ctx context.Context, c *sql.Conn, a *models.Alert, claim, messageID, problem string, retryable bool) error {
+func finishPublication(ctx context.Context, c sqlExecutor, a *models.Alert, claim, messageID, problem string, retryable bool) error {
 	project, id := a.ProjectID, a.ID
 	p := a.Publication
 	if claim == "" || claim != a.Claimant || a.ProcessingState != models.AlertProcessingClaimed || len(p.Attempts) == 0 {
@@ -634,7 +674,7 @@ func finishPublication(ctx context.Context, c *sql.Conn, a *models.Alert, claim,
 	return publicationProjection(ctx, c, a, claim, transition)
 }
 
-func publicationProjection(ctx context.Context, c *sql.Conn, a *models.Alert, attempt string, transition models.AutomationTransitionState) error {
+func publicationProjection(ctx context.Context, c sqlExecutor, a *models.Alert, attempt string, transition models.AutomationTransitionState) error {
 	p := a.Publication
 	items, err := alertAutomationWorkItems(ctx, c, a.ProjectID, a.ID)
 	if err != nil {

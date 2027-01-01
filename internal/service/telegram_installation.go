@@ -357,18 +357,25 @@ func (s *TelegramService) DeliverInstallation(ctx context.Context, a channel.Act
 	}
 	// Bind cancellation to this delivery only, even when the poller is active.
 	sender := &TelegramService{bot: s.telegramBotWithContext(ctx), settingsRepo: s.settingsRepo}
-	sent, err := sender.sendRichMessageToTarget(ctx, chatID, thread, a.Body)
-	if sent {
-		return nil
+	// A resumed message already used the chunked fallback. Trying rich delivery
+	// again would send the entire original message, including accepted parts.
+	if a.Progress.NextPart == 0 {
+		var sent bool
+		sent, err = sender.sendRichMessageToTarget(ctx, chatID, thread, a.Body)
+		if sent {
+			return nil
+		}
 	}
 	if err == nil || isTelegramRichFallbackError(err) {
 		var accepted int
-		accepted, err = sender.sendLegacyChunks(ctx, chatID, thread, a.Body)
+		accepted, err = sender.sendLegacyChunks(ctx, chatID, thread, a.Body, a.Progress.NextPart)
 		if err == nil {
 			return nil
 		}
 		if accepted > 0 {
-			// Never replay a partially delivered message.
+			if retry, ok := telegramInstallationError(err).(channel.RetryAfter); ok {
+				return partialBotLimit{nextPart: accepted, delay: retry.Delay}
+			}
 			return errors.New("telegram delivery unconfirmed")
 		}
 	}
