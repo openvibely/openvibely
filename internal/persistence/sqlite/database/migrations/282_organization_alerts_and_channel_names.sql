@@ -43,7 +43,14 @@ INSERT OR IGNORE INTO organization_alert_reads(alert_id,user_id)
 DELETE FROM alerts WHERE source IN ('channel_auth','x_reauthorize') AND decision_state='not_required'
  AND substr(idempotency_key,1,length(source)+1)=source||':';
 
+-- Labels are observations only. Provider IDs and verification revisions remain authoritative.
+ALTER TABLE channel_connections ADD COLUMN bot_username TEXT NOT NULL DEFAULT '';
+ALTER TABLE channel_verified_members ADD COLUMN destination_name TEXT NOT NULL DEFAULT '';
+
 -- +goose Down
+ALTER TABLE channel_verified_members DROP COLUMN destination_name;
+ALTER TABLE channel_connections DROP COLUMN bot_username;
+
 -- Restore the old project representation for connections still assigned.
 INSERT OR IGNORE INTO alerts(project_id,source,idempotency_key,title,message,body,severity,created_at)
  SELECT ca.project_id,o.source,o.source||':'||o.connection_id,o.title,o.message,o.message,'warning',o.created_at
