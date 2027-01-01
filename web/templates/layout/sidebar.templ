@@ -258,14 +258,24 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     // Task panes can outlive a project selection or a change in connected machines.
                     // Keep the native link and HTMX destination in sync, including for new tabs.
                     function syncTaskListLinks(root = document) {
-                        root.querySelectorAll('a[data-tasks-url], a[data-task-library-root]').forEach(link => {
+                        if (!sel.value) return;
+                        const selected = window.openVibelyProjectPage(window.openVibelyProjectTab(sel.value));
+                        root.querySelectorAll('a[data-nav-base="/tasks"], a[data-tasks-url], a[data-task-library-root]').forEach(link => {
                             const owner = link.closest('#task-detail-content, [data-task-pane]')?.dataset.projectId;
-                            if (!owner || new URL(link.href).pathname !== '/tasks') return;
-                            const scope = window.openVibelyProjectInScope(owner, sel.value) ? sel.value :
-                                window.openVibelyProjectPage(window.openVibelyProjectTab(owner));
-                            const saved = window.openVibelyIsAggregateProject(scope) && savedAllProjectsList('/tasks', scope);
+                            if (owner && new URL(link.href).pathname !== '/tasks') return;
+                            const scope = owner && !window.openVibelyProjectInScope(owner, selected)
+                                ? window.openVibelyProjectPage(window.openVibelyProjectTab(owner)) : selected;
+                            const saved = owner && window.openVibelyIsAggregateProject(scope) && savedAllProjectsList('/tasks', scope);
                             const path = saved || '/tasks?project_id=' + encodeURIComponent(scope);
                             if (link.getAttribute('href') === path && link.getAttribute('hx-get') === path) return;
+                            link.setAttribute('href', path);
+                            link.setAttribute('hx-get', path);
+                            htmx.process(link);
+                        });
+                    }
+                    function syncOtherNavLinks(projectID) {
+                        document.querySelectorAll('[data-nav-base]:not([data-settings-entry], [data-nav-base="/tasks"])').forEach(link => {
+                            const path = link.dataset.navBase + '?project_id=' + encodeURIComponent(projectID);
                             link.setAttribute('href', path);
                             link.setAttribute('hx-get', path);
                             htmx.process(link);
@@ -376,12 +386,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 
 							// Update all sidebar nav links with new project_id
 							if (typeof window.openVibelyRefreshPluginNav === 'function') window.openVibelyRefreshPluginNav(newProjectId);
-							document.querySelectorAll('[data-nav-base]:not([data-settings-entry])').forEach(function(link) {							const base = link.getAttribute('data-nav-base');
-							const newUrl = base + '?project_id=' + encodeURIComponent(newProjectId);
-							link.setAttribute('href', newUrl);
-							link.setAttribute('hx-get', newUrl);
-							htmx.process(link);
-						});
+							syncOtherNavLinks(newProjectId);
 
 						// Determine which page to load based on current URL
 						const currentPath = window.location.pathname;
@@ -495,12 +500,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						previousProjectID = projectID;
 						syncProjectSelector(url);
 						if (typeof window.openVibelyRefreshPluginNav === 'function') window.openVibelyRefreshPluginNav(projectID);
-						document.querySelectorAll('[data-nav-base]:not([data-settings-entry])').forEach(function(link) {
-							var scopedURL = link.getAttribute('data-nav-base') + '?project_id=' + encodeURIComponent(projectID);
-							link.setAttribute('href', scopedURL);
-							link.setAttribute('hx-get', scopedURL);
-							htmx.process(link);
-						});
+						syncOtherNavLinks(projectID);
 					}
                     // Explicit task-tab history restores panes itself, but still needs
                     // the same browsing scope as ordinary history navigation.
