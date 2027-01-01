@@ -531,6 +531,15 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 		b.waitFor("appearance ready", `String(!!window.selectOpenVibelyDisplay && document.documentElement.hasAttribute('data-shell-frame') && !!document.querySelector('.desktop-project-tab[data-selected="true"]') && !!document.querySelector('.desktop-project-tab[data-selected="false"]'))`, "true")
 		b.waitFor("New frame selected by default", `String(openVibelyDisplay.get('chrome')==='new' && document.querySelector('[data-display-pref="chrome"][data-display-option="new"]').getAttribute('aria-pressed')==='true')`, "true")
 		b.waitFor("Classic label", `document.querySelector('[data-display-pref="chrome"][data-display-option="current"] span span').textContent`, "Classic")
+		// Put an inactive tab last so its hover area and divider reach the strip edge.
+		b.evaluate(`const strip = document.getElementById('desktop-project-tabs'); strip.append(strip.querySelector('[data-selected="false"]')); 'ready'`)
+		checkTabWidth := func() {
+			t.Helper()
+			if got := b.evaluate(`String(strip.scrollWidth - strip.clientWidth)`); got != "0" {
+				t.Fatalf("fitting detached tabs have %s px of horizontal overflow", got)
+			}
+		}
+		checkTabWidth()
 		b.evaluate(`selectOpenVibelyDisplay('chrome','current'); 'selected'`)
 		b.waitFor("Classic frame metrics", `(()=>{
 			const bar = document.getElementById('desktop-project-titlebar');
@@ -545,6 +554,7 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 				sepW: sep.width,
 			});
 		})()`, `{"pref":"current","barH":54,"railW":54,"gap":"10px","sepW":"2px"}`)
+		checkTabWidth()
 
 		b.evaluate(`selectOpenVibelyDisplay('chrome','new'); 'selected'`)
 		b.waitFor("new frame applies 48px bar, 52px rail, 7px gap, 1px faded tab divider", `(()=>{
