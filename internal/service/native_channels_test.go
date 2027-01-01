@@ -705,6 +705,8 @@ func TestNativeChannelMailboxPollingRequiresAssignment(t *testing.T) {
 	first := nextPoll()
 	change(project, "disable", true)
 	require.Equal(t, "stopped", m.Status(id, 0).State)
+	change(project, "save", true)
+	require.Equal(t, "stopped", m.Status(id, 0).State)
 	require.Eventually(t, func() bool { return first.Err() != nil }, time.Second, time.Millisecond)
 	change(project, "enable", true)
 	nextPoll()
@@ -714,6 +716,8 @@ func TestNativeChannelMailboxPollingRequiresAssignment(t *testing.T) {
 	active := nextPoll()
 	require.NoError(t, active.Err())
 	change(other.ID, "save", false)
+	require.Equal(t, "stopped", m.Status(id, 0).State)
+	change(other.ID, "save", false) // An unassigned mailbox stays stopped on an unchanged save.
 	require.Equal(t, "stopped", m.Status(id, 0).State)
 	require.Eventually(t, func() bool { return active.Err() != nil }, time.Second, time.Millisecond)
 	require.NoError(t, r.ReloadConnections(ctx))
@@ -803,8 +807,14 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 		return err == nil && len(rows) == 1 && rows[0].Scope == models.AlertScopeOrganization && strings.Contains(rows[0].Title, cfg.Address)
 	}, time.Second, time.Millisecond)
 	require.True(t, m.Status(id, 0).LastSuccess.IsZero())
+	save := NativeChange{Global: true, ID: id, Revision: cards[0].Connection.Revision, Provider: "email", Operation: "save", Email: cfg}
+	test := save
+	test.Operation = "test"
+	require.NoError(t, r.ManageNative(ctx, project, test))
+	check("authentication_failed", "Authentication failed")
+	require.NoError(t, r.ManageNative(ctx, project, save))
+	require.Equal(t, save.Revision, r.NativeAccounts(ctx, project)[0].Connection.Revision)
 	results <- nil
-	require.NoError(t, m.Reconnect(id))
 	check("ready", "")
 	require.Eventually(t, func() bool {
 		rows, err := h.env.Alerts.ListByProject(ctx, project, 10)

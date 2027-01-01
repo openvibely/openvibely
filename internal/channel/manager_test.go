@@ -215,7 +215,9 @@ func TestChannelManagerAuthenticationSignals(t *testing.T) {
 	require.NoError(t, m.Reload([]Connection{c}))
 	first := start()
 	require.Zero(t, recoveries.Load())
+	m.ReconnectFailed(c) // Still waiting for the first poll.
 	require.True(t, first.Pulse())
+	m.ReconnectFailed(c) // Already healthy.
 	require.True(t, first.PulseWithWarning("poll notice"))
 	require.Equal(t, int32(1), recoveries.Load())
 	require.NoError(t, m.Reconnect(c.ID))

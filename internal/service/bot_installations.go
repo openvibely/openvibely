@@ -433,10 +433,7 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 			}
 			if saved {
 				labelsChanged := before.DisplayName != c.DisplayName || before.BotUsername != c.BotUsername
-				if labelsChanged && n.mail != nil && n.mail.startAllowed() {
-					return r.ReloadConnections(ctx)
-				}
-				return nil
+				return r.finishUnchangedSave(ctx, c, labelsChanged)
 			}
 		}
 	default:

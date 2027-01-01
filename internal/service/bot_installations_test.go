@@ -619,7 +619,17 @@ func TestBotConnectionAuthenticationAlerts(t *testing.T) {
 			}
 			results <- channel.RetryAfter{Delay: time.Minute}
 			check("backoff", "Reconnecting", 0)
-			require.True(t, m.Status(id, 0).RateLimited)
+			op := NativeChange{Global: true, Provider: provider, ID: id, Revision: cards[0].Connection.Revision, Operation: "save", Installation: "Support"}
+			save := func() {
+				t.Helper()
+				results <- nil // Manual verification succeeds with the stored token.
+				require.NoError(t, r.ManageNative(ctx, "default", op))
+				require.Equal(t, op.Revision, r.NativeAccounts(ctx, "default")[0].Connection.Revision)
+			}
+			limited := m.Status(id, 0)
+			require.True(t, limited.RateLimited)
+			save()
+			require.Equal(t, limited, m.Status(id, 0))
 			restart := func(err error) {
 				t.Helper()
 				require.NoError(t, m.Reconnect(id))
@@ -636,6 +646,21 @@ func TestBotConnectionAuthenticationAlerts(t *testing.T) {
 			check("ready", "", 0)
 			restart(channel.ErrAuthentication)
 			require.NotEqual(t, first, check("authentication_failed", "Authentication failed", 1))
+			results <- channel.ErrAuthentication
+			require.ErrorIs(t, r.ManageNative(ctx, "default", op), channel.ErrAuthentication)
+			check("authentication_failed", "Authentication failed", 1)
+			save()
+			results <- nil // The restarted listener authenticates independently.
+			check("ready", "", 0)
+			generation := m.Status(id, 0).Generation
+			save()
+			require.Equal(t, generation, m.Status(id, 0).Generation)
+
+			restart(channel.ErrTerminal)
+			check("disconnected", "Disconnected", 0)
+			save()
+			results <- nil
+			check("ready", "", 0)
 		})
 	}
 }

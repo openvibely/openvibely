@@ -399,14 +399,14 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 			// Leave the runtime lease and pending approvals intact on an unchanged save.
 			if op.Operation == "save" && c.Revision > 0 && cfg == current {
 				if op.Global {
-					return nil
+					return r.finishUnchangedSave(ctx, c, false)
 				}
 				assignment, err := n.db.Assignment(ctx, project, c.ID)
 				if err != nil && !errors.Is(err, channel.ErrUnavailable) {
 					return err
 				}
 				if assignment == op.Assignment {
-					return nil
+					return r.finishUnchangedSave(ctx, c, false)
 				}
 			}
 			raw, _ := json.Marshal(cfg)
@@ -437,6 +437,20 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 	if c.Provider == "email" && n.mail.startAllowed() {
 		return r.ReloadConnections(ctx)
 	}
+	return nil
+}
+
+// A save that preserves the approval revision can still recover a failed listener.
+func (r *ChannelMessageRouter) finishUnchangedSave(ctx context.Context, c channel.Connection, labelsChanged bool) error {
+	if r.native.mail == nil || !r.native.mail.startAllowed() || r.manager == nil {
+		return nil
+	}
+	if labelsChanged {
+		if err := r.ReloadConnections(ctx); err != nil {
+			return err
+		}
+	}
+	r.manager.ReconnectFailed(c)
 	return nil
 }
 
