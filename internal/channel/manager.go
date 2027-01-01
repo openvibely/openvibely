@@ -475,7 +475,7 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 		}
 		parent, err := resolver.DiscordThreadParent(ctx, thread)
 		if err != nil {
-			return discordLookupFailure(err)
+			return m.trackSendLimit(s, discordLookupFailure(err))
 		}
 		if parent != expectedParent {
 			return Result{Blocked: true}
@@ -487,7 +487,7 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 		}
 		recipient, err := resolver.DiscordDMRecipient(ctx, a.Target)
 		if err != nil {
-			return discordLookupFailure(err)
+			return m.trackSendLimit(s, discordLookupFailure(err))
 		}
 		if recipient != "" {
 			// Replies and acknowledgements must match their immutable origin.
@@ -510,8 +510,12 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 	if attempt.Err() != nil || ctx.Err() != nil {
 		return fail
 	}
-	result := r.Send(ctx, a)
-	// X tracks limits per endpoint separately. This timestamp is display only.
+	return m.trackSendLimit(s, r.Send(ctx, a))
+}
+
+// Destination checks and sends can both be rate limited. This timestamp is
+// display only. X tracks limits per endpoint separately.
+func (m *Manager) trackSendLimit(s *slot, result Result) Result {
 	if result.RetryAfter > 0 && IsBot(s.conn.Provider) {
 		until := time.Now().Add(result.RetryAfter)
 		m.mu.Lock()
