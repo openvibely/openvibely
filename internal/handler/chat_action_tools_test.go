@@ -368,7 +368,7 @@ func TestListChannelsPlanModeReturnsPromptSafeStatus(t *testing.T) {
 		return service.SlackConnectionStatus{Configured: true, Connected: true, Running: true, TeamName: "OpenVibely", TeamID: "TSAFE", BotUserID: "BSAFE", BotTokenSource: service.SlackBotTokenSourceOAuth}, nil
 	}})
 	h.SetDiscordService(&fakeDiscordService{statusFn: func(ctx context.Context) (service.DiscordConnectionStatus, error) {
-		return service.DiscordConnectionStatus{Configured: true, Connected: false, Running: false, HasBotToken: true, BotUserID: "bot-safe", SendResponses: true, LastError: "gateway unavailable\nsecond line"}, nil
+		return service.DiscordConnectionStatus{Configured: true, Connected: false, Running: false, HasBotToken: true, BotUserID: "bot-safe", LastError: "gateway unavailable\nsecond line"}, nil
 	}})
 	secretValues := []string{
 		"ghp_secret_pat_should_not_appear",

@@ -46,12 +46,11 @@ func TestPrepareChannelStatusKeepsDirectAndChannelCommonFieldsInParity(t *testin
 		XUsers:        5,
 	}
 	discordStatus := DiscordConnectionStatus{
-		Configured:    true,
-		Connected:     false,
-		Running:       false,
-		HasBotToken:   true,
-		SendResponses: true,
-		LastError:     " gateway unavailable\n\twith a second line ",
+		Configured:  true,
+		Connected:   false,
+		Running:     false,
+		HasBotToken: true,
+		LastError:   " gateway unavailable\n\twith a second line ",
 	}
 	xStatus := XConnectionStatus{
 		Configured: true,

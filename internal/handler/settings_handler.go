@@ -382,7 +382,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	slackHasBotToken := false
 	slackHasOAuthBotToken := false
 	slackSendResponses := true
-	discordStatus := service.DiscordConnectionStatus{SendResponses: true}
+	var discordStatus service.DiscordConnectionStatus
 	discordBotToken := ""
 	discordSendResponses := true
 	xCards := h.xAccountCards(ctx, models.AllProjectsID)
