@@ -131,8 +131,6 @@
         function decorate() {
             if (rendering || options.deferRender?.()) return;
             rendering = true;
-            // On narrow web layouts the selector lives in the sidebar.
-            const anchor = options.add?.parentNode === list ? options.add : null;
             list.querySelectorAll('[data-workspace-wrapper]').forEach(node => node.remove());
             const state = model.snapshot();
             for (const tab of state.tabs) {
@@ -155,13 +153,13 @@
                     close.addEventListener('click', event => { event.stopPropagation(); closeTask(entry.id, task.task_id); });
                     wrapper.append(close);
                 }
-                wrapper.prepend(button); list.insertBefore(wrapper, anchor);
+                wrapper.prepend(button); list.append(wrapper);
             }
             for (const tab of state.tabs) {
                 const element = tab.kind === 'project'
                     ? Array.from(list.querySelectorAll('[data-project-tab]')).find(node => node.dataset.projectTab === tab.project_id)?.parentElement
                     : Array.from(list.querySelectorAll('[data-workspace-wrapper]')).find(node => node.dataset.workspaceWrapper === tab.id);
-                if (element) list.insertBefore(element, anchor);
+                if (element) list.append(element);
             }
             rendering = false;
             sync();
