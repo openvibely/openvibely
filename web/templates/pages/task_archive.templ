@@ -44,7 +44,17 @@ func ArchivePathHint(path string) string {
 	return strings.Join(parts[max(0, len(parts)-2):], "/")
 }
 
-templ TaskArchiveContent(project *models.Project, tasks []models.Task, trash bool) {
+func TaskArchiveContent(project *models.Project, tasks []models.Task, trash bool) templ.Component {
+	return taskArchiveContent(project, tasks, trash, false)
+}
+
+// LiveTaskArchiveContent relies on the matching snapshot even if the socket
+// disconnects between the navigation request and the HTML swap.
+func LiveTaskArchiveContent(project *models.Project, trash bool) templ.Component {
+	return taskArchiveContent(project, nil, trash, true)
+}
+
+templ taskArchiveContent(project *models.Project, tasks []models.Task, trash, live bool) {
 	{{ projectID := getProjectID(project, nil) }}
 	{{ counts := map[bool]int{} }}
 	{{ hints := map[string]string{} }}
@@ -58,7 +68,7 @@ templ TaskArchiveContent(project *models.Project, tasks []models.Task, trash boo
 			{{ counts[t.TrashedAt != nil]++ }}
 		}
 	}
-	<div data-archive-shell={ projectID } data-single?={ !models.IsAggregateProject(projectID) } class="h-full min-h-0">
+	<div data-archive-shell={ projectID } data-single?={ !models.IsAggregateProject(projectID) } data-live-archive?={ live } class="h-full min-h-0">
 		@archiveView(projectID, tasks, trash, counts, hints)
 		<template data-other-view>
 			@archiveView(projectID, tasks, !trash, counts, hints)

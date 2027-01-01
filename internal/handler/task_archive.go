@@ -63,7 +63,7 @@ func (h *Handler) TaskArchive(c echo.Context) error {
 	}
 	trash := c.FormValue("view") == "trash"
 	if fragment && id != "" && c.Request().Header.Get("X-OpenVibely-Live-Project") == id {
-		return render(c, http.StatusOK, pages.TaskArchiveContent(project, nil, trash))
+		return render(c, http.StatusOK, pages.LiveTaskArchiveContent(project, trash))
 	}
 	tasks, err := h.taskSvc.ListHiddenTasks(ctx, id, false)
 	if err != nil {
