@@ -2283,7 +2283,7 @@ var registry = []ActionDef{
 	},
 	{
 		Name:         "list_channels",
-		Description:  "Summarize prompt-safe channel and integration readiness for the current project, including GitHub, Slack, Telegram, Discord, X, Email, inbound webhooks, and outbound destination counts. Does not expose tokens, passwords, webhook secrets, private keys, or raw target credentials.",
+		Description:  "Summarize prompt-safe channel and integration readiness for the current project, including GitHub, Slack, Telegram, Discord, X, Email, inbound webhooks, and outbound destination counts. Use accounts for individual reply settings. Provider reply flags summarize enabled accounts. Does not expose tokens, passwords, webhook secrets, private keys, or raw target credentials.",
 		Domain:       DomainSettings,
 		Access:       AccessRead,
 		Sensitivity:  SensitivityNormal,

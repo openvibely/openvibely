@@ -189,6 +189,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	connect := func(id, existing string, scopes []string) {
 		t.Helper()
 		options := `"Intake":true`
+		if failure == "targets" && id == "11" {
+			options += `,"Responses":true,"WrittenApproval":true`
+		}
 		if failure == "revoked" {
 			options = `"Intake":false`
 		}
@@ -569,6 +572,14 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}, 3*time.Second, 10*time.Millisecond)
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	if failure == "targets" {
+		var summary channelStatusToolResponse
+		require.NoError(t, json.Unmarshal([]byte(h.executeListChannels(ctx, p.ID)), &summary))
+		require.True(t, summary.X.SendResponses)
+		require.Len(t, summary.X.Accounts, 2)
+		for _, account := range accounts {
+			c := account.Connection
+			require.Contains(t, summary.X.Accounts, service.ReplyAccountStatus{ConnectionID: c.ID, Name: c.DisplayName, Enabled: true, SendResponses: new(c.Account == "11")})
+		}
 		for i, account := range accounts {
 			c := account.Connection
 			res := router.Send(ctx, p.ID, service.SendMessageRequest{ConnectionID: c.ID, Target: "x:me", Message: "news"})

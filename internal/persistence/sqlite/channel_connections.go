@@ -78,25 +78,25 @@ func (s *ChannelStore) Desired(ctx context.Context) ([]channel.Connection, error
 	return all, rows.Err()
 }
 
-// ProjectBotConnections returns just the fields needed to check listener health.
-// Project viewers can read the summary without access to connection settings.
-func (s *ChannelStore) ProjectBotConnections(ctx context.Context, project string) ([]channel.Connection, error) {
+// ProjectBotConnections loads health identities and sealed settings in a single project-scoped read.
+func (s *ChannelStore) ProjectBotConnections(ctx context.Context, project string) ([]persistence.ProjectBotConnection, error) {
 	p, _ := models.PrincipalFromContext(ctx)
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.id,c.provider,c.enabled
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.id,c.provider,c.enabled,c.display_name,c.scope,c.account,m.sealed
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		JOIN project_organizations o ON o.project_id=a.project_id AND o.org_id=c.org_id
+		LEFT JOIN channel_mailboxes m ON m.connection_id=c.id
 		WHERE `+analyticsProjectPredicate(ctx, "a.project_id", project)+` AND a.active=1
 		AND c.legacy=0 AND c.credential_ref='channel_bots'
 		AND (c.owner_kind='organization' OR (c.owner_kind='user' AND c.owner_id=?))
-		AND coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0`, project, p.UserID)
+		AND coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0 ORDER BY c.display_name,c.id`, project, p.UserID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var bots []channel.Connection
+	var bots []persistence.ProjectBotConnection
 	for rows.Next() {
-		var c channel.Connection
-		if err := rows.Scan(&c.ID, &c.Provider, &c.Enabled); err != nil {
+		var c persistence.ProjectBotConnection
+		if err := rows.Scan(&c.ID, &c.Provider, &c.Enabled, &c.DisplayName, &c.Scope, &c.Account, &c.Sealed); err != nil {
 			return nil, err
 		}
 		bots = append(bots, c)
