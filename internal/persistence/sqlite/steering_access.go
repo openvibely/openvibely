@@ -121,6 +121,16 @@ func recordSteeringInput(ctx context.Context, tx sqlExecutor, executionID, input
 	return err
 }
 
+// Recheck the channel grant as the stored author. The executor or the person
+// converting a queued message can be a different user. Only the ingress check
+// uses this identity, leaving the execution and steering privilege checks intact.
+func requireSteeringProvenance(ctx context.Context, tx sqlExecutor, inputID, author string) error {
+	if author != "" {
+		ctx = models.WithPrincipal(ctx, models.Principal{UserID: author, OrgID: activeOrg(ctx)})
+	}
+	return requireInputProvenance(ctx, tx, inputID)
+}
+
 // Conversion never transfers authorship. Both the sender and the user who
 // changed the delivery mode must still qualify at the point of delivery.
 func (r *ThreadInputRepo) authorizeSteeringInput(ctx context.Context, tx sqlExecutor, executionID, inputID string) error {
@@ -133,7 +143,7 @@ func (r *ThreadInputRepo) authorizeSteeringInput(ctx context.Context, tx sqlExec
 	if err != nil {
 		return err
 	}
-	if err := requireInputProvenance(ctx, tx, inputID); err != nil {
+	if err := requireSteeringProvenance(ctx, tx, inputID, author); err != nil {
 		return err
 	}
 	if !actor.Valid && author == "" {
@@ -347,7 +357,7 @@ func (r *ThreadInputRepo) cancelRevokedSteering(ctx context.Context, tx sqlExecu
 }
 
 func (r *ThreadInputRepo) authorizeConversion(ctx context.Context, tx sqlExecutor, executionID string, queued models.ThreadInput) error {
-	if err := requireInputProvenance(ctx, tx, queued.ID); err != nil {
+	if err := requireSteeringProvenance(ctx, tx, queued.ID, queued.AuthorUserID); err != nil {
 		return err
 	}
 	if queued.AuthorUserID == "" {

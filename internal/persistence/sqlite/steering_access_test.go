@@ -283,3 +283,62 @@ func TestSteeringRejectsUntrustedLegacyAndForgedQueue(t *testing.T) {
 	f.change(t, `INSERT INTO execution_steering_participants(execution_id,user_id) VALUES(?,'')`, f.run.ID)
 	require.ErrorIs(t, f.inputs.CheckSteeringParticipants(f.alice, f.run.ID), persistence.ErrProjectDenied)
 }
+
+func TestManagedBotSteeringUsesInputAuthor(t *testing.T) {
+	for _, tc := range []struct{ provider, kind, sender, target string }{
+		{"slack", "channel", "U17", "C99"}, {"discord", "channel", "17", "99"}, {"telegram", "chat", "17", "-99"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			f := newSteeringFixture(t)
+			f.change(t, `INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,org_id) VALUES('bot',?,'organization','default','scope','42','Test','channel_bots',1,'default')`, tc.provider)
+			f.change(t, `INSERT INTO channel_assignments(project_id,connection_id,provider) VALUES('default','bot',?)`, tc.provider)
+			rules, err := json.Marshal(channel.Document{"": {"inbound.sender": {Mode: "all", RunAs: "bob"}, "inbound." + tc.kind: {Mode: "all"}}})
+			require.NoError(t, err)
+			f.change(t, `INSERT INTO channel_permissions VALUES('default',?,1,?)`, tc.provider, string(rules))
+			o, err := NewChannelStore(f.db).Resolve(f.bob, "default", tc.provider, "bot")
+			require.NoError(t, err)
+			o.Principal, o.Sender, o.TargetKind, o.Conversation, o.AdmissionTarget = "bob", tc.sender, tc.kind, tc.target, tc.target
+			bob := persistence.WithFollowupOrigin(f.bob, o)
+			input := func() *models.ThreadInput {
+				in := f.input()
+				in.Source, in.ConnectionID = o.Provider, o.ConnectionID
+				return in
+			}
+			// An authorized editor still cannot submit someone else's channel origin.
+			mismatch := persistence.WithFollowupOrigin(f.alice, o)
+			require.ErrorIs(t, f.inputs.CreateSteeringForActiveExecution(mismatch, input(), f.run.ID), persistence.ErrProjectDenied)
+			direct := input()
+			require.NoError(t, f.inputs.CreateSteeringForActiveExecution(bob, direct, f.run.ID))
+			prepared, err := f.inputs.PreparePendingSteering(f.alice, f.run.ID, f.run.ID)
+			require.NoError(t, err)
+			require.Len(t, prepared, 1)
+			require.Equal(t, "bob", prepared[0].AuthorUserID)
+			ids := []string{direct.ID}
+			f.change(t, `UPDATE project_members SET role='viewer' WHERE user_id='bob'`)
+			require.ErrorIs(t, f.inputs.CheckSteeringDelivery(f.alice, f.run.ID, ids), persistence.ErrProjectDenied)
+			f.change(t, `UPDATE project_members SET role='editor' WHERE user_id='bob'`)
+			require.NoError(t, f.inputs.CheckSteeringDelivery(f.alice, f.run.ID, ids))
+			require.NoError(t, f.inputs.CommitLocalSteering(f.alice, persistence.LocalSteeringCommit{ExecutionID: f.run.ID, InputIDs: ids}))
+			var executor string
+			require.NoError(t, f.db.QueryRow(`SELECT user_id FROM execution_run_identities WHERE execution_id=?`, f.run.ID).Scan(&executor))
+			require.Equal(t, "alice", executor)
+
+			// Alice can move Bob's queued message into her run, but cannot lend him access.
+			queued := input()
+			queued.ExpectedTurnID, queued.BindActiveTurn = "", true
+			require.NoError(t, f.inputs.CreateQueued(bob, queued))
+			require.NoError(t, f.inputs.CheckQueuedSteeringAccess(f.alice, f.run.ID, queued.ID))
+			converted, err := f.inputs.ConvertQueuedToSteering(f.alice, queued.ID, f.run.ID, f.run.ID)
+			require.NoError(t, err)
+			require.Equal(t, "bob", converted.AuthorUserID)
+			f.change(t, `UPDATE channel_connections SET enabled=0 WHERE id='bot'`)
+			prepared, err = f.inputs.PreparePendingSteering(f.alice, f.run.ID, f.run.ID)
+			require.NoError(t, err)
+			require.Empty(t, prepared)
+			stored, err := f.inputs.GetByID(f.alice, queued.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ThreadInputCancelled, stored.InputStatus)
+			require.ErrorIs(t, f.inputs.CreateSteeringForActiveExecution(bob, input(), f.run.ID), persistence.ErrProjectDenied)
+		})
+	}
+}
