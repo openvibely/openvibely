@@ -7,7 +7,7 @@ import (
 
 // Diagnostics use the actual renderer and wall time in Chrome. Timing is reported,
 // not asserted: deterministic work counters catch regressions without CI jitter.
-func TestBrowserFunctional_RunningGrowthMeasurements(t *testing.T) {
+func TestBrowserPerformance_RunningGrowthMeasurements(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			report := runIncrementalChatBrowser(t, fmt.Sprintf(`
@@ -78,7 +78,7 @@ func TestBrowserFunctional_RunningCheckpointEquivalence(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_RunningHydrationAndMaterialization(t *testing.T) {
+func TestBrowserPerformance_RunningHydrationAndMaterialization(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			runIncrementalChatBrowser(t, fmt.Sprintf(`
@@ -197,7 +197,7 @@ func TestBrowserFunctional_RunningCheckpointUnclosedCodeSpan(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_RunningFullRowUpdatesStayBounded(t *testing.T) {
+func TestBrowserPerformance_RunningFullRowUpdatesStayBounded(t *testing.T) {
 	report := runIncrementalChatBrowser(t, `
  document.documentElement.setAttribute('data-output-detail','full');
  const messages=document.getElementById('messages');messages.setAttribute('data-chat-transcript','');messages.style.width='640px';
@@ -346,7 +346,7 @@ func TestBrowserFunctional_RunningInterruptedLateResult(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_RunningCheckpointSourceStorage(t *testing.T) {
+func TestBrowserPerformance_RunningCheckpointSourceStorage(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.setAttribute('data-chat-transcript','');
  for(const mode of ['compact','full']){

@@ -12,7 +12,7 @@ import (
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestBrowserFunctional_AnalyticsTokenBreakdownConfigurations(t *testing.T) {
+func TestBrowserComponent_AnalyticsTokenBreakdownConfigurations(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ window.addEventListener('load',async()=>{
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsDistinctConfigurationColors(t *testing.T) {
+func TestBrowserLogic_AnalyticsDistinctConfigurationColors(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -50,23 +50,48 @@ func TestBrowserFunctional_AnalyticsDistinctConfigurationColors(t *testing.T) {
 	if start < 0 || end <= start {
 		t.Fatal("shared model color helper missing")
 	}
-	fixture := `<!doctype html><html><body><main id="reconnect-result"></main><script>
-function usageModelKey(r){return JSON.stringify([r.provider||'unknown',r.model||'unknown']);}
-` + content[start:end] + `
-try {
+	keyStart, keyEnd := strings.Index(content, "function usageModelKey("), strings.Index(content, "function usageModelParts(")
+	if keyStart < 0 || keyEnd <= keyStart {
+		t.Fatal("usage model key helper missing")
+	}
+	runBrowserLogic(t, content[keyStart:keyEnd]+content[start:end], `
  const rows=Array.from({length:30},(_,i)=>({model_config_id:'config-'+i,provider:'openai',model:'same-model'}));
  const colors=rows.map(modelChartColor);
  if(new Set(colors).size!==rows.length)throw new Error('configuration colors repeat');
  for(const row of rows.slice().reverse())if(modelChartColor(row)!==colors[rows.indexOf(row)])throw new Error('colors changed with ordering');
  const raw={provider:'openai',model:'same-model'};
  if(modelChartColor(raw)!==modelChartColor(usageModelKey(raw)))throw new Error('aggregate line/bar colors differ');
- document.getElementById('reconnect-result').dataset.testResult='pass';
-}catch(e){const r=document.getElementById('reconnect-result');r.dataset.testResult='fail';r.dataset.testError=e.message;}
-</script></body></html>`
-	runReconnectChromeFixture(t, fixture)
+`)
 }
 
-func TestBrowserFunctional_AnalyticsUsageCardsIdentifyOAuthAccounts(t *testing.T) {
+func TestBrowserLogic_AnalyticsTooltipOrder(t *testing.T) {
+	var page bytes.Buffer
+	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(t.Context(), &page); err != nil {
+		t.Fatal(err)
+	}
+	content := page.String()
+	start, end := strings.Index(content, "const analyticsActivePointOnTop ="), strings.Index(content, "function lineDataset(")
+	if start < 0 || end <= start {
+		t.Fatal("analytics hover plugin and tooltip options missing")
+	}
+	runBrowserLogic(t, content[start:end], `
+  function assert(ok,message){if(!ok)throw new Error(message)}
+  const hoverPlugin=analyticsActivePointOnTop,sortTooltip=analyticsLineTooltipOptions().itemSort;
+  var hoverChart={getElementsAtEventForMode:()=>[{datasetIndex:1,index:0}]};
+  hoverPlugin.beforeEvent(hoverChart,{event:{type:'mousemove'},inChartArea:true});
+  var tooltipRows=[{datasetIndex:0,chart:hoverChart},{datasetIndex:1,chart:hoverChart}];
+  tooltipRows.sort(sortTooltip);
+  assert(tooltipRows[0].datasetIndex===1,'hovered model should appear first in the tooltip');
+  hoverChart.getElementsAtEventForMode=()=>[{datasetIndex:0,index:0}];
+  hoverPlugin.beforeEvent(hoverChart,{event:{type:'mousemove'},inChartArea:true});
+  tooltipRows.sort(sortTooltip);
+  assert(tooltipRows[0].datasetIndex===0,'tooltip ordering must follow the hovered model');
+  hoverPlugin.beforeEvent(hoverChart,{event:{type:'mouseout'},inChartArea:false});
+  assert(sortTooltip(...tooltipRows)===0,'mouseout must clear tooltip preference');
+`)
+}
+
+func TestBrowserComponent_AnalyticsUsageCardsIdentifyOAuthAccounts(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -129,7 +154,7 @@ func TestAnalyticsContent_CompactModelChartTitles(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_AnalyticsContent_ProjectSwapKeepsSelectedTabInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_ProjectSwapKeepsSelectedTabInChrome(t *testing.T) {
 	htmx, err := os.ReadFile("../components/testdata/htmx-2.0.11.min.js")
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +196,7 @@ window.addEventListener('load',function(){setTimeout(function(){
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_LocalUsageDoesNotWaitForProviders(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_LocalUsageDoesNotWaitForProviders(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -206,7 +231,7 @@ window.addEventListener('load',function(){
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_AccountsRenderIndependently(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_AccountsRenderIndependently(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -254,7 +279,7 @@ window.addEventListener('load',async function(){
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_TaskSummaryCards(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_TaskSummaryCards(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -300,7 +325,7 @@ window.addEventListener('load',function(){
 	})
 }
 
-func TestBrowserFunctional_AnalyticsContent_AgentOutcomeMetricSelector(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_AgentOutcomeMetricSelector(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -346,7 +371,7 @@ window.addEventListener('load',function(){
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_RestoredRunCharts(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_RestoredRunCharts(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -578,7 +603,7 @@ func TestAnalyticsContent_LineChartHoverMarkerPaintsAfterTooltip(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_AnalyticsContent_SkillOutcomeMetricSelectorInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_SkillOutcomeMetricSelectorInChrome(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "project-1", Name: "Project One"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -622,7 +647,7 @@ func TestBrowserFunctional_AnalyticsContent_SkillOutcomeMetricSelectorInChrome(t
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_LineChartHoverMarkerBehaviorInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_LineChartHoverMarkerBehaviorInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -715,7 +740,7 @@ func TestBrowserFunctional_AnalyticsContent_LineChartHoverMarkerBehaviorInChrome
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_KPIsFunnelsAndChartsAreDisplayOnlyInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_KPIsFunnelsAndChartsAreDisplayOnlyInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -754,7 +779,7 @@ func TestBrowserFunctional_AnalyticsContent_KPIsFunnelsAndChartsAreDisplayOnlyIn
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_FiltersHistoryAndFailuresBehaviorInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_FiltersHistoryAndFailuresBehaviorInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -791,7 +816,7 @@ func TestBrowserFunctional_AnalyticsContent_FiltersHistoryAndFailuresBehaviorInC
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_RejectsStaleDashboardAndEvidenceResponsesInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_RejectsStaleDashboardAndEvidenceResponsesInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -847,7 +872,7 @@ func TestBrowserFunctional_AnalyticsContent_RejectsStaleDashboardAndEvidenceResp
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_ClearsChartsOnDimensionFilterChangeInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_ClearsChartsOnDimensionFilterChangeInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -873,7 +898,7 @@ func TestBrowserFunctional_AnalyticsContent_ClearsChartsOnDimensionFilterChangeI
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_ExplicitSupportingLinksPreserveExactSubsetInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_ExplicitSupportingLinksPreserveExactSubsetInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -912,7 +937,7 @@ func TestBrowserFunctional_AnalyticsContent_ExplicitSupportingLinksPreserveExact
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_LoadsOnlyVisibleViewDataInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_LoadsOnlyVisibleViewDataInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -974,7 +999,7 @@ func TestBrowserFunctional_AnalyticsContent_LoadsOnlyVisibleViewDataInChrome(t *
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_RestoresLastViewInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_RestoresLastViewInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-remember-view", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -1014,7 +1039,7 @@ func TestBrowserFunctional_AnalyticsContent_RestoresLastViewInChrome(t *testing.
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_WorkflowPerformanceRendersInvocationStatusCountsInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_WorkflowPerformanceRendersInvocationStatusCountsInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -1052,7 +1077,7 @@ func TestBrowserFunctional_AnalyticsContent_WorkflowPerformanceRendersInvocation
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_ImmediateNavigationAwayAbortsWorkInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_ImmediateNavigationAwayAbortsWorkInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -1096,7 +1121,7 @@ func TestBrowserFunctional_AnalyticsContent_ImmediateNavigationAwayAbortsWorkInC
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsUsageGroupingClearsIncompatiblePeriod(t *testing.T) {
+func TestBrowserComponent_AnalyticsUsageGroupingClearsIncompatiblePeriod(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "Project"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -1153,7 +1178,7 @@ window.addEventListener('load',async function(){
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsOutcomesGroupingKeepsFailedStatusEvidenceInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsOutcomesGroupingKeepsFailedStatusEvidenceInChrome(t *testing.T) {
 	project := &models.Project{ID: "p", Name: "Project"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -1201,7 +1226,7 @@ window.addEventListener('load',async function(){
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_DirectFilteredURLAppliesFirstRequestsInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_DirectFilteredURLAppliesFirstRequestsInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -1220,7 +1245,7 @@ func TestBrowserFunctional_AnalyticsContent_DirectFilteredURLAppliesFirstRequest
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_ModelAndAgentLoadingInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_ModelAndAgentLoadingInChrome(t *testing.T) {
 	for _, view := range []string{"models", "agents"} {
 		t.Run(view, func(t *testing.T) {
 			var rendered bytes.Buffer
@@ -1258,7 +1283,7 @@ func TestBrowserFunctional_AnalyticsContent_ModelAndAgentLoadingInChrome(t *test
 	}
 }
 
-func TestBrowserFunctional_AnalyticsContent_ModelScorecardIsReadableWithoutHoverInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_ModelScorecardIsReadableWithoutHoverInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -1323,7 +1348,7 @@ func TestBrowserFunctional_AnalyticsContent_ModelScorecardIsReadableWithoutHover
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsContent_DelayedChartLoaderInitializesNewestGenerationOnceInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_DelayedChartLoaderInitializesNewestGenerationOnceInChrome(t *testing.T) {
 	project := &models.Project{ID: "project-1", Name: "Project One"}
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(project).Render(context.Background(), &rendered); err != nil {
@@ -1552,7 +1577,7 @@ func TestAnalyticsContent_FocusedViewsPreserveExistingMetrics(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_AnalyticsContent_GraphPreviewInChrome(t *testing.T) {
+func TestBrowserComponent_AnalyticsContent_GraphPreviewInChrome(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := layout.ModalInitialFocus().Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -1704,7 +1729,7 @@ func TestAnalyticsValueLabelsFollowSelectedTheme(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_AnalyticsSharedModelActivity(t *testing.T) {
+func TestBrowserComponent_AnalyticsSharedModelActivity(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -1739,7 +1764,7 @@ func TestBrowserFunctional_AnalyticsSharedModelActivity(t *testing.T) {
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_LearningSeparatesSkillEventTypes(t *testing.T) {
+func TestBrowserComponent_LearningSeparatesSkillEventTypes(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -1760,7 +1785,7 @@ func TestBrowserFunctional_LearningSeparatesSkillEventTypes(t *testing.T) {
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsUsageResetSelection(t *testing.T) {
+func TestBrowserComponent_AnalyticsUsageResetSelection(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -1796,7 +1821,7 @@ func TestBrowserFunctional_AnalyticsUsageResetSelection(t *testing.T) {
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsUsageResetOutcomeToasts(t *testing.T) {
+func TestBrowserComponent_AnalyticsUsageResetOutcomeToasts(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -1854,7 +1879,7 @@ func TestBrowserFunctional_AnalyticsUsageResetOutcomeToasts(t *testing.T) {
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsHidesUnavailableResets(t *testing.T) {
+func TestBrowserComponent_AnalyticsHidesUnavailableResets(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -1886,7 +1911,7 @@ func TestBrowserFunctional_AnalyticsHidesUnavailableResets(t *testing.T) {
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsAnthropicResets(t *testing.T) {
+func TestBrowserComponent_AnalyticsAnthropicResets(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -1927,7 +1952,7 @@ func TestBrowserFunctional_AnalyticsAnthropicResets(t *testing.T) {
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsAccountAlerts(t *testing.T) {
+func TestBrowserComponent_AnalyticsAccountAlerts(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -1951,7 +1976,7 @@ func TestBrowserFunctional_AnalyticsAccountAlerts(t *testing.T) {
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsMemberSkipsAccounts(t *testing.T) {
+func TestBrowserComponent_AnalyticsMemberSkipsAccounts(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}, false).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -1981,7 +2006,7 @@ func TestBrowserFunctional_AnalyticsMemberSkipsAccounts(t *testing.T) {
 
 // A usage-alert deep link must reveal the account without scrolling hidden shell
 // ancestors. In the desktop app those ancestors also contain the native title bar.
-func TestBrowserFunctional_AnalyticsAccountLinkPreservesShellPosition(t *testing.T) {
+func TestBrowserComponent_AnalyticsAccountLinkPreservesShellPosition(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -2032,7 +2057,7 @@ function renderAccountUsageCards(){}
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsSharedResetAttempt(t *testing.T) {
+func TestBrowserComponent_AnalyticsSharedResetAttempt(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
@@ -2063,7 +2088,7 @@ func TestBrowserFunctional_AnalyticsSharedResetAttempt(t *testing.T) {
 	runReconnectChromeFixture(t, fixture)
 }
 
-func TestBrowserFunctional_AnalyticsUsageRecoveryClearsError(t *testing.T) {
+func TestBrowserComponent_AnalyticsUsageRecoveryClearsError(t *testing.T) {
 	var rendered bytes.Buffer
 	if err := AnalyticsContent(&models.Project{ID: "p", Name: "P"}).Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)

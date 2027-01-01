@@ -10,7 +10,7 @@ import (
 	"github.com/openvibely/openvibely/web/templates"
 )
 
-func TestBrowserFunctional_SearchableMenu(t *testing.T) {
+func TestBrowserComponent_SearchableMenu(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {

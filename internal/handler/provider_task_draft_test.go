@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -348,15 +347,14 @@ func runTaskModelScenario(t *testing.T, e *echo.Echo, path, scenario string) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer srv.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--user-data-dir="+t.TempDir(), srv.URL+path)
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(45 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	withLivePage(t, modelBrowser, chrome, srv.URL+path, func() {
+		select {
+		case outcome := <-result:
+			require.Equal(t, "pass", outcome)
+		case <-time.After(45 * time.Second):
+			t.Fatal("browser timed out")
+		}
+	})
 }
 
 func TestBrowserFunctional_TaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {

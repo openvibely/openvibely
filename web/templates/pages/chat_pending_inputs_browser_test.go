@@ -10,8 +10,8 @@ import (
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
-func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) {
-	page := renderReconnectComponent(t, ChatContent(nil, nil, "project-focus", nil, nil, nil, false, false, 30))
+func TestBrowserComponent_ChatLivePendingInputsUseSharedFragment(t *testing.T) {
+	page := renderBrowserComponent(t, ChatContent(nil, nil, "project-focus", nil, nil, nil, false, false, 30))
 	snapshots := map[string]string{}
 	for _, mode := range []models.ThreadInputMode{models.ThreadInputModeQueued, models.ThreadInputModeSteering} {
 		for _, attachments := range []bool{false, true} {
@@ -20,13 +20,13 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
 			if attachments {
 				input.AttachmentSessionID = "attachments"
 			}
-			snapshots[id] = renderReconnectComponent(t, components.ChatComposerQueuedInputRows([]models.ThreadInput{input}, components.ChatQueuedSteerEndpoint))
+			snapshots[id] = renderBrowserComponent(t, components.ChatComposerQueuedInputRows([]models.ThreadInput{input}, components.ChatQueuedSteerEndpoint))
 		}
 	}
-	snapshots["running"] = renderReconnectComponent(t, components.ChatComposerQueuedInputRows([]models.ThreadInput{
+	snapshots["running"] = renderBrowserComponent(t, components.ChatComposerQueuedInputRows([]models.ThreadInput{
 		{ID: "queued-false", InputMode: models.ThreadInputModeQueued, RunExecutionID: "next-turn", Content: "waiting"},
 	}, components.ChatQueuedSteerEndpoint))
-	snapshots["empty"] = renderReconnectComponent(t, components.ChatComposerQueuedInputRows(nil, nil))
+	snapshots["empty"] = renderBrowserComponent(t, components.ChatComposerQueuedInputRows(nil, nil))
 	encoded, err := json.Marshal(snapshots)
 	if err != nil {
 		t.Fatal(err)

@@ -1,27 +1,9 @@
 package pages
 
-import (
-	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"testing"
+import "testing"
 
-	"github.com/openvibely/openvibely/web/static"
-)
-
-func TestBrowserFunctional_WorkspaceTabTransitions(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><script src="%s"></script>`, static.URL("workspace-tabs.js"))
-	}))
-	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "workspace-tab-transitions", func(b *composerFocusCDP) {
-		b.waitFor("tab store loaded", `String(!!window.openVibelyWorkspaceTabs)`, "true")
-		b.evaluate(`(() => {
+func TestBrowserLogic_WorkspaceTabTransitions(t *testing.T) {
+	runBrowserLogic(t, logicAsset(t, "workspace-tabs.js"), `
 const assert=(condition,message)=>{if(!condition)throw Error(message)};
 let writes=0;
 const tabs=openVibelyWorkspaceTabs.create({version:1,selected:'p',tabs:[{id:'p',kind:'project',project_id:'p'}]},()=>writes++);
@@ -66,7 +48,5 @@ assert(large.openProject('another') && large.openTask(a) && large.openTask(b),'o
 assert(large.combine(b,a) && !large.combine(c,a),'large layouts still allow only two tasks per pair');
 assert(large.separate(large.owner('a').id),'separate beyond 64 tabs');
 assert(large.snapshot().tabs.length===68 && JSON.stringify(openVibelyWorkspaceTabs.create(JSON.parse(saved)).snapshot())===saved,'restore large layout');
-return 'passed';
-})()`)
-	})
+`)
 }

@@ -28,7 +28,7 @@ func TestBrowserFunctional_ChatLiveCreatedViewCleanupInChrome(t *testing.T) {
 			_, _ = w.Write(htmxJS)
 		case "/chat":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			document := renderTerminalBrowserComponent(t, Chat([]models.Project{project}, project.ID, nil, nil, nil, nil, nil, false, false, 30))
+			document := renderBrowserComponent(t, Chat([]models.Project{project}, project.ID, nil, nil, nil, nil, nil, false, false, 30))
 			_, _ = w.Write([]byte(installTerminalBrowserPrelude(document)))
 		default:
 			w.WriteHeader(http.StatusNoContent)

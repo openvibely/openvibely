@@ -671,6 +671,27 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
+// Keep the real board, HTMX swaps and server-side request audit. Only the
+// Chrome process is shared. Each runner reports from its own isolated page.
+func runBoardFixture(t *testing.T, chrome, url string, result <-chan string, requests func() string) {
+	t.Helper()
+	runComposerFocusCDP(t, chrome, url, "board", func(b *composerFocusCDP) {
+		var outcome string
+		select {
+		case outcome = <-result:
+		case <-time.After(20 * time.Second):
+			outcome = "fail:timed out waiting for browser result"
+		}
+		if !strings.HasPrefix(outcome, "pass:") {
+			var log string
+			if requests != nil {
+				log = requests()
+			}
+			t.Fatalf("board regression: %s\nRequests: %s\nBrowser: %s", outcome, log, b.eventDiagnostic())
+		}
+	})
+}
+
 func TestBrowserFunctional_BacklogExecuteAllSubmitsWithoutConfirmationInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	htmxJS, err := os.ReadFile(filepath.Join("..", "components", "testdata", "htmx-2.0.11.min.js"))
@@ -738,13 +759,20 @@ window.addEventListener('DOMContentLoaded', function() {
       }
       return response;
     };
+    const settled = new Promise(resolve => {
+      document.addEventListener('htmx:afterSettle', function onSettle(e) {
+        if (!document.querySelector('[data-category="active"] #task-bulk-pending')) return;
+        document.removeEventListener('htmx:afterSettle', onSettle);
+        resolve();
+      });
+    });
     execute.click();
     await waitFor(function() {
       var pending = document.getElementById('task-bulk-pending');
       var failed = document.getElementById('task-bulk-failed');
       return pending && failed && pending.closest('.category-drop-zone[data-category="active"]') && failed.closest('.category-drop-zone[data-category="active"]') && !document.querySelector('.category-drop-zone[data-category="backlog"] #task-bulk-pending');
     }, 'authoritative board refresh');
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await settled;
     if (confirmationCalls.length !== 0) fail('Execute All opened a confirmation dialog');
     await report('pass', '');
   })().catch(function(error) { report('fail', String(error && error.stack || error)); });
@@ -799,37 +827,11 @@ window.addEventListener('DOMContentLoaded', function() {
 	}))
 	defer server.Close()
 
-	stderrPath := filepath.Join(t.TempDir(), "backlog-execute-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-
-		server.URL+"/tasks?project_id="+project.ID,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(20 * time.Second):
-		outcome = "fail: timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
-	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
+	runBoardFixture(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, func() string {
 		requestMu.Lock()
-		requests := strings.Join(requestLog, "\n")
-		requestMu.Unlock()
-		t.Fatalf("Backlog Execute All browser regression failed: %s\nRequests:\n%s\nChrome:\n%s", outcome, requests, strings.TrimSpace(string(stderr)))
-	}
+		defer requestMu.Unlock()
+		return strings.Join(requestLog, "\n")
+	})
 	requestMu.Lock()
 	defer requestMu.Unlock()
 	var executeRequests []string
@@ -907,9 +909,29 @@ window.addEventListener('DOMContentLoaded', function() {
     if(emptyHeight!==0 || getComputedStyle(emptyQueue).display!=='none') fail('empty queue is not hidden: '+emptyHeight);
     var runningBefore=emptyQueue.previousElementSibling.getBoundingClientRect().height;
 
+    // Start the full quiet window at socket delivery. Publishing the valid
+    // event sooner could coalesce a delayed refresh from the foreign event.
+    const board = document.getElementById('kanban-board');
+    const watch = new AbortController();
+    const options = {capture:true, signal:watch.signal};
+    let delivered=false, requested=false, swapped=false;
+    window.addEventListener('sse-task-event', event => {
+      if (event.detail.project_id === 'foreign-project' && event.detail.type === 'task_board_updated') delivered=true;
+    }, options);
+    document.addEventListener('htmx:beforeRequest', event => {
+      if (event.detail.target?.id === 'kanban-board') requested=true;
+    }, options);
+    document.addEventListener('htmx:afterSwap', event => {
+      if (event.detail.target?.id === 'kanban-board') swapped=true;
+    }, options);
     await fetch('/claim', {method:'POST'});
-    await new Promise(function(resolve) { setTimeout(resolve, 700); });
-    if (document.getElementById('task-automation-capacity')) fail('foreign-project board event refreshed the selected project');
+    await waitFor(()=>delivered, 'foreign event delivery');
+    await new Promise(resolve => setTimeout(resolve, 700));
+    watch.abort();
+    if (requested) fail('foreign-project event requested a board refresh');
+    if (swapped || document.getElementById('kanban-board') !== board || document.getElementById('task-automation-capacity')) {
+      fail('foreign-project board event refreshed the selected project');
+    }
     await fetch('/publish-claim', {method:'POST'});
     await waitFor(function() { return document.getElementById('task-automation-capacity'); }, 'capacity-queued live projection');
     var pending = document.querySelector('.task-drop-zone[data-status="pending"][data-category="active"]');
@@ -1003,33 +1025,7 @@ data: {"type":"task_board_updated","project_id":"` + project.ID + `","task_id":"
 	}))
 	defer server.Close()
 
-	stderrPath := filepath.Join(t.TempDir(), "automation-capacity-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-		server.URL+"/tasks?project_id="+project.ID,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(20 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
-	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
-		t.Fatalf("Automation capacity browser regression failed: %s\nChrome:\n%s", outcome, strings.TrimSpace(string(stderr)))
-	}
+	runBoardFixture(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, nil)
 }
 
 func TestBrowserFunctional_ThemeAwarePrimaryAndSecondaryActionColorsInChrome(t *testing.T) {
@@ -1380,7 +1376,7 @@ func TestBrowserFunctional_ThemeAwarePrimaryAndSecondaryActionColorsInChrome(t *
 	}
 }
 
-func TestBrowserFunctional_TaskCardStateIconStaysVisibleWithLongTitleAtMobileWidthInChrome(t *testing.T) {
+func TestBrowserComponent_TaskCardStateIconStaysVisibleWithLongTitleAtMobileWidthInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := models.Task{
 		ID:          "mobile-merged",
@@ -1390,99 +1386,29 @@ func TestBrowserFunctional_TaskCardStateIconStaysVisibleWithLongTitleAtMobileWid
 		Status:      models.StatusCompleted,
 		MergeStatus: models.MergeStatusMerged,
 	}
-	var card bytes.Buffer
-	if err := components.TaskCard(task, "default", "completed", nil, nil).Render(context.Background(), &card); err != nil {
-		t.Fatalf("render task card: %v", err)
-	}
-
-	fixture := `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>
-	* { box-sizing: border-box; }
-	body { margin: 0; padding: 8px; width: 100%; overflow-x: hidden; font: 16px/1.375 sans-serif; }
-	.card { position: relative; width: 100%; max-width: 100%; border: 1px solid #bbb; }
-	.card-body { padding: 16px; padding-top: 56px; }
-	.flex { display: flex; }
-	.inline-flex { display: inline-flex; }
-	.items-start { align-items: flex-start; }
-	.items-center { align-items: center; }
-	.justify-center { justify-content: center; }
-	.flex-1 { flex: 1 1 0%; }
-	.min-w-0 { min-width: 0; }
-	.max-w-full { max-width: 100%; }
-	.shrink-0 { flex-shrink: 0; }
-	.gap-2 { gap: 8px; }
-	.h-5 { height: 20px; }
-	.w-5 { width: 20px; }
-	.h-4 { height: 16px; }
-	.w-4 { width: 16px; }
-	.break-words { overflow-wrap: anywhere; word-break: break-word; }
-	.absolute { position: absolute; }
-	.dropdown, button { display: none; }
-	</style></head><body>` + card.String() + `<script>
-	(function() {
-	  function report(status, message) { return fetch('/browser-result?status=' + encodeURIComponent(status) + '&message=' + encodeURIComponent(message || ''), {method:'POST'}); }
-	  try {
-	    var card = document.getElementById('task-mobile-merged');
-	    var link = card && card.querySelector('a.task-card-title-link');
-	    var icon = card && card.querySelector('[data-task-state-icon]');
-	    var title = card && card.querySelector('[data-task-title]');
-	    if (!card || !link || !icon || !title) throw new Error('missing mobile task title state markup');
-	    var cardRect = card.getBoundingClientRect(), iconRect = icon.getBoundingClientRect(), titleRect = title.getBoundingClientRect();
-	    if (icon.dataset.taskState !== 'merged') throw new Error('merged state icon was not preserved');
-	    if (icon.nextElementSibling !== title) throw new Error('state icon is not immediately before mobile title');
-	    if (Math.abs(iconRect.width - 20) > 0.5 || Math.abs(iconRect.height - 20) > 0.5) throw new Error('state icon shrank at mobile width: ' + iconRect.width + 'x' + iconRect.height);
-	    if (iconRect.left >= titleRect.left) throw new Error('state icon is not positioned before title');
-	    if (titleRect.height <= 30) throw new Error('long mobile title did not wrap');
-	    if (card.scrollWidth > card.clientWidth + 1 || titleRect.right > cardRect.right + 1) throw new Error('long mobile title overflowed task card');
-	    report('pass', '');
-	  } catch (error) { report('fail', String(error && error.stack || error)); }
-	})();
-	</script></body></html>`
-
-	browserResult := make(chan string, 2)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		switch r.URL.Path {
-		case "/":
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(fixture))
-		case "/browser-result":
-			browserResult <- r.URL.Query().Get("status") + ":" + r.URL.Query().Get("message")
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
+	server := fragmentFixture(t, components.TaskCard(task, "default", "completed", nil, nil), http.NotFoundHandler())
 	defer server.Close()
-
-	stderrPath := filepath.Join(t.TempDir(), "task-state-mobile-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=390,700",
-		server.URL,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(15 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
-	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
-		t.Fatalf("Task state mobile browser regression failed: %s\nChrome:\n%s", outcome, strings.TrimSpace(string(stderr)))
-	}
+	runFragmentCDP(t, chrome, server.URL, "mobile-task-card", func(b *composerFocusCDP) {
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
+		if got := b.evaluate(`(()=>{
+  if(innerWidth!==390)throw Error('wrong mobile viewport');
+  var card = document.getElementById('task-mobile-merged');
+  var link = card && card.querySelector('a.task-card-title-link');
+  var icon = card && card.querySelector('[data-task-state-icon]');
+  var title = card && card.querySelector('[data-task-title]');
+  if (!card || !link || !icon || !title) throw new Error('missing mobile task title state markup');
+  var cardRect = card.getBoundingClientRect(), iconRect = icon.getBoundingClientRect(), titleRect = title.getBoundingClientRect();
+  if (icon.dataset.taskState !== 'merged') throw new Error('merged state icon was not preserved');
+  if (icon.nextElementSibling !== title) throw new Error('state icon is not immediately before mobile title');
+  if (Math.abs(iconRect.width - 20) > 0.5 || Math.abs(iconRect.height - 20) > 0.5) throw new Error('state icon shrank at mobile width: ' + iconRect.width + 'x' + iconRect.height);
+  if (iconRect.left >= titleRect.left) throw new Error('state icon is not positioned before title');
+  if (titleRect.height <= 30) throw new Error('long mobile title did not wrap');
+  if (card.scrollWidth > card.clientWidth + 1 || titleRect.right > cardRect.right + 1) throw new Error('long mobile title overflowed task card');
+  return 'pass';
+})()`); got != "pass" {
+			t.Fatal(got)
+		}
+	})
 }
 
 func TestTasksRendersDirectTaskCardMergeActionsWithoutConfirmation(t *testing.T) {

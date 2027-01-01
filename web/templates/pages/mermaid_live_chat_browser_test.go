@@ -16,7 +16,7 @@ import (
 )
 
 func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "mermaid-chat")
 	htmxJS, err := os.ReadFile(filepath.Join("..", "components", "testdata", "htmx-2.0.11.min.js"))
 	if err != nil {
 		t.Fatalf("read pinned HTMX fixture: %v", err)
@@ -24,6 +24,7 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 	project := models.Project{ID: "project-mermaid-live", Name: "Mermaid live"}
 	execID := "chat-mermaid-live"
 	output := "Here:\n\n```mermaid\nflowchart TD\n A[Start] --> B[End]\n```\n"
+	initial := installTerminalBrowserPrelude(renderBrowserComponent(t, Chat([]models.Project{project}, project.ID, nil, nil, nil, nil, nil, false, false, 30)))
 	var phase atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -43,14 +44,13 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 				executions = []models.Execution{{ID: execID, Status: models.ExecCompleted, PromptSent: "diagram", Output: output}}
 			}
 			if r.Header.Get("HX-Request") == "true" {
-				_, _ = w.Write([]byte(renderTerminalBrowserComponent(t, ChatContent(nil, executions, project.ID, nil, nil, nil, false, false, 30))))
+				_, _ = w.Write([]byte(renderBrowserComponent(t, ChatContent(nil, executions, project.ID, nil, nil, nil, false, false, 30))))
 				return
 			}
-			document := renderTerminalBrowserComponent(t, Chat([]models.Project{project}, project.ID, nil, executions, nil, nil, nil, false, false, 30))
-			_, _ = w.Write([]byte(installTerminalBrowserPrelude(document)))
+			_, _ = fmt.Fprint(w, initial)
 		case "/chat/send":
 			phase.Store(1)
-			_, _ = w.Write([]byte(renderTerminalBrowserComponent(t, components.ChatFollowupResponse("diagram", execID, "chat-messages", "", false, nil, project.ID))))
+			_, _ = w.Write([]byte(renderBrowserComponent(t, components.ChatFollowupResponse("diagram", execID, "chat-messages", "", false, nil, project.ID))))
 		case "/chat/input-requests":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"input_requests":[]}`))
@@ -75,7 +75,7 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 	// listener is registered. Wait for initialization before sending fixture events.
 	t.Run("composer send", func(t *testing.T) {
 		phase.Store(0)
-		runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id="+project.ID, "mermaid-live-chat-send", func(browser *composerFocusCDP) {
+		runPage(t, server.URL+"/chat?project_id="+project.ID, func(browser *composerFocusCDP) {
 			browser.waitFor("chat page", `String(document.readyState==='complete'&&!!document.getElementById('chat-form')&&typeof window.renderMermaidDiagrams==='function'&&typeof window._chatLiveEventHandlers?.chatEvent==='function')`, "true")
 			browser.evaluate(`(function(){htmx.ajax('POST','/chat/send?project_id=` + project.ID + `',{target:'#chat-messages',swap:'beforeend'});return 'ok';})()`)
 			browser.waitFor("live stream", `String(!!window.__terminalStreamFor('`+execID+`'))`, "true")
@@ -88,7 +88,7 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 	})
 	t.Run("renders when fence closes mid-stream", func(t *testing.T) {
 		phase.Store(0)
-		runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id="+project.ID, "mermaid-live-chat-fence", func(browser *composerFocusCDP) {
+		runPage(t, server.URL+"/chat?project_id="+project.ID, func(browser *composerFocusCDP) {
 			browser.waitFor("chat page", `String(document.readyState==='complete'&&!!document.getElementById('chat-messages')&&typeof window.renderMermaidDiagrams==='function'&&typeof window._chatLiveEventHandlers?.chatEvent==='function')`, "true")
 			phase.Store(1)
 			browser.evaluate(`(function(){window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{type:'chat_new_message',project_id:'` + project.ID + `',exec_id:'` + execID + `',message:'diagram',source:'web'}}));return 'ok';})()`)
@@ -102,7 +102,7 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 			browser.waitFor("open fence shown as code", `String(!!`+pair+`.querySelector('code.language-mermaid'))`, "true")
 			emit("```")
 			browser.waitFor("partial closing line stays code", `String(!!`+pair+`.querySelector('code.language-mermaid'))`, "true")
-			if got := browser.evaluateAwait(`(async function(){await new Promise(r=>setTimeout(r,500));return String(!!` + pair + `.querySelector('.chat-mermaid'))})()`); got != "false" {
+			if got := browser.evaluateAwait(`(async function(){await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));var p=` + pair + `;await window.renderMermaidDiagrams(p);return String(!!p.querySelector('.chat-mermaid'))})()`); got != "false" {
 				t.Fatalf("unclosed fence rendered as diagram: %s", got)
 			}
 			emit("\n\nMore text")
@@ -133,7 +133,7 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 	// the page and renderer, but always check the current execution's DOM.
 	t.Run("nested fences", func(t *testing.T) {
 		phase.Store(0)
-		runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id="+project.ID, "mermaid-live-chat-nested", func(browser *composerFocusCDP) {
+		runPage(t, server.URL+"/chat?project_id="+project.ID, func(browser *composerFocusCDP) {
 			browser.waitFor("chat page", `String(document.readyState==='complete'&&!!document.getElementById('chat-messages')&&typeof window.renderMermaidDiagrams==='function'&&typeof window._chatLiveEventHandlers?.chatEvent==='function')`, "true")
 			phase.Store(1)
 			for i, nc := range nested {
@@ -151,7 +151,7 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 					}
 					emit(nc.open)
 					browser.waitFor("open nested fence shown as code", `String(!!`+pair+`.querySelector('code.language-mermaid'))`, "true")
-					if got := browser.evaluateAwait(`(async function(){await new Promise(r=>setTimeout(r,500));var p=` + pair + `;return !!p.querySelector('.chat-mermaid')+':'+!!p.querySelector('[data-mermaid-error]')})()`); got != "false:false" {
+					if got := browser.evaluateAwait(`(async function(){var p=` + pair + `;await window.renderMermaidDiagrams(p);return !!p.querySelector('.chat-mermaid')+':'+!!p.querySelector('[data-mermaid-error]')})()`); got != "false:false" {
 						t.Fatalf("open nested fence rendered or errored (diagram:error) = %s", got)
 					}
 					emit(nc.close)
@@ -162,7 +162,7 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 	})
 	t.Run("cached diagrams get unique image names", func(t *testing.T) {
 		phase.Store(0)
-		runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id="+project.ID, "mermaid-live-chat-names", func(browser *composerFocusCDP) {
+		runPage(t, server.URL+"/chat?project_id="+project.ID, func(browser *composerFocusCDP) {
 			browser.waitFor("chat page", `String(document.readyState==='complete'&&!!document.getElementById('chat-messages')&&typeof window.renderMermaidDiagrams==='function'&&typeof window._chatLiveEventHandlers?.chatEvent==='function')`, "true")
 			phase.Store(1)
 			browser.evaluate(`(function(){window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{type:'chat_new_message',project_id:'` + project.ID + `',exec_id:'` + execID + `',message:'diagram',source:'web'}}));return 'ok';})()`)
@@ -184,7 +184,7 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 	})
 	t.Run("stray fence in tool output", func(t *testing.T) {
 		phase.Store(0)
-		runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id="+project.ID, "mermaid-live-chat-tool", func(browser *composerFocusCDP) {
+		runPage(t, server.URL+"/chat?project_id="+project.ID, func(browser *composerFocusCDP) {
 			browser.waitFor("chat page", `String(document.readyState==='complete'&&!!document.getElementById('chat-messages')&&typeof window.renderMermaidDiagrams==='function'&&typeof window._chatLiveEventHandlers?.chatEvent==='function')`, "true")
 			phase.Store(1)
 			browser.evaluate(`(function(){window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{type:'chat_new_message',project_id:'` + project.ID + `',exec_id:'` + execID + `',message:'diagram',source:'web'}}));return 'ok';})()`)
@@ -196,7 +196,7 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 			}
 			emit("[Using tool: bash | $ cat notes.md]\n[Tool bash done]\n~~~~ unclosed\n[/Tool]\n\nHere:\n\n```mermaid\nflowchart TD\n A[Start] --> B[End]\n")
 			browser.waitFor("open fence shown as code", `String(!!`+pair+`.querySelector('.chat-markdown code.language-mermaid'))`, "true")
-			if got := browser.evaluateAwait(`(async function(){await new Promise(r=>setTimeout(r,500));var p=` + pair + `;return !!p.querySelector('.chat-mermaid')+':'+!!p.querySelector('[data-mermaid-error]')})()`); got != "false:false" {
+			if got := browser.evaluateAwait(`(async function(){var p=` + pair + `;await window.renderMermaidDiagrams(p);return !!p.querySelector('.chat-mermaid')+':'+!!p.querySelector('[data-mermaid-error]')})()`); got != "false:false" {
 				t.Fatalf("open fence after tool output rendered or errored (diagram:error) = %s", got)
 			}
 			emit("```\n\nAfter")
@@ -205,7 +205,7 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 	})
 	t.Run("thinking block waits for closing fence", func(t *testing.T) {
 		phase.Store(0)
-		runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id="+project.ID, "mermaid-live-chat-thinking", func(browser *composerFocusCDP) {
+		runPage(t, server.URL+"/chat?project_id="+project.ID, func(browser *composerFocusCDP) {
 			browser.waitFor("chat page", `String(document.readyState==='complete'&&!!document.getElementById('chat-messages')&&typeof window.renderMermaidDiagrams==='function'&&typeof window._chatLiveEventHandlers?.chatEvent==='function')`, "true")
 			phase.Store(1)
 			browser.evaluate(`(function(){window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{type:'chat_new_message',project_id:'` + project.ID + `',exec_id:'` + execID + `',message:'diagram',source:'web'}}));return 'ok';})()`)
@@ -223,14 +223,14 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 			browser.waitFor("thinking disclosure", `String(!!`+pair+`.querySelector('details.stream-thinking'))`, "true")
 			browser.evaluate(`(function(){` + pair + `.querySelector('details.stream-thinking').open=true;return 'ok';})()`)
 			browser.waitFor("open fence shown as code", `String(!!`+pair+`.querySelector('code.language-mermaid'))`, "true")
-			if got := browser.evaluateAwait(`(async function(){await new Promise(r=>setTimeout(r,500));var p=` + pair + `;return !!p.querySelector('.chat-mermaid')+':'+!!p.querySelector('[data-mermaid-error]')})()`); got != "false:false" {
+			if got := browser.evaluateAwait(`(async function(){var p=` + pair + `;await window.renderMermaidDiagrams(p);return !!p.querySelector('.chat-mermaid')+':'+!!p.querySelector('[data-mermaid-error]')})()`); got != "false:false" {
 				t.Fatalf("open fence in thinking rendered or errored (diagram:error) = %s", got)
 			}
 		})
 	})
 	t.Run("incremental fence check matches full parse", func(t *testing.T) {
 		phase.Store(0)
-		runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id="+project.ID, "mermaid-fence-parity", func(browser *composerFocusCDP) {
+		runPage(t, server.URL+"/chat?project_id="+project.ID, func(browser *composerFocusCDP) {
 			// Evaluate a private copy of the page's own fence check instead of exposing it globally.
 			loadFenceCheck := `(function(){var src=Array.from(document.scripts).map(function(s){return s.textContent}).find(function(t){return t.indexOf('function endsInsideFence')!==-1})||'';var a=src.indexOf('const fenceState'),b=src.indexOf('function streamingFenceClosed');if(a<0||b<a)return null;return new Function(src.slice(a,b)+';return endsInsideFence;')();})()`
 			browser.waitFor("fence check", `String(typeof `+loadFenceCheck+`+':'+typeof (window.marked&&window.marked.lexer))`, "function:function")
@@ -257,7 +257,7 @@ return 'ok';})()`)
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
 			phase.Store(0)
-			runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id="+project.ID, "mermaid-live-chat", func(browser *composerFocusCDP) {
+			runPage(t, server.URL+"/chat?project_id="+project.ID, func(browser *composerFocusCDP) {
 				browser.waitFor("chat page", `String(document.readyState==='complete'&&!!document.getElementById('chat-messages')&&typeof window.renderMermaidDiagrams==='function'&&typeof window._chatLiveEventHandlers?.chatEvent==='function')`, "true")
 				phase.Store(1)
 				prelude := `var P='` + project.ID + `',E='` + execID + `',OUT=` + string(outputJSON) + `;function fire(d){window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:d}))}`

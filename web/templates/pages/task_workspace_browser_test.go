@@ -1672,7 +1672,7 @@ func TestBrowserFunctional_BreadcrumbStationaryPointerDistinguishesSelection(t *
 // DOMContentLoaded handler has bound the selector's search listener.
 func TestBrowserFunctional_BreadcrumbOpensBeforeHTMXInitialization(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	selector := renderTerminalBrowserComponent(t, components.BreadcrumbSelector(models.BreadcrumbSelector{
+	selector := renderBrowserComponent(t, components.BreadcrumbSelector(models.BreadcrumbSelector{
 		ID: "startup-selector", Kind: "Task", CurrentID: "one", CurrentName: "Current", SearchURL: "/results",
 	}))
 	page := `<!doctype html><html><head><script src="` + static.URL("vendor/htmx.min.js") + `"></script><script defer src="/open.js"></script></head><body>` + selector + `</body></html>`
@@ -1935,6 +1935,7 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 	var snapshots, connections, priority, startRequests atomic.Int32
 	priority.Store(2)
 	events := make(chan string, 10)
+	reconnected := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -1981,6 +1982,12 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 				switch cmd["mode"] {
 				case "thread":
 					snapshots.Add(1)
+					if connections.Load() > 1 {
+						select {
+						case reconnected <- struct{}{}:
+						default:
+						}
+					}
 					if failNext.Swap(false) {
 						return nil
 					}
@@ -2041,6 +2048,8 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/live-task?tab=details&project_id=live-project", "live-refresh", func(b *composerFocusCDP) {
 		b.waitFor("mounted task", `String(!!document.querySelector('[data-execution-elapsed-ms]') && !!window.reconcileTaskThreadState)`, "true")
 		b.evaluate(`window.realNow=Date.now; Date.now=()=>window.realNow()-120000; window.initialTime=document.querySelector('[data-execution-elapsed-ms]').textContent; var draft=window.savedDraft=document.querySelector('#task-message-input');draft.value='retain me';draft.dispatchEvent(new Event('input',{bubbles:true}));'ready'`)
+		// Retain a real polling interval in both states. This case also
+		// exercises elapsed time under skew, retry and reconnect backoff.
 		assertQuiet := func() {
 			q := snapshots.Load()
 			time.Sleep(3400 * time.Millisecond)
@@ -2050,12 +2059,13 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		}
 		assertQuiet()
 		b.waitFor("owner elapsed time advances despite browser clock skew", `String(parseInt(window.initialTime)>=10 && parseInt(document.querySelector('[data-execution-elapsed-ms]').textContent)>parseInt(window.initialTime))`, "true")
-		b.evaluate(`document.querySelector('[data-detail-property="priority"]').click();'open'`)
+		b.evaluate(`document.getElementById('task-detail-content').addEventListener('task-inspector-changed', e=>window.inspectedPriority=e.detail.priority);
+        document.querySelector('[data-detail-property="priority"]').click();'open'`)
 		b.waitFor("property picker", `String(document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
 		priority.Store(4)
 		events <- `{"type":"task_state","scope":"live-project","sequence":1,"snapshot":true,"tasks":{"live-task":{"project_id":"live-project","priority":4,"model_id":"model-a","model":"Model A","title":"Live task","category":"active","status":"running","status_label":"Running"}}}`
 		b.waitFor("received remote priority", `String(window.openVibelyTasks.tasks.get('live-task')?.priority)`, "4")
-		time.Sleep(150 * time.Millisecond)
+		b.waitFor("priority delivered to the open inspector", `String(window.inspectedPriority)`, "4")
 		if got := b.evaluate(`document.querySelector('[data-detail-property="priority"]').dataset.value`); got != "2" {
 			t.Fatalf("picker was replaced during edit: %s", got)
 		}
@@ -2125,9 +2135,10 @@ window.taskThreadSnapshot=(view,mode,...args)=>mode==='thread'?null:window.saved
 		}
 		before = snapshots.Load()
 		events <- "disconnect"
-		deadline := time.Now().Add(8 * time.Second)
-		for time.Now().Before(deadline) && (connections.Load() < 2 || snapshots.Load() <= before) {
-			time.Sleep(50 * time.Millisecond)
+		select {
+		case <-reconnected:
+		case <-time.After(8 * time.Second):
+			t.Fatal("timed out waiting for snapshot after reconnect")
 		}
 		if connections.Load() < 2 || snapshots.Load() <= before {
 			t.Fatal("no thread snapshot on socket reconnect")
@@ -2158,8 +2169,17 @@ window.taskThreadSnapshot=(view,mode,...args)=>mode==='thread'?null:window.saved
 		}
 		b.waitFor("follow-up keeps draft", `document.querySelector('#task-message-input').value`, "retain me")
 		b.waitFor("start updates conversation revision", `document.querySelector('#task-thread-view').dataset.taskStatus`, "running")
+		// Observe delivery after the thread listener, and count requests on
+		// the sending side too so an in-flight duplicate cannot pass the test.
+		b.evaluate(`window.duplicateStarts=0;
+        const sendSnapshot=window.openVibelyLive.taskSnapshot;
+        window.openVibelyLive.taskSnapshot=function(...args){window.duplicateStarts++;return sendSnapshot.apply(this,args)};
+        window.addEventListener('sse-task-event',e=>{if(e.detail.type==='task_thread_input_applied')window.inputApplied=true});'watching'`)
 		events <- `{"type":"task_thread_input_applied","task_id":"live-task","project_id":"live-project","exec_id":"followup"}`
-		time.Sleep(250 * time.Millisecond)
+		b.waitFor("applied event delivered", `String(window.inputApplied)`, "true")
+		if got := b.evaluate(`window.openVibelyLive.taskSnapshot=sendSnapshot;String(window.duplicateStarts)`); got != "0" {
+			t.Errorf("applied event sent %s extra snapshots", got)
+		}
 		if count := startRequests.Load(); count != 1 {
 			t.Fatalf("expected one combined execution start request, got %d", count)
 		}

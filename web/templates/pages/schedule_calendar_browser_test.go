@@ -39,28 +39,16 @@ func TestBrowserFunctional_ScheduleCalendarMixedProjectPauses(t *testing.T) {
 }
 
 // Regression for #1981: held activation keys must not toggle headings repeatedly.
-func TestBrowserFunctional_ScheduleCalendarRepeatedHeadingKeys(t *testing.T) {
+func TestBrowserComponent_ScheduleCalendarRepeatedHeadingKeys(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "calendar-key-repeat", Name: "Calendar"}
 	week := 8
 	for start := getStartOfWeek(week); start.AddDate(0, 0, 7).Sub(start) != 7*24*time.Hour; start = getStartOfWeek(week) {
 		week++
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path != "/schedule" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := Schedule([]models.Project{project}, &project, nil, week, nil, nil, models.ScheduleCalendarState{}).Render(r.Context(), w); err != nil {
-			t.Error(err)
-		}
-	}))
+	server := fragmentFixture(t, ScheduleContent(&project, nil, week, nil, nil, models.ScheduleCalendarState{}), http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, fmt.Sprintf("%s/schedule?project_id=%s&week=%d", server.URL, project.ID, week), "schedule-key-repeat", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, fmt.Sprintf("%s/?project_id=%s&week=%d", server.URL, project.ID, week), "schedule-key-repeat", func(b *composerFocusCDP) {
 		b.waitFor("calendar controls", `String(!!window.updateScheduleSelection)`, "true")
 		if got := b.evaluateAwait(`(async function() {
  const root=document.getElementById('schedule-content');
@@ -670,7 +658,7 @@ func reloadScheduleCalendar(b *composerFocusCDP) {
 	b.reload()
 }
 
-func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T) {
+func TestBrowserComponent_ScheduleCalendarAggregateEmptyIntervals(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, mode := range []string{"day", "hour", "partial", "exception"} {
 		t.Run(mode, func(t *testing.T) {
@@ -713,10 +701,7 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 				}
 			}
 			requests := make(chan models.ScheduleCalendarAction, 2)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if static.ServeAsset(w, r) {
-					return
-				}
+			server := fragmentFixture(t, ScheduleContent(&project, tasks, 0, nil, nil, state), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/schedule/calendar-action" {
 					var action models.ScheduleCalendarAction
 					if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
@@ -728,20 +713,10 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 					_, _ = w.Write([]byte(`{"undo":{"action":"skip","skips":[]}}`))
 					return
 				}
-				if r.URL.Path != "/schedule" {
-					http.NotFound(w, r)
-					return
-				}
-				var out bytes.Buffer
-				if err := Schedule([]models.Project{project}, &project, tasks, 0, nil, nil, state).Render(r.Context(), &out); err != nil {
-					t.Error(err)
-					return
-				}
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				_, _ = w.Write(out.Bytes())
+				http.NotFound(w, r)
 			}))
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+"/schedule?project_id="+project.ID, "calendar-aggregate-"+mode, func(b *composerFocusCDP) {
+			runFragmentCDP(t, chrome, server.URL+"/?project_id="+project.ID, "calendar-aggregate-"+mode, func(b *composerFocusCDP) {
 				// Reload so selection cannot depend on an in-memory Undo action.
 				reloadScheduleCalendar(b)
 				b.waitFor("calendar loaded", `String(!window.calendarBeforeReload && document.readyState==='complete' && !!document.querySelector('#schedule-calendar-controls') && typeof updateScheduleSelection==='function')`, "true")
@@ -781,7 +756,7 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 }
 
 // Regression for #2113: a modified press on empty grid space must refresh the toolbar when it clears the selection.
-func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *testing.T) {
+func TestBrowserComponent_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "calendar-empty-press", Name: "Calendar"}
 	week := 8
@@ -789,22 +764,7 @@ func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *te
 		week++
 	}
 	monday := getStartOfWeek(week)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path != "/schedule" {
-			http.NotFound(w, r)
-			return
-		}
-		var out bytes.Buffer
-		if err := Schedule([]models.Project{project}, &project, nil, week, nil, nil, models.ScheduleCalendarState{}).Render(r.Context(), &out); err != nil {
-			t.Error(err)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(out.Bytes())
-	}))
+	server := fragmentFixture(t, ScheduleContent(&project, nil, week, nil, nil, models.ScheduleCalendarState{}), http.NotFoundHandler())
 	defer server.Close()
 
 	for _, modifier := range []string{"ctrlKey", "metaKey"} {
@@ -812,7 +772,7 @@ func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *te
 			for _, move := range []float64{0, 2} {
 				name := fmt.Sprintf("%s-%s-move%g", modifier, target, move)
 				t.Run(name, func(t *testing.T) {
-					runComposerFocusCDP(t, chrome, server.URL+"/schedule?project_id="+project.ID, "calendar-empty-press-"+name, func(b *composerFocusCDP) {
+					runFragmentCDP(t, chrome, server.URL+"/?project_id="+project.ID, "calendar-empty-press-"+name, func(b *composerFocusCDP) {
 						reloadScheduleCalendar(b)
 						b.waitFor("calendar loaded", `String(!window.calendarBeforeReload && document.readyState==='complete' && !!document.querySelector('#schedule-calendar-controls') && typeof updateScheduleSelection==='function')`, "true")
 						selector := fmt.Sprintf(`[data-calendar-day="%s"]`, monday.Format("2006-01-02"))

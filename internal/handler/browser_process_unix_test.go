@@ -15,6 +15,7 @@ func startHandlerBrowserProcess(t testing.TB, cmd *exec.Cmd) error {
 	if native := os.Getenv("OPENVIBELY_NATIVE_TEST_HOST"); native != "" && cmd.Path == native {
 		testutil.ConfigureNativeBrowserStorage(t, cmd)
 	} else {
+		testutil.ConfigureUIRendering(t, cmd)
 		testutil.ConfigureBrowserStorage(t, cmd)
 	}
 	testutil.GuardBrowserProcess(cmd)

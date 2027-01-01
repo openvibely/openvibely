@@ -17,7 +17,8 @@ import (
 )
 
 func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "draft-catalog")
+	var initialPages fixtureMarkup
 	for _, scenario := range []struct{ chat, remote, dirty, remembered, pending, pasted, agent bool }{
 		{dirty: true}, {chat: true, dirty: true}, {remote: true}, {chat: true, remote: true},
 		{remote: true, dirty: true}, {chat: true, remote: true, dirty: true},
@@ -93,9 +94,9 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					return
 				}
 				if chat {
-					_ = SharedChat(projects, projects[initial].ID, nil, projects[initial:initial+1]).Render(ctx, w)
+					initialPages.serve(t, w, "chat/"+projects[initial].ID, ctx, SharedChat(projects, projects[initial].ID, nil, projects[initial:initial+1]))
 				} else {
-					_ = NewTask(projects, &projects[initial], nil, []persistence.AgentTaskUIOption{{ID: "chosen-agent", Name: "Chosen Agent", Enabled: true, SelectableAsPrimary: true}}).Render(ctx, w)
+					initialPages.serve(t, w, "task/"+projects[initial].ID, ctx, NewTask(projects, &projects[initial], nil, []persistence.AgentTaskUIOption{{ID: "chosen-agent", Name: "Chosen Agent", Enabled: true, SelectableAsPrimary: true}}))
 				}
 			})
 			var server *httptest.Server
@@ -109,7 +110,7 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 			if chat {
 				path = "/chat"
 			}
-			runComposerFocusCDP(t, chrome, server.URL+path+"?project_id="+projects[initial].ID, "draft-catalog", func(b *composerFocusCDP) {
+			runPage(t, server.URL+path+"?project_id="+projects[initial].ID, func(b *composerFocusCDP) {
 				// The main content exposes composer APIs before the workspace and
 				// sidebar scripts install the Details and server-change handlers.
 				b.waitFor("page ready", `document.readyState`, "complete")

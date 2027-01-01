@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,8 +15,9 @@ import (
 )
 
 func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "upload")
 	project := models.Project{ID: "first", Name: "First"}
+	var markup fixtureMarkup
 	var failReturn atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -50,20 +50,14 @@ func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
 				return
 			}
 		}
-		var rendered bytes.Buffer
-		var err error
-		if r.Header.Get("HX-Request") == "true" {
-			err = content.Render(r.Context(), &rendered)
-		} else {
-			err = layout.Base("Uploads", []models.Project{project}, project.ID).Render(templ.WithChildren(r.Context(), content), &rendered)
+		ctx := r.Context()
+		key := r.URL.RequestURI()
+		if r.Header.Get("HX-Request") != "true" {
+			key = "page:" + key
+			ctx = templ.WithChildren(ctx, content)
+			content = layout.Base("Uploads", []models.Project{project}, project.ID)
 		}
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		// Navigation can cancel a background refresh. Check template rendering
-		// independently of delivery to a browser that may already have left.
-		_, _ = w.Write(rendered.Bytes())
+		markup.serve(t, w, key, ctx, content)
 	}))
 	defer server.Close()
 	for _, view := range []struct{ name, url, other, form string }{
@@ -76,7 +70,7 @@ func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
 		}
 		for _, scenario := range scenarios {
 			t.Run(view.name+"-"+scenario, func(t *testing.T) {
-				runComposerFocusCDP(t, chrome, server.URL+view.url, "upload-"+view.name+scenario, func(b *composerFocusCDP) {
+				runPage(t, server.URL+view.url, func(b *composerFocusCDP) {
 					b.waitFor("ready", `String(document.readyState==='complete'&&!!document.getElementById('`+view.form+`')&&!document.querySelector('.htmx-settling'))`, "true")
 					b.evaluate(`window.composer = () => document.getElementById('` + view.form + `');
 window.owner = composer().dataset.attachmentStateKey;
