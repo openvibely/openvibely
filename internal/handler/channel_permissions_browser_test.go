@@ -495,10 +495,21 @@ func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
 			if provider == "telegram" {
 				destination = "inbound.chat"
 			}
+			proof := channel.BotProof{Connection: "bot", Revision: policy[0].Accounts[0].Revision, Field: destination, ID: map[string]string{"slack": "C100", "discord": "123", "telegram": "-123"}[provider]}
+			verified = channel.WithBotProofs(verified, map[channel.BotProof]bool{proof: true})
+			channel.DestinationNames(verified)[proof] = "Engineering"
 			_, err = db.Permissions(verified, p.ID, []channel.Changes{{Provider: provider, Version: policy[0].Version, Edits: []channel.Edit{
-				{IDs: []string{"bot"}, Field: destination, Op: "replace", Members: []channel.Member{}},
+				{IDs: []string{"bot"}, Field: destination, Op: "replace", Members: []channel.Member{{ID: proof.ID}}},
 			}}}, true)
 			require.NoError(t, err)
+			base := strings.Split(permissionBrowserCommon, "click('Inbound');")[0]
+			checkChannelEditorBrowser(t, chrome, e, actor, p.ID, "/channels/routing", base+`
+ click('Add rule');click('First');
+ const source=q('.cp-popup select'), option=[...source.options].find(o=>o.value==='`+proof.ID+`');
+ assert(option?.textContent.includes('Engineering'), 'missing route source name');
+ source.value=option.value;source.dispatchEvent(new Event('change'));click('Done');
+ assert(root.querySelector('[data-table]').textContent.includes('Engineering'), 'missing rule label');
+ assert(JSON.parse(root.permissionDraftForCopy())[0].Routes.some(r=>r.Source===option.value),'route must use provider ID');`)
 			checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
  const id='`+id+`',openSenders=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.textContent.includes('Senders')).click();
  const add=val=>{q('.cp-popup input').value=val;click('Add');};
@@ -510,7 +521,7 @@ func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
    if(options?.body) drafts.push(JSON.parse(options.body).changes[0].draft);
    return fetchBeforeReset(url,options);
  };
- openDestination();click('Reset list to default (0)');await wait(()=>!q('[data-save]').hidden);
+ openDestination();assert(q('.cp-popup').textContent.includes('Engineering'), 'missing destination label');click('Reset list to default (0)');await wait(()=>!q('[data-save]').hidden);
  click('Save changes');await wait(()=>q('[data-save]').hidden);
  assert(drafts.length===2 && drafts[0] && drafts[0]===drafts[1],'reset and Save must share a draft');
  window.fetch=fetchBeforeReset;

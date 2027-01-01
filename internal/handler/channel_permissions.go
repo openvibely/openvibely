@@ -112,9 +112,10 @@ func (h *Handler) channelPermissions(c echo.Context) error {
 			return c.JSON(http.StatusOK, member)
 		}
 	} else if req.VerifyUser != nil {
-		err = h.channelMessageRouter.VerifyBotMember(ctx, project, *req.VerifyUser)
+		var name string
+		name, err = h.channelMessageRouter.VerifyBotMember(ctx, project, *req.VerifyUser)
 		if err == nil {
-			return c.JSON(http.StatusOK, map[string]bool{"verified": true})
+			return c.JSON(http.StatusOK, map[string]any{"verified": true, "destination_name": name})
 		}
 	} else {
 		snapshots, err = h.channelMessageRouter.Permissions(ctx, project, req.Changes, save)

@@ -200,17 +200,19 @@
     const acc = policies
       .find((p) => p.provider === a.Provider)
       ?.accounts?.find((x) => x.id === a.ID);
-    return Object.values(acc?.values || {}).length
-      ? Object.entries(acc.values)
-          .filter(([k]) =>
-            ["inbound.channel", "inbound.chat", "inbound.user"].includes(k),
-          )
-          .flatMap(([, v]) => (v.members || []).map((m) => m.id))
-      : [];
+    const choices = {};
+    for (const key of ["inbound.channel", "inbound.chat", "inbound.user"]) {
+      const value = acc?.values[key];
+      for (const { id } of value?.members || []) {
+        const name = value.destination_names?.[id];
+        choices[id] = name ? (key === "inbound.channel" ? "#" : "") + name + " · " + id : id;
+      }
+    }
+    return choices;
   }
   function sourceName(a, r) {
     return (
-      r.Source ||
+      (r.Source && (sources(a)[r.Source] || r.Source)) ||
       { webhook: "All requests", email: "Inbox", x: "Mentions" }[a.Provider] ||
       (a.Routes.length > 1 ? "All other messages" : "All messages")
     );
@@ -239,7 +241,7 @@
     return "";
   }
   function sourceEditor(b, a, r) {
-    const choices = Object.fromEntries(sources(a).map((id) => [id, id]));
+    const choices = sources(a);
     if (r && !r.Source) choices[""] = "All other messages";
     choices["*"] = "Enter ID";
     const id = el("input", null, "input input-sm input-bordered w-full");

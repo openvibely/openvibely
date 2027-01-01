@@ -206,7 +206,10 @@ func (m *Manager) Reconnect(id string) error {
 func (m *Manager) start(c Connection, force bool) {
 	var wait chan struct{}
 	if old := m.slots[c.ID]; old != nil {
-		if old.conn == c && !force && old.ctx.Err() == nil {
+		// A username learned at startup is display metadata, not a runtime change.
+		previous := old.conn
+		previous.BotUsername = c.BotUsername
+		if previous == c && !force && old.ctx.Err() == nil {
 			return
 		}
 		old.stop()

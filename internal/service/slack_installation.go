@@ -178,6 +178,7 @@ func (s *SlackService) VerifyInstallation(ctx context.Context) (string, string, 
 	if !ok {
 		return "", "", channel.ErrConflict
 	}
+	channel.CaptureProfile(ctx, identity.User, "")
 	i.team, i.bot, i.app, i.client = team, bot, app, client
 	s.botClient = client
 	return team, bot, nil
@@ -442,6 +443,7 @@ func (s *SlackService) validateSlackMember(ctx context.Context, field, id string
 			return lookupError(err)
 		}
 		if c.ID == id && !c.IsArchived && !c.IsIM && (c.IsMember || c.IsMpIM) && (c.ContextTeamID == "" || c.ContextTeamID == i.team) {
+			channel.CaptureProfile(ctx, "", c.Name)
 			return nil
 		}
 	}

@@ -18,6 +18,18 @@ func ExternalIdentity(provider, scope, id string) IdentityKey {
 	return IdentityKey{provider, scope, id}
 }
 
+// BotLabel leaves the user-defined name intact when verification supplies no handle.
+func BotLabel(name, username string) string {
+	username = strings.TrimPrefix(strings.TrimSpace(username), "@")
+	if username == "" {
+		return name
+	}
+	if name == "" || strings.EqualFold(strings.TrimPrefix(name, "@"), username) {
+		return "@" + username
+	}
+	return name + " (@" + username + ")"
+}
+
 type IdentityProfile struct {
 	Username, DisplayName string
 }
@@ -25,8 +37,17 @@ type IdentityProfile struct {
 // Adapter observations can be saved before a permission edit. They contain
 // no project assignment, Run as mapping or authorization to send messages.
 type verifiedIdentitiesKey struct{}
+type destinationNamesKey struct{}
+
+// Destination names follow the exact same installation, field and ID as the
+// successful check. They never enter the directory of reusable user identities.
+func DestinationNames(ctx context.Context) map[BotProof]string {
+	names, _ := ctx.Value(destinationNamesKey{}).(map[BotProof]string)
+	return names
+}
 
 func WithVerifiedIdentities(ctx context.Context, profiles map[IdentityKey]IdentityProfile) context.Context {
+	ctx = context.WithValue(ctx, destinationNamesKey{}, map[BotProof]string{})
 	return context.WithValue(ctx, verifiedIdentitiesKey{}, profiles)
 }
 
@@ -65,7 +86,14 @@ func WithIdentityProfile(ctx context.Context, profile *IdentityProfile) context.
 // or a destination check. The caller still records a grant-specific proof.
 func VerifyBotMember(ctx context.Context, known map[IdentityKey]bool, c Connection, field, id string, validate func(context.Context, string, string) error) error {
 	if !UserIdentityField(c.Provider, field, id) {
-		return validate(ctx, field, id)
+		var profile IdentityProfile
+		if err := validate(WithIdentityProfile(ctx, &profile), field, id); err != nil {
+			return err
+		}
+		if names := DestinationNames(ctx); names != nil && (strings.HasSuffix(field, ".channel") || strings.HasSuffix(field, ".chat") && strings.HasPrefix(id, "-")) {
+			names[BotProof{Connection: c.ID, Field: field, ID: id, Revision: c.Revision}] = strings.TrimSpace(profile.DisplayName)
+		}
+		return nil
 	}
 	if id == c.Account {
 		return ErrInvalidPolicy

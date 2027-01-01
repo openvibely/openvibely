@@ -97,6 +97,7 @@ func (s *DiscordService) VerifyInstallation(ctx context.Context) (string, string
 		return "", "", channel.ErrConflict
 	}
 	s.session = sess
+	channel.CaptureProfile(ctx, user.Username, "")
 	s.installation.account = user.ID
 	return "discord", user.ID, nil
 }
@@ -318,6 +319,7 @@ func (s *DiscordService) ValidateMember(ctx context.Context, field, id string) e
 		if !discordGuildChannel(ch) {
 			return channel.ErrUnavailable
 		}
+		channel.CaptureProfile(ctx, "", ch.Name)
 		return nil
 	case "inbound.sender", "inbound.user", "outbound.user":
 		after := ""

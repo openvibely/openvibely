@@ -63,7 +63,7 @@ func (s *ChannelStore) RecordMember(ctx context.Context, o channel.Origin, key s
 		if o.Provider == "x" && key == "inbound.sender" && !validXSender(ctx, q, o, m.ID, m.RunAs) {
 			return channel.ErrUnavailable
 		}
-		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET revision=excluded.revision,grant_revision=excluded.grant_revision WHERE run_as=excluded.run_as`, o.Project, o.ConnectionID, key, m.ID, m.RunAs, o.Revision, o.Assignment))
+		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members(project_id,connection_id,field,native_id,run_as,revision,grant_revision) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET revision=excluded.revision,grant_revision=excluded.grant_revision WHERE run_as=excluded.run_as`, o.Project, o.ConnectionID, key, m.ID, m.RunAs, o.Revision, o.Assignment))
 	})
 }
 func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string, m channel.Member) (channel.Member, error) {
@@ -121,7 +121,7 @@ func channelRoleAllows(ctx context.Context, q sqlExecutor, project, user string,
 func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, map[string]bool, error) {
 	// Keep paused assignments in the version and ownership checks. Only live
 	// accounts participate in edits and provider lookups.
-	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id,c.scope,CASE WHEN c.provider='x' AND c.credential_ref='x_grants' THEN c.account ELSE '' END
+	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.bot_username,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id,c.scope,CASE WHEN c.provider='x' AND c.credential_ref='x_grants' THEN c.account ELSE '' END
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0
 		AND (c.credential_ref<>'channel_bots' OR coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0)
@@ -136,9 +136,11 @@ func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string
 	for rows.Next() {
 		var a channel.AccountPolicy
 		var owner [2]string
-		if err := rows.Scan(&a.ID, &a.Name, &a.Enabled, &a.Revision, &a.Assignment, &owner[0], &owner[1], &a.Scope, &a.XAccount); err != nil {
+		var username string
+		if err := rows.Scan(&a.ID, &a.Name, &username, &a.Enabled, &a.Revision, &a.Assignment, &owner[0], &owner[1], &a.Scope, &a.XAccount); err != nil {
 			return nil, nil, err
 		}
+		a.Name = channel.BotLabel(a.Name, username)
 		accounts = append(accounts, a)
 		owners[owner] = append(owners[owner], a.ID)
 	}
@@ -271,7 +273,7 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 // A reconnected account can inherit a list it can only partially verify. Show
 // the same missing proofs that runtime authorization treats as inactive.
 func markUnverifiedAccountLists(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot) error {
-	rows, err := q.QueryContext(ctx, `SELECT v.connection_id,v.field,v.native_id FROM channel_verified_members v
+	rows, err := q.QueryContext(ctx, `SELECT v.connection_id,v.field,v.native_id,v.destination_name FROM channel_verified_members v
         JOIN channel_connections c ON c.id=v.connection_id AND c.revision=v.revision
         JOIN channel_assignments a USING(project_id,connection_id,grant_revision)
         WHERE v.project_id=? AND a.provider=? AND a.active=1 AND v.run_as=''`, project, snap.Provider)
@@ -279,13 +281,14 @@ func markUnverifiedAccountLists(ctx context.Context, q sqlExecutor, project stri
 		return err
 	}
 	defer rows.Close()
-	verified := map[[3]string]bool{}
+	verified := map[[3]string]string{}
 	for rows.Next() {
 		var k [3]string
-		if err := rows.Scan(&k[0], &k[1], &k[2]); err != nil {
+		var name string
+		if err := rows.Scan(&k[0], &k[1], &k[2], &name); err != nil {
 			return err
 		}
-		verified[k] = true
+		verified[k] = name
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -299,8 +302,13 @@ func markUnverifiedAccountLists(ctx context.Context, q sqlExecutor, project stri
 				if snap.Provider == "x" && key == "inbound.account" && a.XAccount != m.ID {
 					continue
 				}
-				if !verified[[3]string{a.ID, key, m.ID}] {
+				if name, ok := verified[[3]string{a.ID, key, m.ID}]; !ok {
 					v.UnverifiedIDs = append(v.UnverifiedIDs, m.ID)
+				} else if name != "" {
+					if v.DestinationNames == nil {
+						v.DestinationNames = map[string]string{}
+					}
+					v.DestinationNames[m.ID] = name
 				}
 			}
 			a.Values[key] = v
