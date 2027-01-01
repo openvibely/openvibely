@@ -2368,22 +2368,6 @@ func (s *summaryOnlyChannelTargetStore) ListByProjectPage(ctx context.Context, p
 	return nil, fmt.Errorf("ListByProjectPage should not be called")
 }
 
-func (s *summaryOnlyChannelTargetStore) FindHome(ctx context.Context, projectID, platform string) (*models.ChannelTarget, error) {
-	return nil, nil
-}
-
-func (s *summaryOnlyChannelTargetStore) FindByName(ctx context.Context, projectID, platform, name string) (*models.ChannelTarget, error) {
-	return nil, nil
-}
-
-func (s *summaryOnlyChannelTargetStore) FindByTarget(ctx context.Context, projectID, platform, targetID, threadID string) (*models.ChannelTarget, error) {
-	return nil, nil
-}
-
-func (s *summaryOnlyChannelTargetStore) FindByTargetAndKind(ctx context.Context, projectID, platform, targetID, threadID, targetKind string) (*models.ChannelTarget, error) {
-	return nil, nil
-}
-
 func (s *summaryOnlyChannelTargetStore) RecordSend(ctx context.Context, send models.ChannelMessageSend) error {
 	return nil
 }
