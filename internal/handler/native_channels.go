@@ -123,6 +123,10 @@ func nativeConnectionTestFailure(c echo.Context, err error) error {
 			message = "Rate limited. Try again in " + strconv.FormatInt(n, 10) + " " + unit + "."
 		}
 		return c.String(http.StatusTooManyRequests, message)
+	case errors.Is(err, service.ErrSlackAppScope):
+		return c.String(http.StatusUnprocessableEntity, service.ErrSlackAppScope.Error())
+	case errors.Is(err, service.ErrSlackMissingScope):
+		return c.String(http.StatusUnprocessableEntity, service.ErrSlackMissingScope.Error())
 	case errors.Is(err, channel.ErrAuthentication):
 		return c.String(http.StatusUnprocessableEntity, "Authentication failed. Check your credentials.")
 	case errors.Is(err, service.ErrConnectionTestNetwork):

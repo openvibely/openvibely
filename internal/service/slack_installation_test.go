@@ -147,6 +147,7 @@ func TestSlackInstallationVerificationErrors(t *testing.T) {
 		{"service_unavailable", channel.ErrUnavailable},
 		{"ratelimited", channel.RetryAfter{Delay: time.Minute}},
 		{"unknown_error", channel.ErrUnavailable},
+		{"missing_scope", channel.ErrUnavailable},
 		{"invalid_auth", channel.ErrAuthentication},
 		{"token_revoked", channel.ErrAuthentication},
 		{"token_expired", channel.ErrAuthentication},

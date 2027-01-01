@@ -25,6 +25,8 @@ func manualConnectionTest(ctx context.Context) bool {
 var (
 	ErrConnectionTestNetwork   = errors.New("connection test network failure")
 	ErrConnectionTestTemporary = errors.New("connection test temporarily unavailable")
+	ErrSlackMissingScope       = errors.New("A required Slack permission is missing. Check your Slack app permissions.")
+	ErrSlackAppScope           = errors.New("The Slack app-level token needs the connections:write permission. Update the token in your Slack app settings.")
 )
 
 // Only return known categories to the account dialog. Provider errors can

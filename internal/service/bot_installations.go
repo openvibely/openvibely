@@ -367,6 +367,10 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 				switch {
 				case errors.As(err, &retry):
 					return retry
+				case errors.Is(err, ErrSlackAppScope):
+					return ErrSlackAppScope
+				case errors.Is(err, ErrSlackMissingScope):
+					return ErrSlackMissingScope
 				case errors.Is(err, channel.ErrAuthentication):
 					return channel.ErrAuthentication
 				case errors.Is(err, ErrConnectionTestNetwork), errors.Is(err, context.DeadlineExceeded):
