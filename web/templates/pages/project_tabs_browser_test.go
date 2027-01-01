@@ -281,6 +281,21 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				if got := browser.evaluate(`String(document.querySelectorAll('#new-project-btn').length === 1 && document.querySelector('#desktop-project-tabs + [data-project-selector]') && document.getElementById('project-selector-trigger').querySelector('svg[aria-hidden="true"]') !== null && document.getElementById('project-selector-dialog').contains(document.getElementById('new-project-btn')) && !document.getElementById('project-pin-toggle'))`); got != "true" {
 					t.Fatal("create must follow the last tab with no standalone pin control", got)
 				}
+				browser.waitFor("first overflowing tab keeps plus in place", `(() => {
+                    const strip = document.getElementById('desktop-project-tabs');
+                    const plus = document.getElementById('project-selector-trigger');
+                    const tabs = [...strip.children];
+                    const initial = strip.scrollLeft;
+                    const x = plus.getBoundingClientRect().left;
+                    strip.scrollLeft = 0;
+                    const edge = strip.getBoundingClientRect().right;
+                    const overflow = tabs.filter(tab => tab.getBoundingClientRect().right > edge + 0.5);
+                    overflow.forEach(tab => tab.style.display = 'none');
+                    const before = plus.getBoundingClientRect().left;
+                    overflow.forEach(tab => tab.style.removeProperty('display'));
+                    strip.scrollLeft = initial;
+                    return String(overflow.length > 0 && before === x);
+                })()`, "true")
 				browser.waitFor("plus stays clickable while tabs scroll", `(() => {
                     const strip = document.getElementById('desktop-project-tabs');
                     const plus = document.getElementById('project-selector-trigger');

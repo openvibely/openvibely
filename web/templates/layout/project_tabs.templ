@@ -183,10 +183,20 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   #desktop-project-titlebar #project-selector-trigger:focus-visible { outline: none; }
   #desktop-project-titlebar :is([data-project-tab],[data-workspace-tab]):focus-visible { outline: none; }
   html:not([data-keyboard-navigation]) #desktop-project-titlebar :is([data-project-tab],[data-workspace-tab]):focus { outline: none; }
-  #desktop-project-tabs { position: relative; display: flex; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; gap: 4px; align-self: stretch; padding: 6px 10px 0; }
+  .project-tab-row {
+    display: flex; flex: 1; min-width: 0; align-self: stretch;
+    --tab-width: 240px; --tab-gap: 4px; --tab-start: 10px; --tab-end: 10px; --selector-width: 37px;
+  }
+  /* Reserve the selector, then stop at the last whole tab. Flex still shrinks on very narrow windows. */
+  #desktop-project-tabs {
+    --step: calc(var(--tab-width) + var(--tab-gap));
+    --available: calc(100% - var(--tab-start) - var(--selector-width));
+    max-width: calc(var(--tab-start) + max(var(--step), round(down, var(--available), var(--step))) - var(--tab-gap) + var(--tab-end));
+    position: relative; display: flex; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; gap: var(--tab-gap); align-self: stretch; padding: 6px var(--tab-end) 0 var(--tab-start);
+  }
   /* Keep native scrollbars out of the header, including older WebKitGTK. */
   #desktop-project-tabs::-webkit-scrollbar { display: none; width: 0; height: 0; }
-  .desktop-project-tab { display: flex; align-items: center; flex: 0 0 240px; width: 240px; position: relative; border-radius: 16px 16px 0 0; background: transparent; --wails-draggable: no-drag; }
+  .desktop-project-tab { display: flex; align-items: center; flex: 0 0 var(--tab-width, 240px); width: var(--tab-width, 240px); position: relative; border-radius: 16px 16px 0 0; background: transparent; --wails-draggable: no-drag; }
   .desktop-project-tab[data-selected="true"] { background: var(--project-tab-selected); z-index: 1; }
   .desktop-project-tab[data-selected="true"]::before, .desktop-project-tab[data-selected="true"]::after { content: ""; position: absolute; bottom: 0; width: 10px; height: 10px; pointer-events: none; }
   .desktop-project-tab[data-selected="true"]::before { left: -10px; background: radial-gradient(circle at 0 0, transparent 8px, var(--project-tab-contour) 8px, var(--project-tab-contour) 10px, var(--project-tab-selected) 10px); }
@@ -228,9 +238,8 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   }
   .desktop-project-tab [role="tab"].workspace-paired-tab { display:flex; align-items:center; gap:24px; padding-right:40px; }
   .workspace-paired-tab span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
-  .desktop-titlebar-space { flex: 1; min-width: 24px; height: 100%; }
-  /* Keep the original 4px tab gap across the strip's 10px end padding and 6px titlebar gap. */
-  #desktop-project-titlebar [data-project-selector] { position: relative; margin: 0 0 0 -12px; padding-left: 7px; width: 37px; flex-shrink: 0; display: flex; flex-direction: row; align-items: center; align-self: center; gap: 0; }
+  .desktop-titlebar-space { flex: 0 0 24px; height: 100%; }
+  #desktop-project-titlebar [data-project-selector] { position: relative; margin: 0 0 0 calc(var(--tab-gap) - var(--tab-end)); padding-left: 7px; width: var(--selector-width); flex-shrink: 0; display: flex; flex-direction: row; align-items: center; align-self: center; gap: 0; }
   #desktop-project-titlebar [data-project-selector] > div:first-child { display: none; }
   #desktop-project-titlebar [data-project-selector] .label-text { display: none; }
 	  #desktop-project-titlebar #project-selector-trigger { width: 30px; }
@@ -247,16 +256,18 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
 			if serverRuntimeMode(ctx) == "desktop" {
  @SidebarToggle()
  }
+		<div class="project-tab-row">
 			<div id="desktop-project-tabs" role="tablist" aria-label="Open projects">			for _, project := range pinnedProjects(ctx, tabProjects(ctx, projects), uiPreferences(ctx).PinnedProjectIDs) {
 				<div class="desktop-project-tab" data-selected={ fmtBool(project.ID == TabID(ctx, currentProjectID)) }>
 					<button type="button" role="tab" aria-selected={ fmtBool(project.ID == TabID(ctx, currentProjectID)) } tabindex={ tabIndex(project.ID == TabID(ctx, currentProjectID)) } data-project-tab={ project.ID }>{ project.Name }</button>
 					<button type="button" disabled?={ len(pinnedProjects(ctx, tabProjects(ctx, projects), uiPreferences(ctx).PinnedProjectIDs)) <= 1 } data-close-project={ project.ID } aria-label={ "Close project tab: " + project.Name }><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6m0-6-6 6"/></svg></button>
 				</div>
 			}
+			</div>
+			if serverRuntimeMode(ctx) == "desktop" {
+				@ProjectSelector(projects, currentProjectID)
+			}
 		</div>
-		if serverRuntimeMode(ctx) == "desktop" {
-			@ProjectSelector(projects, currentProjectID)
-		}
 
 		<div class="desktop-titlebar-space" aria-hidden="true"></div>
 		if serverRuntimeMode(ctx) == "desktop" {
