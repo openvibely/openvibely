@@ -36,7 +36,7 @@ func TestChannelPermissionDestinations(t *testing.T) {
 	}
 	exec(`INSERT INTO channel_permissions(project_id,provider,revision,rules) VALUES('default','telegram',1,'{"":{"actions.send":{"mode":"ask"},"outbound.chat":{"mode":"list","members":[{"id":"-123:42"},{"id":"-456"}]}}}')`)
 	for _, id := range []string{"bot1", "bot2"} {
-		exec(`INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,org_id) VALUES(?,'telegram','organization','default','telegram',?,?,'channel_bots',1,'default')`, id, id, id)
+		exec(`INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,org_id) VALUES(?,'telegram','organization','default','telegram',?,?,'channel_bots',1,'default')`, id, id, "Name "+id)
 		exec(`INSERT INTO channel_assignments(project_id,connection_id,provider,grant_revision) VALUES('default',?,'telegram',1)`, id)
 		exec(`INSERT INTO channel_verified_members VALUES('default',?,'outbound.chat','-123:42','',1,1)`, id)
 	}
@@ -64,7 +64,18 @@ func TestChannelPermissionDestinations(t *testing.T) {
 	require.Equal(t, "bot2", page[0].ConnectionID)
 	dest, err := publicationTarget(ctx, db, "default", target.ID)
 	require.NoError(t, err)
+	require.Equal(t, "Name bot1", target.ConnectionName)
+	target.ConnectionName = ""
 	require.Equal(t, target, dest)
+	exec(`UPDATE channel_connections SET display_name='Renamed' WHERE id='bot1'`)
+	renamed, err := repo.ListByProject(ctx, "default")
+	require.NoError(t, err)
+	require.Len(t, renamed, 2)
+	require.Equal(t, "Renamed", renamed[0].ConnectionName)
+	require.Equal(t, target.ID, renamed[0].ID)
+	afterRename, err := publicationTarget(ctx, db, "default", target.ID)
+	require.NoError(t, err)
+	require.Equal(t, dest, afterRename)
 	alert := &models.Alert{ProjectID: "default", Metadata: map[string]any{"connection_id": "bot1", "platform": "telegram", "target_kind": "chat", "target_id": "-123", "thread_id": "42"}}
 	match, err := matchingReplyTarget(ctx, db, alert)
 	require.NoError(t, err)
@@ -79,10 +90,8 @@ func TestChannelPermissionDestinations(t *testing.T) {
 	require.Equal(t, targets[1:], remaining)
 	page, err = repo.ListByProjectPage(ctx, "default", 10, 0)
 	require.NoError(t, err)
-	require.Empty(t, remaining[0].ConnectionName)
-	expected := remaining[0]
-	expected.ConnectionName = "bot2"
-	require.Equal(t, []models.ChannelTarget{expected}, page)
+	require.Equal(t, "Name bot2", remaining[0].ConnectionName)
+	require.Equal(t, remaining, page)
 	_, err = publicationTarget(ctx, db, "default", target.ID)
 	require.ErrorIs(t, err, errReviewChanged)
 	exec(`UPDATE channel_assignments SET active=1,grant_revision=2 WHERE connection_id='bot1'`)
