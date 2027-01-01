@@ -396,8 +396,8 @@ func TestPublicationBotRename(t *testing.T) {
 				approve := func(a *models.Alert) error {
 					return svc.ReviewPublication(owner, project, a.ID, a.Publication.Revision, "approve", "", "")
 				}
-				a := draft("Release notes")
-				op.Installation = "Engineering Bot"
+				a := draft("Unchanged settings")
+				// The edit form sends blank credentials and explicit defaults.
 				op.BotValues = map[string]string{token: "", tc.provider + "_send_responses": "true"}
 				switch tc.provider {
 				case "slack":
@@ -405,6 +405,11 @@ func TestPublicationBotRename(t *testing.T) {
 				case "telegram":
 					op.BotValues[TelegramSettingRichMessagesV2] = "true"
 				}
+				save()
+				require.NoError(t, approve(a))
+				require.Equal(t, op.Revision, r.NativeAccounts(owner, models.AllProjectsID)[0].Connection.Revision)
+				a = draft("Release notes")
+				op.Installation = "Engineering Bot"
 				save()
 				require.Equal(t, op.Installation, r.NativeAccounts(owner, models.AllProjectsID)[0].Connection.DisplayName)
 				require.NoError(t, approve(a))
@@ -417,6 +422,14 @@ func TestPublicationBotRename(t *testing.T) {
 				op.Installation, op.BotValues[token] = "Support", ""
 				op.BotValues[tc.provider+"_send_responses"] = "false"
 				save()
+				require.ErrorContains(t, approve(a), "publication changed")
+				op.Revision++
+				a = draft("Project access revoked")
+				op.Global = false
+				op.Assignment, err = store.Assignment(owner, project, op.ID)
+				require.NoError(t, err)
+				op.Assignment.Active = false
+				require.NoError(t, r.ManageNative(owner, project, op))
 				require.ErrorContains(t, approve(a), "publication changed")
 			})
 		}
