@@ -34,6 +34,7 @@ const (
 )
 
 type XConnectionStatus struct {
+	Accounts           []ReplyAccountStatus
 	Streaming, Polling bool
 	SendResponses      bool
 	Configured         bool

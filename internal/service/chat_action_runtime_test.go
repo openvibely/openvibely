@@ -2162,7 +2162,7 @@ func TestListChannelsManagedBotHealthAcrossChannelChats(t *testing.T) {
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	const project = "default"
 	store := env.ChannelConnections
-	manager := channel.NewManager(3, store)
+	manager := channel.NewManager(6, store)
 	defer manager.Shutdown(ctx)
 	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
 	router.ConfigureConnections(store, manager, store.Authorize)
@@ -2174,7 +2174,14 @@ func TestListChannelsManagedBotHealthAcrossChannelChats(t *testing.T) {
 		router.native.bots[provider] = func(_ context.Context, settings persistence.SettingsStore) (botInstallation, error) {
 			return &simulatedBot{provider: provider, settings: settings}, nil
 		}
-		require.NoError(t, router.ManageNative(ctx, project, NativeChange{Provider: provider, Operation: "save", Installation: "Support", Assignment: channel.Assignment{Active: true}, BotValues: map[string]string{provider + "_bot_token": "111"}}))
+		require.NoError(t, router.ManageNative(ctx, project, NativeChange{
+			Provider: provider, Operation: "save", Installation: "Support", Assignment: channel.Assignment{Active: true},
+			BotValues: map[string]string{
+				provider + "_bot_token":       "fixture-private-token",
+				provider + "_send_responses":  "false",
+				TelegramSettingRichMessagesV2: "false",
+			},
+		}))
 	}
 	bots := router.NativeAccounts(ctx, project)
 	require.Len(t, bots, 3)
@@ -2189,7 +2196,7 @@ func TestListChannelsManagedBotHealthAcrossChannelChats(t *testing.T) {
 		telegram.telegramActionHandlers(project, 1001, 2002, nil)["list_channels"],
 		discord.discordActionHandlers(project, discordActionContext{}, nil)["list_channels"],
 	}
-	check := func(online bool) {
+	check := func(online, mixed bool) {
 		t.Helper()
 		for _, list := range handlers {
 			out, err := list(ctx, json.RawMessage(`{}`))
@@ -2202,13 +2209,41 @@ func TestListChannelsManagedBotHealthAcrossChannelChats(t *testing.T) {
 			require.Equal(t, online, got.Telegram.Running)
 			require.Equal(t, online, got.Discord.Connected)
 			require.Equal(t, online, got.Discord.Running)
+			require.NotContains(t, out, "fixture-private-token")
+			require.Equal(t, mixed, got.Slack.SendResponses)
+			require.Equal(t, mixed, got.Telegram.SendResponses)
+			require.Equal(t, mixed, got.Telegram.RichMessagesV2)
+			require.Equal(t, mixed, got.Discord.SendResponses)
+			for provider, accounts := range map[string][]ReplyAccountStatus{
+				"slack": got.Slack.Accounts, "telegram": got.Telegram.Accounts, "discord": got.Discord.Accounts,
+			} {
+				var expected []ReplyAccountStatus
+				for _, bot := range bots {
+					if bot.Connection.Provider != provider {
+						continue
+					}
+					on := bot.Connection.DisplayName == "Engineering"
+					want := ReplyAccountStatus{ConnectionID: bot.Connection.ID, Name: bot.Connection.DisplayName, Enabled: true, SendResponses: &on}
+					if provider == "telegram" {
+						want.RichMessagesV2 = &on
+					}
+					expected = append(expected, want)
+				}
+				require.ElementsMatch(t, expected, accounts, provider)
+			}
 		}
 	}
-	check(true)
+	check(true, false)
+	for _, provider := range providers {
+		require.NoError(t, router.ManageNative(ctx, project, NativeChange{Provider: provider, Operation: "save", Installation: "Engineering", Assignment: channel.Assignment{Active: true}, BotValues: map[string]string{provider + "_bot_token": "222"}}))
+	}
+	bots = router.NativeAccounts(ctx, project)
+	require.Len(t, bots, 6)
+	check(true, true)
 	for _, bot := range bots {
 		manager.Stop(bot.Connection.ID)
 	}
-	check(false)
+	check(false, true)
 }
 
 func TestListChannelsAllowAllWithoutListedDestinations(t *testing.T) {
@@ -4242,6 +4277,15 @@ func TestChannelServiceListChannelsManagedX(t *testing.T) {
 			require.Equal(t, configured, result.X.Configured, name)
 			require.Equal(t, connected, result.X.Connected, name)
 			require.Equal(t, count, result.X.AuthorizedUserCount, name)
+			if configured {
+				require.Len(t, result.X.Accounts, 1)
+				account := result.X.Accounts[0]
+				require.Equal(t, grant.C.ID, account.ConnectionID)
+				require.Equal(t, connected, account.Enabled)
+				require.Equal(t, new(false), account.SendResponses)
+			} else {
+				require.Empty(t, result.X.Accounts)
+			}
 			require.NotContains(t, out, "refresh-11")
 		}
 	}

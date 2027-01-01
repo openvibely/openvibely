@@ -20,7 +20,7 @@ import (
 )
 
 type nativeStore interface {
-	ProjectBotConnections(context.Context, string) ([]channel.Connection, error)
+	ProjectBotConnections(context.Context, string) ([]persistence.ProjectBotConnection, error)
 	GitHubCredential(context.Context, string) (persistence.GitHubCredential, error)
 	SaveGitHubCredential(context.Context, persistence.GitHubCredential) error
 	PrivateGitHubOwner(context.Context, string, string) (string, error)

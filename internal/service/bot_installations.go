@@ -117,6 +117,17 @@ func (r *ChannelMessageRouter) ManagedBots() bool {
 func botLabel(c channel.Connection) []byte {
 	return []byte("bot/" + c.Provider + "/" + c.ID + "/" + c.Scope + "/" + c.Account)
 }
+func (n *NativeAccounts) decryptBotSettings(c channel.Connection, sealed []byte) (map[string]string, error) {
+	if n.vault == nil {
+		return nil, channel.ErrUnavailable
+	}
+	raw, err := n.vault.Open(nil, nil, sealed, botLabel(c))
+	var values map[string]string
+	if err != nil || json.Unmarshal(raw, &values) != nil || values == nil {
+		return nil, channel.ErrTerminal
+	}
+	return values, nil
+}
 func (n *NativeAccounts) botConfig(ctx context.Context, c channel.Connection) (*botSettings, error) {
 	if n.vault == nil || n.bots[c.Provider] == nil {
 		return nil, channel.ErrUnavailable
@@ -130,9 +141,9 @@ func (n *NativeAccounts) botConfig(ctx context.Context, c channel.Connection) (*
 		if err != nil {
 			return nil, err
 		}
-		raw, err := n.vault.Open(nil, nil, b, botLabel(c))
-		if err != nil || json.Unmarshal(raw, &v) != nil || v == nil {
-			return nil, channel.ErrTerminal
+		v, err = n.decryptBotSettings(c, b)
+		if err != nil {
+			return nil, err
 		}
 	}
 	v["connection_id"] = c.ID

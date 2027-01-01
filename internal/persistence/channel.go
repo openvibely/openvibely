@@ -13,6 +13,12 @@ type AlertUploads interface {
 	SweepAlertUploads(context.Context) error
 }
 
+// ProjectBotConnection keeps the encrypted settings paired with the assigned bot.
+type ProjectBotConnection struct {
+	channel.Connection
+	Sealed []byte `json:"-"`
+}
+
 // ChannelStore is internal. Mutations require the caller to enforce credential
 // ownership and organization authority. Never expose Desired to project clients.
 type ChannelStore interface {
