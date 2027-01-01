@@ -57,6 +57,8 @@ func TestNativeConnectionTestFailure(t *testing.T) {
 		{channel.RetryAfter{Delay: 5 * time.Minute}, 429, "300", "Rate limited. Try again in 5 minutes."},
 		{channel.RetryAfter{Delay: 1250 * time.Millisecond}, 429, "2", "Rate limited. Try again in 2 seconds."},
 		{channel.RetryAfter{}, 429, "", "Rate limited. Try again later."},
+		{errors.Join(service.ErrSlackAppScope, errors.New("private detail")), 422, "", "The Slack app-level token needs the connections:write permission. Update the token in your Slack app settings."},
+		{service.ErrSlackMissingScope, 422, "", "A required Slack permission is missing. Check your Slack app permissions."},
 		{channel.ErrAuthentication, 422, "", "Authentication failed. Check your credentials."},
 		{service.ErrConnectionTestNetwork, 503, "", "Unable to connect. Check your network and try again."},
 		{service.ErrConnectionTestTemporary, 503, "", "Service temporarily unavailable. Try again later."},

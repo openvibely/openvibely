@@ -180,6 +180,34 @@ func TestManualBotConnectionTest(t *testing.T) {
 					require.Equal(t, 1, calls)
 				})
 			}
+			if provider == "slack" {
+				t.Run("missing bot permission", func(t *testing.T) {
+					response = botLimitedResponse("", `{"ok":false,"error":"missing_scope","needed":"private provider detail"}`)
+					response.StatusCode = http.StatusOK
+					require.ErrorIs(t, r.ManageNative(ctx, project.ID, op), ErrSlackMissingScope)
+				})
+				t.Run("missing app permission", func(t *testing.T) {
+					var paths []string
+					original := client.Transport
+					defer func() { client.Transport = original }()
+					client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						paths = append(paths, req.URL.Path)
+						body := `{"ok":false,"error":"missing_scope","provided":"private provider detail"}`
+						if req.URL.Path == "/api/auth.test" {
+							body = `{"ok":true,"team_id":"T1","user_id":"U9","bot_id":"B9"}`
+						}
+						resp := botLimitedResponse("", body)
+						resp.StatusCode = http.StatusOK
+						return resp, nil
+					})
+					app := op
+					app.BotValues = map[string]string{SlackSettingBotToken: "a", SlackSettingAppToken: "xapp-1-A1-fixture"}
+					err := r.ManageNative(ctx, project.ID, app)
+					require.Equal(t, []string{"/api/auth.test", "/api/apps.connections.open"}, paths)
+					require.ErrorContains(t, err, "connections:write")
+					require.NotContains(t, err.Error(), "private provider detail")
+				})
+			}
 			for _, tc := range []struct {
 				name         string
 				status       int
