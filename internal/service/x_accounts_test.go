@@ -376,6 +376,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	} {
 		result := replyRouter.Send(ctx, p.ID, SendMessageRequest{Target: "x:reply:" + tc.post, Message: tc.text})
 		require.Equal(t, tc.want, result.Error)
+		require.Equal(t, "x:reply:"+tc.post, result.Target)
 		sends, err := env.Fixtures.ChannelMessageSends(ctx, p.ID)
 		require.NoError(t, err)
 		var matches []models.ChannelMessageSend
@@ -455,7 +456,9 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, router.RunDeliveryPass(ctx))
 	deliveryState(queuedPost.DeliveryID, "sent")
 	require.Contains(t, api.Writes, "11:scheduled")
-	require.True(t, send(first, "original").OK)
+	publicPost := send(first, "original")
+	require.True(t, publicPost.OK)
+	require.Equal(t, "x:me", publicPost.Target)
 	require.True(t, send(second, "original").OK)
 	unknown := scheduled("uncertain")
 	require.False(t, unknown.Queued)
@@ -576,7 +579,14 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	approve()
 	dm := SendMessageRequest{ConnectionID: first, Target: "x:user:77", Message: strings.Repeat("界", 10_000)}
 	require.Contains(t, send(first, strings.Repeat("a", 281)).Error, "280 weighted characters")
-	require.Equal(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, dm).Error)
+	firstDM := router.Send(ctx, p.ID, dm)
+	require.Equal(t, channel.ErrReview.Error(), firstDM.Error)
+	require.Equal(t, dm.Target, firstDM.Target)
+	require.Equal(t, first, firstDM.ConnectionID)
+	approve()
+	followUp := router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: firstDM.ConnectionID, Target: firstDM.Target, Message: "follow-up"})
+	require.Equal(t, channel.ErrReview.Error(), followUp.Error)
+	require.Equal(t, dm.Target, followUp.Target)
 	approve()
 	dm.Message += "!"
 	require.Contains(t, router.Send(ctx, p.ID, dm).Error, "10,000 characters")
