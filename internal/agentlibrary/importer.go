@@ -577,11 +577,6 @@ func SlugifySkillName(name string) string {
 		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
 			b.WriteRune(r)
 			lastSep = false
-		case r == '_' || r == '-' || r == '.':
-			if b.Len() > 0 && !lastSep {
-				b.WriteRune('_')
-				lastSep = true
-			}
 		default:
 			if b.Len() > 0 && !lastSep {
 				b.WriteRune('_')

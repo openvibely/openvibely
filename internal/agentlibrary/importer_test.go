@@ -894,6 +894,8 @@ func TestSlugifySkillName(t *testing.T) {
 		{input: "---", want: "skill"},
 		{input: "", want: "skill"},
 		{input: "Skill123", want: "skill123"},
+		{input: "Release- / Notes", want: "release_notes"},
+		{input: "Release /-Notes", want: "release_notes"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.input, func(t *testing.T) {
