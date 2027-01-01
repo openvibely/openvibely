@@ -466,6 +466,7 @@ func TestChannelQueuePinnedDelivery(t *testing.T) {
 			scheduled.scheduledRun = true
 			res := scheduled.Send(ctx, o.Project, req)
 			require.True(t, res.OK, res.Error)
+			require.Equal(t, ref, res.Target)
 			state(res.DeliveryID, "sent")
 			require.Len(t, writes, 1)
 			sent := <-writes
