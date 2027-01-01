@@ -155,6 +155,8 @@ func TestBrowserFunctional_SidebarHighlightFollowsNavigationBeforeSettle(t *test
 		}); 'ok'`)
 		for i, path := range []string{"/automations", "/tasks"} {
 			b.evaluate(fmt.Sprintf(`window.railTarget = document.querySelector('#sidebar [data-nav-base=%q]'); 'ok'`, path))
+			b.waitFor("inactive rail icon", `getComputedStyle(railTarget).opacity`, "0.75")
+			b.evaluate(`window.railColor = getComputedStyle(railTarget.querySelector('svg')).color; 'ok'`)
 			raw := b.evaluate(`(()=>{const r=railTarget.getBoundingClientRect();return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2});})()`)
 			var point struct {
 				X float64 `json:"x"`
@@ -164,6 +166,7 @@ func TestBrowserFunctional_SidebarHighlightFollowsNavigationBeforeSettle(t *test
 				t.Fatal(err)
 			}
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
+			b.waitFor("hover brightens the rail icon without changing its color", `String(getComputedStyle(railTarget).opacity === '1' && getComputedStyle(railTarget.querySelector('svg')).color === railColor)`, "true")
 			b.evaluate(`window.railHover = getComputedStyle(railTarget).backgroundColor; 'ok'`)
 			b.waitFor("hover visible and distinct from selection", `String(railHover !== 'rgba(0, 0, 0, 0)' && railHover !== getComputedStyle(document.querySelector('#sidebar [aria-current="page"]')).backgroundColor)`, "true")
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)

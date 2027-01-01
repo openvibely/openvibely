@@ -87,7 +87,7 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		park()
 		b.waitFor("buttons at rest", `getComputedStyle(`+toggle+`).backgroundColor === "rgba(0, 0, 0, 0)" && getComputedStyle(`+addTask+`).backgroundColor === "rgba(0, 0, 0, 0)" ? 'rest' : 'hover'`, "rest")
 		for _, btn := range []string{toggle, addTask} {
-			check("action button matches panel toggle at full strength", `(() => { const s = getComputedStyle(`+btn+`), r = `+btn+`.getBoundingClientRect(); return `+btn+`.classList.contains('sidebar-toggle-btn') && r.width === 32 && r.height === 32 && s.borderTopLeftRadius === '8px' && s.opacity === "1" && `+btn+`.querySelector('svg').getBoundingClientRect().width === 20 })()`)
+			check("action button uses resting icon opacity", `(() => { const s = getComputedStyle(`+btn+`), r = `+btn+`.getBoundingClientRect(); return `+btn+`.classList.contains('sidebar-toggle-btn') && r.width === 32 && r.height === 32 && s.borderTopLeftRadius === '8px' && s.opacity === "0.75" && s.transitionDuration === "0s" && `+btn+`.querySelector('svg').getBoundingClientRect().width === 20 })()`)
 		}
 		for _, sel := range []string{`[data-kanban-search-toggle]`, `[aria-label="Add Task"]`} {
 			b.evaluate(`(window.__r = document.querySelector('` + sel + `').getBoundingClientRect(), "ok")`)

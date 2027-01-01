@@ -4020,7 +4020,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] .sidebar-aside .menu a { position: relative; opacity: .75; }
 				html[data-shell-frame] .sidebar-aside .menu a:hover { opacity: 1; }
 				/* Navigation highlights must not fade through the previously hovered/selected icon. */
-				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path]) { transition: none; }
+				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path]) { transition: none; color: var(--ov-text, oklch(var(--bc))); }
                 html[data-shell-frame] #alerts-nav-link[data-system-update-available="true"] { opacity: 1; }
                 .sidebar-update-dot { display: none; }
                 html[data-shell-frame] #alerts-nav-link[data-system-update-available="true"] .sidebar-update-dot {
@@ -4039,9 +4039,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				/* Match task rows and override menu/theme press and focus backgrounds.
 				   Pointer focus alone must not leave an old destination highlighted. */
 				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path]) { background-color: transparent !important; }
-				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path]):is(:hover, :active, :focus-visible) { opacity: 1; color: oklch(var(--bc)); background-color: oklch(var(--bc) / .06) !important; }
-				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path])[aria-current="page"] { opacity: 1; color: oklch(var(--bc)); background-color: var(--shell-row-selected) !important; }
-				html[data-shell-frame] .sidebar-aside .menu a[aria-current="page"] svg { color: inherit; }
+				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path]):is(:hover, :active, :focus-visible) { opacity: 1; background-color: oklch(var(--bc) / .06) !important; }
+				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path])[aria-current="page"] { opacity: 1; background-color: var(--shell-row-selected) !important; }
+				html[data-shell-frame] .sidebar-aside .menu a:is([data-nav-base], [data-sidebar-path]) svg { color: inherit; }
 				html[data-shell-frame] .sidebar-aside .sidebar-footer { justify-content: center; padding: 6px 0 10px; min-height: 0; border: 0; }
 
 				/* Project tab bar shares the chrome color; tabs are detached pills. */
