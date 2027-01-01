@@ -1,0 +1,160 @@
+package service
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/automationfixture"
+	"github.com/stretchr/testify/require"
+)
+
+type publicationThreadBot struct{ *channelFixture }
+
+func (b publicationThreadBot) DiscordThreadParent(_ context.Context, id string) (string, error) {
+	if id == "222" {
+		return "111", nil
+	}
+	return "999", nil
+}
+
+func TestPublicationChannelThread(t *testing.T) {
+	for _, tc := range []struct{ provider, parent, thread, link string }{
+		{"slack", "C12345678", "1734567890.123456", "https://team.slack.com/archives/C12345678/p1734567891111111?thread_ts=1734567890.123456&cid=C12345678"},
+		{"discord", "111", "222", "https://discord.com/channels/555/222/333"},
+	} {
+		for _, mode := range []string{"fixed", "matching"} {
+			t.Run(tc.provider+"/"+mode, func(t *testing.T) {
+				h := newAutomationSaveStoreHarness(t, "Publish to thread")
+				project := h.project.ID
+				ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+				human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+				store := h.stores.ChannelConnections
+				c := channel.Connection{ID: "bot", Provider: tc.provider, Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: "default", CredentialRef: "fixture", Enabled: true}
+				require.NoError(t, store.Save(human, c, 0))
+				require.NoError(t, store.Assign(human, project, c.ID, true, false, 0))
+				origin, err := store.Resolve(human, project, c.Provider, c.ID)
+				require.NoError(t, err)
+				require.NoError(t, store.RecordMember(human, origin, "outbound.channel", channel.Member{ID: tc.parent}, false))
+				nativePolicy(t, human, store, project, c.Provider, nativeMode("actions.send", "ask"), nativeMode("outbound.channel", "list"), nativeList(c.ID, "outbound.channel", tc.parent))
+				targets, err := h.stores.ChannelTargets.ListByProject(human, project)
+				require.NoError(t, err)
+				require.Len(t, targets, 1)
+				require.Empty(t, targets[0].ThreadID)
+				h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+				candidate := automationfixture.Publication()
+				config := publicationTargetForTask(candidate, "draft").Config
+				config["destination_mode"] = mode
+				if mode == "fixed" {
+					config["destination"] = targets[0].ID
+					config["thread_id"] = "invalid"
+				} else {
+					delete(config, "destination")
+					config["thread_id"] = tc.thread
+				}
+				req := AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: candidate}
+				_, err = h.compiler.Save(human, req)
+				require.Error(t, err)
+				if mode == "fixed" {
+					config["thread_id"] = tc.link
+				} else {
+					delete(config, "thread_id")
+				}
+				saved, err := h.compiler.Save(human, req)
+				require.NoError(t, err)
+				d := saved.Definition
+				if mode == "fixed" {
+					require.Contains(t, automationNodeByKey(t, d, "publish").ConfigJSON, tc.thread)
+					require.NotContains(t, automationNodeByKey(t, d, "publish").ConfigJSON, "https://")
+				}
+				binding := func(key string) models.AutomationBinding {
+					return models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, key).ID}
+				}
+				task := automationResourceID(t, d, "draft", "task")
+				source := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding("draft")}})
+				svc := NewAlertService(h.stores.Alerts, nil)
+				m := channel.NewManager(1, store)
+				defer m.Shutdown(ctx)
+				started := make(chan channel.Generation, 1)
+				writes := make(chan channel.Action, 8)
+				m.Register(c.Provider, func(_ context.Context, conn channel.Connection) (channel.Runtime, error) {
+					return publicationThreadBot{&channelFixture{conn, started, writes}}, nil
+				})
+				router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+				router.ConfigureConnections(store, m, store.Authorize)
+				svc.SetChannelMessageRouter(router)
+				require.NoError(t, router.ReloadConnections(human))
+				select {
+				case <-started:
+				case <-time.After(5 * time.Second):
+					t.Fatal("bot did not start")
+				}
+				propose := func(conn, parent, thread string) *models.Alert {
+					t.Helper()
+					a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Changelog", Body: "Release notes", Metadata: map[string]any{"connection_id": conn, "platform": c.Provider, "target_kind": "channel", "target_id": parent, "thread_id": thread}})
+					require.NoError(t, err)
+					return a
+				}
+				approve := func(a *models.Alert) {
+					t.Helper()
+					require.NotNil(t, a.Publication)
+					require.NoError(t, svc.ReviewPublication(human, project, a.ID, a.Publication.Revision, "approve", "", ""))
+				}
+				deliver := func() {
+					t.Helper()
+					require.NoError(t, svc.deliverPublications(human, router, project, binding("inbox")))
+				}
+				if mode == "matching" {
+					require.True(t, propose("wrong", tc.parent, tc.thread).ManualResponse())
+					require.True(t, propose(c.ID, "other", tc.thread).ManualResponse())
+					for _, invalid := range []string{"", "invalid", tc.link} {
+						require.True(t, propose(c.ID, tc.parent, invalid).ManualResponse())
+					}
+					if tc.provider == "discord" {
+						approve(propose(c.ID, tc.parent, "888"))
+						deliver()
+						require.Empty(t, writes, "wrong parent must never fall back to the channel")
+					}
+				}
+				draft := func() *models.Alert {
+					if mode == "fixed" {
+						return propose("other", "other", "other")
+					}
+					return propose(c.ID, tc.parent, tc.thread)
+				}
+				a := draft()
+				require.NotNil(t, a.Publication)
+				require.Equal(t, tc.thread, a.Publication.Target.ThreadID)
+				deliver()
+				require.Empty(t, writes)
+				approve(a)
+				deliver()
+				require.Len(t, writes, 1)
+				got := <-writes
+				require.Equal(t, tc.parent, got.Target)
+				require.Equal(t, tc.thread, got.Thread)
+				require.Equal(t, c.ID, got.Origin.ConnectionID)
+				queued := draft()
+				approve(queued)
+				if mode == "fixed" {
+					req.AutomationID = d.Automation.ID
+					delete(config, "thread_id")
+					saved, err = h.compiler.Save(human, req)
+					require.NoError(t, err)
+					d = saved.Definition
+					stale, err := svc.GetByID(human, project, queued.ID)
+					require.NoError(t, err)
+					require.Equal(t, models.AlertDecisionDismissed, stale.DecisionState)
+				} else {
+					require.NoError(t, store.RecordMember(human, origin, "outbound.channel", channel.Member{ID: tc.parent}, true))
+					require.True(t, draft().ManualResponse())
+				}
+				deliver()
+				require.Empty(t, writes)
+			})
+		}
+	}
+}

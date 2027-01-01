@@ -85,44 +85,61 @@ func validatePublicationText(body, subject string) error {
 
 // Match only explicit direct recipients or a specific thread. A channel-wide
 // post is not a reply. Never infer identifiers from links or use a home target.
-func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (string, error) {
+func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (models.ChannelTarget, error) {
 	platform, _ := a.Metadata["platform"].(string)
 	kind, _ := a.Metadata["target_kind"].(string)
 	target, _ := a.Metadata["target_id"].(string)
 	thread, ok := a.Metadata["thread_id"].(string)
 	if !ok || platform == "" || strings.TrimSpace(target) == "" || thread != strings.TrimSpace(thread) {
-		return "", errNoReplyTarget
+		return models.ChannelTarget{}, errNoReplyTarget
 	}
 	switch kind {
 	case "user", "email":
 		if thread != "" {
-			return "", errNoReplyTarget
+			return models.ChannelTarget{}, errNoReplyTarget
 		}
 	case "channel", "chat":
 		if thread == "" {
-			return "", errNoReplyTarget
+			return models.ChannelTarget{}, errNoReplyTarget
 		}
 	default:
-		return "", errNoReplyTarget
+		return models.ChannelTarget{}, errNoReplyTarget
 	}
 	connection, _ := a.Metadata["connection_id"].(string)
 	var id string
 	err := c.QueryRowContext(ctx, `SELECT MIN(id) FROM channel_targets WHERE project_id=? AND platform=? AND target_kind=? AND target_id=? AND thread_id=? AND (connection_id=? OR (?='' AND connection_id LIKE 'legacy:%')) HAVING COUNT(*)=1`, a.ProjectID, platform, kind, target, thread, connection, connection).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		if connection != "" {
-			choices, err := permissionDestinations(ctx, c, a.ProjectID)
-			if err != nil {
-				return "", err
-			}
-			for _, t := range choices {
-				if t.ConnectionID == connection && t.Platform == platform && t.TargetKind == kind && t.TargetID == target && t.ThreadID == thread {
-					return t.ID, nil
-				}
-			}
-		}
-		return "", errNoReplyTarget
+	if err == nil {
+		return publicationTarget(ctx, c, a.ProjectID, id)
 	}
-	return id, err
+	if !errors.Is(err, sql.ErrNoRows) {
+		return models.ChannelTarget{}, err
+	}
+	if connection == "" {
+		return models.ChannelTarget{}, errNoReplyTarget
+	}
+	// Slack and Discord authorize the parent. Keep the exact reply thread in
+	// the review snapshot, even if the parent also has an older saved target.
+	t := models.ChannelTarget{ProjectID: a.ProjectID, ConnectionID: connection, Platform: platform, TargetKind: kind, TargetID: target}
+	if t.SupportsPublicationThread() {
+		if parsed, err := t.PublicationThreadID(thread); err != nil || parsed != thread {
+			return models.ChannelTarget{}, errNoReplyTarget
+		}
+	} else {
+		t.ThreadID = thread
+	}
+	var allowed bool
+	err = c.QueryRowContext(ctx, outboundDestinationsSQL(ctx, a.ProjectID)+`
+        SELECT EXISTS(SELECT 1 FROM permitted WHERE connection_id=? AND platform=? AND target_kind=? AND target_id=? AND thread_id=?)`,
+		a.ProjectID, connection, platform, kind, target, t.ThreadID).Scan(&allowed)
+	if err != nil {
+		return models.ChannelTarget{}, err
+	}
+	if !allowed {
+		return models.ChannelTarget{}, errNoReplyTarget
+	}
+	t.ID = outboundDestinationID(t)
+	t.ThreadID = thread
+	return t, nil
 }
 
 func publicationTarget(ctx context.Context, c sqlExecutor, project, id string) (models.ChannelTarget, error) {
@@ -147,11 +164,11 @@ func publicationTarget(ctx context.Context, c sqlExecutor, project, id string) (
 // A fixed destination must still exist before offering draft actions or
 // admitting a rerun. Matching resolves the recipient separately for each finding.
 func publicationDestination(ctx context.Context, c sqlExecutor, project string, p *models.AlertPublication) (name string, target models.ChannelTarget, mode string, err error) {
-	var id string
-	err = c.QueryRowContext(ctx, `SELECT a.name, COALESCE(json_extract(n.config_json,'$.destination'),''), COALESCE(json_extract(n.config_json,'$.destination_mode'),'fixed')
+	var id, thread string
+	err = c.QueryRowContext(ctx, `SELECT a.name, COALESCE(json_extract(n.config_json,'$.destination'),''), COALESCE(json_extract(n.config_json,'$.destination_mode'),'fixed'), COALESCE(json_extract(n.config_json,'$.thread_id'),'')
         FROM automations a JOIN automation_nodes n ON n.automation_id=a.id AND n.version_id=a.published_version_id AND n.project_id=a.project_id
         WHERE a.project_id=? AND a.id=? AND a.published_version_id=? AND a.lifecycle_state='active' AND n.id=? AND n.role='publish_to_channel'`,
-		project, p.AutomationID, p.VersionID, p.NodeID).Scan(&name, &id, &mode)
+		project, p.AutomationID, p.VersionID, p.NodeID).Scan(&name, &id, &mode, &thread)
 	if err != nil || mode == "matching" {
 		return
 	}
@@ -160,6 +177,9 @@ func publicationDestination(ctx context.Context, c sqlExecutor, project string, 
 		return
 	}
 	target, err = publicationTarget(ctx, c, project, id)
+	if err == nil && thread != "" {
+		target.ThreadID, err = target.PublicationThreadID(thread)
+	}
 	return
 }
 
@@ -172,16 +192,12 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 	}
 	p.AutomationName = name
 	if mode == "matching" {
-		id, err := matchingReplyTarget(ctx, c, a)
+		t, err = matchingReplyTarget(ctx, c, a)
 		if err != nil {
 			return err
 		}
-		if p.Target.ID != "" && p.Target.ID != id {
+		if p.Target.ID != "" && (p.Target.ID != t.ID || p.Target.ThreadID != t.ThreadID) {
 			return errReviewChanged
-		}
-		t, err = publicationTarget(ctx, c, project, id)
-		if err != nil {
-			return err
 		}
 	}
 	if err := t.ValidateAddress(); err != nil {
@@ -853,6 +869,7 @@ func carryPublicationReviews(ctx context.Context, c *sql.Conn, in persistence.Au
             JOIN automation_nodes pub ON pub.version_id=r.version_id AND pub.id=?
             JOIN automation_nodes next ON next.version_id=? AND next.node_key=pub.node_key
               AND coalesce(json_extract(next.config_json,'$.destination_mode'),'fixed')=coalesce(json_extract(pub.config_json,'$.destination_mode'),'fixed')
+              AND coalesce(json_extract(next.config_json,'$.thread_id'),'')=coalesce(json_extract(pub.config_json,'$.thread_id'),'')
               AND (json_extract(pub.config_json,'$.destination_mode')='matching'
                    OR json_extract(next.config_json,'$.destination') IS json_extract(pub.config_json,'$.destination'))
             WHERE r.project_id=? AND r.automation_id=? AND r.version_id=? AND r.resource_type='task' AND r.resource_id=?`, p.InboxID, p.NodeID, in.GraphID, a.ProjectID, p.AutomationID, p.VersionID, *a.SourceTaskID).Scan(&key, &inboxKey, &publishKey)

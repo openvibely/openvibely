@@ -687,7 +687,7 @@ func TestChannelPermissionDestinations(t *testing.T) {
 	alert := &models.Alert{ProjectID: "default", Metadata: map[string]any{"connection_id": "bot1", "platform": "telegram", "target_kind": "chat", "target_id": "-123", "thread_id": "42"}}
 	match, err := matchingReplyTarget(ctx, db, alert)
 	require.NoError(t, err)
-	require.Equal(t, target.ID, match)
+	require.Equal(t, target, match)
 	alert.Metadata["thread_id"] = "41"
 	_, err = matchingReplyTarget(ctx, db, alert)
 	require.ErrorIs(t, err, errNoReplyTarget)

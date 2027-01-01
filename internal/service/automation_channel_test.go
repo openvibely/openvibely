@@ -28,6 +28,7 @@ func TestPublicationCustomYAML(t *testing.T) {
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, h.project.ID, []models.ChannelTarget{target}))
 	s.SetPublicationTargets(h.stores.ChannelTargets)
 	publicationTargetForTask(c, "draft").Config["destination"] = target.ID
+	publicationTargetForTask(c, "draft").Config["thread_id"] = "https://team.slack.com/archives/C123/p1734567890123456"
 	inbox, ok := findDraftNode(c, "inbox")
 	require.True(t, ok)
 	inbox.Config["prompt"] = nil
@@ -60,6 +61,7 @@ func TestPublicationCustomYAML(t *testing.T) {
 	require.Nil(t, goal)
 	reopened, err := s.LoadCurrentCandidate(ctx, h.project.ID, original.Automation.ID)
 	require.NoError(t, err)
+	require.Equal(t, "1734567890.123456", publicationTargetForTask(reopened.Candidate, "draft").Config["thread_id"])
 	reopened.Candidate.Name = "Copy of " + c.Name
 	copiedInbox, ok := findDraftNode(reopened.Candidate, "inbox")
 	require.True(t, ok)
@@ -783,6 +785,7 @@ func TestPublicationGenerationAndToolBoundaries(t *testing.T) {
 	for _, node := range c.Nodes {
 		if node.Role == "publish_to_channel" {
 			node.Config["destination"] = "agent-chosen"
+			node.Config["thread_id"] = "123.456"
 		}
 	}
 	raw, err := json.Marshal(c)
@@ -795,6 +798,7 @@ func TestPublicationGenerationAndToolBoundaries(t *testing.T) {
 	publisher := publicationTargetForTask(generated.Candidate, "draft")
 	require.NotNil(t, publisher)
 	require.Empty(t, publisher.Config["destination"])
+	require.NotContains(t, publisher.Config, "thread_id")
 	c.Edges[4].From = "draft"
 	require.NotEmpty(t, s.ValidateCandidate(c))
 	tools := &llmcontracts.RuntimeTools{Executor: func(_ context.Context, name string, _ json.RawMessage) (string, bool, bool, error) {

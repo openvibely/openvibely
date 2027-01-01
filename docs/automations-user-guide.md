@@ -50,9 +50,13 @@ In Graph, select `Add node`, choose a supported capability, and drag from one no
 
 1. Open **Channels → Permissions** for the project. Enable the send action and add the recipient, channel, chat or topic to the appropriate **Outbound** list. Check the sending account before drafting.
 2. Choose **New Automation → Custom**. Build the approval path in Graph or paste a definition in YAML and switch back to Graph. Configure the source task and the **Approved Inbox** schedule.
-3. Open **Publish to Channel**, choose **Fixed destination** and select the account and destination. Save and choose **Run now**, or wait for the schedule.
+3. Open **Publish to Channel**, choose **Fixed destination** and select the account and destination. For a Slack or Discord channel, leave **Thread ID or link** blank to start a channel post, or paste a thread link or ID to reply in that thread. Save and choose **Run now**, or wait for the schedule.
 4. In **Alerts**, inspect the publication. Verify the source task, account identifier or fingerprint, target, subject and exact public message. Check the evidence under **Private context**. Only the public body and applicable subject go to Channels.
 5. Choose **Approve publication** to queue that version. The next Approved Inbox run sends it. **Run now** also checks the inbox and can start a new drafting run. Review the attempt in Alerts and the outcome on the automation graph.
+
+For a weekly changelog in one thread, paste a Slack message link or a Discord thread link into the node once. Slack links to replies use the original message timestamp. Discord checks the thread’s parent channel before delivery. Verify the thread ID in Alerts before approving. If delivery to the thread fails, OpenVibely never retries as a channel post. Changing or clearing the thread dismisses outstanding reviews for the previous destination.
+
+In YAML, use a quoted `thread_id` alongside `destination`, for example `config: {destination: "<destination ID>", thread_id: "1734567890.123456"}`. OpenVibely saves the resolved ID when you paste a link.
 
 **Edit draft** and **Save for review** replace the proposed copy and clear any queued approval. Review the saved version again. **Regenerate** is available only while a draft is pending review. It rejects the draft only after OpenVibely queues its source task again. If queueing fails, the draft stays pending. A queued task can still fail or produce no new proposal. Review any new proposal separately. **Reject** stops the proposal. Once delivery begins, editing and cancellation of that send are unavailable.
 
@@ -62,7 +66,7 @@ The scheduled task drafts the message and calls `create_notification` with the p
 
 ### Match individual replies
 
-Use **Matching destination** when each finding may have a different recipient. Set `config: {destination_mode: matching}` on **Publish to Channel** and omit `destination`. Existing graphs default to **Fixed destination**. The other nodes need no configuration changes.
+Use **Matching destination** when each finding may have a different recipient. Set `config: {destination_mode: matching}` on **Publish to Channel** and omit `destination` and `thread_id`. Existing graphs default to **Fixed destination**. The other nodes need no configuration changes.
 
 The source task calls `create_notification` once per finding. Put the suggested response in `body`, the context in `message` and the original public HTTP or HTTPS link in `metadata.original_url`. When the exact identifiers are known, include these string fields in `metadata`.
 
@@ -73,6 +77,8 @@ The source task calls `create_notification` once per finding. Put the suggested 
 | `target_kind` | `user` or `email` for a recipient, `channel` or `chat` for a thread |
 | `target_id` | Exact recipient, channel or chat ID |
 | `thread_id` | Exact thread ID, or an empty string for a direct recipient |
+
+For Slack and Discord, supply the permitted parent channel in `target_id` and the root Slack message timestamp or Discord thread ID in `thread_id`. New threads use the same parent channel permission. Telegram topics still require an exact match.
 
 At creation, OpenVibely checks for one matching destination in the project. A matching reply requires the same review and approval as fixed publishing. Check the recipient and thread against the source before approving. The link is for human inspection only. OpenVibely cannot verify that the proposed identifiers belong to the linked conversation.
 

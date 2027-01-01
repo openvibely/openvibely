@@ -1292,7 +1292,7 @@ func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidat
 	case models.AutomationNodeAction:
 		switch node.Role {
 		case "publish_to_channel":
-			allowed = map[string]bool{"destination": true, "destination_mode": true}
+			allowed = map[string]bool{"destination": true, "destination_mode": true, "thread_id": true}
 		case "create_notification":
 			allowed = map[string]bool{"notification_type": true, "instructions": true}
 		case "create_github_issue":
@@ -1325,6 +1325,11 @@ func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidat
 	for key, value := range node.Config {
 		if !allowed[key] {
 			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "unknown_config", Message: fmt.Sprintf("Configuration field %q is not supported for this node.", key)})
+			continue
+		}
+		// Only this action accepts a thread permalink. The project validator
+		// resolves it against the selected channel before saving the graph.
+		if node.Role == "publish_to_channel" && key == "thread_id" {
 			continue
 		}
 		if unsafeAutomationConfigValue(key, value) {
@@ -1432,6 +1437,11 @@ func validateAutomationActionConfig(node models.AutomationDraftNode, role string
 		mode, specified := node.Config["destination_mode"]
 		if specified && mode != "fixed" && mode != "matching" {
 			return []models.AutomationValidationIssue{{NodeKey: node.Key, Code: "destination_mode", Message: "Choose fixed or matching delivery."}}
+		}
+		if raw, present := node.Config["thread_id"]; present {
+			if id, ok := raw.(string); !ok || len(id) > 2048 || mode == "matching" && id != "" {
+				return []models.AutomationValidationIssue{{NodeKey: node.Key, Code: "thread_id", Message: "Use a quoted thread ID or link only with a fixed channel destination."}}
+			}
 		}
 		if mode == "matching" {
 			if v, present := node.Config["destination"]; present && v != "" {
@@ -1688,6 +1698,15 @@ func (s *AutomationDraftService) validateCandidateForProject(ctx context.Context
 				if t.ProjectID == projectID && t.ID == node.Config["destination"] {
 					if err := t.ValidateAddress(); err != nil {
 						issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "destination", Message: err.Error()})
+					}
+					if raw, _ := node.Config["thread_id"].(string); raw != "" {
+						id, err := t.PublicationThreadID(raw)
+						if err != nil {
+							issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "thread_id", Message: err.Error()})
+						} else {
+							// Pin only the provider ID, never a pasted URL or its query parameters.
+							node.Config["thread_id"] = id
+						}
 					}
 					found = true
 					break

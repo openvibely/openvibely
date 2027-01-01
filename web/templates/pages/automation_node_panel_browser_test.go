@@ -334,7 +334,11 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 			node.Config["model_config_id"] = "default"
 		}
 	}
-	page := models.AutomationBuilderPage{Source: "blank", OutboundTargets: []models.ChannelTarget{{ID: "saved-id", ProjectID: project.ID, Platform: "email", Name: "newsletter", TargetID: "news@example.org"}}}
+	page := models.AutomationBuilderPage{Source: "blank", OutboundTargets: []models.ChannelTarget{
+		{ID: "saved-id", ProjectID: project.ID, Platform: "email", Name: "newsletter", TargetID: "news@example.org"},
+		{ID: "slack-room", ProjectID: project.ID, Platform: "slack", TargetKind: "channel", TargetID: "C12345678"},
+		{ID: "discord-room", ProjectID: project.ID, Platform: "discord", TargetKind: "channel", TargetID: "111"},
+	}}
 	candidate, err := service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
 	if err != nil {
 		t.Fatal(err)
@@ -391,11 +395,26 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='news@example.org';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
 		b.waitFor("saved outbound target", `document.querySelector('[name="node_publish_destination"]').value`, "saved-id")
 		b.waitFor("fixed target saved", `String(document.querySelector('[data-candidate-json]').value.includes('saved-id'))`, "true")
+		const threadRow = `[data-automation-node-detail="publish"] [data-inspector-property="thread_id"]`
+		const hidden = `String(document.querySelector('` + threadRow + `').hidden)`
+		const publishConfig = `JSON.parse(document.querySelector('[data-candidate-json]').value).nodes.find(n=>n.key==='publish').config`
+		b.waitFor("no thread for email", hidden, "true")
+		for _, tc := range []struct{ id, value string }{{"slack-room", "https://team.slack.com/archives/C12345678/p1734567890123456"}, {"discord-room", "222"}} {
+			b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination"]`)
+			b.click(`#automation-property-picker button[data-value="` + tc.id + `"]`)
+			b.waitFor("channel thread field", hidden, "false")
+			b.waitFor("no previous thread", `String(!`+publishConfig+`.thread_id)`, "true")
+			b.click(threadRow)
+			b.evaluate(`document.querySelector('[data-inspector-editor-field="thread_id"]').value='` + tc.value + `';'typed'`)
+			b.click(`[data-inspector-editor-form] button[type="submit"]`)
+			b.waitFor("thread saved in draft", publishConfig+`.thread_id`, tc.value)
+		}
 		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination_mode"]`)
 		b.click(`#automation-property-picker button[data-value="matching"]`)
+		b.waitFor("matching hides thread field", hidden, "true")
 		b.waitFor("fixed picker hidden", `String(document.querySelector('[data-automation-node-detail="publish"] [data-inspector-property="destination"]').hidden)`, "true")
 		b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();'yaml'`)
-		b.waitFor("matching replaces fixed target in YAML", `String((v=>v.includes('matching')&&!v.includes('saved-id'))(document.querySelector('[data-automation-yaml-editor]').value))`, "true")
+		b.waitFor("matching replaces fixed target in YAML", `String((v=>v.includes('matching')&&!v.includes('discord-room')&&!v.includes('thread_id'))(document.querySelector('[data-automation-yaml-editor]').value))`, "true")
 	})
 }
 
