@@ -104,6 +104,10 @@ func outboundDestinationsSQL(ctx context.Context, project string) string {
  ) `
 }
 
+func outboundDestinationID(t models.ChannelTarget) string {
+	return fmt.Sprintf("outbound-%x", sha256.Sum256([]byte(strings.Join([]string{t.ProjectID, t.ConnectionID, t.Platform, t.TargetKind, t.TargetID, t.ThreadID}, "\x00"))))
+}
+
 // Pin an automation to a project, sending connection and exact destination.
 // Existing automations retain their original IDs.
 func permissionDestinations(ctx context.Context, q sqlExecutor, project string) ([]models.ChannelTarget, error) {
@@ -119,7 +123,7 @@ func permissionDestinations(ctx context.Context, q sqlExecutor, project string) 
 		if err := rows.Scan(&t.ProjectID, &t.ConnectionID, &t.Platform, &t.TargetKind, &t.TargetID, &t.ThreadID); err != nil {
 			return nil, err
 		}
-		t.ID = fmt.Sprintf("outbound-%x", sha256.Sum256([]byte(strings.Join([]string{t.ProjectID, t.ConnectionID, t.Platform, t.TargetKind, t.TargetID, t.ThreadID}, "\x00"))))
+		t.ID = outboundDestinationID(t)
 		out = append(out, t)
 	}
 	return out, rows.Err()

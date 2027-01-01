@@ -498,8 +498,18 @@ func applyAutomationDraftFormValues(c echo.Context, candidate *models.Automation
 			}
 			if node.Config["destination_mode"] == "matching" {
 				delete(node.Config, "destination")
-			} else if v, ok := automationDraftFormValue(c, prefix+"destination"); ok {
-				node.Config["destination"] = v
+				delete(node.Config, "thread_id")
+			} else {
+				if v, ok := automationDraftFormValue(c, prefix+"destination"); ok {
+					node.Config["destination"] = v
+				}
+				if v, ok := automationDraftFormValue(c, prefix+"thread_id"); ok {
+					if strings.TrimSpace(v) == "" {
+						delete(node.Config, "thread_id")
+					} else {
+						node.Config["thread_id"] = strings.TrimSpace(v)
+					}
+				}
 			}
 		}
 		_, hasNotificationType := node.Config["notification_type"]
