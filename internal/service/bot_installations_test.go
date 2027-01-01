@@ -198,6 +198,8 @@ func TestBotInstallations(t *testing.T) {
 			ready(o.ConnectionID)
 			op.BotValues[token] = ""
 			generation := m.Status(op.ID, 0).Generation
+			require.NoError(t, r.ManageNative(ctx, project, op))
+			require.Equal(t, generation, m.Status(op.ID, 0).Generation, "unchanged save keeps the current listener")
 			op.Installation = "Renamed"
 			require.NoError(t, r.ManageNative(ctx, project, op))
 			ready(o.ConnectionID)
