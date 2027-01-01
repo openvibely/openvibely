@@ -511,7 +511,7 @@ func TestBrowserFunctional_ConversationHeaderFade(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
+func TestBrowserFunctional_AppearanceFrameLayout(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	projects := []models.Project{
 		{ID: "project-a", Name: "Alpha"},
@@ -531,38 +531,16 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "appearance-chrome-style", func(b *composerFocusCDP) {
+	runComposerFocusCDP(t, chrome, server.URL, "appearance-frame-layout", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("appearance ready", `String(!!window.selectOpenVibelyDisplay && document.documentElement.hasAttribute('data-shell-frame') && !!document.querySelector('.desktop-project-tab[data-selected="true"]') && !!document.querySelector('.desktop-project-tab[data-selected="false"]'))`, "true")
-		b.waitFor("New frame selected by default", `String(openVibelyDisplay.get('chrome')==='new' && document.querySelector('[data-display-pref="chrome"][data-display-option="new"]').getAttribute('aria-pressed')==='true')`, "true")
-		b.waitFor("Classic label", `document.querySelector('[data-display-pref="chrome"][data-display-option="current"] span span').textContent`, "Classic")
+		b.waitFor("frame selector removed", `String(!document.querySelector('[data-display-pref="chrome"]'))`, "true")
 		// Put an inactive tab last so its hover area and divider reach the strip edge.
 		b.evaluate(`const strip = document.getElementById('desktop-project-tabs'); strip.append(strip.querySelector('[data-selected="false"]')); 'ready'`)
-		checkTabWidth := func() {
-			t.Helper()
-			if got := b.evaluate(`String(strip.scrollWidth - strip.clientWidth)`); got != "0" {
-				t.Fatalf("fitting detached tabs have %s px of horizontal overflow", got)
-			}
+		if got := b.evaluate(`String(strip.scrollWidth - strip.clientWidth)`); got != "0" {
+			t.Fatalf("fitting detached tabs have %s px of horizontal overflow", got)
 		}
-		checkTabWidth()
-		b.evaluate(`selectOpenVibelyDisplay('chrome','current'); 'selected'`)
-		b.waitFor("Classic frame metrics", `(()=>{
-			const bar = document.getElementById('desktop-project-titlebar');
-			const rail = document.getElementById('sidebar');
-			const inactiveTab = document.querySelector('.desktop-project-tab[data-selected="false"]');
-			const sep = getComputedStyle(inactiveTab, '::after');
-			return JSON.stringify({
-				pref: openVibelyDisplay.get('chrome'),
-				barH: Math.round(bar.getBoundingClientRect().height),
-				railW: Math.round(rail.getBoundingClientRect().width),
-				gap: getComputedStyle(document.documentElement).getPropertyValue('--shell-gap').trim(),
-				sepW: sep.width,
-			});
-		})()`, `{"pref":"current","barH":54,"railW":54,"gap":"10px","sepW":"2px"}`)
-		checkTabWidth()
-
-		b.evaluate(`selectOpenVibelyDisplay('chrome','new'); 'selected'`)
-		b.waitFor("new frame applies desktop tab spacing, 52px rail, 7px gap, 1px faded tab divider", `(()=>{
+		b.waitFor("frame applies desktop tab spacing, 52px rail, 7px gap, 1px faded tab divider", `(()=>{
 			const bar = document.getElementById('desktop-project-titlebar');
 			const rail = document.getElementById('sidebar');
 			const activeTab = document.querySelector('.desktop-project-tab[data-selected="true"]');
@@ -570,8 +548,6 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 			const sep = getComputedStyle(inactiveTab, '::after');
 			const mask = sep.maskImage && sep.maskImage !== 'none' ? sep.maskImage : sep.webkitMaskImage;
 			return JSON.stringify({
-				pref: openVibelyDisplay.get('chrome'),
-				stored: localStorage.getItem('openvibely.chromeStyle'),
 				barH: Math.round(bar.getBoundingClientRect().height),
 				above: activeTab.getBoundingClientRect().top - bar.getBoundingClientRect().top,
 				below: bar.getBoundingClientRect().bottom - activeTab.getBoundingClientRect().bottom,
@@ -580,12 +556,11 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 				gap: getComputedStyle(document.documentElement).getPropertyValue('--shell-gap').trim(),
 				sepW: sep.width,
 				hasFade: mask.includes('linear-gradient'),
-				pressed: document.querySelector('[data-display-pref="chrome"][data-display-option="new"]').getAttribute('aria-pressed'),
 			});
-		})()`, `{"pref":"new","stored":"new","barH":47,"above":8,"below":7,"railW":52,"tabH":32,"gap":"7px","sepW":"1px","hasFade":true,"pressed":"true"}`)
+		})()`, `{"barH":47,"above":8,"below":7,"railW":52,"tabH":32,"gap":"7px","sepW":"1px","hasFade":true}`)
 
 		b.evaluate(`selectOpenVibelyDisplay('tabs','attached'); 'attached'`)
-		b.waitFor("new frame applies cleanly with attached tabs", `(()=>{
+		b.waitFor("frame applies cleanly with attached tabs", `(()=>{
 			const bar = document.getElementById('desktop-project-titlebar');
 			const tabs = document.getElementById('desktop-project-tabs');
 			const activeTab = document.querySelector('.desktop-project-tab[data-selected="true"]');
@@ -631,12 +606,8 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 		})()`)
 		b.evaluate(`selectOpenVibelyDisplay('tabs','detached'); 'detached'`)
 
-		b.evaluate(`window.chromeReloadMarker=true; 'before reload'`)
+		b.evaluate(`localStorage.setItem('openvibely.chromeStyle','current'); window.chromeReloadMarker=true; 'before reload'`)
 		b.reload()
-		b.waitFor("new frame survives reload", `String(!window.chromeReloadMarker && window.openVibelyDisplay?.get('chrome')==='new' && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===47 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===52)`, "true")
-
-		b.evaluate(`selectOpenVibelyDisplay('chrome','current'); 'reset'`)
-		b.reload()
-		b.waitFor("Classic frame survives reload", `String(window.openVibelyDisplay?.get('chrome')==='current' && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===54 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===54)`, "true")
+		b.waitFor("saved Classic preference is ignored", `String(!window.chromeReloadMarker && window.openVibelyDisplay?.get('chrome')===null && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===47 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===52)`, "true")
 	})
 }

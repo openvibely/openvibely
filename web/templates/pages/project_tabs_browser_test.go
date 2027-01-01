@@ -171,9 +171,8 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				if got := browser.evaluate(`String(document.querySelector('.drawer-content').getBoundingClientRect().bottom <= innerHeight + 1)`); got != "true" {
 					t.Fatal("shared page shell extends below viewport", got)
 				}
-				// These geometry and focus checks target the Classic frame and native dark theme.
 				browser.evaluate(`window.applyOpenVibelyTheme('openvibely-dark', false); 'ready'`)
-				browser.evaluate(`window.openVibelyDisplay.set('chrome','current'); window.originalDividerTabStyle=document.documentElement.getAttribute('data-tab-style'); 'ready'`)
+				browser.evaluate(`window.originalDividerTabStyle=document.documentElement.getAttribute('data-tab-style'); 'ready'`)
 				for _, style := range []string{"detached", "attached"} {
 					browser.evaluate(`document.documentElement.setAttribute('data-tab-style','` + style + `'); 'ready'`)
 					var divider struct{ X, Y, Gap float64 }
@@ -182,7 +181,7 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					}
 					wantGap := float64(4)
 					if style == "detached" {
-						wantGap = 6
+						wantGap = 5
 					}
 					if divider.Gap != wantGap {
 						t.Fatalf("%s tab spacing changed: got %v, want %v", style, divider.Gap, wantGap)
@@ -209,9 +208,9 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					}
 					if style == "attached" {
 						browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": divider.X + 1, "y": divider.Y}, nil)
-						browser.waitFor("attached hover uses its own superellipse dimensions", `String((function(){var tab=document.querySelector('[data-project-tab="p01"]'),s=getComputedStyle(tab),points=s.clipPath.match(/[-\d.]+px [-\d.]+px/g);if(!points)return false;var xy=points.map(p=>p.split(' ').map(parseFloat));return s.borderRadius==='0px' && tab.offsetWidth===236 && tab.offsetHeight===35 && Math.max(...xy.map(p=>p[0]))===236 && Math.max(...xy.map(p=>p[1]))===35 && xy.some(p=>Math.abs(p[0]-233.3)<0.02 && Math.abs(p[1]-2.7)<0.02);})())`, "true")
+						browser.waitFor("attached hover uses its own superellipse dimensions", `String((function(){var tab=document.querySelector('[data-project-tab="p01"]'),s=getComputedStyle(tab),points=s.clipPath.match(/[-\d.]+px [-\d.]+px/g);if(!points)return false;var xy=points.map(p=>p.split(' ').map(parseFloat));return s.borderRadius==='0px' && tab.offsetWidth===236 && tab.offsetHeight===32 && Math.max(...xy.map(p=>p[0]))===236 && Math.max(...xy.map(p=>p[1]))===32 && xy.some(p=>Math.abs(p[0]-233.45)<0.02 && Math.abs(p[1]-2.55)<0.02);})())`, "true")
 					}
-					browser.waitFor(style+" highlight height and vertical alignment", `String((function(){var tab=document.querySelector('[data-project-tab="p01"]'),r=tab.getBoundingClientRect(),close=tab.parentElement.querySelector('[data-close-project]').getBoundingClientRect();return r.height===35 && Math.abs((r.top+r.bottom-close.top-close.bottom)/2)<0.1;})())`, "true")
+					browser.waitFor(style+" highlight height and vertical alignment", `String((function(){var tab=document.querySelector('[data-project-tab="p01"]'),r=tab.getBoundingClientRect(),close=tab.parentElement.querySelector('[data-close-project]').getBoundingClientRect();return r.height===32 && Math.abs((r.top+r.bottom-close.top-close.bottom)/2)<0.1;})())`, "true")
 					if got := browser.evaluate(`String(document.querySelector('[data-project-tab="p01"]').parentElement.getBoundingClientRect().width)`); got != "240" {
 						t.Fatal("tab width must stay unchanged", got)
 					}
@@ -379,7 +378,7 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					t.Fatal("close button needs its own hover highlight", got, browser.evaluate(`JSON.stringify((function(){var b=document.querySelector('[data-close-project="p01"]'),r=b.getBoundingClientRect();return {hover:b.matches(':hover'),disabled:b.disabled,protected:window.openVibelyProtectedProjectID,rect:r.toJSON(),hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML};})())`))
 				}
 				// Reorder with real mouse input, in both directions, without navigation.
-				if got := browser.evaluate(`getComputedStyle(document.querySelector('[data-project-tab="p02"]').parentElement,'::after').width`); got != "2px" {
+				if got := browser.evaluate(`getComputedStyle(document.querySelector('[data-project-tab="p02"]').parentElement,'::after').width`); got != "1px" {
 					t.Fatal("missing background tab separator", got)
 				}
 				refreshDuringDrag := false
@@ -547,8 +546,8 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					t.Fatal("plus icon must be centered inside its hover circle", got)
 				}
 
-				if got := browser.evaluate(`(function(){var tab=document.querySelector('[data-project-tab]'),nav=document.querySelector('[data-nav-base="/tasks"]'),a=getComputedStyle(tab),b=getComputedStyle(nav),plus=document.getElementById('project-selector-trigger'),icon=plus.querySelector('svg'),container=plus.closest('[data-project-selector]');return String(a.fontFamily===b.fontFamily && a.fontSize===b.fontSize && a.lineHeight===b.lineHeight && icon.getBoundingClientRect().width===12 && Math.abs(icon.getBoundingClientRect().left-container.getBoundingClientRect().left-16)<0.5);})()`); got != "true" {
-					t.Fatal("tab typography must match sidebar and plus must use label inset with a compact icon", got)
+				if got := browser.evaluate(`(function(){var tab=document.querySelector('[data-project-tab]'),nav=document.querySelector('[data-nav-base="/tasks"]'),a=getComputedStyle(tab),b=getComputedStyle(nav),plus=document.getElementById('project-selector-trigger'),icon=plus.querySelector('svg'),container=plus.closest('[data-project-selector]');return String(a.fontFamily===b.fontFamily && a.fontSize==='13px' && a.lineHeight===b.lineHeight && icon.getBoundingClientRect().width===12 && Math.abs(icon.getBoundingClientRect().left-container.getBoundingClientRect().left-16)<0.5);})()`); got != "true" {
+					t.Fatal("tabs must use 13px labels with the sidebar font and line height, and a compact inset plus icon", got)
 				}
 
 				if got := browser.evaluate(`(function(){return String(Array.from(document.querySelectorAll('.desktop-project-tab')).filter(function(tab){return !tab.querySelector('[aria-selected="true"]') && tab.querySelector('[data-close-project]');}).every(function(tab){var separator=getComputedStyle(tab,'::after'),rect=tab.getBoundingClientRect(),close=tab.querySelector('[data-close-project]').getBoundingClientRect();return Math.abs(rect.top+parseFloat(separator.top)-(close.top+close.bottom)/2)<0.5;}));})()`); got != "true" {

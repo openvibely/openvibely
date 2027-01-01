@@ -122,14 +122,14 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
 		<li data-tab-group="divider" class="ov-menu-rule" role="separator"></li>
 	</template>
 	<style>
- html[data-openvibely-runtime="desktop"] { --project-titlebar-height: 54px; }
+ html[data-openvibely-runtime="desktop"] { --project-titlebar-height: 48px; }
  [data-openvibely-runtime="web"] #desktop-project-titlebar { display: none; --wails-draggable: no-drag; }
  #project-selector-trigger .project-selector-plus { display: none; }
  #desktop-project-titlebar #project-selector-trigger .project-selector-plus { display: block; }
  #desktop-project-titlebar #project-selector-current-label { display: none; }
  #desktop-project-titlebar #project-selector-trigger { background: transparent; border: 0; }
  @media (min-width: 1024px) {
-  html[data-openvibely-runtime="web"] { --project-titlebar-height: 54px; }
+  html[data-openvibely-runtime="web"] { --project-titlebar-height: 48px; }
   [data-openvibely-runtime="web"] #desktop-project-titlebar { display: flex; }
   [data-openvibely-runtime="web"] body > .drawer { height: calc(100% - var(--project-titlebar-height)); }
   [data-openvibely-runtime="web"] #sidebar { height: calc(100dvh - var(--project-titlebar-height)); }
@@ -142,7 +142,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   [data-openvibely-runtime="desktop"] .drawer-side { top: 0; height: calc(100dvh - var(--project-titlebar-height)); z-index: auto; }
   [data-openvibely-runtime="desktop"] .drawer-content > .navbar,
   [data-openvibely-runtime="desktop"] .sidebar-header { display: none; }
-  #desktop-project-titlebar { height: var(--project-titlebar-height, 54px); display: flex; align-items: center; gap: 6px; padding: 0 8px; box-sizing: border-box; --wails-draggable: drag; cursor: default; -webkit-user-select: none; user-select: none; --project-tab-selected: oklch(var(--b2)); --project-tab-contour: oklch(var(--b1)); box-shadow: inset 0 -2px var(--project-tab-contour); }
+  #desktop-project-titlebar { height: var(--project-titlebar-height, 48px); display: flex; align-items: center; gap: 6px; padding: 0 8px; box-sizing: border-box; --wails-draggable: drag; cursor: default; -webkit-user-select: none; user-select: none; --project-tab-selected: oklch(var(--b2)); --project-tab-contour: oklch(var(--b1)); box-shadow: inset 0 -2px var(--project-tab-contour); }
   /* Reserve the sidebar column; the first tab's curved foot starts at its edge. */
   #desktop-project-titlebar { position: relative; }
   #desktop-project-titlebar[data-platform="darwin"] { padding-left: 128px; }
@@ -204,7 +204,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   /* Cover rounded-edge cutouts and the divider gap without changing the painted tab. */
   .desktop-project-tab:not([data-selected="true"]) { isolation: isolate; }
   .desktop-project-tab:not([data-selected="true"])::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; right: -4px; z-index: -1; --wails-draggable: no-drag; }
-  html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"])::before { right: -6px; }
+  html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"])::before { right: -5px; }
   .desktop-project-tab:not([data-selected="true"], [data-task-tab-drag-ghost])::after { content: ""; position: absolute; right: -3px; top: calc(50% - 3px); width: 2px; height: 16px; transform: translateY(-50%); border-radius: 1px; background: currentColor; opacity: .1; pointer-events: none; transition: none; }
   .desktop-project-tab:not([data-selected="true"]):is(:hover, :has(+ .desktop-project-tab:hover), :has(+ .desktop-project-tab [aria-selected="true"]))::after { opacity: 0; }
   /* Keep the last detached tab's hover area and divider inside the scrollport. */
