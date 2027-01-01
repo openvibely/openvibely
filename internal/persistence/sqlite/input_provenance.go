@@ -136,7 +136,7 @@ func requireEmailOrXInput(ctx context.Context, tx sqlExecutor, id string, o chan
 	err := tx.QueryRowContext(ctx, `SELECT source, project_id, channel_connection_id, author_user_id,
  COALESCE(email_from,''), COALESCE(x_account_id,''), COALESCE(x_user_id,''), COALESCE(x_reply_to_tweet_id,''), COALESCE(x_conversation_id,'')
  FROM thread_inputs WHERE id=? AND channel_connection_id<>'' AND
- (source='email' OR (source='x' AND scope='chat' AND channel_connection_id<>'legacy:x'))`, id).Scan(
+ (source='email' OR (source='x' AND channel_connection_id<>'legacy:x'))`, id).Scan(
 		&in.Source, &in.ProjectID, &in.ConnectionID, &in.AuthorUserID, &in.EmailFrom, &in.XAccountID, &in.XUserID, &in.XReplyToTweetID, &in.XConversationID)
 	if err == sql.ErrNoRows {
 		return nil

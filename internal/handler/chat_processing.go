@@ -2620,7 +2620,8 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 			if err != persistence.ErrInputNotPending {
 				applog.Infof("[handler] startQueuedTaskThreadInput input=%s claim error: %v", input.ID, err)
 			}
-			return err
+			// The claim rechecks channel access inside its transaction.
+			return h.rejectUnauthorizedQueuedFollowup(ctx, input, err)
 		}
 		break
 	}
