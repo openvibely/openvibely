@@ -8,8 +8,6 @@ type ChannelTargetProjectSummary struct {
 
 type ChannelTargetPlatformSummary struct {
 	Total         int
-	Home          int
-	Named         int
 	ByKind        map[string]int
 	AllowAllKinds []string
 }

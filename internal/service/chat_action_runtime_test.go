@@ -2298,8 +2298,8 @@ func TestChannelServiceListChannelsUsesTargetSummaryStore(t *testing.T) {
 		Total:      4,
 		Configured: true,
 		ByPlatform: map[string]persistence.ChannelTargetPlatformSummary{
-			"slack": {Total: 2, Home: 1, Named: 1, ByKind: map[string]int{"channel": 1, "user": 1}},
-			"email": {Total: 2, Home: 0, Named: 1, ByKind: map[string]int{"email": 1, "address": 1}},
+			"slack": {Total: 2, ByKind: map[string]int{"channel": 1, "user": 1}},
+			"email": {Total: 2, ByKind: map[string]int{"email": 1, "address": 1}},
 		},
 	}}
 	handlers := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
@@ -3940,7 +3940,7 @@ func TestChannelStatusAndAutomationSummaryHelpers(t *testing.T) {
 	require.Equal(t, 2, summary.ByPlatform["slack"].ByKind["channel"])
 	require.Equal(t, 1, summary.ByPlatform["unknown"].ByKind["custom"])
 
-	repoSummary := OutboundTargetStatusSummaryFromRepoSummary(persistence.ChannelTargetProjectSummary{Total: 2, Configured: true, ByPlatform: map[string]persistence.ChannelTargetPlatformSummary{"email": {Total: 2, Home: 1, Named: 1, ByKind: map[string]int{"address": 2}}}})
+	repoSummary := OutboundTargetStatusSummaryFromRepoSummary(persistence.ChannelTargetProjectSummary{Total: 2, Configured: true, ByPlatform: map[string]persistence.ChannelTargetPlatformSummary{"email": {Total: 2, ByKind: map[string]int{"address": 2}}}})
 	require.Equal(t, 2, repoSummary.Total)
 	require.Equal(t, 2, repoSummary.ByPlatform["email"].ByKind["address"])
 	webhookSummary := summarizeChannelStatusWebhooks([]models.WebhookEndpoint{{Enabled: true}, {Enabled: false}, {Enabled: true}})
