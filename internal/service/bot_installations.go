@@ -8,6 +8,7 @@ import (
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -256,11 +257,34 @@ func (b *botRuntime) DiscordThreadParent(ctx context.Context, id string) (string
 	return b.botInstallation.(channel.DiscordThreadResolver).DiscordThreadParent(ctx, id)
 }
 
+var errBotMessageRejected = errors.New("bot message rejected by provider")
+
+// A timeout is ambiguous and a rate limit has its own retry path.
+func botPostRejected(status int) bool {
+	return status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
+}
+
+// Discord and Telegram previously marked an initial 4xx as blocked. Preserve
+// that retry policy without ever treating a partial message as unsent.
+func chunkedPostFailure(status, accepted, total int) error {
+	if accepted > 0 {
+		return partialBotDelivery{nextPart: accepted, totalParts: total, rejected: botPostRejected(status)}
+	}
+	if botPostRejected(status) {
+		return errors.Join(channel.ErrUnavailable, errBotMessageRejected)
+	}
+	if status >= 400 && status < 500 {
+		return channel.ErrUnavailable
+	}
+	return errors.New("bot delivery unconfirmed")
+}
+
 // A partial send must never match RetryAfter. Only an explicit throttle
 // supplies a delay and lets the queue resume instead of stopping.
 type partialBotDelivery struct {
 	nextPart, totalParts int
 	delay                time.Duration
+	rejected             bool
 }
 
 func (partialBotDelivery) Error() string { return "partial bot delivery" }
@@ -269,13 +293,21 @@ func (b *botRuntime) Send(ctx context.Context, a channel.Action) channel.Result 
 	err := b.DeliverInstallation(ctx, a)
 	var partial partialBotDelivery
 	if errors.As(err, &partial) {
-		return channel.Result{NextPart: partial.nextPart, TotalParts: partial.totalParts, RetryAfter: partial.delay}
+		result := channel.Result{NextPart: partial.nextPart, TotalParts: partial.totalParts, RetryAfter: partial.delay}
+		if partial.rejected {
+			result.RejectedBy = a.Origin.Provider
+		}
+		return result
 	}
 	var retry channel.RetryAfter
 	if errors.As(err, &retry) {
 		return channel.Result{SafeToRetry: true, RetryAfter: retry.Delay}
 	}
-	return channel.Result{OK: err == nil, Blocked: errors.Is(err, channel.ErrUnavailable) || errors.Is(err, channel.ErrAuthentication)}
+	result := channel.Result{OK: err == nil, Blocked: errors.Is(err, channel.ErrUnavailable) || errors.Is(err, channel.ErrAuthentication)}
+	if errors.Is(err, errBotMessageRejected) {
+		result.RejectedBy = a.Origin.Provider
+	}
+	return result
 }
 
 type BotFields struct {

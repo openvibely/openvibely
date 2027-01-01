@@ -335,11 +335,13 @@ func (s *ChannelStore) FinishReview(ctx context.Context, id string, result chann
 	state := "unknown"
 	if result.OK {
 		state = "sent"
-	} else if result.MessageID == "" && (result.Blocked || result.SafeToRetry) {
+	} else if result.MessageID == "" && (result.Blocked || result.SafeToRetry || result.RejectedBy != "") {
 		state = "blocked"
 	}
 	message := "Channel delivery outcome: " + state
-	if result.NextPart > 0 {
+	if rejection := result.RejectionMessage(); rejection != "" {
+		message = rejection
+	} else if result.NextPart > 0 {
 		message = result.Progress().Report(state, result.RetryAfter > 0)
 	} else if len(result.Thread) > 0 {
 		state, message = result.ThreadReport()

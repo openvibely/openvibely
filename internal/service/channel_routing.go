@@ -157,11 +157,14 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		if result.PendingReview {
 			return SendMessageResult{Error: channel.ErrReview.Error()}
 		}
+		if message := result.RejectionMessage(); message != "" {
+			return SendMessageResult{deliveryReport: true, Error: message, SafeToRetry: result.Blocked && result.MessageID == "" && result.NextPart == 0}
+		}
 		if result.Blocked && result.MessageID == "" {
 			return beforeSendError("channel delivery blocked before sending")
 		}
 		if result.NextPart > 0 {
-			return SendMessageResult{partial: true, Error: result.Progress().Report("unknown", result.RetryAfter > 0)}
+			return SendMessageResult{deliveryReport: true, Error: result.Progress().Report("unknown", result.RetryAfter > 0)}
 		}
 		if !result.OK {
 			return SendMessageResult{SafeToRetry: result.SafeToRetry, MessageID: result.MessageID, Error: "channel delivery blocked or unconfirmed"}

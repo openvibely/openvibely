@@ -498,17 +498,12 @@ func (s *DiscordService) DeliverInstallation(ctx context.Context, a channel.Acti
 				}
 				return retry
 			}
-			if i > 0 {
-				return partialBotDelivery{nextPart: i, totalParts: len(chunks)}
+			var rejection *discordgo.RESTError
+			status := 0
+			if errors.As(err, &rejection) && rejection.Response != nil {
+				status = rejection.Response.StatusCode
 			}
-			if err != nil {
-				var rejection *discordgo.RESTError
-				if errors.As(err, &rejection) && rejection.Response != nil && rejection.Response.StatusCode >= 400 && rejection.Response.StatusCode < 500 {
-					return channel.ErrUnavailable
-				}
-			}
-			// A timeout can follow a successful POST. Never replay partial messages.
-			return errors.New("Discord delivery uncertain")
+			return chunkedPostFailure(status, i, len(chunks))
 		}
 	}
 	return nil

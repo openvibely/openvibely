@@ -97,6 +97,9 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 			return nil, io.ErrUnexpectedEOF
 		}
 		body = `{"ok":true,"channel":"C1","ts":"23.01"}`
+		if text := req.FormValue("text"); text == "not_in_channel" || text == "internal_error" {
+			body = fmt.Sprintf(`{"ok":false,"error":%q}`, text)
+		}
 	case "/api/files.info":
 		if f.fileLookupError != "" {
 			body = fmt.Sprintf(`{"ok":false,"error":%q}`, f.fileLookupError)
@@ -293,6 +296,17 @@ func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, channel.ErrUnavailable)
 	require.Len(t, f.posts, 1)
+	runtime := &botRuntime{botInstallation: manual}
+	for _, code := range []string{"not_in_channel", "internal_error", "unknown"} {
+		dm.Body = code
+		result := runtime.Send(ctx, dm)
+		require.False(t, result.OK || result.Blocked || result.CanRetryDelivery())
+		if code == "not_in_channel" {
+			require.Equal(t, "Message rejected by Slack.", result.RejectionMessage())
+		} else {
+			require.Empty(t, result.RejectionMessage())
+		}
+	}
 	tools := manual.InstallationTools(o, "task")
 	require.NotNil(t, tools)
 	for _, d := range tools.Definitions {

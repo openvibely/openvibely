@@ -24,10 +24,16 @@ func (b publicationThreadBot) DiscordThreadParent(_ context.Context, id string) 
 
 func (b publicationThreadBot) Send(ctx context.Context, a channel.Action) channel.Result {
 	result := b.channelFixture.Send(ctx, a)
+	if a.Origin.Provider == "slack" && a.Body == "rejected" {
+		return channel.Result{RejectedBy: "slack"}
+	}
 	if a.Origin.Provider == "telegram" && a.Progress.NextPart < 2 {
 		return channel.Result{NextPart: a.Progress.NextPart + 1, TotalParts: 3, RetryAfter: time.Minute}
 	}
 	if a.Origin.Provider == "discord" && len(a.Body) > discordMessageLimit && a.Progress.NextPart == 0 {
+		if strings.HasPrefix(a.Body, "rejected") {
+			return channel.Result{NextPart: 1, TotalParts: 2, RejectedBy: "discord"}
+		}
 		if strings.HasPrefix(a.Body, "timeout") {
 			return channel.Result{NextPart: 1, TotalParts: 2}
 		}
@@ -155,6 +161,19 @@ func TestPublicationChannelThread(t *testing.T) {
 				require.Equal(t, tc.parent, got.Target)
 				require.Equal(t, tc.thread, got.Thread)
 				require.Equal(t, c.ID, got.Origin.ConnectionID)
+				if tc.provider == "slack" {
+					body = "rejected"
+					rejected := draft()
+					approve(rejected)
+					deliver()
+					require.Len(t, writes, 1)
+					<-writes
+					failed, err := svc.GetByID(human, project, rejected.ID)
+					require.NoError(t, err)
+					require.Equal(t, "Message rejected by Slack.", failed.ProcessingError)
+					require.False(t, failed.CanRetryPublication())
+					body = "Release notes"
+				}
 				if tc.provider == "discord" && mode == "fixed" {
 					body = strings.Repeat("x", discordMessageLimit+50)
 					partial := draft()
@@ -211,6 +230,16 @@ func TestPublicationChannelThread(t *testing.T) {
 					failed, err = svc.GetByID(human, project, partial.ID)
 					require.NoError(t, err)
 					require.Contains(t, failed.ProcessingError, "1 of 2 parts confirmed. Delivery of part 2 is uncertain.")
+					require.False(t, failed.CanRetryPublication())
+					body = "rejected" + body
+					partial = draft()
+					approve(partial)
+					deliver()
+					require.Len(t, writes, 1)
+					<-writes
+					failed, err = svc.GetByID(human, project, partial.ID)
+					require.NoError(t, err)
+					require.Contains(t, failed.ProcessingError, "1 of 2 parts delivered. Part 2 was rejected by Discord.")
 					require.False(t, failed.CanRetryPublication())
 					body = "Release notes"
 				}
