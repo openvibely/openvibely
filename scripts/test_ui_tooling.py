@@ -62,14 +62,18 @@ class SelectorTests(unittest.TestCase):
     def test_levels_partition_browser_declarations(self):
         # Capture actual go test arguments, including selectors on other platforms.
         with tempfile.TemporaryDirectory() as temp:
-            go = Path(temp) / "go"
-            go.write_text('#!/bin/sh\necho "go $*"\n')
-            go.chmod(0o755)
+            for tool in ("go", "node"):
+                stub = Path(temp) / tool
+                stub.write_text(f'#!/bin/sh\necho "{tool} $*"\n')
+                stub.chmod(0o755)
             env = dict(os.environ, PATH=temp + os.pathsep + os.environ["PATH"], UI_COVERAGE_DIR=".")
 
             def commands(level):
                 target = "test-ui" if level == "all" else "test-ui-" + level
                 result = subprocess.check_output(["make", target], cwd=ROOT, env=env, text=True)
+                node_calls = [line for line in result.splitlines() if line.startswith("node ")]
+                expected = ["node --test web/tests/page_lifecycle.test.cjs"] if level in ("logic", "all") else []
+                self.assertEqual(node_calls, expected, level)
                 return [line.split() for line in result.splitlines() if line.startswith("go test ")]
 
             focused = []
