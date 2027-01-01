@@ -2420,7 +2420,7 @@ setImmediate(()=>{
    const scale=Math.max(1,1/zoom);
    assert.equal(Number(bar.style.zoom),scale);
    assert.equal(Number(props['--chrome-scale']),scale);
-   assert.equal(parseFloat(props['--project-titlebar-height']),54*scale);
+   assert.equal(parseFloat(props['--project-titlebar-height']),48*scale);
  }
 });`
 	if out, err := exec.Command(node, "-e", harness).CombinedOutput(); err != nil {
