@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -2156,6 +2157,60 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 	}
 }
 
+func TestListChannelsManagedBotHealthAcrossChannelChats(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	const project = "default"
+	store := env.ChannelConnections
+	manager := channel.NewManager(3, store)
+	defer manager.Shutdown(ctx)
+	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	router.ConfigureConnections(store, manager, store.Authorize)
+	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
+	router.OpenNative(&EmailService{}, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	router.OpenBots(nil, nil, nil)
+	providers := []string{"slack", "telegram", "discord"}
+	for _, provider := range providers {
+		router.native.bots[provider] = func(_ context.Context, settings persistence.SettingsStore) (botInstallation, error) {
+			return &simulatedBot{provider: provider, settings: settings}, nil
+		}
+		require.NoError(t, router.ManageNative(ctx, project, NativeChange{Provider: provider, Operation: "save", Installation: "Support", Assignment: channel.Assignment{Active: true}, BotValues: map[string]string{provider + "_bot_token": "111"}}))
+	}
+	bots := router.NativeAccounts(ctx, project)
+	require.Len(t, bots, 3)
+	for _, bot := range bots {
+		require.Eventually(t, func() bool { return manager.Status(bot.Connection.ID, 0).State == "ready" }, 3*time.Second, 5*time.Millisecond)
+	}
+	slack := &SlackService{channelMessageRouter: router}
+	telegram := &TelegramService{channelMessageRouter: router}
+	discord := &DiscordService{channelMessageRouter: router}
+	handlers := []chatcontrol.RuntimeActionHandler{
+		slack.slackActionHandlers(project, slackActionContext{}, nil)["list_channels"],
+		telegram.telegramActionHandlers(project, 1001, 2002, nil)["list_channels"],
+		discord.discordActionHandlers(project, discordActionContext{}, nil)["list_channels"],
+	}
+	check := func(online bool) {
+		t.Helper()
+		for _, list := range handlers {
+			out, err := list(ctx, json.RawMessage(`{}`))
+			require.NoError(t, err)
+			var got channelStatusActionResponse
+			require.NoError(t, json.Unmarshal([]byte(out), &got))
+			require.Equal(t, providers, got.ConfiguredChannels)
+			require.Equal(t, online, got.Slack.Connected)
+			require.Equal(t, online, got.Slack.Running)
+			require.Equal(t, online, got.Telegram.Running)
+			require.Equal(t, online, got.Discord.Connected)
+			require.Equal(t, online, got.Discord.Running)
+		}
+	}
+	check(true)
+	for _, bot := range bots {
+		manager.Stop(bot.Connection.ID)
+	}
+	check(false)
+}
+
 func TestListChannelsAllowAllWithoutListedDestinations(t *testing.T) {
 	env := teststores.New(t)
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
@@ -2163,10 +2218,10 @@ func TestListChannelsAllowAllWithoutListedDestinations(t *testing.T) {
 	c := channel.Connection{ID: "bot", Provider: "slack", Scope: "fixture", Account: "bot", OwnerKind: "organization", OwnerID: models.DefaultOrgID, CredentialRef: "fixture", Enabled: true}
 	require.NoError(t, db.Save(ctx, c, 0))
 	require.NoError(t, db.Assign(ctx, "default", c.ID, true, false, 0))
-	list := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
-		ProjectID: "default", ChannelTargets: env.ChannelTargets, SettingsRepo: env.Settings,
-	})["list_channels"]
 	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	list := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
+		ProjectID: "default", ChannelRouter: router, SettingsRepo: env.Settings,
+	})["list_channels"]
 	check := func(want bool, edits ...channel.Edit) {
 		t.Helper()
 		if len(edits) > 0 {
@@ -2213,8 +2268,8 @@ func TestChannelServiceListChannelsUsesTargetSummaryStore(t *testing.T) {
 		},
 	}}
 	handlers := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
-		ProjectID:      "summary-project",
-		ChannelTargets: store,
+		ProjectID:     "summary-project",
+		ChannelRouter: NewChannelMessageRouter(store, nil),
 	})
 	out, err := handlers["list_channels"](ctx, json.RawMessage(`{}`))
 	require.NoError(t, err)

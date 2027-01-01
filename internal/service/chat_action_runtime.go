@@ -390,7 +390,7 @@ type channelUtilityActionHandlerOptions struct {
 	XAccounts                 *XAccounts
 	EmailStatus               func(context.Context, string) EmailConnectionStatus
 	WebhookRepo               persistence.WebhookStore
-	ChannelTargets            channelTargetStore
+	ChannelRouter             *ChannelMessageRouter
 	PrepareImplementationTask func(context.Context, *models.AlertImplementationTaskInput) error
 	UnavailableAgentsText     string
 }
@@ -1097,17 +1097,20 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 	var webhooks []models.WebhookEndpoint
 
 	if projectID != "" {
-		if opts.SlackStatus != nil {
-			if status, err := opts.SlackStatus(ctx); err == nil {
-				input.Slack = status
+		input.ManagedBots = opts.ChannelRouter.ProjectBotStatus(ctx, projectID)
+		if input.ManagedBots == nil {
+			if opts.SlackStatus != nil {
+				if status, err := opts.SlackStatus(ctx); err == nil {
+					input.Slack = status
+				}
 			}
-		}
-		if opts.TelegramRunning != nil {
-			input.TelegramRunning = opts.TelegramRunning()
-		}
-		if opts.DiscordStatus != nil {
-			if status, err := opts.DiscordStatus(ctx); err == nil {
-				input.Discord = status
+			if opts.TelegramRunning != nil {
+				input.TelegramRunning = opts.TelegramRunning()
+			}
+			if opts.DiscordStatus != nil {
+				if status, err := opts.DiscordStatus(ctx); err == nil {
+					input.Discord = status
+				}
 			}
 		}
 		input.X = opts.XAccounts.ProjectStatus(ctx, projectID)
@@ -1140,12 +1143,13 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 				webhooks = listed
 			}
 		}
-		if summaryStore, ok := opts.ChannelTargets.(channelTargetSummaryStore); ok {
+		targets := channelTargetsFromRouter(opts.ChannelRouter)
+		if summaryStore, ok := targets.(channelTargetSummaryStore); ok {
 			if summary, err := summaryStore.SummarizeByProject(ctx, projectID); err == nil {
 				input.OutboundTargets = OutboundTargetStatusSummaryFromRepoSummary(summary)
 			}
-		} else if opts.ChannelTargets != nil {
-			if targets, err := opts.ChannelTargets.ListByProject(ctx, projectID); err == nil {
+		} else if targets != nil {
+			if targets, err := targets.ListByProject(ctx, projectID); err == nil {
 				input.OutboundTargets = OutboundTargetStatusSummaryFromTargets(targets)
 			}
 		}
