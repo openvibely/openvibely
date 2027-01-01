@@ -225,6 +225,17 @@ definitions:
       result:
         type: object
     type: object
+  handler.steeringAccess:
+    properties:
+      allowed:
+        type: boolean
+      execution_id:
+        type: string
+      queued_input_ids:
+        items:
+          type: string
+        type: array
+    type: object
   models.AccountLimitView:
     properties:
       label:
@@ -2944,6 +2955,26 @@ paths:
           schema:
             $ref: '#/definitions/handler.ErrorResponse'
       summary: PluginChatSteer
+      tags:
+      - plugin-pages
+  /api/plugin-pages/{instanceId}/chat/thread/steering-access:
+    get:
+      parameters:
+      - description: Page instance ID
+        in: path
+        name: instanceId
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.steeringAccess'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      summary: Check steering access for the active page conversation
       tags:
       - plugin-pages
   /api/plugin-pages/{instanceId}/events:

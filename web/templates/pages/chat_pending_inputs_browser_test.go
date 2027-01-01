@@ -38,6 +38,7 @@ func TestBrowserComponent_ChatLivePendingInputsUseSharedFragment(t *testing.T) {
  window.__deferredPending = [];
  var originalFetch = window.fetch;
  window.fetch = function(url, options) {
+   if (url.indexOf('/chat/steering-access?') === 0) return Promise.resolve(Response.json({execution_id:'next-turn',allowed:true,queued_input_ids:['queued-false']}));
    if (url.indexOf('/chat/pending-inputs?') !== 0) return originalFetch(url, options);
    window.__pendingCalls.push(url);
    if (window.__failPending) {

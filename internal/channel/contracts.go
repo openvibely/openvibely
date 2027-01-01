@@ -55,6 +55,11 @@ type Action struct {
 	Progress DeliveryProgress `json:"-"`
 	// DeliveryReview is populated only by the queue, never by an action payload.
 	DeliveryReview string `json:"-"`
+	// OriginalTaskID is set by the task runtime for an explicit reply. The
+	// store checks its saved conversation again at review and dispatch.
+	OriginalTaskID string `json:",omitempty"`
+	// ExecutionID survives approval and retry so consumed steering can be rechecked.
+	ExecutionID string `json:",omitempty"`
 	// ReviewedMedia is an in-memory snapshot only. Media carries its immutable digest.
 	ReviewedMedia                                  []byte `json:"-"`
 	OperationID                                    string `json:",omitempty"`
@@ -62,6 +67,28 @@ type Action struct {
 	Origin                                         Origin
 	Operation, Kind, Target, Thread, Subject, Body string
 	Media                                          []string `json:",omitempty"`
+}
+
+// OriginalReply builds the transport action from a verified task origin. The
+// caller supplies only the current actor and message, never routing fields.
+func (o Origin) OriginalReply(taskID, actor, body string) Action {
+	o.Principal = actor
+	a := Action{OriginalTaskID: taskID, Origin: o, Operation: "reply", Kind: o.TargetKind, Target: o.Conversation, Thread: o.Parent, Body: body}
+	if o.Provider == "email" {
+		a.Subject = o.EmailSubject
+	}
+	// X addresses one-to-one DMs by recipient, without a parent post ID.
+	if o.Provider == "x" && o.TargetKind == "user" {
+		a.Operation, a.Target, a.Thread = "send", o.Sender, ""
+	}
+	return a
+}
+
+// IsOriginalReply distinguishes an explicit send_message reply from a
+// completion response. A task reference alone never authorizes delivery.
+func (a Action) IsOriginalReply() bool {
+	return a.OriginalTaskID != "" && (a.Operation == "reply" ||
+		a.Origin.Provider == "x" && a.Operation == "send" && a.Kind == "user")
 }
 
 // For Discord thread replies the conversation is the thread and Parent is

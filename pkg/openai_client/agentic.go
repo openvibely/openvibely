@@ -29,6 +29,7 @@ import (
 	"github.com/openvibely/openvibely/internal/llm/tokenestimate"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/pkg/attachment"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 	"github.com/openvibely/openvibely/pkg/executionenv"
 )
 
@@ -380,7 +381,7 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 			continue
 		}
 		role := roleForMessage(msg.Role)
-		if role == "user" && !strings.HasPrefix(msg.Content, executionenv.Marker+"\n") {
+		if role == "user" && !strings.HasPrefix(msg.Content, executionenv.Marker+"\n") && !strings.HasPrefix(msg.Content, channelcontext.Marker+"\n") {
 			for configurationIndex < len(astraConfigurationHistory) && astraConfigurationHistory[configurationIndex].UserHistoryIndex <= userHistoryIndex {
 				if astraConfigurationHistory[configurationIndex].UserHistoryIndex == userHistoryIndex {
 					inputItems = append(inputItems, astraConfigurationUpdateItem(astraConfigurationHistory[configurationIndex].Effort))
@@ -398,6 +399,7 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 
 	nativeMail := isChatGPTOAuth && isResponsesLiteWebsocketModel(opts.Model)
 	convertMailboxHistory(inputItems, opts.Mailbox, nativeMail)
+	channelUpdate := channelHistoryUpdate(ctx, inputItems)
 
 	recoveryReady := false
 	defer func() {
@@ -990,6 +992,7 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 	if !opts.OmitExecutionEnvironment {
 		c.History = ensureHistoryEnvironment(c.History, opts.WorkDir)
 	}
+	c.History = append(c.History, channelUpdate...)
 	c.History = append(c.History, Message{Role: "user", Content: prompt})
 	c.History = append(c.History, Message{Role: "assistant", Content: result.Text})
 	if c.responsesTransportState != nil && isGPT6WorkflowModel(opts.Model) && finalReasoningEffort != "" {

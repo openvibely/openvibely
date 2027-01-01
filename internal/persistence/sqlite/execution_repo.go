@@ -282,6 +282,10 @@ func (r *ExecutionRepo) CreateInTx(ctx context.Context, tx persistence.Tx, e *mo
 // Ordinary and channel-created executions retain their admitting user independently
 // of later task submissions. Queue promotion and schedules save their own snapshots.
 func createIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.Execution) error {
+	return admitIdentifiedExecution(ctx, exec, e, false)
+}
+
+func admitIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.Execution, manualWeb bool) error {
 	actor, identified := models.PrincipalFromContext(ctx)
 	if !identified {
 		if _, discord := models.DiscordIngressIdentityFromContext(ctx); discord {
@@ -301,17 +305,19 @@ func createIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.
 	}
 	// Restored channel permissions belong to the task, not the new message.
 	authorCtx := ctx
-	if _, captured := models.SlackIngressIdentityFromContext(ctx); !captured {
-		saved, _, err := slackTaskContext(ctx, exec, e.TaskID, actor.UserID)
-		if err != nil {
-			return err
+	if !manualWeb {
+		if _, captured := models.SlackIngressIdentityFromContext(ctx); !captured {
+			saved, _, err := slackTaskContext(ctx, exec, e.TaskID, actor.UserID)
+			if err != nil {
+				return err
+			}
+			ctx = saved
 		}
-		ctx = saved
-	}
-	var discordErr error
-	ctx, discordErr = discordExecutionAdmissionContext(ctx, exec, e.TaskID, actor.UserID)
-	if discordErr != nil {
-		return discordErr
+		var discordErr error
+		ctx, discordErr = discordExecutionAdmissionContext(ctx, exec, e.TaskID, actor.UserID)
+		if discordErr != nil {
+			return discordErr
+		}
 	}
 	projectID, err := authorizeExecutionActor(ctx, exec, e.TaskID, actor.UserID)
 	if err != nil {
@@ -320,7 +326,7 @@ func createIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.
 	if err := createExecutionWithExecutor(authorCtx, exec, e); err != nil {
 		return err
 	}
-	if _, err := exec.ExecContext(ctx, `INSERT INTO execution_run_identities(execution_id,user_id) VALUES(?,?)`, e.ID, actor.UserID); err != nil {
+	if _, err := exec.ExecContext(ctx, `INSERT INTO execution_run_identities(execution_id,user_id,manual_web_followup) VALUES(?,?,?)`, e.ID, actor.UserID, manualWeb); err != nil {
 		return err
 	}
 	if err := snapshotDiscordExecution(ctx, exec, e.ID); err != nil {
@@ -591,11 +597,25 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			return fmt.Errorf("reactivating task for direct follow-up: %w", err)
 		}
 		e.Status = models.ExecQueued
-		if err := createIdentifiedExecution(ctx, dbexec, e); err != nil {
-			return err
-		}
 		origin, err := followupChannelOrigin(ctx, dbexec, input, projectID, e.TaskID)
 		if err != nil {
+			return err
+		}
+		var web bool
+		if e.IsFollowup && origin.ConnectionID == "" {
+			candidate := *input
+			candidate.TaskID, candidate.Scope = e.TaskID, models.ThreadInputScopeTask
+			web, err = manualWebInput(ctx, dbexec, candidate)
+			if err != nil {
+				return err
+			}
+		}
+		if origin.Assignment != 0 && origin.Sender != "" && input.RetrySourceExecutionID != "" && isChatProvider(origin.Provider) {
+			if actor, ok := models.PrincipalFromContext(ctx); !ok || actor.UserID != origin.Principal {
+				return persistence.ErrProjectDenied
+			}
+		}
+		if err := admitIdentifiedExecution(ctx, dbexec, e, web); err != nil {
 			return err
 		}
 		if origin.ConnectionID != "" {

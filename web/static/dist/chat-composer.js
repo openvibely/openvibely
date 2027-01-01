@@ -712,7 +712,9 @@
 						}
 						window.refreshChatComposerShortcutHint = function(editor) {
 							if (!editor) return;
-							editor.setAttribute('placeholder', shortcutHint());
+							var access = editor.closest('form')?.dataset.steeringAccess;
+							editor.setAttribute('placeholder', access && access !== 'allowed'
+								? (usesAppleShortcuts ? '⏎ queues a follow-up' : 'Enter queues a follow-up') : shortcutHint());
 						};
 						window.refreshChatComposerShortcutHint(messageInput);
 								function currentSubmitButton() {
@@ -769,6 +771,25 @@
 									function updatePrimaryActionModifierVisual() {
 										var action = document.getElementById(formId + '-primary-action');
 										var showSteer = shortcutModifierHeld && action && action.getAttribute('data-composer-running') === 'true';
+                                var button = action?.querySelector('button');
+                                if (button && form.dataset.steeringAccessEndpoint) {
+                                    // The ordinary Send/Queue action remains available without the modifier.
+                                    var blocked = shortcutModifierHeld && (showSteer || steeringTurn) && !maySteer(activeTurnID());
+                                    if (blocked) {
+                                        showSteer = false;
+                                        if (!button.disabled) {
+                                            button.dataset.steeringDisabled = 'true';
+                                            button.disabled = true;
+                                        }
+                                        setSteeringHint(button, true);
+                                    } else if (button.hasAttribute('data-steering-hint')) {
+                                        if (button.dataset.steeringDisabled) {
+                                            delete button.dataset.steeringDisabled;
+                                            button.disabled = button.type === 'submit' && (form._composerSendBlocked?.() || checklistUploadPending());
+                                        }
+                                        setSteeringHint(button, false);
+                                    }
+                                }
 								var stopIcon = action ? action.querySelector('[data-composer-stop-icon]') : null;
 								var steerIcon = action ? action.querySelector('[data-composer-steer-icon]') : null;
 								if (stopIcon) stopIcon.classList.toggle('hidden', !!showSteer);
@@ -800,7 +821,113 @@
                                 consumeShortcutModifierVisual();
                             }, {signal: modifierAbort.signal});
                             window.addEventListener('blur', consumeShortcutModifierVisual, {signal: modifierAbort.signal});
-						// Each send owns its values while HTMX waits for the form's queue.
+						// Steering is specific to this actor and this execution. Queue rows may
+                        // be mounted independently of the action by live updates or HTMX.
+                        var steeringTurn = '';
+                        var steeringRevision = 0;
+                        var steeringRows = '';
+                        var steerableRows = new Set();
+                        var steeringAccessURL = form.dataset.steeringAccessEndpoint;
+                        var queuedSteerButton = '[data-input-mode="queued"] button[hx-post*="/steer"]';
+                        function maySteer(turn) {
+                            return !steeringAccessURL || (!!turn && turn === steeringTurn && form.dataset.steeringAccess === 'allowed');
+                        }
+                        function setSteeringHint(button, denied) {
+                            if (denied === button.hasAttribute('data-steering-hint')) return;
+                            button.toggleAttribute('data-steering-hint', denied);
+                            // The app tooltip ignores explicitly suppressed controls and their descendants.
+                            button.closest('[data-input-mode="queued"]')?.toggleAttribute('data-tooltip-disabled', !denied);
+                            button.toggleAttribute('data-tooltip-disabled', !denied);
+                            if (denied) {
+                                button.dataset.tip = form.dataset.steeringDeniedMessage;
+                                button.setAttribute('aria-description', button.dataset.tip);
+                                button.style.pointerEvents = 'auto';
+                            } else {
+                                delete button.dataset.tip;
+                                button.removeAttribute('aria-description');
+                                button.style.removeProperty('pointer-events');
+                            }
+                        }
+                        function queuedSteerAllowed(button, active) {
+                            var turn = new URL(button.getAttribute('hx-post'), document.baseURI).searchParams.get('expected_turn_id');
+                            return turn === active && maySteer(turn) && steerableRows.has(button.closest('[data-thread-input-id]')?.dataset.threadInputId);
+                        }
+                        function refreshQueuedSteering() {
+                            form.querySelectorAll(queuedSteerButton).forEach(function(button) {
+                                var blocked = !queuedSteerAllowed(button, steeringTurn);
+                                if (button.disabled !== blocked) button.disabled = blocked;
+                                setSteeringHint(button, blocked && !!steeringTurn && form.dataset.steeringAccess !== 'checking');
+                            });
+                        }
+                        function setSteeringAccess(access) {
+                            if (access) form.dataset.steeringAccess = access;
+                            else delete form.dataset.steeringAccess;
+                            refreshQueuedSteering();
+                            updatePrimaryActionModifierVisual();
+                            window.refreshChatComposerShortcutHint(messageInput);
+                        }
+                        async function checkSteeringAccess(force) {
+                            if (!steeringAccessURL || !form.isConnected) return;
+                            var turn = activeTurnID();
+                            var rows = Array.from(form.querySelectorAll(queuedSteerButton), function(button) { return button.getAttribute('hx-post'); }).join(' ');
+                            if (!force && turn === steeringTurn && rows === steeringRows) {
+                                refreshQueuedSteering();
+                                return;
+                            }
+                            var revision = ++steeringRevision;
+                            steeringRows = rows;
+                            if (turn !== steeringTurn || force) {
+                                steeringTurn = turn;
+                                steerableRows.clear();
+                                setSteeringAccess(turn ? 'checking' : '');
+                            } else refreshQueuedSteering();
+                            if (!turn) return;
+                            var access;
+                            try {
+                                var response = await fetch(steeringAccessURL, {cache:'no-store', signal:modifierAbort.signal});
+                                if (response.ok) access = await response.json();
+                            } catch (_) { /* Unavailable owners cannot grant permission. */ }
+                            if (revision !== steeringRevision || modifierAbort.signal.aborted || turn !== activeTurnID()) return;
+                            steerableRows = new Set(access?.queued_input_ids || []);
+                            setSteeringAccess(access?.execution_id === turn && access.allowed === true ? 'allowed' : 'denied');
+                            flushDeferredSteer();
+                        }
+                        function steeringDenied() {
+                            deferredSteer = null;
+                            queuedSteerSubmissions = [];
+                            window.showToast?.(form.dataset.steeringDeniedMessage, 'warning');
+                        }
+                        if (steeringAccessURL) {
+                            var signal = modifierAbort.signal;
+                            var recheckAccess = function() { checkSteeringAccess(true); };
+                            window.addEventListener('focus', recheckAccess, {signal:signal});
+                            window.addEventListener('sse-live-connected', recheckAccess, {signal:signal});
+                            var turnObserver = new MutationObserver(function(records) {
+                                if (records.some(function(r) { return r.type !== 'childList' || r.target === transcript; })) checkSteeringAccess(false);
+                            });
+                            var transcript = document.getElementById((form.getAttribute('hx-target') || '').slice(1));
+                            if (transcript) turnObserver.observe(transcript, {subtree:true, childList:true, attributes:true, attributeFilter:['data-exec-id','data-exec-status']});
+                            turnObserver.observe(form, {subtree:true, attributes:true, attributeFilter:['data-active-turn-id','data-composer-running','disabled','hx-post']});
+                            signal.addEventListener('abort', function() { turnObserver.disconnect(); }, {once:true});
+                            form.addEventListener('htmx:beforeRequest', function(event) {
+                                var button = event.detail?.elt;
+                                if (button?.matches(queuedSteerButton) && !queuedSteerAllowed(button, activeTurnID())) {
+                                    event.preventDefault();
+                                    steeringDenied();
+                                }
+                            }, true);
+                            form.addEventListener('htmx:afterRequest', function(event) {
+                                var request = event.detail?.xhr;
+                                if (request?.status !== 403 || !(request._chatSubmittedIntent === 'steer' || event.detail.elt?.matches(queuedSteerButton))) return;
+                                if (request._chatSubmittedIntent === 'steer') {
+                                    ++steeringRevision;
+                                    setSteeringAccess('denied');
+                                } else recheckAccess();
+                                steeringDenied();
+                            });
+                            checkSteeringAccess(true);
+                        }
+                        // Each send owns its values while HTMX waits for the form's queue.
 						// The picker uses this same capture before awaiting model settings.
 						form._captureChatSubmission = function(payload, intent) {
 							var fields = new FormData(form);
@@ -890,7 +1017,14 @@
 									if (payload?.fallbackFromSteer) form._chatSubmissionFailed(payload);
 									return;
 								}
-								var submittedMessage = payload && typeof payload.message === 'string' ? payload.message : composerMessage();
+								if (intent === 'steer') {
+                                    var turn = activeTurnID();
+                                    if (typeof htmx === 'undefined' || !maySteer(turn) || (steeringAccessURL && payload?.expectedTurnID && payload.expectedTurnID !== turn)) {
+                                        steeringDenied();
+                                        return;
+                                    }
+                                }
+                                var submittedMessage = payload && typeof payload.message === 'string' ? payload.message : composerMessage();
 								if (submittedMessage.trim() === '') return;
 								if (intent === 'steer' && typeof htmx !== 'undefined') {
 									var expectedTurnInput = form.querySelector('input[name="expected_turn_id"]');
@@ -1030,6 +1164,8 @@
 							if (!deferredSteer || normalRequestInFlight > 0) return;
 							var turnID = activeTurnID();
 							if (!turnID) return;
+                            checkSteeringAccess(false);
+                            if (form.dataset.steeringAccess === 'checking') return;
 							var payload = deferredSteer;
 							deferredSteer = null;
 							payload.expectedTurnID = turnID;
@@ -1044,6 +1180,7 @@
 										if (pasteCards.children.length !== pastedTexts.length || pasteCards.hidden !== (pastedTexts.length === 0)) renderPastes();
 										clearExpectedTurnIDWhenIdle();
 										refreshPrimaryActionForInput();
+                                        checkSteeringAccess(false);
 										flushDeferredSteer();
 									}
 									if (typeof MutationObserver !== 'undefined') {
@@ -1637,6 +1774,7 @@
 										return;
 									}
 									if (deferSteerWhileSendPending()) return;
+                                    if (steeringAccessURL && composerHasActiveTurn()) return steeringDenied();
 								}
 								submitComposer(normalPostEndpoint, 'normal');
 							}
@@ -1672,7 +1810,8 @@
 								e.stopImmediatePropagation();
 								return;
 							}
-							if (isStopAction) {
+							if (isStopAction || (steeringAccessURL && composerHasActiveTurn())) {
+                                if (steeringAccessURL) steeringDenied();
 								e.preventDefault();
 								e.stopImmediatePropagation();
 								return;

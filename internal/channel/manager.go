@@ -474,7 +474,7 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 	m.mu.Unlock()
 	defer s.inflight.Done()
 	// Suppress disabled replies before policy evaluation can request a review.
-	if replies, ok := r.(interface{ AutomaticRepliesEnabled() bool }); ok && a.Operation == "reply" && !replies.AutomaticRepliesEnabled() {
+	if replies, ok := r.(interface{ AutomaticRepliesEnabled() bool }); ok && a.Operation == "reply" && !a.IsOriginalReply() && !replies.AutomaticRepliesEnabled() {
 		return Result{Blocked: true}
 	}
 	ctx, cancel := context.WithCancel(ctx)

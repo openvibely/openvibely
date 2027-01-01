@@ -148,7 +148,13 @@ func (h *Handler) requireFollowupAccess(ctx context.Context, params streamingRes
 		if h.runIdentities == nil {
 			return authz.ErrDenied
 		}
-		if err := h.runIdentities.RequireChannelTaskProvenance(ctx, task.ID); err != nil {
+		check := ctx
+		if params.IsTaskFollowup && persistence.WebFollowupSource(params.InputOrigin, params.InputOriginAgent) &&
+			(params.Surface == "" || params.Surface == chatcontrol.SurfaceWeb) && params.ChannelReply.ConnectionID == "" &&
+			(params.ChannelReply.Source == "" || params.ChannelReply.Source == models.TaskOriginWeb) {
+			check = persistence.WithWebFollowupCheck(ctx, firstNonEmpty(params.ExecID, params.RetrySourceExecutionID))
+		}
+		if err := h.runIdentities.RequireChannelTaskProvenance(check, task.ID); err != nil {
 			return err
 		}
 	}
@@ -230,9 +236,15 @@ func (h *Handler) emailTaskContext(ctx context.Context, execution, project strin
 		return ctx, authz.ErrDenied
 	}
 	bound, err := h.channelMessageRouter.ForWork("", execution).FollowupContext(ctx, reply)
+	if errors.Is(err, channel.ErrUnavailable) {
+		return ctx, authz.ErrDenied
+	}
+	if err != nil {
+		return ctx, err
+	}
 	o, ok := persistence.FollowupOrigin(bound)
 	actor, hasActor := models.PrincipalFromContext(ctx)
-	if err != nil || !ok || !hasActor || !o.EmailVerified || o.Principal != actor.UserID || o.Project != project || o.Sender != reply.EmailFrom || o.ConnectionID != reply.ConnectionID {
+	if !ok || !hasActor || !o.EmailVerified || o.Principal != actor.UserID || o.Project != project || o.Sender != reply.EmailFrom || o.ConnectionID != reply.ConnectionID {
 		return ctx, authz.ErrDenied
 	}
 	return bound, nil

@@ -347,7 +347,7 @@ func (s *TelegramService) DeliverInstallation(ctx context.Context, a channel.Act
 	switch a.Operation {
 	case "send":
 	case "reply", "ack":
-		if a.Target != o.Conversation || a.Thread != o.Parent || a.Operation == "reply" && !s.IsSendResponsesEnabled(ctx) {
+		if a.Target != o.Conversation || a.Thread != o.Parent || a.Operation == "reply" && !a.IsOriginalReply() && !s.IsSendResponsesEnabled(ctx) {
 			return channel.ErrUnavailable
 		}
 	default:
@@ -422,13 +422,22 @@ func (s *TelegramService) installationCommand(ctx context.Context, command strin
 	return false
 }
 
-// A temporary private draft cannot be mistaken for a completed delivery.
-// Keep the actual response in the durable queue, including after a restart.
-func (r *ChannelMessageRouter) previewTelegram(ctx context.Context, o channel.Origin, exec string) {
+// Drafts leave OpenVibely before the durable reply is authorized. Check
+// participants and the bot's current reply policy on every streamed update.
+func (r *ChannelMessageRouter) canPreviewTelegram(ctx context.Context, exec string, o channel.Origin, text string) bool {
 	db, ok := r.connections.(interface {
 		AllowBotDraft(context.Context, channel.Action) error
 	})
-	if !ok || r.manager == nil {
+	if !ok || r.steeringInputs != nil && CheckSteeringParticipants(ctx, r.steeringInputs, exec) != nil {
+		return false
+	}
+	return db.AllowBotDraft(ctx, channel.Action{Origin: o, ExecutionID: exec, Operation: "reply", Kind: "chat", Target: o.Conversation, Body: text}) == nil
+}
+
+// A temporary private draft cannot be mistaken for a completed delivery.
+// Keep the actual response in the durable queue, including after a restart.
+func (r *ChannelMessageRouter) previewTelegram(ctx context.Context, o channel.Origin, exec string) {
+	if r.manager == nil {
 		return
 	}
 	chat, err := strconv.ParseInt(o.Conversation, 10, 64)
@@ -451,7 +460,7 @@ func (r *ChannelMessageRouter) previewTelegram(ctx context.Context, o channel.Or
 		stream, stop := context.WithCancel(ctx)
 		defer stop()
 		s.streamTelegramExecutionOutput(stream, exec, nil, func(text string, terminal bool) bool {
-			if terminal || db.AllowBotDraft(stream, channel.Action{Origin: o, Operation: "reply", Kind: "chat", Target: o.Conversation, Body: text}) != nil {
+			if terminal || !r.canPreviewTelegram(stream, exec, o, text) {
 				stop()
 				return false
 			}

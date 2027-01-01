@@ -238,6 +238,16 @@ func (r *RunIdentityRepo) RequireGitTask(ctx context.Context, task, execution st
 		return persistence.ErrProjectDenied
 	}
 	if execution != "" {
+		// A web turn can have a different author from its channel task. Never
+		// resolve a credential under the task sender for that execution.
+		var mismatch bool
+		if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM execution_run_identities
+			WHERE execution_id=? AND manual_web_followup=1 AND user_id<>?)`, execution, actor.UserID).Scan(&mismatch); err != nil {
+			return err
+		}
+		if mismatch {
+			return persistence.ErrProjectDenied
+		}
 		if err := r.CheckExecutionGoal(ctx, execution, task); err != nil {
 			return err
 		}

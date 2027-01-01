@@ -500,7 +500,7 @@ func (s *SlackService) DeliverInstallation(ctx context.Context, a channel.Action
 	target := a.Target
 	switch a.Operation {
 	case "reply", "ack":
-		if !s.IsSendResponsesEnabled(ctx) || !slackUserTargetPattern.MatchString(o.Sender) || !slackNativeTargetPattern.MatchString(target) ||
+		if !a.IsOriginalReply() && !s.IsSendResponsesEnabled(ctx) || !slackUserTargetPattern.MatchString(o.Sender) || !slackNativeTargetPattern.MatchString(target) ||
 			a.Kind != o.TargetKind || target != o.Conversation || a.Thread == "" || a.Thread != o.Parent ||
 			a.Kind != "channel" && a.Kind != "user" || (a.Kind == "user") != strings.HasPrefix(target, "D") {
 			return channel.ErrUnavailable

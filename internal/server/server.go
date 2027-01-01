@@ -977,10 +977,18 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	channelMessageRouter := service.NewChannelMessageRouter(channelTargetRepo, settingsRepo)
 	githubSvc.SetChannelMessageRouter(channelMessageRouter)
 	channelManager := channel.NewManager(8, stores.ChannelConnections)
+	for _, repo := range []any{localStores.Tasks, localStores.ThreadInputs} {
+		if aware, ok := repo.(interface {
+			SetSteeringReplies(func(channel.Origin) (bool, bool))
+		}); ok {
+			aware.SetSteeringReplies(channelManager.AutomaticReplies)
+		}
+	}
 	channelMessageRouter.ConfigureConnections(stores.ChannelConnections, channelManager, stores.ChannelConnections.Authorize)
 	channelMessageRouter.SetIssueAutomations(automationRepo)
 	alertSvc.SetChannelMessageRouter(channelMessageRouter)
 	channelMessageRouter.SetAlertService(alertSvc)
+	channelMessageRouter.SetSteeringInputs(stores.ThreadInputs)
 	channelMessageRouter.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
 	inventory, inventoryErr := stores.ChannelConnections.Desired(persistence.WithServerMaintenance(ctx))
 	existingMail := inventoryErr != nil

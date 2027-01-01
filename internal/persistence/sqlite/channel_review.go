@@ -14,6 +14,26 @@ import (
 	"github.com/openvibely/openvibely/pkg/attachment"
 )
 
+// A task-bound reply can be requested by a different editor. Compare every
+// saved routing field independently of that editor and of credential rotations.
+// Joining tasks also invalidates outstanding reviews after deletion or a move.
+func originalReplyMatches(ctx context.Context, q sqlExecutor, a channel.Action) bool {
+	o := a.Origin
+	if !a.IsOriginalReply() || o.Assignment == 0 || o.Sender == "" || o.Conversation == "" || a.Kind != o.TargetKind || a.Target != o.Conversation || a.DiscordConversation != "" || len(a.Media) != 0 {
+		return false
+	}
+	var raw []byte
+	var saved channel.Origin
+	err := q.QueryRowContext(ctx, `SELECT c.origin FROM channel_origins c JOIN tasks t ON t.id=c.resource_id AND t.project_id=c.project_id
+		WHERE c.kind='task' AND c.resource_id=? AND c.project_id=? AND c.connection_id=? AND t.trashed_at IS NULL`, a.OriginalTaskID, o.Project, o.ConnectionID).Scan(&raw)
+	if err != nil || json.Unmarshal(raw, &saved) != nil || saved.Principal == "" || saved.Revision <= 0 {
+		return false
+	}
+	current, ok := saved.WithCurrentRevision(o)
+	want := current.OriginalReply(a.OriginalTaskID, o.Principal, a.Body)
+	return ok && want.Origin == o && want.Operation == a.Operation && want.Target == a.Target && want.Thread == a.Thread && want.Subject == a.Subject
+}
+
 func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (int64, error) {
 	o := a.Origin
 	// A failed lookup during intake or queue promotion is retryable. Only
@@ -28,6 +48,9 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	live, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
 	if err != nil || !live.Matches(o) {
 		return 0, denied(err)
+	}
+	if a.OriginalTaskID != "" && !originalReplyMatches(ctx, q, a) {
+		return 0, channel.ErrUnavailable
 	}
 	if o.Assignment == 0 {
 		return 0, nil
@@ -58,6 +81,15 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 		memberErr = err
 		return err == nil && live == m
 	}
+	d, rev, err := readRules(ctx, q, o.Project, o.Provider)
+	if err != nil {
+		return 0, err
+	}
+	// The original sender identifies the destination. It does not grant
+	// Run as authority to the editor requesting an explicit reply.
+	if a.IsOriginalReply() {
+		return rev, d.Evaluate(a, verify)
+	}
 	if o.Provider == "email" && ref == "channel_mailboxes" {
 		if !channel.ValidAddress(a.Target) || o.Sender != "" && (!o.EmailVerified && o.Principal != models.BootstrapUserID || !verify("inbound.sender", channel.Member{ID: o.Sender})) {
 			return 0, denied(memberErr)
@@ -73,10 +105,6 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 		if valid, err := lookupXSender(ctx, q, o, o.Sender, o.Principal); err != nil || !valid {
 			return 0, denied(err)
 		}
-	}
-	d, rev, err := readRules(ctx, q, o.Project, o.Provider)
-	if err != nil {
-		return 0, err
 	}
 	if o.Provider == "email" && o.EmailVerified && o.Sender != "" && d.EmailActor(o.ConnectionID, o.Sender) != o.Principal {
 		return 0, channel.ErrEmailSenderDenied
@@ -142,7 +170,7 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 	if a.Origin.Provider == "email" && a.Origin.Sender != "" && !s.emailAuthOff && !a.Origin.EmailVerified {
 		return channel.ErrUnavailable
 	}
-	if channel.IsBot(a.Origin.Provider) && a.Origin.Assignment != 0 && a.Origin.Sender != "" && managedBotOrigin(ctx, s.db, a.Origin) {
+	if !a.IsOriginalReply() && channel.IsBot(a.Origin.Provider) && a.Origin.Assignment != 0 && a.Origin.Sender != "" && managedBotOrigin(ctx, s.db, a.Origin) {
 		if _, err := s.BotActor(ctx, a.Origin); err != nil {
 			if a.Operation == "ingest" {
 				return err

@@ -25,7 +25,7 @@ func (v XOptions) Allows(a Action) bool {
 	case "ingest":
 		return v.Intake && has("tweet.read")
 	case "reply":
-		return v.Intake && v.Responses && v.WrittenApproval && has("tweet.write") && slices.Contains(v.ReplyOptIn, a.Origin.Sender)
+		return v.Intake && (v.Responses || a.IsOriginalReply()) && v.WrittenApproval && has("tweet.write") && slices.Contains(v.ReplyOptIn, a.Origin.Sender)
 	case "send":
 		if a.Kind == "user" {
 			return has("dm.read") && has("dm.write") && slices.Contains(v.DMOptIn, a.Target)

@@ -27,6 +27,7 @@ import (
 	"github.com/openvibely/openvibely/pkg/agenttools"
 	"github.com/openvibely/openvibely/pkg/attachment"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 	"github.com/openvibely/openvibely/pkg/executionenv"
 	"github.com/openvibely/openvibely/pkg/managedcontext"
 	"github.com/openvibely/openvibely/pkg/toolschema"
@@ -248,6 +249,8 @@ func (c *Client) Send(ctx context.Context, prompt string, opts *Options) (*Respo
 		contents = managedcontext.Ensure(ctx, contents, readContent, makeUserText)
 		currentTranscript = attachmentcontext.SeedReplay(ctx, contents, currentTranscript, readContent, makeUserText)
 		contents = attachmentcontext.Ensure(ctx, contents, readContent, makeUserText)
+		currentTranscript = channelcontext.SeedReplay(ctx, contents, currentTranscript, readContent, makeUserText)
+		contents = channelcontext.Ensure(ctx, contents, readContent, makeUserText)
 		if len(currentTranscript) != beforeContext {
 			exchange.ReplaceTail(environmentCount+max(0, beforeContext-1), currentTranscript[max(0, beforeContext-1):]...)
 		}

@@ -555,6 +555,10 @@ func (c *Client) Send(ctx context.Context, prompt string, opts *SendOptions) (*R
 	if opts.EnvironmentWorkDir != "" {
 		inputItems = ensureExecutionEnvironment(inputItems, opts.EnvironmentWorkDir)
 	}
+	if update := channelHistoryUpdate(ctx, inputItems); len(update) > 0 {
+		last := len(c.History) - 1
+		c.History = append(c.History[:last], update[0], c.History[last])
+	}
 	inputItems = ensureAttachmentContext(ctx, inputItems)
 	payload := map[string]any{
 		"prompt_cache_key": c.sessionID,

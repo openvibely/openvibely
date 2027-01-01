@@ -122,7 +122,7 @@ func (m *mailboxRuntime) Send(ctx context.Context, a channel.Action) channel.Res
 		}
 		return mailboxDeliveryResult(m.base.sendMail(ctx, m.cfg, a.Target, defaultOutboundEmailSubject(a.Subject), a.Body, "", "", ""))
 	case "reply":
-		if !m.AutomaticRepliesEnabled() || o.Sender != a.Target || o.Parent != a.Thread || !strings.HasPrefix(o.EmailSession, "mail:"+m.c.ID+":") {
+		if !a.IsOriginalReply() && !m.AutomaticRepliesEnabled() || o.Sender != a.Target || o.Parent != a.Thread || !strings.HasPrefix(o.EmailSession, "mail:"+m.c.ID+":") {
 			return channel.Result{Blocked: true}
 		}
 		return mailboxDeliveryResult(m.base.sendReply(ctx, m.cfg, a.Target, o.EmailSubject, a.Body, o.Parent, appendEmailReference(o.EmailReferences, o.Parent), o.Project, o.EmailSession))

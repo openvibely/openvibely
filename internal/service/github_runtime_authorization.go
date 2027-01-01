@@ -6,6 +6,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
@@ -78,8 +79,13 @@ func authorizeGitHubRuntime(ctx context.Context, opts githubIssueRuntimeOptions,
 		if task == nil || task.ProjectID != projectID {
 			return ctx, authz.ErrDenied
 		}
+		if worker.llmSvc != nil && worker.llmSvc.threadInputRepo != nil {
+			if err := CheckSteeringParticipants(ctx, worker.llmSvc.threadInputRepo, executionID); err != nil {
+				return ctx, err
+			}
+		}
 		if !worker.runAuthOff && authz.VerifiedChannelOrigin(task.CreatedVia) {
-			if err := worker.runIdentities.RequireChannelTaskProvenance(ctx, task.ID); err != nil {
+			if err := worker.runIdentities.RequireChannelTaskProvenance(persistence.WithWebFollowupCheck(ctx, executionID), task.ID); err != nil {
 				return ctx, err
 			}
 		}

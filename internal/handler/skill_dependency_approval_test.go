@@ -1054,7 +1054,7 @@ func TestInstallationRestartRequeuesUndeliveredSteering(t *testing.T) {
 			task := createTask(t, h, project.ID, "interrupted continuation", func(task *models.Task) {
 				task.Category, task.Status, task.AgentID = category, models.StatusFailed, &model.ID
 			})
-			original := createExec(t, h, task.ID, model.ID, func(ex *models.Execution) { ex.Status = models.ExecFailed })
+			original := createOwnerExecution(t, h, task.ID, model.ID, func(ex *models.Execution) { ex.Status = models.ExecFailed })
 			question, err := h.chatInputRequests.create(project.ID, original.ID,
 				[]chatInputRequestQuestion{{ID: "install", Question: "Install?", Options: []chatInputRequestOption{{Label: "Install dependencies"}}}},
 				&persistence.ChatInstallationRequest{Manifest: json.RawMessage(`{"identity":{"skill":"fixture"}}`), ToolArguments: json.RawMessage(`{"handle":"fixture"}`)})

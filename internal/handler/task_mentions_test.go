@@ -43,7 +43,7 @@ func TestTaskMentionScopeAndDelivery(t *testing.T) {
 			}
 			task.Status = models.StatusRunning
 		})
-		turn := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning; exec.IsFollowup = !chat })
+		turn := createOwnerExecution(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning; exec.IsFollowup = !chat })
 		routes := []string{"/tasks/" + task.ID + "/thread", "/tasks/" + task.ID + "/thread/steer"}
 		if chat {
 			routes = []string{"/chat/send?project_id=" + project.ID, "/chat/steer?project_id=" + project.ID}

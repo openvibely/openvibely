@@ -79,7 +79,12 @@ func TestMessageAuthorsDirectFollowupAndSteering(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, original))
 	require.Empty(t, original.AuthorName)
 	steering := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: "default", TaskID: task.ID, Content: "steer", ExpectedTurnID: original.ID, InputMode: models.ThreadInputModeSteering, InputStatus: models.ThreadInputPending}
-	require.NoError(t, NewThreadInputRepo(db).CreateSteeringForActiveExecution(sender, steering, original.ID))
+	require.ErrorIs(t, NewThreadInputRepo(db).CreateSteeringForActiveExecution(sender, steering, original.ID), persistence.ErrProjectDenied)
+	// An author can steer a bound turn without guessing the legacy run identity.
+	bound := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: task.Prompt}
+	require.NoError(t, repo.Create(sender, bound))
+	steering.ExpectedTurnID = bound.ID
+	require.NoError(t, NewThreadInputRepo(db).CreateSteeringForActiveExecution(sender, steering, bound.ID))
 	loadedInput, err := NewThreadInputRepo(db).GetByID(ctx, steering.ID)
 	require.NoError(t, err)
 	require.Equal(t, "testuser1", loadedInput.AuthorName)

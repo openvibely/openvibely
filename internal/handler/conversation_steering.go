@@ -9,6 +9,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageintegration"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service"
 )
 
 // All task-scoped conversations share steering; the category selects the active
@@ -58,6 +59,11 @@ func (h *Handler) saveSteering(ctx context.Context, input *models.ThreadInput, a
 		return h.threadInputRepo.CreateSteeringForActiveExecution(ctx, input, active.ID)
 	}
 	defer done()
+	// Page provenance needs a temporary queued row. Reject denied steering
+	// before staging it, in addition to the transaction check on conversion.
+	if err := service.CheckSteeringAccess(ctx, h.threadInputRepo, active.ID); err != nil {
+		return err
+	}
 	if input.AttachmentSessionID != "" && !isValidPendingAttachmentSessionID(input.AttachmentSessionID) {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid attachment session ID")
 	}

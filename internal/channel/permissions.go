@@ -326,7 +326,10 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 	if (a.Operation == "reply" || a.Operation == "ack") && (o.Sender == "" || a.Kind != o.TargetKind || a.Target != o.Conversation || a.Thread != o.Parent) {
 		return ErrUnavailable
 	}
-	if a.Operation == "ingest" || o.Sender != "" {
+	// An explicit reply uses the task as an address. The store verifies the
+	// immutable route. The current sender needs outbound access, independent
+	// of the original inbound sender's Run as assignment.
+	if a.Operation == "ingest" || o.Sender != "" && !a.IsOriginalReply() {
 		kind, target := o.TargetKind, o.AdmissionTarget
 		if target == "" {
 			target = o.Conversation
@@ -380,7 +383,11 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 				ask = true
 			}
 		}
-		if !gate("actions."+a.Operation, "") || !gate("outbound."+kind, destination) || kind == "user" && !gate("actions.dm", "") {
+		operation := a.Operation
+		if a.IsOriginalReply() {
+			operation = "send"
+		}
+		if !gate("actions."+operation, "") || !gate("outbound."+kind, destination) || kind == "user" && !gate("actions.dm", "") {
 			return ErrUnavailable
 		}
 	}

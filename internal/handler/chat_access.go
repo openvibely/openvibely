@@ -15,7 +15,7 @@ func (h *Handler) authorizeChatResource(c echo.Context) error {
 	permission := authz.View
 	switch path {
 	case "/chat", "/chat/output/:id", "/chat/composer-action", "/chat/pending-inputs", "/chat/attachments/:id/download":
-	case "/chat/send", "/chat/stop", "/chat/steer", "/chat/attachments", "/chat/attachments/:id", "/chat/history":
+	case "/chat/send", "/chat/stop", "/chat/steer", "/chat/steering-access", "/chat/attachments", "/chat/attachments/:id", "/chat/history":
 		permission = authz.Edit
 	case "/conversation/model-settings":
 		if method != http.MethodGet && method != http.MethodHead {

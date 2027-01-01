@@ -571,7 +571,7 @@ func TestQueuedSteerEmailSession(t *testing.T) {
 						TaskID: task.ID, EmailFrom: "alice@example.com", EmailSessionKey: session,
 					}))
 				}
-				return createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+				return createOwnerExecution(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
 			}
 			finish := func(exec *models.Execution) {
 				require.NoError(t, h.execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "done", "", 0, 0))
@@ -648,7 +648,7 @@ func TestTaskSteeringQueuesAfterFinalInputCheck(t *testing.T) {
 		task.AgentID = &agent.ID
 		task.GitAutoAction = models.GitCreatePR
 	})
-	run := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) {
+	run := createOwnerExecution(t, h, task.ID, agent.ID, func(exec *models.Execution) {
 		exec.Status = models.ExecRunning
 		exec.IsFollowup = true
 	})

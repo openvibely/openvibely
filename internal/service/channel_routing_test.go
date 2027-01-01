@@ -526,7 +526,9 @@ func TestChannelManagedIsolationAndReplay(t *testing.T) {
 		cursor, _, err := s.Checkpoint(ctx, id)
 		require.NoError(t, err)
 		require.Equal(t, "cursor"+id, cursor)
+		require.NoError(t, env.Executions.Create(ctx, &models.Execution{ID: "execution" + id, TaskID: task.ID, Status: models.ExecCompleted}))
 		require.True(t, r.ForWork(task.ID, "execution"+id).HandleReply(ctx, task, ChannelReplyContext{}, "answer", ""))
+		require.Len(t, writes, 1)
 		reply := <-writes
 		require.Equal(t, id, reply.Origin.ConnectionID)
 		require.Equal(t, "post", reply.Thread)

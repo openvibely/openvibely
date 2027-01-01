@@ -24,7 +24,7 @@ func TestCodexSteeringInitialInputAndFailureRecovery(t *testing.T) {
 	task := createTask(t, h, project.ID, "steering", func(task *models.Task) {
 		task.Category, task.Status, task.AgentID = models.CategoryActive, models.StatusRunning, &agent.ID
 	})
-	execution := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+	execution := createOwnerExecution(t, h, task.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status, ex.PromptSent, ex.IsFollowup = models.ExecRunning, "original request", true
 	})
 	input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, AgentConfigID: agent.ID, ExpectedTurnID: execution.ID, Content: "new direction"}

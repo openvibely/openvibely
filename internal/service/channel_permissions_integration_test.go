@@ -163,7 +163,11 @@ func TestChannelPermissionsReviewDispatch(t *testing.T) {
 	set(map[string]string{"outbound.account": "all", "inbound.account": "all", "inbound.sender": "list", "actions.reply": "ask"})
 	o.TargetKind, o.AdmissionTarget, o.Conversation, o.Parent, o.Sender, o.Principal = "account", o.Account, "900", "901", "77", models.BootstrapUserID
 	event := channel.Event{Origin: o, Lease: lease, ID: o.Parent, Checkpoint: o.Parent, Kind: "mention", TargetKind: "account", WorkKind: "task"}
-	work := func(persistence.Tx) (string, error) { return "mention-task", nil }
+	task := &models.Task{ProjectID: p.ID, Title: "mention", Category: models.CategoryBacklog, CreatedVia: "x", Status: models.StatusPending}
+	work := func(tx persistence.Tx) (string, error) {
+		err := env.Tasks.CreateInTx(ctx, tx, task)
+		return task.ID, err
+	}
 	_, err = s.Accept(ctx, event, work)
 	require.ErrorIs(t, err, channel.ErrUnavailable)
 	changes := []channel.Changes{{Provider: "x"}}
@@ -177,14 +181,29 @@ func TestChannelPermissionsReviewDispatch(t *testing.T) {
 	ok, err := s.Accept(ctx, event, work)
 	require.NoError(t, err)
 	require.True(t, ok)
+	for _, id := range []string{"denied-destination", "approved-reply", "revoked-sender"} {
+		require.NoError(t, env.Executions.Create(ctx, &models.Execution{ID: id, TaskID: task.ID, Status: models.ExecCompleted}))
+	}
 	automatic := func(run string) {
 		t.Helper()
-		bound := r.ForWork("mention-task", run)
+		bound := r.ForWork(task.ID, run)
 		require.True(t, bound.HandleReply(ctx, &models.Task{ProjectID: p.ID}, ChannelReplyContext{Source: "x", ConnectionID: id}, run, ""))
 	}
 	automatic("denied-destination")
 	pending(0)
 	set(map[string]string{"outbound.public": "all"})
+	require.Contains(t, r.ForWork(task.ID, "approved-reply").ChannelContext(ctx, p.ID), `"automatic_reply":true`)
+	for _, problem := range []string{"", "failed", "cancelled"} {
+		manual := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, IsFollowup: true}
+		require.NoError(t, env.Executions.Create(ctx, manual))
+		bound := r.ForWork(task.ID, manual.ID)
+		require.Contains(t, bound.ChannelContext(ctx, p.ID), `"execution_source":"web"`)
+		require.Contains(t, bound.ChannelContext(ctx, p.ID), `"automatic_reply":false`)
+		require.True(t, bound.HandleReply(ctx, task, ChannelReplyContext{}, "internal", problem))
+		_, lookupErr := env.Fixtures.ChannelDeliveryState(ctx, "reply:"+manual.ID)
+		require.Error(t, lookupErr)
+		pending(0)
+	}
 	automatic("approved-reply")
 	alert := pending(1)
 	_, err = r.ReviewChannelAction(ctx, other.ID, alert, "approved")

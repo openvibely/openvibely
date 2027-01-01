@@ -3037,6 +3037,9 @@ func (ws *WorktreeService) ReconcileGoalAutoMerge(ctx context.Context, taskID st
 }
 
 func (ws *WorktreeService) validateAutomaticMerge(ctx context.Context, taskID string, project *models.Project, repoDir string, trigger automaticMergeTrigger, task *models.Task) error {
+	if err := ws.checkGitParticipants(ctx, trigger.executionID); err != nil {
+		return err
+	}
 	fresh, err := ws.taskRepo.GetByID(ctx, taskID)
 	if err != nil || fresh == nil {
 		return fmt.Errorf("%w: task could not be refreshed", ErrMergeEligibilityChanged)

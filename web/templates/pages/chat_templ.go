@@ -757,6 +757,7 @@ func ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, curr
 			ActiveTurnID:           chatActiveTurnID(chatHistory),
 			StopEndpoint:           "/chat/stop?project_id=" + currentProjectID,
 			SteerEndpoint:          "/chat/steer?project_id=" + currentProjectID,
+			SteeringAccessEndpoint: "/chat/steering-access?project_id=" + currentProjectID,
 			PendingInputs:          pendingInputs,
 			QueuedSteerEndpointFor: components.ChatQueuedSteerEndpoint,
 		}).Render(ctx, templ_7745c5c3_Buffer)
@@ -816,7 +817,7 @@ func ChatModelInfo(info string) templ.Component {
 			var templ_7745c5c3_Var33 string
 			templ_7745c5c3_Var33, templ_7745c5c3_Err = templ.JoinStringErrs(info)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat.templ`, Line: 1737, Col: 9}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat.templ`, Line: 1738, Col: 9}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var33))
 			if templ_7745c5c3_Err != nil {
@@ -899,7 +900,7 @@ func SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mod
 		var templ_7745c5c3_Var37 string
 		templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(sharedID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat.templ`, Line: 1750, Col: 131}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat.templ`, Line: 1751, Col: 131}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
 		if templ_7745c5c3_Err != nil {
@@ -932,7 +933,7 @@ func SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mod
 		var templ_7745c5c3_Var38 string
 		templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(newTaskDestinationValue(&models.Project{ID: sharedID})).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat.templ`, Line: 1761, Col: 109}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/chat.templ`, Line: 1762, Col: 109}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var38)
 		if templ_7745c5c3_Err != nil {

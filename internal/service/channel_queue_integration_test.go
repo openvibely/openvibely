@@ -456,7 +456,7 @@ func TestChannelQueuePinnedDelivery(t *testing.T) {
 			state("reply:run", "sent")
 			require.Len(t, writes, 1)
 			a := <-writes
-			require.Equal(t, channel.Action{Origin: o, Operation: "reply", Target: tc.conversation, Thread: tc.parent, Kind: tc.kind, Body: "original body"}, a)
+			require.Equal(t, channel.Action{ExecutionID: "run", Origin: o, Operation: "reply", Target: tc.conversation, Thread: tc.parent, Kind: tc.kind, Body: "original body"}, a)
 			ref := tc.provider + ":" + tc.target + ":" + tc.thread
 			if tc.provider == "discord" {
 				ref = "discord:channel:" + tc.target + ":" + tc.thread

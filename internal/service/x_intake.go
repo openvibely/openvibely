@@ -487,3 +487,5 @@ func (x *XAccounts) InputTools(ctx context.Context, task string, in models.Threa
 	svc := x.adapter(g.C, channel.Event{Origin: o})
 	return svc.RuntimeTools(task, o.Project, o.Account, o.Sender, o.Conversation, o.Parent, in.XUsername), true
 }
+
+func (r *xRuntime) AutomaticRepliesEnabled() bool { return r.opts.Responses }

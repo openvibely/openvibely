@@ -152,6 +152,9 @@ func (h *Handler) steerOrSendQueuedInput(
 		} else {
 			var steering *models.ThreadInput
 			steering, err = h.threadInputRepo.ConvertQueuedToSteering(ctx, input.ID, active.ID, expectedTurnID)
+			if errors.Is(err, persistence.ErrProjectDenied) {
+				return nil, steeringForbidden()
+			}
 			if err == nil && steering != nil {
 				return steering, nil
 			}
