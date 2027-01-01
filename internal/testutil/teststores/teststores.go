@@ -67,6 +67,25 @@ type Env struct {
 	persistence.Stores
 }
 
+// GitHubChannelStore exposes the credential operations used by channel fixtures.
+type GitHubChannelStore interface {
+	persistence.ChannelStore
+	SaveGitHubCredential(context.Context, persistence.GitHubCredential) error
+	GitHubCredential(context.Context, string) (persistence.GitHubCredential, error)
+}
+
+func (e *Env) GitHubChannels() GitHubChannelStore {
+	return e.ChannelConnections.(GitHubChannelStore)
+}
+
+func (e *Env) RequireGitHubCredentialMissing(t testing.TB, ctx context.Context, id string) {
+	t.Helper()
+	_, err := e.GitHubChannels().GitHubCredential(ctx, id)
+	if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected missing GitHub credential %q, got %v", id, err)
+	}
+}
+
 // ObserveSettingsReads installs backend request/acquisition observers for settings reads.
 func (e *Env) ObserveSettingsReads(requested, acquired func()) {
 	e.observeSettingsReads(requested, acquired)

@@ -198,7 +198,10 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
    const m=messages(), paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
    for(let page=0;page<4;page++){
     m.dispatchEvent(new WheelEvent('wheel',{deltaY:-200,bubbles:true}));
-    m.scrollTop=50;await window.renderVisibleChatRows(m);await paint();
+    // Deliver the simulated wheel's scroll before virtual rendering can outlast
+    // the scroll tracker's input window and leave the workspace following the bottom.
+    m.scrollTop=50;m.dispatchEvent(new Event('scroll'));
+    await window.renderVisibleChatRows(m);await paint();
     m.scrollTop=8;
     const anchor=m.querySelector(':scope > [data-execution-pair]'), before=anchor.getBoundingClientRect().top;
     const count=m.querySelectorAll(':scope > [data-execution-pair]').length;

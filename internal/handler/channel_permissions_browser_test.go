@@ -14,7 +14,6 @@ import (
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
-	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
@@ -106,7 +105,7 @@ func TestBrowserFunctional_GitHubPermissionSenderBrowser(t *testing.T) {
 	router.OpenNative(nil, gh, "")
 	h.SetChannelMessageRouter(router)
 	c := channel.Connection{ID: "review", Provider: "github", OwnerKind: "user", OwnerID: actor.UserID, Scope: "github.com", Account: "pat:review", DisplayName: "Review", Enabled: true, Config: fmt.Sprintf(`{"API":%q,"Named":1}`, api.URL)}
-	require.NoError(t, db.(*sqlite.ChannelStore).SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: c, Secret: "synthetic"}))
+	require.NoError(t, env.GitHubChannels().SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: c, Secret: "synthetic"}))
 	require.NoError(t, db.Assign(ctx, p.ID, c.ID, true, true, 0))
 	checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
  const add=async name=>{
