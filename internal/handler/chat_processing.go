@@ -1992,6 +1992,19 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 	h.startQueuedChatInput(ctx, *queued)
 }
 
+func (h *Handler) rejectUnauthorizedQueuedChat(ctx context.Context, input models.ThreadInput, cause error) error {
+	// Project access is checked before the claim, channel access inside it.
+	// Only a confirmed denial should discard a pending message.
+	if !deniedRun(cause) || !h.cancelUnstartableQueuedInput(persistence.WithServerMaintenance(ctx), input) {
+		return cause
+	}
+	if input.ProjectID != models.AllProjectsID {
+		// Restore the next sender independently and recheck that Chat is idle.
+		h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: input.ProjectID}, "")
+	}
+	return cause
+}
+
 func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadInput) error {
 	if h.projectAccessSvc != nil {
 		// Verify the queued sender before loading history or any provider context.
@@ -2010,14 +2023,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 			err = h.projectAccessSvc.ChatResourceAllowed(restored, "input", input.ID)
 		}
 		if err != nil {
-			if deniedRun(err) && h.cancelUnstartableQueuedInput(persistence.WithServerMaintenance(ctx), input) {
-				// Shared chats can have a different sender next. Let the dispatcher
-				// restore that sender and recheck whether the chat is still idle.
-				if input.ProjectID != models.AllProjectsID {
-					h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: input.ProjectID}, "")
-				}
-			}
-			return err
+			return h.rejectUnauthorizedQueuedChat(ctx, input, err)
 		}
 		ctx = restored
 	}
@@ -2105,7 +2111,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 		if err != persistence.ErrInputNotPending {
 			applog.Infof("[handler] startQueuedChatInput input=%s claim error: %v", input.ID, err)
 		}
-		return err
+		return h.rejectUnauthorizedQueuedChat(ctx, input, err)
 	}
 
 	input.Content = exec.PromptSent

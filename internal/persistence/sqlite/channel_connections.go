@@ -228,11 +228,16 @@ func (s *ChannelStore) Bind(ctx context.Context, project, id, kind, native strin
 func (s *ChannelStore) Resolve(ctx context.Context, project, provider, id string) (channel.Origin, error) {
 	return resolveChannel(ctx, s.db, project, provider, id)
 }
+
+func isChatProvider(provider string) bool {
+	return channel.IsBot(provider) || provider == "email" || provider == "x"
+}
+
 func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id string) (channel.Origin, error) {
 	o := channel.Origin{Project: project, Provider: provider}
 	var org string
 	if err := q.QueryRowContext(ctx, `SELECT org_id FROM project_organizations WHERE project_id=? AND `+accessibleProjectPredicate(ctx, "project_id", false), project).Scan(&org); err != nil {
-		if channel.IsBot(provider) && err != sql.ErrNoRows {
+		if err != sql.ErrNoRows && isChatProvider(provider) {
 			return channel.Origin{}, err
 		}
 		return channel.Origin{}, channel.ErrUnavailable
