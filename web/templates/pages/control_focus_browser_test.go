@@ -79,6 +79,7 @@ func TestBrowserFunctional_NeutralControlFocus(t *testing.T) {
      const controls=Array.from(document.querySelectorAll(selectors.join(','))).filter(e=>e.getClientRects().length&&!e.disabled);
      if(controls.length<8)return 'missing controls';
      return controls.map(e=>{e.focus();const s=getComputedStyle(e);if(document.activeElement!==e||!e.matches(':focus-visible'))return e.outerHTML+' not keyboard focused';
+      if(e.matches('#task-resource-selector-button[data-breadcrumb-selector-button]'))return s.outlineStyle==='none'?'':e.outerHTML+' '+s.outline;
       if(e.matches('.kanban-search-toggle,.kanban-search-clear'))return s.boxShadow.includes(neutral)&&s.boxShadow.includes('1px')?'':e.outerHTML+' '+s.boxShadow;
       return s.outlineWidth==='1px'&&s.outlineStyle==='solid'&&s.outlineColor===neutral?'':e.outerHTML+' '+s.outline;
      }).filter(Boolean).join('\n');
