@@ -237,18 +237,12 @@ var (
 
 // Build the candidate separately from the stored configuration. Never use
 // the old secret on a submitted host, including during Test or Enable.
-func (n *NativeAccounts) mailboxChange(c channel.Connection, sealed []byte, op NativeChange) (EmailRuntimeConfig, bool, bool, error) {
+func mailboxChange(cfg EmailRuntimeConfig, op NativeChange) (EmailRuntimeConfig, bool, bool, error) {
 	input := op.Email
-	cfg := EmailRuntimeConfig{Address: strings.ToLower(strings.TrimSpace(input.Address)), PollInterval: 15 * time.Second, SendResponses: true}
-	if c.Revision > 0 {
-		var err error
-		cfg, err = n.decrypt(c, sealed)
-		if err != nil {
-			return EmailRuntimeConfig{}, false, false, err
-		}
-		if input.Address != "" && strings.ToLower(strings.TrimSpace(input.Address)) != cfg.Address {
-			return EmailRuntimeConfig{}, false, false, channel.ErrUnavailable
-		}
+	if op.Revision == 0 {
+		cfg = EmailRuntimeConfig{Address: strings.ToLower(strings.TrimSpace(input.Address)), PollInterval: 15 * time.Second, SendResponses: true}
+	} else if input.Address != "" && strings.ToLower(strings.TrimSpace(input.Address)) != cfg.Address {
+		return EmailRuntimeConfig{}, false, false, channel.ErrUnavailable
 	}
 	old := cfg
 	if input.IMAPHost != "" || input.SMTPHost != "" || input.IMAPPort != 0 || input.SMTPPort != 0 || input.Provider != "" {
@@ -263,7 +257,7 @@ func (n *NativeAccounts) mailboxChange(c channel.Connection, sealed []byte, op N
 	if cfg.PollInterval < 5*time.Second || cfg.PollInterval%time.Second != 0 {
 		return EmailRuntimeConfig{}, false, false, ErrMailboxInterval
 	}
-	if op.EmailIntakePresent || c.Revision == 0 {
+	if op.EmailIntakePresent || op.Revision == 0 {
 		cfg.SkipAttachments = input.SkipAttachments
 		cfg.MarkExistingSeenOnStart = input.MarkExistingSeenOnStart
 	}
@@ -279,10 +273,10 @@ func (n *NativeAccounts) mailboxChange(c channel.Connection, sealed []byte, op N
 	if !channel.ValidAddress(cfg.Address) || !cfg.Configured() || strings.ContainsAny(cfg.IMAPHost+cfg.SMTPHost, " /\\@\r\n\t:") || cfg.IMAPPort < 1 || cfg.IMAPPort > 65535 || cfg.SMTPPort < 1 || cfg.SMTPPort > 65535 {
 		return EmailRuntimeConfig{}, false, false, channel.ErrUnavailable
 	}
-	reset := c.Revision > 0 && (old.IMAPHost != cfg.IMAPHost || old.IMAPPort != cfg.IMAPPort)
+	reset := op.Revision > 0 && (old.IMAPHost != cfg.IMAPHost || old.IMAPPort != cfg.IMAPPort)
 	if reset {
 		cfg.InboxGeneration = ":" + persistence.NewID() + ":"
 	}
-	verify := c.Revision == 0 || reset || old.SMTPHost != cfg.SMTPHost || old.SMTPPort != cfg.SMTPPort || old.Provider != cfg.Provider || password != "" || op.Operation == "test" || op.Operation == "enable"
+	verify := op.Revision == 0 || reset || old.SMTPHost != cfg.SMTPHost || old.SMTPPort != cfg.SMTPPort || old.Provider != cfg.Provider || password != "" || op.Operation == "test" || op.Operation == "enable"
 	return cfg, reset, verify, nil
 }

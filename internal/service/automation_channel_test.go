@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -317,6 +319,33 @@ func TestPublicationFromOutboundPermissions(t *testing.T) {
 	require.Equal(t, []string{"team@example.org|Report|copy"}, mock.calls)
 }
 
+func prepareConnectionPublication(t *testing.T, h automationSaveHarness, ctx, owner context.Context, mode, thread string) (*AlertService, context.Context, string) {
+	t.Helper()
+	project := h.project.ID
+	targets, err := h.stores.ChannelTargets.ListByProject(owner, project)
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+	candidate := automationfixture.Publication()
+	config := publicationTargetForTask(candidate, "draft").Config
+	config["destination_mode"] = mode
+	if mode == "fixed" {
+		config["destination"] = targets[0].ID
+		if thread != "" {
+			config["thread_id"] = thread
+		}
+	} else {
+		delete(config, "destination")
+	}
+	saved, err := h.compiler.Save(owner, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: candidate})
+	require.NoError(t, err)
+	d := saved.Definition
+	binding := models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, "draft").ID}
+	source := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding}})
+	task := automationResourceID(t, d, "draft", "task")
+	return NewAlertService(h.stores.Alerts, nil), source, task
+}
+
 func TestPublicationBotRename(t *testing.T) {
 	for _, tc := range []struct{ provider, kind, id, thread string }{
 		{"slack", "channel", "C12345678", "1734567890.123456"},
@@ -363,29 +392,12 @@ func TestPublicationBotRename(t *testing.T) {
 				}
 				require.NoError(t, store.RecordMember(owner, origin, field, channel.Member{ID: member}, false))
 				nativePolicy(t, owner, store, project, tc.provider, nativeMode("actions.send", "ask"), nativeMode(field, "list"), nativeList(op.ID, field, member))
-				targets, err := h.stores.ChannelTargets.ListByProject(owner, project)
-				require.NoError(t, err)
-				require.Len(t, targets, 1)
-				h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
-				candidate := automationfixture.Publication()
-				config := publicationTargetForTask(candidate, "draft").Config
-				config["destination_mode"] = mode
-				if mode == "fixed" {
-					config["destination"] = targets[0].ID
-					if tc.kind == "channel" {
-						config["thread_id"] = tc.thread
-					}
-				} else {
-					delete(config, "destination")
+				thread := ""
+				if tc.kind == "channel" {
+					thread = tc.thread
 				}
-				saved, err := h.compiler.Save(owner, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: candidate})
-				require.NoError(t, err)
-				d := saved.Definition
-				binding := models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, "draft").ID}
-				source := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding}})
-				svc := NewAlertService(h.stores.Alerts, nil)
+				svc, source, task := prepareConnectionPublication(t, h, ctx, owner, mode, thread)
 				svc.SetChannelMessageRouter(r)
-				task := automationResourceID(t, d, "draft", "task")
 				draft := func(body string) *models.Alert {
 					t.Helper()
 					a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: body, Metadata: map[string]any{"connection_id": op.ID, "platform": tc.provider, "target_kind": tc.kind, "target_id": tc.id, "thread_id": tc.thread}})
@@ -431,6 +443,112 @@ func TestPublicationBotRename(t *testing.T) {
 				op.Assignment.Active = false
 				require.NoError(t, r.ManageNative(owner, project, op))
 				require.ErrorContains(t, approve(a), "publication changed")
+			})
+		}
+	}
+}
+
+func TestPublicationConnectionSave(t *testing.T) {
+	for _, tc := range []struct{ provider, kind, target string }{
+		{"slack", "channel", "C12345678"},
+		{"email", "email", "team@example.org"},
+	} {
+		for _, mode := range []string{"fixed", "matching"} {
+			t.Run(tc.provider+"/"+mode, func(t *testing.T) {
+				h := newAutomationSaveStoreHarness(t, "Save publishing account")
+				project, store := h.project.ID, h.stores.ChannelConnections
+				ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+				owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+				r := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+				m := channel.NewManager(1, store)
+				defer m.Shutdown(ctx)
+				r.ConfigureConnections(store, m, store.Authorize)
+				r.SetProjectAuthorization(NewProjectAccessService(h.stores.ProjectAccess), false)
+				mail := &EmailService{connectIMAP: func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) {
+					return newFakeEmailIMAPClient(), nil
+				}, verifySMTP: func(context.Context, EmailRuntimeConfig) error { return nil }}
+				// Exercise Save and approval without starting background mailbox polling.
+				mail.SetStartGate(func() bool { return false })
+				r.OpenNative(mail, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+				team, scopes := "Acme", "chat:write,channels:read"
+				slack := &SlackService{httpClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					require.Equal(t, "/api/auth.test", req.URL.Path)
+					body := `{"ok":true,"team":"` + team + `","team_id":"T1","user":"helper","user_id":"U9","bot_id":"B9"}`
+					resp := &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}
+					resp.Header.Set("X-OAuth-Scopes", scopes)
+					return resp, nil
+				})}}
+				r.OpenBots(slack, nil, nil)
+				op := NativeChange{Global: true, Provider: tc.provider, Operation: "save"}
+				thread := ""
+				if tc.provider == "slack" {
+					op.Installation = "Engineering"
+					op.BotValues = map[string]string{SlackSettingBotTokenSource: SlackBotTokenSourceManual, SlackSettingBotTokenOverride: "a"}
+					thread = "1734567890.123456"
+				} else {
+					op.Email = EmailRuntimeConfig{Provider: "custom", Address: "bot@example.org", Password: "original", IMAPHost: "imap.example.org", SMTPHost: "smtp.example.org", IMAPPort: 993, SMTPPort: 587, PollInterval: 15 * time.Second}
+				}
+				save := func() {
+					t.Helper()
+					require.NoError(t, r.ManageNative(owner, project, op))
+				}
+				save()
+				account := func() NativeAccount { return r.NativeAccounts(owner, models.AllProjectsID)[0] }
+				c := account().Connection
+				op.ID, op.Revision = c.ID, c.Revision
+				require.NoError(t, store.Assign(owner, project, c.ID, true, false, 0))
+				field := "outbound." + tc.kind
+				if tc.provider == "slack" {
+					origin, err := store.Resolve(owner, project, tc.provider, c.ID)
+					require.NoError(t, err)
+					require.NoError(t, store.RecordMember(owner, origin, field, channel.Member{ID: tc.target}, false))
+				}
+				nativePolicy(t, owner, store, project, tc.provider, nativeMode("actions.send", "allow"), nativeList(c.ID, field, tc.target))
+				svc, source, task := prepareConnectionPublication(t, h, ctx, owner, mode, thread)
+				check := func(body string, preserve bool) {
+					t.Helper()
+					a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: body, Metadata: map[string]any{"connection_id": c.ID, "platform": tc.provider, "target_kind": tc.kind, "target_id": tc.target, "thread_id": thread}})
+					require.NoError(t, err)
+					require.NotNil(t, a.Publication)
+					save()
+					err = svc.ReviewPublication(owner, project, a.ID, a.Publication.Revision, "approve", "", "")
+					if preserve {
+						require.NoError(t, err)
+						require.Equal(t, op.Revision, account().Connection.Revision)
+					} else {
+						require.ErrorContains(t, err, "publication changed")
+						op.Revision++
+					}
+				}
+				if tc.provider == "slack" {
+					delete(op.BotValues, SlackSettingBotTokenOverride)
+					team = "New Workspace"
+					check("Workspace renamed", true)
+					require.Equal(t, team, account().Bot.Team)
+					scopes = "channels:read, chat:write"
+					check("Scopes reordered", true)
+					scopes = "channels:read"
+					check("Permission removed", false)
+				} else {
+					op.Email.Address, op.Email.Password = "", ""
+					op.EmailIntakePresent = true
+					enabled := true
+					op.EmailSendResponses = &enabled
+					check("Mailbox unchanged", true)
+					op.Email.Password = "new credential"
+					check("Password replaced", false)
+					op.Email.Password = ""
+					op.Email.PollInterval = 30 * time.Second
+					check("Polling changed", false)
+					op.Email.SMTPPort = 465
+					check("SMTP port changed", false)
+					op.Global = false
+					assignment, err := store.Assignment(owner, project, c.ID)
+					require.NoError(t, err)
+					op.Assignment = assignment
+					op.Assignment.Active = false
+					check("Project access revoked", false)
+				}
 			})
 		}
 	}
