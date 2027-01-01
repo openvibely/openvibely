@@ -557,7 +557,7 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 		checkTabWidth()
 
 		b.evaluate(`selectOpenVibelyDisplay('chrome','new'); 'selected'`)
-		b.waitFor("new frame applies 48px bar, 52px rail, 7px gap, 1px faded tab divider", `(()=>{
+		b.waitFor("new frame applies desktop tab spacing, 52px rail, 7px gap, 1px faded tab divider", `(()=>{
 			const bar = document.getElementById('desktop-project-titlebar');
 			const rail = document.getElementById('sidebar');
 			const activeTab = document.querySelector('.desktop-project-tab[data-selected="true"]');
@@ -568,6 +568,8 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 				pref: openVibelyDisplay.get('chrome'),
 				stored: localStorage.getItem('openvibely.chromeStyle'),
 				barH: Math.round(bar.getBoundingClientRect().height),
+				above: activeTab.getBoundingClientRect().top - bar.getBoundingClientRect().top,
+				below: bar.getBoundingClientRect().bottom - activeTab.getBoundingClientRect().bottom,
 				railW: Math.round(rail.getBoundingClientRect().width),
 				tabH: Math.round(activeTab.getBoundingClientRect().height),
 				gap: getComputedStyle(document.documentElement).getPropertyValue('--shell-gap').trim(),
@@ -575,7 +577,7 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 				hasFade: mask.includes('linear-gradient'),
 				pressed: document.querySelector('[data-display-pref="chrome"][data-display-option="new"]').getAttribute('aria-pressed'),
 			});
-		})()`, `{"pref":"new","stored":"new","barH":48,"railW":52,"tabH":32,"gap":"7px","sepW":"1px","hasFade":true,"pressed":"true"}`)
+		})()`, `{"pref":"new","stored":"new","barH":47,"above":8,"below":7,"railW":52,"tabH":32,"gap":"7px","sepW":"1px","hasFade":true,"pressed":"true"}`)
 
 		b.evaluate(`selectOpenVibelyDisplay('tabs','attached'); 'attached'`)
 		b.waitFor("new frame applies cleanly with attached tabs", `(()=>{
@@ -626,7 +628,7 @@ func TestBrowserFunctional_AppearanceChromeStyleOption(t *testing.T) {
 
 		b.evaluate(`window.chromeReloadMarker=true; 'before reload'`)
 		b.reload()
-		b.waitFor("new frame survives reload", `String(!window.chromeReloadMarker && window.openVibelyDisplay?.get('chrome')==='new' && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===48 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===52)`, "true")
+		b.waitFor("new frame survives reload", `String(!window.chromeReloadMarker && window.openVibelyDisplay?.get('chrome')==='new' && Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height)===47 && Math.round(document.getElementById('sidebar').getBoundingClientRect().width)===52)`, "true")
 
 		b.evaluate(`selectOpenVibelyDisplay('chrome','current'); 'reset'`)
 		b.reload()
