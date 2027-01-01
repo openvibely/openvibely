@@ -148,10 +148,10 @@ type ChannelTargetListPage struct {
 }
 
 type SendMessageResult struct {
-	partial      bool   // Error contains a local multipart report safe to display on publication alerts.
-	DeliveryID   string `json:"delivery_id,omitempty"`
-	Queued       bool   `json:"queued,omitempty"`
-	ConnectionID string `json:"connection_id,omitempty"`
+	deliveryReport bool   // Error contains a local delivery report safe to display on publication alerts.
+	DeliveryID     string `json:"delivery_id,omitempty"`
+	Queued         bool   `json:"queued,omitempty"`
+	ConnectionID   string `json:"connection_id,omitempty"`
 	// SafeToRetry is set only when no part of the message could have been sent.
 	// Unknown failures and partial deliveries must keep the zero value.
 	SafeToRetry bool   `json:"-"`

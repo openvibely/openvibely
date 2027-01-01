@@ -35,8 +35,14 @@ func TestChannelMultipartResume(t *testing.T) {
 			var delivered []string
 			var attempts, richCalls int
 			var timeout, keepLimiting bool
+			var rejectAt int
 			post := func(text string) (*http.Response, error) {
 				attempts++
+				if attempts == rejectAt {
+					resp := telegramTestResponse(`{"ok":false,"error_code":403,"code":50013,"message":"Missing Permissions","description":"Forbidden: bot was blocked by the user"}`)
+					resp.StatusCode, resp.Status = http.StatusForbidden, "403 Forbidden"
+					return resp, nil
+				}
 				if attempts == 2 || attempts == 4 || keepLimiting && attempts > 1 {
 					if timeout {
 						return nil, context.DeadlineExceeded
@@ -150,6 +156,18 @@ func TestChannelMultipartResume(t *testing.T) {
 			send := func() SendMessageResult {
 				return r.routeSend(ctx, "default", SendMessageRequest{Message: a.Body}, resolvedMessageTarget{Platform: provider, ConnectionID: c.ID, TargetKind: a.Kind, TargetID: a.Target, ThreadID: a.Thread})
 			}
+			rejectAt = 1
+			first := send()
+			require.Contains(t, first.Error, "Message rejected by")
+			require.True(t, first.SafeToRetry)
+			require.False(t, first.Queued)
+			require.Equal(t, 1, attempts)
+			attempts, rejectAt = 0, 2
+			rejected := send()
+			require.Contains(t, rejected.Error, "1 of 3 parts delivered. Part 2 was rejected")
+			require.False(t, rejected.Queued || rejected.SafeToRetry)
+			require.Equal(t, 2, attempts)
+			attempts, rejectAt = 0, 0
 			res := send()
 			require.True(t, res.Queued, "%+v", res)
 			require.Equal(t, 2, attempts)
@@ -217,7 +235,20 @@ func TestChannelMultipartResume(t *testing.T) {
 			require.Empty(t, store.id)
 			require.Contains(t, message(id), "1 of 3 parts confirmed. Delivery of part 2 is uncertain.")
 
-			timeout, keepLimiting = false, true
+			// Explicit rejections must remain distinct from timeouts, even after a queued retry.
+			timeout, rejectAt = false, 2
+			id = approve()
+			require.Empty(t, store.id)
+			require.Contains(t, message(id), "1 of 3 parts delivered. Part 2 was rejected")
+			rejectAt = 4
+			id = approve()
+			resume()
+			require.Contains(t, message(id), "2 of 3 parts delivered. Part 3 was rejected")
+			require.NoError(t, r.RunDeliveryPass(t.Context()))
+			require.Len(t, delivered, 2)
+			require.Equal(t, 4, attempts)
+
+			rejectAt, keepLimiting = 0, true
 			id = approve()
 			for i := 0; i < 4; i++ {
 				resume()

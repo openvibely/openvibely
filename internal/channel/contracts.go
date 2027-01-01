@@ -90,6 +90,7 @@ type Result struct {
 	MediaUploadFailed bool   `json:",omitempty"`
 	PendingFollow     bool   `json:",omitempty"`
 	Blocked           bool   // Confirmed rejection before a provider write.
+	RejectedBy        string `json:",omitempty"` // Explicit provider refusal. Separate from retry eligibility.
 	Data              []byte // Typed JSON response from a managed request.
 	MessageID         string
 	RetryAfter        time.Duration // Also used for rate-limit warnings after partial delivery.
@@ -108,6 +109,38 @@ func (r Result) Progress() DeliveryProgress {
 	return DeliveryProgress{NextPart: r.NextPart, TotalParts: r.TotalParts}
 }
 
+// RejectionMessage uses local labels only. Provider errors can contain private details.
+func (r Result) RejectionMessage() string {
+	var name string
+	switch r.RejectedBy {
+	case "email":
+		return "Email rejected by the mail server."
+	case "slack":
+		name = "Slack"
+	case "discord":
+		name = "Discord"
+	case "telegram":
+		name = "Telegram"
+	default:
+		return ""
+	}
+	if r.NextPart > 0 {
+		return fmt.Sprintf("%s delivered. Part %d was rejected by %s. Check the destination before resending.", r.Progress().confirmedCount(), r.NextPart+1, name)
+	}
+	return "Message rejected by " + name + "."
+}
+
+func (p DeliveryProgress) confirmedCount() string {
+	confirmed, total := p.NextPart, p.TotalParts
+	count := fmt.Sprintf("%d parts", confirmed)
+	if total > 0 {
+		count = fmt.Sprintf("%d of %d parts", confirmed, total)
+	} else if confirmed == 1 {
+		count = "1 part"
+	}
+	return count
+}
+
 // Report describes a multipart delivery without implying an uncertain part is safe to resend.
 func (p DeliveryProgress) Report(state string, limited bool) string {
 	confirmed, total := p.NextPart, p.TotalParts
@@ -117,12 +150,7 @@ func (p DeliveryProgress) Report(state string, limited bool) string {
 		}
 		return fmt.Sprintf("%d of %d parts delivered.", total, total)
 	}
-	count := fmt.Sprintf("%d parts", confirmed)
-	if total > 0 {
-		count = fmt.Sprintf("%d of %d parts", confirmed, total)
-	} else if confirmed == 1 {
-		count = "1 part"
-	}
+	count := p.confirmedCount()
 	switch state {
 	case "retry":
 		if limited {

@@ -368,33 +368,25 @@ func (s *TelegramService) DeliverInstallation(ctx context.Context, a channel.Act
 			return nil
 		}
 	}
+	var accepted, total int
 	if err == nil || isTelegramRichFallbackError(err) {
-		var accepted, total int
 		accepted, total, err = sender.sendLegacyChunks(ctx, chatID, thread, a.Body, a.Progress.NextPart)
 		if err == nil {
 			return nil
 		}
-		if accepted > 0 {
-			if retry, ok := telegramInstallationError(ctx, err).(channel.RetryAfter); ok {
-				return partialBotDelivery{nextPart: accepted, totalParts: total, delay: retry.Delay}
-			}
-			return partialBotDelivery{nextPart: accepted, totalParts: total}
-		}
-	}
-	var retry channel.RetryAfter
-	if errors.As(err, &retry) {
-		return retry
 	}
 	var api *tgbotapi.Error
+	status := 0
 	if errors.As(err, &api) {
-		if api.Code == http.StatusTooManyRequests {
-			return telegramInstallationError(ctx, err)
-		}
-		if api.Code >= 400 && api.Code < 500 {
-			return channel.ErrUnavailable
-		}
+		status = api.Code
 	}
-	return errors.New("telegram delivery unconfirmed")
+	if retry, ok := telegramInstallationError(ctx, err).(channel.RetryAfter); ok {
+		if accepted > 0 {
+			return partialBotDelivery{nextPart: accepted, totalParts: total, delay: retry.Delay}
+		}
+		return retry
+	}
+	return chunkedPostFailure(status, accepted, total)
 }
 
 func (s *TelegramService) installationCommand(ctx context.Context, command string) bool {

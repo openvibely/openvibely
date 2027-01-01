@@ -131,6 +131,12 @@ func TestNativeChannelMailboxes(t *testing.T) {
 	}
 	var delivered []string
 	h.svc.sendMail = func(_ context.Context, c EmailRuntimeConfig, to, subject, body, id, parent, refs string) error {
+		switch body {
+		case "rejected":
+			return &textproto.Error{Code: 550, Msg: "private recipient details"}
+		case "timeout":
+			return context.DeadlineExceeded
+		}
 		delivered = append(delivered, c.Address+"/"+to+"/"+parent+"/"+subject)
 		return nil
 	}
@@ -204,6 +210,15 @@ func TestNativeChannelMailboxes(t *testing.T) {
 	require.False(t, send(b.ID, "extra@example.com"))
 	require.True(t, send(a.ID, "extra@example.com"))
 	require.Len(t, delivered, 3)
+	for _, body := range []string{"rejected", "timeout"} {
+		result := r.Send(ctx, project, SendMessageRequest{ConnectionID: a.ID, Target: "email:" + sender, Message: body})
+		require.False(t, result.OK || result.Queued || result.SafeToRetry)
+		if body == "rejected" {
+			require.Equal(t, "Email rejected by the mail server.", result.Error)
+		} else {
+			require.NotContains(t, result.Error, "rejected")
+		}
+	}
 	sessions := map[string]bool{}
 	for _, c := range []channel.Connection{a, b} {
 		msg := EmailInboundMessage{FromAddress: sender, MessageID: "<same@example.com>", Body: "hello", Subject: "shared"}

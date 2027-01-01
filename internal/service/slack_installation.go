@@ -463,6 +463,26 @@ func (s *SlackService) validateSlackMember(ctx context.Context, field, id string
 	return channel.ErrUnavailable
 }
 
+// Only definitive post failures identify a rejection. Slack also returns
+// internal errors in successful HTTP responses without confirming delivery.
+func slackPostRejected(err error) bool {
+	var status slack.StatusCodeError
+	if errors.As(err, &status) {
+		return botPostRejected(status.Code)
+	}
+	var api slack.SlackErrorResponse
+	if errors.As(err, &api) {
+		switch api.Err {
+		case "not_in_channel", "channel_not_found", "is_archived", "missing_scope", "no_permission",
+			"restricted_action", "restricted_action_read_only_channel", "invalid_auth", "not_authed",
+			"account_inactive", "token_revoked", "token_expired", "msg_too_long", "thread_not_found",
+			"invalid_blocks", "cannot_reply_to_message", "invalid_arguments", "no_text":
+			return true
+		}
+	}
+	return false
+}
+
 func (s *SlackService) DeliverInstallation(ctx context.Context, a channel.Action) error {
 	s.mu.RLock()
 	stopped := s.ctx != nil && s.ctx.Err() != nil
@@ -512,6 +532,9 @@ func (s *SlackService) DeliverInstallation(ctx context.Context, a channel.Action
 	}
 	_, timestamp, err := i.client.PostMessageContext(ctx, target, slack.MsgOptionPostMessageParameters(slack.PostMessageParameters{ThreadTimestamp: a.Thread}), slack.MsgOptionText(a.Body, false))
 	if err != nil || timestamp == "" {
+		if slackPostRejected(err) {
+			return errBotMessageRejected
+		}
 		return slackDeliveryError(err, errors.New("Slack message delivery unconfirmed"))
 	}
 	return nil

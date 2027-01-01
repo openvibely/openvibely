@@ -651,7 +651,7 @@ func (s *ChannelStore) Finish(ctx context.Context, id, claim string, result chan
 	state := "unknown"
 	if result.OK {
 		state = "sent"
-	} else if result.Blocked && result.MessageID == "" {
+	} else if (result.Blocked || result.RejectedBy != "") && result.MessageID == "" {
 		state = "blocked"
 	} else if result.CanRetryDelivery() {
 		state = "retry"
@@ -687,7 +687,9 @@ func finishDeliveryAudit(ctx context.Context, q sqlExecutor, id string, result c
 		return nil
 	}
 	message := "Channel delivery outcome: " + state
-	if progress.NextPart > 0 {
+	if rejection := result.RejectionMessage(); rejection != "" {
+		message = rejection
+	} else if progress.NextPart > 0 {
 		report := state
 		if state == "blocked" && result.CanRetryDelivery() {
 			report = "exhausted"
