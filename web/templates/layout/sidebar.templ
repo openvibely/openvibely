@@ -1594,16 +1594,20 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 			.sidebar-toggle-btn .panel-toggle-fill { fill: none; }
 			.sidebar-toggle-btn[aria-expanded="true"] .panel-toggle-fill { fill: currentColor; }
 			.sidebar-toggle-btn {
-				opacity: 0.7;
-				transition: opacity 0.15s, background-color 0.15s;
+				opacity: .75;
+				transition: none;
+				color: var(--ov-text, oklch(var(--bc))) !important;
 			}
-			.sidebar-toggle-btn.header-action-btn { opacity: 1; }
+			.sidebar-toggle-btn:is(:focus-visible, :active, .btn-active),
+			.header-action-btn[aria-expanded="true"],
+			[data-menu-dropdown] > .sidebar-toggle-btn[aria-expanded="true"] { opacity: 1; }
 			@media (hover: hover) {
-				.sidebar-toggle-btn:hover {
+				.btn.btn-ghost.sidebar-toggle-btn:hover {
 					opacity: 1;
+					background-color: oklch(var(--bc) / .06) !important;
 				}
 			}
-			
+
 			.sidebar-footer {
 				flex-shrink: 0;
 				min-height: 3.25rem;

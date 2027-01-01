@@ -380,6 +380,11 @@ func TestBrowserFunctional_UsageMeterAppearance(t *testing.T) {
 		b.waitFor("style survives reload", `String(!window.meterReloadMarker&&!!window.openVibelyThemes&&window.openVibelyDisplay?.get('meters')==='bars'&&document.querySelector('.rail-account svg')?.querySelectorAll('rect').length===4)`, "true")
 		for _, theme := range themes.Catalog() {
 			b.evaluate(`openVibelyThemes.apply('` + theme.ID + `'); 'theme'`)
+			b.waitFor("header and rail icons use the meter color in "+theme.ID, `(() => {
+				const logo = getComputedStyle(document.querySelector('.rail-account svg g path')).fill;
+				return String(['#task-list-toggle', '#task-list-search-toggle', '#task-list-new', '#rail-more', '#sidebar [data-nav-base="/chat"]']
+					.every(selector => getComputedStyle(document.querySelector(selector + ' svg')).color === logo));
+			})()`, "true")
 			// SVG paint uses separate fill opacity for WebKit compatibility.
 			// Composite both properties, as the browser does when drawing the meter.
 			b.waitFor("theme remaining allowance prominence: "+theme.ID, `(()=>{

@@ -226,7 +226,7 @@ templ archiveToolbar(projectID string, trash bool) {
 	<div class="archive-controls">
 		<button data-act="clear" aria-label="Clear selection" title="Clear selection (Esc)" hidden></button>
 		<button data-act="restore" class="btn btn-ghost btn-sm" aria-label="Restore selected tasks" hidden>Restore</button>
-		<button class="btn btn-sm btn-ghost btn-square" data-filters aria-controls="archive-filters" aria-expanded="false" aria-haspopup="dialog" title="Filters" aria-label="Filters">
+		<button class="sidebar-toggle-btn header-action-btn btn btn-sm btn-ghost btn-square" data-filters aria-controls="archive-filters" aria-expanded="false" aria-haspopup="dialog" title="Filters" aria-label="Filters">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12M9 18h6"></path></svg>
 		</button>
 		<div id="archive-filters" popover="manual" class="cp-popup ov-menu" role="dialog" aria-label="Filters">
@@ -256,7 +256,7 @@ templ archiveToolbar(projectID string, trash bool) {
 			<button data-reset-filters class="btn btn-sm btn-ghost" hidden>Clear filters</button>
 		</div>
 		if trash {
-			<button class="sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square" data-act="purge" aria-haspopup="dialog" aria-label="Empty Trash" disabled>
+			<button class="btn btn-ghost btn-sm btn-square" data-act="purge" aria-haspopup="dialog" aria-label="Empty Trash" disabled>
 				<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 12h26v4H3zM5 16l3 9h16l3-9M10 25v3m12-3v3M12 19l.5 3M20 19l-.5 3"></path><path d="M8 12Q5 8 9 5l3 3q4-2 4-6 5 2 4 7l4-4q3 4 0 7"></path></svg>
 			</button>
 		} else {
@@ -288,7 +288,7 @@ templ archiveStyles() {
 		.archive-controls [data-act=purge], .archive-controls [data-act=purge] svg { color:#ff656e!important; stroke:#ff656e!important }
 		.archive-controls [data-filters] { background:transparent; border:0; box-shadow:none; position:relative; border-radius:7px }
 		.archive-controls [data-filters] svg { stroke-width:1.8 }
-		.archive-controls [data-filters]:is(:hover,:focus-visible) { background:var(--shell-row-selected) }
+		.archive-controls [data-filters]:focus-visible { background:var(--shell-row-selected) }
 		.archive-controls [data-filters].btn-active:after { content:''; position:absolute; top:3px; right:2px; background:var(--ov-button-bg); width:6px; height:6px; border-radius:50% }
 		#archive-filters, #archive-menu { position:fixed; margin:0; inset:auto; max-height:70dvh; overflow:auto; color:inherit; font-size:13px }
 		#archive-menu { width:max-content }
