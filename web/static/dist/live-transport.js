@@ -222,7 +222,7 @@
                 item.querySelector('[data-task-state-icon]').replaceWith(icon);
             }
             const role = t.swarm === 'integrator' ? 'merger' : t.swarm;
-            item.querySelector('a.task-card-swarm-title').textContent = role === 'worker' ? t.title : role[0].toUpperCase() + role.slice(1);
+            item.querySelector('.task-card-swarm-title ov-task-title').textContent = role === 'worker' ? t.title : role[0].toUpperCase() + role.slice(1);
             const showDiff = !t.shared_worker && t.worktree_branch && ['running', 'completed', 'failed', 'blocked'].includes(t.status);
             if (!showDiff) item.querySelector('.task-card-swarm-actions')?.remove();
             for (const link of item.querySelectorAll('a')) {

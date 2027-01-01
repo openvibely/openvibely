@@ -1155,39 +1155,32 @@ func TestBrowserFunctional_TaskListPreviewPinning(t *testing.T) {
 
 func TestBrowserComponent_TaskTitleFade(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	// Base registers the custom element before its unrelated sidebar startup functions.
-	base, err := fragmentBase()
-	if err != nil {
-		t.Fatal(err)
+	title := strings.Repeat("Long title ", 40)
+	task := models.Task{
+		ID: "fade", ProjectID: "project", Title: title, Category: models.CategoryActive, Status: models.StatusPending,
+		SwarmRole:     models.SwarmRoleParent,
+		SwarmChildren: []models.Task{{ID: "worker", Title: title, SwarmRole: models.SwarmRoleWorker, Status: models.StatusRunning}},
 	}
-	var registration string
-	for node := range base.Descendants() {
-		if node.Data == "script" && node.FirstChild != nil {
-			script, _, _ := strings.Cut(node.FirstChild.Data, "(function()")
-			if strings.Contains(script, "customElements.define('ov-task-title'") {
-				registration = script
-				break
-			}
-		}
-	}
-	if registration == "" {
-		t.Fatal("missing ov-task-title registration in Base")
-	}
-	task := models.Task{ID: "fade", ProjectID: "project", Title: strings.Repeat("Long title ", 40), Category: models.CategoryActive, Status: models.StatusPending}
+	// Load only the title element registration from the shell's inline script.
+	base := renderBrowserComponent(t, layout.Base("Fixture", nil, ""))
+	registration := logicSection(t, base, `if (window.ResizeObserver && !customElements.get('ov-task-title'))`, `(function() {`)
 	content := templ.Join(
-		templ.Raw(`<aside id="task-list-panel"><div id="task-list-groups">`),
+		templ.Raw(`<script>`+registration+`</script><div style="width:300px">`),
 		layout.TaskListPanelContent(task.ProjectID, layout.TaskListGroups([]models.Task{task})),
-		templ.Raw(`</div></aside><div style="width:320px">`),
-		components.TaskCard(task, task.ProjectID, "", nil, nil),
-		templ.Raw(`</div><script>`+registration+`</script>`),
+		components.TaskCard(task, task.ProjectID, "active", nil, nil),
+		components.InspectorStyles(), SwarmWorkflowSection(&task),
+		templ.Raw(`</div>`),
 	)
 	server := fragmentFixture(t, content, http.NotFoundHandler())
 	defer server.Close()
 	runFragmentCDP(t, chrome, server.URL, "task-title-fade", func(b *composerFocusCDP) {
-		b.waitFor("sidebar loaded", `String(!!document.querySelector('[data-task-list-row="fade"]'))`, "true")
-		b.evaluate(`document.documentElement.setAttribute('data-shell-frame', '');
-			document.querySelector('.task-list-group').open = true;
-			window.labels = [document.querySelector('[data-task-list-row="fade"] .task-list-title'), document.querySelector('#task-fade [data-task-title]')]; 'ready'`)
+		b.evaluate(`document.querySelector('#task-fade .task-card-swarm').open = true;
+			window.labels = [
+				document.querySelector('[data-task-list-row="fade"] .task-list-title'),
+				document.querySelector('#task-fade [data-task-title]'),
+				document.querySelector('#task-fade .task-card-swarm-title ov-task-title'),
+				document.querySelector('[data-swarm-workflow] [data-summary-title]')
+			]; 'ready'`)
 		b.waitFor("clipped titles fade", `String(labels.every(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'clip' && getComputedStyle(el).maskImage.includes('18px')))`, "true")
 		b.evaluate(`labels.forEach(el => el.textContent = 'Short'); 'renamed'`)
 		b.waitFor("short titles remain fully visible", `String(labels.every(el => getComputedStyle(el).maskImage === 'none'))`, "true")
