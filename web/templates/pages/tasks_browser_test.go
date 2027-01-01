@@ -673,13 +673,13 @@ window.addEventListener('DOMContentLoaded', function() {
 
 // Keep the real board, HTMX swaps and server-side request audit. Only the
 // Chrome process is shared. Each runner reports from its own isolated page.
-func runBoardFixture(t *testing.T, chrome, url string, result <-chan string, requests func() string) {
+func runBoardFixture(t *testing.T, chrome, url string, result <-chan string, timeout time.Duration, requests func() string) {
 	t.Helper()
 	runComposerFocusCDP(t, chrome, url, "board", func(b *composerFocusCDP) {
 		var outcome string
 		select {
 		case outcome = <-result:
-		case <-time.After(20 * time.Second):
+		case <-time.After(timeout):
 			outcome = "fail:timed out waiting for browser result"
 		}
 		if !strings.HasPrefix(outcome, "pass:") {
@@ -827,7 +827,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}))
 	defer server.Close()
 
-	runBoardFixture(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, func() string {
+	runBoardFixture(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, 20*time.Second, func() string {
 		requestMu.Lock()
 		defer requestMu.Unlock()
 		return strings.Join(requestLog, "\n")
@@ -1025,7 +1025,7 @@ data: {"type":"task_board_updated","project_id":"` + project.ID + `","task_id":"
 	}))
 	defer server.Close()
 
-	runBoardFixture(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, nil)
+	runBoardFixture(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, 20*time.Second, nil)
 }
 
 func TestBrowserFunctional_ThemeAwarePrimaryAndSecondaryActionColorsInChrome(t *testing.T) {
@@ -2487,36 +2487,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}))
 	defer server.Close()
 
-	stderrPath := filepath.Join(t.TempDir(), "tasks-delete-all-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-		server.URL+"/tasks?project_id="+project.ID,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
-	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
-		mu.Lock()
-		requestCount := deleteRequests
-		mu.Unlock()
-		t.Fatalf("Task-board delete-all browser regression failed: %s (delete requests=%d)\nChrome:\n%s", outcome, requestCount, strings.TrimSpace(string(stderr)))
-	}
+	runBoardFixture(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, 30*time.Second, state)
 }
 
 func TestBrowserFunctional_TaskBoardDeleteAllConfirmationResponsiveInChrome(t *testing.T) {
