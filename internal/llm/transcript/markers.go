@@ -125,18 +125,41 @@ func openingCodeFence(line string) (byte, int, bool) {
 	for i < len(line) && i < 3 && line[i] == ' ' {
 		i++
 	}
-	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
+	content := trimMarkdownListMarker(line[i:])
+	if len(content) == 0 || (content[0] != '`' && content[0] != '~') {
 		return 0, 0, false
 	}
-	char := line[i]
-	start := i
-	for i < len(line) && line[i] == char {
+	char := content[0]
+	start := 0
+	j := 0
+	for j < len(content) && content[j] == char {
+		j++
+	}
+	if j-start < 3 || (char == '`' && strings.ContainsRune(content[j:], '`')) {
+		return 0, 0, false
+	}
+	return char, j - start, true
+}
+
+// trimMarkdownListMarker strips an unordered or ordered list marker when a fenced
+// code block opens as the first content on a list item line.
+func trimMarkdownListMarker(line string) string {
+	if len(line) >= 2 {
+		switch line[0] {
+		case '-', '*', '+':
+			if line[1] == ' ' || line[1] == '\t' {
+				return line[2:]
+			}
+		}
+	}
+	i := 0
+	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
 		i++
 	}
-	if i-start < 3 || (char == '`' && strings.ContainsRune(line[i:], '`')) {
-		return 0, 0, false
+	if i > 0 && i+1 < len(line) && line[i] == '.' && (line[i+1] == ' ' || line[i+1] == '\t') {
+		return line[i+2:]
 	}
-	return char, i - start, true
+	return line
 }
 
 func isClosingCodeFence(line string, char byte, minimumLen int) bool {

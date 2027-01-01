@@ -47,6 +47,20 @@ func TestExtractMarker(t *testing.T) {
 			wantFound:  true,
 		},
 		{
+			name:       "status failed after bulleted list fence",
+			output:     "- ~~~text\n  build error\n  ~~~\n\n[STATUS: FAILED | build failed]",
+			prefix:     "[STATUS: FAILED |",
+			wantReason: "build failed",
+			wantFound:  true,
+		},
+		{
+			name:       "status failed after numbered list fence",
+			output:     "1. ```text\n   build error\n   ```\n\n[STATUS: FAILED | build failed]",
+			prefix:     "[STATUS: FAILED |",
+			wantReason: "build failed",
+			wantFound:  true,
+		},
+		{
 			name:       "needs followup marker",
 			output:     "Tests pass but coverage dropped.\n\n[STATUS: NEEDS_FOLLOWUP | test coverage decreased from 80% to 65%]",
 			prefix:     "[STATUS: NEEDS_FOLLOWUP |",
