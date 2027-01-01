@@ -78,6 +78,7 @@ func TestBrowserFunctional_NeutralControlFocus(t *testing.T) {
      const selectors=['#task-resource-selector-button','#task-details-opener','#task-change-activity button','button.kanban-search-toggle','button.kanban-search-clear','[data-breadcrumb-title]','#audit-examples .chat-input-option-btn','#audit-examples summary','#audit-examples a','#audit-examples .stream-tool-output-toggle','#task-workspace-back'];
      const controls=Array.from(document.querySelectorAll(selectors.join(','))).filter(e=>e.getClientRects().length&&!e.disabled);
      if(controls.length<8)return 'missing controls';
+     if(!controls.some(e=>e.id==='task-resource-selector-button'))return 'missing task selector';
      return controls.map(e=>{e.focus();const s=getComputedStyle(e);if(document.activeElement!==e||!e.matches(':focus-visible'))return e.outerHTML+' not keyboard focused';
       if(e.matches('.kanban-search-toggle,.kanban-search-clear'))return s.boxShadow.includes(neutral)&&s.boxShadow.includes('1px')?'':e.outerHTML+' '+s.boxShadow;
       return s.outlineWidth==='1px'&&s.outlineStyle==='solid'&&s.outlineColor===neutral?'':e.outerHTML+' '+s.outline;

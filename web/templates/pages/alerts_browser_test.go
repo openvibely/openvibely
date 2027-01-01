@@ -972,6 +972,7 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 		    liveSearch.value = '';
 		    liveSearch.dispatchEvent(new Event('input', {bubbles:true}));
 		    await waitForCardSearchSettled('', 'search clear');
+		    await report('progress', 'live refreshes');
 
 	    var stableTop = row('item-14').getBoundingClientRect().top;
 	    detectTransientTopJump = true;
@@ -1031,6 +1032,7 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	    search.value = '';
 	    search.dispatchEvent(new Event('input', {bubbles:true}));
 	    await waitForCardSearchSettled('', 'selection search clear');
+	    await report('progress', 'deletions');
 
 	    var staleSelection = row('item-09').querySelector('[data-card-selection-gutter] input');
 	    var survivingSelection = row('item-14').querySelector('[data-card-selection-gutter] input');
@@ -1184,11 +1186,14 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	if err := startBrowserProcess(t, cmd); err != nil {
 		t.Fatalf("start Chrome: %v", err)
 	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
+	// Bound each phase independently so completed swaps don't consume the next phase's budget.
+	outcome := "progress:browser launch"
+	for strings.HasPrefix(outcome, "progress:") {
+		select {
+		case outcome = <-browserResult:
+		case <-time.After(30 * time.Second):
+			outcome = "fail:timed out after " + strings.TrimPrefix(outcome, "progress:")
+		}
 	}
 	stopBrowserProcess(cmd)
 	if !strings.HasPrefix(outcome, "pass:") {
