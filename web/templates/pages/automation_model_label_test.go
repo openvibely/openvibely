@@ -62,6 +62,13 @@ func TestPublicationDestinationLabel(t *testing.T) {
 		target models.ChannelTarget
 		want   string
 	}{
+		{models.ChannelTarget{Platform: "slack", ConnectionID: "bot1", ConnectionName: "Engineering Bot", TargetKind: "channel", TargetID: "C123"}, "Slack · Engineering Bot · Channel C123"},
+		{models.ChannelTarget{Platform: "discord", ConnectionID: "bot2", ConnectionName: "Community Bot", TargetKind: "channel", TargetID: "789"}, "Discord · Community Bot · Channel 789"},
+		{models.ChannelTarget{Platform: "telegram", ConnectionID: "bot3", ConnectionName: "Support Bot", TargetKind: "chat", TargetID: "-123", ThreadID: "42"}, "Telegram · Support Bot · Chat -123 · Thread 42"},
+		{models.ChannelTarget{Platform: "email", ConnectionID: "box1", ConnectionName: "Sales Mailbox", TargetKind: "email", TargetID: "team@example.org"}, "Email · Sales Mailbox · team@example.org"},
+		{models.ChannelTarget{Platform: "x", ConnectionID: "x1", ConnectionName: "mycompany", TargetKind: "account", TargetID: "me"}, "X · @mycompany"},
+		{models.ChannelTarget{Platform: "x", ConnectionID: "x2", ConnectionName: " @support ", TargetKind: "account", TargetID: "me"}, "X · @support"},
+		{models.ChannelTarget{Platform: "x", ConnectionID: "x3", ConnectionName: "  ", TargetKind: "account", TargetID: "me"}, "X · x3 · Account me"},
 		{models.ChannelTarget{Platform: "telegram", TargetKind: "chat", Name: "  ", TargetID: "123"}, "Telegram · Chat 123"},
 		{models.ChannelTarget{Platform: "email", TargetKind: "email", TargetID: "team@example.org"}, "Email · team@example.org"},
 		{models.ChannelTarget{Platform: "slack", ConnectionID: "bot1", TargetKind: "user", TargetID: "D123"}, "Slack · bot1 · DM conversation D123"},

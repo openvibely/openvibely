@@ -141,13 +141,8 @@ func permissionDestinations(ctx context.Context, q sqlExecutor, project string, 
 	var out []models.ChannelTarget
 	for rows.Next() {
 		var t models.ChannelTarget
-		var connectionName string
-		if err := rows.Scan(&t.ProjectID, &t.ConnectionID, &connectionName, &t.Platform, &t.TargetKind, &t.TargetID, &t.ThreadID); err != nil {
+		if err := rows.Scan(&t.ProjectID, &t.ConnectionID, &t.ConnectionName, &t.Platform, &t.TargetKind, &t.TargetID, &t.ThreadID); err != nil {
 			return nil, err
-		}
-		// Keep mutable display names out of publication approval snapshots.
-		if forChat {
-			t.ConnectionName = connectionName
 		}
 		t.ID = outboundDestinationID(t)
 		out = append(out, t)

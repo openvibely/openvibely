@@ -221,6 +221,14 @@ func TestSendMessageListConnectionNames(t *testing.T) {
 				got[target.ConnectionID] = target.ConnectionName
 			}
 			require.Equal(t, want, got)
+
+			picker, err := env.ChannelTargets.ListByProject(ctx, project)
+			require.NoError(t, err)
+			require.Len(t, picker, 2)
+			for _, target := range picker {
+				require.Equal(t, tc.address, target.TargetID)
+				require.Equal(t, want[target.ConnectionID], target.ConnectionName)
+			}
 		})
 	}
 }

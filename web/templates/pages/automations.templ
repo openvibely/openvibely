@@ -959,7 +959,12 @@ func automationLiveNodeAria(node models.AutomationLiveNode) string { return node
 
 func publicationDestinationLabel(t models.ChannelTarget) string {
 	parts := []string{strings.Title(t.Platform)}
-	if t.ConnectionID != "" && !strings.HasPrefix(t.ConnectionID, "legacy:") {
+	if name := strings.TrimSpace(t.ConnectionName); name != "" {
+		if t.Platform == "x" && t.TargetKind == "account" && t.TargetID == "me" {
+			return "X · @" + strings.TrimPrefix(name, "@")
+		}
+		parts = append(parts, name)
+	} else if t.ConnectionID != "" && !strings.HasPrefix(t.ConnectionID, "legacy:") {
 		parts = append(parts, t.ConnectionID)
 	}
 	address := t.TargetID
