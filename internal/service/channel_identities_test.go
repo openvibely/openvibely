@@ -101,6 +101,15 @@ func TestChannelIdentityReuse(t *testing.T) {
 			}
 			require.NoError(t, r.ReloadConnections(ctx))
 			require.Eventually(t, func() bool { return manager.Status(first, 0).State == "ready" }, 3*time.Second, 10*time.Millisecond)
+			// A normal Save can also learn a new provider username.
+			current := r.NativeAccounts(ctx, project)[0].Connection
+			require.Equal(t, "helper_111", current.BotUsername)
+			current.BotUsername = "old_username"
+			require.NoError(t, r.native.db.RefreshBotUsername(persistence.WithServerMaintenance(t.Context()), current))
+			generation := manager.Status(first, 0).Generation
+			require.NoError(t, r.ManageNative(ctx, models.AllProjectsID, NativeChange{Global: true, Provider: provider, ID: first, Revision: current.Revision, Installation: current.DisplayName, Operation: "save"}))
+			require.Equal(t, current.Revision, r.NativeAccounts(ctx, project)[0].Connection.Revision)
+			require.Equal(t, generation, manager.Status(first, 0).Generation)
 			opened.Store(0)
 			accounts := r.ProjectBotStatus(ctx, project)[provider].Accounts
 			require.Len(t, accounts, 1)
