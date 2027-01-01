@@ -690,7 +690,7 @@ func (r *ThreadInputRepo) ListPendingForTask(ctx context.Context, taskID string)
 	if err != nil {
 		return nil, err
 	}
-	return r.populateProviderSteeringStates(ctx, inputs)
+	return r.populatePendingInputDetails(ctx, inputs)
 }
 
 func (r *ThreadInputRepo) ListPendingForChat(ctx context.Context, projectID string) ([]models.ThreadInput, error) {
@@ -706,11 +706,13 @@ func (r *ThreadInputRepo) ListPendingForChat(ctx context.Context, projectID stri
 	if err != nil {
 		return nil, err
 	}
-	return r.populateProviderSteeringStates(ctx, inputs)
+	return r.populatePendingInputDetails(ctx, inputs)
 }
 
-func (r *ThreadInputRepo) populateProviderSteeringStates(ctx context.Context, inputs []models.ThreadInput) ([]models.ThreadInput, error) {
+func (r *ThreadInputRepo) populatePendingInputDetails(ctx context.Context, inputs []models.ThreadInput) ([]models.ThreadInput, error) {
+	viewer, _ := models.PrincipalFromContext(ctx)
 	for i := range inputs {
+		inputs[i].IsAuthor = viewer.UserID != "" && viewer.UserID == inputs[i].AuthorUserID
 		if inputs[i].InputMode != models.ThreadInputModeSteering {
 			continue
 		}
@@ -1081,6 +1083,8 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 	if err != nil {
 		return nil, err
 	}
+	viewer, _ := models.PrincipalFromContext(ctx)
+	converted.IsAuthor = viewer.UserID != "" && viewer.UserID == converted.AuthorUserID
 	if converted.InputMode == models.ThreadInputModeSteering {
 		r.notifySteeringWakeups(runExecutionID)
 	}
@@ -1981,15 +1985,36 @@ func currentActiveExecutionIDForInput(ctx context.Context, exec sqlExecutor, inp
 	return activeID, nil
 }
 
+// Check the author in the write itself. Only a missed update needs a read to
+// distinguish another user's message from a stale editor or a consumed row.
+func (r *ThreadInputRepo) editHoldConflict(ctx context.Context, id, actor string) error {
+	var author string
+	err := r.db.QueryRowContext(ctx, `SELECT author_user_id FROM thread_inputs WHERE id = ? AND `+inputWritePredicate(ctx), id).Scan(&author)
+	if errors.Is(err, sql.ErrNoRows) {
+		return persistence.ErrInputNotPending
+	}
+	if err != nil {
+		return err
+	}
+	if actor != "" && actor != author {
+		return persistence.ErrProjectDenied
+	}
+	return persistence.ErrInputNotPending
+}
+
 func (r *ThreadInputRepo) SetEditHold(ctx context.Context, id string, hold bool, tokens ...string) (*models.ThreadInput, error) {
 	token := ""
 	if len(tokens) > 0 {
 		token = tokens[0]
 	}
+	actor, err := steeringActor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	updated, err := scanThreadInput(queryRowBoundSQLite(ctx, r.db, `
 		UPDATE thread_inputs
 		SET edit_hold = ?, edit_hold_until = CASE WHEN ? THEN datetime('now', '+120 seconds') ELSE NULL END, edit_hold_token = CASE WHEN ? THEN ? ELSE '' END, updated_at = datetime('now')
-		WHERE `+inputWritePredicate(ctx)+` AND id = ? AND input_status = 'pending' AND ((? AND (edit_hold = 0 OR edit_hold_until <= datetime('now') OR edit_hold_until IS NULL)) OR (NOT ? AND edit_hold = 1 AND edit_hold_token = ?))
+		WHERE `+inputWritePredicate(ctx)+` AND id = ? AND (? = '' OR author_user_id = ?) AND input_status = 'pending' AND ((? AND (edit_hold = 0 OR edit_hold_until <= datetime('now') OR edit_hold_until IS NULL)) OR (NOT ? AND edit_hold = 1 AND edit_hold_token = ?))
 			  AND COALESCE(expected_turn_id, '') != id
  AND NOT EXISTS (SELECT 1 FROM thread_input_provider_steering ps WHERE ps.thread_input_id = thread_inputs.id)
  AND NOT (
@@ -1998,9 +2023,9 @@ func (r *ThreadInputRepo) SetEditHold(ctx context.Context, id string, hold bool,
 			    AND COALESCE(run_execution_id, '') != ''
 			    AND EXISTS (SELECT 1 FROM executions WHERE id = thread_inputs.run_execution_id AND status = 'running')
 			  )
-		RETURNING `+threadInputSelectColumns, hold, hold, hold, token, id, hold, hold, token))
+		RETURNING `+threadInputSelectColumns, hold, hold, hold, token, id, actor, actor, hold, hold, token))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, persistence.ErrInputNotPending
+		return nil, r.editHoldConflict(ctx, id, actor)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("editing thread input: %w", err)
@@ -2017,7 +2042,11 @@ func (r *ThreadInputRepo) RenewEditHold(ctx context.Context, id string, tokens .
 	if len(tokens) > 0 {
 		token = tokens[0]
 	}
-	res, err := execBoundSQLite(ctx, r.db, `UPDATE thread_inputs SET edit_hold_until = datetime('now', '+120 seconds') WHERE `+inputWritePredicate(ctx)+` AND id = ? AND input_status = 'pending' AND edit_hold = 1 AND edit_hold_until > datetime('now') AND edit_hold_token = ?`, id, token)
+	actor, err := steeringActor(ctx)
+	if err != nil {
+		return err
+	}
+	res, err := execBoundSQLite(ctx, r.db, `UPDATE thread_inputs SET edit_hold_until = datetime('now', '+120 seconds') WHERE `+inputWritePredicate(ctx)+` AND id = ? AND (? = '' OR author_user_id = ?) AND input_status = 'pending' AND edit_hold = 1 AND edit_hold_until > datetime('now') AND edit_hold_token = ?`, id, actor, actor, token)
 	if err != nil {
 		return err
 	}
@@ -2026,7 +2055,7 @@ func (r *ThreadInputRepo) RenewEditHold(ctx context.Context, id string, tokens .
 		return err
 	}
 	if n == 0 {
-		return persistence.ErrInputNotPending
+		return r.editHoldConflict(ctx, id, actor)
 	}
 	return nil
 }

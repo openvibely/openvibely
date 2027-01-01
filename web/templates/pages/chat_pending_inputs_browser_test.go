@@ -16,7 +16,7 @@ func TestBrowserComponent_ChatLivePendingInputsUseSharedFragment(t *testing.T) {
 	for _, mode := range []models.ThreadInputMode{models.ThreadInputModeQueued, models.ThreadInputModeSteering} {
 		for _, attachments := range []bool{false, true} {
 			id := fmt.Sprintf("%s-%t", mode, attachments)
-			input := models.ThreadInput{ID: id, Content: "Preview <with> special characters", InputMode: mode}
+			input := models.ThreadInput{ID: id, IsAuthor: true, Content: "Preview <with> special characters", InputMode: mode}
 			if attachments {
 				input.AttachmentSessionID = "attachments"
 			}

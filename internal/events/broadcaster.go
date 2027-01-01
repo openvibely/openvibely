@@ -114,6 +114,8 @@ type TaskEvent struct {
 	AlertID             string        `json:"alert_id,omitempty"`
 	ExecID              string        `json:"exec_id,omitempty"`
 	Message             string        `json:"message,omitempty"`
+	InputAuthorID       string        `json:"-"`                           // Original author, even when someone else converts the row to steering.
+	OwnInput            bool          `json:"own_pending_input,omitempty"` // Set for each subscriber on the owning server.
 	PendingInputID      string        `json:"pending_input_id,omitempty"`
 	AuthorName          string        `json:"author_name,omitempty"`
 	HasAttachments      bool          `json:"has_attachments,omitempty"`

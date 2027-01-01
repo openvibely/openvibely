@@ -190,6 +190,7 @@ func checkSteeringBrowser(t *testing.T, chrome, kind string) {
   const action=()=>form.querySelector('[data-composer-running] button');
   const click=()=>action().dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,ctrlKey:true,metaKey:true}));
   await wait(()=>form.dataset.steeringAccess==='denied' && queued()?.disabled);
+  check(!form.querySelector(row+' [aria-label="Edit message"]'),'another author’s message is editable');
   check(queued().dataset.tip===denied && !input.placeholder.includes('steers'),'denial hint');
   queued().dispatchEvent(new PointerEvent('pointerover',{bubbles:true,clientX:100,clientY:100}));
   await wait(()=>document.getElementById('ov-shared-tooltip')?.textContent===denied && !document.getElementById('ov-shared-tooltip').hidden);
@@ -205,6 +206,7 @@ func checkSteeringBrowser(t *testing.T, chrome, kind string) {
   check(input.value==='explicit queue','denied shortcut discarded the draft');
   key(false);
   await wait(()=>form.querySelectorAll('[data-input-mode="queued"]').length===2 && input.value==='');
+  await wait(()=>form.querySelector('[data-input-mode="queued"]:not('+row+') [aria-label="Edit message"]'));
   await fetch('/fixture/owner?active=yes');window.dispatchEvent(new Event('focus'));
   await wait(()=>form.dataset.steeringAccess==='allowed' && !queued()?.disabled);
   check(Array.from(form.querySelectorAll('[data-input-mode="queued"] button[hx-post*="/steer"]')).filter(b=>b.disabled).length===1,'owner must not elevate Bob’s queued message');

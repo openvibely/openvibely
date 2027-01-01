@@ -1687,6 +1687,7 @@ func (h *Handler) publishTaskInputQueued(input models.ThreadInput) {
 			ExecID:         input.RunExecutionID,
 			Message:        input.Content,
 			PendingInputID: input.ID,
+			InputAuthorID:  input.AuthorUserID,
 			HasAttachments: input.AttachmentSessionID != "",
 		})
 	}
@@ -4821,6 +4822,7 @@ func (h *Handler) enqueueTaskMessage(ctx context.Context, taskID, message, origi
 			TaskName:       task.Title,
 			ExecID:         queued.RunExecutionID,
 			PendingInputID: queued.ID,
+			InputAuthorID:  queued.AuthorUserID,
 			Message:        message,
 		})
 		if originAgent == "goal" {
