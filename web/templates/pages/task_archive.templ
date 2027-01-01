@@ -297,7 +297,8 @@ templ archiveStyles() {
 		#archive-filters label { display:block; margin:6px }
 		#archive-filters select { width:100%; font-size:13px }
 		#archive-filters .btn { margin-top:8px; font-size:12px }
-		.archive-records { min-height:0; font-size:13px; font-variant-numeric:tabular-nums }
+		/* Overlay scrollbars draw inside the scroll area, over the row actions. */
+		.archive-records { min-height:0; padding-inline-end:18px; font-size:13px; font-variant-numeric:tabular-nums }
 		.archive-records table { width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0 }
 		.archive-records tr { background:linear-gradient(oklch(var(--bc)/.07) 0 0) bottom / 100% 1px no-repeat }
 		.archive-records th { height:34px; font-size:12px; font-weight:400; opacity:.6 }
