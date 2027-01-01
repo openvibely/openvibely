@@ -141,3 +141,55 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 		}
 	})
 }
+
+func TestBrowserFunctional_ChatEmptyStageRecovery(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/chat":
+			_ = Chat([]models.Project{{ID: "one", Name: "Project"}}, "one", nil, nil, nil, nil, nil, false, false, 20).Render(r.Context(), w)
+		case "/first":
+			fmt.Fprint(w, `<div data-execution-pair="true">Original prompt</div>`)
+		case "/reject":
+			w.WriteHeader(http.StatusConflict)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+"/chat?project_id=one", "chat-stage-recovery", func(b *composerFocusCDP) {
+		b.waitFor("empty chat", `String(!!document.querySelector('[data-thread-empty-stage]')?._ovInit)`, "true")
+		got := b.evaluateAwait(`(async () => {
+			const root = document.querySelector('#chat-page-root');
+			const stage = root.querySelector('[data-thread-empty-stage]');
+			const send = path => htmx.ajax('POST', path, {source:'#chat-form', target:'#chat-messages', swap:'beforeend'});
+			await send('/setup');
+			if (stage.hidden) return 'setup guard';
+			await send('/reject');
+			if (stage.hidden) return 'first rejection';
+			stage.hidden = true;
+			await send('/reject');
+			if (!stage.hidden) return 'previously hidden stage';
+			stage.hidden = false;
+			await send('/first');
+			const prompt = root.querySelector('[data-execution-pair]');
+			if (!stage.hidden || !prompt) return 'first send';
+			for (const path of ['/chat/steer', '/queue', '/reject']) {
+				await send(path);
+				if (!stage.hidden || getComputedStyle(root, '::after').content !== 'none' || prompt.getBoundingClientRect().top < root.getBoundingClientRect().top) return path;
+			}
+			prompt.remove();
+			stage.hidden = false;
+			document.addEventListener('htmx:beforeSend', () => {
+				root.querySelector('[data-pending-thread-inputs]').innerHTML = '<div data-thread-input-id="one">Steering pending</div>';
+			}, {once:true});
+			await send('/chat/steer');
+			return stage.hidden ? 'ok' : 'pending row';
+		})()`)
+		if got != "ok" {
+			t.Fatalf("unexpected empty stage layout after %s", got)
+		}
+	})
+}
