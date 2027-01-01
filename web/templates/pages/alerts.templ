@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
  templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
@@ -829,6 +830,14 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 	</div>
 }
 
+func publicationProgress(attempt models.PublicationAttempt) string {
+	progress := channel.DeliveryProgress{NextPart: attempt.DeliveredParts, TotalParts: attempt.TotalParts}
+	if attempt.Finished == nil {
+		return progress.Report("retry", false)
+	}
+	return progress.Report("sent", false)
+}
+
 templ publicationReview(alert models.Alert, p models.AlertPublication, state CardListState, options models.PublicationReviewOptions) {
 	<div class="min-w-0 max-w-full space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
 		<p class="font-semibold">{ p.AutomationName } · Publish to Channel</p>
@@ -857,8 +866,11 @@ templ publicationReview(alert models.Alert, p models.AlertPublication, state Car
 				<p>Started { attempt.Started.Local().Format("2006-01-02 15:04:05 MST") }</p>
 				if attempt.Finished != nil {
 					<p>Finished { attempt.Finished.Local().Format("2006-01-02 15:04:05 MST") }</p>
-				} else {
+				} else if attempt.DeliveredParts == 0 {
 					<p>Delivery in progress or interrupted. Check the provider. This attempt will never be resent automatically.</p>
+				}
+				if attempt.DeliveredParts > 0 && attempt.Error == "" {
+					<p>{ publicationProgress(attempt) }</p>
 				}
 				if attempt.MessageID != "" {
 					if strings.HasPrefix(attempt.MessageID,"https://") {

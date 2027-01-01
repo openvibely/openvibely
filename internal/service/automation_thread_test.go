@@ -24,6 +24,9 @@ func (b publicationThreadBot) DiscordThreadParent(_ context.Context, id string) 
 
 func (b publicationThreadBot) Send(ctx context.Context, a channel.Action) channel.Result {
 	result := b.channelFixture.Send(ctx, a)
+	if a.Origin.Provider == "telegram" && a.Progress.NextPart < 2 {
+		return channel.Result{NextPart: a.Progress.NextPart + 1, TotalParts: 3, RetryAfter: time.Minute}
+	}
 	if a.Origin.Provider == "discord" && len(a.Body) > discordMessageLimit && a.Progress.NextPart == 0 {
 		if strings.HasPrefix(a.Body, "timeout") {
 			return channel.Result{NextPart: 1, TotalParts: 2}
@@ -166,6 +169,8 @@ func TestPublicationChannelThread(t *testing.T) {
 					waiting, err := svc.GetByID(human, project, partial.ID)
 					require.NoError(t, err)
 					require.NotNil(t, waiting.ClaimExpiresAt)
+					require.Equal(t, 1, waiting.Publication.Attempts[0].DeliveredParts)
+					require.Equal(t, 2, waiting.Publication.Attempts[0].TotalParts)
 					require.True(t, waiting.ClaimExpiresAt.After(time.Now().Add(time.Hour)))
 					require.Equal(t, waiting.DecidedAt.Add(24*time.Hour), waiting.ClaimExpiresAt.UTC())
 					require.NoError(t, h.stores.Fixtures.AgeChannelDelivery(human, deliveryID, 3601))
@@ -180,6 +185,7 @@ func TestPublicationChannelThread(t *testing.T) {
 					require.Equal(t, models.AlertProcessingCompleted, finished.ProcessingState)
 					require.Len(t, finished.Publication.Attempts, 1)
 					require.NotNil(t, finished.Publication.Attempts[0].Finished)
+					require.Equal(t, 2, finished.Publication.Attempts[0].DeliveredParts)
 
 					// A blocked continuation must warn reviewers that the first post is live.
 					partial = draft()
@@ -228,4 +234,77 @@ func TestPublicationChannelThread(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestPublicationTelegramPartialProgress(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "Publish to topic")
+	project, store := h.project.ID, h.stores.ChannelConnections
+	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	owner := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	c := channel.Connection{ID: "bot", Provider: "telegram", Scope: "telegram", Account: "42", OwnerKind: "organization", OwnerID: models.DefaultOrgID, CredentialRef: "fixture", Enabled: true}
+	require.NoError(t, store.Save(owner, c, 0))
+	require.NoError(t, store.Assign(owner, project, c.ID, true, false, 0))
+	origin, err := store.Resolve(owner, project, c.Provider, c.ID)
+	require.NoError(t, err)
+	require.NoError(t, store.RecordMember(owner, origin, "outbound.chat", channel.Member{ID: "-100123:42"}, false))
+	nativePolicy(t, owner, store, project, c.Provider, nativeMode("actions.send", "ask"), nativeMode("outbound.chat", "list"), nativeList(c.ID, "outbound.chat", "-100123:42"))
+	svc, source, task := prepareConnectionPublication(t, h, ctx, owner, "fixed", "")
+	m := channel.NewManager(1, store)
+	defer m.Shutdown(ctx)
+	started, writes := make(chan channel.Generation, 1), make(chan channel.Action, 8)
+	m.Register(c.Provider, func(_ context.Context, conn channel.Connection) (channel.Runtime, error) {
+		return publicationThreadBot{&channelFixture{conn, started, writes}}, nil
+	})
+	router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+	router.SetProjectAuthorization(NewProjectAccessService(h.stores.ProjectAccess), false)
+	jobs := &captureContinuation{ChannelStore: store}
+	router.ConfigureConnections(jobs, m, store.Authorize)
+	svc.SetChannelMessageRouter(router)
+	require.NoError(t, router.ReloadConnections(owner))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("bot did not start")
+	}
+	body := strings.Repeat("x", 2*maxMessageLength+1)
+	a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Changelog", Body: body, Message: "Private notes"})
+	require.NoError(t, err)
+	p := a.Publication
+	require.NotNil(t, p)
+	require.NoError(t, svc.ReviewPublication(owner, project, a.ID, p.Revision, "approve", "", ""))
+	require.NoError(t, svc.deliverPublications(owner, router, project, models.AutomationBinding{AutomationID: p.AutomationID, VersionID: p.VersionID, NodeID: p.InboxID}))
+	get := func() *models.Alert {
+		t.Helper()
+		current, err := svc.GetByID(owner, project, a.ID)
+		require.NoError(t, err)
+		require.Equal(t, body, current.Body)
+		require.Equal(t, "Private notes", current.Message)
+		require.Equal(t, p.Revision, current.Publication.Revision)
+		require.Len(t, current.Publication.Attempts, 1)
+		return current
+	}
+	resume := func() {
+		t.Helper()
+		require.NoError(t, h.stores.Fixtures.AgeChannelDelivery(owner, jobs.id, 61))
+		require.NoError(t, router.RunDeliveryPass(t.Context()))
+	}
+	for i := 1; i <= 2; i++ {
+		if i == 2 {
+			resume()
+		}
+		require.Len(t, writes, 1)
+		require.Equal(t, i-1, (<-writes).Progress.NextPart)
+		waiting := get()
+		require.Empty(t, waiting.ProcessingError)
+		require.Equal(t, models.AlertProcessingClaimed, waiting.ProcessingState)
+		require.Equal(t, i, waiting.Publication.Attempts[0].DeliveredParts)
+		require.Equal(t, 3, waiting.Publication.Attempts[0].TotalParts)
+	}
+	waiting := get()
+	require.NoError(t, svc.reconcileExpiredPublications(ctx, waiting.ClaimExpiresAt.Add(time.Second)))
+	resume()
+	require.Empty(t, writes)
+	failed := get()
+	require.Contains(t, failed.ProcessingError, "2 of 3 parts delivered. Approval expired.")
+	require.False(t, failed.CanRetryPublication())
 }

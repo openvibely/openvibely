@@ -541,7 +541,7 @@ func (s *ChannelStore) Queue(ctx context.Context, id string, a channel.Action, d
 			return err
 		}
 		if publication != nil {
-			return queuePublicationClaim(ctx, q, publication, due)
+			return queuePublicationClaim(ctx, q, publication, due, a.Progress)
 		}
 		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome='approved' WHERE alert_id=? AND outcome='unknown' AND expires>unixepoch()`, review)); err != nil {
 			return err
@@ -697,7 +697,7 @@ func finishDeliveryAudit(ctx context.Context, q sqlExecutor, id string, result c
 		message = "Queued for automatic retry"
 	}
 	if publication != "" {
-		return finishQueuedPublication(ctx, q, project, publication, claim, state, message)
+		return finishQueuedPublication(ctx, q, project, publication, claim, state, message, progress)
 	}
 	if state == "retry" {
 		state = "approved"
