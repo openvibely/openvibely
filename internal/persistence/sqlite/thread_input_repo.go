@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -449,6 +450,12 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 		}
 		if err := snapshotSlackInput(ctx, tx, input); err != nil {
 			return err
+		}
+		// Reject stale bot grants before acknowledging steering to the caller.
+		if origin.Assignment != 0 && channel.IsBot(origin.Provider) {
+			if err := requireInputProvenance(ctx, tx, input.ID); err != nil {
+				return err
+			}
 		}
 		return bindAutomation()
 	})
