@@ -93,12 +93,45 @@ func (h *Handler) manageNativeChannel(c echo.Context) error {
 		if errors.Is(err, channel.ErrConflict) {
 			return echo.NewHTTPError(409, "Connection changed. Refresh and try again.")
 		}
+		if op.Operation == "test" {
+			return nativeConnectionTestFailure(c, err)
+		}
 		return echo.NewHTTPError(http.StatusBadRequest, "Check the account, project access and credentials.")
 	}
 	if op.Operation == "test" {
 		return c.String(200, "Connection verified")
 	}
 	return triggerChannelsRefresh(c)
+}
+
+// Only fixed messages and the numeric delay may reach the connection dialog.
+func nativeConnectionTestFailure(c echo.Context, err error) error {
+	var retry channel.RetryAfter
+	switch {
+	case errors.As(err, &retry):
+		message := "Rate limited. Try again later."
+		if retry.Delay > 0 {
+			seconds := 1 + int64((retry.Delay-1)/time.Second)
+			c.Response().Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+			n, unit := seconds, "second"
+			if seconds%60 == 0 {
+				n, unit = seconds/60, "minute"
+			}
+			if n != 1 {
+				unit += "s"
+			}
+			message = "Rate limited. Try again in " + strconv.FormatInt(n, 10) + " " + unit + "."
+		}
+		return c.String(http.StatusTooManyRequests, message)
+	case errors.Is(err, channel.ErrAuthentication):
+		return c.String(http.StatusUnprocessableEntity, "Authentication failed. Check your credentials.")
+	case errors.Is(err, service.ErrConnectionTestNetwork):
+		return c.String(http.StatusServiceUnavailable, "Unable to connect. Check your network and try again.")
+	case errors.Is(err, service.ErrConnectionTestTemporary):
+		return c.String(http.StatusServiceUnavailable, "Service temporarily unavailable. Try again later.")
+	default:
+		return c.String(http.StatusUnprocessableEntity, "Could not verify the connection. Check the account settings and access.")
+	}
 }
 
 func mailboxForm(c echo.Context, op *service.NativeChange) error {

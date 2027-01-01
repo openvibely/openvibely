@@ -50,7 +50,7 @@ func (s *TelegramService) NewInstallation(ctx context.Context, settings persiste
 	safe := telegramHTTPClient{client: client, token: token, managed: true}
 	bot, err := tgbotapi.NewBotAPIWithClient(token, tgbotapi.APIEndpoint, telegramPollClient{client: safe, ctx: ctx})
 	if err != nil {
-		return nil, telegramInstallationError(err)
+		return nil, telegramInstallationError(ctx, err)
 	}
 	if !bot.Self.IsBot || bot.Self.ID <= 0 || !strings.HasPrefix(token, strconv.FormatInt(bot.Self.ID, 10)+":") {
 		return nil, channel.ErrAuthentication
@@ -120,14 +120,14 @@ func (s *TelegramService) LastTelegramPoll() time.Time {
 	return s.installation.lastPoll
 }
 
-func telegramInstallationError(err error) error {
+func telegramInstallationError(ctx context.Context, err error) error {
 	var api *tgbotapi.Error
 	if errors.As(err, &api) {
 		switch api.Code {
 		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
 			return channel.ErrAuthentication
 		case http.StatusTooManyRequests:
-			return botRetryAfter(time.Duration(api.RetryAfter) * time.Second)
+			return botRequestRetryAfter(ctx, time.Duration(api.RetryAfter)*time.Second)
 		}
 	}
 	return botLookupError(err)
@@ -180,7 +180,7 @@ func (s *TelegramService) pollTelegramUpdates(ctx context.Context, offset int) e
 	for ctx.Err() == nil {
 		res, err := bot.MakeRequest("getUpdates", tgbotapi.Params{"offset": strconv.Itoa(offset), "timeout": "30", "allowed_updates": `["message"]`})
 		if err != nil {
-			return telegramInstallationError(err)
+			return telegramInstallationError(ctx, err)
 		}
 		var updates []telegramNativeUpdate
 		if json.Unmarshal(res.Result, &updates) != nil {
@@ -375,7 +375,7 @@ func (s *TelegramService) DeliverInstallation(ctx context.Context, a channel.Act
 			return nil
 		}
 		if accepted > 0 {
-			if retry, ok := telegramInstallationError(err).(channel.RetryAfter); ok {
+			if retry, ok := telegramInstallationError(ctx, err).(channel.RetryAfter); ok {
 				return partialBotLimit{nextPart: accepted, delay: retry.Delay}
 			}
 			return errors.New("telegram delivery unconfirmed")
@@ -388,7 +388,7 @@ func (s *TelegramService) DeliverInstallation(ctx context.Context, a channel.Act
 	var api *tgbotapi.Error
 	if errors.As(err, &api) {
 		if api.Code == http.StatusTooManyRequests {
-			return telegramInstallationError(err)
+			return telegramInstallationError(ctx, err)
 		}
 		if api.Code >= 400 && api.Code < 500 {
 			return channel.ErrUnavailable

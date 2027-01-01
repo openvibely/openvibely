@@ -1,7 +1,12 @@
 package handler
 
 import (
+	"errors"
+	"net/http/httptest"
 	"testing"
+	"time"
+
+	"github.com/labstack/echo/v4"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/service"
@@ -41,4 +46,27 @@ func TestNativeChannelWebhook(t *testing.T) {
 	mode("enabled")
 	require.NotEqual(t, 202, post(off.PathToken, off.Secret))
 	require.Equal(t, 202, post(on.PathToken, on.Secret))
+}
+
+func TestNativeConnectionTestFailure(t *testing.T) {
+	for _, tc := range []struct {
+		err            error
+		status         int
+		retry, message string
+	}{
+		{channel.RetryAfter{Delay: 5 * time.Minute}, 429, "300", "Rate limited. Try again in 5 minutes."},
+		{channel.RetryAfter{Delay: 1250 * time.Millisecond}, 429, "2", "Rate limited. Try again in 2 seconds."},
+		{channel.RetryAfter{}, 429, "", "Rate limited. Try again later."},
+		{channel.ErrAuthentication, 422, "", "Authentication failed. Check your credentials."},
+		{service.ErrConnectionTestNetwork, 503, "", "Unable to connect. Check your network and try again."},
+		{service.ErrConnectionTestTemporary, 503, "", "Service temporarily unavailable. Try again later."},
+		{errors.New("sensitive provider details"), 422, "", "Could not verify the connection. Check the account settings and access."},
+	} {
+		rec := httptest.NewRecorder()
+		c := echo.New().NewContext(httptest.NewRequest("POST", "/channels/account", nil), rec)
+		require.NoError(t, nativeConnectionTestFailure(c, tc.err))
+		require.Equal(t, tc.status, rec.Code)
+		require.Equal(t, tc.retry, rec.Header().Get("Retry-After"))
+		require.Equal(t, tc.message, rec.Body.String())
+	}
 }

@@ -56,6 +56,18 @@ func TestBrowserFunctional_NativeChannels(t *testing.T) {
 			new Function('event', form.getAttribute('hx-on::response-error')).call(form, {detail:{xhr}});
 			return form.querySelector('output').textContent;
 		})()`))
+		require.Equal(t, "ok", b.evaluate(`(()=>{
+			const form = document.querySelector('#account-one form'), out = form.querySelector('output');
+			const start = new Function('event', form.getAttribute('hx-on::before-request'));
+			const failed = new Function('event', form.getAttribute('hx-on::response-error'));
+			for(const [status, responseText, color] of [[429,'Rate limited. Try again in 5 minutes.','warning'],[503,'Service temporarily unavailable.','warning'],[422,'Authentication failed.','error']]) {
+				start.call(form);
+				if(out.textContent || !out.classList.contains('text-success'))return 'stale result';
+				failed.call(form,{detail:{xhr:{status,responseText}}});
+				if(out.textContent!==responseText || !out.classList.contains('text-'+color))return 'wrong result '+status;
+			}
+			return 'ok';
+		})()`))
 		// Exercise the browser's implicit submit without sending a request.
 		b.evaluate(`(()=>{
 			const dialog = document.getElementById('account-one'), form = dialog.querySelector('form');
@@ -79,6 +91,8 @@ func TestBrowserFunctional_NativeChannels(t *testing.T) {
 			return mailActions.join(',');
 		})()`))
 		for _, width := range []int{375, 768, 1280} {
+			// The dialog's close event resets the form asynchronously.
+			b.waitFor("mailbox reset", `document.querySelector('#account-one form').elements.poll_seconds.value + ':' + document.querySelector('#account-one select').value`, "27:custom")
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": width < 500}, nil)
 			require.Equal(t, "ok", b.evaluate(`(()=>{
                 if(document.getElementById('email_senders_modal')||document.querySelector('[onclick*=email_senders_modal]'))return 'global sender editor';
