@@ -429,7 +429,7 @@
                 for (const list of root.querySelectorAll('.card[data-task-id] .card-body > details[open]')) {
                     initiallyExpanded.add(list.closest('.card[data-task-id]').dataset.taskId);
                 }
-                root.querySelectorAll('.card[data-task-id],.category-drop-zone > .opacity-30').forEach(el=>el.remove());
+                root.querySelectorAll('.card[data-task-id]').forEach(el=>el.remove());
             }
         }
         let changed = !old;
@@ -462,12 +462,6 @@
                     changed=true;
                 }
                 cursor = slot.nodes.at(-1).nextElementSibling;
-            }
-            if (!row && lane !== 'pending') {
-                let hint = zone.querySelector('[data-kanban-drop-hint]');
-                if (!items.length && !hint) hint = label(zone,'div','Drop tasks here','text-center py-4 opacity-30 text-sm');
-                if (hint && items.length) hint.remove();
-                else if (hint) hint.dataset.kanbanDropHint='';
             }
         }
         if (row) {
