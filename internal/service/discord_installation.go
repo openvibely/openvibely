@@ -72,6 +72,7 @@ func (s *DiscordService) VerifyInstallation(ctx context.Context) (string, string
 	if s.httpClient != nil {
 		sess.Client = s.httpClient
 	}
+	sess.Client = managedBotClient(sess.Client)
 	sess.ShouldReconnectOnError = false
 	sess.ShouldRetryOnRateLimit = false
 	sess.MaxRestRetries = 0
@@ -103,9 +104,9 @@ func (s *DiscordService) VerifyInstallation(ctx context.Context) (string, string
 func discordReadError(err error) error {
 	var limit *discordgo.RateLimitError
 	if errors.As(err, &limit) && limit.RateLimit != nil && limit.TooManyRequests != nil {
-		return channel.RetryAfter{Delay: limit.RetryAfter}
+		return botRetryAfter(limit.RetryAfter)
 	}
-	return channel.ErrUnavailable
+	return botLookupError(err)
 }
 
 // Only definitive provider denials should consume a receipt. A failed
@@ -485,9 +486,11 @@ func (s *DiscordService) DeliverInstallation(ctx context.Context, a channel.Acti
 		if err != nil || sent == nil || !discordID(sent.ID) {
 			if i == 0 && err != nil {
 				var rejection *discordgo.RESTError
-				var limit *discordgo.RateLimitError
-				if errors.As(err, &limit) || errors.As(err, &rejection) && rejection.Response != nil && rejection.Response.StatusCode >= 400 && rejection.Response.StatusCode < 500 {
-					return discordReadError(err)
+				if retry := discordReadError(err); retry != channel.ErrUnavailable {
+					return retry
+				}
+				if errors.As(err, &rejection) && rejection.Response != nil && rejection.Response.StatusCode >= 400 && rejection.Response.StatusCode < 500 {
+					return channel.ErrUnavailable
 				}
 			}
 			// A timeout can follow a successful POST. Never replay partial messages.

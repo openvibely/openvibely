@@ -399,6 +399,9 @@ func TestTelegramInstallationRateLimitAndPartialWrite(t *testing.T) {
 		if method == "sendRichMessage" {
 			return telegramTestResponse(`{"ok":false,"error_code":404}`), nil
 		}
+		if strings.HasPrefix(r.Form.Get("text"), "y") {
+			return botLimitedResponse("", ""), nil
+		}
 		if len(r.Form.Get("text")) == maxMessageLength {
 			return telegramTestResponse(`{"ok":true,"result":{"message_id":9}}`), nil
 		}
@@ -414,6 +417,17 @@ func TestTelegramInstallationRateLimitAndPartialWrite(t *testing.T) {
 	var retry channel.RetryAfter
 	require.False(t, errors.As(err, &retry))
 	require.NotErrorIs(t, err, channel.ErrUnavailable)
+	require.Equal(t, []string{"sendRichMessage", "sendMessage", "sendRichMessage", "sendMessage", "sendMessage"}, methods)
+
+	// A 429 on the first chunk is safe to retry, but never replay an accepted chunk.
+	methods = nil
+	a.Body = strings.Repeat("y", maxMessageLength+1)
+	require.ErrorIs(t, svc.DeliverInstallation(ctx, a), channel.RetryAfter{Delay: time.Minute})
+	require.Equal(t, []string{"sendRichMessage", "sendMessage"}, methods)
+	a.Body = strings.Repeat("x", maxMessageLength) + "y"
+	err = svc.DeliverInstallation(ctx, a)
+	require.Error(t, err)
+	require.False(t, errors.As(err, &retry))
 	require.Equal(t, []string{"sendRichMessage", "sendMessage", "sendRichMessage", "sendMessage", "sendMessage"}, methods)
 
 	// A discarded whitespace chunk cannot have reached the chat.

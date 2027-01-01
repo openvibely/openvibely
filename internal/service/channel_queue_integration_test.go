@@ -20,12 +20,12 @@ import (
 
 // Exercise the real managed destination lookups and send path against a fake
 // transport. The simulated gateway is already running when registration starts.
-type queueDiscordRuntime struct {
+type queueBotRuntime struct {
 	*botRuntime
 	ready chan struct{}
 }
 
-func (d *queueDiscordRuntime) Run(ctx context.Context, g channel.Generation) error {
+func (d *queueBotRuntime) Run(ctx context.Context, g channel.Generation) error {
 	g.Pulse()
 	close(d.ready)
 	<-ctx.Done()
@@ -45,11 +45,15 @@ func TestChannelQueueDiscordDestinationLookup(t *testing.T) {
 	o.Principal = models.BootstrapUserID
 	var lookups, failAt int
 	var rejection int
+	var emptyResponse bool
 	fixture := &discordFixture{}
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/channels/") {
 			lookups++
 			if lookups == failAt {
+				if emptyResponse {
+					return botLimitedResponse("", ""), nil
+				}
 				if rejection != 0 {
 					return &http.Response{StatusCode: rejection, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"retry_after":300,"global":false}`))}, nil
 				}
@@ -63,7 +67,7 @@ func TestChannelQueueDiscordDestinationLookup(t *testing.T) {
 	defer m.Shutdown(ctx)
 	started := make(chan struct{})
 	m.Register(c.Provider, func(_ context.Context, conn channel.Connection) (channel.Runtime, error) {
-		return &queueDiscordRuntime{&botRuntime{botInstallation: discord, c: conn}, started}, nil
+		return &queueBotRuntime{&botRuntime{botInstallation: discord, c: conn}, started}, nil
 	})
 	r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
 	r.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
@@ -88,6 +92,7 @@ func TestChannelQueueDiscordDestinationLookup(t *testing.T) {
 		{"channel-recheck-timeout", "20", "", "retry", 2},
 		{"thread-recheck-timeout", "20", "21", "retry", 3},
 		{"channel-throttled", "20", "", "retry", 1},
+		{"empty-throttled", "20", "21", "retry", 1},
 		{"thread-throttled", "20", "21", "retry", 1},
 		{"channel-recheck-throttled", "20", "", "retry", 2},
 		{"thread-recheck-throttled", "20", "21", "retry", 3},
@@ -97,6 +102,7 @@ func TestChannelQueueDiscordDestinationLookup(t *testing.T) {
 			require.NoError(t, db.Queue(ctx, tc.name, a, time.Now()))
 			before := len(fixture.posts)
 			lookups, failAt = 0, tc.failAt
+			emptyResponse = tc.name == "empty-throttled"
 			rejection = map[string]int{"invalid-request": http.StatusBadRequest, "unauthorized": http.StatusUnauthorized, "forbidden": http.StatusForbidden}[tc.name]
 			if strings.HasSuffix(tc.name, "-throttled") {
 				rejection = http.StatusTooManyRequests
@@ -109,11 +115,17 @@ func TestChannelQueueDiscordDestinationLookup(t *testing.T) {
 			require.Equal(t, tc.want, state)
 			require.ErrorIs(t, r.DeliverJob(ctx, tc.name), channel.ErrUnavailable)
 			if tc.want == "retry" {
-				require.NoError(t, env.Fixtures.AgeChannelDelivery(ctx, tc.name, 120))
 				if rejection == http.StatusTooManyRequests {
-					require.Equal(t, 5*time.Minute, result.RetryAfter)
+					delay := 5 * time.Minute
+					if emptyResponse {
+						delay = time.Minute
+					}
+					require.Equal(t, delay, result.RetryAfter)
+					require.NoError(t, env.Fixtures.AgeChannelDelivery(ctx, tc.name, int(delay/time.Second)-30))
 					require.ErrorIs(t, r.DeliverJob(ctx, tc.name), channel.ErrUnavailable)
-					require.NoError(t, env.Fixtures.AgeChannelDelivery(ctx, tc.name, 181))
+					require.NoError(t, env.Fixtures.AgeChannelDelivery(ctx, tc.name, 31))
+				} else {
+					require.NoError(t, env.Fixtures.AgeChannelDelivery(ctx, tc.name, 120))
 				}
 				require.NoError(t, r.DeliverJob(ctx, tc.name))
 				require.Len(t, fixture.posts, before+1)
