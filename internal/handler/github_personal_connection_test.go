@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
@@ -14,7 +13,6 @@ import (
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
-	"github.com/openvibely/openvibely/internal/persistence/sqlite"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -29,7 +27,7 @@ func TestPersonalGitHubModalAndHandlersIsolateMembers(t *testing.T) {
 	github.SetCredentialAuthorization(stores.Organizations, false)
 	github.SetPersonalConnections(stores.GitHubConnections)
 	router := service.NewChannelMessageRouter(stores.ChannelTargets, stores.Settings)
-	db := stores.ChannelConnections.(*sqlite.ChannelStore)
+	db := stores.GitHubChannels()
 	router.ConfigureConnections(db, nil, db.Authorize)
 	router.OpenNative(nil, github, "")
 	github.SetChannelMessageRouter(router)
@@ -163,8 +161,7 @@ func TestPersonalGitHubModalAndHandlersIsolateMembers(t *testing.T) {
 		remove(aliceCtx, 200, first, second)
 		remove(owner, 200, shared)
 		for id, ctx := range map[string]context.Context{"work": aliceCtx, "first": aliceCtx, "second": aliceCtx, "shared": owner} {
-			_, err := db.GitHubCredential(ctx, id)
-			require.ErrorIs(t, err, sql.ErrNoRows)
+			stores.RequireGitHubCredentialMissing(t, ctx, id)
 		}
 		remove(aliceCtx, 409, first)
 		v, err := db.GitHubCredential(bobCtx, "private")
