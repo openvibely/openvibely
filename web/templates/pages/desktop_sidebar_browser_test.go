@@ -88,11 +88,20 @@ func TestBrowserFunctional_DesktopSidebarAtNarrowWidths(t *testing.T) {
 					if !wantMobile {
 						b.waitFor("New frame uses the expected title bar height and 52px rail", `JSON.stringify([Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height), Math.round(document.getElementById('sidebar').getBoundingClientRect().width), Math.round(document.querySelector('.drawer-content').getBoundingClientRect().left)])`, fmt.Sprintf(`[%d,52,52]`, titlebarHeight))
 					}
-					if desktop {
+					b.waitFor("rail shortcut hidden when expanded or mobile", `String(document.querySelector('#rail-new-task a').getClientRects().length)`, "0")
+					if !wantMobile {
 						b.evaluate(`document.getElementById('task-list-toggle').click(); 'ok'`)
 						b.waitFor("task list collapsed", `String(document.documentElement.classList.contains('task-list-collapsed') && !document.getElementById('task-list-panel').getClientRects().length)`, "true")
+						b.waitFor("collapsed rail has a clickable project-scoped New task shortcut", `(() => {
+							const link = document.querySelector('#rail-new-task a');
+							const {x, y, width, height} = link.getBoundingClientRect();
+							return String(link.contains(document.elementFromPoint(x + width/2, y + height/2)) &&
+								link.getAttribute('hx-get') === '/tasks/new?project_id=default' && link.dataset.tip === 'New task');
+						})()`, "true")
 						b.waitFor("collapsed toggle header matches button width", `String(Math.round(document.getElementById('task-list-header').getBoundingClientRect().width))`, "32")
-						b.waitFor("linux native controls geometry across left insets", `(()=>{const root=document.documentElement,bar=document.getElementById('desktop-project-titlebar'),header=document.getElementById('task-list-header'),prevPlatform=bar.dataset.platform;bar.dataset.platform='linux';root.setAttribute('data-native-linux-controls','');const out=[0,48,110].map(inset=>{root.style.setProperty('--native-controls-left',inset+'px');return [Math.round(header.getBoundingClientRect().left),Math.round(parseFloat(getComputedStyle(bar).paddingLeft))];});root.removeAttribute('data-native-linux-controls');root.style.removeProperty('--native-controls-left');bar.dataset.platform=prevPlatform;return JSON.stringify(out);})()`, `[[10,52],[56,96],[118,158]]`)
+						if desktop {
+							b.waitFor("linux native controls geometry across left insets", `(()=>{const root=document.documentElement,bar=document.getElementById('desktop-project-titlebar'),header=document.getElementById('task-list-header'),prevPlatform=bar.dataset.platform;bar.dataset.platform='linux';root.setAttribute('data-native-linux-controls','');const out=[0,48,110].map(inset=>{root.style.setProperty('--native-controls-left',inset+'px');return [Math.round(header.getBoundingClientRect().left),Math.round(parseFloat(getComputedStyle(bar).paddingLeft))];});root.removeAttribute('data-native-linux-controls');root.style.removeProperty('--native-controls-left');bar.dataset.platform=prevPlatform;return JSON.stringify(out);})()`, `[[10,52],[56,96],[118,158]]`)
+						}
 						b.evaluate(`document.getElementById('task-list-toggle').click(); 'ok'`)
 						b.waitFor("task list restored", `String(!document.documentElement.classList.contains('task-list-collapsed') && !!document.getElementById('task-list-panel').getClientRects().length)`, "true")
 					}
