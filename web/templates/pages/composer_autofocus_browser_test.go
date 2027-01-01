@@ -365,7 +365,7 @@ var sharedFixturePage func(*testing.T, string, string, func(*composerFocusCDP))
 
 func runComposerFocusCDP(t *testing.T, chrome, targetURL, profileName string, run func(*composerFocusCDP)) {
 	t.Helper()
-	if sharedFixturePage != nil && strings.HasPrefix(t.Name(), "TestBrowserFunctional_") {
+	if sharedFixturePage != nil && !strings.HasPrefix(t.Name(), "TestBrowserPerformance_") {
 		sharedFixturePage(t, chrome, targetURL, run)
 		return
 	}
@@ -536,6 +536,9 @@ func runFixtureTarget(t *testing.T, endpoint, contextID, targetURL string, run f
 	browser.call("Runtime.enable", map[string]any{}, nil)
 	browser.call("Log.enable", map[string]any{}, nil)
 	browser.call("Page.enable", map[string]any{}, nil)
+	if contextID != "" {
+		browser.call("Page.bringToFront", nil, nil)
+	}
 	// A busy Chrome lists a command-line URL before the tab starts loading it, so load the fixture through this session.
 	var navigation struct {
 		ErrorText string `json:"errorText"`

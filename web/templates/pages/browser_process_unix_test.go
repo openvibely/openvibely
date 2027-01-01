@@ -10,6 +10,7 @@ import (
 )
 
 func startBrowserProcess(t testing.TB, cmd *exec.Cmd) error {
+	testutil.ConfigureUIRendering(t, cmd)
 	testutil.ConfigureBrowserStorage(t, cmd)
 	testutil.GuardBrowserProcess(cmd)
 	return cmd.Start()

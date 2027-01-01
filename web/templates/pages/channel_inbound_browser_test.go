@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBrowserFunctional_ChannelInbound(t *testing.T) {
+func TestBrowserComponent_ChannelInbound(t *testing.T) {
 	var buf bytes.Buffer
 	view := defaultChannelsSettingsView("project-a")
 	view.ManageInbound = true

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 )
@@ -185,7 +186,7 @@ func TestBrowserFunctional_AlertsTaskLinkedCardsSupportNativeKeyboardNavigationI
 	})
 }
 
-func TestBrowserFunctional_AlertsInspectCopyFeedbackInChrome(t *testing.T) {
+func TestBrowserComponent_AlertsInspectCopyFeedbackInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	createdAt := time.Date(2026, time.August, 4, 9, 8, 7, 0, time.UTC)
 	implementationTaskID := "implementation-task-1"
@@ -225,98 +226,35 @@ func TestBrowserFunctional_AlertsInspectCopyFeedbackInChrome(t *testing.T) {
 		rendered.WriteString(`</div>`)
 	}
 
-	runner := `<style>
-		.hidden { display: none; }
-		details > div { position: relative; margin-top: 0.75rem; padding-right: 2rem; }
-		[data-alert-copy] { position: absolute; right: 0; top: 0; width: 1.5rem; height: 1.5rem; }
-		.min-h-6 { min-height: 1.5rem; }
-		</style><script>
-		window.addEventListener('DOMContentLoaded', function() {
-		  function report(status, message) { return fetch('/browser-result?status=' + encodeURIComponent(status) + '&message=' + encodeURIComponent(message || ''), {method:'POST'}); }
-		  function fail(message) { throw new Error(message); }
-		  function wait(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); }
-		  window.addEventListener('error', function(event) { report('fail', String(event.error && event.error.stack || event.message)); });
-		  (async function() {
-		    await report('progress', 'dom-ready');
-		    var copied = [];
-		    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function(text) { copied.push(text); return Promise.resolve(); }}});
-		    var operational = document.querySelector('#alert-operational-1 [data-alert-copy]');
-		    var notification = document.querySelector('#alert-notification-1 [data-alert-copy]');
-		    var emptyBody = document.querySelector('#alert-empty-body-1 [data-alert-copy]');
-		    if (!operational || !notification) fail('missing inspect copy buttons');
-		    if (emptyBody) fail('body-less alert exposed a copy button');
-		    await report('progress', 'buttons-ready');
-		    operational.click();
-		    await wait(0);
-		    if (operational.textContent.trim() !== 'Copied') fail('success feedback was not shown');
-		    if (copied[0] !== 'Compiler diagnostics\nline 2') fail('operational alert copied more than its body: ' + copied[0]);
-		    await report('progress', 'success-feedback-ready');
-		    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function() { return Promise.reject(new Error('denied')); }}});
-		    notification.click();
-		    await wait(0);
-		    if (notification.textContent.trim() !== 'Copy failed') fail('failure feedback was not shown');
-		    await report('progress', 'failure-feedback-ready');
-		    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function(text) { copied.push(text); return Promise.resolve(); }}});
-		    notification.click();
-		    await wait(0);
-		    if (copied[1] !== 'Check the patch.') fail('notification copied more than its body: ' + copied[1]);
-	    report('pass', '');
-	  })().catch(function(error) { report('fail', String(error && error.stack || error)); });
-	});
-	</script>`
-	page := "<!doctype html><html><head>" + runner + "</head><body>" + rendered.String() + "</body></html>"
-
-	browserResult := make(chan string, 4)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path == "/browser-result" {
-			browserResult <- r.URL.Query().Get("status") + ":" + r.URL.Query().Get("message")
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(page))
-	}))
+	server := fragmentFixture(t, templ.Raw(rendered.String()), http.NotFoundHandler())
 	defer server.Close()
-
-	stderrPath := filepath.Join(t.TempDir(), "alerts-copy-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome, lastProgress string
-	deadline := time.After(20 * time.Second)
-	for outcome == "" {
-		select {
-		case result := <-browserResult:
-			if strings.HasPrefix(result, "progress:") {
-				lastProgress = strings.TrimPrefix(result, "progress:")
-				continue
-			}
-			outcome = result
-		case <-deadline:
-			outcome = "fail:timed out waiting for browser result; last progress=" + lastProgress
+	runFragmentCDP(t, chrome, server.URL, "alert-copy", func(b *composerFocusCDP) {
+		if got := b.evaluateAwait(`(async()=>{
+  function fail(message){throw Error(message)}
+  var copied = [];
+  Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function(text) { copied.push(text); return Promise.resolve(); }}});
+  var operational = document.querySelector('#alert-operational-1 [data-alert-copy]');
+  var notification = document.querySelector('#alert-notification-1 [data-alert-copy]');
+  var emptyBody = document.querySelector('#alert-empty-body-1 [data-alert-copy]');
+  if (!operational || !notification) fail('missing inspect copy buttons');
+  if (emptyBody) fail('body-less alert exposed a copy button');
+  operational.click();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  if (operational.textContent.trim() !== 'Copied') fail('success feedback was not shown');
+  if (copied[0] !== 'Compiler diagnostics\nline 2') fail('operational alert copied more than its body: ' + copied[0]);
+  Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function() { return Promise.reject(new Error('denied')); }}});
+  notification.click();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  if (notification.textContent.trim() !== 'Copy failed') fail('failure feedback was not shown');
+  Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function(text) { copied.push(text); return Promise.resolve(); }}});
+  notification.click();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  if (copied[1] !== 'Check the patch.') fail('notification copied more than its body: ' + copied[1]);
+  return 'pass';
+})()`); got != "pass" {
+			t.Fatal(got)
 		}
-	}
-	stopBrowserProcess(cmd)
-	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
-		t.Fatalf("Alerts inspect copy browser regression failed: %s\nLast browser progress: %s\nChrome stderr:\n%s", outcome, lastProgress, stderr)
-	}
+	})
 }
 
 func TestBrowserFunctional_AlertsInspectMarkdownAndHTMXDetailLoadingInChrome(t *testing.T) {

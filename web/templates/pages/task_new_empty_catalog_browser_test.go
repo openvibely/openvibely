@@ -13,7 +13,8 @@ import (
 )
 
 func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "empty-catalog")
+	var initialPages fixtureMarkup
 	for _, tc := range []struct {
 		name                                      string
 		all, concrete, multiple, local, soleLocal bool
@@ -85,12 +86,16 @@ func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
 					choices = nil
 				}
 				ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), choices), restored.Load() && tc.local)
-				if err := NewTask(choices, &workspace, nil, nil).Render(ctx, w); err != nil {
+				if r.Header.Get("HX-Request") != "true" {
+					initialPages.serve(t, w, fmt.Sprintf("%s/local=%t/choices=%v", workspace.ID, restored.Load() && tc.local, choices), ctx, NewTask(choices, &workspace, nil, nil))
+					return
+				}
+				if err := NewTaskContent(&workspace, nil, nil, choices...).Render(ctx, w); err != nil {
 					t.Error(err)
 				}
 			}))
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+workspace.ID, "empty-catalog", func(b *composerFocusCDP) {
+			runPage(t, server.URL+"/tasks/new?project_id="+workspace.ID, func(b *composerFocusCDP) {
 				b.waitFor("ready", `document.readyState`, "complete")
 				b.waitFor("initial catalog", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
 				if !tc.initiallyEmpty {

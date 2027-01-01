@@ -4,18 +4,38 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/web/templates/components"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/a-h/templ"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/templates/components"
 )
 
-func TestBrowserFunctional_ChangesSplitActionPush(t *testing.T) {
+// Keep the full task page for shell initialization, theme and rail behavior,
+// composer integration, workspace navigation and end-to-end HTMX swaps.
+func changesFragmentFixture(t *testing.T, task models.Task) *httptest.Server {
+	t.Helper()
+	task.ID, task.WorktreeBranch = "layer-task", "task/layer"
+	if task.MergeStatus == "" {
+		task.MergeStatus = models.MergeStatusPending
+	}
+	// The diff viewer binds input handlers to the enclosing tab after a swap.
+	content := templ.Join(
+		templ.Raw(`<div id="tab-changes" class="task-tab-panel flex-shrink-0"><div id="changes-content">`),
+		changesSplitAction(&task, nil, false),
+		templ.Raw(`</div></div>`),
+	)
+	return fragmentFixture(t, content, worktreeActionsHandler(t, "", nil, &task, nil, nil), "panel-scroll.js", "retry.js", "live-transport.js")
+}
+
+func TestBrowserComponent_ChangesSplitActionPush(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixtureForTask(t, "", nil, &models.Task{ID: "layer-task", ProjectID: "remote-owner", WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending})
+	server := changesFragmentFixture(t, models.Task{ProjectID: "remote-owner"})
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-push", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/", "changes-push", func(b *composerFocusCDP) {
 		b.waitFor("ready", `String(document.querySelector('[data-changes-primary]')?.textContent==='Create PR')`, "true")
 		b.evaluate(`window.reads=[];window.openVibelyJSON=async mode=>{reads.push(mode);throw Error(mode)};
  window.dispatchEvent(new CustomEvent('git-action-changed',{detail:{task_id:'layer-task',preferences:{mode:'pr',method:'merge',repository:'https://github.com/upstream/repo',branch:'feature'}}}));'ok'`)
@@ -75,11 +95,11 @@ func TestBrowserFunctional_ChangesSplitActionPreferencesAndOneClick(t *testing.T
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionPartialDiscovery(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionPartialDiscovery(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixture(t, "", nil)
+	server := changesFragmentFixture(t, models.Task{})
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-partial-discovery", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/", "changes-partial-discovery", func(b *composerFocusCDP) {
 		b.waitFor("initial settings", `String(document.querySelector('[data-changes-primary]')?.matches(':disabled,[aria-disabled="true"]')===false)`, "true")
 		b.evaluate(`(()=>{const original=window.fetch;window.fetch=async function(url,options){const response=await original(url,options);if(new URL(url,location.href).pathname.endsWith('/action-settings')&&(!options?.method||options.method==='GET')){const data=await response.json();data.repositories=data.repositories.filter(r=>!r.upstream);data.github_error='Upstream repository is unavailable';return new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}});}return response;};window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});return 'ok';})()`)
 		b.waitFor("unavailable upstream retained", `String(document.querySelector('[data-changes-split]')!==window.oldSplit&&document.querySelector('[data-changes-primary]')?.matches(':disabled,[aria-disabled="true"]')&&document.querySelector('[data-changes-repo] option:checked')?.textContent.includes('Unavailable'))`, "true")
@@ -94,11 +114,11 @@ func TestBrowserFunctional_ChangesSplitActionPartialDiscovery(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionRebaseTarget(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionRebaseTarget(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixture(t, "", nil)
+	server := changesFragmentFixture(t, models.Task{})
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-rebase-target", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/", "changes-rebase-target", func(b *composerFocusCDP) {
 		b.waitFor("settings loaded", `String(document.querySelector('[data-changes-primary]')?.matches(':disabled,[aria-disabled="true"]')===false)`, "true")
 		b.click(`[data-changes-settings-toggle]`)
 		b.click(`[data-changes-mode="local"]`)
@@ -123,11 +143,11 @@ func TestBrowserFunctional_ChangesSplitActionRebaseTarget(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionMissingTarget(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionMissingTarget(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixture(t, "", nil)
+	server := changesFragmentFixture(t, models.Task{})
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-missing-target", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/", "changes-missing-target", func(b *composerFocusCDP) {
 		b.waitFor("settings ready", `String(document.querySelector('[data-changes-primary]')?.matches(':disabled,[aria-disabled="true"]')===false)`, "true")
 		b.evaluate(`(()=>{const original=window.fetch;window.fetch=async function(url,options){const response=await original(url,options);if(new URL(url,location.href).pathname.endsWith('/action-settings')&&(!options?.method||options.method==='GET')){const data=await response.json();data.preferences.mode='local';data.preferences.local_branch='deleted';return new Response(JSON.stringify(data),{status:200});}if((new URL(url,location.href).pathname.endsWith('/action-local')&&new URL(url,location.href).searchParams.get('target')==='deleted'))return new Response(JSON.stringify({message:'local target branch no longer exists'}),{status:400});return response;};window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});return 'ok';})()`)
 		b.waitFor("missing target disabled action", `String(document.querySelector('[data-changes-split]')!==window.oldSplit&&document.querySelector('[data-changes-primary]').textContent==='Merge'&&document.querySelector('[data-changes-primary]').matches(':disabled,[aria-disabled="true"]'))`, "true")
@@ -138,11 +158,11 @@ func TestBrowserFunctional_ChangesSplitActionMissingTarget(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionKeepsColorWhileSaving(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionKeepsColorWhileSaving(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixture(t, "", nil)
+	server := changesFragmentFixture(t, models.Task{})
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-stable-color", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/", "changes-stable-color", func(b *composerFocusCDP) {
 		b.waitFor("ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
 		b.click(`[data-changes-settings-toggle]`)
 		b.waitFor("initial color settled", `String(document.querySelector('[data-changes-primary]').getAnimations().length===0)`, "true")
@@ -164,11 +184,11 @@ func TestBrowserFunctional_ChangesSplitActionKeepsColorWhileSaving(t *testing.T)
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionSaveRecovery(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionSaveRecovery(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixture(t, "", nil)
+	server := changesFragmentFixture(t, models.Task{})
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/", "git-save-recovery", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/", "git-save-recovery", func(b *composerFocusCDP) {
 		b.waitFor("ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
 		b.click(`[data-changes-settings-toggle]`)
 		b.evaluate(`(()=>{
@@ -193,11 +213,11 @@ func TestBrowserFunctional_ChangesSplitActionSaveRecovery(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionBranchDropdown(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionBranchDropdown(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixture(t, "", nil)
+	server := changesFragmentFixture(t, models.Task{})
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-branch-dropdown", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/", "changes-branch-dropdown", func(b *composerFocusCDP) {
 		b.waitFor("selected branch only", `String(document.querySelector('[data-changes-branch]')?.options.length===1)`, "true")
 		b.click(`[data-changes-settings-toggle]`)
 		b.click(`#changes-target-repo`)
@@ -220,11 +240,11 @@ func TestBrowserFunctional_ChangesSplitActionBranchDropdown(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionBranchSearch(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionBranchSearch(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixture(t, "", nil)
+	server := changesFragmentFixture(t, models.Task{})
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-branch-search", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/", "changes-branch-search", func(b *composerFocusCDP) {
 		b.waitFor("settings ready", `String(!!document.querySelector('[data-changes-settings-toggle]:enabled'))`, "true")
 		b.evaluate(`window.openVibelyJSON=async(mode,path,options)=>{
 			if(mode!=='git_branches')return fetch(path,options);
@@ -270,13 +290,13 @@ func TestBrowserFunctional_ChangesSplitActionBranchSearch(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionRunningSettings(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionRunningSettings(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, surface := range []string{"toolbar", "composer"} {
 		t.Run(surface, func(t *testing.T) {
-			server := worktreeActionsFixture(t, "", nil, models.StatusRunning)
+			server := changesFragmentFixture(t, models.Task{Status: models.StatusRunning})
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+"/", "changes-running-"+surface, func(b *composerFocusCDP) {
+			runFragmentCDP(t, chrome, server.URL+"/", "changes-running-"+surface, func(b *composerFocusCDP) {
 				if surface == "composer" {
 					b.waitFor("workspace ready", `String(!!window.htmx&&!!document.querySelector('[data-changes-split]'))`, "true")
 					b.evaluate(`htmx.ajax('GET','/tasks/layer-task/changes?composer_action=1',{target:'#changes-content',swap:'innerHTML'});'ok'`)
@@ -358,11 +378,11 @@ func TestBrowserFunctional_ChangesSplitActionWithoutNativePopover(t *testing.T) 
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionInitialLoadingDisabled(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionInitialLoadingDisabled(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixture(t, "", nil)
+	server := changesFragmentFixture(t, models.Task{})
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-initial-loading", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/", "changes-initial-loading", func(b *composerFocusCDP) {
 		b.waitFor("initial ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
 		b.evaluate(`(()=>{const original=window.fetch;window.fetch=async function(url,options){const response=await original(url,options);if(new URL(url,location.href).pathname.endsWith('/action-settings')&&!options?.method)await new Promise(resolve=>window.releaseSettings=resolve);return response;};window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes',{target:'#changes-content',swap:'innerHTML'});return 'ok';})()`)
 		b.waitFor("disabled action with shimmer and hidden chevron", `(()=>{
@@ -449,11 +469,11 @@ func TestBrowserFunctional_ChangesSplitActionMotion(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionRightEdge(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionRightEdge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixture(t, "", nil)
+	server := changesFragmentFixture(t, models.Task{})
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-right-edge", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/", "changes-right-edge", func(b *composerFocusCDP) {
 		b.waitFor("ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
 		raw := b.evaluate(`(()=>{const el=document.querySelector('[data-changes-settings-toggle]');el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect();return JSON.stringify({x:r.right-1,y:r.top+r.height/2});})()`)
 		var point struct {
@@ -477,9 +497,9 @@ func TestBrowserFunctional_ChangesSplitActionRightEdge(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionMergedLocalSettings(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionMergedLocalSettings(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixtureForTask(t, "", nil, &models.Task{ID: "layer-task", WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusMerged})
+	server := changesFragmentFixture(t, models.Task{MergeStatus: models.MergeStatusMerged})
 	defer server.Close()
 	for _, mode := range []string{"local", "pr"} {
 		t.Run(mode, func(t *testing.T) {
@@ -491,7 +511,7 @@ func TestBrowserFunctional_ChangesSplitActionMergedLocalSettings(t *testing.T) {
 			if response.StatusCode != http.StatusNoContent {
 				t.Fatalf("save preferences: %s", response.Status)
 			}
-			runComposerFocusCDP(t, chrome, server.URL+"/", "changes-merged-"+mode, func(b *composerFocusCDP) {
+			runFragmentCDP(t, chrome, server.URL+"/", "changes-merged-"+mode, func(b *composerFocusCDP) {
 				b.waitFor("settings loaded", `String(document.querySelector('[data-changes-repo]')?.options.length===2)`, "true")
 				if mode == "local" {
 					b.waitFor("completed merge disables both halves", `String(document.querySelector('[data-changes-primary]').textContent==='Fast-forward'&&document.querySelector('[data-changes-primary]').disabled&&document.querySelector('[data-changes-settings-toggle]').disabled)`, "true")
@@ -633,11 +653,11 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_ChangesSplitActionLinkedPRPrecedence(t *testing.T) {
+func TestBrowserComponent_ChangesSplitActionLinkedPRPrecedence(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := worktreeActionsFixture(t, "", nil)
+	server := changesFragmentFixture(t, models.Task{})
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-linked-pr", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/", "changes-linked-pr", func(b *composerFocusCDP) {
 		b.waitFor("initial action ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
 		b.evaluate(`fetch('/tasks/layer-task/worktree/action-settings',{method:'POST',body:JSON.stringify({mode:'local',method:'ff',local_branch:'main'})}).then(r=>window.saved=r.ok);'ok'`)
 		b.waitFor("project prefers fast-forward", `String(window.saved)`, "true")

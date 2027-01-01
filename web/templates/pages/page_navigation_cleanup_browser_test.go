@@ -11,7 +11,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestBrowserFunctional_PageCleanupWaitsForCommittedNavigationInChrome(t *testing.T) {
+func TestBrowserComponent_PageCleanupWaitsForCommittedNavigationInChrome(t *testing.T) {
 	project := &models.Project{ID: "p", Name: "Project"}
 	task := &models.Task{ID: "t1", Title: "Task", ProjectID: "p", Status: models.StatusPending, Category: models.CategoryActive}
 	pages := map[string]templ.Component{

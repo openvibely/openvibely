@@ -23,7 +23,7 @@ import (
 
 // Opt-in because this deliberately saturates a disposable database while Chrome
 // navigates production pages. Keep it outside the normal unit-test time budget.
-func TestBrowserFunctional_ProjectTabsUnderLoadInChrome(t *testing.T) {
+func TestBrowserPerformance_ProjectTabsUnderLoadInChrome(t *testing.T) {
 	if os.Getenv("OPENVIBELY_RUN_PROJECT_STRESS") != "1" {
 		t.Skip("set OPENVIBELY_RUN_PROJECT_STRESS=1")
 	}

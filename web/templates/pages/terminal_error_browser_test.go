@@ -1,8 +1,6 @@
 package pages
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +10,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
@@ -49,15 +46,6 @@ window.__terminalStreamFor = function(execID) {
   return null;
 };
 </script>`
-}
-
-func renderTerminalBrowserComponent(t *testing.T, component templ.Component) string {
-	t.Helper()
-	var out bytes.Buffer
-	if err := component.Render(context.Background(), &out); err != nil {
-		t.Fatalf("render terminal browser fixture: %v", err)
-	}
-	return out.String()
 }
 
 func installTerminalBrowserPrelude(document string) string {
@@ -166,14 +154,14 @@ func TestBrowserFunctional_TaskThreadLiveFailureProductionWiringInChrome(t *test
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			_, _ = w.Write(htmxJS)
 		case r.URL.Path == "/tasks/"+task.ID:
-			document := renderTerminalBrowserComponent(t, TaskDetailPage([]models.Project{project}, task, nil, nil, nil, nil, nil, nil, "chat", nil))
+			document := renderBrowserComponent(t, TaskDetailPage([]models.Project{project}, task, nil, nil, nil, nil, nil, nil, "chat", nil))
 			_, _ = w.Write([]byte(installTerminalBrowserPrelude(document)))
 		case r.URL.Path == "/tasks/"+task.ID+"/thread" && r.Method == http.MethodPost:
 			freshExecID := "thread-live-fresh"
 			if postRequests.Add(1) > 1 {
 				freshExecID = "thread-live-fresh-return"
 			}
-			_, _ = w.Write([]byte(renderTerminalBrowserComponent(t, components.TaskThreadFollowupResponse("fresh live turn", freshExecID, nil, project.ID))))
+			_, _ = w.Write([]byte(renderBrowserComponent(t, components.TaskThreadFollowupResponse("fresh live turn", freshExecID, nil, project.ID))))
 		case r.URL.Path == "/tasks/"+task.ID+"/thread":
 			lazyRequests.Add(1)
 			viewTask := *task
@@ -190,7 +178,7 @@ func TestBrowserFunctional_TaskThreadLiveFailureProductionWiringInChrome(t *test
 				viewTask.Status = models.StatusFailed
 				viewTask.Category = models.CategoryCompleted
 			}
-			_, _ = w.Write([]byte(renderTerminalBrowserComponent(t, components.TaskThreadView(&viewTask, executions, nil, nil, nil, nil, false, 30))))
+			_, _ = w.Write([]byte(renderBrowserComponent(t, components.TaskThreadView(&viewTask, executions, nil, nil, nil, nil, false, 30))))
 		case strings.HasPrefix(r.URL.Path, "/tasks/"+task.ID+"/thread/executions/") && strings.HasSuffix(r.URL.Path, "/fragment"):
 			fragmentRequests.Add(1)
 			exec := runningOne
@@ -199,7 +187,7 @@ func TestBrowserFunctional_TaskThreadLiveFailureProductionWiringInChrome(t *test
 			} else if strings.Contains(r.URL.Path, runningThree.ID) {
 				exec = runningThree
 			}
-			_, _ = w.Write([]byte(renderTerminalBrowserComponent(t, components.ChatExecutionPair(exec, task, []models.Execution{exec}, 0, true, nil, "task-thread-messages", "task-thread-view", project.ID))))
+			_, _ = w.Write([]byte(renderBrowserComponent(t, components.ChatExecutionPair(exec, task, []models.Execution{exec}, 0, true, nil, "task-thread-messages", "task-thread-view", project.ID))))
 		case strings.Contains(r.URL.Path, "composer-action") || r.URL.Path == "/auth/me":
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -369,10 +357,10 @@ func TestBrowserFunctional_ChatLiveCreatedFailureProductionWiringInChrome(t *tes
 				executions = append(executions, returnTerminal)
 			}
 			if r.Header.Get("HX-Request") == "true" {
-				_, _ = w.Write([]byte(renderTerminalBrowserComponent(t, ChatContent(nil, executions, project.ID, nil, nil, nil, false, false, 30))))
+				_, _ = w.Write([]byte(renderBrowserComponent(t, ChatContent(nil, executions, project.ID, nil, nil, nil, false, false, 30))))
 				return
 			}
-			document := renderTerminalBrowserComponent(t, Chat([]models.Project{project}, project.ID, nil, executions, nil, nil, nil, false, false, 30))
+			document := renderBrowserComponent(t, Chat([]models.Project{project}, project.ID, nil, executions, nil, nil, nil, false, false, 30))
 			_, _ = w.Write([]byte(installTerminalBrowserPrelude(document)))
 		case "/auth/me":
 			w.WriteHeader(http.StatusNoContent)

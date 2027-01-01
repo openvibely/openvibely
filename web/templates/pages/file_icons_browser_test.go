@@ -14,35 +14,23 @@ import (
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestBrowserFunctional_AttachmentFileIcons(t *testing.T) {
+func TestBrowserComponent_AttachmentFileIcons(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path != "/" {
-			w.WriteHeader(204)
-			return
-		}
-		child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-			for _, name := range []string{"report.DOCX", "paper.pdf", "book.xlsx", "slides.pptx", "photo.png", "sound.mp3", "movie.mp4", "bundle.zip", "notes.txt"} {
-				if err := components.ImageAttachmentRow(name, 1024, "application/octet-stream", "/download/"+name, "/remove/"+name, "#attachment-list").Render(ctx, w); err != nil {
-					return err
-				}
-			}
-			// Video rows use a preview; exercise the standalone video badge as well.
-			if err := components.AttachmentFileIcon("movie.mp4", "video/mp4").Render(ctx, w); err != nil {
+	child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		for _, name := range []string{"report.DOCX", "paper.pdf", "book.xlsx", "slides.pptx", "photo.png", "sound.mp3", "movie.mp4", "bundle.zip", "notes.txt"} {
+			if err := components.ImageAttachmentRow(name, 1024, "application/octet-stream", "/download/"+name, "/remove/"+name, "#attachment-list").Render(ctx, w); err != nil {
 				return err
 			}
-			return components.ImageAttachmentRow("thumbnail.png", 1024, "image/png", "/thumbnail", "", "").Render(ctx, w)
-		})
-		returnErr := layout.Base("Icons", []models.Project{{ID: "icons", Name: "Icons"}}, "icons").Render(templ.WithChildren(r.Context(), child), w)
-		if returnErr != nil {
-			t.Error(returnErr)
 		}
-	}))
+		// Video rows use a preview; exercise the standalone video badge as well.
+		if err := components.AttachmentFileIcon("movie.mp4", "video/mp4").Render(ctx, w); err != nil {
+			return err
+		}
+		return components.ImageAttachmentRow("thumbnail.png", 1024, "image/png", "/thumbnail", "", "").Render(ctx, w)
+	})
+	server := fragmentFixture(t, templ.Join(child, layout.ImageGallery()), http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "attachment-icons", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "attachment-icons", func(b *composerFocusCDP) {
 		b.waitFor("nine embedded SVG badges", `String(document.querySelectorAll('.attachment-file-icon > svg').length)`, "9")
 		b.waitFor("file types mapped", `Array.from(document.querySelectorAll('[data-file-icon]')).map(e=>e.dataset.fileIcon).join(',')`, "word,pdf,spreadsheet,presentation,image,audio,archive,file,video")
 		b.waitFor("video thumbnail retained", `String((()=>{const row=document.querySelector('a[href="/download/movie.mp4"]');return row?.hasAttribute('data-image-gallery-item') && row.dataset.mediaKind==='video' && !!row.querySelector('.attachment-video-thumbnail img[loading=lazy][src*=thumbnail]')})())`, "true")
@@ -56,36 +44,27 @@ func TestBrowserFunctional_AttachmentFileIcons(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_AttachmentGrid(t *testing.T) {
+func TestBrowserComponent_AttachmentGrid(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
+	child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		return components.TaskFilesList([]models.Attachment{
+			{ID: "one", FileName: "photo.png", MediaType: "image/png"},
+			{ID: "two", FileName: "report.docx"},
+			{ID: "three", FileName: "paper.pdf"},
+			{ID: "four", FileName: "notes.txt"},
+		}, "grid", nil, nil).Render(ctx, w)
+	})
+	server := fragmentFixture(t, child, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/fragment" {
+			http.NotFound(w, r)
 			return
 		}
-		if r.URL.Path != "/" && r.URL.Path != "/fragment" {
-			w.WriteHeader(204)
-			return
-		}
-		child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-			return components.TaskFilesList([]models.Attachment{
-				{ID: "one", FileName: "photo.png", MediaType: "image/png"},
-				{ID: "two", FileName: "report.docx"},
-				{ID: "three", FileName: "paper.pdf"},
-				{ID: "four", FileName: "notes.txt"},
-			}, "grid", nil, nil).Render(ctx, w)
-		})
-		if r.URL.Path == "/fragment" {
-			if err := child.Render(r.Context(), w); err != nil {
-				t.Error(err)
-			}
-			return
-		}
-		if err := layout.Base("Grid", []models.Project{{ID: "grid", Name: "Grid"}}, "grid").Render(templ.WithChildren(r.Context(), child), w); err != nil {
+		if err := child.Render(r.Context(), w); err != nil {
 			t.Error(err)
 		}
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "attachment-grid", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "attachment-grid", func(b *composerFocusCDP) {
 		// HTMX loads in the head; wait for the document and grid to be ready before simulating navigation.
 		b.waitFor("initial grid ready", `String(document.readyState !== 'loading' && typeof htmx !== 'undefined' && !!document.querySelector('#attachment-list'))`, "true")
 		b.evaluate(`document.querySelectorAll('style').forEach(e=>{if(e.textContent.includes('.attachment-grid {'))e.remove()});htmx.ajax('GET','/fragment',{target:'#attachment-list',swap:'outerHTML'});'refresh'`)

@@ -178,7 +178,7 @@ jobs:
       - name: Run unit tests with coverage
         env:
           OPENVIBELY_SKIP_BROWSER_TESTS: "1"
-        run: go test ./... -skip '^TestBrowser(Functional|Performance)_' -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
+        run: go test ./... -skip '^TestBrowser(Functional|Performance|Component|Logic)_' -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.txt
 
       - name: Compile and test the Linux GTK3 desktop path
         run: go test -tags gtk3 ./cmd/desktop -count=1 -timeout 120s
@@ -214,34 +214,10 @@ jobs:
       - *setup-go
 
       - name: Validate browser test naming
-        shell: bash
-        run: |
-          legacy_names="$(grep -REn --include='*_test.go' '^func Test.*InChrome\(' internal/handler web/templates/components web/templates/pages | grep -Ev '^.*func TestBrowser(Functional|Performance)_' || true)"
-          direct_browser_violations="$(
-            awk '
-              FNR == 1 || /^func / {
-                test_name = ""
-              }
-              /^func Test/ {
-                test_name = $2
-                sub(/\(.*/, "", test_name)
-              }
-              /findChromeForBrowserTest\(t\)|handlerTestChromePath\(t\)|chatNavigationChromePath\(t\)|testChromePath\(t\)|runReconnectChromeFixture\(t,/ {
-                if (test_name != "" && test_name !~ /^TestBrowser(Functional|Performance)_/) {
-                  print FILENAME ": " test_name
-                }
-              }
-            ' internal/handler/*_test.go web/templates/components/*_test.go web/templates/pages/*_test.go
-          )"
-          if [[ -n "$legacy_names" || -n "$direct_browser_violations" ]]; then
-            echo "Browser tests must use TestBrowserFunctional_ or TestBrowserPerformance_."
-            [[ -z "$legacy_names" ]] || echo "$legacy_names"
-            [[ -z "$direct_browser_violations" ]] || echo "$direct_browser_violations"
-            exit 1
-          fi
+        run: scripts/check-browser-tests.sh
 
       - name: Run handler browser tests
-        run: go test ./internal/handler -run '^TestBrowser(Functional|Performance)_' -count=1 -timeout 30m -coverpkg=./... -coverprofile=coverage.handler-ui.out -v
+        run: scripts/test-ui.sh handlers -coverprofile=coverage.handler-ui.out
 
       - name: Filter handler browser coverage
         run: ./scripts/filter-coverage.sh coverage.handler-ui.out coverage.handler-ui.filtered.out
@@ -253,18 +229,17 @@ jobs:
           files: coverage.handler-ui.filtered.out
           disable_search: true
 
-      - name: Run component functional browser tests
-        # Aggregate budget for sequential fixtures; each browser session keeps
-        # its own timeout and reserves time for diagnostics and cleanup.
-        run: go test ./web/templates/components -run '^TestBrowserFunctional_' -count=1 -timeout 20m -v
+      - name: Run JavaScript logic tests
+        run: make test-ui-logic
 
-      - name: Run page functional browser tests
-        # This is the aggregate budget for all sequential browser fixtures;
-        # individual browser sessions and condition waits remain bounded.
-        run: go test ./web/templates/pages -run '^TestBrowserFunctional_' -count=1 -timeout 60m -v
+      - name: Run component browser tests
+        run: scripts/test-ui.sh template-components
+
+      - name: Run page integration tests
+        run: scripts/test-ui.sh page-e2e
 
       - name: Run browser performance regressions
-        run: go test ./web/templates/components -run '^TestBrowserPerformance_' -count=1 -timeout 120s
+        run: scripts/test-ui.sh template-performance
 
       - name: Test native Linux caption controls and composer PNG drops
         env:

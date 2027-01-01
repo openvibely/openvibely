@@ -3,28 +3,19 @@ package pages
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
-	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
-	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func runHTMLPreviewBrowser(t *testing.T, run func(*composerFocusCDP, *atomic.Int32)) {
 	t.Helper()
 	chrome := chatNavigationChromePath(t)
-	fixture := renderTerminalBrowserComponent(t, layout.Base("HTML preview", nil, ""))
+
 	var loads atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
+	server := fragmentFixture(t, viewerFragment(t), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/":
-			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprint(w, fixture)
 		case "/slow-image":
 			<-r.Context().Done()
 		case "/files/abcdef", "/files/abcdee":
@@ -47,12 +38,12 @@ func runHTMLPreviewBrowser(t *testing.T, run func(*composerFocusCDP, *atomic.Int
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
-	}))
+	}), "chat-virtual-list.js")
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "html-preview", func(b *composerFocusCDP) { run(b, &loads) })
+	runFragmentCDP(t, chrome, server.URL, "html-preview", func(b *composerFocusCDP) { run(b, &loads) })
 }
 
-func TestBrowserFunctional_HTMLPreviewExpansion(t *testing.T) {
+func TestBrowserComponent_HTMLPreviewExpansion(t *testing.T) {
 	runHTMLPreviewBrowser(t, func(b *composerFocusCDP, loads *atomic.Int32) {
 		b.waitFor("viewer", `typeof window.OVFileViewer?.open`, "function")
 		b.evaluate(`const link=document.createElement('a');link.href='/files/abcdef';link.textContent='Mockup';document.body.append(link);'ready'`)
@@ -97,7 +88,7 @@ func TestBrowserFunctional_HTMLPreviewExpansion(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_HTMLPreviewDetachedRow(t *testing.T) {
+func TestBrowserComponent_HTMLPreviewDetachedRow(t *testing.T) {
 	runHTMLPreviewBrowser(t, func(b *composerFocusCDP, _ *atomic.Int32) {
 		b.waitFor("viewer", `typeof window.OVFileViewer?.open`, "function")
 		b.evaluate(`const link=document.createElement('a');link.href='/files/abcdef';link.textContent='Mockup';document.body.append(link);'ready'`)
@@ -120,7 +111,7 @@ func TestBrowserFunctional_HTMLPreviewDetachedRow(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_HTMLPreviewSlowResource(t *testing.T) {
+func TestBrowserComponent_HTMLPreviewSlowResource(t *testing.T) {
 	runHTMLPreviewBrowser(t, func(b *composerFocusCDP, _ *atomic.Int32) {
 		b.waitFor("viewer", `typeof window.OVFileViewer?.open`, "function")
 		b.evaluate(`window.addEventListener('message',event=>{if(event.data==='mockup-parsed')window.mockupParsed=true});const link=document.createElement('a');link.href='/files/abcdee';link.textContent='Mockup';document.body.append(link);'ready'`)
@@ -137,7 +128,7 @@ func TestBrowserFunctional_HTMLPreviewSlowResource(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_HTMLPreviewExpandedRowStaysMounted(t *testing.T) {
+func TestBrowserComponent_HTMLPreviewExpandedRowStaysMounted(t *testing.T) {
 	runHTMLPreviewBrowser(t, func(b *composerFocusCDP, _ *atomic.Int32) {
 		b.waitFor("viewer", `typeof window.OVFileViewer?.open`, "function")
 		b.evaluate(`
@@ -163,7 +154,7 @@ func TestBrowserFunctional_HTMLPreviewExpandedRowStaysMounted(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_HTMLPreviewThinkingLinks(t *testing.T) {
+func TestBrowserComponent_HTMLPreviewThinkingLinks(t *testing.T) {
 	runHTMLPreviewBrowser(t, func(b *composerFocusCDP, loads *atomic.Int32) {
 		b.waitFor("viewer", `typeof window.OVFileViewer?.open`, "function")
 		b.evaluate(`const thinking=document.createElement('details');thinking.className='stream-thinking';thinking.open=true;thinking.innerHTML='<summary>Thinking</summary><div class="chat-markdown"><a href="/files/abcdef">Mockup</a></div>';document.body.append(thinking);window.thinkingLink=thinking.querySelector('a');'ready'`)
@@ -184,7 +175,7 @@ func TestBrowserFunctional_HTMLPreviewThinkingLinks(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_GalleryStopsQueuedExtraction(t *testing.T) {
+func TestBrowserComponent_GalleryStopsQueuedExtraction(t *testing.T) {
 	runHTMLPreviewBrowser(t, func(b *composerFocusCDP, _ *atomic.Int32) {
 		b.waitFor("viewer", `typeof window.OVFileViewer?.open`, "function")
 		got := b.evaluateAwait(`(async()=>{

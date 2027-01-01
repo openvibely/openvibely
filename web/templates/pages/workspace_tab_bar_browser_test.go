@@ -342,6 +342,31 @@ func checkWorkspaceFollowupResume(b *composerFocusCDP) {
 	b.waitFor("terminal state without a second subscription", `String(replyStreams.length===1 && document.getElementById('chat-execution-followup')?.dataset.execStatus==='completed' && document.getElementById('streaming-dots-resume-followup')?.classList.contains('hidden'))`, "true")
 }
 
+// Start on the project so selecting a saved tab still creates real panes,
+// history entries and subscriptions. Use the fixture's actual task identities.
+func savedWorkspaceTaskTabs(t *testing.T, left, right models.Task, split bool) string {
+	t.Helper()
+	single := func(task models.Task) models.WorkspaceTab {
+		return models.WorkspaceTab{
+			ID: "task:" + task.ID, Kind: "task",
+			Tasks: []models.WorkspaceTaskRef{{TaskID: task.ID, ProjectID: task.ProjectID, Title: task.Title}},
+		}
+	}
+	first, second := single(left), single(right)
+	if split {
+		first.Kind, first.FocusedTaskID = "split", left.ID
+		first.Tasks = append(first.Tasks, second.Tasks...)
+	}
+	state := models.WorkspaceTabs{Version: 1, Selected: "project:p1", Tabs: []models.WorkspaceTab{
+		{ID: "project:p1", Kind: "project", ProjectID: "p1"},
+		{ID: "project:p2", Kind: "project", ProjectID: "p2"},
+		first,
+	}}
+	raw, err := json.Marshal(state)
+	require.NoError(t, err)
+	return string(raw)
+}
+
 func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	taskMenu := strings.HasPrefix(deletedSide, "task-menu-")
 	resumeFollowup := deletedSide == "split-stream"
@@ -503,6 +528,14 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	}
 	deleteDuringSwitch := strings.HasPrefix(deletedSide, "delete-switch-")
 	moveDuringSwitch := strings.HasPrefix(deletedSide, "external-switch-")
+	shortcutDuringSwitch := deletedSide == "shortcut-switch"
+	// Only replace prerequisite drags. The other scenarios also exercise
+	// single-tab history, accessibility and the transition to a split.
+	seedLeft := deleteDuringSwitch || moveDuringSwitch
+	seedSplit := seedLeft && !strings.HasPrefix(deletedSide, "delete-switch-last")
+	if seedLeft {
+		saved = savedWorkspaceTaskTabs(t, tasks[0], tasks[1], seedSplit)
+	}
 	if deletedSide == "rapid-cycle" {
 		startURL = "/analytics?project_id=p1"
 		for _, id := range []string{"four", "five"} {
@@ -517,7 +550,6 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
             {"id":"task:five","kind":"task","tasks":[{"task_id":"five","project_id":"p1"}]}]}`
 	}
 	rapidSwitch := strings.HasPrefix(deletedSide, "rapid-")
-	shortcutDuringSwitch := deletedSide == "shortcut-switch"
 	releaseSwitch := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if (rapidSwitch || deleteDuringSwitch || moveDuringSwitch || shortcutDuringSwitch) && r.URL.Path == "/tasks" && r.URL.Query().Get("project_id") == "p2" {
@@ -2418,15 +2450,25 @@ sessionStorage.setItem('openvibely-task-thread-attachments-` + movedID + `-paste
 			})();'pending'`)
 			b.waitFor("shortcut lookup started", `String(window.recentSignal?.aborted===false)`, "true")
 		}
-		if deleteDuringSwitch || moveDuringSwitch || shortcutDuringSwitch {
-			drag(`[data-task-list-row=left]`, `#main-content`)
-			b.waitFor("first task mounted", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && !document.querySelector('.htmx-settling'))`, "true")
-			if !strings.HasPrefix(deletedSide, "delete-switch-last") {
-				drag(`[data-task-list-row="`+rightID+`"]`, `#main-content`)
-				b.waitFor("split mounted", `String(document.querySelectorAll('[data-task-pane]').length===2 && !document.querySelector('.htmx-settling'))`, "true")
+		if seedLeft {
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("left conversation active", `String(new URLSearchParams(location.search).get('workspace_task')==='left' && !!document.querySelector('[data-task-pane][data-task-id=left]') && !!document.getElementById('task-thread-runtime-left')?._transcript && !document.querySelector('.htmx-settling'))`, "true")
+			if seedSplit {
+				// A real focus change establishes the previous conversation for
+				// the last-visited shortcut after a move.
+				b.waitFor("restored split mounted", `String(document.querySelectorAll('[data-task-pane]').length===2 && !document.querySelector('.htmx-settling') && !!document.getElementById('task-thread-runtime-`+rightID+`')?._transcript)`, "true")
+				b.evaluate(`document.querySelector('[data-task-list-row="` + rightID + `"]').click();'select right'`)
+				b.waitFor("right conversation active", `new URLSearchParams(location.search).get('workspace_task')`, rightID)
 			}
+		}
+		if deleteDuringSwitch || moveDuringSwitch || shortcutDuringSwitch {
 			recoverMove := strings.HasPrefix(deletedSide, "external-switch-recovery-")
 			if shortcutDuringSwitch {
+				// The pending shortcut depends on focus history from the real drops.
+				drag(`[data-task-list-row=left]`, `#main-content`)
+				b.waitFor("first task mounted", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && !document.querySelector('.htmx-settling'))`, "true")
+				drag(`[data-task-list-row="`+rightID+`"]`, `#main-content`)
+				b.waitFor("split mounted", `String(document.querySelectorAll('[data-task-pane]').length===2 && !document.querySelector('.htmx-settling'))`, "true")
 				delayNextTask()
 			}
 			if recoverMove {

@@ -49,7 +49,7 @@ func TestAppScrollingUsesPanelHelper(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_PanelScrollIsolation(t *testing.T) {
+func TestBrowserComponent_PanelScrollIsolation(t *testing.T) {
 	fixture := `<style>
 html,body{margin:0;height:100%;overflow:hidden}
 #shell{height:400px;overflow:hidden}header{height:54px}
