@@ -58,8 +58,7 @@ func TestNativeChannelBulkRevocation(t *testing.T) {
 		_, err := s.Resolve(ctx, p, x.Provider, x.ID)
 		require.Error(t, err)
 	}
-	_, err = s.ImportBot(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), selected[0], []byte("previous"), "")
-	require.NoError(t, err)
+	require.NoError(t, s.ImportBot(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), selected[0], []byte("previous"), ""))
 	all, err := s.Desired(ctx)
 	require.NoError(t, err)
 	for _, x := range all {
@@ -73,20 +72,9 @@ func TestNativeChannelDeleteRevokesQueuedBotWork(t *testing.T) {
 			db := testutil.NewTestDB(t)
 			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 			store := NewChannelStore(db)
-			seedLegacyChannelSender(t, db, provider, true)
 			c := channelUpgradeBot(provider)
-			_, err := store.ImportBot(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), c, []byte("synthetic-sealed"), "")
-			require.NoError(t, err)
-			o, err := store.Resolve(ctx, "default", provider, c.ID)
-			require.NoError(t, err)
-			o.Principal, o.Sender, o.TargetKind, o.Conversation = models.BootstrapUserID, "17", "channel", "10"
-			switch provider {
-			case "slack":
-				o.Sender, o.Conversation = "U17", "C10"
-			case "telegram":
-				o.TargetKind, o.Conversation = "chat", "-10"
-			}
-			o.AdmissionTarget = o.Conversation
+			require.NoError(t, store.ImportBot(persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID), c, []byte("synthetic-sealed"), ""))
+			o := grantTestBotAccess(t, store, c)
 
 			inputs := NewThreadInputRepo(db)
 			agent := createThreadInputLLMConfig(t, ctx, db)

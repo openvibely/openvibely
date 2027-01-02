@@ -102,6 +102,34 @@ func TestBotStaleNameEdit(t *testing.T) {
 	}
 }
 
+func TestBotAccountIgnoresOldReviewCount(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	r := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	m := channel.NewManager(1, db)
+	defer m.Shutdown(ctx)
+	r.ConfigureConnections(db, m, db.Authorize)
+	r.OpenNative(&EmailService{}, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	r.OpenBots(nil, nil, nil)
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		c := channel.Connection{ID: "imported-" + provider, Provider: provider, Scope: "fixture", Account: "42", Enabled: true, OwnerID: models.DefaultOrgID, OwnerKind: "organization", CredentialRef: "channel_bots", Config: `{"review":16}`}
+		sealed, err := r.native.sealBotSettings(c, map[string]string{provider + "_bot_token": "42", slackSettingScopes: "channels:read", SlackSettingBotTokenSource: SlackBotTokenSourceManual})
+		require.NoError(t, err)
+		require.NoError(t, r.native.db.SaveNative(ctx, "", c, channel.Assignment{}, sealed, false))
+	}
+	accounts := r.NativeAccounts(ctx, models.AllProjectsID)
+	require.Len(t, accounts, 3)
+	for _, a := range accounts {
+		require.Empty(t, a.Warning)
+		require.NotNil(t, a.Bot)
+		require.True(t, a.Bot.HasToken)
+		if a.Connection.Provider == "slack" {
+			require.Contains(t, a.Bot.ScopeWarning, "users:read")
+		}
+	}
+}
+
 func TestBotInstallations(t *testing.T) {
 	for _, provider := range []string{"slack", "discord", "telegram"} {
 		t.Run(provider, func(t *testing.T) {
@@ -158,22 +186,15 @@ func TestBotInstallations(t *testing.T) {
 				require.Empty(t, r.UpgradeBots(t.Context(), env.Settings, ""))
 			}
 			old := "imported-" + provider
-			history, err := db.Origin(ctx, "task", legacyTask.ID)
+			legacyOrigin, err := db.Origin(ctx, "task", legacyTask.ID)
 			require.NoError(t, err)
-			require.Equal(t, old, history.ConnectionID)
-			require.Equal(t, sender, history.Sender)
-			switch provider {
-			case "slack":
-				require.Equal(t, "1234567890.123456", history.Parent)
-			case "discord":
-				require.Equal(t, "21", history.Conversation)
-				require.Equal(t, "123", history.Parent)
-			case "telegram":
-				require.Equal(t, "17", history.Conversation)
-			}
-			accounts := r.NativeAccounts(ctx, project)
+			require.Empty(t, legacyOrigin.ConnectionID, "old conversations stay unbound")
+			accounts := r.NativeAccounts(ctx, models.AllProjectsID)
 			require.Len(t, accounts, 1)
-			require.True(t, accounts[0].Assignment.Default)
+			require.True(t, accounts[0].Bot.HasToken)
+			require.Empty(t, accounts[0].Warning)
+			_, err = db.Assignment(ctx, project, old)
+			require.ErrorIs(t, err, channel.ErrUnavailable)
 			require.Equal(t, "111", accounts[0].Connection.Account)
 			if provider == "telegram" {
 				offset, _, err := db.Checkpoint(ctx, old)
@@ -187,6 +208,8 @@ func TestBotInstallations(t *testing.T) {
 			for _, target := range targets {
 				require.NotEqual(t, destination, target.TargetID)
 			}
+			// Access and policy are explicit choices after the connection-only import.
+			require.NoError(t, db.Assign(ctx, project, old, true, true, 0))
 			require.NoError(t, r.ReloadConnections(ctx))
 			ready := func(id string) {
 				require.Eventually(t, func() bool { return m.Status(id, 0).State == "ready" }, 3*time.Second, 10*time.Millisecond)
@@ -197,8 +220,32 @@ func TestBotInstallations(t *testing.T) {
 			}
 			require.False(t, send().OK)
 			snapBefore := nativePolicy(t, ctx, db, project, provider)
-			_, err = r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: snapBefore.Version, Edits: []channel.Edit{nativeList(old, "outbound."+kind, destination)}}}, true)
+			modeForOld := func(field, value string) channel.Edit {
+				return channel.Edit{IDs: []string{old}, Field: field, Op: "mode", Mode: value}
+			}
+			_, err = r.Permissions(ctx, project, []channel.Changes{{Provider: provider, Version: snapBefore.Version, Edits: []channel.Edit{
+				modeForOld("actions.send", "allow"), modeForOld("actions.reply", "allow"),
+				modeForOld("inbound.sender", "list"), nativeList(old, "inbound.sender", sender),
+				modeForOld("inbound."+kind, "all"), nativeList(old, "outbound."+kind, destination),
+			}}}, true)
 			require.NoError(t, err)
+			// A new conversation on the imported bot stays bound when the default changes.
+			history, err := db.Resolve(ctx, project, provider, old)
+			require.NoError(t, err)
+			history.Sender, history.Principal, history.TargetKind = sender, models.BootstrapUserID, kind
+			history.Conversation, history.AdmissionTarget = destination, destination
+			switch provider {
+			case "slack":
+				history.Parent = "1234567890.123456"
+			case "discord":
+				history.Conversation, history.Parent = "21", "123"
+			}
+			task := &models.Task{Title: "Managed conversation", ProjectID: project, Status: models.StatusCompleted, Category: models.CategoryChat, CreatedVia: provider}
+			require.NoError(t, env.Tasks.CreateWithGoalAndCallback(ctx, task, nil, func(tx persistence.Tx) error {
+				return db.Remember(ctx, tx, "task", task.ID, history)
+			}))
+			run := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Managed request"}
+			require.NoError(t, env.Executions.Create(ctx, run))
 			require.True(t, send().OK)
 			require.Equal(t, old, (<-sent).Origin.ConnectionID)
 			scheduled := *r
@@ -213,7 +260,7 @@ func TestBotInstallations(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "222", o.Account)
 			ready(o.ConnectionID)
-			require.True(t, r.ForWork(legacyTask.ID, "old-reply").HandleReply(ctx, legacyTask, ChannelReplyContext{Source: provider}, "result", ""))
+			require.True(t, r.ForWork(task.ID, run.ID).HandleReply(ctx, task, ChannelReplyContext{Source: provider}, "result", ""))
 			require.Len(t, sent, 1)
 			reply := <-sent
 			require.Equal(t, old, reply.Origin.ConnectionID)

@@ -152,12 +152,6 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		running := c.Enabled && (a.Active || collection && r.manager != nil)
 		var status string
 		if channel.IsBot(c.Provider) {
-			var review struct{ Review int }
-			_ = json.Unmarshal([]byte(c.Config), &review)
-			var warning string
-			if review.Review > 0 {
-				warning = "Unresolved legacy mappings. Review assignments and Permissions."
-			}
 			b, err := r.native.botConfig(ctx, c)
 			var fields *BotFields
 			if err != nil {
@@ -178,7 +172,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 			}
 			c.Config = ""
 			c.CredentialRef = ""
-			out = append(out, NativeAccount{Connection: c, Assignment: a, Bot: fields, Warning: warning, Running: running, Status: status})
+			out = append(out, NativeAccount{Connection: c, Assignment: a, Bot: fields, Running: running, Status: status})
 			continue
 		}
 		if c.CredentialRef == "native:named" {

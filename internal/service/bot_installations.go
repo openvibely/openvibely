@@ -497,7 +497,7 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		return err
 	}
 	// The sealed settings survive disconnect. Expose only credential presence
-	// to policy selection, preserving review metadata and connection identity.
+	// to policy selection, preserving unrelated connection metadata.
 	var metadata map[string]json.RawMessage
 	if json.Unmarshal([]byte(c.Config), &metadata) != nil || metadata == nil {
 		return channel.ErrUnavailable
