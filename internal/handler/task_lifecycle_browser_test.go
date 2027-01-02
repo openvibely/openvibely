@@ -90,6 +90,8 @@ window.addEventListener('DOMContentLoaded', async () => {
    check(visible(card(active)),'pinned task disappeared from board');
    const board=query('[data-tasks-view]');
    const live=!!window.openVibelyTasks?.sequence;
+   // A late pin refresh could otherwise mask a missing restore invalidation.
+   if(!window.openVibelyTasks?.enabled)await until(()=>requests.some(([path,status])=>path.includes('refresh_source=sse')&&status===200),'pin board refresh');
    let htmlRows;
    const state=window.openVibelyTasks;
    const connection=Object.getOwnPropertyDescriptor(state,'connected');

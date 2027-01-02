@@ -290,7 +290,7 @@ func runWorkspaceTabsHandlers(t *testing.T, remoteTask, missedNotifications bool
 		}
 		w.WriteHeader(rec.Code)
 		fmt.Fprint(w, body)
-	}))
+	}), "drafts saved")
 	for i, task := range tasks {
 		inputs, err := owners[i].threadInputRepo.ListPendingForTask(targetOwnerContext(t), task.ID)
 		require.NoError(t, err)
@@ -520,6 +520,7 @@ const workspaceTabsRealBrowserScript = `
  }
  // Persist selection with the remote task focused, then restore the actual URL.
  input(1).focus();
+ await fetch('/browser-result',{method:'POST',body:'drafts saved'});
  sessionStorage.setItem('workspace-reload-check','1');
  location.reload();return;
  }

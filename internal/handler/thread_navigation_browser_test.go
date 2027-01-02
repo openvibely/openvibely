@@ -229,6 +229,7 @@ window.addEventListener('DOMContentLoaded',function(){
      let lost=false;
      const observer=new MutationObserver(()=>{if(!view() || document.getElementById('task-thread-form')!==form)lost=true});
      observer.observe(document.getElementById('main-content'),{childList:true,subtree:true});
+     await fetch('/release-refresh',{method:'POST'});
      await warm; await wait(150); observer.disconnect();
      assert(!lost,'refresh removed the cached transcript or composer');
      assert(document.getElementById('task-thread-form')===form && input.value==='draft typed during refresh','refresh lost composer edits');
@@ -262,6 +263,7 @@ window.addEventListener('DOMContentLoaded',function(){
 });</script>`, "/tasks/"+other.ID, other.ID, large, task.ID, "/tasks/"+other.ID, other.ID)
 	var threadRequests atomic.Int32
 	var warmRequests atomic.Int32
+	releaseRefresh := make(chan struct{}, 2)
 	results := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -272,6 +274,11 @@ window.addEventListener('DOMContentLoaded',function(){
 			case results <- r.URL.Query().Get("status"):
 			default:
 			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Path == "/release-refresh" {
+			releaseRefresh <- struct{}{}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -300,7 +307,14 @@ window.addEventListener('DOMContentLoaded',function(){
 		}
 		if r.URL.Path == path && r.Header.Get("X-OpenVibely-Thread-Refresh") == "true" {
 			warmRequests.Add(1)
+			// Keep the delayed response out of the cached preview until the
+			// browser has exercised the composer and delayed scroll initializer.
 			time.Sleep(500 * time.Millisecond)
+			select {
+			case <-releaseRefresh:
+			case <-r.Context().Done():
+				return
+			}
 		}
 		if r.URL.Path == path && r.Header.Get("HX-Request") != "true" {
 			rec := httptest.NewRecorder()

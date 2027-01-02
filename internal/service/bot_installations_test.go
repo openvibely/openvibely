@@ -148,6 +148,7 @@ func TestBotInstallations(t *testing.T) {
 				legacyTask.TelegramChatID = 17
 			}
 			require.NoError(t, env.Tasks.Create(ctx, legacyTask))
+			require.NoError(t, env.Executions.Create(ctx, &models.Execution{ID: "old-reply", TaskID: legacyTask.ID, Status: models.ExecCompleted}))
 			switch provider {
 			case "slack":
 				require.NoError(t, env.SlackTaskContexts.Upsert(ctx, &models.SlackTaskContext{TaskID: legacyTask.ID, SlackChannelID: destination, SlackThreadTS: "1234567890.123456", SlackUserID: sender, SlackTeamID: provider}))

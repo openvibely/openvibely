@@ -659,7 +659,7 @@ func runLiveProjectBrowser(t *testing.T, chrome string, app http.Handler, path, 
 	}))
 }
 
-func runLiveBrowser(t *testing.T, chrome, target string, app http.Handler) {
+func runLiveBrowser(t *testing.T, chrome, target string, app http.Handler, checkpoints ...string) {
 	t.Helper()
 	result := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -675,11 +675,14 @@ func runLiveBrowser(t *testing.T, chrome, target string, app http.Handler) {
 	}))
 	defer server.Close()
 	withLivePage(t, liveBrowser, chrome, server.URL+target, func() {
-		select {
-		case got := <-result:
-			require.Equal(t, "pass", got)
-		case <-time.After(45 * time.Second):
-			t.Fatal("browser timed out")
+		// Require each document to finish its checks before the next reload.
+		for _, want := range append(checkpoints, "pass") {
+			select {
+			case got := <-result:
+				require.Equal(t, want, got)
+			case <-time.After(45 * time.Second):
+				t.Fatalf("browser timed out waiting for %q", want)
+			}
 		}
 	})
 }
@@ -857,12 +860,11 @@ func TestBrowserFunctional_LiveWebSocketBrowserChatSteering(t *testing.T) {
   const row='#thread-input-` + queued.ID + `';
   await wait(()=>window._sidebarSSE?.taskQueue && find(row) && find("#chat-form")._captureChatSubmission && find("#chat-form-primary-action")?.dataset.activeTurnId);
   document.body.addEventListener('htmx:beforeRequest',e=>{const xhr=e.detail.xhr;if(e.detail.requestConfig.path.includes('/steer')) xhr.addEventListener('loadend',()=>codes.push(xhr.status))});
-  // The composer ignores submit shortcuts while destination setup is pending.
-  const form=find('#chat-form');
-  await wait(()=>!['destinationOffline','destinationCatalogPending','destinationModelsPending','destinationAttachmentsPending'].some(key=>form.dataset[key]==='true'));
-  await wait(()=>form.dataset.steeringAccess==='allowed');
-  const input=find('#chat-form [name=message]');
+  // Focusing the editor can trigger a fresh steering access check. Wait for
+  // both permission and destination readiness immediately before the shortcut.
+  const form=find('#chat-form'), input=form.querySelector('[name=message]');
   input.focus();input.value='direct steer';input.dispatchEvent(new Event('input',{bubbles:true}));
+  await wait(()=>form.dataset.steeringAccess==='allowed' && !form._composerSendBlocked());
   input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,metaKey:true,bubbles:true,cancelable:true}));
   await wait(()=>find('#pending-thread-inputs').textContent.includes('direct steer'));
   await releaseSave();await wait(()=>codes.length===1 && input.value==='');
