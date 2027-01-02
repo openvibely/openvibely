@@ -137,6 +137,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "lazy-renderer")
 	for _, entry := range []string{"/schedule", "/providers", "/chat", "/tasks/lazy-task", "/alerts", "/alerts?closed", "/organization", "/providers?preview"} {
 		t.Run(entry, func(t *testing.T) {
 			// Hold only dynamic requests until the pending-state checks finish.
@@ -164,7 +165,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 			if strings.HasPrefix(entry, "/alerts") {
 				initial = "/providers"
 			}
-			runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+initial, "lazy-renderer", func(b *composerFocusCDP) {
+			runPage(t, server.URL+initial, func(b *composerFocusCDP) {
 				defer func() {
 					for _, event := range b.events {
 						if strings.HasPrefix(event, "Runtime.exceptionThrown:") {
@@ -173,14 +174,18 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 					}
 				}()
 				b.waitFor("page loaded", "document.readyState", "complete")
-				if entry == "/organization" {
-					b.waitFor("invite copy button", `document.querySelector('#organization-invite-link button')?.getAttribute('aria-label')||''`, "Copy invite link")
+				assertRendererIdle := func() {
+					t.Helper()
 					if got := b.evaluate("typeof window.renderChatMarkdown"); got != "undefined" {
-						t.Fatalf("invite loaded Markdown: %s", got)
+						t.Fatalf("%s loaded renderer: %s", entry, got)
 					}
 					if got := requests.Load(); got != 0 {
-						t.Fatalf("invite requested renderer %d times", got)
+						t.Fatalf("%s requested renderer %d times", entry, got)
 					}
+				}
+				if entry == "/organization" {
+					b.waitFor("invite copy button", `document.querySelector('#organization-invite-link button')?.getAttribute('aria-label')||''`, "Copy invite link")
+					assertRendererIdle()
 					return
 				}
 				if entry == "/providers?preview" {
@@ -198,9 +203,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 				} else if strings.HasPrefix(entry, "/alerts") {
 					b.evaluateAwait(`window.openVibelyNavigate('/alerts').then(()=>"alerts")`)
 					b.waitFor("alert navigation", "location.pathname", "/alerts")
-					if got := b.evaluate("typeof window.renderChatMarkdown"); got != "undefined" {
-						t.Fatalf("closed alerts requested renderer: %s", got)
-					}
+					assertRendererIdle()
 					b.evaluate(`document.querySelector('[data-alert-detail-url]').open=true;'opened'`)
 					b.waitFor("pending alert detail", `String(!!document.querySelector('[data-alert-markdown]') && typeof window.renderChatMarkdown === 'undefined')`, "true")
 					if entry == "/alerts?closed" {
@@ -222,9 +225,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 					b.waitFor("alert code and copy control", `String(!!document.querySelector('[data-alert-markdown] pre code') && !!document.querySelector('[data-alert-markdown] .code-copy-btn'))`, "true")
 				} else {
 					if entry == "/providers" || entry == "/schedule" {
-						if got := b.evaluate("typeof window.renderChatMarkdown"); got != "undefined" {
-							t.Fatalf("%s loaded renderer: %s", entry, got)
-						}
+						assertRendererIdle()
 						if got := b.evaluate(`String(performance.getEntriesByType('resource').filter(r=>/\/(conversation-renderer\.js|marked\.min\.js|highlight[^/]*)/.test(r.name)).length)`); got != "0" {
 							t.Fatalf("unused conversation assets requested: %s", got)
 						}

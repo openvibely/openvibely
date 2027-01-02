@@ -27,7 +27,7 @@ func serveTestPoster(w http.ResponseWriter) {
 	_ = jpeg.Encode(w, image.NewRGBA(image.Rect(0, 0, 120, 80)), nil)
 }
 
-func TestBrowserFunctional_VideoAttachmentPreviewStableLayout(t *testing.T) {
+func TestBrowserComponent_VideoAttachmentPreviewStableLayout(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	ready := make(chan struct{})
 	var once sync.Once
@@ -39,14 +39,13 @@ func TestBrowserFunctional_VideoAttachmentPreviewStableLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	card := renderBrowserComponent(t, components.ChatBubbleWithAttachments("User", "Attached video", []models.ChatAttachment{{ID: "clip", FileName: "Screen Recording with a long filename.webm", MediaType: "video/webm", FileSize: 4096}}, "project"))
+	page := fileViewerFixture(t, card)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
 		switch r.URL.Path {
-		case "/events/ws":
-			serveBrowserLiveFixture(w, r, nil)
-			return
 		case "/release":
 			release()
 			return
@@ -70,10 +69,8 @@ func TestBrowserFunctional_VideoAttachmentPreviewStableLayout(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		case "/":
-			child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-				return components.ChatBubbleWithAttachments("User", "Attached video", []models.ChatAttachment{{ID: "clip", FileName: "Screen Recording with a long filename.webm", MediaType: "video/webm", FileSize: 4096}}, "project").Render(ctx, w)
-			})
-			_ = layout.Base("Video", nil, "project").Render(templ.WithChildren(r.Context(), child), w)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, page)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}

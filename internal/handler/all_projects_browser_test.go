@@ -240,17 +240,19 @@ func TestBrowserFunctional_AllProjectsNavigationInChrome(t *testing.T) {
  assert(document.getElementById('task-thread-form').dataset.destinationModelsPending==='false','explicit choice did not unblock submission');
 
  await wait(()=>document.getElementById('new-task-project').value==='` + project.ID + `');
- assert(projectRow.querySelector('[data-property-label]').textContent.trim()==='Second browser project · Local','project label did not update: '+JSON.stringify(projectRow.querySelector('[data-property-label]').textContent));
  assert(new FormData(document.getElementById('task-thread-form')).get('destination_project')==='` + project.ID + `','destination not submitted');
  assert(document.getElementById('project-selector').value==='__all_projects__','project picker switched tabs');
  // The composer project picker mirrors the Details choice.
  const composerProject=document.getElementById('task-thread-form-project-select');
  assert(composerProject,'composer project picker missing');
- assert(composerProject.textContent.trim()==='Second browser project','composer picker did not follow Details');
+ function checkDestination(stage){
+  assert(projectRow.querySelector('[data-property-label]').textContent.trim()==='Second browser project · Local',stage+': wrong Details label');
+  assert(composerProject.textContent.trim()==='Second browser project',stage+': wrong composer label');
+ }
+ checkDestination('Details selection');
  window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
  await wait(()=>document.getElementById('task-thread-form').dataset.destinationCatalogPending==='false');
- assert(projectRow.querySelector('[data-property-label]').textContent.trim()==='Second browser project · Local','catalog refresh lost Details server label');
- assert(composerProject.textContent.trim()==='Second browser project','catalog refresh changed composer project label');
+ checkDestination('catalog refresh');
  // A blocked Send opens the composer picker and resumes once the project is chosen, exactly once.
  const draftForm=document.getElementById('task-thread-form');
  const destination=document.getElementById('new-task-project');

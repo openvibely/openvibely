@@ -3,37 +3,37 @@ package pages
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
-func TestBrowserFunctional_TaskTranscriptRuntimeIsolation(t *testing.T) {
+func TestBrowserComponent_TaskTranscriptRuntimeIsolation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><body>`)
-		if err := components.ChatAutoScrollScript().Render(r.Context(), w); err != nil {
-			t.Error(err)
+	var pane strings.Builder
+
+	if err := components.ChatAutoScrollScript().Render(t.Context(), &pane); err != nil {
+		t.Fatal(err)
+	}
+	if err := components.ThreadControllerScript().Render(t.Context(), &pane); err != nil {
+		t.Fatal(err)
+	}
+	if err := components.TaskThreadDraftScript().Render(t.Context(), &pane); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"left", "right"} {
+		fmt.Fprintf(&pane, `<section id="task-detail-content" data-pane="%s"><div id="task-thread-view" data-task-id="%s" data-task-active="false"><div id="task-thread-messages" data-scroll-intent-scope="%s" style="height:100px;overflow:auto"><div style="height:1000px">Messages</div></div><div id="task-thread-runtime-%s">`, id, id, id, id)
+		if err := components.TaskThreadTranscriptScript().Render(t.Context(), &pane); err != nil {
+			t.Fatal(err)
 		}
-		if err := components.ThreadControllerScript().Render(r.Context(), w); err != nil {
-			t.Error(err)
-		}
-		if err := components.TaskThreadDraftScript().Render(r.Context(), w); err != nil {
-			t.Error(err)
-		}
-		for _, id := range []string{"left", "right"} {
-			fmt.Fprintf(w, `<section id="task-detail-content" data-pane="%s"><div id="task-thread-view" data-task-id="%s" data-task-active="false"><div id="task-thread-messages" data-scroll-intent-scope="%s" style="height:100px;overflow:auto"><div style="height:1000px">Messages</div></div><div id="task-thread-runtime-%s">`, id, id, id, id)
-			if err := components.TaskThreadTranscriptScript().Render(r.Context(), w); err != nil {
-				t.Error(err)
-			}
-			fmt.Fprint(w, `</div></div></section>`)
-		}
-		fmt.Fprint(w, `</body>`)
-	}))
+		fmt.Fprint(&pane, `</div></div></section>`)
+	}
+
+	server := fragmentFixture(t, templ.Raw(pane.String()), http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "task-transcript-runtime-isolation", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "task-transcript-runtime-isolation", func(b *composerFocusCDP) {
 		b.waitFor("both transcript runtimes initialize", `String(!!document.getElementById('task-thread-runtime-left')?._transcript?.tracker && !!document.getElementById('task-thread-runtime-right')?._transcript?.tracker)`, "true")
 		b.evaluate(`window.lr=document.getElementById('task-thread-runtime-left');window.rr=document.getElementById('task-thread-runtime-right');window.ls=lr._transcript;window.rs=rr._transcript;window.lt=ls.tracker;window.rt=rs.tracker;'ready'`)
 		b.waitFor("trackers have separate owners", `String(lt!==rt && lt.element.closest('[data-pane]').dataset.pane==='left' && rt.element.closest('[data-pane]').dataset.pane==='right')`, "true")

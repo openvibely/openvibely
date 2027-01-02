@@ -149,3 +149,42 @@ func viewerFragment(t *testing.T) templ.Component {
 	}
 	return templ.Join(templ.Raw(loader), layout.MermaidDiagrams(), layout.ImageGallery(), layout.FileViewer())
 }
+
+// Include only the production catalog and theme initializer for themed controls.
+func fragmentThemeController(t *testing.T) templ.Component {
+	return fragmentLayoutScript(t, "window.applyOpenVibelyTheme =", "ov-theme-catalog")
+}
+
+func fragmentLayoutScript(t *testing.T, marker, metadataID string) templ.Component {
+	t.Helper()
+	return fragmentLayoutElement(t, "script", marker, metadataID)
+}
+
+func fragmentLayoutElement(t *testing.T, tag, marker, metadataID string) templ.Component {
+	t.Helper()
+	doc, err := fragmentBase()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	for node := range doc.Descendants() {
+		if node.Type != html.ElementNode {
+			continue
+		}
+		include := node.Data == tag && node.FirstChild != nil && strings.Contains(node.FirstChild.Data, marker)
+		for _, attr := range node.Attr {
+			if attr.Key == "id" && metadataID != "" && attr.Val == metadataID {
+				include = true
+			}
+		}
+		if include {
+			if err := html.Render(&out, node); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !strings.Contains(out.String(), marker) {
+		t.Fatalf("layout %s missing %s", tag, marker)
+	}
+	return templ.Raw(out.String())
+}

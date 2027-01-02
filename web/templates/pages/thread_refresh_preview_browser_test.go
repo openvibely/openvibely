@@ -11,9 +11,15 @@ import (
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestBrowserFunctional_ThreadRefreshPreviewIsDisplayOnly(t *testing.T) {
+// Mount the production observers and their gallery without shell navigation or live updates.
+func fileViewerFixture(t *testing.T, content string) string {
+	t.Helper()
+	return `<!doctype html><html><head><link rel="stylesheet" href="` + static.URL("app.css") + `"></head><body>` + content + renderBrowserComponent(t, layout.ImageGallery()) + renderBrowserComponent(t, layout.FileViewer()) + `</body></html>`
+}
+
+func TestBrowserComponent_ThreadRefreshPreviewIsDisplayOnly(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	fixture := renderBrowserComponent(t, layout.Base("Refresh preview", nil, ""))
+	fixture := fileViewerFixture(t, "")
 	var metadata atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {

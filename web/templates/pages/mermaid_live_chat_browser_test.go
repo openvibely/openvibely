@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
@@ -228,32 +229,6 @@ func TestBrowserFunctional_MermaidRendersAfterLiveChatCompletion(t *testing.T) {
 			}
 		})
 	})
-	t.Run("incremental fence check matches full parse", func(t *testing.T) {
-		phase.Store(0)
-		runPage(t, server.URL+"/chat?project_id="+project.ID, func(browser *composerFocusCDP) {
-			// Evaluate a private copy of the page's own fence check instead of exposing it globally.
-			loadFenceCheck := `(function(){var src=Array.from(document.scripts).map(function(s){return s.textContent}).find(function(t){return t.indexOf('function endsInsideFence')!==-1})||'';var a=src.indexOf('const fenceState'),b=src.indexOf('function streamingFenceClosed');if(a<0||b<a)return null;return new Function(src.slice(a,b)+';return endsInsideFence;')();})()`
-			browser.waitFor("fence check", `String(typeof `+loadFenceCheck+`+':'+typeof (window.marked&&window.marked.lexer))`, "function:function")
-			samples := []string{
-				"Intro\n\n```mermaid\nflowchart TD\n A --> B\n```\n\nAfter\n",
-				"1. Step one\ncontinued lazily\n\n    ```mermaid\n    flowchart TD\n    ```\n\n2. Two\n",
-				"1.\t```mermaid\n\tflowchart TD\n\t```\nDone\n",
-				"- item\n\n  more\n\n  ```mermaid\n  graph LR\n  ```\n",
-				"> quote\n>\n> ```mermaid\n> graph LR\n> ```\n\ntext\n",
-				"<!-- a\n\nb -->\n\n~~~mermaid\ngraph LR\n```\n~~~\n",
-				"Line\r\n\r\n```mermaid\r\ngraph LR\r\n```\r\n",
-				"```js\nx\n```\n\n```mermaid\ngraph LR\n    ```\n- ```\n```\n",
-			}
-			raw, _ := json.Marshal(samples)
-			got := browser.evaluate(`(function(){var f=` + loadFenceCheck + `,samples=` + string(raw) + `;
-for(var s=0;s<samples.length;s++){var owner={},text=samples[s];for(var size=1;size<=7;size+=3){owner={};for(var i=0;i<=text.length;i+=size){var part=text.slice(0,i);if(f(owner,part)!==f({},part))return 'mismatch sample '+s+' size '+size+' at '+i;}
-for(var r=0;r<samples.length;r++){if(f(owner,samples[r])!==f({},samples[r]))return 'mismatch after rewrite '+s+' to '+r;}}}
-return 'ok';})()`)
-			if got != "ok" {
-				t.Fatalf("incremental fence check differs from full parse: %s", got)
-			}
-		})
-	})
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
 			phase.Store(0)
@@ -271,4 +246,23 @@ return 'ok';})()`)
 			})
 		})
 	}
+}
+
+func TestBrowserLogic_MermaidIncrementalFenceCheck(t *testing.T) {
+	source := logicAsset(t, "vendor/marked.min.js") + "\n;" + logicSection(t, renderBrowserComponent(t, layout.MermaidDiagrams()), "const fenceState", "function streamingFenceClosed")
+	samples := []string{
+		"Intro\n\n```mermaid\nflowchart TD\n A --> B\n```\n\nAfter\n",
+		"1. Step one\ncontinued lazily\n\n    ```mermaid\n    flowchart TD\n    ```\n\n2. Two\n",
+		"1.\t```mermaid\n\tflowchart TD\n\t```\nDone\n",
+		"- item\n\n  more\n\n  ```mermaid\n  graph LR\n  ```\n",
+		"> quote\n>\n> ```mermaid\n> graph LR\n> ```\n\ntext\n",
+		"<!-- a\n\nb -->\n\n~~~mermaid\ngraph LR\n```\n~~~\n",
+		"Line\r\n\r\n```mermaid\r\ngraph LR\r\n```\r\n",
+		"```js\nx\n```\n\n```mermaid\ngraph LR\n    ```\n- ```\n```\n",
+	}
+	raw, _ := json.Marshal(samples)
+	runBrowserLogic(t, source, `const f=endsInsideFence, samples=`+string(raw)+`;
+for(var s=0;s<samples.length;s++){var owner={},text=samples[s];for(var size=1;size<=7;size+=3){owner={};for(var i=0;i<=text.length;i+=size){var part=text.slice(0,i);if(f(owner,part)!==f({},part))throw Error('mismatch sample '+s+' size '+size+' at '+i);}
+for(var r=0;r<samples.length;r++){if(f(owner,samples[r])!==f({},samples[r]))throw Error('mismatch after rewrite '+s+' to '+r);}}}
+`)
 }

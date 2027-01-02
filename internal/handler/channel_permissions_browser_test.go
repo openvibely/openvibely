@@ -460,7 +460,12 @@ func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
 	}
-	for _, provider := range []string{"slack", "discord", "telegram"} {
+	for _, bot := range []struct{ provider, sender, field, source string }{
+		{"slack", "U100", "inbound.channel", "C100"},
+		{"discord", "100", "inbound.channel", "123"},
+		{"telegram", "100", "inbound.chat", "-123"},
+	} {
+		provider, id, destination := bot.provider, bot.sender, bot.field
 		t.Run(provider, func(t *testing.T) {
 			h, e, _, env := setupTestHandlerWithStores(t)
 			p := createProject(t, h, "Studio")
@@ -478,10 +483,6 @@ func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
 			h.SetChannelMessageRouter(router)
 			require.NoError(t, db.Save(ctx, channel.Connection{ID: "bot", DisplayName: "First", Provider: provider, Scope: "app", Account: "44", CredentialRef: "channel_bots", OwnerKind: "organization", OwnerID: actor.OrgID, Enabled: true}, 0))
 			require.NoError(t, db.Assign(ctx, p.ID, "bot", true, false, 0))
-			id := "100"
-			if provider == "slack" {
-				id = "U100"
-			}
 			now := time.Now().Unix()
 			require.NoError(t, env.Organizations.CreateInvitation(ctx, actor.UserID, "invite", "invite-token", "admin", now+600))
 			_, err := env.Organizations.AcceptInvitation(ctx, "invite-token", now, models.Account{UserID: "sarah", Username: "sarah", PasswordHash: "fixture"}, "", "")
@@ -490,11 +491,7 @@ func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
 			policy, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: provider}}, false)
 			require.NoError(t, err)
 			verified := channel.WithVerifiedIdentities(ctx, map[channel.IdentityKey]channel.IdentityProfile{channel.ExternalIdentity(provider, "app", id): {}})
-			destination := "inbound.channel"
-			if provider == "telegram" {
-				destination = "inbound.chat"
-			}
-			proof := channel.BotProof{Connection: "bot", Revision: policy[0].Accounts[0].Revision, Field: destination, ID: map[string]string{"slack": "C100", "discord": "123", "telegram": "-123"}[provider]}
+			proof := channel.BotProof{Connection: "bot", Revision: policy[0].Accounts[0].Revision, Field: destination, ID: bot.source}
 			verified = channel.WithBotProofs(verified, map[channel.BotProof]bool{proof: true})
 			channel.DestinationNames(verified)[proof] = "Engineering"
 			_, err = db.Permissions(verified, p.ID, []channel.Changes{{Provider: provider, Version: policy[0].Version, Edits: []channel.Edit{
@@ -514,6 +511,8 @@ func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
  const add=val=>{q('.cp-popup input').value=val;click('Add');};
  const added=()=>q('[aria-label="Run as for '+id+'"]');
  const openDestination=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>JSON.parse(b.dataset.fieldId)[2]==='`+destination+`').click();
+ const finishEdit=async()=>{click('Done');await wait(()=>!q('[data-save]').hidden);};
+ const saveChanges=async()=>{click('Save changes');await wait(()=>q('[data-save]').hidden);};
  // Reset starts a draft even if no destination has been added in this editor.
  const fetchBeforeReset=window.fetch, drafts=[];
  window.fetch=(url,options)=>{
@@ -521,7 +520,7 @@ func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
    return fetchBeforeReset(url,options);
  };
  openDestination();assert(q('.cp-popup').textContent.includes('Engineering'), 'missing destination label');click('Reset list to default (0)');await wait(()=>!q('[data-save]').hidden);
- click('Save changes');await wait(()=>q('[data-save]').hidden);
+ await saveChanges();
  assert(drafts.length===2 && drafts[0] && drafts[0]===drafts[1],'reset and Save must share a draft');
  window.fetch=fetchBeforeReset;
  click('Defaults');openDestination();add('invalid');await wait(()=>q('.cp-popup [role=alert]'));
@@ -529,21 +528,21 @@ func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
  q('.cp-popup').hidePopover();openSenders();add('invalid');await wait(()=>q('.cp-popup [role=alert]'));
  assert(q('.cp-popup input').value==='invalid' && q('[data-save]').hidden,'failed lookup lost the input or staged access');
  add(id);await wait(added);assert(!q('.cp-popup [role=alert]'),'old lookup error');
- pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Cancel');
+ pick('Run as for '+id,'local-owner');await finishEdit();click('Cancel');
  openSenders();assert(!added(),'cancel retained the grant');add(id);await wait(added);
- pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);
- click('Save changes');await wait(()=>q('[data-save]').hidden);
+ pick('Run as for '+id,'local-owner');await finishEdit();
+ await saveChanges();
  click('Accounts');openSenders();assert(added()?.value==='local-owner','missing inherited sender');
  pick('Run as for '+id,'sarah');assert(added().value==='sarah','missing second user');
  pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!root.inert);
  assert(q('[data-save]').hidden,'reverted Run as staged an account override');
- openSenders();pick('Run as for '+id,'sarah');click('Done');await wait(()=>!q('[data-save]').hidden);click('Cancel');
- click('Defaults');openSenders();q('[aria-label="Remove '+id+'"]').click();click('Done');await wait(()=>!q('[data-save]').hidden);
- click('Save changes');await wait(()=>q('[data-save]').hidden);
+ openSenders();pick('Run as for '+id,'sarah');await finishEdit();click('Cancel');
+ click('Defaults');openSenders();q('[aria-label="Remove '+id+'"]').click();await finishEdit();
+ await saveChanges();
  click('Accounts');q('.cp-check').click();pick('Permission','inbound.sender');pick('Operation','add');click('Edit list');
- add(id);await wait(added);pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Cancel');
+ add(id);await wait(added);pick('Run as for '+id,'local-owner');await finishEdit();click('Cancel');
  openSenders();assert(!added(),'cancel retained bulk access');add(id);await wait(added);
- pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
+ pick('Run as for '+id,'local-owner');await finishEdit();await saveChanges();
  openSenders();q('[aria-label="Remove '+id+'"]').click();add(id);
  await wait(()=>q('.cp-popup [role=alert]'));
  assert(added()?.value==='local-owner','failed explicit refresh lost the saved mapping');
@@ -555,7 +554,7 @@ func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
  };
  q('[aria-label="Remove '+id+'"]').click();add(id);await wait(added);
  assert(!q('.cp-popup [role=alert]') && added().value==='local-owner','refresh failed');
- click('Done');await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
+ await finishEdit();await saveChanges();
  `)
 			rows, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: provider}}, false)
 			require.NoError(t, err)

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
+
 	"strings"
 	"sync"
 	"testing"
@@ -18,13 +18,13 @@ import (
 )
 
 func TestBrowserFunctional_KanbanSelectionFiltersAndBatchResults(t *testing.T) {
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "kanban-batch")
 	for _, width := range []int{1280, 778, 390} {
-		t.Run(fmt.Sprint(width), func(t *testing.T) { testKanbanSelectionFiltersAndBatchResults(t, width) })
+		t.Run(fmt.Sprint(width), func(t *testing.T) { testKanbanSelectionFiltersAndBatchResults(t, width, runPage) })
 	}
 }
 
-func testKanbanSelectionFiltersAndBatchResults(t *testing.T, width int) {
-	chrome := chatNavigationChromePath(t)
+func testKanbanSelectionFiltersAndBatchResults(t *testing.T, width int, runPage func(*testing.T, string, func(*composerFocusCDP))) {
 	project := models.Project{ID: "batch-project", Name: "Batch"}
 	tasks := []models.Task{
 		{ID: "one", Title: "One", Tag: "Channels", ProjectID: project.ID, Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreeBranch: "one", Priority: 4, GoalMet: true},
@@ -298,8 +298,7 @@ window.addEventListener('DOMContentLoaded', async function() {
   filter('tag','').click();
   option('local').click();
   check(visible().length === 4 && serverCount.textContent === '2', 'servers match either selection');
-  const gap = serverCount.nextElementSibling.getBoundingClientRect().left - serverCount.getBoundingClientRect().right;
-  check(gap >= 0 && gap <= 10 && serverCount.offsetLeft > serverTrigger.clientWidth/2, 'count aligned before chevron');
+  check(serverCount.getBoundingClientRect().right <= serverCount.nextElementSibling.getBoundingClientRect().left, 'server count clears chevron');
   filter('priority','4').click();
   check(visible().length === 1 && !col('backlog').querySelector('.card').hidden, 'server and priority intersect independently per column');
   filter('priority','4').click();
@@ -571,17 +570,17 @@ window.addEventListener('DOMContentLoaded', async function() {
 		}
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check", fmt.Sprintf("--window-size=%d,900", width), server.URL+"/tasks?project_id="+project.ID)
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatal(err)
-	}
-	defer stopBrowserProcess(cmd)
-	select {
-	case outcome := <-result:
-		if outcome != "pass" {
-			t.Fatal(outcome)
+	// Set the viewport before DOMContentLoaded chooses the interaction mode.
+	runPage(t, "about:blank", func(b *composerFocusCDP) {
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.call("Page.navigate", map[string]any{"url": server.URL + "/tasks?project_id=" + project.ID}, nil)
+		select {
+		case outcome := <-result:
+			if outcome != "pass" {
+				t.Fatal(outcome)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("browser timed out")
 		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	})
 }

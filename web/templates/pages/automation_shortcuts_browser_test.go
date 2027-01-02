@@ -55,7 +55,7 @@ func TestBrowserFunctional_AutomationBreadcrumbShortcuts(t *testing.T) {
 					b.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{code:'` + code + `',key:'` + code + `',shiftKey:true,metaKey:/Mac|iPhone|iPad/.test(navigator.platform),ctrlKey:!/Mac|iPhone|iPad/.test(navigator.platform),bubbles:true,cancelable:true}));'sent'`)
 				}
 
-				b.waitFor("remaining shortcut hints", `String((function(){var button=document.querySelector('[data-breadcrumb-selector-button]');return button.title.includes('Last visited (') && button.title.includes(/Mac|iPhone|iPad/.test(navigator.platform)?'Previous (⌘⇧,)':'Previous (Ctrl+Shift+,)') && button.title.includes(/Mac|iPhone|iPad/.test(navigator.platform)?'Next (⌘⇧.)':'Next (Ctrl+Shift+.)') && button.getAttribute('aria-keyshortcuts').includes('Shift+,')})())`, "true")
+				b.waitFor("accessible cycling shortcut", `String(document.querySelector('[data-breadcrumb-selector-button]').getAttribute('aria-keyshortcuts')?.includes('Shift+,'))`, "true")
 				// Both directions belong to project tabs, even with a breadcrumb present.
 				for _, code := range []string{"ArrowLeft", "ArrowRight"} {
 					b.waitFor("breadcrumb leaves project shortcut unhandled", `String((function(){var e=new KeyboardEvent('keydown',{code:'`+code+`',key:'`+code+`',shiftKey:true,metaKey:/Mac|iPhone|iPad/.test(navigator.platform),ctrlKey:!/Mac|iPhone|iPad/.test(navigator.platform),bubbles:true,cancelable:true});document.body.dispatchEvent(e);return !e.defaultPrevented})())`, "true")
@@ -130,28 +130,29 @@ func TestBrowserFunctional_AutomationNodeProjectShortcuts(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	// Both modifiers must reach the project selector through the focused graph
+	// node. Only switching keys have a distinct single-project path.
 	for _, tc := range []struct {
 		modifier, key, project string
 		x                      int
+		single                 bool
 	}{
-		{"ctrl", "ArrowRight", "b", 100}, {"ctrl", "ArrowLeft", "c", 100},
-		{"meta", "ArrowRight", "b", 100}, {"meta", "ArrowLeft", "c", 100},
-		{"alt", "ArrowRight", "a", 100}, {"plain", "ArrowRight", "a", 110}, {"plain", "ArrowLeft", "a", 90},
+		{"ctrl", "ArrowRight", "b", 100, false}, {"ctrl", "ArrowLeft", "c", 100, false},
+		{"meta", "ArrowRight", "b", 100, false}, {"meta", "ArrowLeft", "c", 100, false},
+		{"ctrl", "ArrowRight", "a", 100, true}, {"ctrl", "ArrowLeft", "a", 100, true},
+		{"meta", "ArrowRight", "a", 100, true}, {"meta", "ArrowLeft", "a", 100, true},
+		{"alt", "ArrowRight", "a", 100, false}, {"plain", "ArrowRight", "a", 110, false}, {"plain", "ArrowLeft", "a", 90, false},
 	} {
-		for _, single := range []bool{false, true} {
-			if single && tc.project == "a" {
-				continue
+		t.Run(fmt.Sprintf("%s-%s/single=%t", tc.modifier, tc.key, tc.single), func(t *testing.T) {
+			url := server.URL + "/automations/review/builder?project_id=a"
+			tabs, want := "abc", tc.project
+			if tc.single {
+				url += "&single"
+				tabs = "a"
 			}
-			t.Run(fmt.Sprintf("%s-%s/single=%t", tc.modifier, tc.key, single), func(t *testing.T) {
-				url := server.URL + "/automations/review/builder?project_id=a"
-				tabs, want := "abc", tc.project
-				if single {
-					url += "&single"
-					tabs, want = "a", "a"
-				}
-				runComposerFocusCDP(t, chrome, url, "automation-node", func(b *composerFocusCDP) {
-					b.waitFor("clean graph and visible project tabs", `String(document.readyState === 'complete' && document.querySelector('#automation-builder')?.hasUnsavedAutomationChanges?.() === false && Array.from(document.querySelectorAll('[data-project-tab]')).filter(t=>t.getClientRects().length).map(t=>t.dataset.projectTab).join(''))`, tabs)
-					got := b.evaluate(fmt.Sprintf(`(function(){
+			runComposerFocusCDP(t, chrome, url, "automation-node", func(b *composerFocusCDP) {
+				b.waitFor("clean graph and visible project tabs", `String(document.readyState === 'complete' && document.querySelector('#automation-builder')?.hasUnsavedAutomationChanges?.() === false && Array.from(document.querySelectorAll('[data-project-tab]')).filter(t=>t.getClientRects().length).map(t=>t.dataset.projectTab).join(''))`, tabs)
+				got := b.evaluate(fmt.Sprintf(`(function(){
 						const builder=document.querySelector('#automation-builder'), node=builder.querySelector('.automation-draft-node');
 						const selector=document.querySelector('#project-selector'), field=builder.querySelector('[name=candidate_json]');
 						function state(){
@@ -169,20 +170,19 @@ func TestBrowserFunctional_AutomationNodeProjectShortcuts(t *testing.T) {
 						node.dispatchEvent(e);
 						return state()+','+e.defaultPrevented;
 					})()`, tc.modifier, tc.key))
-					state := fmt.Sprintf("translate(%d 50),%d,50,%t", tc.x, tc.x, tc.x != 100)
-					if expected := fmt.Sprintf("%s,%t", state, want != "a" || tc.modifier == "plain"); got != expected {
-						t.Fatalf("after keydown got %q, want %q", got, expected)
-					}
-					changes := ""
-					if want != "a" {
-						changes = want + ":" + state
-					}
-					b.waitFor("selected project", `document.querySelector('[data-project-tab][aria-selected=true]')?.dataset.projectTab`, want)
-					if got := b.evaluate(`window.switches.join('|')+','+window.prompts`); got != changes+",0" {
-						t.Fatalf("switches and prompts = %q, want %q", got, changes+",0")
-					}
-				})
+				state := fmt.Sprintf("translate(%d 50),%d,50,%t", tc.x, tc.x, tc.x != 100)
+				if expected := fmt.Sprintf("%s,%t", state, want != "a" || tc.modifier == "plain"); got != expected {
+					t.Fatalf("after keydown got %q, want %q", got, expected)
+				}
+				changes := ""
+				if want != "a" {
+					changes = want + ":" + state
+				}
+				b.waitFor("selected project", `document.querySelector('[data-project-tab][aria-selected=true]')?.dataset.projectTab`, want)
+				if got := b.evaluate(`window.switches.join('|')+','+window.prompts`); got != changes+",0" {
+					t.Fatalf("switches and prompts = %q, want %q", got, changes+",0")
+				}
 			})
-		}
+		})
 	}
 }

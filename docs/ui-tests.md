@@ -35,11 +35,22 @@ Use `scripts/check-browser-tests.sh` to check declarations, including files excl
 
 ## Classification review
 
-The [individual classification audit](ui-classification.csv) maps all 178 handler and 165 component-package browser parents from `7d9b358b9` to their current names and applied levels. Each row gives its source, previous and applied levels, fixture and assertion rationale, mixed cases, possible fixture work, and any subtest paths and local parent time observed **before** reclassification. The parent time includes its nested cases. Paths use ` | ` as the separator. A zero nested count can mean that scenarios run inside a single JavaScript program or an opt-in parent skipped before creating children.
+The [individual classification audit](ui-classification.csv) maps all 178 handler and 165 component-package browser parents from `7d9b358b9` to the names and levels applied in that review. Each row gives its source, previous and applied levels, fixture and assertion rationale, mixed cases, possible fixture work, and any subtest paths and local parent time observed **before** reclassification. The parent time includes its nested cases. Paths use ` | ` as the separator. A zero nested count can mean that scenarios run inside a single JavaScript program or an opt-in parent skipped before creating children.
 
 ### Current inventory
 
-The 788 Go browser parents comprise 9 JavaScript logic, 268 Components, 486 E2E and 25 local-only Performance tests. The logic target also runs 10 Node lifecycle cases, counted separately. The task title fade component test renders the production sidebar rows and task card with Base styles and the shipped title observers. It checks overflow and live renames without loading the Tasks page.
+| Go package | JavaScript logic | Components | E2E | Performance | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `internal/handler` | 0 | 21 | 155 | 2 | 178 |
+| `web/templates/components` | 0 | 128 | 20 | 17 | 165 |
+| `web/templates/pages` | 11 | 172 | 255 | 6 | 444 |
+| **Total** | **11** | **321** | **430** | **25** | **787** |
+
+The logic target also runs 10 Node lifecycle cases, counted separately. The task title fade component test renders the production sidebar rows and task card with Base styles and the shipped title observers. It checks overflow and live renames without loading the Tasks page.
+
+The E2E review started with 487 parents at `eccf0e07a`. Of the 47 component moves, 46 have their own component parents and long target labels now run under `ChangesSplitActionBranchSearch`. Six more parents joined related cases covering draft defaults, Chat server selection, browser isolation, card menus, server availability and responsive board deletion. Four standalone presentation checks were retired (header height, pointer-close decoration, splash colors and hover divider). Keep visible keyboard focus, accessible controls, reduced motion and reachable actions covered when changing visual assertions.
+
+Seven component parents and two logic parents isolate additional checks from larger workflows. Parent counts do not measure runtime savings. The following tables and measurements describe the earlier classification review.
 
 ### Parent counts before and after the original reclassification
 
@@ -83,7 +94,7 @@ The interrupted macOS run used the previous assignments and `make test-ui` with 
 | E2E | Interrupted | 379 passed, 1 opt-in skip, 1 pre-existing `NeutralControlFocus` failure and 1 unfinished parent |
 | Performance | Never reached | No measurements |
 
-The previous unified handler Go invocation finished successfully with 332 passes and two opt-in skips including nested cases. Its shell wrapper failed after Go finished because the script changed during execution. The complete Go profile was readable. For a partial comparison, only the two available profiles from Components and E2E were combined offline. Each of the 141,319 raw spans had the exact union of its input hits, with no duplicates. Filtering retained 107,964 spans and 150,447 statements in both reports. The partial merge hit 29,764 statements versus 29,773 in the unified profile. The unified run alone hit 30 statements and the partial merge alone hit 21. Both displayed 19.7% through `go tool cover -func`. These profiles differ and predate the moves. CI requires all three profiles and will reject a missing input.
+The previous unified handler Go invocation finished successfully with 332 passes and two opt-in skips including nested cases. Its shell wrapper failed after Go finished because the script changed during execution. The complete Go profile was readable. For a partial comparison, only the two available profiles from Components and E2E were combined offline. Each of the 141,319 raw spans had the exact union of its input hits, with no duplicates. Filtering retained 107,964 spans and 150,447 statements in both reports. The partial merge hit 29,764 statements versus 29,773 in the unified profile. The unified run alone hit 30 statements and the partial merge alone hit 21. Both displayed 19.7% through `go tool cover -func`. These profiles differ and predate the moves. The local merger requires all three profiles. Current CI uploads the two functional profiles separately.
 
 After the moves, static checks matched all 787 declarations exactly once across the four workflow selectors and confirmed the ordinary unit exclusion. The three packages were checked by compilation only. Browser execution, all three handler profiles together and the Codecov upload remain unverified for the new assignments.
 

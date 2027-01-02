@@ -95,7 +95,7 @@ func TestBrowserFunctional_TaskDiffControlSurvivesNavigation(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/diff-nav-a?tab=chat", "diff-navigation", func(b *composerFocusCDP) {
-		visible := `String(!!document.getElementById('task-change-activity') && document.getElementById('task-change-activity').checkVisibility())`
+		visible := `String(document.querySelectorAll('#task-change-activity').length === 1 && document.querySelector('#task-thread-form > .contents > #task-change-activity')?.checkVisibility())`
 		b.waitFor("initial diff control", visible, "true")
 		b.click("#task-message-input")
 		b.typeText("Keep my unsent draft")
@@ -124,7 +124,6 @@ func TestBrowserFunctional_TaskDiffControlSurvivesNavigation(t *testing.T) {
 					continue
 				}
 				b.waitForTimeout(timing.name+" "+dest, visible, "true", 3*time.Second)
-				b.waitFor("one diff control inside composer", `String(document.querySelectorAll('#task-change-activity').length === 1 && !!document.querySelector('#task-thread-form > .contents > #task-change-activity'))`, "true")
 				taskID := strings.TrimSuffix(strings.TrimPrefix(dest, "/tasks/"), "?tab=chat")
 				b.waitFor("fresh queued and steered rows", fmt.Sprintf(`String(
 					document.querySelector('#pending-thread-inputs [data-thread-input-id="queued-%[1]s"]')?.textContent.includes('Queued revision %[2]d') &&

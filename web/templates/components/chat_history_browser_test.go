@@ -133,21 +133,21 @@ window.addEventListener('load', async function() {
 }
 
 func TestBrowserFunctional_ComposerHistoryWithoutBrowserCache(t *testing.T) {
+	forms := map[string]string{}
+	for _, id := range []string{"a", "b"} {
+		var buf bytes.Buffer
+		executions := []models.Execution{
+			{ID: id + "-first", TaskID: id, Status: models.ExecCompleted, IsFollowup: true, PromptSent: id + " first", Output: "answer"},
+			{ID: id + "-second", TaskID: id, Status: models.ExecCompleted, IsFollowup: true, PromptSent: id + " second\nsecond line", Output: "answer"},
+		}
+		if err := TaskThreadView(&models.Task{ID: id, Status: models.StatusCompleted}, executions, nil, nil, nil, nil, false, 20).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		forms[id] = buf.String()
+	}
 	for _, storage := range []string{"empty", "unavailable", "malformed", "read-only", "stale", "stale-session", "disjoint", "whitespace", "whitespace-session"} {
 		t.Run(storage, func(t *testing.T) {
 			chrome := testChromePath(t)
-			forms := map[string]string{}
-			for _, id := range []string{"a", "b"} {
-				var buf bytes.Buffer
-				executions := []models.Execution{
-					{ID: id + "-first", TaskID: id, Status: models.ExecCompleted, IsFollowup: true, PromptSent: id + " first", Output: "answer"},
-					{ID: id + "-second", TaskID: id, Status: models.ExecCompleted, IsFollowup: true, PromptSent: id + " second\nsecond line", Output: "answer"},
-				}
-				if err := TaskThreadView(&models.Task{ID: id, Status: models.StatusCompleted}, executions, nil, nil, nil, nil, false, 20).Render(context.Background(), &buf); err != nil {
-					t.Fatal(err)
-				}
-				forms[id] = buf.String()
-			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
@@ -166,16 +166,17 @@ func TestBrowserFunctional_ComposerHistoryWithoutBrowserCache(t *testing.T) {
 <script src="/static/vendor/htmx.min.js"></script>
 <script>
 var storageMode = %q;
-if (storageMode === 'whitespace') localStorage.setItem('openvibely-task-thread-message-history-a', JSON.stringify(['  a first\n','a second\nsecond line\n']));
-if (storageMode === 'whitespace-session') window._chatMessageHistories = {'openvibely-task-thread-message-history-a':['  a first\n','a second\nsecond line\n']};
-if (storageMode === 'stale') localStorage.setItem('openvibely-task-thread-message-history-a', JSON.stringify(['a first']));
-if (storageMode === 'disjoint') localStorage.setItem('openvibely-task-thread-message-history-a', JSON.stringify(['older unloaded message']));
-if (storageMode === 'stale-session') window._chatMessageHistories = {'openvibely-task-thread-message-history-a':['a first']};
-if (storageMode === 'malformed') localStorage.setItem('openvibely-task-thread-message-history-a', '{');
-if (storageMode === 'read-only') {
- localStorage.setItem('openvibely-task-thread-message-history-a', JSON.stringify(['a first','a second\nsecond line']));
- Storage.prototype.setItem = function() { throw new Error('quota exceeded'); };
-}
+const historyKey='openvibely-task-thread-message-history-a';
+const historySeeds={
+ whitespace:['  a first\n','a second\nsecond line\n'],
+ stale:['a first'],disjoint:['older unloaded message'],
+ 'read-only':['a first','a second\nsecond line']
+};
+const seed=historySeeds[storageMode.replace(/-session$/,'')];
+if (storageMode.endsWith('-session')) window._chatMessageHistories = {[historyKey]:seed};
+else if (seed) localStorage.setItem(historyKey, JSON.stringify(seed));
+if (storageMode === 'malformed') localStorage.setItem(historyKey, '{');
+if (storageMode === 'read-only') Storage.prototype.setItem = function() { throw new Error('quota exceeded'); };
 if (storageMode === 'unavailable') {
  Storage.prototype.getItem = function() { throw new Error('storage unavailable'); };
  Storage.prototype.setItem = function() { throw new Error('storage unavailable'); };

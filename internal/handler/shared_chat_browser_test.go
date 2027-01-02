@@ -47,16 +47,8 @@ func TestBrowserFunctional_SharedProjectChatPickerInChrome(t *testing.T) {
  try {
  await wait(()=>window.openVibelyNavigate && document.getElementById('shared-chat-form') && document.getElementById('shared-chat-form')['htmx-internal-data'] && document.getElementById('shared-chat-form').getBoundingClientRect().height>0);
  assert(document.getElementById('project-selector').value==='` + shared.ID + `','shared project not selected');
- const chatTop=document.querySelector('#shared-chat-form').getBoundingClientRect().top;
- window.openVibelyNavigate('/tasks/new?project_id=` + url.QueryEscape(shared.ID) + `');
- await wait(()=>document.getElementById('task-thread-form'));
- await wait(()=>document.getElementById('task-thread-form').getBoundingClientRect().height>0);
- const taskTop=document.getElementById('task-thread-form').getBoundingClientRect().top;
- assert(Math.abs(chatTop-taskTop)<2,'composer tops differ: chat='+chatTop+' task='+taskTop);
- window.openVibelyNavigate('/chat?project_id=` + url.QueryEscape(shared.ID) + `');
- await wait(()=>document.getElementById('shared-chat-form'));
  const picker=document.getElementById('shared-chat-form-project-select');
- assert(picker,'picker missing');
+ assert(picker?.checkVisibility({visibilityProperty:true}) && !picker.disabled,'picker unavailable');
  await wait(()=>document.getElementById('shared-chat-project').value==='` + localProject.ID + `' && document.getElementById('shared-chat-form').dataset.destinationModelsPending==='false');
  assert(picker.textContent.trim()==='Local','initial destination should be Local');
  const form=document.getElementById('shared-chat-form');

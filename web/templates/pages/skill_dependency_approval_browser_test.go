@@ -2,14 +2,15 @@ package pages
 
 import (
 	"encoding/json"
-	"github.com/openvibely/openvibely/internal/events"
-	"github.com/openvibely/openvibely/web/static"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/web/static"
 )
 
 func TestBrowserFunctional_SkillDependencyApprovalCard(t *testing.T) {
@@ -20,7 +21,7 @@ func TestBrowserFunctional_SkillDependencyApprovalCard(t *testing.T) {
 	}
 	var mu sync.Mutex
 	state := "pending"
-	decisions := 0
+	var decisions []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -53,8 +54,8 @@ func TestBrowserFunctional_SkillDependencyApprovalCard(t *testing.T) {
 					http.Error(w, "missing answer", 400)
 					return
 				}
-				decisions++
 				state = input.Answers[0].Label
+				decisions = append(decisions, state)
 				w.Header().Set("Content-Type", "application/json")
 				w.Write([]byte(`{"ok":true}`))
 				return
@@ -71,9 +72,9 @@ func TestBrowserFunctional_SkillDependencyApprovalCard(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/?project_id=project#chat-input-request-request", "dependency-approval", func(browser *composerFocusCDP) {
-		browser.waitFor("approval card", `document.getElementById('chat-input-request-request')?.textContent.includes('Install and continue') ? 'ready' : 'waiting'`, "ready")
+		browser.waitFor("approval card", `String(document.querySelector('#chat-input-request-request [data-option-label="Install dependencies"]')?.checkVisibility() && !!document.querySelector('#chat-input-request-request [data-skill-dependency-details] details'))`, "true")
 		text := browser.evaluate(`document.getElementById('chat-input-request-request').textContent`)
-		for _, want := range []string{"1.2.3", "example.test", "Download details", "SHA-256", "bin/tool", "Install and continue"} {
+		for _, want := range []string{"1.2.3", "https://example.test/tool.tgz", "SHA-256", strings.Repeat("a", 64), "linux/amd64", "bin/tool"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("card missing %q: %s", want, text)
 			}
@@ -83,7 +84,6 @@ func TestBrowserFunctional_SkillDependencyApprovalCard(t *testing.T) {
 				t.Fatalf("unexpected technical copy %q", unwanted)
 			}
 		}
-		browser.waitFor("no dependency subheading", `document.querySelector('[data-skill-dependency-details]')?.children.length === 1 && document.querySelector('[data-skill-dependency-details]')?.firstElementChild.tagName === 'DETAILS' ? 'ready' : 'waiting'`, "ready")
 		browser.waitFor("details collapsed", `document.querySelector('[data-skill-dependency-details] details')?.open === false ? 'closed' : 'open'`, "closed")
 		for _, phase := range []struct{ stage, label string }{{"downloading", "Downloading Example…"}, {"preparing", "Installing Example…"}, {"checking executable", "Checking Example…"}} {
 			payload, _ := json.Marshal(map[string]string{"type": "skill_dependency_progress", "exec_id": "execution", "dependency_name": "example", "phase": phase.stage})
@@ -146,8 +146,8 @@ func TestBrowserFunctional_SkillDependencyApprovalCard(t *testing.T) {
 		browser.waitFor("allowed card", `!document.getElementById('chat-input-request-request') ? 'approved' : 'waiting'`, "approved")
 		mu.Lock()
 		defer mu.Unlock()
-		if decisions != 2 {
-			t.Fatalf("duplicate decision: %d", decisions)
+		if len(decisions) != 2 || decisions[0] != "Not now" || decisions[1] != "Install dependencies" {
+			t.Fatalf("unexpected approval decisions: %q", decisions)
 		}
 	})
 }

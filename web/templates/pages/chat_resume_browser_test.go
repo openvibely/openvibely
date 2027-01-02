@@ -36,6 +36,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 			var requests, uploads atomic.Int32
 			var restoredFromServer, failCatalog atomic.Bool
 			release := make(chan struct{}, 1)
+			blockedOptions, releaseOptions := context.WithCancel(t.Context())
 
 			const groupID = "__repo_1234567890abcdef"
 			const remoteID = "r-1234567890abcdef-remote-one"
@@ -95,7 +96,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					if r.URL.Query().Get("model_options") != "" || r.URL.Query().Get("agent_options") != "" {
 						if r.FormValue("project_id") == remoteID && mode == "switch" {
 							select {
-							case <-time.After(750 * time.Millisecond):
+							case <-blockedOptions.Done():
 							case <-r.Context().Done():
 								return
 							}
@@ -222,6 +223,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				}
 			}))
 			defer server.Close()
+			defer releaseOptions()
 			runComposerFocusCDP(t, chrome, server.URL+"/seed", "chat-resume", func(b *composerFocusCDP) {
 				selected := "local-one"
 				if mode == "cold-remote" || mode == "remote" || mode == "cached-remote" || mode == "sidebar-remote" {
@@ -878,6 +880,8 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 						b.evaluate(`window.cloudForm=document.getElementById('chat-form');'saved'`)
 						require.Equal(t, "1", b.evaluate(`String(history.length - beforeSwitch)`))
 						if mode == "switch" {
+							// Keep the old options request pending through the switch, then let it finish.
+							releaseOptions()
 							b.waitFor("Cloud catalog ready", `cloudForm.dataset.destinationCatalogPending || ''`, "false")
 							b.evaluate(`window.catalogReads=0;
                                 const originalFetch=window.fetch;
@@ -920,6 +924,11 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 }
 
 func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
+	t.Run("multiple", checkExistingChatServerPicker)
+	t.Run("sole-multiple-sole", checkLocalChatHidesSoleServer)
+}
+
+func checkExistingChatServerPicker(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	const groupID = "__repo_1234567890abcdef"
 	const remoteID = "r-1234567890abcdef-remote-one"
@@ -1050,7 +1059,7 @@ func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_LocalChatHidesSoleServer(t *testing.T) {
+func checkLocalChatHidesSoleServer(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	const groupID = "__repo_1234567890abcdef"
 	const remoteID = "r-1234567890abcdef-remote-one"

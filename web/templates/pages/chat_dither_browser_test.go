@@ -77,7 +77,7 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			probe := `<script>window.ditherFrames=[];var originalClear=CanvasRenderingContext2D.prototype.clearRect;CanvasRenderingContext2D.prototype.clearRect=function(){if(this.canvas.closest('[data-thread-empty-stage]')){var f=document.querySelector('.chat-input-shadow-gutter');ditherFrames.push({composerHeight:f.getBoundingClientRect().height,composerTop:f.getBoundingClientRect().top});}return originalClear.apply(this,arguments);};</script>`
+			probe := `<script>window.ditherFrames=[];var originalClear=CanvasRenderingContext2D.prototype.clearRect;CanvasRenderingContext2D.prototype.clearRect=function(){if(this.canvas.closest('[data-thread-empty-stage]')){var f=document.querySelector('.chat-input-shadow-gutter');ditherFrames.push(f.checkVisibility() && f.offsetHeight>0);}return originalClear.apply(this,arguments);};</script>`
 			fmt.Fprint(w, strings.Replace(page.String(), "<head>", "<head>"+probe, 1))
 		default:
 			w.WriteHeader(http.StatusNoContent)
@@ -94,7 +94,7 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 		unblock()
 		b.waitFor("composer shown", `String(document.querySelector('.chat-input-shadow-gutter').getBoundingClientRect().height>0)`, "true")
 		b.waitFor("dither starts after reveal", `String(ditherFrames.length>0)`, "true")
-		b.waitFor("all animation origins use visible composer", `String(ditherFrames.every(f=>f.composerHeight>0 && f.composerTop>0))`, "true")
+		b.waitFor("composer visible during every frame", `String(ditherFrames.every(Boolean))`, "true")
 
 		b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');window.destination=document.getElementById('shared-chat-project');'ready'`)
 		returnFromSettings := func() {

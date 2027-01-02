@@ -146,20 +146,16 @@ func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
 					if tc.multiple {
 						b.click("[data-composer-server]")
 						b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
-						b.click("#task-thread-form-project-select")
-					} else {
-						b.click("#task-thread-form-project-select")
 					}
-					b.click(fmt.Sprintf(`[data-composer-destination-picker] button[data-value="%s"]`, returningID))
 				} else if tc.multiple {
 					b.waitFor("multiple copies require choice", `document.getElementById('new-task-project').value`, "")
 					b.waitFor("server picker visible", `String(document.querySelector('#task-thread-form-project-select').getClientRects().length>0)`, "true")
+				}
+				if tc.all || tc.multiple {
 					b.click("#task-thread-form-project-select")
 					b.click(fmt.Sprintf(`[data-composer-destination-picker] button[data-value="%s"]`, returningID))
-				} else {
-					b.waitFor("sole project copy selected", `document.getElementById('new-task-project').value`, returningID)
 				}
-
+				b.waitFor("restored destination before send", `document.getElementById('new-task-project').value`, returningID)
 				b.waitFor("ready to send", `String(document.querySelector('#task-thread-form [type="submit"]').disabled)`, "false")
 				b.waitFor("recovery did not submit", `String(window.auditSends)`, "0")
 				b.evaluate(`document.getElementById('task-thread-form').requestSubmit();'send'`)

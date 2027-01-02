@@ -47,10 +47,20 @@ func TestBrowserFunctional_AppAndLoginPagesLoadWithoutExternalNetworkInChrome(t 
 	  }
 	  var button = document.createElement('button');
 	  button.className = 'btn btn-primary';
+	  button.textContent = 'Offline';
 	  document.body.appendChild(button);
-	  var buttonStyle = getComputedStyle(button);
-	  if (buttonStyle.backgroundColor === 'rgba(0, 0, 0, 0)' || parseFloat(buttonStyle.minHeight) === 0) problems.push('DaisyUI button styles missing');
-	  if (getComputedStyle(document.body).backgroundColor === 'rgba(0, 0, 0, 0)') problems.push('Tailwind utility bg-base-200 missing on body');
+	  button.focus({preventScroll:true});
+	  if (document.activeElement !== button || !button.offsetHeight || !button.offsetWidth) problems.push('button unusable');
+	  // Compare the styled probe to the same control without the framework classes.
+	  var padding = getComputedStyle(button).paddingInlineStart;
+	  button.className = '';
+	  if (padding === getComputedStyle(button).paddingInlineStart) problems.push('button styles missing');
+	  // The theme can also paint body, so removing its utility class need not change its color.
+	  var surface = document.createElement('div');
+	  document.body.appendChild(surface);
+	  var unstyled = getComputedStyle(surface).backgroundColor;
+	  surface.className = 'bg-base-200';
+	  if (getComputedStyle(surface).backgroundColor === unstyled || getComputedStyle(document.body).backgroundColor === unstyled) problems.push('Tailwind background missing');
 	  performance.getEntriesByType('resource').forEach(function(entry) {
 	    if (entry.name.indexOf(location.origin + '/') !== 0 && entry.name.indexOf('wails:') !== 0) problems.push('external request ' + entry.name);
 	  });
