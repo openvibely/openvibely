@@ -61,6 +61,14 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
 	}
 	projects := []models.Project{{ID: "one", Name: "One"}, {ID: "two", Name: "Two"}}
 	var updated, earlierRequests atomic.Int32
+	// Keep offscreen rows for scroll restoration and virtual rendering. The
+	// earlier-loader case intentionally fits entirely inside the viewport.
+	const response = "A formatted **response**.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n"
+	repeats := 24
+	if earlier {
+		repeats = 1
+	}
+	output := strings.Repeat(response, repeats) + "Final answer"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -88,11 +96,7 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
 			return
 		}
 		task := &models.Task{ID: id, ProjectID: id, Title: id, Status: models.StatusCompleted, Category: models.CategoryCompleted}
-		executions := []models.Execution{{ID: "exec-" + id, TaskID: id, Status: models.ExecCompleted, PromptSent: "Read the project", Output: strings.Repeat("A formatted **response**.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 60) + "Final answer", StartedAt: time.Unix(1, 0)}}
-		if earlier {
-			// A transcript shorter than the viewport must not page older messages by itself.
-			executions[0].Output = "A formatted **response**.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\nFinal answer"
-		}
+		executions := []models.Execution{{ID: "exec-" + id, TaskID: id, Status: models.ExecCompleted, PromptSent: "Read the project", Output: output, StartedAt: time.Unix(1, 0)}}
 		revision := updated.Load()
 		if revision > 0 && id == "one" {
 			executions[0].Output += "\n\nUpdated server answer" + strings.Repeat(".", int(revision))
@@ -181,6 +185,7 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
   paint().then(paint).then(()=>fetch('/painted?id='+id));
  });
  const messages=()=>document.querySelector('#task-thread-messages, #chat-messages');
+ if(!` + earlierJS + ` && messages().scrollHeight-messages().clientHeight<=280)throw Error('Transcript must allow reading 280px above bottom without reaching the top');
  const trace=[];
  // Supply a complete retained index while exercising the real page replacement.
  window.createPromptHistory=messages=>({ready:true,items:Array.from({length:80},(_,i)=>({label:'Prompt',id:i===79?'exec-'+(messages.closest('#task-thread-view')?.dataset.taskId||messages.closest('#chat-page-root')?.dataset.projectId):'older-'+i})),destroy(){}});

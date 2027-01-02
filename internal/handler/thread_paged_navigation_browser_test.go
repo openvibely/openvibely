@@ -108,8 +108,15 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
 	}
 
 	if scrollStability {
+		// Preserve all four page loads. Each compact page needs offscreen
+		// rows for anchor restoration.
+		tools := 40
+		if outputMode == "compact" {
+			tools = 12
+		}
+		output := strings.Repeat("**Progress**\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", tools)
 		for i := range samples {
-			samples[i].Output = strings.Repeat("**Progress**\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 40)
+			samples[i].Output = output
 		}
 	}
 
@@ -196,6 +203,7 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
 
   if(scrollStability){
    const m=messages(), paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+   if(document.documentElement.dataset.outputDetail==='compact' && m.scrollHeight<2*m.clientHeight)throw Error('Paging fixture needs offscreen history');
    for(let page=0;page<4;page++){
     m.dispatchEvent(new WheelEvent('wheel',{deltaY:-200,bubbles:true}));
     // Deliver the simulated wheel's scroll before virtual rendering can outlast
