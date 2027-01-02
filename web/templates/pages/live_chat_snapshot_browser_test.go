@@ -17,6 +17,17 @@ import (
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
+func writeSteeringAccess(t *testing.T, w http.ResponseWriter, r *http.Request, projectID, turn string) {
+	t.Helper()
+	if r.Method != http.MethodGet || r.URL.Query().Get("project_id") != projectID {
+		t.Errorf("unexpected steering access request %s %s", r.Method, r.URL)
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"allowed":%t,"execution_id":%q}`, turn != "", turn)
+}
+
 func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, tc := range []struct{ path, scenario string }{
@@ -49,6 +60,21 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 			events := make(chan string, 4)
 			var threads, questions, queues, actions, starts, revisions atomic.Int32
 			var mounted, started, waiting, missed, plain, finished atomic.Bool
+			accessPath := "/chat/steering-access"
+			if page {
+				accessPath = "/api/plugin-pages/example/chat/thread/steering-access"
+			} else if thread {
+				accessPath = path + "/thread/steering-access"
+			}
+			activeTurn := func() string {
+				if !started.Load() {
+					return ""
+				}
+				if plain.Load() {
+					return "plain-turn"
+				}
+				return "new-turn"
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
@@ -58,6 +84,8 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 					ctx = components.WithThreadSurface(ctx, components.ThreadSurface{BaseURL: "/api/plugin-pages/example/chat/thread", InstanceID: "example", ProjectID: project.ID, SendURL: "/api/plugin-pages/example/chat", StopURL: "/api/plugin-pages/example/chat/stop"})
 				}
 				switch r.URL.Path {
+				case accessPath:
+					writeSteeringAccess(t, w, r, project.ID, activeTurn())
 				case "/events/ws":
 					serveBrowserLiveSnapshots(w, r, events, false, false, func(cmd map[string]any) any {
 						if cmd["project_id"] != project.ID || (page && (cmd["instance_id"] != "example" || cmd["task_id"] != task.ID)) || (!thread && cmd["chat"] != true) || (thread && !page && (cmd["task_id"] != task.ID || cmd["instance_id"] != nil)) {
@@ -66,7 +94,6 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 						var fragment templ.Component
 						current := *task
 						history := runs
-						turn := ""
 						if consecutive && plain.Load() {
 							history = append(history, models.Execution{ID: "new-turn", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Live followup", Output: "Done", IsFollowup: true, StartedAt: runs[0].StartedAt.Add(time.Second)})
 							if finished.Load() {
@@ -76,11 +103,8 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 						if missed.Load() {
 							history = append(history, models.Execution{ID: "missed-turn", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Missed message", Output: "Missed reply", StartedAt: runs[0].StartedAt.Add(time.Second)})
 						}
-						if started.Load() {
-							turn = "new-turn"
-							if plain.Load() {
-								turn = "plain-turn"
-							}
+						turn := activeTurn()
+						if turn != "" {
 							current.Status = models.StatusRunning
 							history = append(history, models.Execution{ID: turn, TaskID: task.ID, Status: models.ExecRunning, PromptSent: "Live followup", IsFollowup: true, StartedAt: runs[0].StartedAt.Add(time.Duration(len(history)) * time.Second)})
 						}

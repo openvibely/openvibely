@@ -771,6 +771,11 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		default:
 			// Saved tasks load their composer actions. Only IDs actually created
 			// by this fixture may make these requests; drafts must still fail.
+			// Only the second created task receives the running-thread snapshot.
+			if sends.Load() >= 2 && r.URL.Path == "/tasks/created-2/thread/steering-access" {
+				writeSteeringAccess(t, w, r, project.ID, "running")
+				return
+			}
 			for id := int32(1); id <= sends.Load(); id++ {
 				if r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/tasks/created-%d/changes", id) && r.URL.Query().Get("composer_action") == "1" {
 					w.WriteHeader(http.StatusOK)
@@ -2029,6 +2034,13 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		case "/tasks/live-task":
 			thread := components.TaskThreadView(task, nil, choices, nil, nil, nil, false, 30)
 			c = TaskDetailPage([]models.Project{project}, task, nil, &metrics, nil, choices, nil, nil, "details", nil, thread)
+		case "/tasks/live-task/thread/steering-access":
+			turn := ""
+			if followup.Load() {
+				turn = "followup"
+			}
+			writeSteeringAccess(t, w, r, project.ID, turn)
+			return
 		case "/tasks/live-task/changes/summary":
 			fmt.Fprintf(w, `{"status":%q}`, task.Status)
 			return
