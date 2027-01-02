@@ -14,25 +14,35 @@ import (
 )
 
 func (h *Handler) channelPermissions(c echo.Context) error {
-	project, err := h.getCurrentProjectID(c)
-	if err != nil {
-		return projectAccessHTTPError(err)
+	page := c.Request().Method == http.MethodGet && !c.QueryParams().Has("provider")
+	var project string
+	var err error
+	if !page || c.QueryParam("project_id") != "" {
+		project, err = h.getCurrentProjectID(c)
+		if err != nil {
+			return projectAccessHTTPError(err)
+		}
 	}
-	if c.Request().Method == http.MethodGet && !c.QueryParams().Has("provider") {
+	if page {
 		if err := h.prepareChannelSenderOptions(c, project, false); err != nil {
 			return projectAccessHTTPError(err)
 		}
 		ctx := c.Request().Context()
+		projects, err := h.projectSvc.ListSelectorOptions(ctx)
+		if err != nil {
+			return err
+		}
+		if project == "" || models.IsSharedProjectID(project) {
+			if selected := h.settingsProjectID(c, projects); selected != "" {
+				project = selected
+			}
+		}
 		options := models.SenderOptions(ctx)
 		options.XUsers, err = h.xAuthorOptions(ctx, project)
 		if err != nil {
 			return projectAccessHTTPError(err)
 		}
 		c.SetRequest(c.Request().WithContext(models.WithChannelSenderOptions(ctx, options)))
-		projects, err := h.projectSvc.ListSelectorOptions(c.Request().Context())
-		if err != nil {
-			return err
-		}
 		view := "Permissions"
 		if c.Path() == "/channels/routing" {
 			view = "Routing"
