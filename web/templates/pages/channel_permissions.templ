@@ -12,14 +12,20 @@ templ ChannelPermissionsPage(projects []models.Project, project string, views ..
 
 templ ChannelPermissionsContent(projects []models.Project, project string, views ...string) {
  {{ title := channelPageTitle(views) }}
-	<div id="channels-container" hx-history="false" data-view={ title } data-permissions>
+	{{ needsProject := project == "" || models.IsAggregateProject(project) }}
+	<div id="channels-container" class="focused-settings" hx-history="false" data-view={ title } data-permissions>
 		@layout.PageTitle(channelHeading(title))
 		<style>
- [data-permissions]{max-width:1100px;margin:auto;container-type:inline-size;font-size:13px}
+ [data-permissions]{container-type:inline-size;font-size:13px}
+ [data-permissions] .project-choice{display:flex;align-items:center;justify-content:space-between;padding-bottom:22px;gap:24px}
+ [data-permissions] .muted{opacity:.55;font-size:12px;line-height:1.5;margin-top:5px}
+ [data-permissions] .project-choice select{font-size:13px;height:34px;min-height:34px;border-radius:7px;width:190px;max-width:100%}
+ @media(max-width:700px){[data-permissions] .project-choice select{width:150px}}
+ @container (max-width:400px){[data-permissions] .project-choice{flex-direction:column;align-items:stretch;gap:10px}[data-permissions] .project-choice select{width:100%}}
  [data-permissions] [hidden]{display:none!important}
  [data-permissions] :is(.cp-line,.settings-footer){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
  [data-permissions] .settings-footer{justify-content:flex-end;margin-top:24px}
- [data-permissions] .cp-tabs{display:flex;margin:16px 0 24px}
+ [data-permissions] .cp-tabs{display:flex;margin-bottom:24px}
  [data-permissions] .cp-tabs button{flex:1;border-bottom:2px solid var(--ov-border-subtle,#8883);padding:8px;opacity:.7}
  [data-permissions] .cp-tabs [aria-pressed=true]{border-color:currentColor;opacity:1}
  [data-permissions] .cp-tools{height:42px;display:flex;gap:8px;align-items:center;white-space:nowrap}
@@ -60,22 +66,28 @@ templ ChannelPermissionsContent(projects []models.Project, project string, views
  [data-permissions] .cp-fields{grid-column:-2/-1;grid-template-columns:repeat(2,minmax(0,1fr))}
  }
  </style>
-		<div data-page-header class="cp-line justify-between">
-			<h2 class="text-2xl font-bold">{ channelHeading(title) }</h2>
-			<label>
-				Project
-				<select class="select select-bordered select-sm" style="max-width:46vw" data-project>
-					if project=="" || models.IsAggregateProject(project) {
-						<option value="">Choose project</option>
+		<h1>{ channelHeading(title) }</h1>
+		<div class="project-choice">
+			<div>
+				<label for="channel-settings-project">Project</label>
+				<div class="muted">Settings apply only to this project.</div>
+			</div>
+			<select id="channel-settings-project" class="select select-bordered" data-project>
+				<option value="" disabled selected?={ needsProject }>Select a project</option>
+				for _, p := range projects {
+					if !models.IsAggregateProject(p.ID) {
+						<option value={ p.ID } selected?={ p.ID == project }>{ p.Name }</option>
 					}
-					for _,p:=range projects {
-						if !models.IsAggregateProject(p.ID) {
-							<option value={ p.ID } selected?={ p.ID==project }>{ p.Name }</option>
-						}
-					}
-				</select>
-			</label>
+				}
+			</select>
 		</div>
+		if needsProject {
+			if title == "Routing" {
+				<p class="muted">Select a project to configure channel routing.</p>
+			} else {
+				<p class="muted">Select a project to configure channel permissions.</p>
+			}
+		}
 		<template data-x-users>
 			for _, u := range models.SenderOptions(ctx).XUsers {
 				<span data-user={ u.UserID }>{ u.DisplayName+" ("+u.Username+")" }</span>
@@ -88,21 +100,23 @@ templ ChannelPermissionsContent(projects []models.Project, project string, views
 				}
 			}
 		</template>
-		if title!="Routing" {
- <div class="cp-tabs" role="group" aria-label="Category"><button>Access</button><button>Actions</button><button>Inbound</button><button>Outbound</button></div>
- }
-		<div class="cp-tools" data-normal>
-			<div class="join" role="group" aria-label="Permission view"><button class="join-item btn btn-sm">Accounts</button><button class="join-item btn btn-sm">Defaults</button></div>
-			<input type="search" class="input input-sm input-bordered" aria-label="Search"/>
-			<button class="btn btn-sm" data-filters>Filters</button>
-			<select class="select select-bordered select-sm" aria-label="Sort" data-sort><option>Name A–Z</option><option>Name Z–A</option><option>Channel type</option></select>
-			<span data-count></span>
+		<div hidden?={ needsProject }>
+			if title != "Routing" {
+				<div class="cp-tabs" role="group" aria-label="Category"><button>Access</button><button>Actions</button><button>Inbound</button><button>Outbound</button></div>
+			}
+			<div class="cp-tools" data-normal>
+				<div class="join" role="group" aria-label="Permission view"><button class="join-item btn btn-sm">Accounts</button><button class="join-item btn btn-sm">Defaults</button></div>
+				<input type="search" class="input input-sm input-bordered" aria-label="Search"/>
+				<button class="btn btn-sm" data-filters>Filters</button>
+				<select class="select select-bordered select-sm" aria-label="Sort" data-sort><option>Name A–Z</option><option>Name Z–A</option><option>Channel type</option></select>
+				<span data-count></span>
+			</div>
+			<div class="cp-tools" role="group" aria-label="Bulk editing" data-bulk hidden></div>
+			<div data-table role="table" aria-label="Permissions"></div>
+			<div class="cp-line justify-end mt-3" data-pages></div>
+			<div class="settings-footer"><span role="alert" class="text-error"></span><span role="status"></span><button class="btn btn-sm btn-ghost" data-cancel hidden>Cancel</button><button class="btn btn-sm btn-primary" data-save hidden>Save changes</button></div>
+			<div popover="auto" class="cp-popup ov-menu" role="dialog" aria-label="Permission settings"></div>
 		</div>
-		<div class="cp-tools" role="group" aria-label="Bulk editing" data-bulk hidden></div>
-		<div data-table role="table" aria-label="Permissions"></div>
-		<div class="cp-line justify-end mt-3" data-pages></div>
-		<div class="settings-footer"><span role="alert" class="text-error"></span><span role="status"></span><button class="btn btn-sm btn-ghost" data-cancel hidden>Cancel</button><button class="btn btn-sm btn-primary" data-save hidden>Save changes</button></div>
-		<div popover="auto" class="cp-popup ov-menu" role="dialog" aria-label="Permission settings"></div>
 		if title=="Permissions" {
  @templ.Raw("<script>" + channelPermissionsJS + "</script>")
  } else {
