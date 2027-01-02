@@ -95,6 +95,13 @@ func serveChannelSettingsFixture(t *testing.T, handle ...http.HandlerFunc) strin
 				return
 			}
 			content = ChannelPermissionsContent(projects, id)
+		case "/channels/routing":
+			content = ChannelPermissionsContent(projects, id, "Routing")
+		case "/channels/access":
+			assert.Contains(t, []string{"first", "second"}, id)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"accounts":[{"ID":"one","Name":"Studio","Provider":"slack","Enabled":true,"Active":true}]}`))
+			return
 		default:
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -289,11 +296,29 @@ func TestBrowserFunctional_ChannelSettingsNavigationAndKeyboard(t *testing.T) {
 		b.click(`.settings-mobile-nav [data-nav-base="/channels"]`)
 		b.waitFor("mobile connections", `String(location.pathname==='/channels'&&new URLSearchParams(location.search).get('project_id')==='second'&&!!document.querySelector('#channel-card-list'))`, "true")
 	})
-	runComposerFocusCDP(t, chatNavigationChromePath(t), url+"/channels/permissions?project_id="+models.AllProjectsID, "permission-all", func(b *composerFocusCDP) {
-		b.waitFor("render", `document.readyState`, "complete")
-		require.Equal(t, "Choose a project", b.evaluate(`document.querySelector('[data-permissions] [data-table] p').textContent`))
-		require.Equal(t, ",first,second", b.evaluate(`Array.from(document.querySelector('[data-permissions] [data-project]').options,o=>o.value).join(',')`))
-	})
+	for _, page := range []string{"permissions", "routing"} {
+		path := "/channels/" + page
+		runComposerFocusCDP(t, chatNavigationChromePath(t), url+path+"?project_id="+models.AllProjectsID, page+"-all", func(b *composerFocusCDP) {
+			b.waitFor("render", `document.readyState`, "complete")
+			require.Equal(t, "Select a project to configure channel "+page+".", b.evaluate(`document.querySelector('[data-permissions] > p').innerText`))
+			require.Equal(t, ",first,second", b.evaluate(`Array.from(document.querySelector('[data-permissions] [data-project]').options,o=>o.value).join(',')`))
+			for _, width := range []int{1600, 320} {
+				setPermissionsViewport(b, width)
+				require.Equal(t, "ok", b.evaluate(`(()=>{
+					const root=document.querySelector('[data-permissions]'), project=root.querySelector('[data-project]');
+					if(!project.labels.length||project.selectedOptions[0].textContent!=='Select a project')return 'project selector';
+					if(Array.from(root.querySelectorAll('.cp-tabs,.cp-tools,[data-table]')).some(el=>el.offsetWidth))return 'visible controls';
+					if(root.scrollWidth>root.clientWidth+1||root.clientWidth>760||project.getBoundingClientRect().top<root.querySelector('h1').getBoundingClientRect().bottom)return 'layout';
+					return 'ok';
+				})()`), "%s width %d", page, width)
+			}
+			loads := b.loads
+			b.evaluate(`const p=document.querySelector('[data-permissions] [data-project]');p.value='first';p.dispatchEvent(new Event('change'));'change'`)
+			b.waitForPageLoad(loads)
+			b.waitFor("project controls", `String(!!document.querySelector('[data-permissions] .cp-field')?.offsetWidth)`, "true")
+			require.Equal(t, path, b.evaluate(`location.pathname`))
+		})
+	}
 }
 
 func TestBrowserFunctional_ChannelBulkDelete(t *testing.T) {
