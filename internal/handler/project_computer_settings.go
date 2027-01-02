@@ -47,6 +47,9 @@ func (h *Handler) ProjectComputerSettings(c echo.Context) error {
 	message := ""
 	saved := false
 	available := false
+	if id == "" && c.Request().Method == http.MethodGet {
+		id = h.settingsProjectID(c, options)
+	}
 	if id == models.AllProjectsID {
 		id = ""
 	}
