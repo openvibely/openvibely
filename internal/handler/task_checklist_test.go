@@ -108,6 +108,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  const original=window.openVibelyHTTP;
  window.openVibelyHTTP=async(url,options)=>{if(String(url).includes('/checklist')){requests++;await pause(100)}return original(url,options)};
  const log=$('#task-thread-messages');
+ const pointer=(target,type,position={})=>target.dispatchEvent(new PointerEvent(type,{bubbles:true,...position}));
  const centeredOnSelection=()=>{
    const line=getSelection().getRangeAt(0).getClientRects()[0], button=$('.ov-spark').getBoundingClientRect();
    return Math.abs(button.top+button.height/2-line.top-line.height/2)<1;
@@ -120,7 +121,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
    const a=upper.getBoundingClientRect(), b=lower.getBoundingClientRect();
    const mid=(a.bottom+b.top)/2;
    const hover=async(target,y)=>{
-     target.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:a.left+10,clientY:y}));
+     pointer(target,'pointermove',{clientX:a.left+10,clientY:y});
      await new Promise(requestAnimationFrame);
      return $('.ov-spark')?.style.top;
    };
@@ -133,7 +134,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
    const gutter=spark.style.left;
    const bold=upper.querySelector('strong').firstChild;
    getSelection().setBaseAndExtent(bold,5,bold,0);
-   upper.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+   pointer(upper,'pointerup');
    check($('.ov-spark').style.left===gutter,'bold selection left the bullet gutter');
    check(spark.style.top===top && centeredOnSelection(),'sparkle moved when highlighting bold text');
    getSelection().removeAllRanges();
@@ -161,14 +162,14 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
    }
    check(gutter===plainLeft,'list and paragraph gutters differ');
    getSelection().setBaseAndExtent(inner.firstChild,3,inner.firstChild,9);
-   inner.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+   pointer(inner,'pointerup');
    check(spark.style.left===plainLeft && centeredOnSelection(),'indented selection left the gutter');
    getSelection().removeAllRanges();
    document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
    quote.remove();
  }
  const p=$('.chat-markdown p'),rect=p.getBoundingClientRect();
- log.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:rect.left-48,clientY:rect.top+6}));
+ pointer(log,'pointermove',{clientX:rect.left-48,clientY:rect.top+6});
  await wait(()=>$('.ov-spark'),'gutter hover '+document.elementFromPoint(rect.left+150,rect.top+6)?.tagName);
  check(!$('.ov-mini'),'hover opened popup');
  const otherLog=document.createElement('div');
@@ -177,15 +178,15 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  check($('.ov-spark'),'other transcript dismissed hover sparkle');
  log.dispatchEvent(new Event('scroll'));
  check(!$('.ov-spark'),'own scroll kept hover sparkle');
- p.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));await wait(()=>$('.ov-spark'),'hover after scroll');
+ pointer(p,'pointermove');await wait(()=>$('.ov-spark'),'hover after scroll');
  const paragraphTop=$('.ov-spark').style.top;
  getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5);
- p.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+ pointer(p,'pointerup');
  check($('.ov-spark').style.top===paragraphTop && centeredOnSelection(),'sparkle moved when highlighting paragraph');
  getSelection().removeAllRanges();
- p.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));await new Promise(requestAnimationFrame);
+ pointer(p,'pointermove');await new Promise(requestAnimationFrame);
  $('.ov-spark').click();$('.ov-spark').click();check(!$('.ov-mini'),'sparkle toggle');
- p.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));await wait(()=>$('.ov-spark'),'paragraph hover');
+ pointer(p,'pointermove');await wait(()=>$('.ov-spark'),'paragraph hover');
  $('.ov-spark').click();
  const dropFiles=new DataTransfer();dropFiles.items.add(new File(['test'],'drop.txt'));
  const dropTarget=$('#task-message-input');
@@ -196,7 +197,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  },{once:true});
  dropTarget.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dropFiles}));
  check(received,'outside drop must dismiss popup and reach the composer');
- p.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));await wait(()=>$('.ov-spark'),'hover after drop');
+ pointer(p,'pointermove');await wait(()=>$('.ov-spark'),'hover after drop');
  $('.ov-spark').click();$('.ov-mini ov-editor').value='Check this';$('.ov-mini .join button').click();
  check(document.querySelectorAll('.ov-list-toggle').length===2,'list not split immediately');
  await wait(()=>s.base.revision===1,'save list');
@@ -227,8 +228,8 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  const saveFile=async(node,name)=>{
    if(node.matches('strong')){
      getSelection().setBaseAndExtent(node.firstChild,0,node.firstChild,5);
-     node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
-   }else node.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+     pointer(node,'pointerup');
+   }else pointer(node,'pointermove');
    await wait(()=>$('.ov-spark'),'file hover');
    $('.ov-spark').click();
    const data=new DataTransfer();data.items.add(new File(['data'],name));
@@ -286,7 +287,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  const findings=document.createElement('ol');
  findings.innerHTML='<li><strong>[P2]</strong> Login fails on mobile<br>More details</li><li><strong>[P2]</strong> Logout fails on desktop</li>';
  $('.chat-markdown').prepend(findings);
- findings.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+ pointer(findings,'pointermove');
  await wait(()=>$('.ov-spark'),'findings hover');
  $('.ov-spark').click();$('.ov-mini .join button').click();
  await wait(()=>!s.busy && s.base.items.length===2,'save severity list');
@@ -304,7 +305,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  form._submitQuotedMessage=(payload,captured)=>{quoted=payload.message;captured();return true};
  const choose=label=>{ $('.ov-mini [aria-label="Choose action"]').click(); [...document.querySelectorAll('.ov-mini .ov-menu button')].find(b=>b.textContent===label).click() };
  const openBlock=async()=>{
-   firstLine.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+   pointer(firstLine,'pointermove');
    await wait(()=>$('.ov-spark'),'block hover');$('.ov-spark').click();
  };
  await openBlock();choose('Explain');
@@ -348,7 +349,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
    choose('Custom');$('.ov-mini ov-editor').value='compare';
    $('.ov-mini [aria-label="Send message"]').click();
  };
- firstLine.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+ pointer(firstLine,'pointermove');
  await wait(()=>$('.ov-spark'),'line break hover');sendQuote();
  check(quoted==='> Quoted context\n> Start Old value: 10\n> New value: 20\n\ncompare','block breaks '+quoted);
  // Markdown tables use a row for body cells and the entire table for header cells.
@@ -357,7 +358,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  fixture.before(table);
  const finding=table.querySelector('strong');
  const quoteCell=async(target,expected)=>{
-   target.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+   pointer(target,'pointermove');
    await new Promise(requestAnimationFrame);
    const button=$('.ov-spark');
    check(button && Math.abs(button.getBoundingClientRect().right+10-firstLine.getBoundingClientRect().left)<1,'missing table sparkle in gutter');
@@ -374,13 +375,13 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  await quoteCell(finding,'High\tLogin fails');
  await quoteCell(table.querySelector('th'),'Severity\tFinding\n> High\tLogin fails\n> Low\tTypo');
  getSelection().setBaseAndExtent(finding.firstChild,0,finding.firstChild,5);
- finding.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+ pointer(finding,'pointerup');
  sendQuote();
  check(quoted==='> Quoted context\n> Login\n\ncompare','expanded cell selection '+quoted);
  table.tBodies[0].insertRow(1).innerHTML='<td>High</td><td>Logout fails</td>';
  // Let scroll anchoring from the inserted row finish before hovering. Transcript scroll cancels pending hits.
  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
- table.querySelector('th').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+ pointer(table.querySelector('th'),'pointermove');
  await wait(()=>$('.ov-spark'),'table checklist hover');
  $('.ov-spark').click();choose('Add to checklist');$('.ov-mini [aria-label="Send message"]').click();
  await wait(()=>!s.busy && s.base.items.length,'save table rows');
@@ -389,7 +390,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  table.innerHTML='<thead><tr><th> </th></tr></thead><tbody><tr><td></td></tr></tbody>';
  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  for (const cell of table.querySelectorAll('th,td')) {
-   cell.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+   pointer(cell,'pointermove');
    await wait(()=>$('.ov-spark'),'empty table hover');
    $('.ov-spark').click();
    check(!CSS.highlights.has('ov-passage'),'empty table or row registered a highlight');
@@ -400,10 +401,10 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  await wait(()=>!s.busy && !host.firstChild,'cleanup table rows');
  const selectLines=()=>{
    getSelection().setBaseAndExtent(firstLine.firstChild,6,fixture.lastChild.firstChild,3);
-   firstLine.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+   pointer(firstLine,'pointerup');
  };
  getSelection().setBaseAndExtent(firstLine.lastChild,4,firstLine.lastChild,9);
- firstLine.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+ pointer(firstLine,'pointerup');
  check(Math.abs(parseFloat($('.ov-spark').style.left)-(firstLine.getBoundingClientRect().left-34))<1,'partial selection left paragraph gutter');
  check(centeredOnSelection(),'sparkle missed second line');
  selectLines();sendQuote();
@@ -433,7 +434,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  // A manual selection quotes just those words.
  const text=$('.chat-markdown li strong').firstChild;
  getSelection().setBaseAndExtent(text,0,text,5);
- text.parentElement.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+ pointer(text.parentElement,'pointerup');
  form.dataset.destinationModelsPending='true';
  $('.ov-spark').click();
  const miniSend=$('.ov-mini [aria-label="Send message"]'), action=$('.ov-mini .join button'), draft=$('.ov-mini ov-editor');
@@ -505,7 +506,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  const selectFirstWord=()=>{
    const node=$('.chat-markdown li strong');
    getSelection().setBaseAndExtent(node.firstChild,0,node.firstChild,5);
-   node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+   pointer(node,'pointerup');
  };
  const openAgain=async()=>{
    selectFirstWord();
@@ -548,7 +549,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  document.body.dispatchEvent(new CustomEvent('htmx:beforeRequest',{bubbles:true,detail:{elt:form}}));
  check(!$('.ov-mini') && !$('.ov-spark'),'transfer left popup open');
  const hoverBlock=async()=>{
-   $('.chat-markdown p').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+   pointer($('.chat-markdown p'),'pointermove');
    await new Promise(resolve=>requestAnimationFrame(resolve));
  };
  await hoverBlock();check(!$('.ov-spark'),'hover during transfer');
@@ -633,7 +634,7 @@ func TestBrowserFunctional_TaskChecklistBrowser(t *testing.T) {
  const addNote=async note=>{
    const node=$('.chat-markdown li strong');
    getSelection().setBaseAndExtent(node.firstChild,0,node.firstChild,5);
-   node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+   pointer(node,'pointerup');
    await wait(()=>$('.ov-spark'),'note hover');$('.ov-spark').click();
    $('.ov-mini ov-editor').value=note;$('.ov-mini .join button').click();
    await wait(()=>!s.busy,'note save');

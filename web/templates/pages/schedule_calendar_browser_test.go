@@ -342,10 +342,12 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    selectionMenu.querySelector('[data-calendar-action="skip"]').click();await tick();
    var hourRequest=requests.pop();
    check(hourRequest.action==='skip' && hourRequest.skips.length===14,'two hours send fourteen exact windows');
-   hourRequest.skips.forEach(function(run){
+   const remaining=new Set(Array.from(root.querySelectorAll('.drop-zone[data-hour="9"],.drop-zone[data-hour="14"]'),zone=>zone.dataset.start+':'+zone.dataset.end));
+   for(const run of hourRequest.skips){
     check(run.schedule_id==='' && run.end_at>run.start_at,'hour windows apply project-wide');
-    check(Array.from(root.querySelectorAll('.drop-zone')).some(zone=>['9','14'].includes(zone.dataset.hour) && Number(zone.dataset.start)===run.start_at && Number(zone.dataset.end)===run.end_at),'request uses server-local cell bounds');
-   });
+    check(remaining.delete(run.start_at+':'+run.end_at),'duplicate or incorrect server-local cell bounds');
+   }
+   check(!remaining.size,'hour selection missed a displayed date');
    root.querySelector('[data-calendar-action="undo"]').click();await tick();
    var hourUndo=requests.pop();
    check(hourUndo.action==='restore' && JSON.stringify(hourUndo.skips)===JSON.stringify(hourRequest.skips),'hour undo sends the returned inverse with exact windows');

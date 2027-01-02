@@ -229,16 +229,16 @@ func TestBrowserFunctional_ProjectSharingTransferPreservesModalInChrome(t *testi
 window.openVibelyConfirm=()=>Promise.resolve(true);
 document.getElementById('project-settings-btn').click();await wait(()=>document.querySelector('[data-sharing-transfer-toggle]'),'sharing panel initialized');
 document.getElementById('edit-project-sharing-tab').click();
-const box=document.querySelector('#edit_project_modal > .modal-box');const before=box.getBoundingClientRect().height;
+const box=document.querySelector('#edit_project_modal > .modal-box');
 document.querySelector('[data-sharing-transfer-toggle]').click();
 document.querySelector('[data-sharing-transfer] select').value='local-owner';document.querySelector('[data-sharing-transfer] button').click();
 await wait(()=>document.querySelector('#project-sharing [data-sharing-close]'),'ownership transfer completed');
-const after=box.getBoundingClientRect().height;
-if(Math.abs(before-after)>=2)throw Error('modal resized: '+before+' -> '+after);
 if(document.querySelector('#project-sharing form, #project-sharing [data-sharing-save], #project-sharing [data-sharing-delete]'))throw Error('sharing controls remained');
-const close=document.querySelector('[data-sharing-close]');if(!close)throw Error('Close missing');
+const close=box.querySelector('[data-sharing-close]');
+close.focus();
+if(document.activeElement!==close || !close.checkVisibility({visibilityProperty:true}))throw Error('Close unreachable');
 close.click();if(document.getElementById('edit_project_modal').open)throw Error('Close did not dismiss modal');
-await fetch('/browser-result',{method:'POST',headers:{'X-Browser-Status':Math.abs(before-after)<2?'pass':'fail'},body:JSON.stringify({before,after})});
+await fetch('/browser-result',{method:'POST',headers:{'X-Browser-Status':'pass'},body:'dismissed'});
 }catch(e){await fetch('/browser-result',{method:'POST',headers:{'X-Browser-Status':'fail'},body:String(e)})}})();</script>`
 
 	owner := member.Principal

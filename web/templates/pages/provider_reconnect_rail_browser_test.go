@@ -3,6 +3,7 @@ package pages
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -185,12 +186,13 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 }
 
 func TestBrowserFunctional_RailReconnectRefreshesProviderCards(t *testing.T) {
+	var cards fixtureMarkup
 	for _, outcome := range []string{"success", "network-failure", "navigation", "menu-refresh", "menu-reconnect", "menu-signout", "manual-rail", "manual-card", "manual-join-cancel", "manual-join-success", "manual-card-refresh", "manual-card-refresh-cancel"} {
-		t.Run(outcome, func(t *testing.T) { testRailReconnectProviderCards(t, outcome) })
+		t.Run(outcome, func(t *testing.T) { testRailReconnectProviderCards(t, outcome, &cards) })
 	}
 }
 
-func testRailReconnectProviderCards(t *testing.T, outcome string) {
+func testRailReconnectProviderCards(t *testing.T, outcome string, cards *fixtureMarkup) {
 	chrome := chatNavigationChromePath(t)
 	var mu sync.Mutex
 	saved := false
@@ -221,9 +223,8 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 				if r.URL.Query().Get("project_id") != "project" {
 					t.Error("card refresh lost project scope")
 				}
-				if err := ProvidersContent([]models.ProviderConnection{p}).Render(r.Context(), w); err != nil {
-					t.Error(err)
-				}
+				// Card markup varies only with saved state and the sign-out preset.
+				cards.serve(t, w, fmt.Sprintf("saved=%t/signout=%t", saved, outcome == "menu-signout"), r.Context(), ProvidersContent([]models.ProviderConnection{p}))
 			} else if err := ProvidersPage([]models.Project{{ID: "project", Name: "Project"}}, "project", []models.ProviderConnection{p}).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}

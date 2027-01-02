@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/openvibely/openvibely/web/static"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/a-h/templ"
+	"github.com/openvibely/openvibely/web/static"
 )
 
 func TestBrowserFunctional_ServerPasswordReveal(t *testing.T) {
@@ -34,6 +36,22 @@ func TestBrowserFunctional_ServerPasswordReveal(t *testing.T) {
 		browser.evaluate(`server_modal.close();openServerModal();'ok'`)
 		browser.evaluate(`server_modal.close();openServerModal(document.querySelector('[data-server-id]'));'ok'`)
 		browser.waitFor("saved icon", `document.getElementById('server_icon').value`, "spider")
+		browser.waitFor("saved password masked", `document.getElementById('server_password').type+':'+document.getElementById('server_password').value`, "password:saved-password")
+		browser.click("#server_modal .password-toggle-btn")
+		browser.waitFor("saved password revealed", `document.getElementById('server_password').type+':'+document.getElementById('server_password').value`, "text:saved-password")
+		browser.evaluate(`server_modal.close();openServerModal();'ok'`)
+		browser.waitFor("reset icon", `document.getElementById('server_icon').value`, "")
+		browser.waitFor("reset password", `document.getElementById('server_password').type+':'+document.getElementById('server_password').value`, "password:")
+	})
+}
+
+func TestBrowserComponent_ServerIconPicker(t *testing.T) {
+	editor := templ.Join(templ.Raw(`<dialog id="server_modal"><div class="modal-box">`), ServerIconPicker(), templ.Raw(`</div></dialog>`))
+	server := fragmentFixture(t, editor, http.NotFoundHandler())
+	defer server.Close()
+	runFragmentCDP(t, chatNavigationChromePath(t), server.URL, "server-icon", func(browser *composerFocusCDP) {
+		browser.evaluate(`server_modal.showModal();setServerIcon('spider','laptop');'ready'`)
+		browser.waitFor("saved icon", `document.getElementById('server_icon').value`, "spider")
 		browser.click("#server-icon-trigger")
 		browser.waitFor("icon menu open", `String(document.getElementById('server-icon-picker').matches(':popover-open'))`, "true")
 		browser.evaluate(`document.documentElement.style.setProperty('--bc','0.8 0 0');document.querySelector('#server-icon-picker button[data-value=bat]').focus();'ok'`)
@@ -48,13 +66,7 @@ func TestBrowserFunctional_ServerPasswordReveal(t *testing.T) {
 		browser.waitFor("cherry in food", `Array.from(document.querySelectorAll('#server-icon-picker button[data-value]')).filter(b=>!b.hidden).map(b=>b.dataset.value).join(',')`, "cherry")
 		browser.click("#server-icon-picker button[data-value=cherry]")
 		browser.waitFor("chosen icon", `document.getElementById('server_icon').value+':'+document.getElementById('server-icon-trigger').textContent.trim()`, "cherry:Cherry")
-		browser.evaluate(`server_modal.close();openServerModal(document.querySelector('[data-server-id]'));'ok'`)
+		browser.evaluate(`server_modal.close();server_modal.showModal();setServerIcon('spider','laptop');'ready'`)
 		browser.waitFor("reloaded saved choice", `document.getElementById('server_icon').value`, "spider")
-		browser.waitFor("saved password masked", `document.getElementById('server_password').type+':'+document.getElementById('server_password').value`, "password:saved-password")
-		browser.click("#server_modal .password-toggle-btn")
-		browser.waitFor("saved password revealed", `document.getElementById('server_password').type+':'+document.getElementById('server_password').value`, "text:saved-password")
-		browser.evaluate(`server_modal.close();openServerModal();'ok'`)
-		browser.waitFor("reset icon", `document.getElementById('server_icon').value`, "")
-		browser.waitFor("reset password", `document.getElementById('server_password').type+':'+document.getElementById('server_password').value`, "password:")
 	})
 }

@@ -647,7 +647,7 @@ func TestBrowserFunctional_TaskModelPreferenceLateSaveResponseInChrome(t *testin
 			})
 			task := createTask(t, h, "default", "Delayed save", backlog)
 			// Keep the same catalog subscription across navigation. A new snapshot
-			// would mask an delayed completion overwriting the cached preference.
+			// would mask a delayed completion overwriting the cached preference.
 			runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
  const picker=()=>document.getElementById('task-thread-form-agent-select');
  const navigate=async path=>{
@@ -660,6 +660,8 @@ func TestBrowserFunctional_TaskModelPreferenceLateSaveResponseInChrome(t *testin
  await wait(()=>picker()?._ovModelState && !picker().disabled);
  const p=await navigate('/tasks/`+task.ID+`');
  const edit='`+edit+`', a='`+a.ID+`', b='`+b.ID+`', key=a+':`+a.Model+`';
+ const control={tier:['service_tier','priority','default'],effort:['reasoning_effort','high','low']}[edit];
+ const [field,initial,later]=control||[];
  let release,selected,options;
  document.addEventListener('openvibely:task-catalog',({detail})=>{
    selected=detail.selected;
@@ -687,24 +689,22 @@ func TestBrowserFunctional_TaskModelPreferenceLateSaveResponseInChrome(t *testin
    }
    window.ovModelPicker.close();
  }
- await wait(()=>release && selected===a && (edit==='model' || (edit==='tier' ? options.service_tier==='priority' : options.reasoning_effort==='high')));
+ await wait(()=>release && selected===a && (!field || options[field]===initial));
  const openDraft=await navigate('/tasks/new');
  assert(openDraft.dataset.currentValue===a,'missing inherited choice');
  // Simulate a second client saving while the first response is in transit.
  const task_model={server:'local',agent_id:edit==='model'?b:a,model_key:key,update:edit,service_tier:'default',reasoning_effort:'low'};
  const response=await original('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});
  assert(response.ok,'second client save failed');
- await wait(()=>edit==='model'?selected===b:edit==='tier'?options.service_tier==='default':options.reasoning_effort==='low');
+ await wait(()=>field?options[field]===later:selected===b);
  const checkOpen=()=>{
    assert(openDraft.dataset.currentValue===a,'open draft switched models');
-   if(edit==='tier') assert(openDraft.form.elements.service_tier.value==='priority','open draft changed Fast mode');
-   if(edit==='effort') assert(openDraft.form.elements.reasoning_effort.value==='high','open draft changed reasoning');
+   if(field) assert(openDraft.form.elements[field].value===initial,'open draft changed '+field);
  };
  checkOpen();release();await p._ovModelState.pending;checkOpen();
  const next=await navigate('/tasks/new');
  assert(next.dataset.currentValue===task_model.agent_id,'late response reverted the model');
- if(edit==='tier') assert(next.form.elements.service_tier.value==='default','late response reverted Fast mode');
- if(edit==='effort') assert(next.form.elements.reasoning_effort.value==='low','late response reverted reasoning');`)
+ if(field) assert(next.form.elements[field].value===later,'late response reverted '+field);`)
 		})
 	}
 }
@@ -965,8 +965,10 @@ func TestTaskModelPreferenceAutoSendRecovery(t *testing.T) {
 }
 
 func TestBrowserFunctional_TaskModelDefaultOnReopen(t *testing.T) {
-	for _, mode := range []string{"backlog", "scheduled", "active"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct{ mode, category string }{
+		{"backlog", "backlog"}, {"scheduled", "backlog"}, {"active", "active"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
 			h, e, r := setupTestHandler(t)
 			e.GET("/events/ws", h.LiveWebSocket)
 			createAgent(t, r, func(a *models.LLMConfig) {
@@ -983,14 +985,11 @@ func TestBrowserFunctional_TaskModelDefaultOnReopen(t *testing.T) {
 			p := createProject(t, h, "Project default")
 			p.DefaultAgentConfigID = &a.ID
 			require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), p))
-			form := url.Values{"message": {"Future work"}, "category": {"backlog"}, "agent_id": {"default"}, "reasoning_effort": {"high"}, "service_tier": {"priority"}}
-			if mode == "scheduled" {
+			form := url.Values{"message": {"Future work"}, "category": {tc.category}, "agent_id": {"default"}, "reasoning_effort": {"high"}, "service_tier": {"priority"}}
+			if tc.mode == "scheduled" {
 				form.Set("add_schedule", "on")
 				form.Set("run_at", "2035-01-02T09:30")
 				form.Set("repeat_type", "once")
-			}
-			if mode == "active" {
-				form.Set("category", "active")
 			}
 			response := htmxPost(e, "/tasks?project_id="+p.ID+"&from=new&thread=1", form)
 			require.Equal(t, http.StatusOK, response.Code)

@@ -196,7 +196,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 }
 
 func TestBrowserFunctional_AllProjectsDefaultServer(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "default-server")
 	for _, tc := range []struct {
 		name      string
 		local     bool
@@ -250,7 +250,7 @@ func TestBrowserFunctional_AllProjectsDefaultServer(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "default-server", func(b *composerFocusCDP) {
+			runPage(t, server.URL+"/tasks/new?project_id="+models.AllProjectsID, func(b *composerFocusCDP) {
 				b.waitFor("ready", `document.readyState`, "complete")
 				b.waitFor("default server", `document.querySelector('[data-composer-server]').dataset.currentValue || ''`, tc.want)
 				b.waitFor("destination catalog settled", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
@@ -261,31 +261,80 @@ func TestBrowserFunctional_AllProjectsDefaultServer(t *testing.T) {
 }
 
 func TestBrowserFunctional_AllProjectsServerAvailability(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
-	for _, remotes := range []int{1, 2} {
-		t.Run(fmt.Sprint(remotes), func(t *testing.T) {
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "server-availability")
+	for _, tc := range []struct {
+		name       string
+		remotes    int
+		soleServer string
+	}{
+		{"1", 1, ""}, {"2", 2, ""}, {"Local", 0, "local"}, {"Remote", 1, "0123456789abcdef"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remotes := tc.remotes
+			var multiple atomic.Bool
 			projects := []models.Project{{ID: "local-project", Name: "Local project"}, {ID: remoteid.ID("0123456789abcdef", "one"), Name: "One"}}
 			if remotes == 2 {
 				projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "two"), Name: "Two"})
+			}
+			if tc.soleServer != "" {
+				projects = []models.Project{{ID: "local-one", Name: "One"}, {ID: "local-two", Name: "Two"}}
+				if tc.soleServer != "local" {
+					projects[0].ID = remoteid.ID(tc.soleServer, "one")
+					projects[1].ID = remoteid.ID(tc.soleServer, "two")
+				}
 			}
 			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
-				if r.URL.Path != "/tasks/new" || r.URL.Query().Get("model_options") != "" || r.URL.Query().Get("agent_options") != "" {
-					w.WriteHeader(204)
+				if r.URL.Path != "/tasks/new" {
+					w.WriteHeader(http.StatusNoContent)
 					return
 				}
-				ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), true)
-				all := models.AllProjectsOption()
-				if err := NewTask(projects, &all, nil, nil).Render(ctx, w); err != nil {
+				if r.URL.Query().Get("model_options") != "" {
+					fmt.Fprint(w, `<li data-value="auto">Auto</li><li data-value="default">Default</li>`)
+					return
+				}
+				if r.URL.Query().Get("agent_options") != "" {
+					fmt.Fprint(w, `[]`)
+					return
+				}
+				choices := projects
+				if multiple.Load() {
+					choices = append(append([]models.Project{}, projects...), models.Project{ID: remoteid.ID("fedcba9876543210", "three"), Name: "Three"})
+				}
+				ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), choices), tc.soleServer == "" || tc.soleServer == "local")
+				project := models.AllProjectsOption()
+				if err := NewTask(choices, &project, nil, nil).Render(ctx, w); err != nil {
 					t.Error(err)
 				}
 			}))
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "server-availability", func(b *composerFocusCDP) {
+			runPage(t, server.URL+"/tasks/new?project_id="+models.AllProjectsID, func(b *composerFocusCDP) {
 				b.waitFor("ready", `document.readyState`, "complete")
 				b.waitFor("initial catalog", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
+				if tc.soleServer != "" {
+					projectID, serverID := projects[0].ID, tc.soleServer
+					b.waitFor("sole server selected", `document.querySelector('[data-composer-server]').dataset.currentValue`, serverID)
+					b.waitFor("server picker hidden", `String(document.querySelector('[data-composer-server]').getClientRects().length === 0)`, "true")
+					b.waitFor("project choice still visible", `String(document.querySelector('#task-thread-form-project-select').getClientRects().length > 0)`, "true")
+					b.waitFor("model picker enabled", `String(!document.querySelector('#task-thread-form-agent-select').disabled)`, "true")
+					b.waitFor("project not chosen automatically", `document.getElementById('new-task-project').value`, "")
+					b.click("#task-thread-form-project-select")
+					b.waitFor("both projects selectable", `String(document.querySelectorAll('[data-composer-destination-picker] button[data-value]').length)`, "2")
+					b.click(fmt.Sprintf(`[data-composer-destination-picker] button[data-value="%s"]`, projectID))
+					b.waitFor("project selected", `document.getElementById('new-task-project').value`, projectID)
+					multiple.Store(true)
+					b.evaluate(`window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'updated'`)
+					b.waitFor("second server reveals picker", `String(document.querySelector('[data-composer-server]').getClientRects().length > 0)`, "true")
+					multiple.Store(false)
+					b.evaluate(`window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'updated'`)
+					b.waitFor("sole server hidden again", `String(document.querySelector('[data-composer-server]').getClientRects().length === 0)`, "true")
+					b.waitFor("project preserved", `document.getElementById('new-task-project').value`, projectID)
+
+					b.waitFor("server preserved", `document.querySelector('[data-composer-server]').dataset.currentValue`, serverID)
+					return
+				}
 				b.waitFor("Local default", `document.querySelector('[data-composer-server]').dataset.currentValue`, "local")
 				b.evaluate(`var originalFetch=window.fetch;window.fetch=async function(url,opts){var response=await originalFetch(url,opts);if(String(url).startsWith('/tasks/new?project_id=')){var doc=new DOMParser().parseFromString(await response.text(),'text/html');doc.querySelector('[data-project-input]').dataset.localEnabled='false';doc.querySelectorAll('li[data-destination-server="local"], [data-composer-server] + ul li[data-value="local"]').forEach(el=>el.remove());return new Response(doc.documentElement.outerHTML,{status:200});}return response;};window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'disabled'`)
 				want := "0123456789abcdef"
@@ -350,71 +399,6 @@ func TestBrowserFunctional_ProjectTabServerAvailability(t *testing.T) {
 				b.waitFor("project server recovered", `document.getElementById('new-task-project').value`, want)
 				b.waitFor("destination available", `document.getElementById('task-thread-form').dataset.destinationOffline`, "false")
 
-			})
-		})
-	}
-}
-
-func TestBrowserFunctional_AllProjectsHidesSoleServer(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
-	for _, local := range []bool{true, false} {
-		name := "Local"
-		serverID := "local"
-		projectID := "local-one"
-		otherProjectID := "local-two"
-		if !local {
-			name = "Remote"
-			serverID = "0123456789abcdef"
-			projectID = remoteid.ID(serverID, "one")
-			otherProjectID = remoteid.ID(serverID, "two")
-		}
-		t.Run(name, func(t *testing.T) {
-			var multiple atomic.Bool
-			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if static.ServeAsset(w, r) {
-					return
-				}
-				if r.URL.Path != "/tasks/new" {
-					w.WriteHeader(http.StatusNoContent)
-					return
-				}
-				if r.URL.Query().Get("model_options") != "" {
-					fmt.Fprint(w, `<li data-value="auto">Auto</li><li data-value="default">Default</li>`)
-					return
-				}
-				if r.URL.Query().Get("agent_options") != "" {
-					fmt.Fprint(w, `[]`)
-					return
-				}
-				projects := []models.Project{{ID: projectID, Name: "One"}, {ID: otherProjectID, Name: "Two"}}
-				if multiple.Load() {
-					projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "three"), Name: "Three"})
-				}
-				ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), local)
-				project := models.AllProjectsOption()
-				if err := NewTask(projects, &project, nil, nil).Render(ctx, w); err != nil {
-					t.Error(err)
-				}
-			}))
-			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "sole-server-"+name, func(b *composerFocusCDP) {
-				b.waitFor("catalog ready", `document.querySelector('#task-thread-form')?.dataset.destinationCatalogPending || ''`, "false")
-				b.waitFor("sole server selected", `document.querySelector('[data-composer-server]').dataset.currentValue`, serverID)
-				b.waitFor("server picker hidden", `String(document.querySelector('[data-composer-server]').getClientRects().length === 0)`, "true")
-				b.waitFor("project choice still visible", `String(document.querySelector('#task-thread-form-project-select').getClientRects().length > 0)`, "true")
-				b.waitFor("model picker enabled", `String(!document.querySelector('#task-thread-form-agent-select').disabled)`, "true")
-				b.waitFor("project not chosen automatically", `document.getElementById('new-task-project').value`, "")
-				b.click("#task-thread-form-project-select")
-				b.waitFor("both projects selectable", `String(document.querySelectorAll('[data-composer-destination-picker] button[data-value]').length)`, "2")
-				b.click(fmt.Sprintf(`[data-composer-destination-picker] button[data-value="%s"]`, projectID))
-				b.waitFor("project selected", `document.getElementById('new-task-project').value`, projectID)
-				multiple.Store(true)
-				b.evaluate(`window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'updated'`)
-				b.waitFor("second server reveals picker", `String(document.querySelector('[data-composer-server]').getClientRects().length > 0)`, "true")
-				multiple.Store(false)
-				b.evaluate(`window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'updated'`)
-				b.waitFor("sole server hidden again", `String(document.querySelector('[data-composer-server]').getClientRects().length === 0)`, "true")
-				b.waitFor("project preserved", `document.getElementById('new-task-project').value`, projectID)
 			})
 		})
 	}

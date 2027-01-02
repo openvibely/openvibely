@@ -16,8 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -136,7 +138,7 @@ func TestAutomationPortfolioUsesSearchableSingleColumnCards(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_CatalogCardsSuppressPointerFocusFlashButKeepKeyboardFocusVisible(t *testing.T) {
+func TestBrowserComponent_CatalogCardsSuppressPointerFocusFlashButKeepKeyboardFocusVisible(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	projectID := "project-catalog-focus"
 	automations := []models.AutomationCard{{
@@ -157,63 +159,12 @@ func TestBrowserFunctional_CatalogCardsSuppressPointerFocusFlashButKeepKeyboardF
 		Description: "Mouse-down focus should stay visually quiet.",
 	}}
 
-	var base bytes.Buffer
-	if err := layout.Base("Catalog focus", nil, projectID).Render(context.Background(), &base); err != nil {
-		t.Fatalf("render catalog focus base: %v", err)
-	}
-	var automationFragment bytes.Buffer
-	if err := AutomationsContentPage(automations, projectID, false).Render(context.Background(), &automationFragment); err != nil {
-		t.Fatalf("render Automation focus fragment: %v", err)
-	}
-	var skillsFragment bytes.Buffer
-	if err := SkillsContentForProjectPage(skills, true, projectID, false).Render(context.Background(), &skillsFragment); err != nil {
-		t.Fatalf("render Skills focus fragment: %v", err)
-	}
-	page := strings.Replace(base.String(), "</body>", automationFragment.String()+skillsFragment.String()+"</body>", 1)
-	for _, external := range []string{
-		static.URL("app.css"),
-		static.URL("app-utilities.css"),
-		static.URL("vendor/htmx.min.js"),
-		static.URL("vendor/idiomorph-ext.min.js"),
-		static.URL("vendor/marked.min.js"),
-		static.URL("vendor/highlight.min.js"),
-		"wails://wails/runtime.js",
-	} {
-		replacement := "/empty.js"
-		if strings.HasSuffix(external, ".css") {
-			replacement = "/empty.css"
-		}
-		page = strings.ReplaceAll(page, external, replacement)
-	}
-	page = strings.Replace(page, "</head>", `<style>
-		.card { display: block; width: 460px; min-height: 96px; margin: 24px; border: 1px solid rgb(61, 66, 77); border-radius: 12px; background: white; }
-		.card-body { padding: 16px; }
-		.hidden { display: none !important; }
-		.focus\:outline-none:focus { outline: 2px solid transparent; outline-offset: 2px; }
-		.focus-visible\:ring-1:focus-visible { --tw-ring-shadow: 0 0 0 1px var(--tw-ring-color) inset; box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000); }
-		.focus-visible\:ring-base-content\/50:focus-visible { --tw-ring-color: rgb(160 160 160 / .5); }
-		.dropdown-content { display: none; }
-	</style></head>`, 1)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		switch r.URL.Path {
-		case "/empty.css":
-			w.Header().Set("Content-Type", "text/css; charset=utf-8")
-			_, _ = w.Write([]byte(""))
-		case "/empty.js":
-			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-			_, _ = w.Write([]byte(""))
-		default:
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(page))
-		}
-	}))
+	cards := templ.Join(templateui.MenuStyles(),
+		templ.Raw(`<style>[data-search-card]{transition:none!important}</style><script>window.openVibelyNavigate=()=>{}</script>`),
+		AutomationsContentPage(automations, projectID, false), SkillsContentForProjectPage(skills, true, projectID, false))
+	server := fragmentFixture(t, cards, http.NotFoundHandler())
 	defer server.Close()
-
-	runComposerFocusCDP(t, chrome, server.URL, "catalog-card-focus-flash", func(browser *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "catalog-card-focus-flash", func(browser *composerFocusCDP) {
 		browser.waitFor("catalog focus cards", `(function() {
 			return document.readyState === 'complete' && document.querySelector('[data-automation-url]') && document.querySelector('[data-skill-handle="focus_skill"]') ? 'ready' : 'waiting';
 		})()`, "ready")
@@ -235,9 +186,9 @@ func TestBrowserFunctional_CatalogCardsSuppressPointerFocusFlashButKeepKeyboardF
 			}
 			browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
 			// Hover has its own border color. Isolate the change caused by mouse-down.
-			beforeBorder := browser.evaluate(fmt.Sprintf(`getComputedStyle(document.querySelector(%q)).borderTopColor`, selector))
+			beforePaint := browser.evaluate(fmt.Sprintf(`(()=>{const cs=getComputedStyle(document.querySelector(%q));return [cs.boxShadow,cs.borderTopColor].join("|")})()`, selector))
 			browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
-			return beforeBorder
+			return beforePaint
 		}
 		mouseRelease := func(selector string) {
 			coords := browser.evaluate(fmt.Sprintf(`(function(){var r=document.querySelector(%q).getBoundingClientRect();return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2});})()`, selector))
@@ -256,7 +207,7 @@ func TestBrowserFunctional_CatalogCardsSuppressPointerFocusFlashButKeepKeyboardF
 		}
 
 		for _, selector := range []string{`[data-automation-url]`, `[data-skill-handle="focus_skill"]`} {
-			beforeBorder := mousePress(selector)
+			beforePaint := mousePress(selector)
 			got := visualState(selector)
 			parts := strings.Split(got, "|")
 			if len(parts) != 6 {
@@ -265,11 +216,8 @@ func TestBrowserFunctional_CatalogCardsSuppressPointerFocusFlashButKeepKeyboardF
 			if parts[2] != "none" {
 				t.Fatalf("mouse-down on %s painted a focus outline: %q", selector, got)
 			}
-			if parts[4] != "none" {
-				t.Fatalf("mouse-down on %s painted a focus ring/shadow: %q", selector, got)
-			}
-			if parts[5] != beforeBorder {
-				t.Fatalf("mouse-down on %s changed border color: got %s, want %s (state %q)", selector, parts[5], beforeBorder, got)
+			if parts[4]+"|"+parts[5] != beforePaint {
+				t.Fatalf("mouse-down changed shadow or border on %s: %q, previously %q", selector, got, beforePaint)
 			}
 			mouseRelease(selector)
 			// Card activation may open the skill editor; dismiss it before the next gesture.
@@ -277,6 +225,7 @@ func TestBrowserFunctional_CatalogCardsSuppressPointerFocusFlashButKeepKeyboardF
 		}
 
 		browser.click(`input[data-card-search="automations"]`)
+		idleShadow := browser.evaluate(`getComputedStyle(document.querySelector('[data-automation-url]')).boxShadow`)
 		for i := 0; i < 40; i++ {
 			browser.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Tab", "code": "Tab"}, nil)
 			browser.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Tab", "code": "Tab"}, nil)
@@ -289,7 +238,7 @@ func TestBrowserFunctional_CatalogCardsSuppressPointerFocusFlashButKeepKeyboardF
 		}
 		keyboardState := visualState(`[data-automation-url]`)
 		parts := strings.Split(keyboardState, "|")
-		if len(parts) != 6 || parts[1] != "true" || parts[4] == "none" {
+		if len(parts) != 6 || parts[1] != "true" || parts[4] == "none" || parts[4] == idleShadow {
 			t.Fatalf("keyboard focus did not keep visible Automation focus ring: %q", keyboardState)
 		}
 	})
@@ -955,7 +904,7 @@ func TestAutomationLiveYAMLPanelMatchesEditorButIsReadOnly(t *testing.T) {
 // regression where the YAML panel's `flex` utility class visually wins the CSS cascade
 // over the `hidden` attribute, leaving the YAML panel always visible (shrinking the graph
 // and details panels) regardless of which switcher button is selected.
-func TestBrowserFunctional_AutomationLiveYAMLViewSwitcherActuallyTogglesVisibility(t *testing.T) {
+func TestBrowserComponent_AutomationLiveYAMLViewSwitcherActuallyTogglesVisibility(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	graph := models.AutomationLiveGraph{
 		Automation: models.Automation{ID: "automation-live-switch", Name: "Live Switch", LifecycleState: models.AutomationActive},
@@ -969,19 +918,15 @@ func TestBrowserFunctional_AutomationLiveYAMLViewSwitcherActuallyTogglesVisibili
 	if err := AutomationLiveContent(graph, "project-live-switch", true).Render(context.Background(), &out); err != nil {
 		t.Fatalf("render Automation Live view-switcher fixture: %v", err)
 	}
-	var fresh bytes.Buffer
-	if err := AutomationLiveContent(graph, "project-live-switch", true).Render(context.Background(), &fresh); err != nil {
-		t.Fatalf("render Automation Live view-switcher refresh fixture: %v", err)
-	}
-
-	runner := `<script>
-window.addEventListener('DOMContentLoaded', function() {
-  function fail(message) { throw new Error(message); }
-  function report(status, message) { return fetch('/browser-result?status=' + encodeURIComponent(status) + '&message=' + encodeURIComponent(message || ''), {method: 'POST'}); }
+	server := fragmentFixture(t, templ.Join(templateui.MenuStyles(), templ.Raw(out.String()+`<template id="automation-live-fresh-markup">`+out.String()+`</template>`)), http.NotFoundHandler())
+	defer server.Close()
+	runFragmentCDP(t, chrome, server.URL, "automation-live-switch", func(b *composerFocusCDP) {
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1200, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
+		if got := b.evaluateAwait(`(async()=>{
+ function fail(message){throw Error(message)}
   function isVisible(element) {
     return !element.hidden && window.getComputedStyle(element).display !== 'none' && element.getClientRects().length > 0;
   }
-  (async function() {
     var copiedTexts = [];
     var toastEvents = [];
     var htmxCalls = 0;
@@ -1077,66 +1022,12 @@ window.addEventListener('DOMContentLoaded', function() {
     yamlPanel = document.querySelector('[data-automation-yaml-panel]');
     if (isVisible(graphPanel) || isVisible(detailsPanel) || !isVisible(yamlPanel)) fail('a background htmx refresh swap must not reset the selected YAML view back to Graph');
     if (!yamlPanel.querySelector('[data-automation-copy-yaml]')) fail('a background refresh must preserve the scoped Copy YAML control in the selected YAML view');
-    report('pass', '');
-  })().catch(function(error) { report('fail', String(error && error.stack || error)); });
-});
-</script>`
-
-	browserResult := make(chan string, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
+    return 'pass';
+ })()`); got != "pass" {
+			t.Fatal(got)
 		}
-		switch r.URL.Path {
-		case "/":
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><style>:root{--bc:20%% 0.02 260}body{margin:0;padding:20px}*{box-sizing:border-box}.flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1 1 0%%}.whitespace-nowrap{white-space:nowrap}.whitespace-pre{white-space:pre}.block{display:block}.min-h-6{min-height:24px}svg[data-automation-canvas]{display:block;width:100%%;height:600px}</style></head><body><script>window.htmx = {ajax: function() { return Promise.resolve(); }};</script>%s%s<template id="automation-live-fresh-markup">%s</template></body></html>`, out.String(), runner, fresh.String())
-		case "/browser-result":
-			browserResult <- r.URL.Query().Get("status") + ":" + r.URL.Query().Get("message")
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	stderrPath := filepath.Join(t.TempDir(), "automation-live-view-switcher.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new",
-		"--no-sandbox",
-		"--disable-gpu",
-		"--disable-software-rasterizer",
-		"--disable-dev-shm-usage",
-		"--disable-background-networking",
-		"--no-first-run",
-		"--no-default-browser-check",
-		"--window-size=1200,700",
-
-		server.URL,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	defer stopBrowserProcess(cmd)
-
-	select {
-	case outcome := <-browserResult:
-		if outcome != "pass:" {
-			stderr, _ := os.ReadFile(stderrPath)
-			t.Fatalf("Automation Live view-switcher regression failed: %s\n%s", outcome, strings.TrimSpace(string(stderr)))
-		}
-	case <-time.After(20 * time.Second):
-		stderr, _ := os.ReadFile(stderrPath)
-		t.Fatalf("timed out waiting for Automation Live view-switcher regression\n%s", strings.TrimSpace(string(stderr)))
-	}
+	})
 }
-
 func TestAutomationLiveActionsUsePrimaryButtonsAndBreadcrumbKebab(t *testing.T) {
 	graph := models.AutomationLiveGraph{
 		Automation: models.Automation{

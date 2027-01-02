@@ -335,12 +335,17 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				if got := browser.evaluate(`(function(){var reference=document.createElement('span');reference.style.outline='1px solid oklch(var(--bc) / .5)';document.body.append(reference);var neutral=getComputedStyle(reference).outlineColor;reference.remove();var controls=Array.from(document.querySelectorAll('#desktop-project-titlebar button:not([data-project-tab]):not(#project-selector-trigger)')).filter(e=>e.getClientRects().length&&!e.disabled);return String(controls.length>0&&controls.every(e=>{e.focus({preventScroll:true});var s=getComputedStyle(e);return e.matches(':focus-visible')&&s.outlineWidth==='1px'&&s.outlineColor===neutral}));})()`); got != "true" {
 					t.Fatal("title-bar controls must have thin neutral keyboard focus", got)
 				}
-				// Selection happens on release; pressing must preserve the destination.
-				for _, id := range []string{"p01", "p00"} {
-					var point struct{ X, Y float64 }
-					if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="`+id+`"] ').getBoundingClientRect();return {X:r.x+80,Y:r.y+15};})())`)), &point); err != nil {
+				tabPoint := func(id string, offset int) (point struct{ X, Y float64 }) {
+					t.Helper()
+					expr := fmt.Sprintf(`(()=>{const r=document.querySelector('[data-project-tab="%s"]').getBoundingClientRect();return JSON.stringify({X:r.x+%d,Y:r.y+15})})()`, id, offset)
+					if err := json.Unmarshal([]byte(browser.evaluate(expr)), &point); err != nil {
 						t.Fatal(err)
 					}
+					return point
+				}
+				// Selection happens on release; pressing must preserve the destination.
+				for _, id := range []string{"p01", "p00"} {
+					point := tabPoint(id, 80)
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 					if got := browser.evaluate(`document.querySelector('[data-project-tab][aria-selected="true"]').dataset.projectTab`); got == id {
 						t.Fatal("press activated inactive project before release")
@@ -394,14 +399,14 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					t.Fatal("missing background tab separator", got)
 				}
 				refreshDuringDrag := false
+				waitForTabMotion := func() {
+					browser.waitFor("tab motion settled", `String(document.querySelectorAll('.desktop-project-tab').length > 0 && Array.from(document.querySelectorAll('.desktop-project-tab')).every(t=>t.getAnimations().length===0))`, "true")
+				}
 				var beforeDrop func()
 				dragTab := func(id string, delta float64) {
 					previousProject := browser.evaluate(`document.getElementById('project-selector').value`)
-					browser.waitFor("tab motion settled", `String(document.querySelectorAll('.desktop-project-tab').length > 0 && Array.from(document.querySelectorAll('.desktop-project-tab')).every(t=>t.getAnimations().length===0))`, "true")
-					var p struct{ X, Y float64 }
-					if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="`+id+`"] ').getBoundingClientRect();return {X:r.x+80,Y:r.y+15};})())`)), &p); err != nil {
-						t.Fatal(err)
-					}
+					waitForTabMotion()
+					p := tabPoint(id, 80)
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": p.X, "y": p.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 					for i := 1; i <= 10; i++ {
 						if refreshDuringDrag && (i == 1 || i == 6) {
@@ -483,10 +488,7 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				browser.waitFor("restored pin navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p01' && !window.openVibelyProtectedProjectID)`, "true")
 				// Drag the last tab into the + section without releasing the mouse.
 				browser.evaluate(`document.getElementById('desktop-project-tabs').scrollLeft = 100000; 'ready'`)
-				var wall struct{ X, Y float64 }
-				if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="p23"]').getBoundingClientRect();return {X:r.x+80,Y:r.y+15};})())`)), &wall); err != nil {
-					t.Fatal(err)
-				}
+				wall := tabPoint("p23", 80)
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": wall.X, "y": wall.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1200, "y": wall.Y, "buttons": 1}, nil)
 				if got := browser.evaluate(`String(Math.abs(new DOMMatrix(getComputedStyle(document.querySelector('[data-project-tab="p23"]').parentElement).transform).m41) < 0.5)`); got != "true" {
@@ -496,14 +498,11 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				// Reordering p23 leaves the current project selected.
 				browser.waitFor("wall drag navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p01' && !window.openVibelyProtectedProjectID)`, "true")
 				browser.evaluate(`document.querySelector('[data-project-tab="p00"]').scrollIntoView({block:'nearest',inline:'start'}); 'ready'`)
-				browser.waitFor("wall drag settled", `String(Array.from(document.querySelectorAll(".desktop-project-tab")).every(t=>t.getAnimations().length===0))`, "true")
+				waitForTabMotion()
 				browser.click(`[data-project-tab="p00"]`)
 				// Finishing this navigation saves history, which closes open menus such as the context menu below.
 				browser.waitFor("wall drag project navigation", `new URLSearchParams(location.search).get('project_id')`, "p00")
-				var point struct{ X, Y float64 }
-				if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="p00"]').getBoundingClientRect();return {X:r.x+40,Y:r.y+15};})())`)), &point); err != nil {
-					t.Fatal(err)
-				}
+				point := tabPoint("p00", 40)
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 0, "y": point.Y, "buttons": 1}, nil)
 				if got := browser.evaluate(`String(Math.abs(new DOMMatrix(getComputedStyle(document.querySelector('[data-project-tab="p00"]').parentElement).transform).m41) < 0.5)`); got != "true" {

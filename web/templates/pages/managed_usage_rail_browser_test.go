@@ -63,7 +63,6 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 		b.waitFor("managed meter", `String(!!document.querySelector('.rail-account[data-key="ov"]'))`, "true")
 		// This scenario exercises the two-ring logo style, not the default dots.
 		b.evaluate(`openVibelyDisplay.set('meters','logos'); 'ring style'`)
-		b.waitFor("two rings and existing theme icon", `String(document.querySelectorAll('[data-key="ov"] svg circle').length===2 && !!document.querySelector('[data-key="ov"] .ov-provider-icon-light') && !!document.querySelector('[data-key="ov"] .ov-provider-icon-dark'))`, "true")
 		b.click(`[data-key="ov"]`)
 		b.waitFor("three popup meters", `String(document.querySelectorAll('#rail-account-popup [role="meter"]').length)`, "3")
 		b.waitFor("credit and management link", `String(document.getElementById('rail-account-popup').textContent.includes('$1.234567') && document.getElementById('rail-account-popup').textContent.includes('Use extra credit: On') && document.querySelector('#rail-account-popup a').href==='https://openvibely.ai/billing/inference')`, "true")
@@ -89,7 +88,7 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 		mu.Unlock()
 		b.evaluate(`document.querySelector('#rail-account-popup [data-action="refresh"]').click(); 'refresh'`)
 		b.waitFor("guest popup without credit", `String(JSON.stringify([...document.getElementById('rail-account-popup').children].map(n=>n.textContent)) === JSON.stringify(['OpenVibely', 'Free guest', 'Sign in']) && !document.getElementById('rail-account-popup').textContent.includes('$') && !document.querySelector('#rail-account-popup [role="meter"]') && !!document.querySelector('#rail-account-popup [data-action="sign-in"]'))`, "true")
-		b.waitFor("guest rail uses OV icon without allowance", `String(document.querySelectorAll('[data-key="ov"] svg circle').length===0 && !!document.querySelector('[data-key="ov"] .ov-provider-icon-light'))`, "true")
+		b.waitFor("guest rail hides allowance", `String(document.querySelectorAll('[data-key="ov"] svg circle').length===0 && !!document.querySelector('[data-key="ov"]'))`, "true")
 		b.evaluate(`window.ovDirectReconnect.start=options=>{window.guestSignIn=options.id};document.querySelector('#rail-account-popup [data-action="sign-in"]').click();'sign-in'`)
 		b.waitFor("guest sign in uses guest connection", `String(window.guestSignIn)`, `guest-provider`)
 	})

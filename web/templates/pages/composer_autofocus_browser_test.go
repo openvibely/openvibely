@@ -301,6 +301,12 @@ func (c *composerFocusCDP) wheel(selector string, deltaY float64) {
 	c.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": point.X, "y": point.Y, "deltaX": 0, "deltaY": deltaY}, nil)
 }
 
+func (c *composerFocusCDP) pressEnter() {
+	c.t.Helper()
+	c.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}, nil)
+	c.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
+}
+
 func (c *composerFocusCDP) typeText(text string) {
 	c.t.Helper()
 	for _, char := range text {
@@ -437,7 +443,17 @@ func isolatedFixturePages(t *testing.T, chrome, profileName string) func(*testin
 	}
 }
 
-func TestBrowserFunctional_IsolatedFixturePages(t *testing.T) {
+// The wrapper also has a dedicated fallback on platforms without TestMain.
+func TestBrowserComponent_SharedChromeIsolation(t *testing.T) {
+	if checkSharedChrome != nil {
+		t.Run("process", checkSharedChrome)
+	}
+	t.Run("isolated pages", checkIsolatedFixturePages)
+}
+
+var checkSharedChrome func(*testing.T)
+
+func checkIsolatedFixturePages(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "<title>isolation</title>") }))
 	defer server.Close()
 	run := isolatedFixturePages(t, chatNavigationChromePath(t), "isolation")
@@ -592,6 +608,8 @@ func TestBrowserFunctional_ComposerAutoFocusProductionNavigationInChrome(t *test
 	}
 	controls := `<style>.hidden{display:none!important}#focus-guard,#open-focus-dialog{position:fixed;top:8px;z-index:1000}#focus-guard{right:8px}#open-focus-dialog{right:130px}</style><button id="focus-guard" type="button">Focus guard</button><button id="open-focus-dialog" type="button" onclick="document.getElementById('focus-dialog').showModal()">Open dialog</button><dialog id="focus-dialog"><a id="dialog-chat-link" href="/chat?project_id=project-focus" hx-get="/chat?project_id=project-focus" hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true">Open Chat in dialog</a><button type="button" onclick="this.closest('dialog').close()">Close</button></dialog>`
 
+	delayedRequest := make(chan struct{}, 1)
+	blockedChat, releaseChat := context.WithCancel(t.Context())
 	var chatHTMXRequests atomic.Int32
 	var taskHTMXRequests atomic.Int32
 	var threadHTMXRequests atomic.Int32
@@ -612,7 +630,18 @@ func TestBrowserFunctional_ComposerAutoFocusProductionNavigationInChrome(t *test
 				chatHTMXRequests.Add(1)
 			}
 			if r.URL.Query().Get("delay") == "1" {
-				time.Sleep(750 * time.Millisecond)
+				if !isHTMX {
+					t.Error("delayed Chat request missing HX-Request")
+				}
+				select {
+				case delayedRequest <- struct{}{}:
+				default:
+				}
+				select {
+				case <-blockedChat.Done():
+				case <-r.Context().Done():
+					return
+				}
 			}
 			fragment := chatFragment()
 			if isHTMX {
@@ -649,6 +678,7 @@ func TestBrowserFunctional_ComposerAutoFocusProductionNavigationInChrome(t *test
 		}
 	}))
 	defer server.Close()
+	defer releaseChat()
 
 	runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id=project-focus", "composer-focus-navigation", func(browser *composerFocusCDP) {
 		browser.waitFor("direct Chat focus", `document.readyState+':'+(document.activeElement&&document.activeElement.id)`, "complete:message-input")
@@ -697,15 +727,15 @@ func TestBrowserFunctional_ComposerAutoFocusProductionNavigationInChrome(t *test
 		browser.click("#to-task")
 		browser.waitFor("second Task Detail navigation", `location.pathname+':'+Boolean(document.getElementById('task-detail-content'))`, "/tasks/task-focus:true")
 		browser.waitFor("second Task Detail HTMX settle", `(function(){var el=document.getElementById('main-content');return el.classList.contains('htmx-swapping')+':'+el.classList.contains('htmx-settling')})()`, "false:false")
-		chatRequestsBeforeDelay := chatHTMXRequests.Load()
 		browser.click("#to-delayed-chat")
-		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline) && chatHTMXRequests.Load() == chatRequestsBeforeDelay; {
-			time.Sleep(10 * time.Millisecond)
-		}
-		if chatHTMXRequests.Load() == chatRequestsBeforeDelay {
+		select {
+		case <-delayedRequest:
+		case <-time.After(2 * time.Second):
 			t.Fatalf("delayed Chat navigation did not issue a real HTMX request; browser=%s", browser.evaluate(`location.href+':'+(document.activeElement&&document.activeElement.id)+':'+document.getElementById('to-delayed-chat').getAttribute('hx-get')`))
 		}
 		browser.click("#focus-guard")
+		browser.waitFor("focus moved before response", `document.activeElement.id`, "focus-guard")
+		releaseChat()
 		browser.waitFor("delayed HTMX Chat response", `location.pathname+':'+Boolean(document.getElementById('message-input'))`, "/chat:true")
 		browser.waitFor("delayed Chat focus lifecycle settle", `(function(){var el=document.getElementById('main-content'),state=window._openVibelyComposerFocusState;return el.classList.contains('htmx-swapping')+':'+el.classList.contains('htmx-settling')+':'+Boolean(state&&state.timer)})()`, "false:false:false")
 		browser.waitFor("meaningful-control focus protection", `document.activeElement&&document.activeElement.id`, "focus-guard")
