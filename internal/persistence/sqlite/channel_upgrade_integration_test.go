@@ -48,124 +48,87 @@ func seedLegacyChannelSender(t *testing.T, db *sql.DB, provider string, selected
 	}
 }
 
-func TestChannelUpgradeSingleProject(t *testing.T) {
+func TestChannelUpgradeBotAccountOnly(t *testing.T) {
 	for _, provider := range []string{"slack", "discord", "telegram"} {
-		t.Run(provider, func(t *testing.T) {
-			db := testutil.NewTestDB(t)
-			seedLegacyChannelSender(t, db, provider, false)
-			s := NewChannelStore(db)
-			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
-			c := channelUpgradeBot(provider)
-			review, err := s.ImportBot(ctx, c, []byte("synthetic-sealed"), "")
-			require.NoError(t, err)
-			require.Zero(t, review, "the aggregate workspace is not another eligible project")
-			var project string
-			require.NoError(t, db.QueryRow(`SELECT project_id FROM channel_assignments WHERE active AND is_default AND connection_id=?`, c.ID).Scan(&project))
-			require.Equal(t, "default", project)
-		})
-	}
-}
-
-func TestChannelUpgradeReassignedSenderHistory(t *testing.T) {
-	for _, provider := range []string{"slack", "discord", "telegram"} {
-		t.Run(provider, func(t *testing.T) {
-			db := testutil.NewTestDB(t)
-			seedLegacyChannelSender(t, db, provider, true)
-			s := NewChannelStore(db)
-			ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
-			// A sender was reassigned after the previous author left. Keep their original
-			// context for review, but never bind that task to the new principal.
-			execChannelUpgradeSQL(t, db, `INSERT INTO users(id,username,disabled) VALUES('previous','former',1);
-				INSERT INTO tasks(id,project_id,title,author_user_id,created_via,telegram_chat_id)
-				VALUES('old','default','old','previous',?1,17),('current','default','current','local-owner',?1,17),
-				('former','default','author only','previous',?1,17),('conflict','default','conflicting evidence','local-owner',?1,17)`, provider)
-			switch provider {
-			case "slack":
-				execChannelUpgradeSQL(t, db, `INSERT INTO slack_task_context(task_id,slack_team_id,slack_channel_id,slack_thread_ts,slack_user_id)
-					VALUES('old','T900','C10','100.001','U17'),('current','T900','C10','100.002','U17'),
-					('former','T900','C10','100.003','U17'),('conflict','T900','C10','100.004','U17');
-					INSERT INTO slack_task_provenance SELECT id,project_id,'T900','U17',CASE id WHEN 'conflict' THEN 'previous' ELSE author_user_id END FROM tasks WHERE id IN ('old','current','conflict')`)
-			case "discord":
-				execChannelUpgradeSQL(t, db, `INSERT INTO discord_task_context(task_id,discord_channel_id,discord_thread_id,discord_message_id,discord_user_id)
-					VALUES('old','10','11','100','17'),('current','10','12','101','17'),
-					('former','10','13','102','17'),('conflict','10','14','103','17');
-					INSERT INTO discord_task_provenance SELECT id,project_id,'17',CASE id WHEN 'conflict' THEN 'previous' ELSE author_user_id END FROM tasks WHERE id IN ('old','current','conflict')`)
-			case "telegram":
-				execChannelUpgradeSQL(t, db, `INSERT INTO telegram_task_provenance SELECT id,17,CASE id WHEN 'conflict' THEN 'previous' ELSE author_user_id END FROM tasks WHERE id IN ('old','current','conflict')`)
-			}
-			c := channelUpgradeBot(provider)
-			review, err := s.ImportBot(ctx, c, []byte("synthetic-sealed"), "")
-			require.NoError(t, err)
-			current, err := s.Origin(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}), "task", "current")
-			require.NoError(t, err)
-			require.Equal(t, c.ID, current.ConnectionID)
-			require.Equal(t, models.BootstrapUserID, current.Principal)
-			for _, id := range []string{"old", "former", "conflict"} {
-				var bindings int
-				require.NoError(t, db.QueryRow(`SELECT count(*) FROM channel_origins WHERE resource_id=?`, id).Scan(&bindings))
-				if bindings != 0 {
-					t.Errorf("task %s acquired a managed origin despite conflicting identity evidence", id)
+		for _, scenario := range []string{"single-project", "selected", "auth-off", "pending-review"} {
+			t.Run(provider+"/"+scenario, func(t *testing.T) {
+				db := testutil.NewTestDB(t)
+				ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+				s := NewChannelStore(db)
+				c := channelUpgradeBot(provider)
+				seedLegacyChannelSender(t, db, provider, scenario != "single-project")
+				if scenario == "auth-off" || scenario == "pending-review" {
+					s.SetEmailAuthOff(scenario == "auth-off")
+					execChannelUpgradeSQL(t, db, `DELETE FROM slack_sender_identities; DELETE FROM discord_sender_identities`)
+					execChannelUpgradeSQL(t, db, `UPDATE `+provider+`_authorized_users SET application_user_id='',mapping_review=?`, scenario == "pending-review")
 				}
-			}
-			require.Equal(t, 3, review)
-		})
-	}
-}
-
-func TestChannelUpgradeSenderAssignments(t *testing.T) {
-	for _, provider := range []string{"slack", "discord", "telegram"} {
-		for _, mode := range []string{"auth-on", "auth-off"} {
-			for _, scenario := range []string{"selected", "ambiguous", "pending-review"} {
-				t.Run(provider+"/"+mode+"/"+scenario, func(t *testing.T) {
-					db := testutil.NewTestDB(t)
-					ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
-					s := NewChannelStore(db)
-					s.SetEmailAuthOff(mode == "auth-off")
-					c := channelUpgradeBot(provider)
-					execChannelUpgradeSQL(t, db, `INSERT INTO projects(id,name) VALUES('other','Other')`)
-					seedLegacyChannelSender(t, db, provider, scenario != "ambiguous")
-					actor := models.BootstrapUserID
-					if mode == "auth-off" || scenario == "pending-review" {
-						actor = ""
-						execChannelUpgradeSQL(t, db, `DELETE FROM slack_sender_identities; DELETE FROM discord_sender_identities`)
-						execChannelUpgradeSQL(t, db, `UPDATE `+provider+`_authorized_users SET application_user_id='',mapping_review=?`, scenario == "pending-review")
-					}
-					review, err := s.ImportBot(ctx, c, []byte("fixture-sealed"), "")
-					require.NoError(t, err)
-					_, err = s.ImportBot(ctx, c, []byte("replacement"), "")
-					require.NoError(t, err)
-					var active, verified, policies int
-					require.NoError(t, db.QueryRow(`SELECT (SELECT count(*) FROM channel_assignments WHERE active),
-						(SELECT count(*) FROM channel_verified_members WHERE field='inbound.sender'),(SELECT count(*) FROM channel_permissions)`).Scan(&active, &verified, &policies))
-					if scenario != "selected" {
-						require.Zero(t, active, "unexpected grant, verified=%d policies=%d unresolved=%d", verified, policies, review)
-						require.Zero(t, verified)
-						require.Zero(t, policies)
-						require.Equal(t, 1, review)
-						return
-					}
-					require.Zero(t, review)
-					require.Equal(t, 1, active)
-					require.Equal(t, 1, verified)
-					require.Equal(t, 1, policies)
-					var runAs, sender string
-					require.NoError(t, db.QueryRow(`SELECT run_as,native_id FROM channel_verified_members WHERE field='inbound.sender' AND project_id='default' AND connection_id=?`, c.ID).Scan(&runAs, &sender))
-					require.Equal(t, actor, runAs)
-					o, err := s.Resolve(ctx, "default", provider, "")
-					require.NoError(t, err)
-					require.Equal(t, c.ID, o.ConnectionID)
-					o.Sender = sender
-					principal, err := s.BotActor(ctx, o)
-					require.NoError(t, err)
-					require.Equal(t, models.BootstrapUserID, principal.UserID)
-					if mode == "auth-off" {
-						_, err = NewChannelStore(db).BotActor(ctx, o)
-						require.Error(t, err, "enabling authentication must require a verified principal")
-					}
-				})
-			}
+				execChannelUpgradeSQL(t, db, `INSERT INTO channel_connections(id,provider,owner_kind,owner_id,scope,account,display_name,credential_ref,enabled,legacy)
+					VALUES('legacy:'||?1,?1,'organization','default',?2,?3,'old','settings',0,1);
+					INSERT INTO channel_runtime(connection_id,checkpoint,pagination) VALUES('legacy:'||?1,'93','next');
+					INSERT INTO channel_receipts VALUES('legacy:'||?1,'message','prior','default','old')`, provider, c.Scope, c.Account)
+				if provider == "slack" {
+					execChannelUpgradeSQL(t, db, `INSERT INTO slack_inbound_receipts(event_key) VALUES ('T900|event'),('T901|other')`)
+				}
+				require.NoError(t, s.ImportBot(ctx, c, []byte("fixture-sealed"), "82"))
+				require.NoError(t, s.ImportBot(ctx, c, []byte("replacement"), "100"))
+				sealed, err := s.Mailbox(ctx, c)
+				require.NoError(t, err)
+				require.Equal(t, []byte("fixture-sealed"), sealed)
+				cursor, page, err := s.Checkpoint(ctx, c.ID)
+				require.NoError(t, err)
+				require.Equal(t, "93", cursor)
+				require.Equal(t, "next", page)
+				var config string
+				require.NoError(t, db.QueryRow(`SELECT config FROM channel_connections WHERE id=?`, c.ID).Scan(&config))
+				require.JSONEq(t, `{}`, config)
+				var receipts int
+				require.NoError(t, db.QueryRow(`SELECT count(*) FROM channel_bot_events WHERE connection_id=? AND origins=x'5b5d'`, c.ID).Scan(&receipts))
+				if provider == "slack" {
+					require.Equal(t, 2, receipts, "only this workspace's receipts are carried forward")
+				} else {
+					require.Equal(t, 1, receipts)
+				}
+				for _, table := range []string{"channel_assignments", "channel_verified_members", "channel_permissions", "channel_routes", "channel_origins"} {
+					var n int
+					require.NoError(t, db.QueryRow(`SELECT count(*) FROM `+table).Scan(&n))
+					require.Zero(t, n, table)
+				}
+			})
 		}
 	}
+}
+
+// Configure access explicitly, as a project owner would after importing a bot.
+func grantTestBotAccess(t *testing.T, s *ChannelStore, c channel.Connection) channel.Origin {
+	t.Helper()
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	require.NoError(t, s.Assign(ctx, "default", c.ID, true, true, 0))
+	o, err := s.Resolve(ctx, "default", c.Provider, c.ID)
+	require.NoError(t, err)
+	o.Principal, o.Sender, o.TargetKind, o.Conversation = models.BootstrapUserID, "17", "channel", "10"
+	switch c.Provider {
+	case "slack":
+		o.Sender, o.Conversation = "U17", "C10"
+	case "telegram":
+		o.TargetKind, o.Conversation = "chat", "-10"
+	}
+	o.AdmissionTarget = o.Conversation
+	member := channel.Member{ID: o.Sender, RunAs: o.Principal}
+	require.NoError(t, s.RecordMember(ctx, o, "inbound.sender", member, false))
+	change := channel.Changes{Provider: c.Provider}
+	snap, err := s.Permissions(ctx, o.Project, []channel.Changes{change}, false)
+	require.NoError(t, err)
+	change.Version = snap[0].Version
+	ids := []string{c.ID}
+	change.Edits = []channel.Edit{
+		{IDs: ids, Field: "inbound.sender", Op: "add", Members: []channel.Member{member}},
+		{IDs: ids, Field: "inbound.sender", Op: "mode", Mode: "list"},
+		{IDs: ids, Field: "inbound." + o.TargetKind, Op: "mode", Mode: "all"},
+		{IDs: ids, Field: "actions.reply", Op: "mode", Mode: "allow"},
+	}
+	_, err = s.Permissions(ctx, o.Project, []channel.Changes{change}, true)
+	require.NoError(t, err)
+	return o
 }
 
 func TestChannelUpgradeManagedRecovery(t *testing.T) {
@@ -177,9 +140,9 @@ func TestChannelUpgradeManagedRecovery(t *testing.T) {
 	execChannelUpgradeSQL(t, db, `INSERT OR REPLACE INTO app_settings(key,value) VALUES ('send_message_allow_explicit_targets','true'),('send_message_allow_explicit_targets:default','false');
 		INSERT INTO channel_targets(id,project_id,platform,target_kind,name,target_id,thread_id,is_home) VALUES ('home','default','telegram','chat','room','-20','7',1)`)
 	s := NewChannelStore(db)
-	review, err := s.ImportBot(ctx, c, []byte("fixture-sealed"), "82")
-	require.NoError(t, err)
-	require.Zero(t, review)
+	require.NoError(t, s.ImportBot(ctx, c, []byte("fixture-sealed"), "82"))
+	grantTestBotAccess(t, s, c)
+	require.NoError(t, s.Bind(owner, "default", c.ID, "route", "managed"))
 	require.NoError(t, s.Acquire(ctx, c, "original"))
 	require.NoError(t, s.BotCheckpoint(ctx, c, "original", "93"))
 	o, err := s.Resolve(owner, "default", c.Provider, c.ID)
@@ -213,8 +176,10 @@ func TestChannelUpgradeManagedRecovery(t *testing.T) {
 	restored.SetMaxOpenConns(1)
 	execChannelUpgradeSQL(t, restored, `PRAGMA foreign_keys=ON`)
 	s = NewChannelStore(restored)
-	_, err = s.ImportBot(ctx, c, []byte("stale"), "82")
-	require.NoError(t, err)
+	require.NoError(t, s.ImportBot(ctx, c, []byte("stale"), "82"))
+	var route string
+	require.NoError(t, restored.QueryRow(`SELECT native_id FROM channel_routes WHERE connection_id=? AND kind='route'`, c.ID).Scan(&route))
+	require.Equal(t, "managed", route)
 	sealed, err := s.Mailbox(ctx, c)
 	require.NoError(t, err)
 	require.Equal(t, []byte("fixture-sealed"), sealed)
@@ -241,8 +206,7 @@ func TestChannelUpgradeManagedRecovery(t *testing.T) {
 	_, _, err = s.Claim(ctx, "reply")
 	require.ErrorIs(t, err, channel.ErrUnavailable)
 	execChannelUpgradeSQL(t, restored, `UPDATE channel_connections SET enabled=0,revision=revision+1 WHERE id=?`, c.ID)
-	_, err = s.ImportBot(ctx, c, []byte("stale"), "82")
-	require.NoError(t, err)
+	require.NoError(t, s.ImportBot(ctx, c, []byte("stale"), "82"))
 	_, err = s.Resolve(owner, "default", c.Provider, "")
 	require.Error(t, err)
 	require.Error(t, s.Authorize(owner, queued))
