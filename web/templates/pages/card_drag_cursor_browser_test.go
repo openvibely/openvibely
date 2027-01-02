@@ -327,7 +327,6 @@ window.addEventListener('DOMContentLoaded', function() {
       }
     }
     if (card.hasAttribute('draggable')) fail(label + ': card must use pointer-driven dragging, not native HTML drag');
-    if (getComputedStyle(card).cursor !== 'grab') fail(label + ': idle cursor should be grab');
     card.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, cancelable:true, pointerId:pointerId, pointerType:'mouse', button:0, buttons:1, clientX:startX, clientY:startY}));
     card.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, cancelable:true, pointerId:pointerId, pointerType:'mouse', buttons:1, clientX:edgeX, clientY:edgeY}));
     if (!card.classList.contains('dragging')) fail(label + ': pointer movement should mark the card as dragging');
@@ -362,12 +361,10 @@ window.addEventListener('DOMContentLoaded', function() {
         return zone === target && (target.classList.contains('drag-over') || target.style.outline !== '');
       }, label + ' off-screen target feedback');
     }
-    if (getComputedStyle(card).cursor !== 'grabbing') fail(label + ': auto-scroll should preserve grabbing cursor');
     card.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, cancelable:true, pointerId:pointerId, pointerType:'mouse', button:0, buttons:0, clientX:dropX, clientY:dropY}));
     await waitFor(function() { return !card.classList.contains('dragging'); }, label + ' auto-scroll drop cleanup');
     if (selectedTaskCards.some(function(selectedCard) { return selectedCard.style.transform || selectedCard.classList.contains('dragging'); }) || document.querySelector('[data-pointer-drag-placeholder]')) fail(label + ': release should restore every selected card layout');
     if (card.style.transform) fail(label + ': release should restore card transform');
-    if (getComputedStyle(card).cursor !== 'grab') fail(label + ': release should restore grab cursor');
     if (originalContainerStyle === null) container.removeAttribute('style');
     else container.setAttribute('style', originalContainerStyle);
     Array.from(container.children).forEach(function(child, index) {

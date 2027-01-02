@@ -56,11 +56,8 @@ func TestBrowserFunctional_WorktreeActionsAboveDiffHeader(t *testing.T) {
 	})
 }
 
-func worktreeActionsFixture(t *testing.T, runner string, results chan string, statuses ...models.TaskStatus) *httptest.Server {
+func worktreeActionsFixture(t *testing.T, runner string, results chan string) *httptest.Server {
 	task := &models.Task{ID: "layer-task", WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending}
-	if len(statuses) > 0 {
-		task.Status = statuses[0]
-	}
 	return worktreeActionsFixtureForTask(t, runner, results, task)
 }
 
@@ -69,10 +66,14 @@ func worktreeActionsFixtureForTask(t *testing.T, runner string, results chan str
 }
 
 func worktreeActionsFixtureWithPR(t *testing.T, runner string, results chan string, task *models.Task, linkedPR *models.TaskPullRequest, saved json.RawMessage) *httptest.Server {
+	return httptest.NewServer(worktreeActionsHandler(t, runner, results, task, linkedPR, saved))
+}
+
+func worktreeActionsHandler(t *testing.T, runner string, results chan string, task *models.Task, linkedPR *models.TaskPullRequest, saved json.RawMessage) http.Handler {
 	var mu sync.Mutex
 	actions := []map[string]string{}
 	diff := "diff --git a/example.go b/example.go\n--- a/example.go\n+++ b/example.go\n@@ -1 +1 @@\n-old\n+new\n"
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if task.ProjectID == "remote-owner" && strings.Contains(r.URL.Path, "/worktree/") && r.URL.Query().Get("project_id") != task.ProjectID {
 			http.Error(w, "wrong project scope", http.StatusNotFound)
 			return
@@ -172,5 +173,5 @@ func worktreeActionsFixtureWithPR(t *testing.T, runner string, results chan stri
 			t.Error(err)
 		}
 		_, _ = w.Write([]byte(strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1)))
-	}))
+	})
 }

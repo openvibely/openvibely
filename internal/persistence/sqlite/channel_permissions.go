@@ -32,11 +32,14 @@ func readRules(ctx context.Context, q sqlExecutor, project, provider string) (ch
 }
 
 func validXSender(ctx context.Context, q sqlExecutor, o channel.Origin, sender, principal string) bool {
+	valid, err := lookupXSender(ctx, q, o, sender, principal)
+	return err == nil && valid
+}
+
+func lookupXSender(ctx context.Context, q sqlExecutor, o channel.Origin, sender, principal string) (bool, error) {
 	var valid bool
-	if err := q.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM x_grants WHERE connection=?) OR EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id=? AND x_user_id=? AND verified_by<>'' AND application_user_id=?)`, o.ConnectionID, o.Project, sender, principal).Scan(&valid); err != nil || !valid {
-		return false
-	}
-	return true
+	err := q.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM x_grants WHERE connection=?) OR EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id=? AND x_user_id=? AND verified_by<>'' AND application_user_id=?)`, o.ConnectionID, o.Project, sender, principal).Scan(&valid)
+	return valid, err
 }
 
 // RecordMember is internal to trusted adapters. Never pass browser data here.
@@ -63,7 +66,7 @@ func (s *ChannelStore) RecordMember(ctx context.Context, o channel.Origin, key s
 		if o.Provider == "x" && key == "inbound.sender" && !validXSender(ctx, q, o, m.ID, m.RunAs) {
 			return channel.ErrUnavailable
 		}
-		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET revision=excluded.revision,grant_revision=excluded.grant_revision WHERE run_as=excluded.run_as`, o.Project, o.ConnectionID, key, m.ID, m.RunAs, o.Revision, o.Assignment))
+		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members(project_id,connection_id,field,native_id,run_as,revision,grant_revision) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET revision=excluded.revision,grant_revision=excluded.grant_revision WHERE run_as=excluded.run_as`, o.Project, o.ConnectionID, key, m.ID, m.RunAs, o.Revision, o.Assignment))
 	})
 }
 func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string, m channel.Member) (channel.Member, error) {
@@ -76,10 +79,10 @@ func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string,
 			return m, channel.ErrInvalidPolicy
 		}
 		if ref == "channel_mailboxes" {
-			if !channel.ValidAddress(m.ID) || m.RunAs != "" && (key != "inbound.sender" || !canChannelAct(ctx, q, project, m.RunAs, false)) {
+			if !channel.ValidAddress(m.ID) || m.RunAs != "" && key != "inbound.sender" {
 				return m, channel.ErrInvalidPolicy
 			}
-			return m, nil
+			return m, verifyMemberRole(ctx, q, project, m.RunAs)
 		}
 		if ref == "native:named" || ref == "native:personal" || ref == "native:app" {
 			if key != "outbound.repository" || m.RunAs != "" || !channel.ValidRepository(scope, m.ID) {
@@ -96,18 +99,24 @@ func verifiedMember(ctx context.Context, q sqlExecutor, project, id, key string,
 	if err == sql.ErrNoRows || m.RunAs != "" && run != m.RunAs {
 		return m, channel.ErrInvalidPolicy
 	}
-	if run != "" {
-		allowed, err := channelRoleAllows(ctx, q, project, run, false)
-		if err != nil {
-			return m, err
-		}
-		if !allowed {
-			return m, channel.ErrInvalidPolicy
-		}
-	}
 	m.RunAs = run
-	return m, nil
+	return m, verifyMemberRole(ctx, q, project, run)
 }
+
+func verifyMemberRole(ctx context.Context, q sqlExecutor, project, user string) error {
+	if user == "" {
+		return nil
+	}
+	allowed, err := channelRoleAllows(ctx, q, project, user, false)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return channel.ErrInvalidPolicy
+	}
+	return nil
+}
+
 func canChannelAct(ctx context.Context, q sqlExecutor, project, user string, manage bool) bool {
 	allowed, err := channelRoleAllows(ctx, q, project, user, manage)
 	return err == nil && allowed
@@ -119,9 +128,9 @@ func channelRoleAllows(ctx context.Context, q sqlExecutor, project, user string,
 }
 
 func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string) ([]channel.AccountPolicy, map[string]bool, error) {
-	// Disconnect keeps the assignment for reconnect but clears credentials.
-	// A paused account still has its grant and participates in inherited lists.
-	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id
+	// Keep paused assignments in the version and ownership checks. Only live
+	// accounts participate in edits and provider lookups.
+	rows, err := q.QueryContext(ctx, `SELECT c.id,c.display_name,c.bot_username,c.enabled,c.revision,a.revision,c.owner_kind,c.owner_id,c.scope,CASE WHEN c.provider='x' AND c.credential_ref='x_grants' THEN c.account ELSE '' END
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		WHERE a.project_id=? AND a.provider=? AND a.active=1 AND c.legacy=0
 		AND (c.credential_ref<>'channel_bots' OR coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0)
@@ -136,9 +145,11 @@ func policyAccounts(ctx context.Context, q sqlExecutor, project, provider string
 	for rows.Next() {
 		var a channel.AccountPolicy
 		var owner [2]string
-		if err := rows.Scan(&a.ID, &a.Name, &a.Enabled, &a.Revision, &a.Assignment, &owner[0], &owner[1]); err != nil {
+		var username string
+		if err := rows.Scan(&a.ID, &a.Name, &username, &a.Enabled, &a.Revision, &a.Assignment, &owner[0], &owner[1], &a.Scope, &a.XAccount); err != nil {
 			return nil, nil, err
 		}
+		a.Name = channel.BotLabel(a.Name, username)
 		accounts = append(accounts, a)
 		owners[owner] = append(owners[owner], a.ID)
 	}
@@ -176,7 +187,9 @@ func policyVersion(project string, s channel.Snapshot, all []channel.AccountPoli
 // or change its stored Run as assignment.
 func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot, bindings string) error {
 	const key = "inbound.sender"
-	if snap.Provider == "email" || snap.DirectMembers && !snap.RequireRunAs {
+	github := snap.Provider == "github"
+	managedX := snap.Provider == "x" && snap.DirectMembers
+	if snap.Provider == "email" || (channel.IsBot(snap.Provider) && snap.DirectMembers && !snap.RequireRunAs) {
 		return nil
 	}
 	defaults, ok := snap.Defaults[key]
@@ -184,25 +197,70 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 		return nil
 	}
 	var rows [][3]string
-	if err := json.Unmarshal([]byte(bindings), &rows); err != nil {
-		return err
+	if !github {
+		if err := json.Unmarshal([]byte(bindings), &rows); err != nil {
+			return err
+		}
 	}
 	verified := make(map[[3]string]bool, len(rows))
+	xActors := map[string]string{}
 	for _, row := range rows {
 		verified[row] = true
+		if managedX {
+			xActors[row[1]] = row[2]
+		}
 	}
+	actor, _ := models.PrincipalFromContext(ctx)
 	eligible := map[string]bool{}
 	staleDefaults := map[string]bool{}
 	inherited := false
 	for _, a := range snap.Accounts {
 		v := a.Values[key]
+		// Prior X verification was independent of the configured access list.
+		// Show active Allow all identities so they can be removed in Permissions.
+		if managedX && v.Mode == "all" {
+			v.Members = slices.Clip(v.Members)
+			for _, row := range rows {
+				if row[0] == a.ID && !slices.ContainsFunc(v.Members, func(m channel.Member) bool { return m.ID == row[1] }) {
+					v.Members = append(v.Members, channel.Member{ID: row[1], RunAs: row[2]})
+				}
+			}
+			v.Count = len(v.Members)
+		}
 		inherited = inherited || v.InheritsList
 		for _, m := range v.Members {
+			verifiedHere := verified[[3]string{a.ID, m.ID, m.RunAs}]
+			if github {
+				// Historical GitHub logins need no Run as mapping for scanning.
+				verifiedHere = m.GitHubScope == "" || m.GitHubScope == a.Scope
+				if verifiedHere && (m.RunAs == "" || !snap.RequireRunAs) {
+					continue
+				}
+			}
 			if _, checked := eligible[m.RunAs]; !checked {
 				eligible[m.RunAs] = canChannelAct(ctx, q, project, m.RunAs, false)
+				// Personal GitHub owners can only select themselves. Supply labels
+				// for existing assignments on visible accounts outside that picker.
+				if snap.OwnSendersOnly && snap.RequireRunAs && eligible[m.RunAs] && m.RunAs != actor.UserID {
+					var username, name string
+					if err := q.QueryRowContext(ctx, `SELECT username,display_name FROM users WHERE id=?`, m.RunAs).Scan(&username, &name); err != nil {
+						return err
+					}
+					if name == "" {
+						name = username
+					} else {
+						name += " (" + username + ")"
+					}
+					snap.ReadOnlyRunAs[m.RunAs] = name
+				}
 			}
-			if verified[[3]string{a.ID, m.ID, m.RunAs}] && eligible[m.RunAs] {
+			if verifiedHere && eligible[m.RunAs] {
 				continue
+			}
+			// Keep these entries inactive during automatic verification. X also
+			// requires a single Run as user across the project's accounts.
+			if !eligible[m.RunAs] || managedX && (m.ID == a.XAccount || xActors[m.ID] != "" && xActors[m.ID] != m.RunAs) {
+				v.IneligibleSenderIDs = append(v.IneligibleSenderIDs, m.ID)
 			}
 			v.UnverifiedIDs = append(v.UnverifiedIDs, m.ID)
 			if v.InheritsList {
@@ -213,7 +271,7 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 	}
 	// Defaults require verification on every account inheriting the list.
 	for _, m := range defaults.Members {
-		if !inherited || staleDefaults[m.ID] {
+		if (!inherited && !github && !managedX) || staleDefaults[m.ID] {
 			defaults.UnverifiedIDs = append(defaults.UnverifiedIDs, m.ID)
 		}
 	}
@@ -221,10 +279,10 @@ func markUnverifiedSenders(ctx context.Context, q sqlExecutor, project string, s
 	return nil
 }
 
-// A reconnected bot can inherit a list it can only partially verify. Show
+// A reconnected account can inherit a list it can only partially verify. Show
 // the same missing proofs that runtime authorization treats as inactive.
-func markUnverifiedBotLists(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot) error {
-	rows, err := q.QueryContext(ctx, `SELECT v.connection_id,v.field,v.native_id FROM channel_verified_members v
+func markUnverifiedAccountLists(ctx context.Context, q sqlExecutor, project string, snap channel.Snapshot) error {
+	rows, err := q.QueryContext(ctx, `SELECT v.connection_id,v.field,v.native_id,v.destination_name FROM channel_verified_members v
         JOIN channel_connections c ON c.id=v.connection_id AND c.revision=v.revision
         JOIN channel_assignments a USING(project_id,connection_id,grant_revision)
         WHERE v.project_id=? AND a.provider=? AND a.active=1 AND v.run_as=''`, project, snap.Provider)
@@ -232,25 +290,34 @@ func markUnverifiedBotLists(ctx context.Context, q sqlExecutor, project string, 
 		return err
 	}
 	defer rows.Close()
-	verified := map[[3]string]bool{}
+	verified := map[[3]string]string{}
 	for rows.Next() {
 		var k [3]string
-		if err := rows.Scan(&k[0], &k[1], &k[2]); err != nil {
+		var name string
+		if err := rows.Scan(&k[0], &k[1], &k[2], &name); err != nil {
 			return err
 		}
-		verified[k] = true
+		verified[k] = name
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, a := range snap.Accounts {
 		for key, v := range a.Values {
-			if key == "inbound.sender" && snap.RequireRunAs {
+			if key == "inbound.sender" && (snap.RequireRunAs || snap.Provider == "x") {
 				continue
 			}
 			for _, m := range v.Members {
-				if !verified[[3]string{a.ID, key, m.ID}] {
+				if snap.Provider == "x" && key == "inbound.account" && a.XAccount != m.ID {
+					continue
+				}
+				if name, ok := verified[[3]string{a.ID, key, m.ID}]; !ok {
 					v.UnverifiedIDs = append(v.UnverifiedIDs, m.ID)
+				} else if name != "" {
+					if v.DestinationNames == nil {
+						v.DestinationNames = map[string]string{}
+					}
+					v.DestinationNames[m.ID] = name
 				}
 			}
 			a.Values[key] = v
@@ -261,7 +328,16 @@ func markUnverifiedBotLists(ctx context.Context, q sqlExecutor, project string, 
 
 func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Snapshot, d channel.Document, e channel.Edit) error {
 	f := s.Fields[e.Field]
-	emailSender := s.RequireRunAs && e.Field == "inbound.sender"
+	githubSender := s.Provider == "github" && e.Field == githubSenderField
+	managedX := s.Provider == "x" && s.DirectMembers
+	emailSender := !githubSender && !managedX && s.RequireRunAs && e.Field == "inbound.sender"
+	if !githubSender {
+		for _, m := range e.Members {
+			if m.GitHubID != 0 || m.GitHubScope != "" {
+				return channel.ErrInvalidPolicy
+			}
+		}
+	}
 	validActor := func(id string, required bool) bool {
 		if !required {
 			return id == ""
@@ -288,7 +364,7 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 			}
 			targets = targets[i : i+1]
 			// Rejoining the default list can introduce members never verified here.
-			if (e.Op == "reset_list" || e.Op == "defaults") && d[id][e.Field].Members != nil {
+			if !githubSender && !managedX && (e.Op == "reset_list" || e.Op == "defaults") && d[id][e.Field].Members != nil {
 				for _, m := range d[""][e.Field].Members {
 					if err := bindBotProof(ctx, q, project, targets[0], e.Field, m); err != nil {
 						return err
@@ -305,6 +381,18 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 					targets = append(targets, a)
 				}
 			}
+		}
+		if managedX && f.List {
+			if err := applyXList(ctx, q, project, s, targets, d, id, e); err != nil {
+				return err
+			}
+			continue
+		}
+		if githubSender {
+			if err := applyGitHubSender(ctx, q, project, s, d, id, e); err != nil {
+				return err
+			}
+			continue
 		}
 		var existing map[string]string
 		if e.Op == "add" {
@@ -335,14 +423,17 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 				}
 				continue
 			}
-			if runAs, found := existing[m.ID]; found {
+			runAs, found := existing[m.ID]
+			if found {
 				if m.RunAs != "" && m.RunAs != runAs {
 					return channel.ErrInvalidPolicy
 				}
-				continue
+				// A fresh bot check can restore a saved entry on a new grant.
+				// Keep the stored mapping even for ID-only requests.
+				m.RunAs = runAs
 			}
 			// New entries require a receiving installation to verify them.
-			if len(targets) == 0 {
+			if !found && len(targets) == 0 {
 				return channel.ErrInvalidPolicy
 			}
 			for _, a := range targets {
@@ -353,6 +444,8 @@ func applyEdit(ctx context.Context, q sqlExecutor, project string, s channel.Sna
 					if err := bindBotProof(ctx, q, project, a, e.Field, m); err != nil {
 						return err
 					}
+				} else if found {
+					continue
 				}
 				var err error
 				m, err = verifiedMember(ctx, q, project, a.ID, e.Field, m)
@@ -397,9 +490,12 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			// Keep every assignment in the version, but expose only editable rows.
 			var accounts []channel.AccountPolicy
 			for _, a := range all {
-				if !denied[a.ID] {
+				if a.Enabled && !denied[a.ID] {
 					accounts = append(accounts, a)
 				}
+			}
+			if len(accounts) == 0 {
+				return channel.ErrUnavailable
 			}
 			snap := channel.Snapshot{Provider: provider, CanEditDefaults: len(denied) == 0, Accounts: accounts, Revision: rev, Fields: channel.Fields(provider), Changed: []string{}}
 			var managedBot bool
@@ -408,7 +504,31 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 					return err
 				}
 			}
-			snap.DirectMembers = managedBot
+			managedX := provider == "x" && len(accounts) > 0 && accounts[0].XAccount != ""
+			snap.DirectMembers = managedBot || provider == "github" || managedX
+			if managedX {
+				snap.RequireRunAs = !s.emailAuthOff
+			}
+			var inheritedGitHub bool
+			if provider == "github" {
+				// policyAccounts already limits members to personal connections they own.
+				// Only organization admins can set shared sender defaults or delegate Run as.
+				if _, err := orgActor(ctx, q, p.UserID); err == persistence.ErrOrgDenied {
+					snap.OwnSendersOnly = true
+					snap.ReadOnlyRunAs = make(map[string]string)
+				} else if err != nil {
+					return err
+				}
+				snap.RequireRunAs = !s.emailAuthOff
+				if _, present := d[""][githubSenderField]; !present {
+					rule, err := legacyGitHubSenders(ctx, q, project)
+					if err != nil {
+						return err
+					}
+					setGitHubDefault(d, rule)
+					inheritedGitHub = true
+				}
+			}
 			if provider == "email" || managedBot {
 				delete(snap.Fields, "actions.ack")
 				snap.RequireRunAs = !s.emailAuthOff
@@ -425,16 +545,18 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
                 AND (a.provider <> 'x' OR NOT EXISTS(SELECT 1 FROM x_grants WHERE connection=v.connection_id)
                     OR EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id=v.project_id AND x_user_id=v.native_id AND verified_by<>'' AND application_user_id=v.run_as))`, project, provider).Scan(&bindings)
 			}
-			err = readBindings()
-			if err != nil {
+			if provider == "github" {
+				raw, _ := json.Marshal(d[""][githubSenderField])
+				bindings = string(raw)
+			} else if err = readBindings(); err != nil {
 				return err
 			}
 			snap.Version = policyVersion(project, snap, all, bindings)
 			if (save || len(change.Edits) > 0) && change.Version != snap.Version {
 				return fmt.Errorf("%w: %s", channel.ErrConflict, provider)
 			}
-			if managedBot && !save {
-				if _, err := q.ExecContext(ctx, "SAVEPOINT preview_bot"); err != nil {
+			if (managedBot || managedX) && !save {
+				if _, err := q.ExecContext(ctx, "SAVEPOINT preview_members"); err != nil {
 					return err
 				}
 			}
@@ -443,6 +565,13 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				before[id] = maps.Clone(rules)
 			}
 			for _, e := range change.Edits {
+				if snap.OwnSendersOnly && e.Field == githubSenderField {
+					if slices.Contains(e.IDs, "") || slices.ContainsFunc(e.Members, func(m channel.Member) bool {
+						return m.RunAs != "" && m.RunAs != p.UserID
+					}) {
+						return persistence.ErrProjectDenied
+					}
+				}
 				for _, id := range e.IDs {
 					if denied[id] || (id == "" && !snap.CanEditDefaults) {
 						return persistence.ErrProjectDenied
@@ -453,6 +582,16 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 				}
 			}
 			audit := map[string][]string{}
+			if managedX && len(change.Edits) > 0 {
+				// Include paused accounts only for revocations inherited from Defaults.
+				syncAccounts := accounts
+				if snap.CanEditDefaults {
+					syncAccounts = all
+				}
+				if err := syncXLists(ctx, q, project, syncAccounts, before, d, audit, change.Edits, bindings); err != nil {
+					return err
+				}
+			}
 			values := func(id string) map[string]channel.Effective {
 				result := map[string]channel.Effective{}
 				for k, f := range snap.Fields {
@@ -470,36 +609,65 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 			for i := range accounts {
 				a := &accounts[i]
 				a.Values = values(a.ID)
+				if snap.OwnSendersOnly && snap.RequireRunAs && len(audit[a.ID]) > 0 {
+					old := before.Resolve(a.ID, githubSenderField, snap.Fields[githubSenderField])
+					if err := checkPersonalGitHubSenders(p.UserID, old, snap.Defaults[githubSenderField], a.Values[githubSenderField]); err != nil {
+						return err
+					}
+				}
 				a.Custom = len(d[a.ID]) > 0
 				if a.Custom {
 					snap.Custom++
 				}
 			}
-			if managedBot && len(change.Edits) > 0 {
+			if (managedBot || managedX) && len(change.Edits) > 0 {
 				if err := readBindings(); err != nil {
 					return err
 				}
 			}
-			if managedBot {
-				if err := markUnverifiedBotLists(ctx, q, project, snap); err != nil {
+			if managedBot || managedX {
+				if err := markUnverifiedAccountLists(ctx, q, project, snap); err != nil {
 					return err
 				}
 			}
-			if managedBot && !save {
-				if _, err := q.ExecContext(ctx, "ROLLBACK TO preview_bot"); err != nil {
+			if (managedBot || managedX) && !save {
+				if _, err := q.ExecContext(ctx, "ROLLBACK TO preview_members"); err != nil {
 					return err
 				}
-				if _, err := q.ExecContext(ctx, "RELEASE preview_bot"); err != nil {
+				if _, err := q.ExecContext(ctx, "RELEASE preview_members"); err != nil {
 					return err
 				}
 			}
 			if err := markUnverifiedSenders(ctx, q, project, snap, bindings); err != nil {
 				return err
 			}
+			// A requested identity refresh needs a Save even when the access
+			// list is unchanged. Do not create a policy override or revision.
+			if !save && (managedBot || managedX) {
+				for _, e := range change.Edits {
+					if e.Op == "add" && (len(e.RefreshIDs) > 0 || e.Rebind) {
+						for _, id := range e.IDs {
+							if !slices.Contains(snap.Changed, id) {
+								snap.Changed = append(snap.Changed, id)
+							}
+						}
+					}
+				}
+			}
 			snap.Index()
 			if save && len(audit) > 0 {
 				snap.Revision++
-				snap.Version = policyVersion(project, snap, all, bindings)
+				if provider == "github" {
+					if inheritedGitHub && !slices.ContainsFunc(change.Edits, func(e channel.Edit) bool { return e.Field == githubSenderField }) {
+						delete(d[""], githubSenderField)
+						if len(d[""]) == 0 {
+							delete(d, "")
+						}
+					} else {
+						raw, _ := json.Marshal(d[""][githubSenderField])
+						bindings = string(raw)
+					}
+				}
 				raw, _ := json.Marshal(d)
 				delta, _ := json.Marshal(audit)
 				if _, err := q.ExecContext(ctx, `INSERT INTO channel_permissions VALUES(?,?,?,?) ON CONFLICT(project_id,provider) DO UPDATE SET revision=excluded.revision,rules=excluded.rules`, project, provider, rev+1, string(raw)); err != nil {
@@ -517,6 +685,17 @@ func (s *ChannelStore) Permissions(ctx context.Context, project string, changes 
 					if err := files.recheckX(ctx, q, project, "", 0, rev+1); err != nil {
 						return err
 					}
+				}
+			}
+			// A repair can change sender bindings without changing the policy revision.
+			// Previews keep the original version so the same edits can be saved.
+			if save && len(change.Edits) > 0 {
+				snap.Version = policyVersion(project, snap, all, bindings)
+			}
+			// Add stores verified identities with an empty, version-checked change set.
+			if save && len(channel.VerifiedIdentities(ctx)) > 0 {
+				if err := saveChannelIdentities(ctx, q, provider, p.UserID); err != nil {
+					return err
 				}
 			}
 			out = append(out, snap)

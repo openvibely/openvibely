@@ -35,7 +35,7 @@ func requireModelsSortBrowserProcess(t *testing.T, ctx context.Context, out []by
 	}
 }
 
-func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
+func TestBrowserComponent_ChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -53,9 +53,6 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 		XAccounts:        channelSortXAccounts(),
 		Sort:             "name_desc",
 		WebhooksHasMore:  true,
-		ChannelTargets: []models.ChannelTarget{
-			{ID: "outbound-target", Name: "Team destination", Platform: "slack", TargetID: "channel-1"},
-		},
 	}
 	for i := 0; i < 20; i++ {
 		webhook := models.WebhookEndpoint{
@@ -136,8 +133,8 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 				}
 				return leftPoints.length < rightPoints.length ? -1 : (leftPoints.length > rightPoints.length ? 1 : 0);
 			}
-			var sorted = names[0] === 'Outbound Message Targets' && names.every(function(name, index) {
-				if (index < 2) return true;
+			var sorted = names.every(function(name, index) {
+				if (index === 0) return true;
 				return compareCodePoints(foldASCII(names[index - 1]), foldASCII(name)) >= 0;
 			});
 			var fixedGitHub = root.querySelector('[data-channel-type="github"]');
@@ -150,7 +147,7 @@ func TestChannelsNameSortBrowserOrdersMixedCards(t *testing.T) {
 			var lowerAccent = root.querySelector('[data-webhook-id="lower-accent-hook"]');
 			var nonASCIIOrder = !!(upperAccent && lowerAccent &&
 				(lowerAccent.compareDocumentPosition(upperAccent) & Node.DOCUMENT_POSITION_FOLLOWING));
-			var complete = names.length === 29 && names.indexOf('Email inbox') !== -1 && names.indexOf('mix webhook') !== -1 && names.indexOf('X @company') !== -1 && names.indexOf('X @support') !== -1 && names.indexOf('Outbound Message Targets') !== -1;
+			var complete = names.length === 28 && names.indexOf('Email inbox') !== -1 && names.indexOf('mix webhook') !== -1 && names.indexOf('X @company') !== -1 && names.indexOf('X @support') !== -1 && names.indexOf('Outbound Message Targets') === -1;
 			var xBox = root.querySelector('[data-channel-type="x"] [data-card-selection-gutter] input');
 			var slackBox = root.querySelector('[data-channel-type="slack"] [data-card-selection-gutter] input');
 			function bulkPrompt() {

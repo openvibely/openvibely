@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-func TestSavedTaskComputerTabStartsBeforeFirstMessage(t *testing.T) {
+func TestBrowserFunctional_SavedTaskComputerTabStartsBeforeFirstMessage(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

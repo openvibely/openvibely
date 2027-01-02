@@ -471,11 +471,20 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 		return fmt.Errorf("create oauth request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := httpretry.DoRequest(s.httpClient, req)
+	var resp *http.Response
+	if s.installation != nil {
+		// A managed Save exchanges a single-use code. Report throttling to the user.
+		resp, err = managedBotClient(s.httpClient).Do(req.WithContext(withManualConnectionTest(ctx)))
+	} else {
+		resp, err = httpretry.DoRequest(s.httpClient, req)
+	}
 	if err != nil {
 		return fmt.Errorf("exchange oauth code: %w", err)
 	}
 	defer resp.Body.Close()
+	if s.installation != nil && (resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout) {
+		return ErrConnectionTestTemporary
+	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -498,6 +507,18 @@ func (s *SlackService) HandleOAuthCallback(ctx context.Context, code, state, red
 		return fmt.Errorf("decode oauth response: %w", err)
 	}
 	if !payload.OK {
+		if s.installation != nil {
+			switch payload.Error {
+			case "ratelimited":
+				return channel.RetryAfter{Delay: httpretry.RetryAfter(resp.Header)}
+			case "missing_scope":
+				return ErrSlackMissingScope
+			case "invalid_client_id", "bad_client_secret", "invalid_auth":
+				return channel.ErrAuthentication
+			case "internal_error", "service_unavailable":
+				return ErrConnectionTestTemporary
+			}
+		}
 		if payload.Error == "" {
 			payload.Error = "oauth exchange failed"
 		}
@@ -1797,7 +1818,7 @@ func (s *SlackService) slackActionHandlersForTask(projectID, callerTaskID string
 		SlackAuthRepo:         s.slackAuthRepo,
 		EmailStatus:           s.emailStatus,
 		WebhookRepo:           s.webhookRepo,
-		ChannelTargets:        channelTargetsFromRouter(s.channelMessageRouter),
+		ChannelRouter:         s.channelMessageRouter,
 		UnavailableAgentsText: "Agent listing is currently unavailable on Slack (no agent repository configured on this surface).",
 	}))
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelProjectActionHandlers(channelProjectActionHandlerOptions{

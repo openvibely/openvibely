@@ -18,7 +18,7 @@ func (h *Handler) authorizeAutomationResource(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	permission := authz.Manage
+	permission := authz.Edit
 	if (c.Request().Method == http.MethodGet || c.Request().Method == http.MethodHead) && !strings.HasSuffix(path, "/builder") && !strings.HasSuffix(path, "/duplicate") {
 		permission = authz.View
 	}

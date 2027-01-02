@@ -575,13 +575,13 @@ var sendMessageParams = &toolschema.Schema{
 	Properties: map[string]*toolschema.Schema{
 		"action": {
 			Type:        "string",
-			Enum:        []any{"send", "list"},
-			Description: "send delivers a message. list returns a bounded page of configured outbound targets including their target_kind.",
+			Enum:        []any{"send", "reply", "list"},
+			Description: "reply with target=original sends to this task’s original verified conversation using its saved account and thread. Supply only action, target and message. If unavailable, report that to the user without guessing a destination. send delivers to an explicit destination. list returns explicit targets with target_kind and connection_name, plus sending accounts with allow_all_kinds. Use the matching account’s connection_id with an explicit destination.",
 		},
-		"connection_id": {Type: "string", Description: "Exact assigned sending account from action=list. A saved target must match. Supported destinations: " + channel.SendDestinations()},
+		"connection_id": {Type: "string", Description: "Exact assigned sending account from action=list. Supported destinations: " + channel.SendDestinations()},
 		"target": {
 			Type:        "string",
-			Description: "Delivery target. Format: platform, platform:#target-name, platform:target_id, or platform:target_id:thread_id. Saved outbound targets and home targets are preferred first. Authorized channel users/senders can be used as direct recipients, including email:person@example.com for an authorized Email sender, telegram:123456789 for an authorized Telegram numeric user ID, and slack:user:U123... or discord:user:1518288288572641398 for direct messages. Arbitrary unsaved explicit targets require the project policy. For X use x:me, x:user:<numeric_id> or x:reply:<origin_post_id>. For Discord channel sends use discord:channel:<channel_id> or discord:channel:<channel_id>:<thread_id>. Prefer saved/named targets; call action=list to see configured targets.",
+			Description: "For action=reply use only original. For action=send use an explicit platform:target_id or platform:target_id:thread_id. Authorized channel users/senders can be used as direct recipients, including email:person@example.com for an authorized Email sender, telegram:123456789 for an authorized Telegram numeric user ID, and slack:user:U123... or discord:user:1518288288572641398 for direct messages. Project outbound permissions apply. For X use x:me, x:user:<numeric_id> or x:reply:<origin_post_id>. For Discord channel sends use discord:channel:<channel_id> or discord:channel:<channel_id>:<thread_id>. Call action=list to see configured destinations.",
 		},
 		"message": {
 			Type:        "string",
@@ -589,18 +589,18 @@ var sendMessageParams = &toolschema.Schema{
 		},
 		"subject": {
 			Type:        "string",
-			Description: "Optional subject for email targets. Ignored by chat platforms.",
+			Description: "Optional subject for action=send to an email target. Replies keep the original email thread.",
 		},
 		"limit": {
 			Type:        "integer",
 			Minimum:     toolschema.Number("1"),
 			Maximum:     toolschema.Number("100"),
-			Description: "Maximum targets to return for action=list; defaults to 20 and is capped at 100.",
+			Description: "Maximum entries per list (targets and accounts). Defaults to 20 and is capped at 100.",
 		},
 		"offset": {
 			Type:        "integer",
 			Minimum:     toolschema.Number("0"),
-			Description: "Number of targets to skip for action=list; use next_offset from the previous response.",
+			Description: "Number of entries to skip in each list. Use next_offset from the previous response.",
 		},
 	},
 	AdditionalProperties: toolschema.Pointer(false),
@@ -1353,7 +1353,7 @@ var registry = []ActionDef{
 	// --- Messaging domain (RW in orchestrate) ---
 	{
 		Name:         "send_message",
-		Description:  "Send a message to a channel target, authorized direct recipient, or saved outbound target, or list available outbound targets. Saved outbound targets/home targets are preferred first; authorized channel users/senders can be used as direct recipients; arbitrary unsaved explicit targets are controlled by project policy. If the user names a destination and the exact target is unclear, call send_message with action=list before sending.",
+		Description:  "Reply to this task’s original conversation with action=reply and target=original, send to an explicit channel ID or recipient address, or list outbound destinations and sending accounts. Use action=list when the sending account or destination is unclear. If unavailable is true, report connection_status instead of sending. Ask the user if the destination remains ambiguous.",
 		Domain:       DomainMessaging,
 		Access:       AccessWrite,
 		Sensitivity:  SensitivityNormal,
@@ -2283,7 +2283,7 @@ var registry = []ActionDef{
 	},
 	{
 		Name:         "list_channels",
-		Description:  "Summarize prompt-safe channel and integration readiness for the current project, including GitHub, Slack, Telegram, Discord, X, Email, inbound webhooks, and outbound message target counts. Does not expose tokens, passwords, webhook secrets, private keys, or raw target credentials.",
+		Description:  "Summarize prompt-safe channel and integration readiness for the current project, including GitHub, Slack, Telegram, Discord, X, Email, inbound webhooks, and outbound destination counts. Use accounts for individual reply settings. Provider reply flags summarize enabled accounts. Does not expose tokens, passwords, webhook secrets, private keys, or raw target credentials.",
 		Domain:       DomainSettings,
 		Access:       AccessRead,
 		Sensitivity:  SensitivityNormal,

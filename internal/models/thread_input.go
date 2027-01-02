@@ -33,6 +33,9 @@ func (i ThreadInput) ActorUserID() string {
 }
 
 type ThreadInput struct {
+	// Viewer-specific hint for pending lists and queue conversions. The owning
+	// server resolves the author because a remote user may have a different ID.
+	IsAuthor bool `json:"is_author,omitempty"`
 	// Server-derived, insert-only context for steers that may become follow-ups.
 	SteeringAutomation *AutomationContext `json:"-"`
 	// Transient. Only the human approval handler sets this in-process.

@@ -2,7 +2,7 @@ package components
 
 import "testing"
 
-func TestBrowserFunctional_StreamingMarkdownBlockReuse(t *testing.T) {
+func TestBrowserComponent_StreamingMarkdownBlockReuse(t *testing.T) {
 	for _, mode := range []string{"full", "compact"} {
 		t.Run(mode, func(t *testing.T) {
 			runIncrementalChatBrowser(t, `

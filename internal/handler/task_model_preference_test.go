@@ -28,7 +28,7 @@ func checkTaskCatalogPreference(t *testing.T, e *echo.Echo, a *models.LLMConfig,
 	require.Equal(t, tier, setting.Tier)
 }
 
-func TestTaskModelPreferenceInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelPreferenceInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(a *models.LLMConfig) {
@@ -159,7 +159,7 @@ func TestTaskModelPreferenceReadFailure(t *testing.T) {
 	require.Equal(t, "default", taskCatalogSnapshot(t, e, "default", "")["selected"])
 }
 
-func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelPreferenceOrderInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(a *models.LLMConfig) { a.Provider = models.ProviderOpenAI; a.Model = "gpt-6.1-sol"; a.Name = "A" })
@@ -201,7 +201,7 @@ func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
 	require.Equal(t, b.ID, taskCatalogSnapshot(t, e, "default", "")["selected"])
 }
 
-func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(a *models.LLMConfig) { a.Provider = models.ProviderOpenAI; a.Model = "gpt-6.1-sol" })
@@ -253,7 +253,7 @@ func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
 	checkTaskCatalogPreference(t, e, a, "high", "")
 }
 
-func TestTaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
 	for _, newer := range []bool{false, true} {
 		name := "first selection"
 		if newer {
@@ -377,7 +377,7 @@ func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
 	}
 }
 
-func TestTaskModelPreferenceAcrossTasksInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelPreferenceAcrossTasksInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
@@ -412,7 +412,7 @@ func TestTaskModelPreferenceAcrossTasksInChrome(t *testing.T) {
 	require.Equal(t, "priority", stored.ServiceTier)
 }
 
-func TestTaskModelPreferenceLiveDraftInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelPreferenceLiveDraftInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
@@ -464,7 +464,7 @@ func TestTaskModelPreferenceLiveDraftInChrome(t *testing.T) {
  assert(!performance.getEntriesByType('resource').some(e=>/model_options=1|conversation\/model-options/.test(e.name)),'unexpected model GET');`)
 }
 
-func TestTaskModelPreferenceFailedSaveSendInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelPreferenceFailedSaveSendInChrome(t *testing.T) {
 	h, e, r := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
@@ -572,7 +572,7 @@ func TestTaskModelPreferenceSendWhenRecoveryFails(t *testing.T) {
 	require.Len(t, inputs, 1)
 }
 
-func TestTaskModelPreferenceOverlappingSavesInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelPreferenceOverlappingSavesInChrome(t *testing.T) {
 	for _, edit := range []string{"model", "fast", "another window", "lost response"} {
 		t.Run(edit, func(t *testing.T) {
 			h, e, r := setupTestHandler(t)
@@ -634,7 +634,7 @@ func TestTaskModelPreferenceOverlappingSavesInChrome(t *testing.T) {
 	}
 }
 
-func TestTaskModelPreferenceLateSaveResponseInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelPreferenceLateSaveResponseInChrome(t *testing.T) {
 	for _, edit := range []string{"model", "tier", "effort"} {
 		t.Run(edit, func(t *testing.T) {
 			h, e, r := setupTestHandler(t)
@@ -647,7 +647,7 @@ func TestTaskModelPreferenceLateSaveResponseInChrome(t *testing.T) {
 			})
 			task := createTask(t, h, "default", "Delayed save", backlog)
 			// Keep the same catalog subscription across navigation. A new snapshot
-			// would mask an delayed completion overwriting the cached preference.
+			// would mask a delayed completion overwriting the cached preference.
 			runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
  const picker=()=>document.getElementById('task-thread-form-agent-select');
  const navigate=async path=>{
@@ -660,6 +660,8 @@ func TestTaskModelPreferenceLateSaveResponseInChrome(t *testing.T) {
  await wait(()=>picker()?._ovModelState && !picker().disabled);
  const p=await navigate('/tasks/`+task.ID+`');
  const edit='`+edit+`', a='`+a.ID+`', b='`+b.ID+`', key=a+':`+a.Model+`';
+ const control={tier:['service_tier','priority','default'],effort:['reasoning_effort','high','low']}[edit];
+ const [field,initial,later]=control||[];
  let release,selected,options;
  document.addEventListener('openvibely:task-catalog',({detail})=>{
    selected=detail.selected;
@@ -687,29 +689,27 @@ func TestTaskModelPreferenceLateSaveResponseInChrome(t *testing.T) {
    }
    window.ovModelPicker.close();
  }
- await wait(()=>release && selected===a && (edit==='model' || (edit==='tier' ? options.service_tier==='priority' : options.reasoning_effort==='high')));
+ await wait(()=>release && selected===a && (!field || options[field]===initial));
  const openDraft=await navigate('/tasks/new');
  assert(openDraft.dataset.currentValue===a,'missing inherited choice');
  // Simulate a second client saving while the first response is in transit.
  const task_model={server:'local',agent_id:edit==='model'?b:a,model_key:key,update:edit,service_tier:'default',reasoning_effort:'low'};
  const response=await original('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});
  assert(response.ok,'second client save failed');
- await wait(()=>edit==='model'?selected===b:edit==='tier'?options.service_tier==='default':options.reasoning_effort==='low');
+ await wait(()=>field?options[field]===later:selected===b);
  const checkOpen=()=>{
    assert(openDraft.dataset.currentValue===a,'open draft switched models');
-   if(edit==='tier') assert(openDraft.form.elements.service_tier.value==='priority','open draft changed Fast mode');
-   if(edit==='effort') assert(openDraft.form.elements.reasoning_effort.value==='high','open draft changed reasoning');
+   if(field) assert(openDraft.form.elements[field].value===initial,'open draft changed '+field);
  };
  checkOpen();release();await p._ovModelState.pending;checkOpen();
  const next=await navigate('/tasks/new');
  assert(next.dataset.currentValue===task_model.agent_id,'late response reverted the model');
- if(edit==='tier') assert(next.form.elements.service_tier.value==='default','late response reverted Fast mode');
- if(edit==='effort') assert(next.form.elements.reasoning_effort.value==='low','late response reverted reasoning');`)
+ if(field) assert(next.form.elements[field].value===later,'late response reverted '+field);`)
 		})
 	}
 }
 
-func TestTaskModelPreferenceDelayedSocketInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelPreferenceDelayedSocketInChrome(t *testing.T) {
 	h, e, r := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
@@ -757,7 +757,7 @@ func TestTaskModelPreferenceDelayedSocketInChrome(t *testing.T) {
  assert(next.form.elements.reasoning_effort.value==='low' && next.form.elements.service_tier.value==='default','stale controls after combined update');`)
 }
 
-func TestTaskModelSocketEarlierUpdateInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelSocketEarlierUpdateInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
@@ -832,7 +832,7 @@ func TestTaskModelSocketRejectsInvalidScope(t *testing.T) {
 	check("valid", true)
 }
 
-func TestTaskModelSocketDisconnectInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelSocketDisconnectInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
@@ -860,7 +860,7 @@ func TestTaskModelSocketDisconnectInChrome(t *testing.T) {
 	require.Equal(t, &a.ID, stored.AgentID)
 }
 
-func TestTaskModelPreferenceDelayedModelOnlyInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelPreferenceDelayedModelOnlyInChrome(t *testing.T) {
 	for _, kind := range []string{"task", "draft"} {
 		t.Run(kind, func(t *testing.T) {
 			h, e, r := setupTestHandler(t)
@@ -964,9 +964,11 @@ func TestTaskModelPreferenceAutoSendRecovery(t *testing.T) {
 	}
 }
 
-func TestTaskModelDefaultOnReopen(t *testing.T) {
-	for _, mode := range []string{"backlog", "scheduled", "active"} {
-		t.Run(mode, func(t *testing.T) {
+func TestBrowserFunctional_TaskModelDefaultOnReopen(t *testing.T) {
+	for _, tc := range []struct{ mode, category string }{
+		{"backlog", "backlog"}, {"scheduled", "backlog"}, {"active", "active"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
 			h, e, r := setupTestHandler(t)
 			e.GET("/events/ws", h.LiveWebSocket)
 			createAgent(t, r, func(a *models.LLMConfig) {
@@ -983,14 +985,11 @@ func TestTaskModelDefaultOnReopen(t *testing.T) {
 			p := createProject(t, h, "Project default")
 			p.DefaultAgentConfigID = &a.ID
 			require.NoError(t, h.projectRepo.Update(targetOwnerContext(t), p))
-			form := url.Values{"message": {"Future work"}, "category": {"backlog"}, "agent_id": {"default"}, "reasoning_effort": {"high"}, "service_tier": {"priority"}}
-			if mode == "scheduled" {
+			form := url.Values{"message": {"Future work"}, "category": {tc.category}, "agent_id": {"default"}, "reasoning_effort": {"high"}, "service_tier": {"priority"}}
+			if tc.mode == "scheduled" {
 				form.Set("add_schedule", "on")
 				form.Set("run_at", "2035-01-02T09:30")
 				form.Set("repeat_type", "once")
-			}
-			if mode == "active" {
-				form.Set("category", "active")
 			}
 			response := htmxPost(e, "/tasks?project_id="+p.ID+"&from=new&thread=1", form)
 			require.Equal(t, http.StatusOK, response.Code)
@@ -1015,7 +1014,7 @@ func TestTaskModelDefaultOnReopen(t *testing.T) {
 	}
 }
 
-func TestTaskModelDefaultStaysPinned(t *testing.T) {
+func TestBrowserFunctional_TaskModelDefaultStaysPinned(t *testing.T) {
 	h, e, r := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, r, func(m *models.LLMConfig) {
@@ -1091,7 +1090,7 @@ func TestTaskModelDefaultRecoveryAndQueuedSend(t *testing.T) {
 	require.Equal(t, b.ID, queued[1].AgentConfigID)
 }
 
-func TestTaskModelProjectLabelInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelProjectLabelInChrome(t *testing.T) {
 	h, e, r := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, r, func(a *models.LLMConfig) {
@@ -1127,7 +1126,7 @@ func TestTaskModelProjectLabelInChrome(t *testing.T) {
  `)
 }
 
-func TestTaskModelUnsupportedFallback(t *testing.T) {
+func TestBrowserFunctional_TaskModelUnsupportedFallback(t *testing.T) {
 	h, e, r := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	ctx := targetOwnerContext(t)
@@ -1188,7 +1187,7 @@ func TestTaskModelUnsupportedFallback(t *testing.T) {
 	runTaskModelScenario(t, e, "/tasks/new?project_id="+p.ID, `const p=document.getElementById('task-thread-form-agent-select');await wait(()=>p?._ovModelState && !p.disabled);assert(new FormData(p.form).get('agent_id')==='`+good.ID+`','expected supported fallback, got '+p.innerText);`)
 }
 
-func TestInspectorModelSelectionInChrome(t *testing.T) {
+func TestBrowserFunctional_InspectorModelSelectionInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo)
@@ -1220,7 +1219,7 @@ func TestInspectorModelSelectionInChrome(t *testing.T) {
 	require.Equal(t, b.ID, *saved.AgentID)
 }
 
-func TestInspectorIgnoresHandoffModelInChrome(t *testing.T) {
+func TestBrowserFunctional_InspectorIgnoresHandoffModelInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo)
@@ -1255,7 +1254,7 @@ func TestInspectorIgnoresHandoffModelInChrome(t *testing.T) {
 	require.Equal(t, a.ID, *saved.AgentID)
 }
 
-func TestInspectorComposerRollbackInChrome(t *testing.T) {
+func TestBrowserFunctional_InspectorComposerRollbackInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo)
@@ -1300,7 +1299,7 @@ func TestInspectorComposerRollbackInChrome(t *testing.T) {
 	require.Equal(t, a.ID, *saved.AgentID)
 }
 
-func TestInspectorModelRollbackAfterReopenInChrome(t *testing.T) {
+func TestBrowserFunctional_InspectorModelRollbackAfterReopenInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
@@ -1348,7 +1347,7 @@ func TestInspectorModelRollbackAfterReopenInChrome(t *testing.T) {
 	require.Equal(t, a.ID, executions[len(executions)-1].AgentConfigID)
 }
 
-func TestInheritedTaskModelInChrome(t *testing.T) {
+func TestBrowserFunctional_InheritedTaskModelInChrome(t *testing.T) {
 	for _, scope := range []string{"global", "project"} {
 		t.Run(scope, func(t *testing.T) {
 			h, e, r := setupTestHandler(t)
@@ -1423,7 +1422,7 @@ func TestInheritedTaskModelInChrome(t *testing.T) {
 	}
 }
 
-func TestTaskModelControlsAfterFailedSelectionInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskModelControlsAfterFailedSelectionInChrome(t *testing.T) {
 	for _, edit := range []string{"fast", "reasoning", "overlap", "send recovery"} {
 		t.Run(edit, func(t *testing.T) {
 			h, e, r := setupTestHandler(t)
@@ -1489,7 +1488,7 @@ func TestTaskModelControlsAfterFailedSelectionInChrome(t *testing.T) {
 	}
 }
 
-func TestInheritedTaskModelLiveDefaultInChrome(t *testing.T) {
+func TestBrowserFunctional_InheritedTaskModelLiveDefaultInChrome(t *testing.T) {
 	for _, scope := range []string{"global", "project"} {
 		t.Run(scope, func(t *testing.T) {
 			h, e, r := setupTestHandler(t)

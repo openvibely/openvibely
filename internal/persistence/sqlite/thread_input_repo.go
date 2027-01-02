@@ -8,12 +8,14 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type ThreadInputRepo struct {
+	steeringReplies        steeringReplies
 	broadcaster            *events.Broadcaster
 	db                     *sql.DB
 	slackTaskContextRepo   *SlackTaskContextRepo
@@ -234,6 +236,12 @@ func authorizeQueuedDestination(ctx context.Context, db sqlExecutor, input *mode
 }
 
 func (r *ThreadInputRepo) createQueuedWithExecutor(ctx context.Context, exec sqlExecutor, input *models.ThreadInput) error {
+	// A user cannot smuggle a steering row through a queue write.
+	if input.InputMode == models.ThreadInputModeSteering {
+		if actor, err := steeringActor(ctx); err != nil || actor != "" {
+			return persistence.ErrProjectDenied
+		}
+	}
 	if err := authorizeQueuedDestination(ctx, exec, input); err != nil {
 		return err
 	}
@@ -303,11 +311,12 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			}
 			return bindAutomationThreadInputWithExecutor(ctx, tx, input.ID, *automation, "causal")
 		}
-		if actor, identified := models.PrincipalFromContext(ctx); identified {
-			if actor.UserID == "" {
-				return persistence.ErrProjectDenied
-			}
-			if err := authorizeSteeringSender(ctx, tx, activeExecutionID, actor.UserID, input.ProjectID); err != nil {
+		actorID, err := steeringActor(ctx)
+		if err != nil {
+			return err
+		}
+		if actorID != "" {
+			if err := authorizeSteeringSender(ctx, tx, activeExecutionID, actorID, input.ProjectID, r.steeringReplies); err != nil {
 				return err
 			}
 		}
@@ -362,9 +371,9 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 					source, origin_agent, retry_source_execution_id, telegram_chat_id, slack_team_id, slack_channel_id, slack_thread_ts, slack_user_id,
 					email_from, email_message_id, email_references, email_subject, email_session_key,
 					discord_channel_id, discord_thread_id, discord_message_id, discord_user_id,
-					channel_connection_id, x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id
+					channel_connection_id, x_account_id, x_conversation_id, x_reply_to_tweet_id, x_user_id, x_username, goal_id, steering_actor_id
 				)
-				SELECT lower(hex(randomblob(16))), ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+				SELECT lower(hex(randomblob(16))), ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 				WHERE EXISTS (					SELECT 1 FROM executions e JOIN tasks t ON t.id = e.task_id
 					WHERE e.id = ? AND e.status = 'running'
 					  AND (
@@ -409,7 +418,7 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 			input.XReplyToTweetID,
 			input.XUserID,
 			input.XUsername,
-			input.GoalID,
+			input.GoalID, actorID,
 			activeExecutionID, input.Scope,
 			models.ThreadInputScopeTask,
 			input.TaskID,
@@ -441,6 +450,12 @@ func (r *ThreadInputRepo) CreateSteeringForActiveExecution(ctx context.Context, 
 		}
 		if err := snapshotSlackInput(ctx, tx, input); err != nil {
 			return err
+		}
+		// Reject stale bot grants before acknowledging steering to the caller.
+		if origin.Assignment != 0 && channel.IsBot(origin.Provider) {
+			if err := requireInputProvenance(ctx, tx, input.ID); err != nil {
+				return err
+			}
 		}
 		return bindAutomation()
 	})
@@ -675,7 +690,7 @@ func (r *ThreadInputRepo) ListPendingForTask(ctx context.Context, taskID string)
 	if err != nil {
 		return nil, err
 	}
-	return r.populateProviderSteeringStates(ctx, inputs)
+	return r.populatePendingInputDetails(ctx, inputs)
 }
 
 func (r *ThreadInputRepo) ListPendingForChat(ctx context.Context, projectID string) ([]models.ThreadInput, error) {
@@ -691,11 +706,13 @@ func (r *ThreadInputRepo) ListPendingForChat(ctx context.Context, projectID stri
 	if err != nil {
 		return nil, err
 	}
-	return r.populateProviderSteeringStates(ctx, inputs)
+	return r.populatePendingInputDetails(ctx, inputs)
 }
 
-func (r *ThreadInputRepo) populateProviderSteeringStates(ctx context.Context, inputs []models.ThreadInput) ([]models.ThreadInput, error) {
+func (r *ThreadInputRepo) populatePendingInputDetails(ctx context.Context, inputs []models.ThreadInput) ([]models.ThreadInput, error) {
+	viewer, _ := models.PrincipalFromContext(ctx)
 	for i := range inputs {
+		inputs[i].IsAuthor = viewer.UserID != "" && viewer.UserID == inputs[i].AuthorUserID
 		if inputs[i].InputMode != models.ThreadInputModeSteering {
 			continue
 		}
@@ -757,10 +774,7 @@ func (r *ThreadInputRepo) preparePendingSteering(ctx context.Context, runExecuti
 		}
 		for _, input := range inputs {
 			{
-				err := requireInputProvenance(ctx, tx, input.ID)
-				if err == nil && input.AuthorUserID != "" {
-					err = authorizeSteeringSender(ctx, tx, runExecutionID, input.AuthorUserID, input.ProjectID)
-				}
+				err := r.authorizeSteeringInput(ctx, tx, runExecutionID, input.ID)
 				if err != nil && !errors.Is(err, persistence.ErrProjectDenied) {
 					return err
 				}
@@ -1009,29 +1023,25 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 		if activeID != runExecutionID || expectedTurnID != activeID {
 			return persistence.ErrActiveTurnChanged
 		}
-		if actor, identified := models.PrincipalFromContext(ctx); identified {
-			if actor.UserID == "" {
-				return persistence.ErrProjectDenied
-			}
-			if err := authorizeSteeringSender(ctx, tx, activeID, actor.UserID, queued.ProjectID); err != nil {
+		actorID, err := steeringActor(ctx)
+		if err != nil {
+			return err
+		}
+		if actorID != "" {
+			if err := authorizeSteeringSender(ctx, tx, activeID, actorID, queued.ProjectID, r.steeringReplies); err != nil {
 				return err
 			}
 		}
 		// Conversion does not transfer authorship or lend the caller's privileges
 		// to the original sender.
-		if err := requireInputProvenance(ctx, tx, queued.ID); err != nil {
+		if err := r.authorizeConversion(ctx, tx, activeID, queued); err != nil {
 			return err
-		}
-		if queued.AuthorUserID != "" {
-			if err := authorizeSteeringSender(ctx, tx, activeID, queued.AuthorUserID, queued.ProjectID); err != nil {
-				return err
-			}
 		}
 		res, err := tx.ExecContext(ctx, `
 				UPDATE thread_inputs
-				SET input_mode = 'steering', run_execution_id = ?, turn_id = ?, expected_turn_id = ?, updated_at = datetime('now')
+				SET input_mode = 'steering',steering_actor_id=?, run_execution_id = ?, turn_id = ?, expected_turn_id = ?, updated_at = datetime('now')
 				WHERE id = ? AND input_mode = 'queued' AND input_status = 'pending' AND edit_hold = 0 AND run_execution_id = ?
-				  AND EXISTS (SELECT 1 FROM executions WHERE id = ? AND status = 'running' AND steering_closed = 0)`, runExecutionID, expectedTurnID, expectedTurnID, id, expectedTurnID, runExecutionID)
+				  AND EXISTS (SELECT 1 FROM executions WHERE id = ? AND status = 'running' AND steering_closed = 0)`, actorID, runExecutionID, expectedTurnID, expectedTurnID, id, expectedTurnID, runExecutionID)
 		if err != nil {
 			return fmt.Errorf("converting queued input to steering: %w", err)
 		}
@@ -1073,6 +1083,8 @@ func (r *ThreadInputRepo) ConvertQueuedToSteering(ctx context.Context, id, runEx
 	if err != nil {
 		return nil, err
 	}
+	viewer, _ := models.PrincipalFromContext(ctx)
+	converted.IsAuthor = viewer.UserID != "" && viewer.UserID == converted.AuthorUserID
 	if converted.InputMode == models.ThreadInputModeSteering {
 		r.notifySteeringWakeups(runExecutionID)
 	}
@@ -1104,6 +1116,9 @@ func (r *ThreadInputRepo) MarkApplied(ctx context.Context, id, runExecutionID, t
 		}
 		if !allowed || (hasReviewer && runExecutionID == "") {
 			return persistence.ErrProjectDenied
+		}
+		if err := recordSteeringInput(ctx, tx, runExecutionID, id); err != nil {
+			return err
 		}
 		if err := copyDiscordConsumedInput(ctx, tx, id, runExecutionID); err != nil {
 			return err
@@ -1181,15 +1196,16 @@ func (r *ThreadInputRepo) RecordProviderSteering(ctx context.Context, runExecuti
 			if changed == 0 {
 				return fmt.Errorf("recording provider steering delivery for input %s: %w", inputID, persistence.ErrInputNotPending)
 			}
+			if err := recordSteeringInput(ctx, tx, runExecutionID, inputID); err != nil {
+				return err
+			}
 			if err := copyDiscordConsumedInput(ctx, tx, inputID, ""); err != nil {
 				return err
 			}
 			// The provider may already have accepted the instruction. Preserve its
 			// reviewer evidence even after revocation so the execution watcher can
 			// stop further work without hiding the provider outcome.
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO github_reviewer_execution_provenance(execution_id,reviewer_login)
- SELECT i.run_execution_id,p.reviewer_login FROM thread_inputs i
- JOIN github_reviewer_input_provenance p ON p.input_id=i.id WHERE i.id=?`, inputID); err != nil {
+			if err := copyReviewerInput(ctx, tx, inputID, runExecutionID); err != nil {
 				return fmt.Errorf("recording provider steering reviewer evidence: %w", err)
 			}
 			if deliveryState == ProviderSteeringAcceptedConfirmed {
@@ -1300,6 +1316,11 @@ func (r *ThreadInputRepo) RequeuePendingSteering(ctx context.Context, ids []stri
 			return err
 		}
 		for _, id := range ids {
+			if revoked, err := r.cancelRevokedSteering(ctx, tx, runExecutionID, id); err != nil {
+				return err
+			} else if revoked {
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, `
 					UPDATE thread_inputs
 					SET input_mode = 'queued', turn_id = NULL, expected_turn_id = NULL, updated_at = datetime('now')
@@ -1351,6 +1372,11 @@ func (r *ThreadInputRepo) CloseWorkerSteering(ctx context.Context, runExecutionI
 			return err
 		}
 		for _, input := range inputs {
+			if revoked, err := r.cancelRevokedSteering(ctx, tx, runExecutionID, input.ID); err != nil {
+				return err
+			} else if revoked {
+				continue
+			}
 			res, err := tx.ExecContext(ctx, `
 				UPDATE thread_inputs
 				SET input_mode = 'queued', turn_id = NULL, expected_turn_id = NULL, updated_at = datetime('now')
@@ -1777,9 +1803,13 @@ func (r *ThreadInputRepo) EditPending(ctx context.Context, id, content string, t
 	}
 	var updated models.ThreadInput
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		var previous string
-		if err := tx.QueryRowContext(ctx, `SELECT content FROM thread_inputs WHERE id=? AND `+inputWritePredicate(ctx), id).Scan(&previous); err != nil {
+		var previous, author string
+		if err := tx.QueryRowContext(ctx, `SELECT content,author_user_id FROM thread_inputs WHERE id=? AND `+inputWritePredicate(ctx), id).Scan(&previous, &author); err != nil {
 			return err
+		}
+		// Never let an edit impersonate the sender on conversion or promotion.
+		if actor, err := steeringActor(ctx); err != nil || actor != "" && actor != author {
+			return persistence.ErrProjectDenied
 		}
 		var err error
 		updated, err = scanThreadInput(tx.QueryRowContext(ctx, `
@@ -1955,15 +1985,36 @@ func currentActiveExecutionIDForInput(ctx context.Context, exec sqlExecutor, inp
 	return activeID, nil
 }
 
+// Check the author in the write itself. Only a missed update needs a read to
+// distinguish another user's message from a stale editor or a consumed row.
+func (r *ThreadInputRepo) editHoldConflict(ctx context.Context, id, actor string) error {
+	var author string
+	err := r.db.QueryRowContext(ctx, `SELECT author_user_id FROM thread_inputs WHERE id = ? AND `+inputWritePredicate(ctx), id).Scan(&author)
+	if errors.Is(err, sql.ErrNoRows) {
+		return persistence.ErrInputNotPending
+	}
+	if err != nil {
+		return err
+	}
+	if actor != "" && actor != author {
+		return persistence.ErrProjectDenied
+	}
+	return persistence.ErrInputNotPending
+}
+
 func (r *ThreadInputRepo) SetEditHold(ctx context.Context, id string, hold bool, tokens ...string) (*models.ThreadInput, error) {
 	token := ""
 	if len(tokens) > 0 {
 		token = tokens[0]
 	}
+	actor, err := steeringActor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	updated, err := scanThreadInput(queryRowBoundSQLite(ctx, r.db, `
 		UPDATE thread_inputs
 		SET edit_hold = ?, edit_hold_until = CASE WHEN ? THEN datetime('now', '+120 seconds') ELSE NULL END, edit_hold_token = CASE WHEN ? THEN ? ELSE '' END, updated_at = datetime('now')
-		WHERE `+inputWritePredicate(ctx)+` AND id = ? AND input_status = 'pending' AND ((? AND (edit_hold = 0 OR edit_hold_until <= datetime('now') OR edit_hold_until IS NULL)) OR (NOT ? AND edit_hold = 1 AND edit_hold_token = ?))
+		WHERE `+inputWritePredicate(ctx)+` AND id = ? AND (? = '' OR author_user_id = ?) AND input_status = 'pending' AND ((? AND (edit_hold = 0 OR edit_hold_until <= datetime('now') OR edit_hold_until IS NULL)) OR (NOT ? AND edit_hold = 1 AND edit_hold_token = ?))
 			  AND COALESCE(expected_turn_id, '') != id
  AND NOT EXISTS (SELECT 1 FROM thread_input_provider_steering ps WHERE ps.thread_input_id = thread_inputs.id)
  AND NOT (
@@ -1972,9 +2023,9 @@ func (r *ThreadInputRepo) SetEditHold(ctx context.Context, id string, hold bool,
 			    AND COALESCE(run_execution_id, '') != ''
 			    AND EXISTS (SELECT 1 FROM executions WHERE id = thread_inputs.run_execution_id AND status = 'running')
 			  )
-		RETURNING `+threadInputSelectColumns, hold, hold, hold, token, id, hold, hold, token))
+		RETURNING `+threadInputSelectColumns, hold, hold, hold, token, id, actor, actor, hold, hold, token))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, persistence.ErrInputNotPending
+		return nil, r.editHoldConflict(ctx, id, actor)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("editing thread input: %w", err)
@@ -1991,7 +2042,11 @@ func (r *ThreadInputRepo) RenewEditHold(ctx context.Context, id string, tokens .
 	if len(tokens) > 0 {
 		token = tokens[0]
 	}
-	res, err := execBoundSQLite(ctx, r.db, `UPDATE thread_inputs SET edit_hold_until = datetime('now', '+120 seconds') WHERE `+inputWritePredicate(ctx)+` AND id = ? AND input_status = 'pending' AND edit_hold = 1 AND edit_hold_until > datetime('now') AND edit_hold_token = ?`, id, token)
+	actor, err := steeringActor(ctx)
+	if err != nil {
+		return err
+	}
+	res, err := execBoundSQLite(ctx, r.db, `UPDATE thread_inputs SET edit_hold_until = datetime('now', '+120 seconds') WHERE `+inputWritePredicate(ctx)+` AND id = ? AND (? = '' OR author_user_id = ?) AND input_status = 'pending' AND edit_hold = 1 AND edit_hold_until > datetime('now') AND edit_hold_token = ?`, id, actor, actor, token)
 	if err != nil {
 		return err
 	}
@@ -2000,7 +2055,7 @@ func (r *ThreadInputRepo) RenewEditHold(ctx context.Context, id string, tokens .
 		return err
 	}
 	if n == 0 {
-		return persistence.ErrInputNotPending
+		return r.editHoldConflict(ctx, id, actor)
 	}
 	return nil
 }
@@ -2054,6 +2109,9 @@ func snapshotPromotedInputIdentity(ctx context.Context, tx sqlExecutor, input mo
 		return err
 	}
 	if err := promoteDiscordInput(ctx, tx, input, executionID); err != nil {
+		return err
+	}
+	if err := recordManualWebFollowup(ctx, tx, input, executionID); err != nil {
 		return err
 	}
 	return projectAudit(ctx, tx, input.ProjectID, input.AuthorUserID, "execution.run_as", executionID, `{}`)

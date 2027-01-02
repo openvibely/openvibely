@@ -31,8 +31,12 @@
 .ov-prompt-preview-loading .composer-action-skeleton:first-child { width:50%; margin-bottom:6px; }
 .ov-prompt-preview-loading .composer-action-skeleton:nth-child(3) { width:80%; }
 .ov-prompt-preview-loading .composer-action-skeleton:last-child { width:60%; }
-.ov-prompt-preview-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
-.ov-prompt-preview-excerpt { margin-top:6px; opacity:.65; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; line-height:1.5; overflow-wrap:anywhere; }
+.ov-prompt-preview-title { overflow:hidden; white-space:nowrap; font-weight:600; }
+.ov-prompt-preview-excerpt { margin-top:6px; opacity:.65; max-height:4.5em; overflow:hidden; line-height:1.5; overflow-wrap:anywhere; }
+.ov-prompt-preview { --preview-fade:linear-gradient(to right, black calc(100% - 18px), transparent); }
+.ov-prompt-preview-title[data-overflow] { mask-image:var(--preview-fade); }
+/* Keep the first two lines opaque and fade only the end of line three. */
+.ov-prompt-preview-excerpt[data-overflow] { mask:linear-gradient(black,black) top / 100% 3em no-repeat, var(--preview-fade) left bottom / var(--line-end) 1.5em no-repeat; }
 @media (prefers-reduced-motion:reduce) { .ov-prompt-marker::before, .ov-prompt-navigation[data-preview-glide=true] .ov-prompt-preview { transition:none; } }
 
 

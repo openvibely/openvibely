@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +66,7 @@ func TestTaskDraftOptionsRetainHiddenAccountAndProjectDefault(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, response.Code)
 }
 
-func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftRetiredAccountInChrome(t *testing.T) {
 	_, e, _, work, projectDefault, personal := providerTaskDraftFixture(t)
 	scenario := `
  if(!sessionStorage.getItem('provider-draft-seeded')){
@@ -188,7 +187,7 @@ func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
 	runTaskModelScenario(t, e, "/tasks/new?project_id=default", scenario)
 }
 
-func TestTaskDraftRestoredDuringFailedModelRefreshInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftRestoredDuringFailedModelRefreshInChrome(t *testing.T) {
 	_, e, _, _, _, personal := providerTaskDraftFixture(t)
 	scenario := `
  const form=document.getElementById('task-thread-form'), picker=document.getElementById('task-thread-form-agent-select');
@@ -221,7 +220,7 @@ func TestTaskDraftRestoredDuringFailedModelRefreshInChrome(t *testing.T) {
 	runTaskModelScenario(t, e, "/tasks/new?project_id=default", scenario)
 }
 
-func TestTaskDetailsPreservesHiddenSelectionWithoutOfferingItInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDetailsPreservesHiddenSelectionWithoutOfferingItInChrome(t *testing.T) {
 	h, e, _, hidden, _, personal := providerTaskDraftFixture(t)
 	task := createTask(t, h, "default", "Hidden model", func(task *models.Task) { task.AgentID = &hidden })
 	scenario := `
@@ -246,7 +245,7 @@ func TestTaskDetailsPreservesHiddenSelectionWithoutOfferingItInChrome(t *testing
 	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", scenario)
 }
 
-func TestTaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
 	h, e, _, _, _, personal := providerTaskDraftFixture(t)
 	task := createTask(t, h, "default", "Replace model", func(task *models.Task) { task.AgentID = &personal })
 	scenario := `
@@ -348,18 +347,17 @@ func runTaskModelScenario(t *testing.T, e *echo.Echo, path, scenario string) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer srv.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--user-data-dir="+t.TempDir(), srv.URL+path)
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(45 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	withLivePage(t, modelBrowser, chrome, srv.URL+path, func() {
+		select {
+		case outcome := <-result:
+			require.Equal(t, "pass", outcome)
+		case <-time.After(45 * time.Second):
+			t.Fatal("browser timed out")
+		}
+	})
 }
 
-func TestTaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
 	h, e, repo, work, _, personal := providerTaskDraftFixture(t)
 	ctx := targetOwnerContext(t)
 	cfg, err := repo.GetByID(ctx, work)
@@ -410,7 +408,7 @@ func TestTaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
  assert(!performance.getEntriesByType('resource').some(e=>/model_options=1|conversation\/model-options/.test(e.name)),'unexpected catalog GET');`)
 }
 
-func TestTaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
 	for _, scenario := range []string{"same parent", "different parent", "editor only", "during refresh"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo, work, _, personal := providerTaskDraftFixture(t)
@@ -492,35 +490,64 @@ const delayDraftDestinationRefresh = `
  }
 `
 
-func TestTaskDraftDefaultFallbackSettingsInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftDefaultFallbackSettingsInChrome(t *testing.T) {
 	for _, scenario := range []string{"live", "destination", "draft override"} {
 		t.Run(scenario, func(t *testing.T) {
-			h, e, repo, work, _, _ := providerTaskDraftFixture(t)
-			ctx := targetOwnerContext(t)
-			cfg, err := repo.GetByID(ctx, work)
-			require.NoError(t, err)
-			require.NoError(t, repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: cfg.Model, Visible: true}}, "live"))
-			fallback := createAgent(t, repo, func(m *models.LLMConfig) {
-				m.Name = "Project default"
-				m.Provider = models.ProviderOpenAI
-				m.Model = "gpt-6.1-sol"
-			})
-			project, err := h.projectRepo.GetByID(ctx, "default")
-			require.NoError(t, err)
-			project.DefaultAgentConfigID = &fallback.ID
-			require.NoError(t, h.projectRepo.Update(ctx, project))
-			controls := conversationModelRequest{AgentID: fallback.ID, Tier: "priority", Effort: "high", RememberTier: true, RememberEffort: true}
-			require.NoError(t, h.settingsRepo.SetMany(ctx, controls.taskPreferences("", fallback.ID, fallback.Model)))
-			selection := conversationModelRequest{AgentID: work, RememberModel: true}
-			require.NoError(t, h.settingsRepo.SetMany(ctx, selection.taskPreferences("", work, cfg.Model)))
-			e.POST("/test/discovery", func(c echo.Context) error {
-				if err := repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: "replacement", Visible: true}}, "live"); err != nil {
-					return err
-				}
-				h.broadcastProviderCatalog()
-				return c.NoContent(http.StatusNoContent)
-			})
-			runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
+			t.Run("fallback", func(t *testing.T) { testDraftDefaultFallback(t, scenario) })
+			t.Run("resolution", func(t *testing.T) { testDraftDefaultResolution(t, scenario) })
+		})
+	}
+}
+
+// Inspect the outgoing Send after the composer has applied any overrides.
+const checkDraftSend = `
+ const sendDraft=async data=>{
+   // The live catalog can update the picker before the startup destination
+   // request finishes. Submit once the composer can accept the draft.
+   const form=p.form;
+   await wait(()=>form['htmx-internal-data'] && !p.disabled && !form._composerSendBlocked());
+   const input=document.getElementById('task-message-input');
+   input.value='Check draft settings';input.dispatchEvent(new Event('input',{bubbles:true}));
+   let sent;
+   form.addEventListener('htmx:beforeRequest',event=>{
+     if(event.detail.elt!==form)return;
+     event.preventDefault();sent=event.detail.requestConfig.parameters;
+   });
+   form.requestSubmit();
+   await wait(()=>sent);
+   for(const key of ['agent_id','reasoning_effort','service_tier']){
+     assert((sent[key]||'')===(data.get(key)||''),'Send changed '+key);
+   }
+ };
+`
+
+func testDraftDefaultFallback(t *testing.T, scenario string) {
+	h, e, repo, work, _, _ := providerTaskDraftFixture(t)
+	ctx := targetOwnerContext(t)
+	cfg, err := repo.GetByID(ctx, work)
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: cfg.Model, Visible: true}}, "live"))
+	fallback := createAgent(t, repo, func(m *models.LLMConfig) {
+		m.Name = "Project default"
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.1-sol"
+	})
+	project, err := h.projectRepo.GetByID(ctx, "default")
+	require.NoError(t, err)
+	project.DefaultAgentConfigID = &fallback.ID
+	require.NoError(t, h.projectRepo.Update(ctx, project))
+	controls := conversationModelRequest{AgentID: fallback.ID, Tier: "priority", Effort: "high", RememberTier: true, RememberEffort: true}
+	require.NoError(t, h.settingsRepo.SetMany(ctx, controls.taskPreferences("", fallback.ID, fallback.Model)))
+	selection := conversationModelRequest{AgentID: work, RememberModel: true}
+	require.NoError(t, h.settingsRepo.SetMany(ctx, selection.taskPreferences("", work, cfg.Model)))
+	e.POST("/test/discovery", func(c echo.Context) error {
+		if err := repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: "replacement", Visible: true}}, "live"); err != nil {
+			return err
+		}
+		h.broadcastProviderCatalog()
+		return c.NoContent(http.StatusNoContent)
+	})
+	runTaskModelScenario(t, e, "/tasks/new?project_id=default", checkDraftSend+`
  const p=document.getElementById('task-thread-form-agent-select'), scenario='`+scenario+`';
  await wait(()=>p?._ovModelState && !p.disabled);
  assert(p.dataset.currentValue==='`+work+`','missing inherited model');
@@ -535,34 +562,31 @@ func TestTaskDraftDefaultFallbackSettingsInChrome(t *testing.T) {
  const data=new FormData(p.form);
  assert(data.get('agent_id')==='`+fallback.ID+`','did not submit resolved model');
  assert(data.get('reasoning_effort')==='high','lost remembered effort');
- assert(data.get('service_tier')===(scenario==='draft override'?'default':'priority'),'wrong Fast mode');`)
-		})
-	}
+ assert(data.get('service_tier')===(scenario==='draft override'?'default':'priority'),'wrong Fast mode');
+ await sendDraft(data);`)
 }
 
-func TestTaskDraftDefaultResolutionChangeInChrome(t *testing.T) {
-	for _, scenario := range []string{"live", "destination", "draft override"} {
-		t.Run(scenario, func(t *testing.T) {
-			h, e, repo := setupTestHandler(t)
-			e.GET("/events/ws", h.LiveWebSocket)
-			a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
-			b := createAgent(t, repo, func(m *models.LLMConfig) {
-				m.Name = "Second"
-				m.Provider = models.ProviderOpenAI
-				m.Model = "gpt-6.2-sol"
-			})
-			ctx := targetOwnerContext(t)
-			require.NoError(t, repo.SetDefault(ctx, a.ID))
-			controls := conversationModelRequest{AgentID: b.ID, Tier: "priority", Effort: "high", RememberTier: true, RememberEffort: true}
-			require.NoError(t, h.settingsRepo.SetMany(ctx, controls.taskPreferences("", b.ID, b.Model)))
-			e.POST("/test/default", func(c echo.Context) error {
-				if err := repo.SetDefault(ctx, b.ID); err != nil {
-					return err
-				}
-				h.broadcastProviderCatalog()
-				return c.NoContent(http.StatusNoContent)
-			})
-			runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
+func testDraftDefaultResolution(t *testing.T, scenario string) {
+	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+	b := createAgent(t, repo, func(m *models.LLMConfig) {
+		m.Name = "Second"
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.2-sol"
+	})
+	ctx := targetOwnerContext(t)
+	require.NoError(t, repo.SetDefault(ctx, a.ID))
+	controls := conversationModelRequest{AgentID: b.ID, Tier: "priority", Effort: "high", RememberTier: true, RememberEffort: true}
+	require.NoError(t, h.settingsRepo.SetMany(ctx, controls.taskPreferences("", b.ID, b.Model)))
+	e.POST("/test/default", func(c echo.Context) error {
+		if err := repo.SetDefault(ctx, b.ID); err != nil {
+			return err
+		}
+		h.broadcastProviderCatalog()
+		return c.NoContent(http.StatusNoContent)
+	})
+	runTaskModelScenario(t, e, "/tasks/new?project_id=default", checkDraftSend+`
  const p=document.getElementById('task-thread-form-agent-select'), scenario='`+scenario+`';
  await wait(()=>p?._ovModelState && !p.disabled);
  const key=()=>window.ovModelPicker.modelKey(p,'default'), next='`+b.ID+`:`+b.Model+`';
@@ -573,8 +597,9 @@ func TestTaskDraftDefaultResolutionChangeInChrome(t *testing.T) {
  await wait(()=>!p.disabled && key()===next);
  const data=new FormData(p.form);
  assert(data.get('agent_id')==='`+a.ID+`','open draft switched models');
- assert(!data.get('reasoning_effort') && !data.get('service_tier'),'open draft inherited another model controls');`)
-			runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
+ assert(!data.get('reasoning_effort') && !data.get('service_tier'),'open draft inherited another model controls');
+ await sendDraft(data);`)
+	runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
  const p=document.getElementById('task-thread-form-agent-select');
  await wait(()=>p?._ovModelState && !p.disabled);
  const data=new FormData(p.form);
@@ -590,11 +615,9 @@ func TestTaskDraftDefaultResolutionChangeInChrome(t *testing.T) {
  document.querySelector('#ov-mp-tab-pins').click();
  await wait(()=>document.querySelector('#conversation-model-picker [data-model="auto"]'));
  assert(!document.querySelector('#conversation-model-picker [data-model="default"]'),'Default still selectable');`)
-		})
-	}
 }
 
-func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskDraftProjectDestinationModelInChrome(t *testing.T) {
 	for _, scenario := range []string{"automatic", "manual"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)
@@ -659,7 +682,7 @@ func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
 	}
 }
 
-func TestDeletedTaskModelInChrome(t *testing.T) {
+func TestBrowserFunctional_DeletedTaskModelInChrome(t *testing.T) {
 	for _, scenario := range []string{"project", "global", "no replacement"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)

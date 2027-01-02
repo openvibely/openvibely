@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -1201,6 +1202,86 @@ func TestTaskControlRuntimeExposesExecuteTasksAndStartsExactBacklogTask(t *testi
 	require.Equal(t, models.StatusPending, updated.Status)
 }
 
+func TestScheduledExecuteTasksAuthorizesCallerAndTargetSeparately(t *testing.T) {
+	for _, role := range []string{"owner", "editor"} {
+		t.Run(role, func(t *testing.T) {
+			env := teststores.New(t)
+			owner := models.WithPrincipal(testOrgContext(t), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+			actor := owner
+			if role == "editor" {
+				org := NewOrganizationService(env.Organizations, "secret")
+				token, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
+				require.NoError(t, err)
+				user, err := org.Accept(t.Context(), token, "schedule-editor", "long-password-value", "")
+				require.NoError(t, err)
+				require.NoError(t, env.ProjectAccess.SetMember(owner, models.BootstrapUserID, "default", user.UserID, "editor"))
+				actor = models.WithPrincipal(t.Context(), user.Principal)
+			}
+			caller := models.Task{ProjectID: "default", Title: "Processor", Prompt: "dispatch", Category: models.CategoryScheduled, Status: models.StatusPending, Priority: 2}
+			require.NoError(t, env.Tasks.Create(actor, &caller))
+			now := time.Now().UTC().Truncate(time.Second)
+			schedule := models.Schedule{TaskID: caller.ID, RunAt: now, RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+			require.NoError(t, env.Schedules.Create(actor, &schedule))
+			claimed, err := env.Tasks.AdmitScheduledCalendarOccurrence(actor, schedule, now, nil)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			admissions, err := env.Schedules.ListCalendarAdmissions(persistence.WithServerMaintenance(testOrgContext(t)))
+			require.NoError(t, err)
+			require.Len(t, admissions, 1)
+			id := admissions[0].ExecutionID
+			worker := NewWorkerService(nil, 1, env.Projects)
+			atomic.StoreInt32(&worker.totalRunning, 1) // Hold submitted work in the queue.
+			worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)
+			run, err := worker.executionPrincipalContext(testOrgContext(t), caller, id)
+			require.NoError(t, err)
+			require.Equal(t, id, run.Value(runExecutionKey{}))
+			_, started, err := env.Tasks.ClaimReservedTaskForDispatch(run, caller.ID, id)
+			require.NoError(t, err)
+			require.True(t, started)
+			svc := &LLMService{taskRepo: env.Tasks, taskSvc: NewTaskService(env.Tasks, nil, worker)}
+			runtime := svc.taskControlRuntimeTools(caller)
+			principal, _ := models.PrincipalFromContext(actor)
+			other := &models.Project{Name: "Other"}
+			require.NoError(t, env.Projects.Create(owner, other))
+			for _, tc := range []struct {
+				title, project, action string
+				allowed                bool
+			}{
+				{"ordinary", caller.ProjectID, "off", true},
+				{"PR", caller.ProjectID, "create_pr", true},
+				{"foreign", other.ID, "off", false},
+			} {
+				target := models.Task{ProjectID: tc.project, Title: tc.title, Prompt: "work", Category: models.CategoryBacklog, Status: models.StatusPending, Priority: 2, GitAutoAction: tc.action}
+				require.NoError(t, env.Tasks.Create(owner, &target))
+				payload, err := json.Marshal(TaskExecutionRequest{TaskID: target.ID})
+				require.NoError(t, err)
+				if tc.title == "ordinary" {
+					// A different task cannot borrow this scheduled execution to dispatch work.
+					_, handled, failed, err := svc.taskControlRuntimeTools(target).Executor(run, "execute_tasks", payload)
+					require.ErrorIs(t, err, persistence.ErrProjectDenied)
+					require.True(t, handled)
+					require.True(t, failed)
+					require.False(t, worker.pending[target.ID])
+				}
+				result, handled, _, err := runtime.Executor(run, "execute_tasks", payload)
+				require.NoError(t, err)
+				require.True(t, handled)
+				require.Equal(t, tc.allowed, worker.pending[target.ID], result)
+				updated, err := env.Tasks.GetByID(owner, target.ID)
+				require.NoError(t, err)
+				if tc.allowed {
+					require.Equal(t, models.CategoryActive, updated.Category)
+					userID, err := env.RunIdentities.TaskUser(owner, target.ID)
+					require.NoError(t, err)
+					require.Equal(t, principal.UserID, userID)
+				} else {
+					require.Equal(t, models.CategoryBacklog, updated.Category)
+				}
+			}
+		})
+	}
+}
+
 func TestTaskControlRuntimeListAlertsUsesPersistedProjectAcrossReadStates(t *testing.T) {
 	env := teststores.New(t)
 	ctx := testOrgContext(t)
@@ -1916,6 +1997,7 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 	require.NoError(t, settingsRepo.Set(ctx, SendMessageAllowExplicitTargetsSetting+":"+project.ID, "true"))
 	require.NoError(t, emailAuthRepo.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project.ID, EmailAddress: "sender@example.com", DisplayName: "Sender", AddedBy: "test"}))
 	require.NoError(t, webhookRepo.Create(ctx, &models.WebhookEndpoint{ProjectID: project.ID, Name: "Deploy", Enabled: true, PathToken: "WEBHOOK-PATH-TOKEN-MUST-NOT-LEAK", Secret: "WEBHOOK-SECRET-MUST-NOT-LEAK", DefaultPriority: 2}))
+	teststores.PermitOutbound(t, env, project.ID, "slack", "channel", "C12345678")
 	require.NoError(t, env.Fixtures.SeedChannelTarget(ctx, models.ChannelTarget{ID: "target-1", ProjectID: project.ID, Platform: "slack", TargetKind: "channel", Name: "ops", TargetID: "RAW-TARGET-ID-MUST-NOT-LEAK", Home: true}))
 	router := NewChannelMessageRouter(channelTargetRepo, settingsRepo)
 	emailStatus := func(context.Context, string) EmailConnectionStatus {
@@ -2001,7 +2083,6 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 					MessagingAvailable bool `json:"messaging_available"`
 					ByPlatform         map[string]struct {
 						Total int `json:"total"`
-						Home  int `json:"home"`
 					} `json:"by_platform"`
 				} `json:"outbound_message_targets"`
 			}
@@ -2066,13 +2147,149 @@ func TestChannelServiceListChannelsIncludesProviderStatusAndCountsSafely(t *test
 			require.Equal(t, 1, result.Webhooks.Total)
 			require.Equal(t, 1, result.Webhooks.Active)
 			require.True(t, result.OutboundTargets.Configured)
-			require.True(t, result.OutboundTargets.ExplicitAllowed)
+			require.False(t, result.OutboundTargets.ExplicitAllowed, "only the listed Slack destination is permitted")
 			require.True(t, result.OutboundTargets.MessagingAvailable)
 			require.Equal(t, 1, result.OutboundTargets.Total)
 			require.Equal(t, 1, result.OutboundTargets.ByPlatform["slack"].Total)
-			require.Equal(t, 1, result.OutboundTargets.ByPlatform["slack"].Home)
+			require.NotContains(t, out, `"home":`)
+			require.NotContains(t, out, `"named":`)
 		})
 	}
+}
+
+func TestListChannelsManagedBotHealthAcrossChannelChats(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	const project = "default"
+	store := env.ChannelConnections
+	manager := channel.NewManager(6, store)
+	defer manager.Shutdown(ctx)
+	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	router.ConfigureConnections(store, manager, store.Authorize)
+	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), true)
+	router.OpenNative(&EmailService{}, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	router.OpenBots(nil, nil, nil)
+	providers := []string{"slack", "telegram", "discord"}
+	for _, provider := range providers {
+		router.native.bots[provider] = func(_ context.Context, settings persistence.SettingsStore) (botInstallation, error) {
+			return &simulatedBot{provider: provider, settings: settings}, nil
+		}
+		require.NoError(t, router.ManageNative(ctx, project, NativeChange{
+			Provider: provider, Operation: "save", Installation: "Support", Assignment: channel.Assignment{Active: true},
+			BotValues: map[string]string{
+				provider + "_bot_token":       "fixture-private-token",
+				provider + "_send_responses":  "false",
+				TelegramSettingRichMessagesV2: "false",
+			},
+		}))
+	}
+	bots := router.NativeAccounts(ctx, project)
+	require.Len(t, bots, 3)
+	for _, bot := range bots {
+		require.Eventually(t, func() bool { return manager.Status(bot.Connection.ID, 0).State == "ready" }, 3*time.Second, 5*time.Millisecond)
+	}
+	slack := &SlackService{channelMessageRouter: router}
+	telegram := &TelegramService{channelMessageRouter: router}
+	discord := &DiscordService{channelMessageRouter: router}
+	handlers := []chatcontrol.RuntimeActionHandler{
+		slack.slackActionHandlers(project, slackActionContext{}, nil)["list_channels"],
+		telegram.telegramActionHandlers(project, 1001, 2002, nil)["list_channels"],
+		discord.discordActionHandlers(project, discordActionContext{}, nil)["list_channels"],
+	}
+	check := func(online, mixed bool) {
+		t.Helper()
+		for _, list := range handlers {
+			out, err := list(ctx, json.RawMessage(`{}`))
+			require.NoError(t, err)
+			var got channelStatusActionResponse
+			require.NoError(t, json.Unmarshal([]byte(out), &got))
+			require.Equal(t, providers, got.ConfiguredChannels)
+			require.Equal(t, online, got.Slack.Connected)
+			require.Equal(t, online, got.Slack.Running)
+			require.Equal(t, online, got.Telegram.Running)
+			require.Equal(t, online, got.Discord.Connected)
+			require.Equal(t, online, got.Discord.Running)
+			require.NotContains(t, out, "fixture-private-token")
+			require.Equal(t, mixed, got.Slack.SendResponses)
+			require.Equal(t, mixed, got.Telegram.SendResponses)
+			require.Equal(t, mixed, got.Telegram.RichMessagesV2)
+			require.Equal(t, mixed, got.Discord.SendResponses)
+			for provider, accounts := range map[string][]ReplyAccountStatus{
+				"slack": got.Slack.Accounts, "telegram": got.Telegram.Accounts, "discord": got.Discord.Accounts,
+			} {
+				var expected []ReplyAccountStatus
+				for _, bot := range bots {
+					if bot.Connection.Provider != provider {
+						continue
+					}
+					on := bot.Connection.DisplayName == "Engineering"
+					want := ReplyAccountStatus{ConnectionID: bot.Connection.ID, Name: bot.Connection.DisplayName, Enabled: true, SendResponses: &on}
+					if provider == "telegram" {
+						want.RichMessagesV2 = &on
+					}
+					expected = append(expected, want)
+				}
+				require.ElementsMatch(t, expected, accounts, provider)
+			}
+		}
+	}
+	check(true, false)
+	for _, provider := range providers {
+		require.NoError(t, router.ManageNative(ctx, project, NativeChange{Provider: provider, Operation: "save", Installation: "Engineering", Assignment: channel.Assignment{Active: true}, BotValues: map[string]string{provider + "_bot_token": "222"}}))
+	}
+	bots = router.NativeAccounts(ctx, project)
+	require.Len(t, bots, 6)
+	check(true, true)
+	for _, bot := range bots {
+		manager.Stop(bot.Connection.ID)
+	}
+	check(false, true)
+}
+
+func TestListChannelsAllowAllWithoutListedDestinations(t *testing.T) {
+	env := teststores.New(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	db := env.ChannelConnections
+	c := channel.Connection{ID: "bot", Provider: "slack", Scope: "fixture", Account: "bot", OwnerKind: "organization", OwnerID: models.DefaultOrgID, CredentialRef: "fixture", Enabled: true}
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, "default", c.ID, true, false, 0))
+	router := NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	list := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
+		ProjectID: "default", ChannelRouter: router, SettingsRepo: env.Settings,
+	})["list_channels"]
+	check := func(want bool, edits ...channel.Edit) {
+		t.Helper()
+		if len(edits) > 0 {
+			nativePolicy(t, ctx, db, "default", "slack", edits...)
+		}
+		out, err := list(ctx, json.RawMessage(`{}`))
+		require.NoError(t, err)
+		var result channelStatusActionResponse
+		require.NoError(t, json.Unmarshal([]byte(out), &result))
+		require.Zero(t, result.OutboundTargets.Total)
+		require.Equal(t, want, result.OutboundTargets.MessagingAvailable)
+		require.Equal(t, want, result.OutboundTargets.ExplicitUnsavedTargetsAllowed)
+		page, err := router.ListTargets(ctx, "default", 10, 0)
+		require.NoError(t, err)
+		require.Equal(t, want, len(page.Accounts) > 0)
+		if want {
+			require.Len(t, page.Accounts, 1)
+			require.Equal(t, result.OutboundTargets.ByPlatform["slack"].AllowAllKinds, page.Accounts[0].AllowAllKinds)
+		}
+	}
+	check(false, nativeMode("actions.send", "allow"), nativeMode("outbound.channel", "list"))
+	check(true, nativeMode("outbound.channel", "all"))
+	check(true, nativeMode("actions.send", "ask"))
+	check(false, channel.Edit{IDs: []string{c.ID}, Field: "outbound.channel", Op: "mode", Mode: "list"})
+	check(false, nativeMode("outbound.user", "all"))
+	check(true, nativeMode("actions.dm", "ask"))
+	check(true, channel.Edit{IDs: []string{c.ID}, Field: "outbound.channel", Op: "mode", Mode: "all"})
+	require.NoError(t, env.Settings.Set(ctx, SendMessageAllowExplicitTargetsSetting+":default", "true"))
+	check(false, channel.Edit{IDs: []string{c.ID}, Field: "actions.send", Op: "mode", Mode: "off"})
+	check(true, channel.Edit{IDs: []string{c.ID}, Field: "actions.send", Op: "mode", Mode: "allow"})
+	c.Enabled = false
+	require.NoError(t, db.Save(ctx, c, 1))
+	check(false)
 }
 
 func TestChannelServiceListChannelsUsesTargetSummaryStore(t *testing.T) {
@@ -2081,13 +2298,13 @@ func TestChannelServiceListChannelsUsesTargetSummaryStore(t *testing.T) {
 		Total:      4,
 		Configured: true,
 		ByPlatform: map[string]persistence.ChannelTargetPlatformSummary{
-			"slack": {Total: 2, Home: 1, Named: 1, ByKind: map[string]int{"channel": 1, "user": 1}},
-			"email": {Total: 2, Home: 0, Named: 1, ByKind: map[string]int{"email": 1, "address": 1}},
+			"slack": {Total: 2, ByKind: map[string]int{"channel": 1, "user": 1}},
+			"email": {Total: 2, ByKind: map[string]int{"email": 1, "address": 1}},
 		},
 	}}
 	handlers := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
-		ProjectID:      "summary-project",
-		ChannelTargets: store,
+		ProjectID:     "summary-project",
+		ChannelRouter: NewChannelMessageRouter(store, nil),
 	})
 	out, err := handlers["list_channels"](ctx, json.RawMessage(`{}`))
 	require.NoError(t, err)
@@ -2099,8 +2316,6 @@ func TestChannelServiceListChannelsUsesTargetSummaryStore(t *testing.T) {
 			Configured bool `json:"configured"`
 			ByPlatform map[string]struct {
 				Total  int            `json:"total"`
-				Home   int            `json:"home"`
-				Named  int            `json:"named"`
 				ByKind map[string]int `json:"by_kind"`
 			} `json:"by_platform"`
 		} `json:"outbound_message_targets"`
@@ -2109,11 +2324,8 @@ func TestChannelServiceListChannelsUsesTargetSummaryStore(t *testing.T) {
 	require.Equal(t, 4, result.OutboundTargets.Total)
 	require.True(t, result.OutboundTargets.Configured)
 	require.Equal(t, 2, result.OutboundTargets.ByPlatform["slack"].Total)
-	require.Equal(t, 1, result.OutboundTargets.ByPlatform["slack"].Home)
-	require.Equal(t, 1, result.OutboundTargets.ByPlatform["slack"].Named)
 	require.Equal(t, map[string]int{"channel": 1, "user": 1}, result.OutboundTargets.ByPlatform["slack"].ByKind)
 	require.Equal(t, 2, result.OutboundTargets.ByPlatform["email"].Total)
-	require.Equal(t, 1, result.OutboundTargets.ByPlatform["email"].Named)
 	require.Equal(t, map[string]int{"email": 1, "address": 1}, result.OutboundTargets.ByPlatform["email"].ByKind)
 
 	store.summary = persistence.ChannelTargetProjectSummary{}
@@ -2146,25 +2358,14 @@ func (s *summaryOnlyChannelTargetStore) ListByProject(ctx context.Context, proje
 	return nil, fmt.Errorf("ListByProject should not be called")
 }
 
+func (s *summaryOnlyChannelTargetStore) ListAllowAllAccounts(ctx context.Context, projectID string, limit, offset int) ([]models.ChannelSendingAccount, error) {
+	s.listCalled = true
+	return nil, fmt.Errorf("ListAllowAllAccounts should not be called")
+}
+
 func (s *summaryOnlyChannelTargetStore) ListByProjectPage(ctx context.Context, projectID string, limit, offset int) ([]models.ChannelTarget, error) {
 	s.listCalled = true
 	return nil, fmt.Errorf("ListByProjectPage should not be called")
-}
-
-func (s *summaryOnlyChannelTargetStore) FindHome(ctx context.Context, projectID, platform string) (*models.ChannelTarget, error) {
-	return nil, nil
-}
-
-func (s *summaryOnlyChannelTargetStore) FindByName(ctx context.Context, projectID, platform, name string) (*models.ChannelTarget, error) {
-	return nil, nil
-}
-
-func (s *summaryOnlyChannelTargetStore) FindByTarget(ctx context.Context, projectID, platform, targetID, threadID string) (*models.ChannelTarget, error) {
-	return nil, nil
-}
-
-func (s *summaryOnlyChannelTargetStore) FindByTargetAndKind(ctx context.Context, projectID, platform, targetID, threadID, targetKind string) (*models.ChannelTarget, error) {
-	return nil, nil
 }
 
 func (s *summaryOnlyChannelTargetStore) RecordSend(ctx context.Context, send models.ChannelMessageSend) error {
@@ -3720,12 +3921,10 @@ func TestChannelStatusAndAutomationSummaryHelpers(t *testing.T) {
 	require.Equal(t, 3, summary.Total)
 	require.True(t, summary.Configured)
 	require.Equal(t, 2, summary.ByPlatform["slack"].Total)
-	require.Equal(t, 1, summary.ByPlatform["slack"].Home)
-	require.Equal(t, 1, summary.ByPlatform["slack"].Named)
 	require.Equal(t, 2, summary.ByPlatform["slack"].ByKind["channel"])
 	require.Equal(t, 1, summary.ByPlatform["unknown"].ByKind["custom"])
 
-	repoSummary := OutboundTargetStatusSummaryFromRepoSummary(persistence.ChannelTargetProjectSummary{Total: 2, Configured: true, ByPlatform: map[string]persistence.ChannelTargetPlatformSummary{"email": {Total: 2, Home: 1, Named: 1, ByKind: map[string]int{"address": 2}}}})
+	repoSummary := OutboundTargetStatusSummaryFromRepoSummary(persistence.ChannelTargetProjectSummary{Total: 2, Configured: true, ByPlatform: map[string]persistence.ChannelTargetPlatformSummary{"email": {Total: 2, ByKind: map[string]int{"address": 2}}}})
 	require.Equal(t, 2, repoSummary.Total)
 	require.Equal(t, 2, repoSummary.ByPlatform["email"].ByKind["address"])
 	webhookSummary := summarizeChannelStatusWebhooks([]models.WebhookEndpoint{{Enabled: true}, {Enabled: false}, {Enabled: true}})
@@ -4048,7 +4247,7 @@ func TestChannelServiceListChannelsManagedX(t *testing.T) {
 	slack.SetChannelMessageRouter(x.router)
 	discord.SetChannelMessageRouter(x.router)
 	telegram.SetChannelMessageRouter(x.router)
-	check := func(projectID string, configured, connected bool, count int) {
+	check := func(ctx context.Context, projectID string, configured, connected bool, count int) {
 		t.Helper()
 		for name, handlers := range map[string]map[string]chatcontrol.RuntimeActionHandler{
 			"slack":    slack.slackActionHandlers(projectID, slackActionContext{}, nil),
@@ -4062,12 +4261,26 @@ func TestChannelServiceListChannelsManagedX(t *testing.T) {
 			require.Equal(t, configured, result.X.Configured, name)
 			require.Equal(t, connected, result.X.Connected, name)
 			require.Equal(t, count, result.X.AuthorizedUserCount, name)
+			if configured {
+				require.Len(t, result.X.Accounts, 1)
+				account := result.X.Accounts[0]
+				require.Equal(t, grant.C.ID, account.ConnectionID)
+				require.Equal(t, connected, account.Enabled)
+				require.Equal(t, new(false), account.SendResponses)
+			} else {
+				require.Empty(t, result.X.Accounts)
+			}
 			require.NotContains(t, out, "refresh-11")
 		}
 	}
-	check(project.ID, true, true, 1)
-	check(other.ID, false, false, 0)
+	check(ctx, project.ID, true, true, 1)
+	check(ctx, other.ID, false, false, 0)
+	uid := discordTestMember(t, env, "x-reader")
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, uid, "editor"))
+	reader := models.WithPrincipal(t.Context(), models.Principal{UserID: uid, OrgID: models.DefaultOrgID})
+	check(reader, project.ID, true, true, 1)
 	_, err := x.Manage(ctx, project.ID, XManage{Operation: "disable", Connection: grant.C.ID, Revision: grant.C.Revision})
 	require.NoError(t, err)
-	check(project.ID, true, false, 1)
+	check(ctx, project.ID, true, false, 1)
+	check(reader, project.ID, true, false, 1)
 }

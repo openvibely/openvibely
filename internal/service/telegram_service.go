@@ -1559,7 +1559,7 @@ func (s *TelegramService) telegramActionHandlersForTask(projectID, callerTaskID 
 		TelegramAuthRepo:  telegramAuthCountStore(s.telegramAuthRepo),
 		EmailStatus:       s.emailStatus,
 		WebhookRepo:       s.webhookRepo,
-		ChannelTargets:    channelTargetsFromRouter(s.channelMessageRouter),
+		ChannelRouter:     s.channelMessageRouter,
 	}))
 	switchProject := func(ctx context.Context, project *models.Project) error {
 		if !s.checkAuthorization(userID, "", project.ID) {
@@ -2096,6 +2096,12 @@ func (s *TelegramService) sendMessage(ctx context.Context, chatID int64, text st
 }
 
 func (s *TelegramService) sendLegacyMessage(ctx context.Context, chatID int64, threadID int, text string) error {
+	_, _, err := s.sendLegacyChunks(ctx, chatID, threadID, text, 0)
+	return err
+}
+
+// Count accepted and total chunks after removing blank messages.
+func (s *TelegramService) sendLegacyChunks(ctx context.Context, chatID int64, threadID int, text string, start int) (int, int, error) {
 	send := func(msg, mode string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -2113,16 +2119,21 @@ func (s *TelegramService) sendLegacyMessage(ctx context.Context, chatID int64, t
 		_, err := s.sendConfig(config)
 		return err
 	}
-	for _, msg := range splitMessage(text, maxMessageLength) {
+	chunks := splitTelegramMessage(text)
+	if start < 0 || start > 0 && start >= len(chunks) {
+		return 0, len(chunks), channel.ErrUnavailable
+	}
+	for i := start; i < len(chunks); i++ {
+		msg := chunks[i]
 		err := send(escapeTelegramMarkdownV2(msg), "MarkdownV2")
 		if isTelegramFormattingRejection(err) {
 			err = send(msg, "")
 		}
 		if err != nil {
-			return err
+			return i, len(chunks), err
 		}
 	}
-	return nil
+	return len(chunks), len(chunks), nil
 }
 
 func (s *TelegramService) sendMessageToTarget(ctx context.Context, chatID int64, threadID int, text string) error {
@@ -2218,6 +2229,13 @@ func messagePrefix(text string, limit int) string {
 		limit--
 	}
 	return text[:limit]
+}
+
+// Telegram rejects whitespace-only messages. Keep spacing intact in all other chunks.
+func splitTelegramMessage(text string) []string {
+	return slices.DeleteFunc(splitMessage(text, maxMessageLength), func(chunk string) bool {
+		return strings.TrimSpace(chunk) == ""
+	})
 }
 
 // splitMessage prefers line breaks for Telegram and Discord.

@@ -86,6 +86,9 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 	default:
 		return inputMutationResult{}, statusErr(http.StatusBadRequest, "invalid input action")
 	}
+	if errors.Is(err, persistence.ErrProjectDenied) {
+		return inputMutationResult{}, statusErr(http.StatusForbidden, "You can only edit your own messages")
+	}
 	if errors.Is(err, persistence.ErrInputNotPending) {
 		return inputMutationResult{}, statusErr(http.StatusConflict, conflict)
 	}

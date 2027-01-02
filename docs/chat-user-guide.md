@@ -22,7 +22,7 @@ Chat embeds clickable task links inline as it creates work, so you can jump to a
 - Send follow-up instructions into individual task threads
 - Inspect task state, changes, agent output, and lifecycle events
 - Schedule work, manage alerts, save and operate repeatable Automation workflows, and coordinate across the whole project
-- Send outbound messages through saved Slack, Telegram, Discord, or Email channel targets
+- Send outbound messages to permitted recipients through Slack, Telegram, Discord, X or Email
 - Accept steering or queue new prompts while a response is already in progress
 - Answer structured clarification questions in place before Chat continues
 
@@ -109,17 +109,21 @@ In `Orchestrate` mode, Chat creates multiple task cards and can execute them imm
 
 In `Orchestrate` mode, Chat can save repeatable Automation workflows from maintained templates, descriptions, or reviewed Automation YAML, then run, pause, or resume saved Automations by ID or exact unambiguous name. Channel-origin Chat from Slack, Telegram, Discord, and Email uses the same project-scoped Automation save and lifecycle paths as web/API Chat; `Plan` mode can preview Automation designs but cannot save or operate them.
 
-In `Orchestrate` mode, Chat can use the `send_message` tool to send text through configured Slack, Telegram, Discord, or Email channels. Configure allowed destinations in `Channels` under `Outbound Message Targets` before asking Chat to send.
+In `Orchestrate` mode, Chat can use `send_message` to send text through configured connections. Review **Channels → Permissions → Actions** and **Outbound** before sending.
 
 Examples:
 
 ```text
 Email alice@example.com saying the deploy finished cleanly.
-Send "standup moved to 10" to slack:#ops.
-Message telegram:#alerts that the backup completed.
+Send "standup moved to 10" to slack:C0123ABC.
+Message telegram:-1001234567890:42 that the backup completed.
 ```
 
-By default, Chat may send only to saved outbound targets or each platform's saved home target. If you enable `Allow explicit unsaved targets`, Chat may send to direct platform IDs such as `slack:C123`, `telegram:-100123`, or `email:person@example.com` when the channel itself is configured. If the destination is ambiguous, Chat should list available targets first.
+Specify the destination ID or email address. If several accounts can reach it, specify the sending account too. Ask Chat to list available destinations and sending accounts if you are unsure. With **Allow all**, Chat can identify an account by name even when its access list is empty. You still need to provide the destination ID or address.
+
+For a task with a verified channel origin, you can also ask “Reply to the original conversation with the approved draft.” OpenVibely resolves the task's original account and destination, even if the most recent instruction came from somewhere else. This preserves email threading and channel threads or topics where applicable. If it can't verify the original route, it stops without guessing a recipient.
+
+An explicit reply uses **Send** permissions even when automatic replies are disabled. **Off** blocks the request, **Ask** sends the exact message and destination to Alerts for approval, and **Allow** permits delivery subject to recipient rules and any mandatory provider approvals. Drafting a reply in a manual follow-up doesn't send it.
 
 ## Chat History
 

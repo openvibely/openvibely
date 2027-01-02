@@ -16,8 +16,12 @@ var ErrReview = errors.New("channel action requires review in Alerts")
 var ErrEmailSenderDenied = fmt.Errorf("email sender denied: %w", ErrUnavailable)
 
 type Member struct {
-	ID    string `json:"id"`
-	RunAs string `json:"run_as,omitempty"`
+	// A GitHub numeric ID is meaningful only within the issuing server. This
+	// evidence comes from the adapter, never from a user-supplied endpoint.
+	GitHubID    int64  `json:"github_id,omitempty,string"`
+	GitHubScope string `json:"github_scope,omitempty"`
+	ID          string `json:"id"`
+	RunAs       string `json:"run_as,omitempty"`
 }
 
 // nil Members inherits. A non-nil empty slice is an explicit denial in list mode.
@@ -35,12 +39,17 @@ type Field struct {
 }
 type Effective struct {
 	Rule
-	InheritsMode  bool     `json:"inherits_mode"`
-	InheritsList  bool     `json:"inherits_list"`
-	Count         int      `json:"count"`
-	UnverifiedIDs []string `json:"unverified_ids,omitempty"`
+	DestinationNames map[string]string `json:"destination_names,omitempty"`
+	InheritsMode     bool              `json:"inherits_mode"`
+	InheritsList     bool              `json:"inherits_list"`
+	Count            int               `json:"count"`
+	UnverifiedIDs    []string          `json:"unverified_ids,omitempty"`
+	// A provider lookup cannot restore a sender with an invalid Run as mapping.
+	IneligibleSenderIDs []string `json:"-"`
 }
 type AccountPolicy struct {
+	XAccount   string               `json:"x_account,omitempty"` // Numeric OAuth subject for managed X connections.
+	Scope      string               `json:"-"`                   // Server-owned identity namespace of the connection.
 	ID         string               `json:"id"`
 	Name       string               `json:"name"`
 	Enabled    bool                 `json:"enabled"`
@@ -55,6 +64,8 @@ type FilterCounts struct {
 	CustomList int            `json:"custom_list"`
 }
 type Snapshot struct {
+	ReadOnlyRunAs   map[string]string       `json:"read_only_run_as,omitempty"`
+	OwnSendersOnly  bool                    `json:"own_senders_only,omitempty"`
 	DirectMembers   bool                    `json:"direct_members,omitempty"`
 	RequireRunAs    bool                    `json:"require_run_as,omitempty"`
 	CanEditDefaults bool                    `json:"can_edit_defaults"`
@@ -73,15 +84,18 @@ type Snapshot struct {
 	Changed         []string                `json:"changed_ids"`
 }
 type Edit struct {
-	RunAs   string   `json:"run_as,omitempty"`
-	IDs     []string `json:"ids"`
-	Field   string   `json:"field"`
-	Op      string   `json:"op"`
-	Mode    string   `json:"mode,omitempty"`
-	Members []Member `json:"members"`
-	Confirm bool     `json:"confirm,omitempty"`
+	Rebind     bool     `json:"rebind,omitempty"` // Reapply a previously checked identity without another provider lookup.
+	RefreshIDs []string `json:"refresh_ids,omitempty"`
+	RunAs      string   `json:"run_as,omitempty"`
+	IDs        []string `json:"ids"`
+	Field      string   `json:"field"`
+	Op         string   `json:"op"`
+	Mode       string   `json:"mode,omitempty"`
+	Members    []Member `json:"members"`
+	Confirm    bool     `json:"confirm,omitempty"`
 }
 type Changes struct {
+	Draft    string `json:"draft,omitempty"` // Identifies a permission editor, never proof of verification.
 	Provider string `json:"provider"`
 	Version  string `json:"version"`
 	Edits    []Edit `json:"edits"`
@@ -141,6 +155,9 @@ func Fields(provider string) map[string]Field {
 			}
 			f["outbound."+k] = Field{[]string{"list", "all"}, true}
 		}
+	}
+	if provider == "github" {
+		f["inbound.sender"] = Field{[]string{"off", "list", "all"}, true}
 	}
 	if provider == "telegram" {
 		f["inbound.user"] = Field{[]string{"off", "list", "all"}, true}
@@ -309,7 +326,10 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 	if (a.Operation == "reply" || a.Operation == "ack") && (o.Sender == "" || a.Kind != o.TargetKind || a.Target != o.Conversation || a.Thread != o.Parent) {
 		return ErrUnavailable
 	}
-	if a.Operation == "ingest" || o.Sender != "" {
+	// An explicit reply uses the task as an address. The store verifies the
+	// immutable route. The current sender needs outbound access, independent
+	// of the original inbound sender's Run as assignment.
+	if a.Operation == "ingest" || o.Sender != "" && !a.IsOriginalReply() {
 		kind, target := o.TargetKind, o.AdmissionTarget
 		if target == "" {
 			target = o.Conversation
@@ -363,7 +383,11 @@ func (d Document) Evaluate(a Action, verify func(string, Member) bool) error {
 				ask = true
 			}
 		}
-		if !gate("actions."+a.Operation, "") || !gate("outbound."+kind, destination) || kind == "user" && !gate("actions.dm", "") {
+		operation := a.Operation
+		if a.IsOriginalReply() {
+			operation = "send"
+		}
+		if !gate("actions."+operation, "") || !gate("outbound."+kind, destination) || kind == "user" && !gate("actions.dm", "") {
 			return ErrUnavailable
 		}
 	}
@@ -387,4 +411,20 @@ func WithBotProofs(ctx context.Context, proofs map[BotProof]bool) context.Contex
 func HasBotProof(ctx context.Context, p BotProof) bool {
 	v, _ := ctx.Value(proofKey{}).(map[BotProof]bool)
 	return v[p]
+}
+
+// GitHub sender lookups are scoped to the account revision validated before
+// the request. Never trust an ID supplied by the permission editor as proof.
+type GitHubLookup struct {
+	Connection, Login string
+	Revision          int64
+}
+type githubLookupsKey struct{}
+
+func WithGitHubLookups(ctx context.Context, lookups map[GitHubLookup]int64) context.Context {
+	return context.WithValue(ctx, githubLookupsKey{}, lookups)
+}
+func GitHubLookupID(ctx context.Context, key GitHubLookup) int64 {
+	lookups, _ := ctx.Value(githubLookupsKey{}).(map[GitHubLookup]int64)
+	return lookups[key]
 }

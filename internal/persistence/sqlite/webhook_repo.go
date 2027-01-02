@@ -57,7 +57,10 @@ func scanWebhookEndpoint(row interface{ Scan(dest ...any) error }) (*models.Webh
 	return &w, nil
 }
 
-const webhookColumns = `id, project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id`
+const webhookColumns = `id, coalesce(project_id,''), name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, created_at, updated_at,
+ coalesce((SELECT a.webhook_actor FROM channel_assignments a WHERE a.project_id=webhook_endpoints.project_id
+ AND a.connection_id='legacy:webhook:'||webhook_endpoints.id AND a.active),''),
+ git_auto_action, merge_target_branch, task_defaults, agent_definition_id`
 const webhookCardColumns = `id, project_id, name, enabled, path_token, default_priority, created_at, updated_at`
 
 func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) error {
@@ -101,16 +104,20 @@ func (r *WebhookRepo) Create(ctx context.Context, w *models.WebhookEndpoint) err
 			}
 		}
 		err := tx.QueryRowContext(ctx,
-			`INSERT INTO webhook_endpoints (project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, run_as_user_id, git_auto_action, merge_target_branch, task_defaults, agent_definition_id)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO webhook_endpoints (project_id, name, enabled, path_token, secret, system_instructions, title_template, prompt_template, default_priority, git_auto_action, merge_target_branch, task_defaults, agent_definition_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 RETURNING id, created_at, updated_at`,
 			w.ProjectID, w.Name, enabled, w.PathToken, w.Secret,
-			w.SystemInstructions, w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.RunAsUserID, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.AgentDefinitionID,
+			w.SystemInstructions, w.TitleTemplate, w.PromptTemplate, w.DefaultPriority, w.GitAutoAction, w.MergeTargetBranch, string(defaults), w.AgentDefinitionID,
 		).Scan(&w.ID, &w.CreatedAt, &w.UpdatedAt)
 		if err != nil {
 			return fmt.Errorf("creating webhook endpoint: %w", err)
 		}
 		if w.RunAsUserID != "" {
+			// The project endpoint insert trigger created this grant in the same transaction.
+			if err := channelChange(tx.ExecContext(ctx, `UPDATE channel_assignments SET webhook_actor=? WHERE project_id=? AND connection_id=? AND active`, w.RunAsUserID, w.ProjectID, "legacy:webhook:"+w.ID)); err != nil {
+				return err
+			}
 			return projectAudit(ctx, tx, w.ProjectID, w.RunAsUserID, "webhook.run_as", w.ID, `{}`)
 		}
 		return nil
@@ -142,8 +149,14 @@ func (r *WebhookRepo) GetByIDForProject(ctx context.Context, id, projectID strin
 }
 
 func (r *WebhookRepo) GetByPathToken(ctx context.Context, pathToken string) (*models.WebhookEndpoint, error) {
+	scope := managedProjectPredicate(ctx, "project_id")
+	if p, ok := models.PrincipalFromContext(ctx); ok {
+		if _, err := orgActor(ctx, r.db, p.UserID); err == nil {
+			scope = "(" + scope + " OR (project_id IS NULL AND channel_org=" + textLiteral(activeOrg(ctx)) + "))"
+		}
+	}
 	w, err := scanWebhookEndpoint(r.db.QueryRowContext(ctx,
-		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE `+managedProjectPredicate(ctx, "project_id")+` AND path_token = ?`, pathToken))
+		`SELECT `+webhookColumns+` FROM webhook_endpoints WHERE `+scope+` AND path_token = ?`, pathToken))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -198,9 +211,16 @@ func (r *WebhookRepo) ListCardsByProjectPage(ctx context.Context, projectID stri
 }
 
 func (r *WebhookRepo) ListCardsByProjectPageFiltered(ctx context.Context, projectID string, limit, offset int, filter persistence.WebhookCardFilter) ([]models.WebhookEndpoint, error) {
+	return r.listWebhookCards(ctx, projectID, limit, offset, filter, false)
+}
+func (r *WebhookRepo) listWebhookCards(ctx context.Context, projectID string, limit, offset int, filter persistence.WebhookCardFilter, global bool) ([]models.WebhookEndpoint, error) {
 	limit, offset = normalizeCardPageArgs(limit, offset)
 	query := `SELECT ` + webhookCardColumns + ` FROM webhook_endpoints WHERE ` + analyticsProjectPredicate(ctx, "project_id", projectID)
 	args := []any{projectID}
+	if global {
+		query = `SELECT id,coalesce(project_id,''),name,enabled,path_token,default_priority,created_at,updated_at FROM webhook_endpoints WHERE id IN (SELECT account FROM channel_connections WHERE provider='webhook' AND org_id=? AND legacy=0)`
+		args = []any{activeOrg(ctx)}
+	}
 	if search := strings.TrimSpace(filter.Search); search != "" {
 		query += ` AND INSTR(LOWER('webhook ' || COALESCE(name, '')), ?) > 0`
 		args = append(args, strings.ToLower(search))
@@ -351,7 +371,7 @@ func (r *WebhookRepo) SetTaskAgentAssignmentsInTx(ctx context.Context, tx persis
 	if err != nil {
 		return err
 	}
-	if err := requireTaskEdit(ctx, exec, taskID, false); err != nil {
+	if err := requireTaskEdit(ctx, exec, taskID); err != nil {
 		return err
 	}
 	if _, err := exec.ExecContext(ctx, `DELETE FROM task_agent_assignments WHERE task_id = ?`, taskID); err != nil {

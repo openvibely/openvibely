@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -113,8 +115,46 @@ func (r *ChannelMessageRouter) OpenBots(slack *SlackService, discord *DiscordSer
 func (r *ChannelMessageRouter) ManagedBots() bool {
 	return r != nil && r.native != nil && r.native.bots != nil
 }
+
+// ManagedBotExecution identifies the sender bound at admission. Legacy adapters
+// retain their own sender lookup even when managed installations are enabled.
+func (r *ChannelMessageRouter) ManagedBotExecution(ctx context.Context, execution, connection string) (channel.Origin, bool, error) {
+	if !r.ManagedBots() || connection == "" || strings.HasPrefix(connection, "legacy:") {
+		return channel.Origin{}, false, nil
+	}
+	if execution == "" {
+		return channel.Origin{}, false, channel.ErrUnavailable
+	}
+	o, managed, err := r.native.db.BotExecutionOrigin(ctx, execution)
+	if err != nil {
+		return channel.Origin{}, false, err
+	}
+	if o.ConnectionID != connection || o.Conversation == "" {
+		return channel.Origin{}, false, channel.ErrUnavailable
+	}
+	return o, managed, nil
+}
+
 func botLabel(c channel.Connection) []byte {
 	return []byte("bot/" + c.Provider + "/" + c.ID + "/" + c.Scope + "/" + c.Account)
+}
+func (n *NativeAccounts) sealBotSettings(c channel.Connection, values map[string]string) ([]byte, error) {
+	raw, err := json.Marshal(values)
+	if err != nil {
+		return nil, err
+	}
+	return n.vault.Seal(nil, nil, raw, botLabel(c)), nil
+}
+func (n *NativeAccounts) decryptBotSettings(c channel.Connection, sealed []byte) (map[string]string, error) {
+	if n.vault == nil {
+		return nil, channel.ErrUnavailable
+	}
+	raw, err := n.vault.Open(nil, nil, sealed, botLabel(c))
+	var values map[string]string
+	if err != nil || json.Unmarshal(raw, &values) != nil || values == nil {
+		return nil, channel.ErrTerminal
+	}
+	return values, nil
 }
 func (n *NativeAccounts) botConfig(ctx context.Context, c channel.Connection) (*botSettings, error) {
 	if n.vault == nil || n.bots[c.Provider] == nil {
@@ -129,9 +169,9 @@ func (n *NativeAccounts) botConfig(ctx context.Context, c channel.Connection) (*
 		if err != nil {
 			return nil, err
 		}
-		raw, err := n.vault.Open(nil, nil, b, botLabel(c))
-		if err != nil || json.Unmarshal(raw, &v) != nil || v == nil {
-			return nil, channel.ErrTerminal
+		v, err = n.decryptBotSettings(c, b)
+		if err != nil {
+			return nil, err
 		}
 	}
 	v["connection_id"] = c.ID
@@ -142,7 +182,8 @@ func (n *NativeAccounts) verifiedBot(ctx context.Context, c *channel.Connection,
 	if err != nil {
 		return nil, err
 	}
-	scope, id, err := bot.VerifyInstallation(ctx)
+	var profile channel.IdentityProfile
+	scope, id, err := bot.VerifyInstallation(channel.WithIdentityProfile(ctx, &profile))
 	if err != nil || id == "" || scope == "" || c.Account != "" && (scope != c.Scope || id != c.Account) {
 		bot.StopInstallation()
 		if err != nil {
@@ -151,6 +192,9 @@ func (n *NativeAccounts) verifiedBot(ctx context.Context, c *channel.Connection,
 		return nil, channel.ErrAuthentication
 	}
 	c.Scope, c.Account = scope, id
+	if name := strings.TrimSpace(profile.Username); name != "" {
+		c.BotUsername = name
+	}
 	return bot, nil
 }
 func (n *NativeAccounts) openBot(ctx context.Context, c channel.Connection) (channel.Runtime, error) {
@@ -159,9 +203,14 @@ func (n *NativeAccounts) openBot(ctx context.Context, c channel.Connection) (cha
 	if err != nil {
 		return nil, err
 	}
+	previous := c.BotUsername
 	bot, err := n.verifiedBot(ctx, &c, b)
 	if err != nil {
 		return nil, err
+	}
+	if c.BotUsername != previous {
+		// A label refresh must not block the connection or invalidate approvals.
+		_ = n.db.RefreshBotUsername(ctx, c)
 	}
 	return &botRuntime{bot, c, b, n.db, botFlag(b.values[c.Provider+"_send_responses"])}, nil
 }
@@ -227,13 +276,58 @@ func (b *botRuntime) DiscordDMRecipient(ctx context.Context, id string) (string,
 func (b *botRuntime) DiscordThreadParent(ctx context.Context, id string) (string, error) {
 	return b.botInstallation.(channel.DiscordThreadResolver).DiscordThreadParent(ctx, id)
 }
+
+var errBotMessageRejected = errors.New("bot message rejected by provider")
+
+// A timeout is ambiguous and a rate limit has its own retry path.
+func botPostRejected(status int) bool {
+	return status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
+}
+
+// Discord and Telegram previously marked an initial 4xx as blocked. Preserve
+// that retry policy without ever treating a partial message as unsent.
+func chunkedPostFailure(status, accepted, total int) error {
+	if accepted > 0 {
+		return partialBotDelivery{nextPart: accepted, totalParts: total, rejected: botPostRejected(status)}
+	}
+	if botPostRejected(status) {
+		return errors.Join(channel.ErrUnavailable, errBotMessageRejected)
+	}
+	if status >= 400 && status < 500 {
+		return channel.ErrUnavailable
+	}
+	return errors.New("bot delivery unconfirmed")
+}
+
+// A partial send must never match RetryAfter. Only an explicit throttle
+// supplies a delay and lets the queue resume instead of stopping.
+type partialBotDelivery struct {
+	nextPart, totalParts int
+	delay                time.Duration
+	rejected             bool
+}
+
+func (partialBotDelivery) Error() string { return "partial bot delivery" }
+
 func (b *botRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 	err := b.DeliverInstallation(ctx, a)
+	var partial partialBotDelivery
+	if errors.As(err, &partial) {
+		result := channel.Result{NextPart: partial.nextPart, TotalParts: partial.totalParts, RetryAfter: partial.delay}
+		if partial.rejected {
+			result.RejectedBy = a.Origin.Provider
+		}
+		return result
+	}
 	var retry channel.RetryAfter
 	if errors.As(err, &retry) {
 		return channel.Result{SafeToRetry: true, RetryAfter: retry.Delay}
 	}
-	return channel.Result{OK: err == nil, Blocked: errors.Is(err, channel.ErrUnavailable) || errors.Is(err, channel.ErrAuthentication)}
+	result := channel.Result{OK: err == nil, Blocked: errors.Is(err, channel.ErrUnavailable) || errors.Is(err, channel.ErrAuthentication)}
+	if errors.Is(err, errBotMessageRejected) {
+		result.RejectedBy = a.Origin.Provider
+	}
+	return result
 }
 
 type BotFields struct {
@@ -246,6 +340,31 @@ func botFlag(value string) bool { return !strings.EqualFold(strings.TrimSpace(va
 func botFields(c channel.Connection, v map[string]string) *BotFields {
 	return &BotFields{ScopeWarning: slackScopeWarning(v[slackSettingScopes], v[SlackSettingBotTokenSource]), Name: c.DisplayName, ClientID: v[SlackSettingClientID], Mode: v[SlackSettingBotTokenSource], Team: v[SlackSettingTeamName], Responses: botFlag(v[c.Provider+"_send_responses"]), Rich: botFlag(v[TelegramSettingRichMessagesV2]), HasToken: v[c.Provider+"_bot_token"] != "" || v[SlackSettingBotTokenOverride] != "", HasSecret: v[SlackSettingClientSecret] != "", HasApp: v[SlackSettingAppToken] != ""}
 }
+
+// The edit form submits defaults explicitly, even on older installations that
+// have no stored value for those settings.
+func effectiveBotSettings(provider string, values map[string]string) map[string]string {
+	settings := maps.Clone(values)
+	responses := provider + "_send_responses"
+	settings[responses] = strconv.FormatBool(botFlag(values[responses]))
+	if provider == "telegram" {
+		settings[TelegramSettingRichMessagesV2] = strconv.FormatBool(botFlag(values[TelegramSettingRichMessagesV2]))
+	}
+	if provider == "slack" {
+		if settings[SlackSettingBotTokenSource] == "" {
+			settings[SlackSettingBotTokenSource] = SlackBotTokenSourceOAuth
+		}
+		// The team ID identifies the workspace. Slack may return the same grant in any order.
+		delete(settings, SlackSettingTeamName)
+		scopes := slackScopes(settings[slackSettingScopes])
+		slices.Sort(scopes)
+		settings[slackSettingScopes] = strings.Join(slices.Compact(scopes), ",")
+	}
+	return settings
+}
+
+var ErrBotListVerification = errors.New("Connection enabled, but some access list entries could not be verified. Review Inbound and Outbound in Permissions.")
+
 func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c channel.Connection, op NativeChange) error {
 	n := r.native
 	b, err := n.botConfig(ctx, c)
@@ -253,6 +372,11 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		return err
 	}
 	v := b.values
+	originalName := c.DisplayName
+	if op.Operation == "save" && op.OriginalName != nil && strings.TrimSpace(op.Installation) != "" {
+		originalName = *op.OriginalName
+	}
+	resuming := !c.Enabled && op.Operation == "enable"
 	reconnect := c.Revision != 0 && !botFields(c, v).HasToken
 	var validate func(context.Context, string, string) error
 	switch op.Operation {
@@ -264,6 +388,12 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 			delete(v, key)
 		}
 	case "enable", "save", "test":
+		before := c
+		previousTeam := v[SlackSettingTeamName]
+		var original map[string]string
+		if op.Operation == "save" && c.Revision != 0 && !reconnect && !op.slackCallback && op.consent == nil {
+			original = effectiveBotSettings(c.Provider, v)
+		}
 		if op.Operation == "enable" || op.Operation == "save" && !botFields(c, v).HasToken {
 			c.Enabled = true
 		}
@@ -304,6 +434,25 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		}
 		bot, err := n.verifiedBot(ctx, &c, b)
 		if err != nil {
+			if manualConnectionTest(ctx) {
+				var retry channel.RetryAfter
+				switch {
+				case errors.As(err, &retry):
+					return retry
+				case errors.Is(err, ErrSlackAppScope):
+					return ErrSlackAppScope
+				case errors.Is(err, ErrSlackMissingScope):
+					return ErrSlackMissingScope
+				case errors.Is(err, channel.ErrAuthentication):
+					return channel.ErrAuthentication
+				case errors.Is(err, ErrConnectionTestNetwork), errors.Is(err, context.DeadlineExceeded):
+					return ErrConnectionTestNetwork
+				case errors.Is(err, channel.ErrConflict):
+					return channel.ErrConflict
+				default:
+					return ErrConnectionTestTemporary
+				}
+			}
 			return channel.ErrAuthentication
 		}
 		defer bot.StopInstallation()
@@ -320,16 +469,35 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 			c.DisplayName = c.Account
 		}
 		c.CredentialRef = "channel_bots"
+		// Unchanged forms and label-only edits preserve the approval revision
+		// unless SaveBotLabels detects a project assignment change.
+		if original != nil && maps.Equal(original, effectiveBotSettings(c.Provider, v)) {
+			// The workspace label lives inside the sealed Slack settings.
+			var sealed []byte
+			if c.Provider == "slack" && v[SlackSettingTeamName] != previousTeam {
+				sealed, err = n.sealBotSettings(c, v)
+				if err != nil {
+					return err
+				}
+			}
+			saved, err := n.db.SaveBotLabels(ctx, project, c, op.Assignment, originalName, sealed)
+			if err != nil {
+				return err
+			}
+			if saved {
+				labelsChanged := before.DisplayName != c.DisplayName || before.BotUsername != c.BotUsername
+				return r.finishUnchangedSave(ctx, c, labelsChanged)
+			}
+		}
 	default:
 		return channel.ErrUnavailable
 	}
-	raw, err := json.Marshal(v)
+	sealed, err := n.sealBotSettings(c, v)
 	if err != nil {
 		return err
 	}
-	sealed := n.vault.Seal(nil, nil, raw, botLabel(c))
 	// The sealed settings survive disconnect. Expose only credential presence
-	// to policy selection, preserving review metadata and connection identity.
+	// to policy selection, preserving unrelated connection metadata.
 	var metadata map[string]json.RawMessage
 	if json.Unmarshal([]byte(c.Config), &metadata) != nil || metadata == nil {
 		return channel.ErrUnavailable
@@ -344,26 +512,30 @@ func (r *ChannelMessageRouter) manageBot(ctx context.Context, project string, c 
 		return err
 	}
 	c.Config = string(config)
-	if validate != nil {
-		err = n.db.ReconnectBot(ctx, project, c, op.Assignment, sealed, validate)
-	} else {
-		err = n.db.SaveNative(ctx, project, c, op.Assignment, sealed, false)
-	}
-	if err != nil {
+	if err := n.db.SaveBot(ctx, project, c, op.Assignment, sealed, originalName, validate); err != nil {
 		return err
 	}
+	if !c.Enabled {
+		r.alerts.notifyConnectionAccess(ctx)
+	}
 	if n.mail != nil && n.mail.startAllowed() {
-		return r.ReloadConnections(ctx)
+		if err := r.ReloadConnections(ctx); err != nil {
+			return err
+		}
+	}
+	if resuming && r.verifyEnabledConnection(ctx, c.Provider, c.ID) != nil {
+		return ErrBotListVerification
 	}
 	return nil
 }
 
 // Validate outside the SQLite writer. The transaction checks the snapshot
 // version and installation revision before consuming the results.
-func (r *ChannelMessageRouter) validateBots(ctx context.Context, project string, changes []channel.Changes) (context.Context, error) {
+func (r *ChannelMessageRouter) validatePermissionMembers(ctx context.Context, project string, changes []channel.Changes, save, restoring bool) (context.Context, error) {
 	proofs := map[channel.BotProof]bool{}
 	for _, change := range changes {
-		if !channel.IsBot(change.Provider) || len(change.Edits) == 0 {
+		isX := change.Provider == "x" && r.xAccounts != nil
+		if len(change.Edits) == 0 || (!isX && (!r.ManagedBots() || !channel.IsBot(change.Provider))) {
 			continue
 		}
 		snaps, err := r.connections.Permissions(ctx, project, []channel.Changes{{Provider: change.Provider}}, false)
@@ -374,16 +546,44 @@ func (r *ChannelMessageRouter) validateBots(ctx context.Context, project string,
 		if s.Version != change.Version {
 			return ctx, channel.ErrConflict
 		}
-		all, err := r.connections.Desired(ctx)
+		known, err := r.knownMembers(ctx, project, s, change.Edits)
 		if err != nil {
 			return ctx, err
 		}
 		byID := map[string]channel.Connection{}
-		for _, c := range all {
-			byID[c.ID] = c
+		if !isX {
+			all, err := r.connections.Desired(ctx)
+			if err != nil {
+				return ctx, err
+			}
+			for _, c := range all {
+				byID[c.ID] = c
+			}
 		}
+		inherited := make([]bool, len(change.Edits))
 		for _, a := range s.Accounts {
 			var bot botInstallation
+			// Open the adapter lazily. Rebinding a known person only needs the
+			// current installation and grant revisions from the database.
+			validate := func(ctx context.Context, field, id string) error {
+				if bot == nil {
+					c := byID[a.ID]
+					b, err := r.native.botConfig(ctx, c)
+					if err != nil {
+						return err
+					}
+					bot, err = r.native.verifiedBot(ctx, &c, b)
+					if err != nil {
+						return err
+					}
+				}
+				return bot.ValidateMember(ctx, field, id)
+			}
+			defer func() {
+				if bot != nil {
+					bot.StopInstallation()
+				}
+			}()
 			// Replay list edits in save order. A reset may inherit a default
 			// changed earlier in this same request, or affect a later edit.
 			staged := channel.Document{"": {}, a.ID: {}}
@@ -391,70 +591,157 @@ func (r *ChannelMessageRouter) validateBots(ctx context.Context, project string,
 				staged[""][field] = v.Rule
 			}
 			for field, v := range a.Values {
-				if !v.InheritsList && s.Fields[field].List {
-					staged[a.ID][field] = channel.Rule{Members: append([]channel.Member{}, v.Members...)}
+				if !s.Fields[field].List {
+					continue
 				}
+				var own channel.Rule
+				if !v.InheritsList {
+					own.Members = append([]channel.Member{}, v.Members...)
+				}
+				if !v.InheritsMode {
+					own.Mode = v.Mode
+				}
+				staged[a.ID][field] = own
 			}
-			for _, e := range change.Edits {
+			failedUsers := map[string]bool{}
+			checkInbound := false
+			for i, e := range change.Edits {
 				f := s.Fields[e.Field]
-				if !f.List || e.Op == "mode" {
+				if !f.List || (e.Op == "mode" && !isX) {
 					continue
 				}
 				id := a.ID
 				before := staged.Resolve(a.ID, e.Field, f)
 				if slices.Contains(e.IDs, "") && s.CanEditDefaults {
 					id = ""
+					inherited[i] = inherited[i] || before.InheritsList
 				} else if !slices.Contains(e.IDs, a.ID) {
 					continue
 				}
 				if err := staged.Apply(id, e, f); err != nil {
 					return ctx, err
 				}
-				if e.Op == "remove" || (id == "" && !before.InheritsList) {
+				// Enabling a receiver or switching modes can activate an unchanged sender list.
+				if isX && (e.Field == "inbound.account" || e.Field == "inbound.sender") {
+					switch e.Op {
+					case "mode", "defaults":
+						checkInbound = checkInbound || id != "" || before.InheritsMode
+					case "add", "replace", "reset_list":
+						if e.Field == "inbound.account" && (id != "" || before.InheritsList) {
+							checkInbound = true
+						}
+					}
+				}
+				if e.Op == "mode" || e.Op == "remove" || (id == "" && !before.InheritsList) {
 					continue
 				}
 				members := e.Members
-				if e.Op == "reset_list" || e.Op == "defaults" {
+				reset := e.Op == "reset_list" || e.Op == "defaults"
+				if reset {
 					if before.InheritsList {
 						continue
 					}
 					members = staged.Resolve(a.ID, e.Field, f).Members
 				}
 				for _, m := range members {
-					if e.Op == "add" && slices.Contains(before.Members, m) && !slices.Contains(a.Values[e.Field].UnverifiedIDs, m.ID) {
+					if e.Op == "add" && slices.Contains(before.Members, m) && !slices.Contains(a.Values[e.Field].UnverifiedIDs, m.ID) && !slices.Contains(e.RefreshIDs, m.ID) {
 						continue
 					}
 					proof := channel.BotProof{Connection: a.ID, Field: e.Field, ID: m.ID, Revision: a.Revision}
 					if proofs[proof] {
 						continue
 					}
-					if bot == nil {
+					if err := ctx.Err(); err != nil {
+						return ctx, err
+					}
+					// A saved user can appear in multiple lists. Avoid repeating a
+					// failed identity lookup, especially for metered X requests.
+					user := channel.UserIdentityField(change.Provider, e.Field, m.ID)
+					if restoring && (user && failedUsers[m.ID] || slices.Contains(a.Values[e.Field].IneligibleSenderIDs, m.ID)) {
+						continue
+					}
+					var err error
+					if isX {
+						err = r.xAccounts.verifyPermissionMember(ctx, project, a, proof, save, proofs, known)
+					} else {
 						c := byID[a.ID]
 						if c.Revision != a.Revision {
 							return ctx, channel.ErrConflict
 						}
-						b, err := r.native.botConfig(ctx, c)
-						if err != nil {
+						var check destinationCheck
+						if !user && !restoring && validDestinationDraft(change.Draft) && !slices.Contains(e.RefreshIDs, m.ID) {
+							check = draftDestination(ctx, project, change, proof)
+							if r.native.destinations.valid(ctx, check) {
+								proofs[proof] = true
+								continue
+							}
+						}
+						if channel.VerifyBotMember(ctx, known, c, e.Field, m.ID, validate) != nil {
+							err = channel.ErrInvalidPolicy
+						} else {
+							proofs[proof] = true
+							// Reset has no Add step. Its first preview verifies the inherited destination.
+							if reset && !save && check.draft != "" {
+								r.native.destinations.record(ctx, []destinationCheck{check}, true)
+							}
+						}
+					}
+					if err != nil {
+						if !restoring || !errors.Is(err, channel.ErrInvalidPolicy) {
 							return ctx, err
 						}
-						bot, err = r.native.verifiedBot(ctx, &c, b)
-						if err != nil {
-							return ctx, channel.ErrInvalidPolicy
+						if user {
+							failedUsers[m.ID] = true
 						}
-						defer bot.StopInstallation()
 					}
-					if bot.ValidateMember(ctx, e.Field, m.ID) != nil {
-						return ctx, channel.ErrInvalidPolicy
-					}
-					proofs[proof] = true
 				}
+			}
+			// Automatic verification already includes the pending senders.
+			if checkInbound && !restoring {
+				receiver := staged.Resolve(a.ID, "inbound.account", s.Fields["inbound.account"])
+				senders := staged.Resolve(a.ID, "inbound.sender", s.Fields["inbound.sender"])
+				for _, e := range inheritedXChecks(a, receiver, senders) {
+					for _, m := range e.Members {
+						proof := channel.BotProof{Connection: a.ID, Field: e.Field, ID: m.ID, Revision: a.Revision}
+						if err := r.xAccounts.verifyPermissionMember(ctx, project, a, proof, save, proofs, known); err != nil {
+							return ctx, err
+						}
+					}
+				}
+			}
+		}
+		if !isX || !s.CanEditDefaults {
+			continue
+		}
+		// When every account overrides a default list, verify through one
+		// enabled account without granting that account a member proof.
+		for i, e := range change.Edits {
+			if inherited[i] || !slices.Equal(e.IDs, []string{""}) || len(e.Members) == 0 || (e.Op != "add" && e.Op != "replace") {
+				continue
+			}
+			switch e.Field {
+			case "inbound.sender", "outbound.user", "outbound.public":
+			default:
+				continue
+			}
+			idx := slices.IndexFunc(s.Accounts, func(a channel.AccountPolicy) bool { return a.Enabled && a.XAccount != "" })
+			if idx < 0 {
+				return ctx, fmt.Errorf("%w. Enable an X account to verify this list.", channel.ErrInvalidPolicy)
+			}
+			a := s.Accounts[idx]
+			for _, m := range e.Members {
+				proof := channel.BotProof{Field: e.Field, ID: m.ID, Revision: s.Revision}
+				accountProof := channel.BotProof{Connection: a.ID, Field: e.Field, ID: m.ID, Revision: a.Revision}
+				if !proofs[proof] && !proofs[accountProof] {
+					if err := r.xAccounts.validatePermissionUser(ctx, project, a, e.Field, m.ID, save, known); err != nil {
+						return ctx, err
+					}
+				}
+				proofs[proof] = true
 			}
 		}
 	}
 	return channel.WithBotProofs(ctx, proofs), nil
-}
-func HasBotAccounts(accounts []NativeAccount) bool {
-	return slices.ContainsFunc(accounts, func(a NativeAccount) bool { return a.Bot != nil })
 }
 
 var ErrSlackReadScopes = errors.New("Slack did not confirm the read scopes needed for Permissions. Check the Slack app’s bot scopes and reconnect.")

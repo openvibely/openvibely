@@ -7,11 +7,13 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
@@ -70,7 +72,88 @@ func runChannelPermissionsBrowser(t *testing.T, checks string) channel.Snapshot 
 	return snapshots[0]
 }
 
-func TestEmailPermissionSenderBrowser(t *testing.T) {
+func TestBrowserFunctional_GitHubPermissionSenderBrowser(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" || testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	var calls, bobID atomic.Int32
+	bobID.Store(456)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch req.URL.Path {
+		case "/users/alice":
+			fmt.Fprint(w, `{"login":"Alice","id":123}`)
+		case "/users/bob":
+			fmt.Fprintf(w, `{"login":"bob","id":%d}`, bobID.Load())
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	defer api.Close()
+	h, e, _, env := setupTestHandlerWithStores(t)
+	p := createProject(t, h, "Review")
+	actor := models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID}
+	ctx := models.WithPrincipal(t.Context(), actor)
+	db := env.ChannelConnections
+	router := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	router.ConfigureConnections(db, nil, db.Authorize)
+	router.SetProjectAuthorization(service.NewProjectAccessService(env.ProjectAccess), true)
+	gh := service.NewGitHubService(env.Settings, "", "", "", "")
+	gh.SetChannelMessageRouter(router)
+	router.OpenNative(nil, gh, "")
+	h.SetChannelMessageRouter(router)
+	c := channel.Connection{ID: "review", Provider: "github", OwnerKind: "user", OwnerID: actor.UserID, Scope: "github.com", Account: "pat:review", DisplayName: "Review", Enabled: true, Config: fmt.Sprintf(`{"API":%q,"Named":1}`, api.URL)}
+	require.NoError(t, env.GitHubChannels().SaveGitHubCredential(ctx, persistence.GitHubCredential{Connection: c, Secret: "synthetic"}))
+	require.NoError(t, db.Assign(ctx, p.ID, c.ID, true, true, 0))
+	checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
+ const add=async name=>{
+   q('.cp-popup input').value=name;click('Add');
+   await wait(()=>q('[aria-label="Remove @'+name+'"]') || q('.cp-popup [role=alert]'));
+   assert(!q('.cp-popup [role=alert]'),q('.cp-popup').textContent);
+   click('Done');await wait(()=>!root.inert);
+ };
+ click('Defaults');q('.cp-field').click();await add('alice');
+ q('.cp-field').click();await add('bob');
+ click('Save changes');await wait(()=>q('[data-save]').hidden);
+ `)
+	require.EqualValues(t, 2, calls.Load(), "one lookup per Add, none on Done or Save")
+	rows, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github"}}, false)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []channel.Member{{ID: "@alice", GitHubID: 123, GitHubScope: c.Scope}, {ID: "@bob", GitHubID: 456, GitHubScope: c.Scope}}, rows[0].Defaults["inbound.sender"].Members)
+
+	bobID.Store(789) // The login now belongs to a different GitHub account.
+	h.SetOrganizationService(service.NewOrganizationService(env.Organizations, "secret"))
+	router.SetProjectAuthorization(service.NewProjectAccessService(env.ProjectAccess), false)
+	router.OpenNative(nil, gh, "")
+	checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
+ const save=async()=>{await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden)};
+ click('Defaults');q('.cp-field').click();pick('Run as for @alice','local-owner');click('Access list');await save();
+ const recheck=async name=>{
+   q('.cp-field').click();const remove='[aria-label="Remove @'+name+'"]';q(remove).click();
+   q('.cp-popup input').value=name;click('Add');await wait(()=>q(remove));
+ };
+ click('Accounts');await recheck('alice');
+ assert(q('[aria-label="Run as for @alice"]').value==='local-owner','refresh lost Run as');
+ click('Done');await wait(()=>!root.inert);
+ assert(q('[data-save]').hidden,'unchanged refresh staged an account override');
+ await recheck('bob');click('Done');await wait(()=>!root.inert);
+ assert(q('.cp-field').getAttribute('aria-description').includes('List overridden'),'new GitHub ID should override Defaults');
+ click('Cancel');click('Defaults');q('.cp-field').click();q('[aria-label="Remove @bob"]').click();click('Done');await save();
+ click('Accounts');q('.cp-field').click();assert(!q('[aria-label="Remove @bob"]'),'account stopped inheriting Defaults');
+ pick('Run as for @alice','');click('Done');await wait(()=>!root.inert);
+ assert(q('.cp-field').getAttribute('aria-description').includes('List overridden'),'changed Run as should override Defaults');
+ `)
+	require.EqualValues(t, 4, calls.Load(), "one lookup per explicit refresh")
+	rows, err = db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github"}}, false)
+	require.NoError(t, err)
+	senders := rows[0].Accounts[0].Values["inbound.sender"]
+	require.True(t, senders.InheritsList)
+	require.Equal(t, []channel.Member{{ID: "@alice", GitHubID: 123, GitHubScope: c.Scope, RunAs: actor.UserID}}, senders.Members)
+}
+
+func TestBrowserFunctional_EmailPermissionSenderBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
@@ -118,8 +201,11 @@ func TestEmailPermissionSenderBrowser(t *testing.T) {
 
 func checkPermissionsBrowser(t *testing.T, chrome string, e http.Handler, actor models.Principal, project, checks string) {
 	t.Helper()
+	checkChannelEditorBrowser(t, chrome, e, actor, project, "/channels/permissions", checks)
+}
+func checkChannelEditorBrowser(t *testing.T, chrome string, e http.Handler, actor models.Principal, project, route, checks string) {
+	t.Helper()
 	ctx := context.Background()
-	const route = "/channels/permissions"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -129,12 +215,16 @@ func checkPermissionsBrowser(t *testing.T, chrome string, e http.Handler, actor 
 			fmt.Fprint(w, `<div id="browser-result"></div><script>if(sessionStorage.leave==='confirmed') document.querySelector('#browser-result').dataset.status='pass'</script>`)
 			return
 		}
-		if r.URL.Path != route {
+		if r.URL.Path == "/api/tasks/git-targets" {
+			e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), actor)))
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/channels/endpoints") && r.URL.Path != route && r.URL.Path != "/channels/permissions" && r.URL.Path != "/channels/access" && r.URL.Path != "/channels/x/accounts" {
 			http.NotFound(w, r)
 			return
 		}
 		r = r.WithContext(models.WithPrincipal(r.Context(), actor))
-		if r.Method == "POST" || r.URL.Query().Has("provider") {
+		if strings.HasPrefix(r.URL.Path, "/channels/endpoints") || r.Method == "POST" || r.URL.Path == "/channels/access" || r.URL.Query().Has("provider") {
 			e.ServeHTTP(w, r)
 			return
 		}
@@ -156,7 +246,7 @@ func checkPermissionsBrowser(t *testing.T, chrome string, e http.Handler, actor 
 
 }
 
-func TestChannelPermissionsBrowser(t *testing.T) {
+func TestBrowserFunctional_ChannelPermissionsBrowser(t *testing.T) {
 	snapshot := runChannelPermissionsBrowser(t, permissionBrowserChecks)
 	for _, a := range snapshot.Accounts {
 		v := a.Values["inbound.sender"]
@@ -286,7 +376,7 @@ const permissionBrowserEnd = `
  }catch(e){result.textContent=String(e.stack);}
 })();</script>`
 
-func TestChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
+func TestBrowserFunctional_ChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
 	for _, both := range []bool{false, true} {
 		t.Run(fmt.Sprintf("automation=%t", both), func(t *testing.T) {
 			runChannelPermissionsBrowser(t, fmt.Sprintf(`
@@ -324,7 +414,7 @@ func TestChannelPermissionsBrowserOrganizationChanged(t *testing.T) {
 	}
 }
 
-func TestChannelPermissionsBrowserFilteredBulk(t *testing.T) {
+func TestBrowserFunctional_ChannelPermissionsBrowserFilteredBulk(t *testing.T) {
 	snapshot := runChannelPermissionsBrowser(t, `
   q('.cp-check').click();pick('Operation','reset_list');await wait(()=>!root.inert);
   assert(q('[data-count]').textContent==='0 of 24','expected no matches');
@@ -365,12 +455,17 @@ func TestChannelPermissionsBrowserFilteredBulk(t *testing.T) {
 	}
 }
 
-func TestBotInstallationPermissionsBrowser(t *testing.T) {
+func TestBrowserFunctional_BotInstallationPermissionsBrowser(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("requires Chrome")
 	}
-	for _, provider := range []string{"slack", "discord", "telegram"} {
+	for _, bot := range []struct{ provider, sender, field, source string }{
+		{"slack", "U100", "inbound.channel", "C100"},
+		{"discord", "100", "inbound.channel", "123"},
+		{"telegram", "100", "inbound.chat", "-123"},
+	} {
+		provider, id, destination := bot.provider, bot.sender, bot.field
 		t.Run(provider, func(t *testing.T) {
 			h, e, _, env := setupTestHandlerWithStores(t)
 			p := createProject(t, h, "Studio")
@@ -378,21 +473,88 @@ func TestBotInstallationPermissionsBrowser(t *testing.T) {
 			ctx := models.WithPrincipal(t.Context(), actor)
 			db := env.ChannelConnections
 			router := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
-			router.ConfigureConnections(db, nil, db.Authorize)
+			manager := channel.NewManager(1, db)
+			defer manager.Shutdown(ctx)
+			router.ConfigureConnections(db, manager, db.Authorize)
+			h.SetOrganizationService(service.NewOrganizationService(env.Organizations, "secret"))
+			router.SetProjectAuthorization(service.NewProjectAccessService(env.ProjectAccess), false)
+			router.OpenNative(nil, nil, "")
+			router.OpenBots(nil, nil, nil)
 			h.SetChannelMessageRouter(router)
 			require.NoError(t, db.Save(ctx, channel.Connection{ID: "bot", DisplayName: "First", Provider: provider, Scope: "app", Account: "44", CredentialRef: "channel_bots", OwnerKind: "organization", OwnerID: actor.OrgID, Enabled: true}, 0))
 			require.NoError(t, db.Assign(ctx, p.ID, "bot", true, false, 0))
-			o, err := db.Resolve(ctx, p.ID, provider, "bot")
+			now := time.Now().Unix()
+			require.NoError(t, env.Organizations.CreateInvitation(ctx, actor.UserID, "invite", "invite-token", "admin", now+600))
+			_, err := env.Organizations.AcceptInvitation(ctx, "invite-token", now, models.Account{UserID: "sarah", Username: "sarah", PasswordHash: "fixture"}, "", "")
 			require.NoError(t, err)
-			id := "100"
-			if provider == "slack" {
-				id = "U100"
-			}
-			// Stand in for native lookup in this browser-only fixture. No global allowlist.
-			require.NoError(t, db.RecordMember(ctx, o, "inbound.sender", channel.Member{ID: id, RunAs: actor.UserID}, false))
+			// Only this identity is known. The fixture has no live credentials.
+			policy, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: provider}}, false)
+			require.NoError(t, err)
+			verified := channel.WithVerifiedIdentities(ctx, map[channel.IdentityKey]channel.IdentityProfile{channel.ExternalIdentity(provider, "app", id): {}})
+			proof := channel.BotProof{Connection: "bot", Revision: policy[0].Accounts[0].Revision, Field: destination, ID: bot.source}
+			verified = channel.WithBotProofs(verified, map[channel.BotProof]bool{proof: true})
+			channel.DestinationNames(verified)[proof] = "Engineering"
+			_, err = db.Permissions(verified, p.ID, []channel.Changes{{Provider: provider, Version: policy[0].Version, Edits: []channel.Edit{
+				{IDs: []string{"bot"}, Field: destination, Op: "replace", Members: []channel.Member{{ID: proof.ID}}},
+			}}}, true)
+			require.NoError(t, err)
+			base := strings.Split(permissionBrowserCommon, "click('Inbound');")[0]
+			checkChannelEditorBrowser(t, chrome, e, actor, p.ID, "/channels/routing", base+`
+ click('Add rule');click('First');
+ const source=q('.cp-popup select'), option=[...source.options].find(o=>o.value==='`+proof.ID+`');
+ assert(option?.textContent.includes('Engineering'), 'missing route source name');
+ source.value=option.value;source.dispatchEvent(new Event('change'));click('Done');
+ assert(root.querySelector('[data-table]').textContent.includes('Engineering'), 'missing rule label');
+ assert(JSON.parse(root.permissionDraftForCopy())[0].Routes.some(r=>r.Source===option.value),'route must use provider ID');`)
 			checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
- const id='`+id+`';Array.from(root.querySelectorAll('.cp-field')).find(b=>b.textContent.includes('Senders')).click();q('.cp-popup input').value=id;click('Add');
- pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!q('[data-save]').hidden);click('Save changes');await wait(()=>q('[data-save]').hidden);
+ const id='`+id+`',openSenders=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>b.textContent.includes('Senders')).click();
+ const add=val=>{q('.cp-popup input').value=val;click('Add');};
+ const added=()=>q('[aria-label="Run as for '+id+'"]');
+ const openDestination=()=>Array.from(root.querySelectorAll('.cp-field')).find(b=>JSON.parse(b.dataset.fieldId)[2]==='`+destination+`').click();
+ const finishEdit=async()=>{click('Done');await wait(()=>!q('[data-save]').hidden);};
+ const saveChanges=async()=>{click('Save changes');await wait(()=>q('[data-save]').hidden);};
+ // Reset starts a draft even if no destination has been added in this editor.
+ const fetchBeforeReset=window.fetch, drafts=[];
+ window.fetch=(url,options)=>{
+   if(options?.body) drafts.push(JSON.parse(options.body).changes[0].draft);
+   return fetchBeforeReset(url,options);
+ };
+ openDestination();assert(q('.cp-popup').textContent.includes('Engineering'), 'missing destination label');click('Reset list to default (0)');await wait(()=>!q('[data-save]').hidden);
+ await saveChanges();
+ assert(drafts.length===2 && drafts[0] && drafts[0]===drafts[1],'reset and Save must share a draft');
+ window.fetch=fetchBeforeReset;
+ click('Defaults');openDestination();add('invalid');await wait(()=>q('.cp-popup [role=alert]'));
+ assert(q('.cp-popup input').value==='invalid' && !q('[aria-label="Remove invalid"]'),'failed destination staged');
+ q('.cp-popup').hidePopover();openSenders();add('invalid');await wait(()=>q('.cp-popup [role=alert]'));
+ assert(q('.cp-popup input').value==='invalid' && q('[data-save]').hidden,'failed lookup lost the input or staged access');
+ add(id);await wait(added);assert(!q('.cp-popup [role=alert]'),'old lookup error');
+ pick('Run as for '+id,'local-owner');await finishEdit();click('Cancel');
+ openSenders();assert(!added(),'cancel retained the grant');add(id);await wait(added);
+ pick('Run as for '+id,'local-owner');await finishEdit();
+ await saveChanges();
+ click('Accounts');openSenders();assert(added()?.value==='local-owner','missing inherited sender');
+ pick('Run as for '+id,'sarah');assert(added().value==='sarah','missing second user');
+ pick('Run as for '+id,'local-owner');click('Done');await wait(()=>!root.inert);
+ assert(q('[data-save]').hidden,'reverted Run as staged an account override');
+ openSenders();pick('Run as for '+id,'sarah');await finishEdit();click('Cancel');
+ click('Defaults');openSenders();q('[aria-label="Remove '+id+'"]').click();await finishEdit();
+ await saveChanges();
+ click('Accounts');q('.cp-check').click();pick('Permission','inbound.sender');pick('Operation','add');click('Edit list');
+ add(id);await wait(added);pick('Run as for '+id,'local-owner');await finishEdit();click('Cancel');
+ openSenders();assert(!added(),'cancel retained bulk access');add(id);await wait(added);
+ pick('Run as for '+id,'local-owner');await finishEdit();await saveChanges();
+ openSenders();q('[aria-label="Remove '+id+'"]').click();add(id);
+ await wait(()=>q('.cp-popup [role=alert]'));
+ assert(added()?.value==='local-owner','failed explicit refresh lost the saved mapping');
+ // Simulate a successful live refresh. Done and Save must reuse the known ID.
+ const send=window.fetch;
+ window.fetch=async (url,options)=>{
+   if(options?.body && JSON.parse(options.body).verify_user?.refresh) return new Response('{"verified":true}');
+   return send(url,options);
+ };
+ q('[aria-label="Remove '+id+'"]').click();add(id);await wait(added);
+ assert(!q('.cp-popup [role=alert]') && added().value==='local-owner','refresh failed');
+ await finishEdit();await saveChanges();
  `)
 			rows, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: provider}}, false)
 			require.NoError(t, err)
@@ -403,4 +565,46 @@ func TestBotInstallationPermissionsBrowser(t *testing.T) {
 			require.Equal(t, []channel.Member{{ID: id, RunAs: actor.UserID}}, v.Members)
 		})
 	}
+}
+
+func TestBrowserComponent_ChannelHealthWarnings(t *testing.T) {
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" || testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	h, e, _, env := setupTestHandlerWithStores(t)
+	p := createProject(t, h, "Studio")
+	actor := models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID}
+	ctx := models.WithPrincipal(t.Context(), actor)
+	db := env.ChannelConnections
+	m := channel.NewManager(2, nil)
+	defer m.Shutdown(ctx)
+	m.Register("slack", func(_ context.Context, c channel.Connection) (channel.Runtime, error) {
+		if c.ID == "broken" {
+			return nil, channel.ErrAuthentication
+		}
+		return nil, channel.RetryAfter{Delay: time.Minute}
+	})
+	r := service.NewChannelMessageRouter(env.ChannelTargets, env.Settings)
+	r.ConfigureConnections(db, m, db.Authorize)
+	h.SetChannelMessageRouter(r)
+	for _, id := range []string{"broken", "limited"} {
+		c := channel.Connection{ID: id, Provider: "slack", DisplayName: id, Scope: "app", Account: id, CredentialRef: "ref", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Enabled: true}
+		require.NoError(t, db.Save(ctx, c, 0))
+		require.NoError(t, db.Assign(ctx, p.ID, id, true, false, 0))
+	}
+	require.NoError(t, r.ReloadConnections(ctx))
+	require.Eventually(t, func() bool {
+		return m.Status("broken", 0).State == "authentication_failed" && m.Status("limited", 0).RateLimited
+	}, time.Second, time.Millisecond*5)
+	base := strings.Split(permissionBrowserCommon, "click('Inbound');")[0] + `
+ const check=()=>{
+   const row=name=>[...root.querySelectorAll('.cp-row')].find(el=>el.querySelector('strong')?.textContent===name);
+   assert(row('broken')?.querySelector('.text-error')?.textContent==='Authentication failed','missing credential warning');
+   assert(row('limited')?.querySelector('.text-warning')?.textContent==='Rate limited','missing temporary warning');
+   assert(!row('broken').querySelector('.cp-field').disabled && q('[data-save]').hidden,'warning changed editability or draft');
+ };check();`
+	checkChannelEditorBrowser(t, chrome, e, actor, p.ID+"&view=access", "/channels/permissions", base)
+	checkPermissionsBrowser(t, chrome, e, actor, p.ID, base+`click('Inbound');check();click('Outbound');check();`)
+	checkChannelEditorBrowser(t, chrome, e, actor, p.ID, "/channels/routing", base)
 }

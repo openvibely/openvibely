@@ -42,7 +42,7 @@ func ValidateChannelThreadID(platform, kind, threadID string) error {
 	return nil
 }
 
-// ValidateAddress checks saved destinations, including those created before validation.
+// ValidateAddress checks a destination before delivery.
 func (t ChannelTarget) ValidateAddress() error {
 	if t.Platform == "telegram" {
 		if _, err := ParseTelegramChatID(t.TargetID); err != nil {
@@ -77,20 +77,42 @@ func ParseTelegramThreadID(threadID string) (int, error) {
 	return id, nil
 }
 
-// ChannelTarget is a saved outbound destination an agent may use with send_message.
+// ChannelSendingAccount identifies a sender even when no addresses are listed.
+type ChannelSendingAccount struct {
+	ConnectionWarning
+	BotUsername   string   `json:"bot_username,omitempty"`
+	ConnectionID  string   `json:"connection_id"`
+	Platform      string   `json:"platform"`
+	Name          string   `json:"name"`
+	AllowAllKinds []string `json:"allow_all_kinds"`
+}
+
+// ChannelTarget is an outbound destination on a project connection.
 type ChannelTarget struct {
-	ConnectionID   string    `json:"connection_id,omitempty"`
-	ID             string    `json:"id"`
-	ProjectID      string    `json:"project_id"`
-	Platform       string    `json:"platform"`
-	TargetKind     string    `json:"target_kind"`
-	Name           string    `json:"name,omitempty"`
-	TargetID       string    `json:"target_id"`
-	ThreadID       string    `json:"thread_id,omitempty"`
-	Home           bool      `json:"home"`
-	DefaultSubject string    `json:"default_subject,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	// Presentation only. Runtime health must never change a publication or approval snapshot.
+	Warning ConnectionWarning `json:"-"`
+
+	ConnectionID    string    `json:"connection_id,omitempty"`
+	ConnectionName  string    `json:"connection_name,omitempty"`
+	BotUsername     string    `json:"bot_username,omitempty"`
+	DestinationName string    `json:"destination_name,omitempty"`
+	ID              string    `json:"id"`
+	ProjectID       string    `json:"project_id"`
+	Platform        string    `json:"platform"`
+	TargetKind      string    `json:"target_kind"`
+	Name            string    `json:"name,omitempty"`
+	TargetID        string    `json:"target_id"`
+	ThreadID        string    `json:"thread_id,omitempty"`
+	Home            bool      `json:"home"`
+	DefaultSubject  string    `json:"default_subject,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+// ConnectionWarning is empty for healthy accounts. Only credential failures block selection.
+type ConnectionWarning struct {
+	Status      string `json:"connection_status,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
 }
 
 // ChannelMessageSend records one send_message attempt for auditability.

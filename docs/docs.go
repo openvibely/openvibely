@@ -1537,6 +1537,37 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugin-pages/{instanceId}/chat/thread/steering-access": {
+            "get": {
+                "tags": [
+                    "plugin-pages"
+                ],
+                "summary": "Check steering access for the active page conversation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Page instance ID",
+                        "name": "instanceId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.steeringAccess"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/handler.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugin-pages/{instanceId}/events": {
             "get": {
                 "description": "Server-sent events for page refreshes.",
@@ -2653,6 +2684,23 @@ const docTemplate = `{
                 },
                 "result": {
                     "type": "object"
+                }
+            }
+        },
+        "handler.steeringAccess": {
+            "type": "object",
+            "properties": {
+                "allowed": {
+                    "type": "boolean"
+                },
+                "execution_id": {
+                    "type": "string"
+                },
+                "queued_input_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

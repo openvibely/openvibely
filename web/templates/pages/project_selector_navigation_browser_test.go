@@ -6,9 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -20,7 +17,7 @@ import (
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestBrowserFunctional_SidebarProjectSelectorSearchAndSwitchInChrome(t *testing.T) {
+func TestBrowserComponent_SidebarProjectSelectorSearchAndSwitchInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	projects := []models.Project{
 		{ID: "default", Name: "Default", IsDefault: true},
@@ -66,10 +63,7 @@ func TestBrowserFunctional_SidebarProjectSelectorSearchAndSwitchInChrome(t *test
 	markup := scriptPattern.ReplaceAllString(sidebarHTML, "")
 
 	runner := `<script>
-window.addEventListener('DOMContentLoaded', function() {
-  function report(status, message) {
-    return fetch('/browser-result?status=' + encodeURIComponent(status) + '&message=' + encodeURIComponent(message || ''), {method: 'POST'});
-  }
+window.runSelectorChecks = function() {
   function fail(message) { throw new Error(message); }
   function key(target, value) {
     target.dispatchEvent(new KeyboardEvent('keydown', {key: value, bubbles: true, cancelable: true}));
@@ -88,7 +82,7 @@ window.addEventListener('DOMContentLoaded', function() {
   }
   function wait(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); }
   function closed(dialog) { return new Promise(function(resolve) { dialog.addEventListener('close', resolve, {once: true}); }); }
-  (async function() {
+  return (async function() {
     var root = document.querySelector('[data-project-selector]');
     var trigger = document.getElementById('project-selector-trigger');
     var dialog = document.getElementById('project-selector-dialog');
@@ -130,16 +124,20 @@ window.addEventListener('DOMContentLoaded', function() {
     if (trigger.hasAttribute('data-project-selector-caret') || trigger.classList.contains('bg-none')) fail('collapsed selector replaced the original select arrow');
     if (document.querySelectorAll('[data-project-selector-option]').length !== 29) fail('all identity-only project options are not rendered');
 
+    // Check left alignment with room to spare, then reopen at the production width.
+    dialog.style.width = trigger.getBoundingClientRect().width + 'px';
     trigger.focus();
     if (document.activeElement !== trigger) fail('project selector trigger could not receive focus: active=' + (document.activeElement && document.activeElement.outerHTML));
     key(trigger, 'Enter');
     if (!dialog.open) fail('Enter did not open the project selector');
+    if (Math.abs(dialog.getBoundingClientRect().left - trigger.getBoundingClientRect().left) > 2) fail('selector popup is not aligned underneath its trigger');
     if (document.activeElement !== search) fail('opening the selector did not focus search');
     if (document.querySelector('[data-selector-active]').getAttribute('aria-selected') !== 'true') fail('current project is not the initial keyboard selection');
     trigger.setAttribute('data-pointer-over', '');
     key(search, 'Enter');
     if (dialog.open || document.getElementById('project-selector').value !== 'default') fail('immediate Enter did not keep the current project');
     if (trigger.hasAttribute('data-pointer-over') || getComputedStyle(trigger).outlineStyle !== 'none') fail('project trigger retained its selection highlight');
+    dialog.style.width = '';
     key(trigger, 'Enter');
     var triggerRect = trigger.getBoundingClientRect();
     var dialogRect = dialog.getBoundingClientRect();
@@ -147,7 +145,8 @@ window.addEventListener('DOMContentLoaded', function() {
     var attachedBelow = Math.abs(dialogRect.top - (triggerRect.bottom + 4));
     var attachedAbove = Math.abs(dialogRect.bottom - (triggerRect.top - 4));
     if (Math.min(attachedBelow, attachedAbove) > 2) fail('selector popup is not attached to its trigger');
-    if (Math.abs(dialogRect.left - triggerRect.left) > 2) fail('selector popup is not aligned underneath its trigger');
+    var expectedLeft = Math.min(triggerRect.left, window.innerWidth - dialogRect.width - 8);
+    if (Math.abs(dialogRect.left - expectedLeft) > 2) fail('selector popup did not respect the viewport margin');
     if (visibleOptions().length !== 29) fail('initial project options are not all visible');
 
     if (!window.staleSearchableSelectorSignal || !window.staleSearchableSelectorSignal.aborted) fail('shared selector upgrade did not abort the stale controller');
@@ -308,14 +307,9 @@ window.addEventListener('DOMContentLoaded', function() {
     var directlyFiltered = Array.prototype.slice.call(document.querySelectorAll('[data-project-selector-option]')).filter(function(option) { return !option.hidden && !option.classList.contains('hidden'); });
     if (directlyFiltered.length !== 1 || directlyFiltered[0].dataset.projectId !== 'swarm-workspace') fail('project search depended on the delegated document listener instead of its direct shared-component input hook');
 
-    document.body.setAttribute('data-test-result', 'pass');
-    await report('pass', '');
-  })().catch(async function(error) {
-    document.body.setAttribute('data-test-result', 'fail');
-    document.body.setAttribute('data-test-error', String(error && error.stack || error));
-    await report('fail', String(error && error.stack || error));
-  });
-});
+    return 'pass';
+  })();
+};
 </script>`
 
 	var confirmation bytes.Buffer
@@ -332,14 +326,8 @@ window.addEventListener('DOMContentLoaded', function() {
 		`<script>(function(){var staleAbort=new AbortController();window.staleSearchableSelectorSignal=staleAbort.signal;window.openVibelySearchableSelectorInstalled=true;window.openVibelySearchableSelectorVersion=1;window.openVibelySearchableSelectorController={version:1,abort:staleAbort};window.staleSearchableSelectorEvents=0;document.addEventListener('input',function(event){if(event.target.matches&&event.target.matches('[data-searchable-selector-search]'))window.staleSearchableSelectorEvents++;},{signal:staleAbort.signal});window.openVibelyLive={live:function(project,task){window.sidebarSSERetargets=(window.sidebarSSERetargets||[]).concat([[project,task]]);return {command:{project_id:project,task_id:task},close:function(){}}}};window._tabVisibility={dispatchSSEEvent:function(){},registerSSE:function(){return {close:function(){}}},retargetSSE:function(name,url){window.sidebarSSERetargets=(window.sidebarSSERetargets||[]).concat([[name,url]])}};window.htmx={process:function(){},trigger:function(){},ajax:function(){return Promise.resolve();}};})();</script></head><body>` +
 		markup + `<script>(function(){var search=document.querySelector('[data-project-selector-search]');var legacy=document.createElement('button');legacy.type='button';legacy.setAttribute('data-project-selector-clear','');legacy.textContent='✕';search.parentElement.appendChild(legacy);})();</script>` + breadcrumbHTML + helpers.String() + selectorScripts.String() + confirmation.String() + runner + `</body></html>`
 
-	browserResult := make(chan string, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path == "/browser-result" {
-			browserResult <- r.URL.Query().Get("status") + ":" + r.URL.Query().Get("message")
-			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if r.URL.Path == "/ui/preferences" {
@@ -351,36 +339,13 @@ window.addEventListener('DOMContentLoaded', function() {
 	}))
 	defer server.Close()
 
-	stderrPath := filepath.Join(t.TempDir(), "sidebar-project-selector-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-
-	// --test-type suppresses the --no-sandbox warning infobar, which can appear mid-test and resize the viewport.
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--test-type", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=390,360",
-		server.URL+"/analytics?project_id=default",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome project selector fixture: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
-	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
+	runComposerFocusCDP(t, chrome, server.URL+"/analytics?project_id=default", "sidebar-project-selector", func(b *composerFocusCDP) {
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 360, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.waitFor("selector initialized", `String(document.readyState==='complete' && typeof window.runSelectorChecks==='function')`, "true")
+		b.evaluate(`window.runSelectorChecks().then(result=>window.selectorResult=result,error=>window.selectorResult=String(error.stack||error));'started'`)
+		b.waitForTimeout("selector navigation", `String(!!window.selectorResult)`, "true", 30*time.Second)
+		if got := b.evaluate(`window.selectorResult`); got != "pass" {
+			t.Fatal(got)
 		}
-		t.Fatalf("project selector browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	})
 }

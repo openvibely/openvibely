@@ -17,7 +17,7 @@ func (r *TaskRepo) SetModelEffort(ctx context.Context, taskID string, agent mode
 // control; an empty value resets only that control to the model default.
 func (r *TaskRepo) SetModelOverrides(ctx context.Context, taskID string, agent models.LLMConfig, effort, tier *string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if err := requireTaskEdit(ctx, tx, taskID, false); err != nil {
+		if err := requireTaskEdit(ctx, tx, taskID); err != nil {
 			return err
 		}
 		if err := requireTaskModelOrg(ctx, tx, taskID, agent.ID); err != nil {
@@ -50,7 +50,7 @@ const upsertTaskModelOverrides = `INSERT INTO task_model_overrides(task_id,agent
 func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier, choice string, preferences map[string]string, previous *models.TaskModelSnapshot) error {
 	changed := false
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if err := requireTaskEdit(ctx, tx, taskID, false); err != nil {
+		if err := requireTaskEdit(ctx, tx, taskID); err != nil {
 			return err
 		}
 		if agent != nil {

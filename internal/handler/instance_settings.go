@@ -10,6 +10,29 @@ import (
 	"github.com/openvibely/openvibely/internal/remoteid"
 )
 
+// settingsProjectID defaults a settings picker to the active project. A
+// repository tab must identify exactly one local copy offered by this page.
+func (h *Handler) settingsProjectID(c echo.Context, options []models.Project) string {
+	id := h.mutationProjectID(c)
+	if models.IsSharedProjectID(id) {
+		for _, group := range groupSharedProjects(h.repositoryProjects(c.Request().Context()), nil) {
+			if group.ID == id {
+				id = group.PageID()
+				break
+			}
+		}
+	}
+	if models.IsAggregateProject(id) {
+		return ""
+	}
+	for _, p := range options {
+		if p.ID == id {
+			return id
+		}
+	}
+	return ""
+}
+
 // instanceSettingsPath identifies server-wide controls. Project IDs on these
 // URLs are navigation state, never a destination for settings writes.
 func instanceSettingsPath(path string) bool {

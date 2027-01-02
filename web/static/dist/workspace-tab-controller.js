@@ -131,8 +131,6 @@
         function decorate() {
             if (rendering || options.deferRender?.()) return;
             rendering = true;
-            // On narrow web layouts the selector lives in the sidebar.
-            const anchor = options.add?.parentNode === list ? options.add : null;
             list.querySelectorAll('[data-workspace-wrapper]').forEach(node => node.remove());
             const state = model.snapshot();
             for (const tab of state.tabs) {
@@ -155,13 +153,13 @@
                     close.addEventListener('click', event => { event.stopPropagation(); closeTask(entry.id, task.task_id); });
                     wrapper.append(close);
                 }
-                wrapper.prepend(button); list.insertBefore(wrapper, anchor);
+                wrapper.prepend(button); list.append(wrapper);
             }
             for (const tab of state.tabs) {
                 const element = tab.kind === 'project'
                     ? Array.from(list.querySelectorAll('[data-project-tab]')).find(node => node.dataset.projectTab === tab.project_id)?.parentElement
                     : Array.from(list.querySelectorAll('[data-workspace-wrapper]')).find(node => node.dataset.workspaceWrapper === tab.id);
-                if (element) list.insertBefore(element, anchor);
+                if (element) list.append(element);
             }
             rendering = false;
             sync();
@@ -1009,7 +1007,7 @@
             action('Close tab', () => closeTask(entry.id, entry.kind === 'task' ? entry.tasks[0].task_id : undefined));
             menuController.open({x,y});
         }
-        menu.addEventListener('keydown',event=>{if (!['ArrowDown','ArrowUp'].includes(event.key)) return;event.preventDefault();const items=Array.from(menu.querySelectorAll('button'));items[(items.indexOf(document.activeElement)+(event.key==='ArrowDown'?1:items.length-1))%items.length].focus();});
+        menu.addEventListener('keydown',event=>{if (event.key==='Tab') { menuController.close(true); return; } if (!['ArrowDown','ArrowUp'].includes(event.key)) return;event.preventDefault();const items=Array.from(menu.querySelectorAll('button'));items[(items.indexOf(document.activeElement)+(event.key==='ArrowDown'?1:items.length-1))%items.length].focus();});
         window.addEventListener('resize',()=>menuController.close(false));
         list.addEventListener('scroll',()=>menuController.close(false));
         // A normal Settings return reloads the shell. A retained editor instead

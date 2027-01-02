@@ -7,7 +7,7 @@ import (
 
 // Diagnostics use the actual renderer and wall time in Chrome. Timing is reported,
 // not asserted: deterministic work counters catch regressions without CI jitter.
-func TestBrowserFunctional_RunningGrowthMeasurements(t *testing.T) {
+func TestBrowserPerformance_RunningGrowthMeasurements(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			report := runIncrementalChatBrowser(t, fmt.Sprintf(`
@@ -45,7 +45,7 @@ func TestBrowserFunctional_RunningGrowthMeasurements(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_RunningCheckpointEquivalence(t *testing.T) {
+func TestBrowserComponent_RunningCheckpointEquivalence(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			runIncrementalChatBrowser(t, fmt.Sprintf(`
@@ -78,7 +78,7 @@ func TestBrowserFunctional_RunningCheckpointEquivalence(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_RunningHydrationAndMaterialization(t *testing.T) {
+func TestBrowserPerformance_RunningHydrationAndMaterialization(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			runIncrementalChatBrowser(t, fmt.Sprintf(`
@@ -125,7 +125,7 @@ func TestBrowserFunctional_RunningHydrationAndMaterialization(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_RunningPartialControls(t *testing.T) {
+func TestBrowserComponent_RunningPartialControls(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.setAttribute('data-chat-transcript','');messages.setAttribute('data-transcript-hydrating','true');
  const pair=document.createElement('div');pair.dataset.execStatus='completed';messages.appendChild(pair);
@@ -159,7 +159,7 @@ func TestBrowserFunctional_RunningPartialControls(t *testing.T) {
 
 // A later closing backtick can make an apparent tool opener literal Markdown.
 // Never seal that opener into the pending-result ledger before it is stable.
-func TestBrowserFunctional_RunningCheckpointUnclosedCodeSpan(t *testing.T) {
+func TestBrowserComponent_RunningCheckpointUnclosedCodeSpan(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			runIncrementalChatBrowser(t, fmt.Sprintf(`
@@ -197,7 +197,7 @@ func TestBrowserFunctional_RunningCheckpointUnclosedCodeSpan(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_RunningFullRowUpdatesStayBounded(t *testing.T) {
+func TestBrowserPerformance_RunningFullRowUpdatesStayBounded(t *testing.T) {
 	report := runIncrementalChatBrowser(t, `
  document.documentElement.setAttribute('data-output-detail','full');
  const messages=document.getElementById('messages');messages.setAttribute('data-chat-transcript','');messages.style.width='640px';
@@ -264,7 +264,7 @@ func TestBrowserFunctional_RunningFullRowUpdatesStayBounded(t *testing.T) {
 	t.Log(string(report))
 }
 
-func TestBrowserFunctional_RunningProvisionalResultRollback(t *testing.T) {
+func TestBrowserComponent_RunningProvisionalResultRollback(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			runIncrementalChatBrowser(t, fmt.Sprintf(`
@@ -315,7 +315,7 @@ func TestBrowserFunctional_RunningProvisionalResultRollback(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_RunningInterruptedLateResult(t *testing.T) {
+func TestBrowserComponent_RunningInterruptedLateResult(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  document.documentElement.setAttribute('data-output-detail','full');
  const messages=document.getElementById('messages');messages.setAttribute('data-chat-transcript','');
@@ -346,7 +346,7 @@ func TestBrowserFunctional_RunningInterruptedLateResult(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_RunningCheckpointSourceStorage(t *testing.T) {
+func TestBrowserPerformance_RunningCheckpointSourceStorage(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.setAttribute('data-chat-transcript','');
  for(const mode of ['compact','full']){
@@ -378,7 +378,7 @@ func TestBrowserFunctional_RunningCheckpointSourceStorage(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_RunningWindowToolIdentity(t *testing.T) {
+func TestBrowserComponent_RunningWindowToolIdentity(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			report := runIncrementalChatBrowser(t, fmt.Sprintf(`
@@ -420,7 +420,7 @@ func TestBrowserFunctional_RunningWindowToolIdentity(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_RunningWindowThinkingIdentity(t *testing.T) {
+func TestBrowserComponent_RunningWindowThinkingIdentity(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			report := runIncrementalChatBrowser(t, fmt.Sprintf(`
@@ -453,7 +453,7 @@ func TestBrowserFunctional_RunningWindowThinkingIdentity(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_RunningWindowIndentedToolIdentity(t *testing.T) {
+func TestBrowserComponent_RunningWindowIndentedToolIdentity(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			report := runIncrementalChatBrowser(t, fmt.Sprintf(`

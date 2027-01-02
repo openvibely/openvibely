@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,19 +16,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
-	for _, page := range []string{"draft", "existing", "remote"} {
+func TestBrowserFunctional_SharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
+	for _, page := range []string{"draft", "existing", "remote", "archive", "schedule"} {
 		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
 	}
 }
 
-func TestSharedTabDeletedTaskOnReconnectInChrome(t *testing.T) {
+func TestBrowserFunctional_SharedTabDeletedTaskOnReconnectInChrome(t *testing.T) {
 	for _, page := range []string{"delete-local", "delete-remote", "delete-local-settings", "delete-remote-settings"} {
 		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
 	}
 }
 
-func TestSharedTabDeletedTaskOnReconcileInChrome(t *testing.T) {
+func TestBrowserFunctional_SharedTabDeletedTaskOnReconcileInChrome(t *testing.T) {
 	for _, page := range []string{"delete-local-loss", "delete-remote-loss", "delete-local-loss-settings", "delete-remote-loss-settings", "delete-remote-peer-loss", "delete-remote-peer-loss-settings"} {
 		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
 	}
@@ -87,6 +86,18 @@ func testSharedTabOffline(t *testing.T, page string) {
  const text=()=>document.getElementById('task-list-groups').textContent;
  const detail=location.pathname==='/tasks/new' ? null : document.getElementById('task-detail-content');
  const originalURL=location.href;
+ function checkProjectLinks(scope){
+   function check(link,path){
+     for(const attr of ['href','hx-get']){
+       const url=new URL(link.getAttribute(attr),location.href);
+       if(url.pathname!==path || url.searchParams.get('project_id')!==scope) throw Error('Expected '+path+' for '+scope+', got '+attr+'='+url);
+     }
+   }
+   for(const path of ['/tasks','/tasks/new','/tasks/archive','/schedule','/automations','/analytics']){
+     check(document.querySelector('a[data-nav-base="'+path+'"]'),path);
+   }
+   check(document.querySelector(detail?'#task-back-btn':'a[data-workspace-list-return]'),'/tasks');
+ }
  function checkOpenTask(){
    if(location.href!==originalURL || document.getElementById('task-detail-content')!==detail) throw Error('open task replaced');
    if(window._taskSSE?.command.task_id!==detail.dataset.taskId) throw Error('task subscription lost');
@@ -128,6 +139,7 @@ func testSharedTabOffline(t *testing.T, page string) {
    if(document.querySelector('[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced');
    if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
  }
+ if(!viewingRemote) checkProjectLinks('` + localProject.ID + `');
  await fetch('/box?offline=0',{method:'POST'});
  await wait(()=>text().includes('Remote shared task') && new URL(location.href).searchParams.get('project_id') === '` + sharedID + `',40000);
  await fetch('/box2?offline=0',{method:'POST'});
@@ -136,12 +148,63 @@ func testSharedTabOffline(t *testing.T, page string) {
    await wait(()=>document.getElementById('task-detail-content')?.dataset.taskId === detail.dataset.taskId && window._taskSSE?.command.task_id === detail.dataset.taskId,30000);
  } else {
    if(document.querySelector('[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced on reconnect');
+   checkProjectLinks('` + sharedID + `');
    if(detail) checkOpenTask();
    else if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
  }
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
  })();</script>`
+	if page == "schedule" {
+		runner = `<script>
+ window.addEventListener('load',async()=>{
+   const link=document.querySelector('#task-back-btn');
+   const rail=document.querySelector('a[data-nav-base="/schedule"]');
+   const report=body=>fetch('/browser-result',{method:'POST',body});
+   if(link.href!==rail.href || link.getAttribute('hx-get')!==rail.getAttribute('hx-get')){
+     const response=await fetch(link.href);
+     return report(response.status+' '+link.href+' expected '+rail.href);
+   }
+   link.click();
+   for(let i=0;i<160;i++){
+     if(document.querySelector('#schedule-content')?.dataset.projectId==='` + sharedID + `')return report('pass');
+     await new Promise(resolve=>setTimeout(resolve,50));
+   }
+   report('Schedule did not open from '+link.href);
+ });</script>`
+	}
+	if page == "archive" {
+		local := createTask(t, h, localProject.ID, "Stored local")
+		remote := createTask(t, owner, remoteProject.ID, "Stored remote")
+		require.NoError(t, h.taskSvc.ArchiveTask(ctx, local.ID))
+		require.NoError(t, owner.taskSvc.ArchiveTask(ctx, remote.ID))
+		require.NoError(t, owner.taskSvc.TrashTask(ctx, remoteTask.ID))
+		runner = `<script>(async()=>{
+ const wait=async fn=>{for(let i=0;i<800;i++){if(fn())return;await new Promise(r=>setTimeout(r,50))}throw Error('timeout '+fn)};
+ const shell=document.querySelector('[data-archive-shell]');
+ const q=selector=>shell.querySelector(selector);
+ const local=()=>q('tr[data-id="` + local.ID + `"]');
+ const remote=()=>q('tr[data-id="` + remoteid.ID(savedBoxID, remote.ID) + `"]');
+ const count=()=>q('[data-view=Trash] span').textContent;
+ try {
+   await wait(()=>window.openVibelyTasks?.sequence && remote() && count()==='1');
+   if(!remote().querySelector('[data-col=server] svg'))throw Error('missing machine icon');
+   const input=q('[data-kanban-search-input]');
+   input.value='Stored';input.dispatchEvent(new Event('input'));
+   local().querySelector('input').click();
+   await fetch('/box?offline=1',{method:'POST'});
+   await wait(()=>!remote() && count()==='0');
+   await fetch('/box2?offline=1',{method:'POST'});
+   await wait(()=>shell.dataset.archiveShell==='` + localProject.ID + `' && local()?.querySelector('a').href.includes(shell.dataset.archiveShell));
+   await fetch('/box?offline=0',{method:'POST'});
+   await wait(()=>shell.dataset.archiveShell==='` + sharedID + `' && remote() && count()==='1');
+   if(!shell.isConnected || !local().querySelector('input').checked || input.value!=='Stored')throw Error('lost view state');
+   q('[data-view=Trash]').click();
+   if(!q('tr[data-trashed-at]')?.textContent.includes('Remote shared task'))throw Error('missing remote trash');
+   await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href+' '+shell.innerText})}
+ })();</script>`
+	}
 	head := "<head>"
 	deleting := strings.HasPrefix(page, "delete-")
 	if deleting {
@@ -298,18 +361,21 @@ func testSharedTabOffline(t *testing.T, page string) {
 	}))
 	defer server.Close()
 	path := "/tasks/new?project_id="
-	if page == "remote" || strings.HasPrefix(page, "delete-remote") {
+	if page == "archive" {
+		path = "/tasks/archive?project_id="
+	} else if page == "schedule" {
+		path = "/tasks/" + remoteid.ID(savedBoxID, remoteTask.ID) + "?tab=chat&from=schedule&project_id="
+	} else if page == "remote" || strings.HasPrefix(page, "delete-remote") {
 		path = "/tasks/" + remoteid.ID(savedBoxID, remoteTask.ID) + "?from=tasks&project_id="
 	} else if page == "existing" || strings.HasPrefix(page, "delete-local") {
 		path = "/tasks/" + opened.ID + "?from=tasks&project_id="
 	}
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+path+url.QueryEscape(sharedID))
-	require.NoError(t, startHandlerBrowserProcess(t, cmd))
-	defer stopHandlerBrowserProcess(t, cmd)
-	select {
-	case outcome := <-result:
-		require.Equal(t, "pass", outcome)
-	case <-time.After(150 * time.Second):
-		t.Fatal("browser timed out")
-	}
+	withLivePage(t, liveBrowser, chrome, server.URL+path+url.QueryEscape(sharedID), func() {
+		select {
+		case outcome := <-result:
+			require.Equal(t, "pass", outcome)
+		case <-time.After(150 * time.Second):
+			t.Fatal("browser timed out")
+		}
+	})
 }

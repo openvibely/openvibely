@@ -17,6 +17,7 @@ import (
 
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
+	"github.com/openvibely/openvibely/web/templates/pages"
 	"github.com/openvibely/openvibely/web/templates/taskstate"
 )
 
@@ -24,6 +25,11 @@ import (
 // serialize the underlying model (it also contains private execution fields).
 // Fields excluded from JSON still participate in change detection.
 type liveTask struct {
+	ArchivedExact  string              `json:"archived_exact,omitempty"`
+	TrashedExact   string              `json:"trashed_exact,omitempty"`
+	ServerID       string              `json:"server_id,omitempty"`
+	ServerLabel    string              `json:"server_label,omitempty"`
+	ProjectHint    string              `json:"project_hint,omitempty"`
 	RestoredActive bool                `json:"restored_active,omitempty"`
 	Pinned         bool                `json:"pinned,omitempty"`
 	TrashedAt      int64               `json:"trashed_at,omitempty"`
@@ -167,13 +173,25 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 		}
 	}
 	names := map[string]string{}
+	hints := map[string]string{}
 	if len(tasks) > 0 && models.IsAggregateProject(scope) {
 		projects, err := h.workspaceProjectOptions(ctx, scope)
 		if err != nil {
 			return p, err
 		}
+		if scope == models.AllProjectsID {
+			for _, task := range tasks {
+				if task.Hidden() {
+					projects = h.allProjectOptions(ctx, projects, h.remoteServerGroups(ctx), true)
+					break
+				}
+			}
+		}
 		for _, project := range projects {
 			names[project.ID] = project.Name
+			if scope == models.AllProjectsID {
+				hints[project.ID] = pages.ArchivePathHint(project.RepoPath)
+			}
 		}
 	}
 	ctx = h.withTaskMachineContext(ctx)
@@ -239,9 +257,15 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 		v.Pinned = t.Pinned
 		if t.TrashedAt != nil {
 			v.TrashedAt = t.TrashedAt.Unix()
+			v.TrashedExact = t.TrashedAt.UTC().Format(time.RFC3339Nano)
 		}
 		if t.ArchivedAt != nil {
 			v.ArchivedAt = t.ArchivedAt.Unix()
+			v.ArchivedExact = t.ArchivedAt.UTC().Format(time.RFC3339Nano)
+		}
+		if t.Hidden() {
+			v.ServerID, v.ServerLabel = layout.TaskServerOption(ctx, t.ProjectID)
+			v.ProjectHint = hints[t.ProjectID]
 		}
 		if t.CompletedAt != nil {
 			v.Completed = t.CompletedAt.UnixMicro()

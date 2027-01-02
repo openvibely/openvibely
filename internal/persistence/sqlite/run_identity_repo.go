@@ -37,13 +37,12 @@ func (r *RunIdentityRepo) TaskUser(ctx context.Context, taskID string) (string, 
 	return userID, nil
 }
 
-func requireTaskRunRole(ctx context.Context, tx sqlExecutor, userID, projectID, createdVia string, manageRequired bool) error {
+func requireTaskRunRole(ctx context.Context, tx sqlExecutor, userID, projectID string) error {
 	role, err := projectRole(ctx, tx, userID, projectID)
 	if err != nil {
 		return err
 	}
-	manageRequired = manageRequired || createdVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(createdVia)
-	if role != "maintainer" && role != "owner" && (role != "editor" || manageRequired) {
+	if !canEditProject(role) {
 		return persistence.ErrProjectDenied
 	}
 	return nil
@@ -64,25 +63,28 @@ func (r *RunIdentityRepo) BindTask(ctx context.Context, taskID string) error {
 		if err := authorizeSlackTaskMutation(ctx, tx, taskID); err != nil {
 			return err
 		}
-		var projectID, createdVia string
-		var manageRequired bool
-		if err := tx.QueryRowContext(ctx, `SELECT project_id,created_via,((auto_merge OR git_auto_action IN ('merge','create_pr')) OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &createdVia, &manageRequired); err != nil {
+		var projectID string
+		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return persistence.ErrProjectDenied
 			}
 			return err
 		}
-		if err := requireTaskRunRole(ctx, tx, p.UserID, projectID, createdVia, manageRequired); err != nil {
+		if err := requireTaskRunRole(ctx, tx, p.UserID, projectID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO task_run_identities(task_id,user_id) VALUES(?,?) ON CONFLICT(task_id) DO UPDATE SET user_id=excluded.user_id,updated_at=datetime('now')`, taskID, p.UserID); err != nil {
-			return err
-		}
-		if err := saveSlackTaskProvenance(ctx, tx, taskID); err != nil {
-			return err
-		}
-		return projectAudit(ctx, tx, projectID, p.UserID, "task.run_as", taskID, `{}`)
+		return saveTaskRunIdentity(ctx, tx, projectID, taskID, p.UserID)
 	})
+}
+
+func saveTaskRunIdentity(ctx context.Context, tx sqlExecutor, projectID, taskID, userID string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO task_run_identities(task_id,user_id) VALUES(?,?) ON CONFLICT(task_id) DO UPDATE SET user_id=excluded.user_id,updated_at=datetime('now')`, taskID, userID); err != nil {
+		return err
+	}
+	if err := saveSlackTaskProvenance(ctx, tx, taskID); err != nil {
+		return err
+	}
+	return projectAudit(ctx, tx, projectID, userID, "task.run_as", taskID, `{}`)
 }
 
 func (r *RunIdentityRepo) ScheduleUser(ctx context.Context, scheduleID string) (string, error) {
@@ -120,6 +122,29 @@ func (r *RunIdentityRepo) RequireChannelTaskProvenance(ctx context.Context, task
 	if err != nil {
 		return err
 	}
+	if check, ok := persistence.FollowupCheckFromContext(ctx); ok {
+		managed, err := managedChannelTask(ctx, r.db, taskID)
+		if err != nil {
+			return err
+		}
+		if managed {
+			if actor, ok := models.PrincipalFromContext(ctx); !ok || actor.UserID == "" {
+				return persistence.ErrProjectDenied
+			}
+			if check.AllowWeb {
+				web := check.ExecutionID == "" // preclaim, followed by transactional input authorization
+				if !web {
+					web, err = savedWebFollowup(ctx, r.db, taskID, check.ExecutionID)
+				}
+				if err != nil || web {
+					return err
+				}
+			}
+			if bound, err := r.managedFollowup(ctx, taskID, check); err != nil || bound {
+				return err
+			}
+		}
+	}
 	if channel.IsBot(origin) {
 		o, err := readChannelOrigin(ctx, r.db, "task", taskID)
 		if err != nil {
@@ -149,6 +174,60 @@ func (r *RunIdentityRepo) RequireChannelTaskProvenance(ctx context.Context, task
 	return requireDiscordTaskProvenance(ctx, r.db, taskID, userID)
 }
 
+// Only a managed turn on this task can use its own sender. Initial runs and
+// legacy messages still require the original task binding. The queue claim
+// and CheckExecutionGoal revalidate live permissions before execution.
+func (r *RunIdentityRepo) managedFollowup(ctx context.Context, taskID string, check persistence.FollowupCheck) (bool, error) {
+	kind, id := "execution", check.ExecutionID
+	if id == "" {
+		kind, id = "input", check.InputID
+	}
+	if id == "" {
+		return false, nil
+	}
+	o, err := readChannelOrigin(ctx, r.db, kind, id)
+	if err != nil || o.ConnectionID == "" {
+		return false, err
+	}
+	ref := managedOriginRef(o)
+	if ref == "" || o.Assignment <= 0 || o.Sender == "" {
+		return false, nil
+	}
+	actor, _ := models.PrincipalFromContext(ctx)
+	if o.Principal != actor.UserID {
+		return false, persistence.ErrProjectDenied
+	}
+	// Check the resource that supplied the origin, never a different input or run.
+	var bound bool
+	if kind == "execution" {
+		err = r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executions e
+   JOIN execution_run_identities r ON r.execution_id=e.id JOIN tasks t ON t.id=e.task_id
+   WHERE e.id=? AND e.task_id=? AND t.project_id=? AND e.is_followup=1 AND r.goal_continuation=0 AND r.user_id=?)`,
+			id, taskID, o.Project, o.Principal).Scan(&bound)
+	} else {
+		err = r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE id=? AND task_id=? AND project_id=?
+   AND scope='task_thread' AND input_status='pending' AND input_mode='queued' AND author_user_id=? AND channel_connection_id=?
+   AND (source=? OR (source='web' AND retry_source_execution_id<>'')))`,
+			id, taskID, o.Project, o.Principal, o.ConnectionID, o.Provider).Scan(&bound)
+	}
+	if err != nil || !bound {
+		return false, err
+	}
+	var managed bool
+	err = r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND provider=? AND legacy=0 AND credential_ref=?)`, o.ConnectionID, o.Provider, ref).Scan(&managed)
+	if err != nil || !managed {
+		return false, err
+	}
+	switch o.Provider {
+	case models.TaskOriginEmail:
+		return true, requireEmailDelegation(ctx, r.db, o)
+	case models.TaskOriginX:
+		return true, requireXDelegation(ctx, r.db, o)
+	default:
+		return true, requireBotDelegation(ctx, r.db, o)
+	}
+}
+
 func (r *RunIdentityRepo) CheckExecutionGoal(ctx context.Context, executionID, taskID string) error {
 	return checkExecutionGoal(ctx, r.db, executionID, taskID)
 }
@@ -173,6 +252,10 @@ func checkExecutionGoal(ctx context.Context, tx sqlExecutor, executionID, taskID
 		return err
 	} else if channel.IsBot(o.Provider) && o.Assignment != 0 && o.Sender != "" && managedBotOrigin(ctx, tx, o) {
 		if err := requireBotDelegation(ctx, tx, o); err != nil {
+			return err
+		}
+	} else if o.Provider == models.TaskOriginX && o.Assignment != 0 && o.Sender != "" {
+		if err := requireXDelegation(ctx, tx, o); err != nil {
 			return err
 		}
 	} else if o.EmailVerified {
@@ -255,11 +338,8 @@ func (r *RunIdentityRepo) FinishRevoked(ctx context.Context, task, execution str
 
 func requireEmailDelegation(ctx context.Context, q sqlExecutor, o channel.Origin) error {
 	actor, ok := models.PrincipalFromContext(ctx)
-	if !ok || o.Provider != "email" || !o.EmailVerified || o.Assignment == 0 || o.Principal != actor.UserID || o.Sender == "" {
+	if !ok || actor.UserID == "" || o.Provider != "email" || !o.EmailVerified || o.Assignment == 0 || o.Principal != actor.UserID || o.Sender == "" {
 		return persistence.ErrProjectDenied
 	}
-	if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: "email", Target: o.Sender}); err != nil {
-		return persistence.ErrProjectDenied
-	}
-	return nil
+	return requireInboundAccess(ctx, q, o, "email", o.Sender)
 }

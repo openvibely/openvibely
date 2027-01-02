@@ -411,97 +411,85 @@ func inspectorSummaryContent(title, timing string, context *string, readOnly boo
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		{
-			templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
-			templ_7745c5c3_Buffer := templ.GetBuffer()
-			var templ_7745c5c3_ElementScripts []templ.ComponentScript
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<span class=\"")
+		if context == nil {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<ov-task-title class=\"block text-sm font-semibold truncate\" data-summary-title>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var19 = []any{"block text-sm font-semibold", templ.KV("truncate", context == nil)}
-			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var19...)
+			var templ_7745c5c3_Var19 string
+			templ_7745c5c3_Var19, templ_7745c5c3_Err = templ.JoinStringErrs(title)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 98, Col: 89}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var19))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "</ov-task-title> ")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+		} else {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "<span class=\"block text-sm font-semibold\" data-summary-title>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var20 string
-			templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var19).String()).Resolve(ctx)
+			templ_7745c5c3_Var20, templ_7745c5c3_Err = templ.JoinStringErrs(title)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 1, Col: 0}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 100, Col: 71}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "\" data-summary-title")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var20))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templ.RenderScriptItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_ElementScripts...)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "</span> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteTo(templ_7745c5c3_ElementWriter)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, ">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "<span class=\"block text-sm opacity-60 mt-1\" data-summary-timing>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var21 string
-		templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(title)
+		templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(timing)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 97, Col: 112}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 102, Col: 74}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var21))
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "</span> <span class=\"block text-sm opacity-60 mt-1\" data-summary-timing>")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var22 string
-		templ_7745c5c3_Var22, templ_7745c5c3_Err = templ.JoinStringErrs(timing)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 98, Col: 74}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var22))
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "</span> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "</span> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if context != nil {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "<span class=\"block text-sm opacity-60 mt-1\" data-summary-context>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "<span class=\"block text-sm opacity-60 mt-1\" data-summary-context>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var23 string
-			templ_7745c5c3_Var23, templ_7745c5c3_Err = templ.JoinStringErrs(*context)
+			var templ_7745c5c3_Var22 string
+			templ_7745c5c3_Var22, templ_7745c5c3_Err = templ.JoinStringErrs(*context)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 100, Col: 78}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 104, Col: 78}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var23))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var22))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "</span>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "</span>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "</span> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "</span> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if !readOnly {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "<span class=\"inspector-chevron\" aria-hidden=\"true\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "<span class=\"inspector-chevron\" aria-hidden=\"true\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -509,7 +497,7 @@ func inspectorSummaryContent(title, timing string, context *string, readOnly boo
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "</span>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "</span>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -534,7 +522,7 @@ func InspectorDialog(id, title string, attributes ...templ.Attributes) templ.Com
 			}()
 		}
 		ctx = templ.InitializeContext(ctx)
-		templ_7745c5c3_Var24 := templ.GetChildren(ctx)
+		templ_7745c5c3_Var23 := templ.GetChildren(ctx)
 		ctx = templ.ClearChildren(ctx)
 		attrs := templ.Attributes{}
 		if len(attributes) > 0 {
@@ -544,33 +532,33 @@ func InspectorDialog(id, title string, attributes ...templ.Attributes) templ.Com
 			templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 			templ_7745c5c3_Buffer := templ.GetBuffer()
 			var templ_7745c5c3_ElementScripts []templ.ComponentScript
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "<dialog id=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "<dialog id=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var24 string
+			templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 114, Col: 16}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "\" class=\"modal\" aria-labelledby=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var25 string
-			templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
+			templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id + "-title").Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 110, Col: 16}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 114, Col: 64}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "\" class=\"modal\" aria-labelledby=\"")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var26 string
-			templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id + "-title").Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 110, Col: 64}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -588,41 +576,41 @@ func InspectorDialog(id, title string, attributes ...templ.Attributes) templ.Com
 			}
 			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "><div class=\"modal-box\"><button data-tooltip-disabled type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" aria-label=\"Close editor\" onclick=\"this.closest('dialog').close()\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M6 18L18 6M6 6l12 12\"></path></svg></button><h3 id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "><div class=\"modal-box\"><button data-tooltip-disabled type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" aria-label=\"Close editor\" onclick=\"this.closest('dialog').close()\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M6 18L18 6M6 6l12 12\"></path></svg></button><h3 id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var26 string
+		templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id + "-title").Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 117, Col: 25}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "\" class=\"font-semibold text-lg mb-4 pr-10\" data-editor-title>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var27 string
-		templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id + "-title").Resolve(ctx)
+		templ_7745c5c3_Var27, templ_7745c5c3_Err = templ.JoinStringErrs(title)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 113, Col: 25}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 117, Col: 94}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "\" class=\"font-semibold text-lg mb-4 pr-10\" data-editor-title>")
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var27))
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var28 string
-		templ_7745c5c3_Var28, templ_7745c5c3_Err = templ.JoinStringErrs(title)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 113, Col: 94}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var28))
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "</h3>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "</h3>")
+		templ_7745c5c3_Err = templ_7745c5c3_Var23.Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templ_7745c5c3_Var24.Render(ctx, templ_7745c5c3_Buffer)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "</div><form method=\"dialog\" class=\"modal-backdrop\"><button type=\"submit\" aria-label=\"Dismiss editor\">close</button></form></dialog>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "</div><form method=\"dialog\" class=\"modal-backdrop\"><button type=\"submit\" aria-label=\"Dismiss editor\">close</button></form></dialog>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -646,7 +634,7 @@ func InspectorPicker(id string, actions ...templ.Component) templ.Component {
 			}()
 		}
 		ctx = templ.InitializeContext(ctx)
-		templ_7745c5c3_Var29 := templ.GetChildren(ctx)
+		templ_7745c5c3_Var28 := templ.GetChildren(ctx)
 		ctx = templ.ClearChildren(ctx)
 		templ_7745c5c3_Err = templateui.MenuStyles().Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
@@ -660,20 +648,20 @@ func InspectorPicker(id string, actions ...templ.Component) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "<div id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "<div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var30 string
-		templ_7745c5c3_Var30, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
+		var templ_7745c5c3_Var29 string
+		templ_7745c5c3_Var29, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 124, Col: 13}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/inspector_controls.templ`, Line: 128, Col: 13}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var30)
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var29)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "\" popover=\"manual\" role=\"dialog\" aria-label=\"Choose property\" class=\"inspector-picker ov-menu p-0\"><div class=\"ov-menu-search\"><input type=\"search\" aria-label=\"Search options\" placeholder=\"Search…\"></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "\" popover=\"manual\" role=\"dialog\" aria-label=\"Choose property\" class=\"inspector-picker ov-menu p-0\"><div class=\"ov-menu-search\"><input type=\"search\" aria-label=\"Search options\" placeholder=\"Search…\"></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -683,15 +671,15 @@ func InspectorPicker(id string, actions ...templ.Component) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "<div class=\"ov-menu-list ov-menu-scroll\" style=\"max-height:240px\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "<div class=\"ov-menu-list ov-menu-scroll\" style=\"max-height:240px\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templ_7745c5c3_Var29.Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = templ_7745c5c3_Var28.Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "<p data-picker-empty role=\"status\" class=\"px-3 py-2 opacity-60\" hidden>No matches</p></div><p data-property-error role=\"alert\" class=\"text-error text-sm\"></p></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "<p data-picker-empty role=\"status\" class=\"px-3 py-2 opacity-60\" hidden>No matches</p></div><p data-property-error role=\"alert\" class=\"text-error text-sm\"></p></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -718,7 +706,7 @@ func InspectorPickerScript() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Var32 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_Var31 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
 			if !templ_7745c5c3_IsBuffer {
@@ -730,13 +718,13 @@ func InspectorPickerScript() templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "<script>\n window.createInspectorPicker = window.createInspectorPicker || function(root, picker, isBusy, available) {\n  var current=null, active=null, abort=new AbortController();\n  var nativePopover=typeof picker.showPopover==='function', search=picker.querySelector('input');\n  function on(el,name,fn){el.addEventListener(name,fn,{signal:abort.signal});}\n  function isOpen(){return nativePopover?picker.matches(':popover-open'):picker.hasAttribute('data-openvibely-picker-open');}\n  function hide(){if(nativePopover && isOpen())picker.hidePopover();picker.removeAttribute('data-openvibely-picker-open');}\n  function returnFocus(row){if(!row||!row.isConnected)return;row.setAttribute('data-picker-return-focus','');row.focus({preventScroll:true});row.addEventListener('blur',function(){row.removeAttribute('data-picker-return-focus');},{once:true});}\n  // Groups share a picker. Filter only open groups, including previously hidden matches.\n  function options(){return picker.querySelectorAll('[data-options]:not([hidden]) button[data-value]');}\n  function highlight(option){\n   if(active===option && (!option || option.hasAttribute('data-active'))) return;\n   if(active) active.removeAttribute('data-active');\n   active=option;\n   if(active) active.setAttribute('data-active','');\n  }\n  if(!nativePopover)picker.removeAttribute('popover');\n  // Own vertical wheel scrolling for top-layer pickers, including WebKit.\n  var list=picker.querySelector('.ov-menu-scroll');\n  var empty=list.querySelector('[data-picker-empty]');\n  var ui=window.ovMenuController.searchable({search,list,options,empty});\n  list.addEventListener('wheel',function(e){\n   if(e.ctrlKey||e.metaKey||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;\n   var unit=e.deltaMode===1?16:e.deltaMode===2?list.clientHeight:1;\n   list.scrollTop+=e.deltaY*unit;\n   e.preventDefault();\n  },{passive:false,signal:abort.signal});\n  var menus=new WeakMap();\n  function menu(row){var controller=menus.get(row);if(!controller){controller=window.ovMenuController.create({trigger:row,panels:[picker],contains:function(target){var tagRow=row.closest('.task-tag-row');return !!(tagRow&&tagRow.contains(target)&&!target.closest('[data-remove-tag]'));},isOpen:function(){return current===row&&isOpen();},open:function(){show(row);},close:hide,restoreFocus:returnFocus});menus.set(row,controller);}return controller;}\n  function open(row){menu(row).toggle();}\n  function close(){if(current)menu(current).close(false);}\n  function place(row){var anchor=row.closest('.inspector-property-row')||row,isRow=anchor.classList.contains('inspector-property-row'),r=anchor.getBoundingClientRect();picker.style.width=row.hasAttribute('data-picker-match-width')?r.width+'px':isRow?Math.max(280,Math.round(r.width))+'px':'';var end=row.dataset.pickerAlign==='end',auto=row.dataset.pickerAlign==='auto',gap=end||auto?6:isRow?4:0;var left=end?r.right-picker.offsetWidth:r.left;var top=(end||auto||isRow)&&r.bottom+gap+picker.offsetHeight>innerHeight-12&&r.top-gap-picker.offsetHeight>=12?r.top-gap-picker.offsetHeight:r.bottom+gap;picker.style.left=Math.max(12,Math.min(left,innerWidth-picker.offsetWidth-12))+'px';picker.style.top=Math.max(12,Math.min(top,innerHeight-picker.offsetHeight-12))+'px';}\n  var sizeObserver=new ResizeObserver(function(){if(isOpen()&&current)place(current);});\n  sizeObserver.observe(picker);\n  abort.signal.addEventListener('abort',function(){sizeObserver.disconnect();},{once:true});\n  on(window,'resize',function(){if(isOpen()&&current)place(current);});\n  var scroller=root.closest('#main-content');if(scroller)on(scroller,'scroll',function(){if(current?.dataset.pickerAlign==='end')close();});\n  var optionsState='ready';\n  function setOptionsState(state){\n   optionsState=state;\n   if(state==='ready') syncOptions(true);\n  }\n  function filter(){\n   const items=ui.filter(undefined,available);\n   const query=search.value.trim();\n   // Loading indicators and retry actions already explain an empty list.\n   if(!empty.hidden && (!query || optionsState==='loading' || optionsState==='failed' || list.querySelector('[data-tag-loading]:not([hidden]), button:not([data-value]):not([hidden])'))) empty.hidden=true;\n   const exact=document.activeElement===search && window.ovMenuController.exactOption(items,query);\n   if(optionsState==='missing') highlight(null);\n   else if(exact) highlight(exact);\n   else if(!items.includes(active)){\n    const saved=!query && items.find(option=>option.dataset.value===current.dataset.value);\n    highlight(saved || (picker.hasAttribute('data-picker-no-default-highlight')?null:items[0]));\n   }\n  }\n  function syncOptions(verifySaved){\n   // Search can hide a saved option that still exists in the loaded list.\n   let found=false;\n   for(const option of options()){\n    if(option.closest('.ov-menu-create-row')) continue;\n    const selected=option.dataset.value===current.dataset.value;\n    if(selected) found=true;\n    option.setAttribute('aria-pressed',String(selected));\n   }\n   if(verifySaved && current.dataset.value && !found){\n    optionsState='missing';\n    if(current.dataset.detailProperty==='merge_target_branch') window.showToast?.('Saved branch “'+current.dataset.value+'” no longer exists.', 'error');\n   }\n   if(document.activeElement===search && !search.value.trim()) highlight(null);\n   filter();\n  }\n  function refresh(render,{verifySaved=true}={}){\n   ui.refresh(()=>{\n    render();\n    // Relabeling existing choices must not mark an in-flight list as loaded.\n    if(verifySaved) optionsState='ready';\n    syncOptions(verifySaved);\n   });\n  }\n  function show(row){\n   optionsState='ready'; current=row; highlight(null);\n   picker.querySelector('[data-property-error]').textContent='';\n   if(nativePopover) picker.showPopover();\n   else picker.setAttribute('data-openvibely-picker-open','true');\n   ui.open({reset:true});\n   syncOptions();\n   place(row);\n  }\n  on(search,'input',filter);\n  // Pointer hover is CSS-only; it must not change the keyboard/search choice.\n  on(picker,'focusin',function(e){if(e.target.matches('button[data-value]'))highlight(e.target);});\n  on(picker, 'keydown', function(e) {\n   // Require explicit focus when the saved selection cannot be verified.\n   if(e.key==='Enter' && !e.isComposing && e.keyCode!==229){\n    const needsFocus=optionsState!=='ready' || (!active && picker.hasAttribute('data-picker-no-default-highlight'));\n    if(optionsState==='loading' || (e.target===search && needsFocus)){\n     e.preventDefault();\n     return;\n    }\n   }\n   if(!isBusy?.()) ui.keydown(e,{current:e.target===search?active:e.target});\n  });\n  function dispose(){hide();highlight(null);abort.abort();}\n  on(root,'htmx:beforeCleanupElement',function(e){if(e.target===root)dispose();});\n  return {open:open,close:close,isOpen:isOpen,filter,refresh,setOptionsState:setOptionsState,returnFocus:returnFocus,searchPattern:window.ovMenuController.searchPattern,dispose:dispose};\n };\n </script>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "<script>\n window.createInspectorPicker = window.createInspectorPicker || function(root, picker, isBusy, available) {\n  var current=null, active=null, abort=new AbortController();\n  var nativePopover=typeof picker.showPopover==='function', search=picker.querySelector('input');\n  function on(el,name,fn){el.addEventListener(name,fn,{signal:abort.signal});}\n  function isOpen(){return nativePopover?picker.matches(':popover-open'):picker.hasAttribute('data-openvibely-picker-open');}\n  function hide(){if(nativePopover && isOpen())picker.hidePopover();picker.removeAttribute('data-openvibely-picker-open');}\n  function returnFocus(row){if(!row||!row.isConnected)return;row.setAttribute('data-picker-return-focus','');row.focus({preventScroll:true});row.addEventListener('blur',function(){row.removeAttribute('data-picker-return-focus');},{once:true});}\n  // Groups share a picker. Filter only open groups, including previously hidden matches.\n  function options(){return picker.querySelectorAll('[data-options]:not([hidden]) button[data-value]');}\n  function highlight(option){\n   if(active===option && (!option || option.hasAttribute('data-active'))) return;\n   if(active) active.removeAttribute('data-active');\n   active=option;\n   if(active) active.setAttribute('data-active','');\n  }\n  if(!nativePopover)picker.removeAttribute('popover');\n  // Own vertical wheel scrolling for top-layer pickers, including WebKit.\n  var list=picker.querySelector('.ov-menu-scroll');\n  var empty=list.querySelector('[data-picker-empty]');\n  var ui=window.ovMenuController.searchable({search,list,options,empty});\n  list.addEventListener('wheel',function(e){\n   if(e.ctrlKey||e.metaKey||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;\n   var unit=e.deltaMode===1?16:e.deltaMode===2?list.clientHeight:1;\n   list.scrollTop+=e.deltaY*unit;\n   e.preventDefault();\n  },{passive:false,signal:abort.signal});\n  var menus=new WeakMap();\n  function menu(row){var controller=menus.get(row);if(!controller){controller=window.ovMenuController.create({trigger:row,panels:[picker],contains:function(target){var tagRow=row.closest('.task-tag-row');return !!(tagRow&&tagRow.contains(target)&&!target.closest('[data-remove-tag]'));},isOpen:function(){return current===row&&isOpen();},open:function(){show(row);},close:hide,restoreFocus:returnFocus});menus.set(row,controller);}return controller;}\n  function open(row){menu(row).toggle();}\n  function close(){if(current)menu(current).close(false);}\n  function place(row){var anchor=row.closest('.inspector-property-row')||row,isRow=anchor.classList.contains('inspector-property-row'),r=anchor.getBoundingClientRect();picker.style.width=row.hasAttribute('data-picker-match-width')?r.width+'px':isRow?Math.max(280,Math.round(r.width))+'px':'';var end=row.dataset.pickerAlign==='end',auto=row.dataset.pickerAlign==='auto',gap=end||auto?6:isRow?4:0;var left=end?r.right-picker.offsetWidth:r.left;var top=(end||auto||isRow)&&r.bottom+gap+picker.offsetHeight>innerHeight-12&&r.top-gap-picker.offsetHeight>=12?r.top-gap-picker.offsetHeight:r.bottom+gap;picker.style.left=Math.max(12,Math.min(left,innerWidth-picker.offsetWidth-12))+'px';picker.style.top=Math.max(12,Math.min(top,innerHeight-picker.offsetHeight-12))+'px';}\n  var sizeObserver=new ResizeObserver(function(){if(isOpen()&&current)place(current);});\n  sizeObserver.observe(picker);\n  abort.signal.addEventListener('abort',function(){sizeObserver.disconnect();},{once:true});\n  on(window,'resize',function(){if(isOpen()&&current)place(current);});\n  var scroller=root.closest('#main-content');if(scroller)on(scroller,'scroll',function(){if(current?.dataset.pickerAlign==='end')close();});\n  var optionsState='ready';\n  function setOptionsState(state){\n   optionsState=state;\n   if(state==='ready') syncOptions(true);\n  }\n  function filter(){\n   const items=ui.filter(undefined,available);\n   const query=search.value.trim();\n   // Loading indicators and retry actions already explain an empty list.\n   if(!empty.hidden && (!query || optionsState==='loading' || optionsState==='failed' || list.querySelector('[data-tag-loading]:not([hidden]), button:not([data-value]):not([hidden])'))) empty.hidden=true;\n   const exact=document.activeElement===search && window.ovMenuController.exactOption(items,query);\n   if(optionsState==='missing') highlight(null);\n   else if(exact) highlight(exact);\n   else if(!items.includes(active)){\n    const saved=!query && items.find(option=>option.dataset.value===current.dataset.value);\n    highlight(saved || (picker.hasAttribute('data-picker-no-default-highlight')?null:items[0]));\n   }\n  }\n  function syncOptions(verifySaved){\n   // Search can hide a saved option that still exists in the loaded list.\n   let found=false;\n   for(const option of options()){\n    if(option.closest('.ov-menu-create-row')) continue;\n    const selected=option.dataset.value===current.dataset.value;\n    if(selected) found=true;\n    option.setAttribute('aria-pressed',String(selected));\n   }\n   if(verifySaved && current.dataset.value && !found){\n    optionsState='missing';\n    if(current.dataset.detailProperty==='merge_target_branch') window.showToast?.('Saved branch “'+current.dataset.value+'” no longer exists.', 'error');\n   }\n   if(document.activeElement===search && !search.value.trim()) highlight(null);\n   filter();\n  }\n  function refresh(render,{verifySaved=true}={}){\n   ui.refresh(()=>{\n    render();\n    // Relabeling existing choices must not mark an in-flight list as loaded.\n    if(verifySaved) optionsState='ready';\n    syncOptions(verifySaved);\n   });\n  }\n  function show(row){\n   optionsState='ready'; current=row; highlight(null);\n   picker.querySelector('[data-property-error]').textContent='';\n   if(nativePopover) picker.showPopover();\n   else picker.setAttribute('data-openvibely-picker-open','true');\n   ui.open({reset:true});\n   syncOptions();\n   place(row);\n  }\n  on(search,'input',filter);\n  // Pointer hover is CSS-only; it must not change the keyboard/search choice.\n  on(picker,'focusin',function(e){if(e.target.matches('button[data-value]'))highlight(e.target);});\n  on(picker, 'keydown', function(e) {\n   // Require explicit focus when the saved selection cannot be verified.\n   if(e.key==='Enter' && !e.isComposing && e.keyCode!==229){\n    const needsFocus=optionsState!=='ready' || (!active && picker.hasAttribute('data-picker-no-default-highlight'));\n    if(optionsState==='loading' || (e.target===search && needsFocus)){\n     e.preventDefault();\n     return;\n    }\n   }\n   if(!isBusy?.()) ui.keydown(e,{current:e.target===search?active:e.target});\n  });\n  function dispose(){hide();highlight(null);abort.abort();}\n  on(root,'htmx:beforeCleanupElement',function(e){if(e.target===root)dispose();});\n  return {open:open,close:close,isOpen:isOpen,filter,refresh,setOptionsState:setOptionsState,returnFocus:returnFocus,searchPattern:window.ovMenuController.searchPattern,dispose:dispose};\n };\n </script>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = inspectorPickerScriptOnce.Once().Render(templ.WithChildren(ctx, templ_7745c5c3_Var32), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = inspectorPickerScriptOnce.Once().Render(templ.WithChildren(ctx, templ_7745c5c3_Var31), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

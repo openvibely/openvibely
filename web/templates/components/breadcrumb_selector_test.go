@@ -3,21 +3,16 @@ package components
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 )
@@ -81,7 +76,7 @@ func TestBreadcrumbSelectorRendersAccessibleBoundedDialog(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_BreadcrumbSelectorKeyboardFocusAndContainmentInChrome(t *testing.T) {
+func TestBrowserComponent_BreadcrumbSelectorKeyboardFocusAndContainmentInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	var selector bytes.Buffer
 	if err := BreadcrumbSelector(models.BreadcrumbSelector{ID: "browser-selector", Kind: "Task", CurrentID: "one", CurrentName: "Current", SearchURL: "/results"}).Render(context.Background(), &selector); err != nil {
@@ -157,7 +152,7 @@ func TestBrowserFunctional_BreadcrumbSelectorKeyboardFocusAndContainmentInChrome
 	runHeadlessChromeFixture(t, chrome, server.URL+"/", "breadcrumb selector keyboard", 900, 20*time.Second)
 }
 
-func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInChrome(t *testing.T) {
+func TestBrowserComponent_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	var selector bytes.Buffer
 	if err := BreadcrumbSelector(models.BreadcrumbSelector{ID: "live-selector", Kind: "Task", CreateURL: "/tasks/new", CreateLabel: "Create New Task", CurrentID: "one", CurrentName: "Current", SearchURL: "/results"}).Render(context.Background(), &selector); err != nil {
@@ -272,7 +267,7 @@ func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInCh
 	runHeadlessChromeFixture(t, chrome, server.URL+"/", "breadcrumb selector stable SSE results", 8000, 20*time.Second)
 }
 
-func TestBrowserFunctional_BreadcrumbSelectorLongTitleClampsInsideNarrowViewportInChrome(t *testing.T) {
+func TestBrowserComponent_BreadcrumbSelectorLongTitleClampsInsideNarrowViewportInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	var selector bytes.Buffer
 	if err := BreadcrumbSelector(models.BreadcrumbSelector{
@@ -321,152 +316,41 @@ func TestBrowserFunctional_BreadcrumbSelectorLongTitleClampsInsideNarrowViewport
 
 func runHeadlessChromeCDPFixture(t *testing.T, chrome, targetURL, name string, width, height int, timeout time.Duration) {
 	t.Helper()
-	debugListener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve Chrome debugging port: %v", err)
-	}
-	debugPort := debugListener.Addr().(*net.TCPAddr).Port
-	_ = debugListener.Close()
+	withComponentPage(t, &componentBrowser, chrome, timeout, func(call func(string, any, any) bool, stderrPath string) {
+		call("Emulation.setDeviceMetricsOverride", map[string]any{
+			"width": width, "height": height, "deviceScaleFactor": 1, "mobile": true,
+		}, nil)
+		call("Page.navigate", map[string]any{"url": targetURL}, nil)
 
-	stderrPath := filepath.Join(t.TempDir(), "breadcrumb-mobile.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--no-first-run", "--no-default-browser-check",
-		fmt.Sprintf("--remote-debugging-port=%d", debugPort),
-		"about:blank",
-	)
-	cmd.Stderr = stderrFile
-	configureTestBrowserProcess(cmd)
-	if err := startTestBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome %s fixture: %v", name, err)
-	}
-	defer stopTestBrowserProcess(cmd)
-
-	type debugTarget struct {
-		Type                 string `json:"type"`
-		URL                  string `json:"url"`
-		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
-	}
-	var target debugTarget
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		resp, requestErr := http.Get(fmt.Sprintf("http://127.0.0.1:%d/json/list", debugPort))
-		if requestErr == nil {
-			var targets []debugTarget
-			decodeErr := json.NewDecoder(resp.Body).Decode(&targets)
-			_ = resp.Body.Close()
-			if decodeErr == nil {
-				for _, candidate := range targets {
-					if candidate.Type == "page" && candidate.URL == "about:blank" && candidate.WebSocketDebuggerURL != "" {
-						target = candidate
-						break
-					}
-				}
-			}
-		}
-		if target.WebSocketDebuggerURL != "" {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if target.WebSocketDebuggerURL == "" {
-		t.Fatalf("find Chrome debugging target for %s fixture", name)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	conn, _, err := websocket.Dial(ctx, target.WebSocketDebuggerURL, nil)
-	if err != nil {
-		t.Fatalf("connect to Chrome debugging target for %s fixture: %v", name, err)
-	}
-	defer conn.CloseNow()
-
-	nextID := 0
-	call := func(method string, params any, result any) bool {
-		t.Helper()
-		nextID++
-		request, marshalErr := json.Marshal(map[string]any{"id": nextID, "method": method, "params": params})
-		if marshalErr != nil {
-			t.Fatalf("marshal CDP %s request: %v", method, marshalErr)
-		}
-		if err := conn.Write(ctx, websocket.MessageText, request); err != nil {
-			t.Fatalf("write CDP %s request: %v", method, err)
-		}
-		for {
-			_, message, readErr := conn.Read(ctx)
-			if readErr != nil {
-				t.Fatalf("read CDP %s response: %v", method, readErr)
-			}
+		result := "pending"
+		for deadline := time.Now().Add(timeout); time.Now().Before(deadline); {
 			var response struct {
-				ID     int             `json:"id"`
-				Result json.RawMessage `json:"result"`
-				Error  json.RawMessage `json:"error"`
+				Result struct {
+					Value string `json:"value"`
+				} `json:"result"`
 			}
-			if json.Unmarshal(message, &response) != nil || response.ID != nextID {
+			if !call("Runtime.evaluate", map[string]any{
+				"expression":    `document.body ? (document.body.getAttribute('data-test-result') || 'pending') + ':' + (document.body.getAttribute('data-test-error') || '') + ' | url=' + location.href + ' ready=' + document.readyState + ' width=' + innerWidth + ' tail=' + document.body.innerText.slice(-500) : 'pending: | url=' + location.href + ' ready=' + document.readyState`,
+				"returnByValue": true,
+			}, &response) {
+				time.Sleep(25 * time.Millisecond)
 				continue
 			}
-			if len(response.Error) > 0 {
-				// Reloading fixtures can invalidate the execution context between
-				// polling requests. Let the next poll inspect the new document.
-				var protocolError struct {
-					Code    int    `json:"code"`
-					Message string `json:"message"`
-				}
-				if method == "Runtime.evaluate" && json.Unmarshal(response.Error, &protocolError) == nil && protocolError.Code == -32000 {
-					switch protocolError.Message {
-					case "Inspected target navigated or closed", "Execution context was destroyed.", "Cannot find context with specified id":
-						return false
-					}
-				}
-				t.Fatalf("CDP %s error: %s", method, response.Error)
+			result = response.Result.Value
+			if strings.HasPrefix(result, "pass:") {
+				return
 			}
-			if result != nil && len(response.Result) > 0 {
-				if err := json.Unmarshal(response.Result, result); err != nil {
-					t.Fatalf("decode CDP %s result: %v", method, err)
-				}
+			if strings.HasPrefix(result, "fail:") {
+				break
 			}
-			return true
-		}
-	}
-
-	call("Emulation.setDeviceMetricsOverride", map[string]any{
-		"width": width, "height": height, "deviceScaleFactor": 1, "mobile": true,
-	}, nil)
-	call("Page.navigate", map[string]any{"url": targetURL}, nil)
-
-	result := "pending"
-	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); {
-		var response struct {
-			Result struct {
-				Value string `json:"value"`
-			} `json:"result"`
-		}
-		if !call("Runtime.evaluate", map[string]any{
-			"expression":    `document.body ? (document.body.getAttribute('data-test-result') || 'pending') + ':' + (document.body.getAttribute('data-test-error') || '') + ' | url=' + location.href + ' ready=' + document.readyState + ' width=' + innerWidth + ' tail=' + document.body.innerText.slice(-500) : 'pending: | url=' + location.href + ' ready=' + document.readyState`,
-			"returnByValue": true,
-		}, &response) {
 			time.Sleep(25 * time.Millisecond)
-			continue
 		}
-		result = response.Result.Value
-		if strings.HasPrefix(result, "pass:") {
-			return
+		stderr, _ := os.ReadFile(stderrPath)
+		if len(stderr) > 5000 {
+			stderr = stderr[len(stderr)-5000:]
 		}
-		if strings.HasPrefix(result, "fail:") {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	stderr, _ := os.ReadFile(stderrPath)
-	if len(stderr) > 5000 {
-		stderr = stderr[len(stderr)-5000:]
-	}
-	t.Fatalf("real %s fixture failed: %s\nChrome stderr tail:\n%s", name, result, stderr)
+		t.Fatalf("real %s fixture failed: %s\nChrome stderr tail:\n%s", name, result, stderr)
+	})
 }
 
 func TestBreadcrumbSelectorResultsMarksCurrentAndUsesAuthoritativeURLs(t *testing.T) {

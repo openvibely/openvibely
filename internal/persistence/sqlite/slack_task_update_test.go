@@ -35,9 +35,6 @@ func TestSlackTaskUpdateRechecksBindingAndAudits(t *testing.T) {
 	}
 	task.Title = "Changed"
 	task.AutoMerge = true
-	require.Error(t, repo.Update(admitted, task))
-	unchanged()
-	task.AutoMerge = false
 	task.ProjectID = "foreign"
 	require.Error(t, repo.Update(admitted, task))
 	unchanged()
@@ -64,6 +61,6 @@ func TestSlackTaskUpdateRechecksBindingAndAudits(t *testing.T) {
 	task.Title = "After deletion"
 	require.Error(t, repo.Update(admitted, task))
 	var title string
-	require.NoError(t, db.QueryRow(`SELECT title FROM tasks WHERE id=?`, task.ID).Scan(&title))
+	require.NoError(t, db.QueryRow(`SELECT title FROM tasks WHERE id=? AND auto_merge=1`, task.ID).Scan(&title))
 	require.Equal(t, "Changed", title)
 }

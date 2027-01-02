@@ -58,10 +58,6 @@ func TestChannelPermissionDispatch(t *testing.T) {
 			t.Fatal("fixture missing")
 		}
 	}
-	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p.ID, []models.ChannelTarget{
-		{ID: "target", ConnectionID: "x", Platform: "x", TargetKind: "account", TargetID: "me", Name: "news", Home: true},
-		{ID: "dm", ConnectionID: "slack", Platform: "slack", TargetKind: "channel", TargetID: "D123", Name: "private", Home: true},
-	}))
 	set := func(provider string, modes map[string]string) {
 		t.Helper()
 		change := channel.Changes{Provider: provider}
@@ -98,7 +94,7 @@ func TestChannelPermissionDispatch(t *testing.T) {
 		require.True(t, send("slack:C123").OK)
 		require.Equal(t, "C123", (<-writes).Target)
 		set("slack", map[string]string{"actions.dm": "ask"})
-		require.Equal(t, channel.ErrReview.Error(), send("slack:#private").Error)
+		require.Equal(t, channel.ErrReview.Error(), send("slack:D123").Error)
 		require.Empty(t, writes)
 		_, err := r.ReviewChannelAction(ctx, p.ID, pending(), "approved")
 		require.NoError(t, err)
@@ -120,7 +116,7 @@ func TestChannelPermissionDispatch(t *testing.T) {
 	require.False(t, draft().OK)
 	require.Empty(t, writes)
 	set("x", map[string]string{"actions.send": "ask", "outbound.account": "all"})
-	require.Equal(t, channel.ErrReview.Error(), send("x:#news").Error)
+	require.Equal(t, channel.ErrReview.Error(), send("x:me").Error)
 	require.Empty(t, writes)
 	id := pending()
 	require.Error(t, env.Alerts.SetDecision(ctx, p.ID, id, models.AlertDecisionApproved))
@@ -141,12 +137,12 @@ func TestChannelPermissionDispatch(t *testing.T) {
 	_, err = r.ReviewChannelAction(ctx, p.ID, id, "approved")
 	require.Error(t, err)
 	require.Empty(t, writes)
-	for _, target := range []string{"x", "x:#news", "x:me"} {
-		require.True(t, send(target).OK, target)
-	}
+	require.False(t, send("x").OK)
+	require.False(t, send("x:#news").OK)
+	require.True(t, send("x:me").OK)
 	require.True(t, draft().OK)
-	require.Len(t, writes, 4)
-	for range 4 {
+	require.Len(t, writes, 2)
+	for range 2 {
 		<-writes
 	}
 	o, err := store.Resolve(ctx, p.ID, "x", "x")
@@ -270,15 +266,15 @@ func testManagedPublication(t *testing.T, discord bool) {
 		{IDs: []string{""}, Field: "outbound.email", Op: "add", Members: []channel.Member{recipient}},
 	}
 	if discord {
-		change.Edits = append(change.Edits[:1], channel.Edit{IDs: []string{""}, Field: "actions.dm", Op: "mode", Mode: "ask"}, channel.Edit{IDs: []string{""}, Field: "outbound.user", Op: "mode", Mode: "all"})
+		require.NoError(t, s.RecordMember(human, origin, "outbound.channel", channel.Member{ID: "111"}, false))
+		change.Edits = append(change.Edits[:1], nativeList(c.ID, "outbound.channel", "111"), channel.Edit{IDs: []string{""}, Field: "actions.dm", Op: "mode", Mode: "ask"}, channel.Edit{IDs: []string{""}, Field: "outbound.user", Op: "mode", Mode: "all"})
 	}
 	snap, err = s.Permissions(human, project, []channel.Changes{change}, true)
 	require.NoError(t, err)
-	target := models.ChannelTarget{ID: "news", ConnectionID: c.ID, ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: recipient.ID}
-	if discord {
-		target.Platform, target.TargetKind, target.TargetID = "discord", "channel", "111"
-	}
-	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(human, project, []models.ChannelTarget{target}))
+	destinations, err := h.stores.ChannelTargets.ListByProject(human, project)
+	require.NoError(t, err)
+	require.Len(t, destinations, 1)
+	target := destinations[0]
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
 	candidate := automationfixture.Publication()
 	for i, n := range candidate.Nodes {

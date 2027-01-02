@@ -152,7 +152,7 @@ func TestBaseCardSearchHonorsServerRenderedInitialValue(t *testing.T) {
 		t.Fatalf("render base: %v", err)
 	}
 	html := buf.String()
-	start := strings.Index(html, "function cardSearchStorageKey")
+	start := strings.Index(html, "// Shared card search/filter helper.")
 	end := strings.Index(html[start:], "})();")
 	if start < 0 || end < 0 {
 		t.Fatal("could not extract card search helper")
@@ -2420,7 +2420,7 @@ setImmediate(()=>{
    const scale=Math.max(1,1/zoom);
    assert.equal(Number(bar.style.zoom),scale);
    assert.equal(Number(props['--chrome-scale']),scale);
-   assert.equal(parseFloat(props['--project-titlebar-height']),54*scale);
+   assert.equal(parseFloat(props['--project-titlebar-height']),48*scale);
  }
 });`
 	if out, err := exec.Command(node, "-e", harness).CombinedOutput(); err != nil {

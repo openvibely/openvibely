@@ -860,11 +860,7 @@ type createdTask struct {
 }
 
 var actCreateTask = defineAction("task.create", func(h *Handler, ctx context.Context, a createTaskArgs) (string, authz.Permission, error) {
-	id, perm, err := editProject(h, ctx, a.ProjectID)
-	if a.AutoMerge || a.AutoMergeOnGoalAchieved || (a.GitAutoAction != "" && a.GitAutoAction != models.GitOff) {
-		perm = authz.Manage
-	}
-	return id, perm, err
+	return editProject(h, ctx, a.ProjectID)
 }, func(h *Handler, ctx context.Context, a createTaskArgs) (createdTask, error) {
 	defer removeStagedUploads(a.ProjectID, a.Files)
 	return h.createTask(ctx, a)
@@ -2308,7 +2304,6 @@ func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (stru
 		return struct{}{}, err
 	}
 	task.AgentDefinitionID = agentDefID
-	oldGit := *task
 	if a.AutoMerge != nil || a.AutoMergeOnGoalAchieved != nil {
 		task.GitAutoAction = ""
 		task.GitAutoTrigger = ""
@@ -2337,13 +2332,7 @@ func updateTaskSettings(h *Handler, ctx context.Context, a updateTaskArgs) (stru
 	if err := task.NormalizeGitSettings(); err != nil {
 		return struct{}{}, statusErr(http.StatusBadRequest, err.Error())
 	}
-	changeRepository := task.GitAutoAction == models.GitCreatePR && a.AutoPRTarget != "" && a.AutoPRTarget != oldGit.AutoPRTarget()
-	if h.projectAccessSvc != nil && (changeRepository || task.GitAutoAction != oldGit.GitAutoAction || task.GitAutoTrigger != oldGit.GitAutoTrigger || task.MergeTargetBranch != oldGit.MergeTargetBranch) {
-		if err := h.projectAccessSvc.Require(ctx, task.ProjectID, authz.Manage); err != nil {
-			return struct{}{}, err
-		}
-	}
-	if changeRepository {
+	if task.GitAutoAction == models.GitCreatePR && a.AutoPRTarget != "" && a.AutoPRTarget != task.AutoPRTarget() {
 		if a.SettingsHash == "" {
 			return struct{}{}, statusErr(http.StatusConflict, persistence.ErrTaskEditConflict.Error())
 		}
@@ -3769,9 +3758,9 @@ func (h *Handler) TaskThreadSteer(c echo.Context) error {
 		return err
 	}
 	if input.InputMode == models.ThreadInputModeQueued {
-		return render(c, http.StatusOK, components.ChatQueuedInputRowForTask(input.ID, input.Content, "", input.AttachmentSessionID != "", args.TaskID, input.RunExecutionID, input.AuthorName))
+		return render(c, http.StatusOK, components.ChatQueuedInputRowForTask(input.ID, input.Content, "", input.AttachmentSessionID != "", args.TaskID, input.RunExecutionID, true, input.AuthorName))
 	}
-	return render(c, http.StatusOK, components.ChatSteeringInputRowForTask(input.ID, input.Content, input.AttachmentSessionID != "", args.TaskID, input.AuthorName))
+	return render(c, http.StatusOK, components.ChatSteeringInputRowForTask(input.ID, input.Content, input.AttachmentSessionID != "", args.TaskID, true, input.AuthorName))
 }
 
 type threadSteerArgs struct {
@@ -3842,6 +3831,9 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 		AttachmentSessionID: a.SessionID,
 	}
 	if err := h.saveSteering(ctx, input, active); err != nil {
+		if errors.Is(err, persistence.ErrProjectDenied) {
+			return nil, steeringForbidden()
+		}
 		applog.Infof("[handler] TaskThreadSteer error creating steering input: %v", err)
 		var httpErr *echo.HTTPError
 		if errors.As(err, &httpErr) {
@@ -3869,6 +3861,7 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 			ExecID:         input.RunExecutionID,
 			Message:        input.Content,
 			PendingInputID: input.ID,
+			InputAuthorID:  input.AuthorUserID,
 			HasAttachments: input.AttachmentSessionID != "",
 		})
 	}

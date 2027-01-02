@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func TestProviderModalBrowserLayout(t *testing.T) {
+func TestBrowserComponent_ProviderModalBrowserLayout(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -119,7 +119,14 @@ func TestProviderModalBrowserLayout(t *testing.T) {
 		pageURL += "?menu"
 	}
 	args = append(args, pageURL)
-	out, err := exec.CommandContext(ctx, chrome, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, chrome, args...)
+	var out []byte
+	if os.Getenv("PROVIDER_MODAL_SCREENSHOT") != "" {
+		// Allow Chrome to finish writing a requested screenshot after dumping the DOM.
+		out, err = cmd.CombinedOutput()
+	} else {
+		out, err = runHandlerBrowserProcess(t, cmd)
+	}
 	if strings.Contains(string(out), `<div id="result">layout-pass</div>`) {
 		return
 	}

@@ -38,6 +38,8 @@ type githubChannelStatusSummary struct {
 }
 
 type slackChannelStatusSummary struct {
+	Accounts []service.ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Connected           bool   `json:"connected"`
 	Running             bool   `json:"running"`
@@ -51,6 +53,8 @@ type slackChannelStatusSummary struct {
 }
 
 type telegramChannelStatusSummary struct {
+	Accounts []service.ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Running             bool   `json:"running"`
 	Status              string `json:"status"`
@@ -60,6 +64,8 @@ type telegramChannelStatusSummary struct {
 }
 
 type discordChannelStatusSummary struct {
+	Accounts []service.ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Connected           bool   `json:"connected"`
 	Running             bool   `json:"running"`
@@ -71,6 +77,8 @@ type discordChannelStatusSummary struct {
 }
 
 type xChannelStatusSummary struct {
+	Accounts []service.ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Connected           bool   `json:"connected"`
 	Running             bool   `json:"running"`
@@ -112,12 +120,11 @@ func (h *Handler) executeListChannels(ctx context.Context, projectID string) str
 
 func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID string) channelStatusToolResponse {
 	projectID = strings.TrimSpace(projectID)
-	settings := service.LoadChannelStatusSettings(ctx, h.settingsRepo, projectID)
+	settings := service.LoadChannelStatusSettings(ctx, h.settingsRepo)
 	input := service.ChannelStatusPreparationInput{
 		ProjectID:                  projectID,
 		Settings:                   settings,
 		GitHubUsePersistedSettings: false,
-		Discord:                    service.DiscordConnectionStatus{SendResponses: true},
 	}
 	var webhooks []models.WebhookEndpoint
 
@@ -127,21 +134,24 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 				input.GitHub = status
 			}
 		}
-		if h.slackSvc != nil {
-			if status, err := h.slackSvc.GetConnectionStatus(ctx); err == nil {
-				input.Slack = status
+		input.ManagedBots = h.channelMessageRouter.ProjectBotStatus(h.projectRuntimePrincipalContext(ctx), projectID)
+		if input.ManagedBots == nil {
+			if h.slackSvc != nil {
+				if status, err := h.slackSvc.GetConnectionStatus(ctx); err == nil {
+					input.Slack = status
+				}
 			}
-		}
-		input.TelegramRunning = h.telegramService != nil && h.telegramService.IsRunning()
-		if h.discordSvc != nil {
-			if status, err := h.discordSvc.GetConnectionStatus(ctx); err == nil {
-				input.Discord = status
+			input.TelegramRunning = h.telegramService != nil && h.telegramService.IsRunning()
+			if h.discordSvc != nil {
+				if status, err := h.discordSvc.GetConnectionStatus(ctx); err == nil {
+					input.Discord = status
+				}
 			}
 		}
 		input.X = h.xProjectStatus(ctx, projectID)
 		input.Email = h.channelMessageRouter.EmailProjectStatus(h.projectRuntimePrincipalContext(ctx), projectID)
 		if h.githubAuthRepo != nil {
-			if actors, err := h.githubAuthRepo.ListAuthorizedActors(ctx); err == nil {
+			if actors, err := h.githubAuthRepo.ListAuthorizedInboxAssignees(ctx, projectID); err == nil {
 				input.AuthorizationCounts.GitHubActors = len(actors)
 			}
 		}
@@ -197,6 +207,7 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 			AuthorizedActorCount: snapshot.GitHub.AuthorizedActorCount,
 		},
 		Slack: slackChannelStatusSummary{
+			Accounts:            snapshot.Slack.Accounts,
 			Configured:          snapshot.Slack.Configured,
 			Connected:           snapshot.Slack.Connected,
 			Running:             snapshot.Slack.Running,
@@ -209,6 +220,7 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 			AuthorizedUserCount: snapshot.Slack.AuthorizedUserCount,
 		},
 		Telegram: telegramChannelStatusSummary{
+			Accounts:            snapshot.Telegram.Accounts,
 			Configured:          snapshot.Telegram.Configured,
 			Running:             snapshot.Telegram.Running,
 			Status:              snapshot.Telegram.Status,
@@ -217,6 +229,7 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 			AuthorizedUserCount: snapshot.Telegram.AuthorizedUserCount,
 		},
 		Discord: discordChannelStatusSummary{
+			Accounts:            snapshot.Discord.Accounts,
 			Configured:          snapshot.Discord.Configured,
 			Connected:           snapshot.Discord.Connected,
 			Running:             snapshot.Discord.Running,
@@ -227,6 +240,7 @@ func (h *Handler) buildChannelStatusSummary(ctx context.Context, projectID strin
 			AuthorizedUserCount: snapshot.Discord.AuthorizedUserCount,
 		},
 		X: xChannelStatusSummary{
+			Accounts:            snapshot.X.Accounts,
 			Configured:          snapshot.X.Configured,
 			Connected:           snapshot.X.Connected,
 			Running:             snapshot.X.Running,

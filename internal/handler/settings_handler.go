@@ -60,15 +60,6 @@ func channelBulkProviderResets(provider string) (map[string]string, bool) {
 	resets := map[string]string{}
 	add := func(key, value string) { resets[key] = value }
 	switch provider {
-	case "github":
-		for _, key := range []string{
-			service.GitHubSettingAppID, service.GitHubSettingAppSlug, service.GitHubSettingAppPrivateKey,
-			service.GitHubSettingPAT, service.GitHubSettingPATUserLogin, service.GitHubSettingAuthMode,
-			service.GitHubSettingAPIEndpoint, "github_app_installation_id", "github_app_account_login",
-			"github_app_account_type", "github_app_connected_at",
-		} {
-			add(key, "")
-		}
 	case "slack":
 		for _, key := range []string{
 			service.SlackSettingClientID, service.SlackSettingClientSecret, service.SlackSettingAppToken,
@@ -111,6 +102,37 @@ func returnToChannels(c echo.Context) error {
 	return c.Redirect(http.StatusSeeOther, "/channels")
 }
 
+func selectedNativeAccount(id string) (channel.Connection, error) {
+	key, ok := strings.CutPrefix(id, "channel:account:")
+	version, account, found := strings.Cut(key, ":")
+	rev, err := strconv.ParseInt(version, 10, 64)
+	if !ok || err != nil || rev < 1 || !found || account == "" {
+		return channel.Connection{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid account selection")
+	}
+	return channel.Connection{ID: account, Revision: rev}, nil
+}
+
+func (h *Handler) handleGitHubChannelsDelete(c echo.Context) error {
+	ids, err := decodeBulkIDs(c.Request().Body)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+	accounts := make([]channel.Connection, 0, len(ids))
+	for _, id := range ids {
+		account, err := selectedNativeAccount(id)
+		if err != nil {
+			return err
+		}
+		accounts = append(accounts, account)
+	}
+	ctx := h.projectRuntimePrincipalContext(c.Request().Context())
+	if err := h.personalGitHub.DeleteNamedChannels(ctx, accounts); err != nil {
+		// Report the same conflict for missing, stale and inaccessible accounts.
+		return echo.NewHTTPError(http.StatusConflict, "Could not delete the selection. Refresh Channels and check account ownership.")
+	}
+	return c.JSON(http.StatusOK, map[string]int{"deleted": len(accounts)})
+}
+
 func (h *Handler) handleChannelsBulkDelete(c echo.Context) error {
 	ids, err := decodeBulkIDs(c.Request().Body)
 	if err != nil {
@@ -131,19 +153,26 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 		return echo.NewHTTPError(http.StatusInternalServerError, "settings repository not configured")
 	}
 
-	personalPAT := false
-	if h.personalGitHub != nil {
-		var modeErr error
-		personalPAT, modeErr = h.personalGitHub.UsesPersonalPAT(ctx)
-		if modeErr != nil {
-			return modeErr
-		}
-	}
 	providers := make(map[string]bool)
 	settingResets := make(map[string]string)
 	webhookIDs := make([]string, 0, len(ids))
 	var xSelections []string
+	var native []channel.Connection
+	var projectHooks, globalHooks bool
 	for _, id := range ids {
+		if hook, ok := strings.CutPrefix(id, "channel:endpoint:"); ok {
+			globalHooks = true
+			webhookIDs = append(webhookIDs, hook)
+			continue
+		}
+		if strings.HasPrefix(id, "channel:account:") {
+			account, err := selectedNativeAccount(id)
+			if err != nil {
+				return err
+			}
+			native = append(native, account)
+			continue
+		}
 		if strings.HasPrefix(id, "channel:x:") {
 			xSelections = append(xSelections, id)
 			continue
@@ -158,26 +187,35 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 				return echo.NewHTTPError(http.StatusBadRequest, "unsupported channel selection")
 			}
 			providers[provider] = true
-			if provider != "github" || !personalPAT {
-				mergeChannelSettingResets(settingResets, resets)
-			}
+			mergeChannelSettingResets(settingResets, resets)
 			continue
 		}
+		projectHooks = true
 		webhookIDs = append(webhookIDs, id)
 	}
 
+	_, remoteProject := remoteid.ServerOf(projectID)
+	global := (!projectHooks || projectID == models.AllProjectsID) && !remoteProject && h.channelMessageRouter.NativeAvailable() && h.channelMessageRouter.WebhookConnections() != nil && !models.IsSharedProjectID(projectID)
+	if !global && globalHooks {
+		return echo.NewHTTPError(400, "Refresh Connections before deleting")
+	}
+	if global {
+		projectID = models.AllProjectsID
+		ctx = h.projectRuntimePrincipalContext(ctx)
+	}
 	xOps, err := h.selectedXAccounts(ctx, projectID, xSelections)
 	if err != nil {
 		return err
 	}
-	if len(providers) == 0 && len(webhookIDs) == 0 {
-		return h.disconnectXAccounts(ctx, projectID, xOps)
-	}
-	if len(providers) == 0 {
+	managed := len(native) > 0 || len(xOps) > 0 && h.channelMessageRouter.NativeAvailable()
+	if !global && !managed && len(providers) == 0 {
+		if len(webhookIDs) == 0 {
+			return h.disconnectXAccounts(ctx, xOps)
+		}
 		if err := h.runCardBulk(ctx, "webhooks", "delete", projectID, webhookIDs); err != nil {
 			return err
 		}
-		return h.disconnectXAccounts(ctx, projectID, xOps)
+		return h.disconnectXAccounts(ctx, xOps)
 	}
 	var localWebhooks, remoteWebhooks []string
 	for _, id := range webhookIDs {
@@ -194,15 +232,18 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 	}
 	webhookIDs = localWebhooks
 
-	if err := h.settingsRepo.RemoveChannelsBulk(ctx, projectID, settingResets, webhookIDs, providers["discord"]); err != nil {
+	var cleanupWarning string
+	if managed {
+		err := h.channelMessageRouter.DeleteNativeChannels(h.projectRuntimePrincipalContext(ctx), projectID, native, settingResets, webhookIDs, providers["discord"], xOps...)
+		if errors.Is(err, service.ErrXDisconnectCleanup) {
+			cleanupWarning = "Verify subscription removal and revoke app access on X."
+		} else if err != nil {
+			return echo.NewHTTPError(http.StatusConflict, "Could not delete the selection. Refresh Channels and check account ownership and project access.").SetInternal(err)
+		}
+	} else if err := h.settingsRepo.RemoveChannelsBulk(ctx, projectID, settingResets, webhookIDs, providers["discord"]); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "all selected channels must be removable from the current project").SetInternal(err)
 	}
 
-	if providers["github"] && h.githubSvc != nil && (h.personalGitHub == nil || personalPAT) {
-		if err := h.githubSvc.Disconnect(ctx); err != nil {
-			return err
-		}
-	}
 	if providers["slack"] && h.slackSvc != nil {
 		_ = h.slackSvc.Disconnect(ctx)
 	}
@@ -215,11 +256,20 @@ func (h *Handler) deleteChannels(ctx context.Context, projectID string, ids []st
 
 	if len(remoteWebhooks) > 0 {
 		if err := h.runCardBulk(ctx, "webhooks", "delete", projectID, remoteWebhooks); err != nil {
-			return echo.NewHTTPError(http.StatusBadGateway, "Local channel changes succeeded, but some remote webhook deletions failed: "+err.Error())
+			cleanupWarning = strings.TrimSpace(cleanupWarning + " Some remote webhook deletions failed: " + err.Error())
 		}
 	}
 
-	return h.disconnectXAccounts(ctx, projectID, xOps)
+	if cleanupWarning != "" {
+		return echo.NewHTTPError(http.StatusBadGateway, map[string]any{
+			"message":       "Local deletion completed. " + cleanupWarning,
+			"local_deleted": true,
+		})
+	}
+	if managed {
+		return nil
+	}
+	return h.disconnectXAccounts(ctx, xOps)
 }
 
 // handleChannels renders the channels (integrations) page
@@ -237,7 +287,7 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	ctx := c.Request().Context()
 	page := h.parseCardPageRequest(c)
 	ctx = c.Request().Context()
-	channelTypeFilter := allowlistedQuery(c, "type", "", "github", "slack", "telegram", "discord", "x", "email", "webhook", "outbound_targets")
+	channelTypeFilter := allowlistedQuery(c, "type", "", "github", "slack", "telegram", "discord", "x", "email", "webhook")
 	connectionStateFilter := allowlistedQuery(c, "connection_state", "", "connected", "configured", "disconnected")
 	webhookEnabledFilter := allowlistedQuery(c, "webhook_enabled", "", "true", "false")
 	channelSort := allowlistedQuery(c, "sort", "name_asc", "name_asc", "name_desc")
@@ -246,30 +296,32 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		return projectAccessHTTPError(err)
 	}
 
+	managedBots := h.channelMessageRouter.ManagedBots()
 	settingsValues := map[string]string{}
 	if h.settingsRepo != nil {
 		keys := []string{
-			service.TelegramSettingBotToken,
-			service.TelegramSettingSendResponses,
-			service.TelegramSettingRichMessagesV2,
 			service.GitHubSettingAuthMode,
 			service.GitHubSettingAppID,
 			service.GitHubSettingAppSlug,
 			service.GitHubSettingAppPrivateKey,
 			service.GitHubSettingPAT,
 			service.GitHubSettingAPIEndpoint,
-			service.SlackSettingClientID,
-			service.SlackSettingClientSecret,
-			service.SlackSettingAppToken,
-			service.SlackSettingBotTokenOverride,
-			service.SlackSettingBotTokenSource,
-			service.SlackSettingBotToken,
-			service.SlackSettingSendResponses,
-			service.DiscordSettingBotToken,
-			service.DiscordSettingSendResponses,
 		}
-		if resolvedProjectID != "" {
-			keys = append(keys, service.SendMessageAllowExplicitTargetsSetting+":"+resolvedProjectID)
+		if !managedBots {
+			keys = append(keys,
+				service.TelegramSettingBotToken,
+				service.TelegramSettingSendResponses,
+				service.TelegramSettingRichMessagesV2,
+				service.SlackSettingClientID,
+				service.SlackSettingClientSecret,
+				service.SlackSettingAppToken,
+				service.SlackSettingBotTokenOverride,
+				service.SlackSettingBotTokenSource,
+				service.SlackSettingBotToken,
+				service.SlackSettingSendResponses,
+				service.DiscordSettingBotToken,
+				service.DiscordSettingSendResponses,
+			)
 		}
 		settingsValues, _ = h.settingsRepo.GetMany(ctx, keys)
 	}
@@ -279,28 +331,23 @@ func (h *Handler) handleChannels(c echo.Context) error {
 
 	// Get current Telegram bot token and status
 	token := setting(service.TelegramSettingBotToken)
-	isBotRunning := h.telegramService != nil && h.telegramService.IsRunning()
+	isBotRunning := !managedBots && h.telegramService != nil && h.telegramService.IsRunning()
 	hasTelegramChannel := strings.TrimSpace(token) != "" || isBotRunning
 
-	// Load system-level inbound channel authorization allowlists.
+	// Only unmanaged bot forms use the historical sender directories.
 	var authorizedUsers []models.TelegramAuthorizedUser
-	if h.telegramAuthRepo != nil {
+	if !managedBots && h.telegramAuthRepo != nil {
 		authorizedUsers, _ = h.telegramAuthRepo.ListByProject(ctx, resolvedProjectID)
 	}
 
 	var slackAuthorizedUsers []models.SlackAuthorizedUser
-	if h.slackAuthRepo != nil {
+	if !managedBots && h.slackAuthRepo != nil {
 		slackAuthorizedUsers, _ = h.slackAuthRepo.ListByProject(ctx, resolvedProjectID)
 	}
 
 	var discordAuthorizedUsers []models.DiscordAuthorizedUser
-	if h.discordAuthRepo != nil {
+	if !managedBots && h.discordAuthRepo != nil {
 		discordAuthorizedUsers, _ = h.discordAuthRepo.ListByProject(ctx, resolvedProjectID)
-	}
-
-	var xAuthorizedUsers []models.XAuthorizedUser
-	if h.xAuthRepo != nil && resolvedProjectID != "" {
-		xAuthorizedUsers, _ = h.xAuthRepo.ListByProject(ctx, resolvedProjectID)
 	}
 
 	// Load Telegram settings (default: enabled)
@@ -335,17 +382,10 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	slackHasBotToken := false
 	slackHasOAuthBotToken := false
 	slackSendResponses := true
-	discordStatus := service.DiscordConnectionStatus{SendResponses: true}
+	var discordStatus service.DiscordConnectionStatus
 	discordBotToken := ""
 	discordSendResponses := true
-	xCards := h.xAccountCards(ctx, resolvedProjectID)
-	var xAuthorOptions []models.Principal
-	if len(xCards) > 0 {
-		xAuthorOptions, err = h.xAuthorOptions(ctx, resolvedProjectID)
-		if err != nil {
-			return projectAccessHTTPError(err)
-		}
-	}
+	xCards := h.xAccountCards(ctx, models.AllProjectsID)
 	if h.githubSvc != nil {
 		githubStatus, _ = h.githubSvc.GetConnectionStatus(ctx)
 		if githubStatus.AuthMode != "" {
@@ -368,10 +408,10 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	if strings.TrimSpace(githubModeSetting) != "" {
 		githubAuthMode = service.NormalizeGitHubAuthMode(githubModeSetting)
 	}
-	if h.slackSvc != nil {
+	if !managedBots && h.slackSvc != nil {
 		slackStatus, _ = h.slackSvc.GetConnectionStatus(ctx)
 	}
-	if h.discordSvc != nil {
+	if !managedBots && h.discordSvc != nil {
 		discordStatus, _ = h.discordSvc.GetConnectionStatus(ctx)
 	}
 	slackClientID = setting(service.SlackSettingClientID)
@@ -398,8 +438,9 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		discordSendResponses = false
 	}
 
+	// A removed App can retain its auth mode to prevent fallback to a PAT.
 	hasGitHubChannel := githubStatus.Configured || githubStatus.Connected ||
-		strings.TrimSpace(githubModeSetting) != "" ||
+		(strings.TrimSpace(githubModeSetting) != "" && githubAuthMode != service.GitHubAuthModeApp) ||
 		githubHasPAT ||
 		strings.TrimSpace(githubAppID) != "" ||
 		strings.TrimSpace(githubAppSlug) != "" ||
@@ -409,18 +450,9 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	hasDiscordChannel := discordStatus.Configured || discordStatus.Connected || strings.TrimSpace(discordBotToken) != ""
 	hasXChannel := len(xCards) > 0
 
-	var channelTargets []models.ChannelTarget
-	sendMessageExplicitTargets := false
-	if resolvedProjectID != "" && h.channelTargetRepo != nil {
-		channelTargets, _ = h.channelTargetRepo.ListByProject(ctx, resolvedProjectID)
-	}
-	if resolvedProjectID != "" {
-		if val := setting(service.SendMessageAllowExplicitTargetsSetting + ":" + resolvedProjectID); strings.TrimSpace(val) != "" {
-			sendMessageExplicitTargets = strings.EqualFold(strings.TrimSpace(val), "true")
-		}
-	}
-
-	// Load webhooks for current project using the bounded card projection.
+	_, remoteProject := remoteid.ServerOf(resolvedProjectID)
+	globalWebhooks := h.channelMessageRouter.WebhookConnections()
+	useGlobal := globalWebhooks != nil && !remoteProject && h.channelMessageRouter.NativeAvailable()
 	var webhooks []models.WebhookEndpoint
 	var webhooksHasMore bool
 	if resolvedProjectID != "" && h.webhookRepo != nil {
@@ -441,7 +473,14 @@ func (h *Handler) handleChannels(c echo.Context) error {
 			enabled = connectionEnabled
 		}
 		if !conflictingEnabledFilters && (channelType == "" || channelType == "webhook") {
-			pageItems, err := h.webhookRepo.ListCardsByProjectPageFiltered(ctx, resolvedProjectID, page.PageSize+1, page.Offset, persistence.WebhookCardFilter{Search: page.Search, Enabled: enabled, Sort: channelSort})
+			filter := persistence.WebhookCardFilter{Search: page.Search, Enabled: enabled, Sort: channelSort}
+			var pageItems []models.WebhookEndpoint
+			var err error
+			if useGlobal {
+				pageItems, err = globalWebhooks.GlobalWebhookCards(h.projectRuntimePrincipalContext(ctx), page.PageSize+1, page.Offset, filter)
+			} else {
+				pageItems, err = h.webhookRepo.ListCardsByProjectPageFiltered(ctx, resolvedProjectID, page.PageSize+1, page.Offset, filter)
+			}
 			if err != nil {
 				return err
 			}
@@ -451,22 +490,19 @@ func (h *Handler) handleChannels(c echo.Context) error {
 	setCardPageResponse(c, webhooksHasMore)
 
 	webhookBase := h.nativeLinkBaseURL(c)
-	_, remoteProject := remoteid.ServerOf(resolvedProjectID)
 	if remoteProject {
 		webhookBase = h.remoteServerURL(ctx, resolvedProjectID)
 	}
 	channelView := pages.ChannelsSettingsView{
-		ManagedBots:            h.channelMessageRouter.ManagedBots() && !remoteProject,
-		NativeAvailable:        h.channelMessageRouter.NativeAvailable() && resolvedProjectID != "" && !models.IsAggregateProject(resolvedProjectID) && !remoteProject,
-		NativeAccounts:         h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(ctx), resolvedProjectID),
+		GlobalWebhooks: useGlobal, ManagedBots: managedBots,
+		NativeAvailable:        h.channelMessageRouter.NativeAvailable() && resolvedProjectID != "" && !remoteProject,
+		NativeAccounts:         h.channelMessageRouter.NativeAccounts(h.projectRuntimePrincipalContext(ctx), models.AllProjectsID),
 		Projects:               projects,
 		TelegramToken:          token,
 		IsBotRunning:           isBotRunning,
 		AuthorizedUsers:        authorizedUsers,
 		SlackAuthorizedUsers:   slackAuthorizedUsers,
 		DiscordAuthorizedUsers: discordAuthorizedUsers,
-		XAuthorizedUsers:       xAuthorizedUsers,
-		XAuthorOptions:         xAuthorOptions,
 		XAccounts:              xCards,
 
 		CurrentProjectID: resolvedProjectID,
@@ -496,35 +532,27 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		DiscordBotToken:      discordBotToken,
 		DiscordSendResponses: discordSendResponses,
 
-		HasTelegramChannel:         hasTelegramChannel,
-		HasGitHubChannel:           hasGitHubChannel,
-		HasSlackChannel:            hasSlackChannel,
-		HasDiscordChannel:          hasDiscordChannel,
-		HasXChannel:                hasXChannel,
-		Webhooks:                   webhooks,
-		WebhooksPageOffset:         page.Offset,
-		WebhooksSearch:             page.Search,
-		ChannelTypeFilter:          channelTypeFilter,
-		ConnectionStateFilter:      connectionStateFilter,
-		WebhookEnabledFilter:       webhookEnabledFilter,
-		Sort:                       channelSort,
-		WebhooksHasMore:            webhooksHasMore,
-		ChannelTargets:             channelTargets,
-		SendMessageExplicitTargets: sendMessageExplicitTargets,
+		HasTelegramChannel:    hasTelegramChannel,
+		HasGitHubChannel:      hasGitHubChannel,
+		HasSlackChannel:       hasSlackChannel,
+		HasDiscordChannel:     hasDiscordChannel,
+		HasXChannel:           hasXChannel,
+		Webhooks:              webhooks,
+		WebhooksPageOffset:    page.Offset,
+		WebhooksSearch:        page.Search,
+		ChannelTypeFilter:     channelTypeFilter,
+		ConnectionStateFilter: connectionStateFilter,
+		WebhookEnabledFilter:  webhookEnabledFilter,
+		Sort:                  channelSort,
+		WebhooksHasMore:       webhooksHasMore,
 	}
-	if channelView.ManagedBots {
-		if !models.IsAggregateProject(resolvedProjectID) {
-			rows, err := h.channelMessageRouter.InboundMessages(h.projectRuntimePrincipalContext(ctx), resolvedProjectID)
-			if err == nil {
-				channelView.ManageInbound = true
-				channelView.Inbound = inboundFailures(rows)
-				c.Response().Header().Set("Cache-Control", "no-store")
-			}
+	if managedBots && !remoteProject && !models.IsAggregateProject(resolvedProjectID) {
+		rows, err := h.channelMessageRouter.InboundMessages(h.projectRuntimePrincipalContext(ctx), resolvedProjectID)
+		if err == nil {
+			channelView.ManageInbound = true
+			channelView.Inbound = inboundFailures(rows)
+			c.Response().Header().Set("Cache-Control", "no-store")
 		}
-		channelView.HasTelegramChannel = false
-		channelView.HasDiscordChannel = false
-		channelView.HasSlackChannel = false
-		channelView.TelegramToken = ""
 	}
 	if models.IsAggregateProject(resolvedProjectID) {
 		servers, _ := h.loadSavedServers(ctx)
@@ -553,11 +581,6 @@ func (h *Handler) handleChannels(c echo.Context) error {
 		if err != nil {
 			return projectAccessResponse(c, err)
 		}
-		channelView.GitHubPersonal = true
-		channelView.GitHubRevision = strconv.FormatInt(own.Revision, 10)
-		channelView.GitHubAuthorName = own.AuthorName
-		channelView.GitHubAuthorEmail = own.AuthorEmail
-
 		channelView.GitHubHasPAT = own.PAT != ""
 		if githubAuthMode == service.GitHubAuthModePAT {
 			channelView.GitHubAPIEndpoint = own.APIEndpoint
@@ -737,107 +760,34 @@ func (h *Handler) handleGitHubConfigure(c echo.Context) error {
 		return err
 	}
 	if err := h.configureGitHubOnOwner(c.Request().Context(), values); err != nil {
-		return err
+		return connectionVerificationFailure(c, errors.Unwrap(err), err)
 	}
 	return returnToChannels(c)
 }
 
 func (h *Handler) configureGitHubOnOwner(ctx context.Context, form url.Values) error {
-	if form.Get("github_named") == "1" {
-		get := func(key string) string { return strings.TrimSpace(form.Get("github_" + key)) }
-		rev, err := strconv.ParseInt(get("revision"), 10, 64)
-		if err != nil || h.personalGitHub == nil {
-			return echo.NewHTTPError(400, "Reload GitHub settings and try again")
-		}
-		f := service.GitHubChannel{ID: get("connection_id"), Name: get("name"), Mode: get("auth_mode"), Revision: rev, Default: get("default") == "on", OriginalDefault: get("original_default") == "on", API: get("api_endpoint")}
-		secret := get("pat")
-		if f.Mode == service.GitHubAuthModeApp {
-			f.AppID = get("app_id")
-			f.AppSlug = get("app_slug")
-			f.Installation = get("installation")
-			secret = get("app_private_key")
-		} else {
-			f.AuthorName = get("author_name")
-			f.AuthorEmail = get("author_email")
-		}
-		if err := h.personalGitHub.SaveGitHubChannel(h.projectRuntimePrincipalContext(ctx), f, secret, get("disconnect") == "1"); err != nil {
-			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
-		}
-		return nil
+	if form.Get("github_named") != "1" {
+		return echo.NewHTTPError(http.StatusBadRequest, "Select a GitHub connection in Channels")
 	}
-	if h.personalGitHub != nil && service.NormalizeGitHubAuthMode(form.Get("github_auth_mode")) == service.GitHubAuthModePAT {
-		return h.savePersonalGitHubOnOwner(ctx, ownerFormValues(form))
+	get := func(key string) string { return strings.TrimSpace(form.Get("github_" + key)) }
+	rev, err := strconv.ParseInt(get("revision"), 10, 64)
+	if err != nil || h.personalGitHub == nil {
+		return echo.NewHTTPError(400, "Reload GitHub settings and try again")
 	}
-	if h.settingsRepo == nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "settings repository not configured")
-	}
-
-	authMode := service.NormalizeGitHubAuthMode(form.Get("github_auth_mode"))
-	appID := strings.TrimSpace(form.Get("github_app_id"))
-	appSlug := strings.TrimSpace(form.Get("github_app_slug"))
-	privateKey := strings.TrimSpace(form.Get("github_app_private_key"))
-	pat := strings.TrimSpace(form.Get("github_pat"))
-	apiEndpoint := strings.TrimSpace(form.Get("github_api_endpoint"))
-	keys := []string{service.GitHubSettingAuthMode, service.GitHubSettingPAT, service.GitHubSettingPATUserLogin, service.GitHubSettingAppID, service.GitHubSettingAppSlug, service.GitHubSettingAppPrivateKey, service.GitHubSettingAPIEndpoint, "github_app_installation_id", "github_app_account_login", "github_app_account_type", "github_app_connected_at"}
-	snapshot, err := h.settingsRepo.GetMany(ctx, keys)
-	if err != nil {
-		return echo.NewHTTPError(500, "failed to read GitHub configuration").SetInternal(err)
-	}
-	expected := make(map[string]string, len(keys))
-	for _, key := range keys {
-		expected[key] = snapshot[key]
-	}
-
-	if strings.TrimSpace(form.Get("github_auth_mode")) == "" && (appID != "" || appSlug != "" || privateKey != "") {
-		authMode = service.GitHubAuthModeApp
-	}
-
-	serverChanged := strings.TrimRight(apiEndpoint, "/") != strings.TrimRight(snapshot[service.GitHubSettingAPIEndpoint], "/")
-	if authMode == service.GitHubAuthModePAT {
-		if pat == "" {
-			existingPAT := snapshot[service.GitHubSettingPAT]
-			if serverChanged || strings.TrimSpace(existingPAT) == "" {
-				return echo.NewHTTPError(http.StatusBadRequest, "GitHub personal access token is required")
-			}
-			pat = strings.TrimSpace(existingPAT)
-		}
+	f := service.GitHubChannel{ID: get("connection_id"), Name: get("name"), Mode: get("auth_mode"), Revision: rev, Default: get("default") == "on", OriginalDefault: get("original_default") == "on", API: get("api_endpoint")}
+	secret := get("pat")
+	if f.Mode == service.GitHubAuthModeApp {
+		f.AppID = get("app_id")
+		f.AppSlug = get("app_slug")
+		f.Installation = get("installation")
+		secret = get("app_private_key")
 	} else {
-		if appID == "" || appSlug == "" {
-			return echo.NewHTTPError(http.StatusBadRequest, "GitHub App ID and slug are required")
-		}
-		if privateKey == "" {
-			existingPrivateKey := snapshot[service.GitHubSettingAppPrivateKey]
-			if serverChanged || strings.TrimSpace(existingPrivateKey) == "" {
-				return echo.NewHTTPError(http.StatusBadRequest, "GitHub App private key is required")
-			}
-			privateKey = existingPrivateKey
-		}
+		f.AuthorName = get("author_name")
+		f.AuthorEmail = get("author_email")
 	}
-
-	values := map[string]string{service.GitHubSettingAPIEndpoint: apiEndpoint, service.GitHubSettingAuthMode: authMode}
-	if authMode == service.GitHubAuthModePAT {
-		values[service.GitHubSettingPAT] = pat
-		values[service.GitHubSettingPATUserLogin] = ""
-	} else {
-		values[service.GitHubSettingAppID] = appID
-		values[service.GitHubSettingAppSlug] = appSlug
-		values[service.GitHubSettingAppPrivateKey] = privateKey
-		// Clear the previous App connection in the same commit as its replacement credentials.
-		for _, key := range []string{"github_app_installation_id", "github_app_account_login", "github_app_account_type", "github_app_connected_at"} {
-			values[key] = ""
-		}
+	if err := h.personalGitHub.SaveGitHubChannel(h.projectRuntimePrincipalContext(ctx), f, secret, get("disconnect") == "1"); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error()).SetInternal(err)
 	}
-	updated, err := h.settingsRepo.CompareAndSetMany(ctx, expected, values, nil)
-	if errors.Is(err, persistence.ErrOrgDenied) {
-		return echo.NewHTTPError(403, "organization access required")
-	}
-	if err != nil {
-		return echo.NewHTTPError(500, "failed to save GitHub configuration").SetInternal(err)
-	}
-	if !updated {
-		return echo.NewHTTPError(409, "GitHub configuration changed; refresh before saving")
-	}
-
 	return nil
 }
 
@@ -853,61 +803,6 @@ func (h *Handler) handleGitHubCallback(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 	return c.Redirect(http.StatusSeeOther, "/channels")
-}
-
-func (h *Handler) handleGitHubDisconnect(c echo.Context) error {
-	if h.personalGitHub != nil {
-		personal, err := h.personalGitHub.UsesPersonalPAT(c.Request().Context())
-		if err != nil {
-			return err
-		}
-		if personal {
-			return h.removePersonalGitHub(c)
-		}
-	}
-	if h.githubSvc == nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "GitHub integration is not configured")
-	}
-	if err := h.githubSvc.Disconnect(c.Request().Context()); err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "failed to disconnect GitHub")
-	}
-	return returnToChannels(c)
-}
-
-func (h *Handler) handleGitHubRemove(c echo.Context) error {
-	if handled, err := h.removeRemoteChannel(c, "github"); handled {
-		return err
-	}
-
-	if h.personalGitHub != nil {
-		personal, err := h.personalGitHub.UsesPersonalPAT(c.Request().Context())
-		if err != nil {
-			return err
-		}
-		if personal {
-			return h.removePersonalGitHub(c)
-		}
-	}
-	if h.settingsRepo == nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "settings repository not configured")
-	}
-	if err := applyChannelSettingResets(c.Request().Context(), h.settingsRepo, []channelSettingReset{
-		{key: "github_app_installation_id", value: ""},
-		{key: "github_app_account_login", value: ""},
-		{key: "github_app_account_type", value: ""},
-		{key: "github_app_connected_at", value: ""},
-		{key: service.GitHubSettingAppID, value: ""},
-		{key: service.GitHubSettingAppSlug, value: ""},
-		{key: service.GitHubSettingAppPrivateKey, value: ""},
-		{key: service.GitHubSettingPAT, value: ""},
-		{key: service.GitHubSettingPATUserLogin, value: ""},
-		{key: service.GitHubSettingAuthMode, value: ""},
-		{key: service.GitHubSettingAPIEndpoint, value: ""},
-	}); err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "failed to remove channel settings").SetInternal(err)
-	}
-
-	return returnToChannels(c)
 }
 
 func (h *Handler) handleSlackConfigure(c echo.Context) error {
@@ -1046,7 +941,7 @@ func (h *Handler) handleSlackCallback(c echo.Context) error {
 			if errors.Is(err, service.ErrSlackReadScopes) {
 				return echo.NewHTTPError(400, err.Error())
 			}
-			return echo.NewHTTPError(400, "Slack connection could not be verified")
+			return connectionVerificationFailure(c, err, echo.NewHTTPError(400, "Slack connection could not be verified"))
 		}
 		return c.Redirect(http.StatusSeeOther, "/channels?project_id="+url.QueryEscape(flow.project))
 	}
@@ -1283,14 +1178,12 @@ func (h *Handler) xAccountCards(ctx context.Context, projectID string) []pages.X
 	if h.xAccounts != nil {
 		accounts, _ := h.xConfiguredAccounts(ctx, projectID)
 		for _, a := range accounts {
-			var targetID string
-			if a.Connection.Enabled && !a.RequiresReconnect() {
-				targetID = a.Connection.ID
-			}
 			xCards = append(xCards, pages.XAccountCard{
-				TargetConnectionID: targetID,
-				Selection:          pages.XAccountSelection(a.Connection.ID, a.Connection.Revision),
-				RequiresReconnect:  a.RequiresReconnect(),
+				ConnectionID:      a.Connection.ID,
+				Disabled:          !a.Connection.Enabled,
+				HealthLabel:       service.ConnectionHealthLabel(a.Health),
+				Selection:         pages.XAccountSelection(a.Connection.ID, a.Connection.Revision, a.AssignmentSetRevision),
+				RequiresReconnect: a.RequiresReconnect(),
 				Status: service.XConnectionStatus{
 					Configured: true, Connected: a.Connected(), Username: a.Connection.DisplayName,
 					Streaming: a.Streaming, Polling: a.PollHealthy, LastError: a.Problem,

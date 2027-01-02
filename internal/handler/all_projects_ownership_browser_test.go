@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAllProjectsOwnershipInChrome(t *testing.T) {
+func TestBrowserFunctional_AllProjectsOwnershipInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

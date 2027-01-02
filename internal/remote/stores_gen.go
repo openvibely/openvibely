@@ -294,16 +294,11 @@ var paramNames = map[string]map[string][]string{
 		"SetAutomationLifecycle":                       {"projectID", "automationID", "state"},
 	},
 	"ChannelTargets": {
-		"FindByName":            {"projectID", "platform", "name"},
-		"FindByTarget":          {"projectID", "platform", "targetID", "threadID"},
-		"FindByTargetAndKind":   {"projectID", "platform", "targetID", "threadID", "targetKind"},
-		"FindHome":              {"projectID", "platform"},
-		"GetByID":               {"id"},
-		"ListByProject":         {"projectID"},
-		"ListByProjectPage":     {"projectID", "limit", "offset"},
-		"RecordSend":            {"send"},
-		"ReplaceProjectTargets": {"projectID", "targets"},
-		"SummarizeByProject":    {"projectID"},
+		"ListAllowAllAccounts": {"projectID", "limit", "offset"},
+		"ListByProject":        {"projectID"},
+		"ListByProjectPage":    {"projectID", "limit", "offset"},
+		"RecordSend":           {"send"},
+		"SummarizeByProject":   {"projectID"},
 	},
 	"ChatAttachments": {
 		"CleanupOrphanedFiles": {"uploadsDir"},
@@ -450,9 +445,11 @@ var paramNames = map[string]map[string][]string{
 		"GetEnabledProjectInbox":       {"projectID"},
 		"GetProjectInbox":              {"projectID"},
 		"IsActorAuthorized":            {"githubLogin"},
+		"IsProjectActorAuthorized":     {"projectID", "githubLogin"},
 		"ListAuthorizedActors":         {},
-		"ListAuthorizedInboxAssignees": {},
+		"ListAuthorizedInboxAssignees": {"projectID"},
 		"ListReviewerIdentities":       {"projectID"},
+		"ResolveInboxAssignee":         {"projectID", "githubLogin"},
 		"ResolveReviewerIdentity":      {"projectID", "host", "externalID", "login"},
 		"UpsertAuthorizedActor":        {"actor"},
 		"UpsertProjectInbox":           {"inbox"},
@@ -2503,39 +2500,11 @@ type ChannelTargetStore struct {
 
 func (s *ChannelTargetStore) Local() persistence.ChannelTargetStore { return s.local }
 
-func (s *ChannelTargetStore) FindByName(ctx context.Context, a1 string, a2 string, a3 string) (r0 *models.ChannelTarget, r1 error) {
-	if s.r.Remote(ctx, "ChannelTargets", "FindByName", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.FindByName(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
+func (s *ChannelTargetStore) ListAllowAllAccounts(ctx context.Context, a1 string, a2 int, a3 int) (r0 []models.ChannelSendingAccount, r1 error) {
+	if s.r.Remote(ctx, "ChannelTargets", "ListAllowAllAccounts", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.ListAllowAllAccounts(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
-	return s.local.FindByName(ctx, a1, a2, a3)
-}
-
-func (s *ChannelTargetStore) FindByTarget(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 *models.ChannelTarget, r1 error) {
-	if s.r.Remote(ctx, "ChannelTargets", "FindByTarget", []any{a1, a2, a3, a4}, func() []any { r0, r1 = s.local.FindByTarget(ctx, a1, a2, a3, a4); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.FindByTarget(ctx, a1, a2, a3, a4)
-}
-
-func (s *ChannelTargetStore) FindByTargetAndKind(ctx context.Context, a1 string, a2 string, a3 string, a4 string, a5 string) (r0 *models.ChannelTarget, r1 error) {
-	if s.r.Remote(ctx, "ChannelTargets", "FindByTargetAndKind", []any{a1, a2, a3, a4, a5}, func() []any { r0, r1 = s.local.FindByTargetAndKind(ctx, a1, a2, a3, a4, a5); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.FindByTargetAndKind(ctx, a1, a2, a3, a4, a5)
-}
-
-func (s *ChannelTargetStore) FindHome(ctx context.Context, a1 string, a2 string) (r0 *models.ChannelTarget, r1 error) {
-	if s.r.Remote(ctx, "ChannelTargets", "FindHome", []any{a1, a2}, func() []any { r0, r1 = s.local.FindHome(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.FindHome(ctx, a1, a2)
-}
-
-func (s *ChannelTargetStore) GetByID(ctx context.Context, a1 string) (r0 *models.ChannelTarget, r1 error) {
-	if s.r.Remote(ctx, "ChannelTargets", "GetByID", []any{a1}, func() []any { r0, r1 = s.local.GetByID(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.GetByID(ctx, a1)
+	return s.local.ListAllowAllAccounts(ctx, a1, a2, a3)
 }
 
 func (s *ChannelTargetStore) ListByProject(ctx context.Context, a1 string) (r0 []models.ChannelTarget, r1 error) {
@@ -2557,13 +2526,6 @@ func (s *ChannelTargetStore) RecordSend(ctx context.Context, a1 models.ChannelMe
 		return
 	}
 	return s.local.RecordSend(ctx, a1)
-}
-
-func (s *ChannelTargetStore) ReplaceProjectTargets(ctx context.Context, a1 string, a2 []models.ChannelTarget) (r0 error) {
-	if s.r.Remote(ctx, "ChannelTargets", "ReplaceProjectTargets", []any{a1, a2}, func() []any { r0 = s.local.ReplaceProjectTargets(ctx, a1, a2); return []any{r0} }, &r0) {
-		return
-	}
-	return s.local.ReplaceProjectTargets(ctx, a1, a2)
 }
 
 func (s *ChannelTargetStore) SummarizeByProject(ctx context.Context, a1 string) (r0 persistence.ChannelTargetProjectSummary, r1 error) {
@@ -3539,6 +3501,13 @@ func (s *GitHubAuthStore) IsActorAuthorized(ctx context.Context, a1 string) (r0 
 	return s.local.IsActorAuthorized(ctx, a1)
 }
 
+func (s *GitHubAuthStore) IsProjectActorAuthorized(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "GitHubAuth", "IsProjectActorAuthorized", []any{a1, a2}, func() []any { r0, r1 = s.local.IsProjectActorAuthorized(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.IsProjectActorAuthorized(ctx, a1, a2)
+}
+
 func (s *GitHubAuthStore) ListAuthorizedActors(ctx context.Context) (r0 []models.GitHubAuthorizedActor, r1 error) {
 	if s.r.Remote(ctx, "GitHubAuth", "ListAuthorizedActors", []any{}, func() []any { r0, r1 = s.local.ListAuthorizedActors(ctx); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -3546,11 +3515,11 @@ func (s *GitHubAuthStore) ListAuthorizedActors(ctx context.Context) (r0 []models
 	return s.local.ListAuthorizedActors(ctx)
 }
 
-func (s *GitHubAuthStore) ListAuthorizedInboxAssignees(ctx context.Context) (r0 []models.GitHubAuthorizedActor, r1 error) {
-	if s.r.Remote(ctx, "GitHubAuth", "ListAuthorizedInboxAssignees", []any{}, func() []any { r0, r1 = s.local.ListAuthorizedInboxAssignees(ctx); return []any{r0, r1} }, &r0, &r1) {
+func (s *GitHubAuthStore) ListAuthorizedInboxAssignees(ctx context.Context, a1 string) (r0 []models.GitHubAuthorizedActor, r1 error) {
+	if s.r.Remote(ctx, "GitHubAuth", "ListAuthorizedInboxAssignees", []any{a1}, func() []any { r0, r1 = s.local.ListAuthorizedInboxAssignees(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
 	}
-	return s.local.ListAuthorizedInboxAssignees(ctx)
+	return s.local.ListAuthorizedInboxAssignees(ctx, a1)
 }
 
 func (s *GitHubAuthStore) ListReviewerIdentities(ctx context.Context, a1 string) (r0 []models.GitHubReviewerIdentity, r1 error) {
@@ -3558,6 +3527,13 @@ func (s *GitHubAuthStore) ListReviewerIdentities(ctx context.Context, a1 string)
 		return
 	}
 	return s.local.ListReviewerIdentities(ctx, a1)
+}
+
+func (s *GitHubAuthStore) ResolveInboxAssignee(ctx context.Context, a1 string, a2 string) (r0 int64, r1 string, r2 bool, r3 error) {
+	if s.r.Remote(ctx, "GitHubAuth", "ResolveInboxAssignee", []any{a1, a2}, func() []any { r0, r1, r2, r3 = s.local.ResolveInboxAssignee(ctx, a1, a2); return []any{r0, r1, r2, r3} }, &r0, &r1, &r2, &r3) {
+		return
+	}
+	return s.local.ResolveInboxAssignee(ctx, a1, a2)
 }
 
 func (s *GitHubAuthStore) ResolveReviewerIdentity(ctx context.Context, a1 string, a2 string, a3 int64, a4 string) (r0 string, r1 error) {

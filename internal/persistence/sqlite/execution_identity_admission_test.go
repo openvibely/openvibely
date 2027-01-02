@@ -39,9 +39,17 @@ func TestIdentifiedExecutionAdmissionSnapshotAndRollback(t *testing.T) {
 	require.False(t, found)
 	_, err = db.Exec(`DROP TRIGGER fail_execution_identity_audit; UPDATE tasks SET created_via='webhook' WHERE id=?`, task.ID)
 	require.NoError(t, err)
+	// Editors can run existing webhook tasks under their own identity.
+	webhook := models.Execution{TaskID: task.ID, Status: models.ExecQueued}
+	require.NoError(t, repo.Create(actor, &webhook))
+	saved, found, err = identities.ExecutionUser(ctx, webhook.ID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "executor", saved)
+	access := NewProjectAccessRepo(db)
+	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, "default", "executor", "viewer"))
 	rejected = models.Execution{TaskID: task.ID, Status: models.ExecQueued}
 	require.ErrorIs(t, repo.Create(actor, &rejected), persistence.ErrProjectDenied)
-	access := NewProjectAccessRepo(db)
 	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, "default", "executor", "maintainer"))
 	require.NoError(t, repo.Create(actor, &rejected))
 	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, "default", "executor", ""))

@@ -70,14 +70,12 @@ func TestTaskChangesWorktreeContent_HeaderLabelsStayContained(t *testing.T) {
 	if !strings.Contains(out, `<div class="relative flex flex-wrap items-start justify-between gap-2 mb-2 min-w-0 max-w-full">`) {
 		t.Fatal("expected worktree header row to wrap within the page without clipping the action settings")
 	}
-	if !strings.Contains(out, `<p class="text-sm opacity-60 min-w-0 max-w-full break-words [overflow-wrap:anywhere]">`) {
-		t.Fatal("expected branch summary to break long labels instead of widening the page")
-	}
-	if !strings.Contains(out, `<code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">task/this-is-a-very-long-worktree-branch-name-that-should-not-overflow-the-task-changes-header-on-mobile</code>`) {
-		t.Fatal("expected worktree branch label to break inside the header")
-	}
-	if !strings.Contains(out, `<code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">main/this-is-a-very-long-target-branch-name-that-should-not-overflow-the-task-changes-header-on-mobile</code>`) {
-		t.Fatal("expected target branch label to break inside the header")
+	// The target inherits overflow-wrap:anywhere so short names stay intact.
+	wantSummary := `<p class="text-sm opacity-60 min-w-0 max-w-full break-words [overflow-wrap:anywhere]">Comparing ` +
+		`<code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">` + task.WorktreeBranch + `</code> vs ` +
+		`<code class="bg-base-200 px-1.5 py-0.5 rounded text-xs">` + task.MergeTargetBranch + `</code></p>`
+	if !strings.Contains(out, wantSummary) {
+		t.Fatal("expected both branch labels inside the wrapping summary with break-all only on the worktree branch")
 	}
 }
 

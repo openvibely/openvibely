@@ -58,21 +58,17 @@ func TestHandler_GetTaskCachedRefreshIncludesBoundedThread(t *testing.T) {
 }
 
 // Exercise the real task endpoint rather than a fixture-built navigation response.
-func TestTaskLazyCachedNavigationInChrome(t *testing.T) {
-	testTaskCachedNavigationRefresh(t, true)
+func TestBrowserFunctional_TaskLazyCachedNavigationInChrome(t *testing.T) {
+	testTaskCachedNavigationRefresh(t, true, "full")
 }
 
-func TestTaskCompactCachedNavigationInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskCompactCachedNavigationInChrome(t *testing.T) {
 	for _, large := range []bool{false, true} {
 		t.Run(fmt.Sprintf("large=%t", large), func(t *testing.T) { testTaskCachedNavigationRefresh(t, large, "compact") })
 	}
 }
 
-func testTaskCachedNavigationRefresh(t *testing.T, large bool, modes ...string) {
-	outputMode := "full"
-	if len(modes) > 0 {
-		outputMode = modes[0]
-	}
+func testTaskCachedNavigationRefresh(t *testing.T, large bool, outputMode string) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -145,8 +141,9 @@ window.addEventListener('DOMContentLoaded',function(){
      await until(()=>typeof document.querySelector('.stream-activity-summary')?.onclick==='function','activity summary hydrated');
      fold=document.querySelector('.stream-activity-summary');
      const key=fold.parentElement.dataset.toolDisclosureKey;
-     assert(fold.getAttribute('aria-expanded')===String(foldStates.get(key)||false),'activity expansion choice lost during navigation');
-     if(fold.getAttribute('aria-expanded')!=='true')fold.click();
+     const restored=foldStates.get(key)||false;
+     assert(fold.getAttribute('aria-expanded')===String(restored),'activity expansion choice lost during navigation');
+     if(!restored)fold.click();
    }
    await until(()=>toggle() && toggle().isConnected,'tool hydration');
    await until(()=>document.querySelector('.chat-stream-content')._renderedRevision,'render revision');

@@ -20,7 +20,7 @@ import (
 // Exercise the real shell across ordinary page swaps. A tall child makes the
 // scroll contract independent of how much fixture data each page contains.
 // The shell reaches the viewport bottom; the page, not the document, scrolls.
-func TestOrdinaryPagesKeepViewportScrollAndBottomInsetInChrome(t *testing.T) {
+func TestBrowserFunctional_OrdinaryPagesKeepViewportScrollAndBottomInsetInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -86,34 +86,28 @@ window.__scrollTestHeartbeat=setInterval(()=>window.__scrollTestReport({kind:'he
    current=path;
    const main=document.getElementById('main-content');
    assert(main,'missing main-content '+path);
-   await stage(path+' before append filler');
-   const filler=document.createElement('div'); filler.style.height='4000px'; main.appendChild(filler);
-   await stage(path+' after append filler; before paint');
+   const filler=document.createElement('div'); filler.style.height='4000px';
+   const last=document.createElement('button'); last.textContent='Last action';
+   main.append(filler,last);
    await frame();
-   await stage(path+' after paint; before layout read');
    const rect=main.getBoundingClientRect();
    const geometry={bottom:rect.bottom,viewport:innerHeight,height:main.clientHeight,scrollHeight:main.scrollHeight,top:main.scrollTop,overflow:getComputedStyle(main).overflowY};
    await stage(path+' layout '+JSON.stringify(geometry));
    assert(Math.abs(rect.bottom-innerHeight)<2,path+' page does not reach viewport bottom: '+rect.bottom+' viewport '+innerHeight);
    assert(geometry.scrollHeight>geometry.height+100,path+' expanded instead of scrolling');
-   await stage(path+' before scrollTop=500');
    main.scrollTop=500;
-   await stage(path+' after scrollTop=500; before paint');
    await frame();
-   await stage(path+' after scroll paint; before scrollTop read');
    const middle=main.scrollTop;
    await stage(path+' middle scrollTop='+middle);
    assert(middle>=499,path+' cannot scroll');
-   await stage(path+' before bottom scrollHeight read');
    const end=main.scrollHeight;
-   await stage(path+' before bottom scrollTop='+end);
    main.scrollTop=end;
-   await stage(path+' after bottom scroll; before paint');
    await frame();
-   await stage(path+' after bottom paint; before final layout read');
    const final={height:main.clientHeight,scrollHeight:main.scrollHeight,top:main.scrollTop,rootTop:document.scrollingElement.scrollTop};
    await stage(path+' final '+JSON.stringify(final));
    assert(Math.abs(final.scrollHeight-final.height-final.top)<2,path+' cannot reach bottom');
+   const action=last.getBoundingClientRect();
+   assert(action.top>=rect.top && action.bottom<=innerHeight+1,path+' last action is clipped');
    assert(final.rootTop===0,'root scrolled instead of page');
  }
  clearInterval(window.__scrollTestHeartbeat);

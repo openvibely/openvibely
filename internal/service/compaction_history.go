@@ -10,6 +10,7 @@ import (
 	llmprompt "github.com/openvibely/openvibely/internal/llm/prompt"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 	"github.com/openvibely/openvibely/pkg/executionenv"
 	"github.com/openvibely/openvibely/pkg/managedcontext"
 )
@@ -17,7 +18,7 @@ import (
 // Rebuild current application context before committing replacement history.
 // Adapters append dynamic context updates at dispatch.
 func restoreCompactedApplicationContext(req llmcontracts.AgentRequest, history []models.Execution, original ...[]models.Execution) []models.Execution {
-	out := make([]models.Execution, 0, len(history)+3)
+	out := make([]models.Execution, 0, len(history)+4)
 	var saved []models.Execution
 	// Replacement construction drops application messages. Recover their saved
 	// values before refreshing from current sources, which may be unavailable.
@@ -68,11 +69,12 @@ func restoreCompactedApplicationContext(req llmcontracts.AgentRequest, history [
 	// saved context. An explicitly disabled index supplies a notice instead of the old index.
 	saved = managedcontext.Ensure(req.Ctx, saved, read, makeContext)
 	saved = attachmentcontext.Ensure(req.Ctx, saved, read, makeContext)
+	saved = channelcontext.Ensure(req.Ctx, saved, read, makeContext)
 	var restored []models.Execution
 	if !req.RawDirectPrompt && !req.LifecycleHookCall {
 		restored = append(restored, makeContext(executionenv.Context(req.WorkDir)))
 	}
-	for _, marker := range []string{managedcontext.Marker, attachmentcontext.Marker} {
+	for _, marker := range []string{managedcontext.Marker, attachmentcontext.Marker, channelcontext.Marker} {
 		for i := len(saved) - 1; i >= 0; i-- {
 			if strings.HasPrefix(saved[i].PromptSent, marker+"\n") {
 				restored = append(restored, makeContext(saved[i].PromptSent))
@@ -99,7 +101,7 @@ func restoreCompactedApplicationContext(req llmcontracts.AgentRequest, history [
 
 // Injected context already saved in history must not consume the budget twice.
 func savedApplicationContextTokens(req llmcontracts.AgentRequest) int {
-	texts := []string{managedcontext.Text(req.Ctx), attachmentcontext.Text(req.Ctx)}
+	texts := []string{managedcontext.Text(req.Ctx), attachmentcontext.Text(req.Ctx), channelcontext.Text(req.Ctx)}
 	if !req.RawDirectPrompt && !req.LifecycleHookCall {
 		texts = append(texts, executionenv.Context(req.WorkDir))
 	}

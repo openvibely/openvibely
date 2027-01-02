@@ -4,17 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type XStatus struct {
-	AppRevision                                           string
+	CardProject                                           string `json:"-"`
+	AppRevision, AssignmentSetRevision                    string
 	Connection                                            channel.Connection
 	Assignment                                            channel.Assignment
 	Health                                                channel.Health
@@ -37,22 +41,32 @@ func (x *XAccounts) ConfiguredAccounts(ctx context.Context, project string) ([]X
 	if x == nil {
 		return nil, nil
 	}
-	accounts, err := x.List(ctx, project)
+	accounts, err := x.list(ctx, project, project == models.AllProjectsID)
 	return slices.DeleteFunc(accounts, func(a XStatus) bool { return a.Problem == "disconnected" }), err
 }
 
-// ProjectStatus summarizes the project's managed X accounts for Settings and chat.
+// ProjectStatus summarizes active project assignments without requiring account management.
 func (x *XAccounts) ProjectStatus(ctx context.Context, project string) XConnectionStatus {
-	accounts, err := x.ConfiguredAccounts(ctx, project)
-	if err != nil || len(accounts) == 0 {
+	if x == nil {
+		return XConnectionStatus{}
+	}
+	grants, err := x.db.XProjectStatus(x.router.projectContext(ctx), project)
+	if err != nil || len(grants) == 0 {
 		return XConnectionStatus{}
 	}
 	status := XConnectionStatus{Configured: true}
-	if len(accounts) == 1 {
-		status.Username = accounts[0].Connection.DisplayName
+	if len(grants) == 1 {
+		status.Username = grants[0].C.DisplayName
 	}
 	var problems []string
-	for _, a := range accounts {
+	for _, g := range grants {
+		a, err := x.connectionStatus(ctx, g)
+		if err != nil {
+			return XConnectionStatus{}
+		}
+		status.Accounts = append(status.Accounts, ReplyAccountStatus{
+			ConnectionID: a.Connection.ID, Name: a.Connection.DisplayName, Enabled: a.Connection.Enabled, SendResponses: new(a.Options.Responses),
+		})
 		status.SendResponses = status.SendResponses || a.Connection.Enabled && a.Options.Responses
 		status.Connected = status.Connected || a.Connected()
 		if a.RequiresReconnect() {
@@ -67,9 +81,17 @@ func (x *XAccounts) ProjectStatus(ctx context.Context, project string) XConnecti
 }
 
 func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error) {
-	org, err := x.db.XAdmin(ctx, project, "")
-	if err != nil {
-		return nil, err
+	return x.list(ctx, project, project == models.AllProjectsID)
+}
+
+func (x *XAccounts) list(ctx context.Context, project string, allProjects bool) ([]XStatus, error) {
+	var org string
+	if !allProjects {
+		var err error
+		org, err = x.db.XAdmin(ctx, project, "")
+		if err != nil {
+			return nil, err
+		}
 	}
 	all, err := x.db.Desired(ctx)
 	if err != nil {
@@ -77,61 +99,87 @@ func (x *XAccounts) List(ctx context.Context, project string) ([]XStatus, error)
 	}
 	out := []XStatus{}
 	for _, c := range all {
-		if c.Provider != "x" || c.Legacy || c.OwnerID != org || c.CredentialRef != "x_grants" {
+		if c.Provider != "x" || c.Legacy || (!allProjects && c.OwnerID != org) || c.CredentialRef != "x_grants" {
 			continue
 		}
-		a, err := x.db.Assignment(ctx, project, c.ID)
-		if err != nil || !a.Active {
-			continue
+		source := project
+		var a channel.Assignment
+		if allProjects {
+			if _, err := x.db.XAdmin(ctx, source, c.ID); err != nil {
+				continue
+			}
+		} else {
+			a, err = x.db.Assignment(ctx, source, c.ID)
+			if err != nil || !a.Active {
+				continue
+			}
 		}
 		g, err := x.db.XLoad(ctx, c.ID)
 		if err != nil {
 			return nil, err
 		}
-		v := XStatus{AppRevision: xAppRevision(g), Connection: g.C, Assignment: a, Health: x.router.manager.Status(c.ID, 2*time.Hour), AppCap: g.AppCap, Cap: g.Cap, Estimate: g.Estimate, AppUsed: g.AppUsed, Used: g.Used, LastGap: g.LastGap, Problem: g.Problem}
+		v, err := x.connectionStatus(ctx, g)
+		if err != nil {
+			return nil, err
+		}
+		v.CardProject, v.AppRevision, v.Assignment = source, xAppRevision(g), a
+		v.AppCap, v.Cap, v.Estimate, v.AppUsed, v.Used, v.LastGap = g.AppCap, g.Cap, g.Estimate, g.AppUsed, g.Used, g.LastGap
+		if v.Problem == errXBudget.Error() {
+			v.Paused, _ = x.db.XResumeAt(ctx, g)
+		}
+		v.AssignmentSetRevision, err = x.db.XAssignmentSetRevision(ctx, c.ID)
+		if err != nil {
+			return nil, err
+		}
 		v.RateLimits, err = x.db.XLimits(ctx, c.Scope, c.Account)
 		if err != nil {
 			return nil, err
 		}
-		if json.Unmarshal([]byte(g.C.Config), &v.Options) != nil {
-			return nil, channel.ErrUnavailable
-		}
-		var fallbackReason string
-		x.mu.Lock()
-		if s := x.streams[c.Scope]; s != nil && s.connected && s.members[c.Account] != nil && s.members[c.Account].c.ID == c.ID && s.members[c.Account].c.Revision == g.C.Revision && g.C.Enabled {
-			v.Streaming = true
-		}
-		if f, ok := x.fallbacks[c.ID]; ok && f.runtime.c.Revision == c.Revision && c.Enabled && !v.Streaming {
-			v.Polling = true
-			v.PollHealthy = f.healthy && !xBudgetExhausted(g) && g.Problem != "reauthorize"
-			// No bearer is a supported polling configuration.
-			if !v.PollHealthy || !f.retry.IsZero() || f.runtime.bearerID != xDigest("") {
-				fallbackReason = f.reason
-			}
-			if !f.retry.IsZero() {
-				v.StreamRetryAt = f.retry.Unix()
-			}
-		}
-		x.mu.Unlock()
-		if v.Problem == "" || v.Problem == errXBudget.Error() {
-			v.Problem = ""
-			if xBudgetExhausted(g) {
-				v.Problem = errXBudget.Error()
-				v.Paused, _ = x.db.XResumeAt(ctx, g)
-			}
-		}
-		if v.Polling && v.Problem == "" {
-			v.Problem = fallbackReason
-		}
-		if v.Options.Intake && v.Connection.Enabled && !v.Streaming && !v.Polling && v.Problem == "" {
-			v.Problem = "X Activity HTTP stream unavailable"
-			if on, e := x.db.XListening(ctx, c.ID); e == nil && !on {
-				v.Problem = "Mention intake disabled by policy"
-			}
-		}
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// Both Chat and the connection cards use the same stream and polling health.
+func (x *XAccounts) connectionStatus(ctx context.Context, g persistence.XGrant) (XStatus, error) {
+	c := g.C
+	v := XStatus{Connection: c, Health: x.router.manager.Status(c.ID, 2*time.Hour), Problem: g.Problem}
+	if json.Unmarshal([]byte(g.C.Config), &v.Options) != nil {
+		return XStatus{}, channel.ErrUnavailable
+	}
+	var fallbackReason string
+	x.mu.Lock()
+	if s := x.streams[c.Scope]; s != nil && s.connected && s.members[c.Account] != nil && s.members[c.Account].c.ID == c.ID && s.members[c.Account].c.Revision == g.C.Revision && g.C.Enabled {
+		v.Streaming = true
+	}
+	if f, ok := x.fallbacks[c.ID]; ok && f.runtime.c.Revision == c.Revision && c.Enabled && !v.Streaming {
+		v.Polling = true
+		v.PollHealthy = f.healthy && !xBudgetExhausted(g) && g.Problem != "reauthorize"
+		// No bearer is a supported polling configuration.
+		if !v.PollHealthy || !f.retry.IsZero() || f.runtime.bearerID != xDigest("") {
+			fallbackReason = f.reason
+		}
+		if !f.retry.IsZero() {
+			v.StreamRetryAt = f.retry.Unix()
+		}
+	}
+	x.mu.Unlock()
+	if v.Problem == "" || v.Problem == errXBudget.Error() {
+		v.Problem = ""
+		if xBudgetExhausted(g) {
+			v.Problem = errXBudget.Error()
+		}
+	}
+	if v.Polling && v.Problem == "" {
+		v.Problem = fallbackReason
+	}
+	if v.Options.Intake && v.Connection.Enabled && !v.Streaming && !v.Polling && v.Problem == "" {
+		v.Problem = "X Activity HTTP stream unavailable"
+		if on, e := x.db.XListening(ctx, c.ID); e == nil && !on {
+			v.Problem = "Mention intake disabled by policy"
+		}
+	}
+	return v, nil
 }
 
 func xAppRevision(g persistence.XGrant) string {
@@ -139,12 +187,13 @@ func xAppRevision(g persistence.XGrant) string {
 }
 
 type XManage struct {
+	profile                              *channel.IdentityProfile
 	Settings                             *persistence.XSettings
 	Client                               string
 	Project                              string
 	AssignmentRevision                   int64
 	AppCap                               int64
-	AppRevision                          string
+	AppRevision, AssignmentSetRevision   string
 	Secret, AppBearer                    *string
 	Attempt, Outcome                     string
 	Connection, Operation, Handle, Field string
@@ -185,7 +234,8 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if in.Settings == nil || len(g.Token) == 0 || (in.Settings.Enabled == nil && len(in.Settings.Assignments) == 0 && len(in.Settings.AddAuthors) == 0 && len(in.Settings.RemoveAuthors) == 0) {
 			return nil, channel.ErrInvalidPolicy
 		}
-		defer x.lock(id)()
+		unlock := sync.OnceFunc(x.lock(id))
+		defer unlock()
 		g.Settings = in.Settings
 		if in.AppRevision != "" || in.AppCap != 0 {
 			if in.AppRevision != xAppRevision(g) || in.AppCap < 1 {
@@ -196,7 +246,13 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if err := x.db.XSaveSettings(ctx, project, g); err != nil {
 			return nil, err
 		}
-		return map[string]bool{"ReloadFailed": x.reloadSettings(ctx, project, g) != nil}, nil
+		result := map[string]bool{"ReloadFailed": x.reloadSettings(ctx, project, g) != nil}
+		if enabled := in.Settings.Enabled; enabled != nil && *enabled && !g.C.Enabled {
+			// Verification can refresh the token and must not hold the account lock.
+			unlock()
+			result["VerificationFailed"] = x.router.verifyEnabledConnection(ctx, "x", id) != nil
+		}
+		return result, nil
 	case "assignment":
 		// A visible source grant and authority over the destination are both required.
 		owner, err := x.db.XAdmin(ctx, in.Project, "")
@@ -244,13 +300,22 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 	case "reconnect":
 		return nil, x.router.manager.Reconnect(id)
 	case "enable", "disable", "disconnect":
-		// XSwitch clears the grant on disconnect. Refresh beforehand, then
+		// Direct API calls can disconnect without a card. Pin the assignments
+		// before refreshing credentials in that case.
+		if in.Operation == "disconnect" && in.AssignmentSetRevision == "" {
+			in.AssignmentSetRevision, err = x.db.XAssignmentSetRevision(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+		}
+		// Disconnect clears the grant locally. Refresh beforehand, then
 		// reload under the lock so cleanup and revocation use the latest tokens.
 		// Enabled refresh takes the lock itself. Disabled cleanup requires it held.
 		if in.Operation == "disconnect" && g.C.Enabled && g.Subscription != "" {
 			_, _, _ = x.token(ctx, g.C)
 		}
-		defer x.lock(id)()
+		unlock := sync.OnceFunc(x.lock(id))
+		defer unlock()
 		if in.Operation == "disconnect" && !g.C.Enabled && g.Subscription != "" {
 			_, _ = x.refreshCredential(ctx, g.C, "", time.Minute, true)
 		}
@@ -258,14 +323,29 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 		if err != nil || g.C.Revision != in.Revision {
 			return nil, channel.ErrConflict
 		}
-		if err = x.db.XSwitch(ctx, project, id, in.Revision, in.Operation); err != nil {
+		if in.Operation == "disconnect" {
+			err = x.db.XDisconnect(ctx, persistence.XDisconnect{
+				Project: project, Connection: id, Version: g.Version,
+				Revision: in.Revision, AssignmentSetRevision: in.AssignmentSetRevision,
+			})
+		} else {
+			err = x.db.XSwitch(ctx, project, id, in.Revision, in.Operation)
+		}
+		if err != nil {
 			return nil, err
 		}
 		if in.Operation == "enable" && g.C.Enabled {
 			return nil, nil // XSwitch validated the revision and kept the current listener.
 		}
-		return x.afterSwitch(ctx, project, g, in.Operation)
-	case "test", "verify":
+		result, err := x.afterSwitch(ctx, project, g, in.Operation)
+		if in.Operation == "enable" && err == nil {
+			unlock()
+			if x.router.verifyEnabledConnection(ctx, "x", id) != nil {
+				result = map[string]bool{"VerificationFailed": true}
+			}
+		}
+		return result, err
+	case "test", "verify", "lookup_member":
 		g, t, err := x.token(ctx, g.C)
 		if err != nil {
 			return nil, err
@@ -290,26 +370,116 @@ func (x *XAccounts) Manage(ctx context.Context, project string, in XManage) (any
 				m.ID = "me"
 			}
 		case "inbound.sender", "outbound.user", "outbound.public":
-			handle := strings.TrimPrefix(in.Handle, "@")
-			if !xHandle.MatchString(handle) {
-				return nil, channel.ErrInvalidPolicy
+			input := strings.TrimSpace(in.Handle)
+			path := "/users/" + input
+			numeric := in.Operation == "lookup_member" && xNumeric.MatchString(input)
+			if !numeric {
+				input = strings.TrimPrefix(input, "@")
+				if !xHandle.MatchString(input) {
+					return nil, channel.ErrInvalidPolicy
+				}
+				path = "/users/by/username/" + input
 			}
-			if err = x.request(ctx, g, t, "GET", "/users/by/username/"+handle, nil, &found, nil); err != nil || !strings.EqualFold(found.Data.Username, handle) || !xNumeric.MatchString(found.Data.ID) {
-				return nil, channel.ErrUnavailable
+			// Only numeric IDs can be reused. Resolve handles live on every Add.
+			if numeric && in.profile == nil {
+				known, err := x.db.KnownChannelIdentities(ctx, project, "x", []string{input})
+				if err != nil {
+					return nil, err
+				}
+				if known[channel.ExternalIdentity("x", "", input)] {
+					m.ID = input
+				}
 			}
-			m.ID = found.Data.ID
+			if m.ID == "" {
+				var identityOnly []channel.Changes
+				if in.Operation == "lookup_member" && in.profile == nil {
+					// Pin the assignment before the metered lookup. An empty edit set
+					// saves only the identity if the policy is still current.
+					identityOnly = []channel.Changes{{Provider: "x"}}
+					rows, err := x.db.Permissions(ctx, project, identityOnly, false)
+					if err != nil {
+						return nil, err
+					}
+					if !slices.ContainsFunc(rows[0].Accounts, func(a channel.AccountPolicy) bool {
+						return a.ID == id && a.Revision == in.Revision
+					}) {
+						return nil, channel.ErrConflict
+					}
+					identityOnly[0].Version = rows[0].Version
+				}
+				if err = x.request(ctx, g, t, "GET", path, nil, &found, nil); err != nil || !xHandle.MatchString(found.Data.Username) || !xNumeric.MatchString(found.Data.ID) || (numeric && input != found.Data.ID) || (!numeric && !strings.EqualFold(found.Data.Username, input)) {
+					return nil, channel.ErrUnavailable
+				}
+				m.ID = found.Data.ID
+				profile := channel.IdentityProfile{Username: found.Data.Username, DisplayName: found.Data.Name}
+				if in.profile != nil {
+					*in.profile = profile
+				} else if identityOnly != nil {
+					key := channel.ExternalIdentity("x", "", m.ID)
+					verified := channel.WithVerifiedIdentities(ctx, map[channel.IdentityKey]channel.IdentityProfile{key: profile})
+					if _, err := x.db.Permissions(verified, project, identityOnly, true); err != nil {
+						return nil, err
+					}
+				}
+			}
 			if in.Field == "inbound.sender" {
 				m.RunAs, err = x.base.authRepo.ResolveApplicationUser(ctx, project, m.ID)
-				if err != nil {
+				if err != nil && in.Operation == "lookup_member" && !errors.Is(err, persistence.ErrProjectDenied) {
+					return nil, err
+				}
+				if err != nil && in.Operation == "verify" {
 					return found.Data, nil
 				}
 			}
 		default:
 			return nil, channel.ErrInvalidPolicy
 		}
+		// Looking up an identity never grants project access or binds a sender.
+		if in.Operation == "lookup_member" {
+			return m, nil
+		}
 		return m, x.db.RecordMember(ctx, o, in.Field, m, false)
 	}
 	return nil, channel.ErrUnavailable
+}
+
+func (x *XAccounts) verifyPermissionMember(ctx context.Context, project string, a channel.AccountPolicy, proof channel.BotProof, save bool, proofs map[channel.BotProof]bool, known map[channel.IdentityKey]bool) error {
+	if a.XAccount == "" || proofs[proof] {
+		return nil
+	}
+	// Account fields are verified against the OAuth subject in the transaction.
+	if proof.Field != "inbound.account" && proof.Field != "outbound.account" {
+		if err := x.validatePermissionUser(ctx, project, a, proof.Field, proof.ID, save, known); err != nil {
+			return err
+		}
+	}
+	proofs[proof] = true
+	return nil
+}
+
+func (x *XAccounts) validatePermissionUser(ctx context.Context, project string, a channel.AccountPolicy, field, id string, save bool, known map[channel.IdentityKey]bool) error {
+	if !xNumeric.MatchString(id) {
+		return channel.ErrInvalidPolicy
+	}
+	if save && !a.Enabled {
+		return fmt.Errorf("%w. Enable the X account %s before verifying users.", channel.ErrInvalidPolicy, a.XAccount)
+	}
+	// The editor resolves handles live. Save verifies a new permanent ID once,
+	// even when it occurs in several fields or on several accounts.
+	key := channel.ExternalIdentity("x", "", id)
+	if save && !known[key] {
+		var profile channel.IdentityProfile
+		_, err := x.Manage(ctx, project, XManage{profile: &profile, Operation: "lookup_member", Connection: a.ID, Revision: a.Revision, Field: field, Handle: id})
+		if errors.Is(err, channel.ErrConflict) {
+			return err
+		}
+		if err != nil {
+			return fmt.Errorf("%w. Could not verify X user %s. Check the account and its request limits.", channel.ErrInvalidPolicy, id)
+		}
+		known[key] = true
+		channel.VerifiedIdentities(ctx)[key] = profile
+	}
+	return nil
 }
 
 // Rotation is explicit. Connecting a new account must never silently change
@@ -380,10 +550,13 @@ func (x *XAccounts) afterSwitch(ctx context.Context, project string, g persisten
 		_ = x.alerts.xAccountAlert(save, project, g.C, xStreamBudget, false)
 	}
 	if op != "enable" {
-		if x.alerts != nil {
-			_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamAuth, false)
-		}
 		if op == "disable" {
+			if g.Problem == "reauthorize" {
+				x.alerts.notifyConnectionAccess(ctx)
+			}
+			if x.alerts != nil {
+				_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamAuth, false)
+			}
 			cleaned := true
 			// A combined OAuth save may have replaced the token and subscription state.
 			saved, loadErr := x.db.XLoad(ctx, id)
@@ -402,18 +575,11 @@ func (x *XAccounts) afterSwitch(ctx context.Context, project string, g persisten
 			}
 			return map[string]bool{"disabled": true, "unsubscribed": cleaned}, err
 		}
-		x.reconnectAlert(context.WithoutCancel(ctx), g.C, false)
-		var t xToken
-		if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
-			return nil, channel.ErrTerminal
+		result, cleanupErr := x.finishDisconnect(ctx, g)
+		if cleanupErr != nil {
+			return nil, cleanupErr
 		}
-		// A failed refresh must not prevent local removal or best-effort revocation.
-		cleaned := g.Subscription == "" || (t.Until > time.Now().Unix() && x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil)
-		if cleaned && x.alerts != nil {
-			_ = x.alerts.xAccountAlert(ctx, project, g.C, xStreamBudget, false)
-		}
-		revoked := x.oauth(ctx, g, "revoke", map[string][]string{"token": {t.Refresh}, "token_type_hint": {"refresh_token"}}, nil) == nil
-		return map[string]bool{"disconnected": true, "revoked": revoked, "unsubscribed": cleaned}, err
+		return result, err
 	}
 	return nil, err
 }
@@ -428,4 +594,139 @@ func (x *XAccounts) reloadSettings(ctx context.Context, project string, g persis
 		return err
 	}
 	return x.router.ReloadConnections(ctx)
+}
+
+func (x *XAccounts) finishDisconnect(ctx context.Context, g persistence.XGrant) (map[string]bool, error) {
+	// The local grant is already gone. Give each account its own cleanup
+	// deadline so closing the browser cannot interrupt revocation.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if g.Problem == "reauthorize" {
+		x.alerts.notifyConnectionAccess(ctx)
+	}
+	x.assignedAlerts(ctx, g.C, false, xStreamAuth)
+	var t xToken
+	if x.unseal(grantLabel(g.C), g.Token, &t) != nil {
+		return nil, channel.ErrTerminal
+	}
+	// A failed refresh must not prevent local removal or best-effort revocation.
+	cleaned := g.Subscription == "" || (t.Until > time.Now().Unix() && x.unsubscribe(ctx, g, t, g.C.Revision+1) == nil)
+	if cleaned {
+		x.assignedAlerts(ctx, g.C, false, xStreamBudget)
+	}
+	revoked := x.oauth(ctx, g, "revoke", map[string][]string{"token": {t.Refresh}, "token_type_hint": {"refresh_token"}}, nil) == nil
+	return map[string]bool{"disconnected": true, "revoked": revoked, "unsubscribed": cleaned}, nil
+}
+
+// ErrXDisconnectCleanup signals a committed local deletion with incomplete provider cleanup.
+var ErrXDisconnectCleanup = errors.New("local deletion completed but X cleanup failed")
+
+// Disconnect grants in the same local transaction as the other selected cards.
+// Keep the latest tokens for revocation, but never call X inside the transaction.
+func (x *XAccounts) disconnectSelection(ctx context.Context, ops []XManage, commit func([]persistence.XDisconnect) error) error {
+	if x == nil || x.setupProblem != "" {
+		return channel.ErrUnavailable
+	}
+	// Overlapping selections must take account locks in the same order.
+	slices.SortFunc(ops, func(a, b XManage) int { return strings.Compare(a.Connection, b.Connection) })
+	grants := make([]persistence.XGrant, len(ops))
+	for i, op := range ops {
+		if op.Operation != "disconnect" || op.Connection == "" || (i > 0 && ops[i-1].Connection == op.Connection) {
+			return channel.ErrConflict
+		}
+		if _, err := x.db.XAdmin(ctx, op.Project, op.Connection); err != nil {
+			return err
+		}
+		g, err := x.db.XLoad(ctx, op.Connection)
+		if err != nil || g.C.Revision != op.Revision || len(g.Token) == 0 {
+			return channel.ErrConflict
+		}
+		if g.Subscription != "" {
+			if g.C.Enabled {
+				_, _, _ = x.token(ctx, g.C)
+			} else {
+				unlock := x.lock(op.Connection)
+				_, _ = x.refreshCredential(ctx, g.C, "", time.Minute, true)
+				unlock()
+			}
+		}
+	}
+	disconnects := make([]persistence.XDisconnect, len(ops))
+	for i, op := range ops {
+		defer x.lock(op.Connection)()
+		g, err := x.db.XLoad(ctx, op.Connection)
+		if err != nil || g.C.Revision != op.Revision {
+			return channel.ErrConflict
+		}
+		grants[i] = g
+		disconnects[i] = persistence.XDisconnect{
+			Project: op.Project, Connection: op.Connection, Version: g.Version,
+			Revision: op.Revision, AssignmentSetRevision: op.AssignmentSetRevision,
+		}
+	}
+	if err := commit(disconnects); err != nil {
+		return err
+	}
+	for _, op := range ops {
+		x.cleanupRetries.Delete(op.Connection)
+		x.router.manager.Stop(op.Connection)
+	}
+	var cleanupErr error
+	for _, g := range grants {
+		result, err := x.finishDisconnect(ctx, g)
+		if err != nil || !result["unsubscribed"] || !result["revoked"] {
+			cleanupErr = ErrXDisconnectCleanup
+		}
+	}
+	return cleanupErr
+}
+
+// Only activate missing verifications for the final, effective inbound policy.
+// Account overrides and senders already verified on this grant stay untouched.
+func inheritedXChecks(a channel.AccountPolicy, receiver, senders channel.Effective) []channel.Edit {
+	if !a.Enabled || a.XAccount == "" || !senders.InheritsList || senders.Mode == "off" {
+		return nil
+	}
+	if receiver.Mode != "all" && (receiver.Mode != "list" || !slices.Contains(receiver.Members, channel.Member{ID: a.XAccount})) {
+		return nil
+	}
+	var pending []channel.Member
+	for _, m := range senders.Members {
+		if m.ID != a.XAccount && slices.Contains(a.Values["inbound.sender"].UnverifiedIDs, m.ID) {
+			pending = append(pending, m)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	edits := []channel.Edit{{IDs: []string{a.ID}, Field: "inbound.sender", Op: "add", Members: pending}}
+	if receiver.Mode == "list" && slices.Contains(a.Values["inbound.account"].UnverifiedIDs, a.XAccount) {
+		edits = append(edits, channel.Edit{IDs: []string{a.ID}, Field: "inbound.account", Op: "add", Members: []channel.Member{{ID: a.XAccount}}})
+	}
+	return edits
+}
+
+var ErrXSenderVerification = errors.New("X connected but some access list entries could not be verified")
+
+// Both inbound fields may already be enabled by project defaults at OAuth time.
+// Adding existing IDs reuses the normal verification transaction without creating
+// an account override. The snapshot version fences concurrent permission changes.
+func (x *XAccounts) verifyInheritedSenders(ctx context.Context, project, id string) error {
+	change := channel.Changes{Provider: "x"}
+	rows, err := x.db.Permissions(ctx, project, []channel.Changes{change}, false)
+	if err != nil {
+		return err
+	}
+	for _, a := range rows[0].Accounts {
+		if a.ID != id {
+			continue
+		}
+		change.Edits = inheritedXChecks(a, a.Values["inbound.account"], a.Values["inbound.sender"])
+		if len(change.Edits) == 0 {
+			return nil
+		}
+		change.Version = rows[0].Version
+		return x.router.verifySavedMembers(ctx, project, a, change)
+	}
+	return nil
 }

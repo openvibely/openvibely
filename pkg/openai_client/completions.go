@@ -25,6 +25,7 @@ import (
 	"github.com/openvibely/openvibely/internal/transcript"
 	"github.com/openvibely/openvibely/pkg/attachment"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 	"github.com/openvibely/openvibely/pkg/managedcontext"
 )
 
@@ -346,6 +347,8 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 		messages = managedcontext.Ensure(ctx, messages, readContext, makeWireContext)
 		currentTranscript = attachmentcontext.SeedReplay(ctx, messages, currentTranscript, readContext, makeReplayContext)
 		messages = attachmentcontext.Ensure(ctx, messages, readContext, makeWireContext)
+		currentTranscript = channelcontext.SeedReplay(ctx, messages, currentTranscript, readContext, makeReplayContext)
+		messages = channelcontext.Ensure(ctx, messages, readContext, makeWireContext)
 		if len(currentTranscript) != beforeContext {
 			exchange.ReplaceTail(environmentCount+max(0, beforeContext-1), currentTranscript[max(0, beforeContext-1):]...)
 		}

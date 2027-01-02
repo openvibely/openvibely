@@ -13,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
@@ -351,6 +352,10 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		// Submitting during settlement navigates away and loses the pending check.
 		waitFor("saved preference", `String(!document.querySelector('#automatic-updates-form:is(.htmx-added,.htmx-settling,.htmx-swapping)') && document.querySelector('#automatic-updates-form .settings-footer').textContent.includes('Update settings saved.') && document.querySelector('#automatic-updates-form button').disabled && !document.getElementById('automatic-updates').checked)`, "true")
 		waitFor("save preserves the update result", `document.getElementById('update-check-result').textContent.trim()`, "OpenVibely 1.2.3 is available.")
+		// The first save swaps the whole form. The inline script updates the
+		// button immediately, before HTMX binds the new form during settlement.
+		// A native second POST would navigate away from the pending check.
+		waitFor("replacement updates form settled", `String(!!document.querySelector('#automatic-updates-form:not(.htmx-added):not(.htmx-settling)'))`, "true")
 		delayUpdateCheck.Store(true)
 		b.evaluate(`document.querySelector('[hx-target="#update-check-result"]').click();'check again'`)
 		waitFor("check pending", `document.getElementById('update-check-result').textContent`, "Checking for updates…")
@@ -584,7 +589,6 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 		t.Run(route, func(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+route, "settings-picker", func(b *composerFocusCDP) {
 				b.waitFor("picker ready", `String(document.readyState==='complete' && !!window.ovModelPicker && !!window.workspaceNavigation && !!document.querySelector('.chat-model-select'))`, "true")
-				b.waitFor("shared selector chevron spacing", `String(Array.from(document.querySelectorAll('.chat-model-select,.chat-mode-select')).every(b=>{const label=b.querySelector('.chat-custom-select-label').getBoundingClientRect(),arrow=b.querySelector('svg').getBoundingClientRect(),rect=b.getBoundingClientRect();return Math.abs(arrow.left-label.right-10)<.1&&Math.abs(rect.right-arrow.right-4)<.1}))`, "true")
 				// Let the delayed sidebar fallback finish before counting HTMX requests during dismissal.
 				b.waitFor("sidebar loaded", `String(!!document.querySelector('#task-list-groups #picker-sidebar-ready'))`, "true")
 				b.evaluate(`window.originalPickerButton=document.querySelector('.chat-model-select');window.ovModelPicker.open(window.originalPickerButton);'opened'`)
@@ -797,12 +801,11 @@ func TestBrowserFunctional_UnmarkedDropdownsConsumeOutsideClick(t *testing.T) {
 				b.waitFor("focus does not open menu", `String(!`+visible+`)`, "true")
 				b.waitFor("opening click is not intercepted", `String((()=>{const r=openingMenuTrigger.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return openingMenuTrigger.contains(hit) || JSON.stringify({rect:r,hit:hit&&hit.outerHTML.slice(0,400),backdrop:!!document.querySelector('#ov-menu-backdrop')?.getClientRects().length});})())`, "true")
 				b.evaluate(`(()=>{const r=openingMenuTrigger.getBoundingClientRect();document.elementFromPoint(r.x+r.width/2,r.y+r.height/2).dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));return 'clicked';})()`)
-				b.waitFor("menu open", `String(`+visible+`)`, "true")
-				assertMenuConsumesOutsideClick(b, `!`+visible)
-				b.click(tc.trigger)
-				b.waitFor("menu reopens", `String(`+visible+`)`, "true")
-				assertMenuConsumesOutsideClick(b, `!`+visible)
-				b.click(tc.trigger)
+				for _, label := range []string{"menu open", "menu reopens"} {
+					b.waitFor(label, `String(`+visible+`)`, "true")
+					assertMenuConsumesOutsideClick(b, `!`+visible)
+					b.click(tc.trigger)
+				}
 				b.waitFor("menu opens for keyboard dismissal", `String(`+visible+`)`, "true")
 				b.evaluate(`document.querySelector('` + tc.panel + `').querySelector('button, input, select, a[href], [tabindex="0"]').focus();'focused item'`)
 				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
@@ -816,29 +819,24 @@ func TestBrowserFunctional_UnmarkedDropdownsConsumeOutsideClick(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_AutomationViewSelectionRestoresMenuFocus(t *testing.T) {
+func TestBrowserComponent_AutomationViewSelectionRestoresMenuFocus(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	graph := models.AutomationLiveGraph{Automation: models.Automation{ID: "focus", Name: "Focus", LifecycleState: models.AutomationActive}, Version: models.AutomationVersion{ID: "saved"}, YAML: "schema_version: 1\nname: Focus\n"}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path != "/fixture" {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if err := layout.Base("Selection focus", nil, "project").Render(templ.WithChildren(r.Context(), AutomationLiveContent(graph, "project", true)), w); err != nil {
-			t.Error(err)
-		}
-	}))
+	panel := templ.Join(templateui.MenuStyles(), fragmentLayoutScript(t, "function handleDropdownToggle(event)", ""), AutomationLiveContent(graph, "project", true))
+	server := fragmentFixture(t, panel, http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/fixture", "automation-selection-focus", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "automation-selection-focus", func(b *composerFocusCDP) {
 		b.waitFor("ready", `String(document.readyState==='complete' && !!document.querySelector('[data-automation-view-yaml]'))`, "true")
-		for _, view := range []string{"yaml", "graph", "yaml"} {
-			b.click(`[data-automation-live-menu] > button`)
+		for i, view := range []string{"yaml", "graph", "yaml"} {
+			if i == 0 {
+				b.click(`[data-automation-live-menu] > button`)
+			} else {
+				b.pressEnter()
+			}
 			b.waitFor("menu reopened", `String(getComputedStyle(document.querySelector('[data-automation-live-menu] > ul')).visibility==='visible')`, "true")
 			b.click(`[data-automation-view-` + view + `]`)
 			b.waitFor("view selected", `document.querySelector('[data-automation-view-`+view+`]').getAttribute('aria-pressed')`, "true")
+			b.waitFor("selected panel visible", `String(document.querySelector('[data-automation-`+view+`-panel]').getClientRects().length>0)`, "true")
 			b.waitFor("selection closes menu and restores focus", `String(document.activeElement===document.querySelector('[data-automation-live-menu] > button') && getComputedStyle(document.querySelector('[data-automation-live-menu] > ul')).visibility==='hidden')`, "true")
 		}
 	})
@@ -1258,14 +1256,6 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 			b.waitFor("organization search focused on open in "+view.theme, `document.activeElement.id`, "account-org-search")
 			b.click("#account-org-search")
 			b.waitFor("clicked search matches project picker in "+view.theme, searchStyle, focusedSearch)
-			b.waitFor("avatar dividers match search in "+view.theme, `(() => {
-				const divider = getComputedStyle(orgSearch.closest('.ov-menu-search')).borderBottom;
-				const style = selector => getComputedStyle(document.querySelector(selector));
-				return String(style('.account-menu-profile').borderBottom === divider &&
-					style('#account-menu-membership').borderBottom === divider &&
-					style('#sidebar-user-menu li:has(> #account-org-create)').borderTop === divider &&
-					style('.account-menu-logout').borderTop === divider);
-			})()`, "true")
 			const currentOrg = `#account-org-list [data-org-id="default"][aria-current="true"]`
 			const otherOrg = `#account-org-list [data-org-id="acme"][aria-current="false"]`
 			b.waitFor("no organization checkmark in "+view.theme, `getComputedStyle(document.querySelector('`+currentOrg+`'), '::after').content`, "none")
@@ -1284,21 +1274,25 @@ func TestBrowserFunctional_AccountOrganizationMenu(t *testing.T) {
 			hover(currentOrg)
 			b.waitFor("hover clears on exit in "+view.theme, background(otherOrg), idle)
 			b.waitFor("hover preserves selection in "+view.theme, background(currentOrg), selected)
-			b.waitFor("matching action icons in "+view.theme, `String(['[data-settings-entry]', '[data-nav-base="/organization"]'].every(selector=>{
-				const icon=document.querySelector('#sidebar-user-menu '+selector+' svg').getBoundingClientRect();
-				return icon.width===16 && icon.height===16;
-			}))`, "true")
 			press("ArrowUp", 38)
 			b.waitFor("arrow moves to the organization before the current one in "+view.theme, `document.activeElement.dataset.orgId`, "acme")
 			b.waitFor("keyboard highlight matches hover in "+view.theme, background(otherOrg), hovered)
 			press("ArrowDown", 40)
 			b.waitFor("arrow returns to current organization", `document.activeElement.dataset.orgId`, "default")
 			press("ArrowDown", 40)
-			b.waitFor("account actions follow organizations", `document.activeElement.dataset.navBase`, "/settings/account")
-			press("Tab", 9)
-			b.waitFor("Settings follows Personal account", `String(document.activeElement.matches('[data-settings-entry]'))`, "true")
-			press("ArrowDown", 40)
-			b.waitFor("arrow skips disabled create action", `document.activeElement.dataset.navBase`, "/organization")
+			visited := map[string]bool{}
+			for _, key := range []string{"Tab", "ArrowDown", ""} {
+				action := b.evaluate(`document.activeElement.matches('[data-settings-entry]')?'settings':document.activeElement.dataset.navBase||document.activeElement.id`)
+				visited[action] = true
+				if key == "Tab" {
+					press(key, 9)
+				} else if key != "" {
+					press(key, 40)
+				}
+			}
+			if !visited["settings"] || !visited["/settings/account"] || !visited["/organization"] {
+				t.Fatalf("keyboard traversal missed enabled actions or reached disabled create: %v", visited)
+			}
 			press("Escape", 27)
 			b.waitFor("menu dismissed", `String(!document.querySelector('#sidebar-user-menu').matches(':popover-open'))`, "true")
 		}

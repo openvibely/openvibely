@@ -445,17 +445,13 @@ func (s *TaskGoalService) authorizeGoalRun(ctx context.Context, goal *models.Tas
 	if task == nil {
 		return authz.ErrDenied
 	}
-	permission := authz.Edit
-	if task.AutoMergeOnGoalAchieved || task.GitAutoAction == models.GitCreatePR && task.GitAutoTrigger == models.GitGoal {
-		permission = authz.Manage
-	}
-	// The active caller also needs merge authority before an achievement callback.
-	if err := s.access.Require(ctx, task.ProjectID, permission); err != nil {
+	// Recheck both the active caller and the saved task actor.
+	if err := s.access.Require(ctx, task.ProjectID, authz.Edit); err != nil {
 		return err
 	}
 	runCtx, err := s.access.ResourceActor(ctx, "task", task.ID, task.ProjectID, userID)
 	if err != nil {
 		return err
 	}
-	return s.access.Require(runCtx, task.ProjectID, permission)
+	return s.access.Require(runCtx, task.ProjectID, authz.Edit)
 }

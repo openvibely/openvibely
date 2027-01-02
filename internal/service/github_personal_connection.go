@@ -105,6 +105,9 @@ func (s *GitHubService) LookupPersonalGitHubIdentity(ctx context.Context, token,
 		Email string `json:"email"`
 	}
 	if err := s.doGitHubJSON(req, &profile); err != nil {
+		if manualConnectionTest(ctx) {
+			return nil, githubTestError(err)
+		}
 		return nil, fmt.Errorf("could not look up GitHub identity; check the token and endpoint")
 	}
 	result := &models.GitHubConnection{Login: profile.Login, AuthorName: profile.Name, AuthorEmail: profile.Email, APIEndpoint: base}
@@ -284,19 +287,6 @@ func (s *GitHubService) TaskGitContext(ctx context.Context, taskID, executionID 
 		return ctx, err
 	}
 	return authorize(ctx)
-}
-
-// UsesPersonalPAT distinguishes personal lifecycle actions from shared App actions.
-func (s *GitHubService) UsesPersonalPAT(ctx context.Context) (bool, error) {
-	if s.personalConnections == nil {
-		return false, nil
-	}
-	cfg, err := s.getAppConfig(ctx)
-	if err != nil {
-		return false, err
-	}
-	mode, err := s.resolveAuthMode(ctx, cfg)
-	return mode == GitHubAuthModePAT, err
 }
 
 func personalGitHubStatusProvider(s *GitHubService) automationGitHubConnectionProvider {

@@ -17,6 +17,11 @@ import (
 func (r *ChannelMessageRouter) ConfigureConnections(store persistence.ChannelStore, m *channel.Manager, policy channel.Policy) {
 	r.connections, r.manager, r.policy = store, m, policy
 }
+
+func (r *ChannelMessageRouter) SetSteeringInputs(inputs persistence.ThreadInputStore) {
+	r.steeringInputs = inputs
+}
+
 func (r *ChannelMessageRouter) ForWork(task string, execution ...string) *ChannelMessageRouter {
 	if r == nil {
 		return nil
@@ -35,18 +40,10 @@ func (r *ChannelMessageRouter) withXAccount(account string) *ChannelMessageRoute
 	return r
 }
 func (r *ChannelMessageRouter) workOrigin(ctx context.Context) (channel.Origin, error) {
-	if r.connections != nil {
-		for _, key := range [][2]string{{"execution", r.execution}, {"task", r.task}} {
-			if key[1] == "" {
-				continue
-			}
-			o, err := r.connections.Origin(ctx, key[0], key[1])
-			if err != nil || o.ConnectionID != "" {
-				return o, err
-			}
-		}
+	if r == nil || r.connections == nil {
+		return channel.Origin{}, nil
 	}
-	return channel.Origin{}, nil
+	return r.connections.WorkOrigin(ctx, r.task, r.execution)
 }
 
 // FollowupContext pins the caller's verified conversation before switching tasks.
@@ -58,7 +55,10 @@ func (r *ChannelMessageRouter) FollowupContext(ctx context.Context, reply Channe
 		return ctx, channel.ErrUnavailable
 	}
 	o, err := r.workOrigin(ctx)
-	if err != nil || o.ConnectionID != reply.ConnectionID || reply.Source != "" && o.Provider != reply.Source || o.Conversation == "" {
+	if err != nil {
+		return ctx, err
+	}
+	if o.ConnectionID != reply.ConnectionID || reply.Source != "" && o.Provider != reply.Source || o.Conversation == "" {
 		return ctx, channel.ErrUnavailable
 	}
 	return persistence.WithFollowupOrigin(ctx, o), nil
@@ -76,7 +76,13 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 	fail := beforeSendError(channel.ErrUnavailable.Error())
 	o := channel.Origin{Project: project, Provider: t.Platform}
 	if r.connections != nil {
-		work, err := r.workOrigin(ctx)
+		var work channel.Origin
+		var err error
+		if t.original != nil {
+			work = *t.original
+		} else {
+			work, err = r.workOrigin(ctx)
+		}
 		if err != nil || work.ConnectionID != "" && work.Project != project {
 			return fail
 		}
@@ -107,29 +113,37 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 		o.Principal = models.BootstrapUserID
 	}
 	a := channel.Action{Origin: o, Operation: "send", Kind: t.TargetKind, Target: t.TargetID, Thread: t.ThreadID, Body: req.Message, Subject: strings.TrimSpace(req.Subject)}
-	if t.Platform == "x" {
-		a.OperationID = req.OperationID
+	if t.original != nil {
+		a = o.OriginalReply(r.task, o.Principal, req.Message)
+	} else {
+		if t.Platform == "x" {
+			a.OperationID = req.OperationID
+		}
+		if a.Subject == "" && persistence.ChannelPublication(ctx) == nil {
+			a.Subject = t.DefaultSubject
+		}
 	}
-	if a.Subject == "" && persistence.ChannelPublication(ctx) == nil {
-		a.Subject = t.DefaultSubject
-	}
+	a.ExecutionID = r.execution
 	if o.Assignment != 0 {
 		if t.Platform == "x" && r.xAccount != "" && (o.Account != r.xAccount || o.Sender == "") {
 			return fail
 		}
-		// An unbound directory entry must never become a grant on a newly added account.
-		if t.Saved && t.ConnectionID == "" {
+		// A direct publication must identify its sending connection.
+		if t.DirectTarget && t.ConnectionID == "" {
 			return fail
 		}
-		if err := models.ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID); err != nil {
+		if t.original == nil && models.ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID) != nil {
 			return fail
 		}
-		if problem := outboundContentError(t.Platform, t.TargetKind, req.Message); problem != "" {
-			return beforeSendError(problem)
+		// X replies are split at dispatch using the exact approved text.
+		if a.Operation != "reply" {
+			if problem := outboundContentError(t.Platform, t.TargetKind, req.Message); problem != "" {
+				return beforeSendError(problem)
+			}
 		}
 		var result channel.Result
 		if r.scheduledRun && (channel.IsBot(t.Platform) || t.Platform == "x" && a.Kind == "account" && a.Target == "me") && persistence.ChannelPublication(ctx) == nil && persistence.IssueDispatch(ctx) == nil {
-			// Claim the initial attempt too. Only a confirmed unsent post may retry.
+			// Claim the initial attempt too. Retry only confirmed unsent parts.
 			deliveryID := persistence.NewID()
 			if err := r.connections.Queue(ctx, deliveryID, a, time.Now()); err != nil {
 				return fail
@@ -148,12 +162,23 @@ func (r *ChannelMessageRouter) routeSend(ctx context.Context, project string, re
 			}
 		} else {
 			result = r.sendBound(ctx, a, nil)
+			if result.NextPart > 0 && result.CanRetryDelivery() {
+				if deliveryID, err := r.queueRemaining(ctx, a, result); err == nil {
+					return SendMessageResult{DeliveryID: deliveryID, Queued: true}
+				}
+			}
 		}
 		if result.PendingReview {
 			return SendMessageResult{Error: channel.ErrReview.Error()}
 		}
+		if message := result.RejectionMessage(); message != "" {
+			return SendMessageResult{deliveryReport: true, Error: message, SafeToRetry: result.Blocked && result.MessageID == "" && result.NextPart == 0}
+		}
 		if result.Blocked && result.MessageID == "" {
 			return beforeSendError("channel delivery blocked before sending")
+		}
+		if result.NextPart > 0 {
+			return SendMessageResult{deliveryReport: true, Error: result.Progress().Report("unknown", result.RetryAfter > 0)}
 		}
 		if !result.OK {
 			return SendMessageResult{SafeToRetry: result.SafeToRetry, MessageID: result.MessageID, Error: "channel delivery blocked or unconfirmed"}
@@ -226,6 +251,11 @@ func (r *ChannelMessageRouter) sendBound(ctx context.Context, a channel.Action, 
 
 // Called after rate-limit waits and lease renewal, immediately before the write.
 func (r *ChannelMessageRouter) authorizeDelivery(ctx context.Context, a channel.Action) error {
+	if a.ExecutionID != "" && r.steeringInputs != nil {
+		if err := CheckSteeringParticipants(ctx, r.steeringInputs, a.ExecutionID); err != nil {
+			return err
+		}
+	}
 	o := a.Origin
 	if err := r.requireProject(ctx, o.Project, authz.Edit); err != nil {
 		return err
@@ -264,7 +294,7 @@ func (r *ChannelMessageRouter) ReloadConnections(ctx context.Context) error {
 	}
 	listeners := all[:0]
 	for _, c := range all {
-		if c.Provider == "webhook" || c.Provider == "github" && strings.HasPrefix(c.CredentialRef, "native:") {
+		if c.CredentialRef == "native:deleted" || c.Provider == "webhook" || c.Provider == "github" && strings.HasPrefix(c.CredentialRef, "native:") {
 			continue
 		}
 		if c.Provider == "email" && c.CredentialRef == "channel_mailboxes" || c.CredentialRef == "channel_bots" {
@@ -281,7 +311,18 @@ func (r *ChannelMessageRouter) ReloadConnections(ctx context.Context) error {
 		}
 		listeners = append(listeners, c)
 	}
-	return r.manager.Reload(listeners)
+	if err := r.manager.Reload(listeners); err != nil {
+		return err
+	}
+	if r.native != nil {
+		r.native.mailStarts.Range(func(id, _ any) bool {
+			if r.manager.Status(id.(string), 0).State == "stopped" {
+				r.native.mailStarts.Delete(id)
+			}
+			return true
+		})
+	}
+	return nil
 }
 
 // Receive is called after adapter authenticity checks. Verify must apply the
@@ -345,6 +386,15 @@ func (r *ChannelMessageRouter) receiveProject(ctx context.Context, e channel.Eve
 	return r.connections.Accept(ctx, e, func(tx persistence.Tx) (string, error) { return work(ctx, tx, o) })
 }
 
+// Move a synchronous send to the durable queue only when a later part was
+// explicitly rejected. Keep the full reviewed content for reauthorization.
+func (r *ChannelMessageRouter) queueRemaining(ctx context.Context, a channel.Action, result channel.Result) (string, error) {
+	id := persistence.NewID()
+	a.Progress = result.Progress()
+	ctx = withChannelActor(context.WithoutCancel(ctx), a.Origin.Principal)
+	return id, r.connections.Queue(ctx, id, a, deliveryRetryDue(time.Now(), result))
+}
+
 // The delivery claim is independent of the connection runtime lease.
 func (r *ChannelMessageRouter) DeliverJob(ctx context.Context, id string) error {
 	_, err := r.runDelivery(ctx, id)
@@ -367,6 +417,9 @@ func (r *ChannelMessageRouter) deliverJobResult(ctx context.Context, id string, 
 	}
 	if a.DeliveryReview != "" {
 		ctx = persistence.WithChannelReview(ctx, a.DeliveryReview)
+	}
+	if a.Progress.PublicationID != "" {
+		ctx = persistence.WithPublication(ctx, &models.Alert{ProjectID: a.Origin.Project, ID: a.Progress.PublicationID, Claimant: a.Progress.PublicationClaim})
 	}
 	work, cancel := context.WithCancelCause(persistence.WithDeliveryClaim(ctx, id, claim))
 	done := make(chan struct{})
@@ -407,7 +460,16 @@ func (r *ChannelMessageRouter) deliverJobResult(ctx context.Context, id string, 
 		// Authorize already released this claim when it created the Alert.
 		return result, nil
 	}
-	return result, r.connections.Finish(work, id, claim, result, deliveryRetryDue(time.Now(), result))
+	err = r.connections.Finish(work, id, claim, result, deliveryRetryDue(time.Now(), result))
+	if err == nil && r.alerts != nil {
+		if a.Progress.PublicationID != "" {
+			r.alerts.publishProjectAlert(a.Origin.Project, a.Progress.PublicationID)
+		}
+		if a.DeliveryReview != "" {
+			r.alerts.publishProjectAlert(a.Origin.Project, a.DeliveryReview)
+		}
+	}
+	return result, err
 }
 
 // Classify failures only before dispatch. A provider's empty result is uncertain.
@@ -443,13 +505,15 @@ func (r *ChannelMessageRouter) dispatchDelivery(ctx context.Context, a channel.A
 	return r.sendBound(ctx, a, renew)
 }
 
+const defaultDeliveryRetryDelay = time.Minute
+
 func deliveryRetryDue(now time.Time, result channel.Result) time.Time {
-	if result.OK || result.Blocked || !result.SafeToRetry || result.MessageID != "" {
+	if !result.CanRetryDelivery() {
 		return time.Time{}
 	}
 	delay := result.RetryAfter
 	if delay <= 0 {
-		delay = time.Minute
+		delay = defaultDeliveryRetryDelay
 	}
 	// SQLite stores whole seconds. Round up so the provider window has elapsed.
 	due := now.Add(delay)
@@ -462,6 +526,12 @@ func deliveryRetryDue(now time.Time, result channel.Result) time.Time {
 // HandleReply returns true even on a blocked managed reply: the singleton must
 // never be tried as a fallback. Preserve legacy formatting and response switches.
 func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Task, reply ChannelReplyContext, body, problem string) bool {
+	// Queued web turns carry an explicit source. Claim them even if the
+	// router is unavailable so a legacy sender can't notify the task creator.
+	// Channel retries clear Source to resolve their saved execution origin.
+	if reply.Source == models.TaskOriginWeb {
+		return true
+	}
 	if r == nil || r.connections == nil {
 		return reply.ConnectionID != ""
 	}
@@ -483,7 +553,7 @@ func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Tas
 		if o.Provider == "x" && problem != "" {
 			return true
 		}
-		a := channel.Action{Origin: o, Operation: "reply", Kind: o.TargetKind, Target: o.Conversation, Thread: o.Parent, Body: body}
+		a := channel.Action{ExecutionID: r.execution, Origin: o, Operation: "reply", Kind: o.TargetKind, Target: o.Conversation, Thread: o.Parent, Body: body}
 		if o.Provider == "email" {
 			a.Subject = o.EmailSubject
 		}
@@ -494,6 +564,13 @@ func (r *ChannelMessageRouter) HandleReply(ctx context.Context, task *models.Tas
 			}
 		}
 		return true
+	}
+	// A manual follow-up has no execution origin. Never retry it through
+	// an older singleton sender, even after the connection is disabled.
+	if r.task != "" && r.execution != "" && task.Category != models.CategoryChat && reply.Source == "" {
+		if original, err := r.connections.Origin(ctx, "task", r.task); err != nil || original.ConnectionID != "" {
+			return true
+		}
 	}
 	if reply.ConnectionID != "" && !strings.HasPrefix(reply.ConnectionID, "legacy:") {
 		return true
@@ -537,11 +614,21 @@ func (r *ChannelMessageRouter) Permissions(ctx context.Context, project string, 
 	if r == nil || r.connections == nil || r.requireProject(ctx, project, authz.Manage) != nil {
 		return nil, authz.ErrDenied
 	}
-	if r.ManagedBots() {
+	ctx = channel.WithVerifiedIdentities(ctx, map[channel.IdentityKey]channel.IdentityProfile{})
+	if r.ManagedBots() || r.xAccounts != nil {
 		var err error
-		ctx, err = r.validateBots(ctx, project, changes)
+		ctx, err = r.validatePermissionMembers(ctx, project, changes, save, false)
 		if err != nil {
 			return nil, err
+		}
+	}
+	for _, change := range changes {
+		if change.Provider == "github" && len(change.Edits) > 0 {
+			var err error
+			ctx, err = r.validateGitHubSenders(ctx, project, change)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return r.connections.Permissions(ctx, project, changes, save)
@@ -570,6 +657,11 @@ func (r *ChannelMessageRouter) ReviewChannelAction(ctx context.Context, project,
 		result, err = r.sendReviewedIssue(ctx, review)
 	} else {
 		result = r.sendBound(ctx, review.Action, nil)
+		if result.NextPart > 0 && result.CanRetryDelivery() {
+			if _, err = r.queueRemaining(ctx, review.Action, result); err == nil {
+				return true, nil
+			}
+		}
 	}
 	return true, errors.Join(err, r.connections.FinishReview(context.WithoutCancel(ctx), id, result))
 }

@@ -16,6 +16,7 @@ const (
 type AlertScope string
 
 const AlertScopeProject AlertScope = "project"
+const AlertScopeOrganization AlertScope = "organization"
 
 // AlertAutomationProvenanceMetadataKey identifies server-owned Automation routing metadata.
 // Runtime creation overwrites any model-supplied value at this key.
@@ -181,13 +182,15 @@ type AlertPublication struct {
 }
 
 type PublicationAttempt struct {
-	InvocationID string     `json:"invocation_id,omitempty"`
-	ID           string     `json:"id"`
-	Started      time.Time  `json:"started"`
-	Finished     *time.Time `json:"finished,omitempty"`
-	MessageID    string     `json:"message_id,omitempty"`
-	Error        string     `json:"error,omitempty"`
-	Retryable    bool       `json:"retryable,omitempty"`
+	DeliveredParts int        `json:"delivered_parts,omitempty"`
+	TotalParts     int        `json:"total_parts,omitempty"`
+	InvocationID   string     `json:"invocation_id,omitempty"`
+	ID             string     `json:"id"`
+	Started        time.Time  `json:"started"`
+	Finished       *time.Time `json:"finished,omitempty"`
+	MessageID      string     `json:"message_id,omitempty"`
+	Error          string     `json:"error,omitempty"`
+	Retryable      bool       `json:"retryable,omitempty"`
 }
 
 // CanRetryPublication requires the current failure to belong to the last send.

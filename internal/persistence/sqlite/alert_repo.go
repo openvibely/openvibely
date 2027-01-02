@@ -41,13 +41,35 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+// SQLite can return nullable DATETIME columns as text when the other
+// side of a compound SELECT supplies a literal NULL.
+type optionalAlertTime struct{ dest **time.Time }
+
+func (t optionalAlertTime) Scan(value any) error {
+	switch v := value.(type) {
+	case nil:
+		*t.dest = nil
+	case time.Time:
+		*t.dest = &v
+	case string:
+		parsed, err := parseRuntimeCardTime(v)
+		if err != nil {
+			return err
+		}
+		*t.dest = &parsed
+	default:
+		return fmt.Errorf("unexpected alert timestamp type %T", value)
+	}
+	return nil
+}
+
 func scanAlert(row rowScanner) (*models.Alert, error) {
 	var a models.Alert
 	var metadata string
 	var publication sql.NullString
 	if err := row.Scan(&a.ID, &a.ProjectID, &a.Scope, &a.TaskID, &a.ExecutionID, &a.SourceTaskID,
 		&a.Type, &a.Severity, &a.Title, &a.Message, &a.Body, &a.Source, &metadata, &a.IdempotencyKey,
-		&a.DecisionState, &a.DecidedAt, &a.ProcessingState, &a.Claimant, &a.ClaimedAt, &a.ClaimExpiresAt,
+		&a.DecisionState, optionalAlertTime{&a.DecidedAt}, &a.ProcessingState, &a.Claimant, optionalAlertTime{&a.ClaimedAt}, optionalAlertTime{&a.ClaimExpiresAt},
 		&a.ImplementationTaskID, &a.ProcessingError, &a.IsRead, &a.CreatedAt, &a.UpdatedAt, &publication, &a.PageInstanceID); err != nil {
 		return nil, err
 	}
@@ -69,7 +91,7 @@ func scanAlertSummary(row rowScanner) (*models.AlertSummary, error) {
 	var a models.AlertSummary
 	if err := row.Scan(&a.ID, &a.ProjectID, &a.Scope, &a.TaskID, &a.ExecutionID, &a.SourceTaskID,
 		&a.Type, &a.Severity, &a.Title, &a.Message, &a.Source, &a.IdempotencyKey,
-		&a.DecisionState, &a.DecidedAt, &a.ProcessingState, &a.Claimant, &a.ClaimedAt, &a.ClaimExpiresAt,
+		&a.DecisionState, optionalAlertTime{&a.DecidedAt}, &a.ProcessingState, &a.Claimant, optionalAlertTime{&a.ClaimedAt}, optionalAlertTime{&a.ClaimExpiresAt},
 		&a.ImplementationTaskID, &a.ProcessingError, &a.IsRead, &a.CreatedAt, &a.UpdatedAt, &a.IsPublication, &a.PageInstanceID); err != nil {
 		return nil, err
 	}
@@ -234,7 +256,7 @@ func (r *AlertRepo) GetByIdempotencyKey(ctx context.Context, projectID, key stri
 }
 
 func (r *AlertRepo) GetByIDForProject(ctx context.Context, projectID, id string) (*models.Alert, error) {
-	a, err := scanAlert(r.db.QueryRowContext(ctx, personalAlertQuery(ctx, `SELECT `+alertSelectColumns+` FROM alerts WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND id = ?`), projectID, id))
+	a, err := scanAlert(r.db.QueryRowContext(ctx, personalAlertQuery(ctx, `SELECT `+alertSelectColumns+alertReadFrom(ctx, projectID, models.AlertListFilter{})+` AND id = ?`), projectID, id))
 	if err == nil && a.Type == "channel_review" && a.DecisionState == models.AlertDecisionPending {
 		err = r.loadAlertFile(ctx, a)
 	}
@@ -372,7 +394,7 @@ func normalizeAlertListFilter(filter models.AlertListFilter) models.AlertListFil
 }
 
 func buildAlertListQuery(ctx context.Context, columns, projectID string, filter models.AlertListFilter) (string, []any) {
-	query := `SELECT ` + columns + ` FROM alerts WHERE ` + analyticsProjectPredicate(ctx, "project_id", projectID) + ``
+	query := `SELECT ` + columns + alertReadFrom(ctx, projectID, filter)
 	args := []any{projectID}
 	query, args = appendAlertListPredicates(query, args, filter, "alerts")
 	if len(filter.AutomationInboxBindings) > 0 {
@@ -570,7 +592,13 @@ func (r *AlertRepo) CountPending(ctx context.Context, projectID string) (int, er
 
 func (r *AlertRepo) CountUnread(ctx context.Context, projectID string) (int, error) {
 	var count int
-	if err := r.db.QueryRowContext(ctx, personalAlertQuery(ctx, `SELECT COUNT(*) FROM alerts WHERE `+analyticsProjectPredicate(ctx, "project_id", projectID)+` AND is_read = 0`), projectID).Scan(&count); err != nil {
+	// Keep the sidebar count independent of message bodies and publication data.
+	query := `SELECT COUNT(*) FROM alerts WHERE ` + analyticsProjectPredicate(ctx, "project_id", projectID) + ` AND is_read = 0`
+	if user := notificationUser(ctx); user != "" {
+		query = `SELECT (` + query + `)+(SELECT COUNT(*) FROM organization_alerts oa WHERE ` + organizationAlertAudience(ctx, projectID) + `
+        AND NOT EXISTS(SELECT 1 FROM organization_alert_reads rd WHERE rd.alert_id=oa.id AND rd.user_id=` + user + `))`
+	}
+	if err := r.db.QueryRowContext(ctx, personalAlertQuery(ctx, query), projectID).Scan(&count); err != nil {
 		return 0, fmt.Errorf("counting unread alerts: %w", err)
 	}
 	return count, nil

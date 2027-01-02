@@ -66,17 +66,13 @@ func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, na
 		return err
 	}
 	var args struct {
-		AlertID                 string  `json:"alert_id"`
-		AutomationID            string  `json:"automation_id"`
-		ID                      string  `json:"id"`
-		TaskID                  string  `json:"task_id"`
-		ScheduleID              string  `json:"schedule_id"`
-		ProjectID               string  `json:"project_id"`
-		GitAutoAction           string  `json:"git_auto_action,omitempty"`
-		GitAutoTrigger          string  `json:"git_auto_trigger,omitempty"`
-		AutoMerge               *bool   `json:"auto_merge"`
-		AutoMergeOnGoalAchieved *bool   `json:"auto_merge_on_goal_achieved"`
-		MergeTargetBranch       *string `json:"merge_target_branch"`
+		AlertID      string `json:"alert_id"`
+		AutomationID string `json:"automation_id"`
+		ID           string `json:"id"`
+		TaskID       string `json:"task_id"`
+		ScheduleID   string `json:"schedule_id"`
+		ProjectID    string `json:"project_id"`
+		Action       string `json:"action"`
 	}
 	if err := chatcontrol.DecodeRuntimeToolInput(input, &args); err != nil {
 		return err
@@ -84,7 +80,7 @@ func (h *Handler) requireProjectRuntimeAction(ctx context.Context, projectID, na
 	if args.ProjectID != "" && args.ProjectID != projectID {
 		return authz.ErrDenied
 	}
-	if name == "merge_task" || args.GitAutoAction != "" || args.GitAutoTrigger != "" || args.AutoMerge != nil || args.AutoMergeOnGoalAchieved != nil || args.MergeTargetBranch != nil {
+	if name == "merge_task" && strings.EqualFold(strings.TrimSpace(args.Action), "rebase") {
 		if err := h.projectAccessSvc.Require(ctx, projectID, authz.Manage); err != nil {
 			return err
 		}

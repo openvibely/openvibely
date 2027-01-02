@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
@@ -85,6 +86,143 @@ func TestBrowserFunctional_HTMXHistoryNavigationAndTitlesInChrome(t *testing.T) 
 	}
 	if got := historyMissRequests.Load(); got != 1 {
 		t.Fatalf("HTMX history cache-miss requests = %d, want 1", got)
+	}
+}
+
+func TestBrowserFunctional_HTMXCardSearchRestoredInputInChrome(t *testing.T) {
+	chrome := testChromePath(t)
+	var rendered bytes.Buffer
+	if err := layout.Base("Themes history fixture", nil, "").Render(context.Background(), &rendered); err != nil {
+		t.Fatalf("render base layout: %v", err)
+	}
+	baseHTML := rendered.String()
+	marker := strings.Index(baseHTML, "// Shared card search/filter helper.")
+	if marker < 0 {
+		t.Fatal("rendered layout is missing card search helper")
+	}
+	start := strings.LastIndex(baseHTML[:marker], "<script>")
+	end := strings.Index(baseHTML[marker:], "</script>")
+	if start < 0 || end < 0 {
+		t.Fatal("cannot isolate card search script")
+	}
+	helper := baseHTML[start : marker+end+len("</script>")]
+	const runner = `<script>
+window.addEventListener('DOMContentLoaded', function() {
+  function expect(actual, expected, message) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error(message + ': ' + JSON.stringify(actual));
+  }
+  function waitFor(fn) {
+    return new Promise(function(resolve,reject) {
+      var started = performance.now();
+      function poll() {
+        if (fn()) return resolve();
+        if (performance.now() - started > 3000) return reject(Error('navigation timed out'));
+        setTimeout(poll, 25);
+      }
+      poll();
+    });
+  }
+  var restores = [];
+  document.body.addEventListener('htmx:historyRestore', function(event) {
+    restores.push(!!event.detail.cacheMiss);
+  });
+  function type(value) {
+    var input = document.querySelector('input[data-card-search]');
+    input.value = value;
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+  }
+  function visible() {
+    return Array.from(document.querySelectorAll('[data-search-card]'))
+      .filter(function(card){return card.style.display !== 'none'})
+      .map(function(card){return card.textContent});
+  }
+  (async function() {
+    window.refreshCardSearches();
+    type('dark');
+    expect(visible(), ['Dark'], 'before navigation');
+    document.getElementById('otherlink').click();
+    await waitFor(function(){return !!document.querySelector('#other') && location.pathname === '/other'});
+    history.back();
+    await waitFor(function(){return !!document.querySelector('input[data-card-search]') && restores.length === 1});
+    expect(restores[0], false, 'cache hit');
+    expect(document.querySelector('input[data-card-search]').value, 'dark', 'restored term');
+    expect(visible(), ['Dark'], 'restored cards');
+    type('light');
+    expect(visible(), ['Light'], 'edit restored search');
+    history.forward();
+    await waitFor(function(){return !!document.querySelector('#other') && restores.length === 2});
+    history.back();
+    await waitFor(function(){return !!document.querySelector('input[data-card-search]') && restores.length === 3});
+    expect(restores[2], false, 'second cache hit');
+    expect(visible(), ['Light'], 'second restored cards');
+    type('nomatch');
+    expect(visible(), [], 'no matching cards');
+    type('');
+    expect(visible(), ['Light','Dark'], 'clear term');
+    var originalSetItem = Storage.prototype.setItem, writes = 0;
+    Storage.prototype.setItem = function(key,value) {
+      if (key === 'ov_card_search_themes') writes++;
+      return originalSetItem.call(this,key,value);
+    };
+    window.refreshCardSearches();
+    window.refreshCardSearches();
+    writes = 0;
+    type('dark');
+    Storage.prototype.setItem = originalSetItem;
+    expect(writes, 1, 'one listener after repeated initialization');
+    expect(visible(), ['Dark'], 'final filtered cards');
+    // Fresh inputs still honor URL query, then explicit server value, then saved term.
+    var probe = document.createElement('div');
+    probe.setAttribute('data-search-container', '');
+    document.body.appendChild(probe);
+    function fresh(initial) {
+      probe.replaceChildren();
+      var input = document.createElement('input');
+      input.setAttribute('data-card-search', 'precedence-probe');
+      if (initial !== null) input.setAttribute('data-card-search-initial', initial);
+      probe.appendChild(input);
+      sessionStorage.setItem('ov_card_search_precedence-probe', 'saved');
+      window.refreshCardSearches(probe);
+      return input.value;
+    }
+    history.replaceState(history.state, '', '/themes?search=url');
+    expect(fresh('server'), 'url', 'URL wins');
+    history.replaceState(history.state, '', '/themes');
+    expect(fresh('server'), 'server', 'server value wins');
+    expect(fresh(''), '', 'empty server value wins');
+    expect(fresh(null), 'saved', 'saved term fallback');
+    probe.remove();
+    document.body.setAttribute('data-test-result', 'pass');
+  })().catch(function(error) {
+    document.body.setAttribute('data-test-error', String(error && error.stack || error));
+    document.body.setAttribute('data-test-result', 'fail');
+  });
+});
+</script>`
+	var restoreRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("HX-History-Restore-Request") == "true" {
+			restoreRequests.Add(1)
+		}
+		switch r.URL.Path {
+		case "/htmx-2.0.11.min.js":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			_, _ = w.Write(htmx2011)
+		case "/themes":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = fmt.Fprintf(w, `<!doctype html><html><head><script src="/htmx-2.0.11.min.js"></script></head><body data-test-result="pending"><main id="main-content" hx-history-elt><div data-search-container><input data-card-search="themes"><article data-search-card data-search-text="light">Light</article><article data-search-card data-search-text="dark">Dark</article><span data-search-no-results></span></div><a id="otherlink" hx-get="/other" hx-target="#main-content" hx-push-url="true">Other</a></main>%s%s</body></html>`, helper, runner)
+		case "/other":
+			w.Header().Set("HX-Push-Url", "/other")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<p id="other">Other</p>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	runHeadlessChromeFixture(t, chrome, server.URL+"/themes", "card search history", 10000, 25*time.Second)
+	if got := restoreRequests.Load(); got != 0 {
+		t.Fatalf("history restore requests = %d, want cache hits only", got)
 	}
 }
 
@@ -167,7 +305,7 @@ localStorage.setItem('htmx-history-cache', JSON.stringify([
 	runHeadlessChromeFixture(t, chrome, fixtureServer.URL+"/models", "Models HTMX history opt-out", 5000, 20*time.Second)
 }
 
-func TestBrowserFunctional_SidebarHostedIdentityPayloadIsInertInChrome(t *testing.T) {
+func TestBrowserComponent_SidebarHostedIdentityPayloadIsInertInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 
 	var renderedSidebar bytes.Buffer
@@ -338,20 +476,7 @@ func runHeadlessChromeFixture(t *testing.T, chrome, targetURL, name string, virt
 
 func testChromePath(t *testing.T) string {
 	t.Helper()
-	if os.Getenv("OPENVIBELY_SKIP_BROWSER_TESTS") == "1" {
-		t.Skip("browser tests run in an isolated CI step")
-	}
-	chrome := "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-	if _, err := os.Stat(chrome); err == nil {
-		return chrome
-	}
-	for _, candidate := range []string{"google-chrome", "chromium", "chromium-browser"} {
-		if resolved, err := exec.LookPath(candidate); err == nil {
-			return resolved
-		}
-	}
-	t.Skip("Chrome or Chromium is required for real HTMX history integration coverage")
-	return ""
+	return testutil.TemplateChromePath(t)
 }
 
 func historyFixtureDocument(title, page string, cacheMiss, runTest bool) string {

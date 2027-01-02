@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -381,9 +383,6 @@ func TestChannelWorkSurvivesConnectionEdits(t *testing.T) {
 	c := channel.Connection{ID: "bot", Provider: "x", Scope: "fixture", Account: "42", OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "original"}
 	require.NoError(t, store.Save(ctx, c, 0))
 	require.NoError(t, store.Assign(ctx, project.ID, c.ID, true, false, 0))
-	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{
-		{ID: "home", ConnectionID: c.ID, Platform: "x", TargetKind: "account", TargetID: "me", Home: true},
-	}))
 	reload := func() channel.Generation {
 		t.Helper()
 		require.NoError(t, router.ReloadConnections(ctx))
@@ -489,7 +488,6 @@ func TestChannelManagedIsolationAndReplay(t *testing.T) {
 		require.ErrorIs(t, s.Save(context.Background(), c, 0), persistence.ErrProjectDenied)
 		require.NoError(t, s.Save(ctx, c, 0))
 		require.NoError(t, s.Assign(ctx, p, id, true, false, 0))
-		require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p, []models.ChannelTarget{{ID: "target" + id, ConnectionID: id, Platform: "x", TargetKind: "account", TargetID: "me", Name: "announcements", Home: true}}))
 	}
 	all, err := s.Desired(ctx)
 	require.NoError(t, err)
@@ -530,23 +528,23 @@ func TestChannelManagedIsolationAndReplay(t *testing.T) {
 		cursor, _, err := s.Checkpoint(ctx, id)
 		require.NoError(t, err)
 		require.Equal(t, "cursor"+id, cursor)
+		require.NoError(t, env.Executions.Create(ctx, &models.Execution{ID: "execution" + id, TaskID: task.ID, Status: models.ExecCompleted}))
 		require.True(t, r.ForWork(task.ID, "execution"+id).HandleReply(ctx, task, ChannelReplyContext{}, "answer", ""))
+		require.Len(t, writes, 1)
 		reply := <-writes
 		require.Equal(t, id, reply.Origin.ConnectionID)
 		require.Equal(t, "post", reply.Thread)
 		require.Equal(t, p, reply.Origin.Project)
 		require.True(t, r.ForWork(task.ID, "execution"+id).HandleReply(ctx, task, ChannelReplyContext{}, "again", ""))
 		require.Empty(t, writes)
-		for _, ref := range []string{"x", "x:#announcements", "x:me"} {
-			result := r.Send(ctx, p, SendMessageRequest{Target: ref, Message: "post"})
-			require.True(t, result.OK, result.Error)
-			require.Equal(t, id, result.MessageID)
-			require.Equal(t, id, (<-writes).Origin.ConnectionID)
-		}
+		result := r.Send(ctx, p, SendMessageRequest{Target: "x:me", Message: "post"})
+		require.True(t, result.OK, result.Error)
+		require.Equal(t, id, result.MessageID)
+		require.Equal(t, id, (<-writes).Origin.ConnectionID)
 		require.False(t, r.Send(ctx, p, SendMessageRequest{Target: "x:me", Message: "deny"}).OK)
 		require.Empty(t, writes)
 	}
-	require.False(t, r.Send(ctx, second.ID, SendMessageRequest{Target: "x:#announcements", ConnectionID: "a", Message: "wrong"}).OK)
+	require.False(t, r.Send(ctx, second.ID, SendMessageRequest{Target: "x:me", ConnectionID: "a", Message: "wrong"}).OK)
 	require.NoError(t, s.Assign(ctx, first.ID, "b", true, false, 0))
 	_, err = s.Inbound(ctx, "b", "unbound", "")
 	require.ErrorIs(t, err, channel.ErrUnavailable)
@@ -561,7 +559,6 @@ func TestChannelManagedIsolationAndReplay(t *testing.T) {
 	o, err = s.Resolve(ctx, first.ID, "x", "")
 	require.NoError(t, err)
 	require.Equal(t, "b", o.ConnectionID)
-	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, first.ID, []models.ChannelTarget{{ID: "targeta", ConnectionID: "a", Platform: "x", TargetID: "me", Name: "announcements"}, {ID: "targetb2", ConnectionID: "b", Platform: "x", TargetID: "me", Name: "second"}}))
 	req := SendMessageRequest{Target: "x:me", Message: "send"}
 	require.True(t, r.Send(ctx, first.ID, req).OK)
 	require.Equal(t, "b", (<-writes).Origin.ConnectionID)
@@ -718,6 +715,8 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 		return o
 	}
 	original, caller := origin("slack"), origin("discord")
+	caller.Principal = discordTestMember(t, env, "bob")
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, caller.Principal, "editor"))
 	for _, o := range []channel.Origin{original, caller} {
 		var g channel.Generation
 		select {
@@ -733,6 +732,7 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 	}
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: caller.Principal, OrgID: models.DefaultOrgID})
 	var run ChannelTaskRunRequest
 	opts := channelThreadActionHandlerOptions{
 		ProjectID: project.ID, Platform: "discord", Source: "discord",
@@ -757,6 +757,47 @@ func TestChannelFollowupKeepsCallerOrigin(t *testing.T) {
 	got, err = store.Origin(ctx, "task", task.ID)
 	require.NoError(t, err)
 	require.Equal(t, original, got)
+
+	t.Run("forward Discord turn from Slack task", func(t *testing.T) {
+		require.NoError(t, env.Executions.MarkRunning(ctx, run.ExecID))
+		next := &models.Task{ProjectID: project.ID, Title: "Documentation", Category: models.CategoryBacklog, Status: models.StatusPending, AgentID: &agent.ID}
+		require.NoError(t, env.Tasks.Create(ctx, next))
+		// The bot builds the tools with only the task ID. The active run is
+		// supplied by the executor when the model actually calls send_to_task.
+		forward := opts
+		forward.Surface = chatcontrol.SurfaceDiscord
+		forward.ChannelMessageRouter = router.ForWork(task.ID)
+		var nextRun ChannelTaskRunRequest
+		forward.ChannelTaskRunner = func(_ context.Context, req ChannelTaskRunRequest) { nextRun = req }
+		tools := GuardSteeredTools(buildFullChannelActionToolRuntime(forward.Surface, buildChannelThreadActionHandlers(forward)), env.ThreadInputs, run.ExecID)
+		send := func(mode TaskDeliveryMode, expected string) {
+			t.Helper()
+			data, err := json.Marshal(SendToTaskRequest{TaskID: next.ID, Mode: mode, Message: "Document the changes"})
+			require.NoError(t, err)
+			out, handled, failed, err := tools.Executor(ctx, "send_to_task", data)
+			require.NoError(t, err)
+			require.True(t, handled)
+			require.False(t, failed)
+			require.Contains(t, out, expected)
+			require.Empty(t, forward.ChannelMessageRouter.execution)
+		}
+		send(DeliveryQueue, "Sent message")
+		origin, err := store.Origin(ctx, "execution", nextRun.ExecID)
+		require.NoError(t, err)
+		require.Equal(t, caller, origin)
+		require.NoError(t, env.Executions.MarkRunning(ctx, nextRun.ExecID))
+		send(DeliveryQueue, "Queued message")
+		send(DeliverySteer, "Steering accepted")
+		pending, err := env.ThreadInputs.ListPendingForTask(ctx, next.ID)
+		require.NoError(t, err)
+		require.Len(t, pending, 2)
+		for _, in := range pending {
+			origin, err := store.Origin(ctx, "input", in.ID)
+			require.NoError(t, err)
+			require.Equal(t, caller, origin)
+			require.Equal(t, caller.Principal, in.AuthorUserID)
+		}
+	})
 
 	require.NoError(t, env.Executions.Complete(ctx, run.ExecID, models.ExecFailed, "", "failure", 0, 0))
 	require.NoError(t, env.Tasks.UpdateStatus(ctx, task.ID, models.StatusFailed))
@@ -817,14 +858,11 @@ func TestChannelSharedDestinationUsesOriginatingAccount(t *testing.T) {
 	})
 	router.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
 	router.ConfigureConnections(store, manager, func(context.Context, channel.Action) error { return nil })
-	var targets []models.ChannelTarget
 	for id := range started {
 		c := channel.Connection{ID: id, Provider: "slack", Scope: "team", Account: id, OwnerKind: "organization", OwnerID: "default", Enabled: true, CredentialRef: "fixture"}
 		require.NoError(t, store.Save(ctx, c, 0))
 		require.NoError(t, store.Assign(ctx, project.ID, id, true, false, 0))
-		targets = append(targets, models.ChannelTarget{ID: id, ProjectID: project.ID, Platform: "slack", ConnectionID: id, TargetKind: "channel", TargetID: "C123", Name: id})
 	}
-	require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, targets))
 	require.NoError(t, router.ReloadConnections(ctx))
 	req := SendMessageRequest{Target: "slack:C123", Message: "fixture"}
 	require.False(t, router.Send(ctx, project.ID, req).OK)

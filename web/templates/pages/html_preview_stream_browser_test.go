@@ -2,7 +2,7 @@ package pages
 
 import "testing"
 
-func TestBrowserFunctional_StreamingHTMLPreview(t *testing.T) {
+func TestBrowserComponent_StreamingHTMLPreview(t *testing.T) {
 	for _, mode := range []string{"full", "compact"} {
 		for _, messages := range []string{"chat-messages", "task-thread-messages"} {
 			t.Run(mode+"/"+messages, func(t *testing.T) {
@@ -72,7 +72,7 @@ func TestBrowserFunctional_StreamingHTMLPreview(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_StreamingHTMLPreviewWithoutMoveBefore(t *testing.T) {
+func TestBrowserComponent_StreamingHTMLPreviewWithoutMoveBefore(t *testing.T) {
 	runStreamingMathBrowser(t, func(b *composerFocusCDP) {
 		b.waitFor("renderer ready", `String(document.readyState==='complete' && !!window.OVFileViewer && !!window.renderLiveChatContent)`, "true")
 		b.evaluate(`Element.prototype.moveBefore=undefined;document.getElementById('math-stream').parentElement.setAttribute('data-exec-status','running');'ready'`)
@@ -109,7 +109,7 @@ func TestBrowserFunctional_StreamingHTMLPreviewWithoutMoveBefore(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_HTMLPreviewCompactTools(t *testing.T) {
+func TestBrowserComponent_HTMLPreviewCompactTools(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		label := "modern"
 		if legacy {
@@ -154,7 +154,7 @@ func TestBrowserFunctional_HTMLPreviewCompactTools(t *testing.T) {
 		})
 	}
 }
-func TestBrowserFunctional_HTMLPreviewMultipleWithoutMoveBefore(t *testing.T) {
+func TestBrowserComponent_HTMLPreviewMultipleWithoutMoveBefore(t *testing.T) {
 	runStreamingMathBrowser(t, func(b *composerFocusCDP) {
 		b.waitFor("ready", `String(document.readyState==='complete' && !!renderLiveChatContent)`, "true")
 		b.evaluate(`Element.prototype.moveBefore=undefined;'ready'`)
@@ -197,7 +197,7 @@ func TestBrowserFunctional_HTMLPreviewMultipleWithoutMoveBefore(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_HTMLPreviewFallbackOwnership(t *testing.T) {
+func TestBrowserComponent_HTMLPreviewFallbackOwnership(t *testing.T) {
 	for _, scenario := range []string{"quoted-url", "plain-url", "fenced-url", "different-label", "detail-toggle"} {
 		t.Run(scenario, func(t *testing.T) {
 			runStreamingMathBrowser(t, func(b *composerFocusCDP) {
@@ -236,7 +236,7 @@ func TestBrowserFunctional_HTMLPreviewFallbackOwnership(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_HTMLPreviewStaleOwnershipLookup(t *testing.T) {
+func TestBrowserComponent_HTMLPreviewStaleOwnershipLookup(t *testing.T) {
 	runStreamingMathBrowser(t, func(b *composerFocusCDP) {
 		b.waitFor("renderer", `String(document.readyState==='complete' && !!renderLiveChatContent)`, "true")
 		b.evaluateAwait(`(async()=>{
@@ -264,7 +264,7 @@ func TestBrowserFunctional_HTMLPreviewStaleOwnershipLookup(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_HTMLPreviewDuplicateLinkSections(t *testing.T) {
+func TestBrowserComponent_HTMLPreviewDuplicateLinkSections(t *testing.T) {
 	for _, identical := range []bool{false, true} {
 		label := "different-sections"
 		if identical {
@@ -310,7 +310,7 @@ func TestBrowserFunctional_HTMLPreviewDuplicateLinkSections(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_ThinkingPreviewPreservation(t *testing.T) {
+func TestBrowserComponent_ThinkingPreviewPreservation(t *testing.T) {
 	for _, mode := range []string{"full", "compact"} {
 		for _, moves := range []string{"native", "fallback"} {
 			for _, size := range []string{"small", "worker"} {
@@ -369,7 +369,7 @@ func TestBrowserFunctional_ThinkingPreviewPreservation(t *testing.T) {
 }
 
 // A connected preview must not turn an append into a rebuild of completed rows.
-func TestBrowserFunctional_StreamingPreviewDeltaRows(t *testing.T) {
+func TestBrowserComponent_StreamingPreviewDeltaRows(t *testing.T) {
 	for _, moves := range []string{"native", "fallback"} {
 		t.Run(moves, func(t *testing.T) {
 			runStreamingMathBrowser(t, func(b *composerFocusCDP) {

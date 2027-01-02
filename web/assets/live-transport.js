@@ -8,6 +8,7 @@
     const views = new WeakMap();
     const taskState = window.openVibelyTasks = {
         enabled: false, scope: '', sequence: 0, tasks: new Map(),
+        get connected() { return connected; },
         isLiveView(target) {
             return connected && this.enabled && this.sequence > 0 && views.get(target)?.epoch === this.epoch;
         },
@@ -221,7 +222,7 @@
                 item.querySelector('[data-task-state-icon]').replaceWith(icon);
             }
             const role = t.swarm === 'integrator' ? 'merger' : t.swarm;
-            item.querySelector('a.task-card-swarm-title').textContent = role === 'worker' ? t.title : role[0].toUpperCase() + role.slice(1);
+            item.querySelector('.task-card-swarm-title ov-task-title').textContent = role === 'worker' ? t.title : role[0].toUpperCase() + role.slice(1);
             const showDiff = !t.shared_worker && t.worktree_branch && ['running', 'completed', 'failed', 'blocked'].includes(t.status);
             if (!showDiff) item.querySelector('.task-card-swarm-actions')?.remove();
             for (const link of item.querySelectorAll('a')) {
@@ -251,13 +252,13 @@
         const progress = section.querySelector('[data-swarm-progress]');
         const parentID = progress ? id : task.parent;
         const parent = this.tasks.get(parentID);
-        if (!parent || parent.project_id !== task.project_id || parent.swarm !== 'swarm_parent') return;
+        if (!parent || parent.trashed_at || parent.project_id !== task.project_id || parent.swarm !== 'swarm_parent') return;
         const roles = {swarm_parent:'Swarm parent', planner:'Planner', worker:'Worker', reviewer:'Reviewer', merger:'Merger', integrator:'Merger'};
         const statuses = {running:'In progress', blocked:'Waiting', queued:'Queued', pending:'Pending'};
         const children = [];
         for (const entry of this.tasks) {
             const child = entry[1];
-            if (child.parent === parentID && isSwarmChild(child) && Object.hasOwn(roles, child.swarm) && child.project_id === parent.project_id) children.push(entry);
+            if (!child.trashed_at && child.parent === parentID && isSwarmChild(child) && Object.hasOwn(roles, child.swarm) && child.project_id === parent.project_id) children.push(entry);
         }
         if (progress) {
             children.sort(swarmOrder);
@@ -343,7 +344,7 @@
         return Array.from(content.children);
     }
     function laneOf(t, row, children) {
-        if (t.archived_at) return '';
+        if (t.trashed_at || t.archived_at) return '';
         if (row && t.pinned) return 'pinned';
         if (row && t.parent || !row && isSwarmChild(t)) return '';
         if (t.category === 'scheduled') {
@@ -403,7 +404,7 @@
         const lanes = new Map((row ? ['pinned','active','completed','backlog','scheduled'] : ['running','pending','backlog','completed']).map(key=>[key,[]]));
         const children = new Map();
         for (const [id,t] of state.tasks) {
-            if (t.archived_at || !t.parent || !isSwarmChild(t)) continue;
+            if (t.trashed_at || t.archived_at || !t.parent || !isSwarmChild(t)) continue;
             if (!children.has(t.parent)) children.set(t.parent,[]);
             children.get(t.parent).push([id,t]);
         }
@@ -511,7 +512,7 @@
     }
     document.addEventListener('htmx:configRequest', event => {
         const cfg = event.detail;
-        if (cfg?.verb === 'post' && cfg.elt?.id?.startsWith('task-thread-form')) {
+        if (cfg?.verb === 'post' && typeof cfg.elt?.id === 'string' && cfg.elt.id.startsWith('task-thread-form')) {
             const view = cfg.elt.closest('#task-thread-view, [data-task-thread-view]');
             const suffix = view?.dataset.threadIdSuffix || '';
             if (cfg.elt.id !== 'task-thread-form' + suffix || cfg.target?.id !== 'task-thread-messages' + suffix) return;
@@ -533,11 +534,16 @@
         if (cfg?.verb === 'get' && cfg.target?.id === 'main-content') {
             // The new board mounts from the same project snapshot as the sidebar.
             const url = new URL(cfg.path, location.href);
-            if (url.origin === location.origin && url.pathname === '/tasks' &&
+            if (url.origin === location.origin && ['/tasks','/tasks/archive'].includes(url.pathname) &&
                 url.searchParams.get('project_id') === taskState.scope &&
                 taskState.isLiveView(document.getElementById('task-list-groups'))) {
                 cfg.headers['X-OpenVibely-Live-Project'] = taskState.scope;
             }
+            return;
+        }
+        if (cfg?.verb === 'post' && cfg.target?.dataset?.archiveShell === taskState.scope &&
+            taskState.isLiveView(document.getElementById('task-list-groups'))) {
+            cfg.headers['X-OpenVibely-Live-Project'] = taskState.scope;
             return;
         }
         if (!['kanban-board', 'task-list-groups'].includes(cfg?.target?.id)) return;

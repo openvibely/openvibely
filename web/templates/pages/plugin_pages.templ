@@ -68,7 +68,9 @@ templ PluginPageContent(v PluginPageView) {
 		<div id="plugin-startup" class="text-xs mb-2" role="status" hidden data-state="loading"></div>
 		<div id="plugin-notice" class="text-xs mb-2" aria-live="polite"></div>
 		<div class="flex flex-1 min-h-0 gap-3">
+			<style>#plugin-frame[data-starting] { visibility: hidden; }</style>
 			<iframe
+				data-starting
 				id="plugin-frame"
 				data-tooltip-disabled
 				title={ v.Title }
@@ -414,6 +416,11 @@ templ pluginHostBridgeScript() {
 			onMessage({source: frame.contentWindow, data: {v: 1, handle: handle, id: 'startup-timeout', type: 'page.failed', payload: {error: 'Page did not confirm startup within 30 seconds.'}}});
 		}, 30000);
 
+		var revealTimer;
+		function revealFrame() {
+			clearTimeout(revealTimer);
+			frame.removeAttribute('data-starting');
+		}
 		function post(type, replyTo, payload) {
 			if (dead || !frame.contentWindow) return;
 			// Sandboxed frames have an opaque origin, so "*" is required; the
@@ -445,6 +452,7 @@ templ pluginHostBridgeScript() {
 		function cleanup() {
 			if (dead) return;
 			dead = true;
+			clearTimeout(revealTimer);
 			clearTimeout(startupTimer);
 			requests.abort();
 			if (events) { events.close(); events = null; }
@@ -476,6 +484,8 @@ templ pluginHostBridgeScript() {
                 retireURL = updated.getAttribute('data-retire-url');
                 loads = 0;
                 subscribed = false;
+                clearTimeout(revealTimer);
+                frame.setAttribute('data-starting', '');
                 frame.src = nextFrame.getAttribute('src');
                 var header = root.querySelector('[data-breadcrumb-title]');
                 var nextHeader = updated.querySelector('[data-breadcrumb-title]');
@@ -510,6 +520,7 @@ templ pluginHostBridgeScript() {
 			var body;
 			try { body = JSON.stringify({v: 1, type: msg.type, id: msg.id, handle: msg.handle, payload: msg.payload || {}}); } catch (_) { return; }
 			if (body.length > MAX) { post('error', msg.id, {message: 'bridge message too large'}); return; }
+			if (msg.type === 'page.loaded' || msg.type === 'page.failed') revealFrame();
 			var requestURL = new URL(bridgeURL, window.location.href);
 			if (msg.type === 'analyze.request') {
 				var composer = root.querySelector('#task-thread-form');
@@ -540,6 +551,10 @@ templ pluginHostBridgeScript() {
 		}
 		frame.addEventListener('load', function () {
 			loads++;
+			// Allow the first render to finish even for pages without startup messages.
+			if (!dead && loads === 1 && frame.hasAttribute('data-starting')) {
+				revealTimer = setTimeout(revealFrame, 250);
+			}
 			// The bridge is bound to the entry document; a navigated frame loses it.
 			if (loads > 1) { cleanup(); root.querySelector('#plugin-notice').textContent = 'The plugin page navigated away; reload to reconnect.'; }
 		});

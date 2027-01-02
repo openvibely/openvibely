@@ -15,39 +15,14 @@ Why teams use it:
 ## What You Need
 
 - A Telegram bot token from [BotFather](https://t.me/BotFather).
-- At least one OpenVibely project to use as the active project context. Telegram Authorized Users are system-level across projects.
+- An OpenVibely project to receive messages.
 
 ## Add Telegram Channel
 
-1. Open `/channels`.
-2. Click `+ Add Channel`.
-3. Choose `Telegram Bot`.
-4. Paste your bot token.
-5. Click `Save & Start Bot`.
-
-After saving, the Telegram card should show connected/running.
-
-## Test Connection
-
-1. Open the Telegram card menu (kebab button).
-2. Click `Test Connection`.
-3. Confirm you see `Connection successful!`.
-
-If it fails, verify token correctness and that the bot service is running.
-
-## Authorized Users (System-Level)
-
-Use `Authorized Users` in the Telegram modal to control who is allowed to interact with the bot. This inbound allowlist is system-level for the Telegram channel: an authorized Telegram user can use the channel across OpenVibely projects, subject to normal project switching and project existence rules.
-
-- Add users by Telegram username and/or Telegram user ID.
-- Remove users from the list when access should be revoked.
-
-Why this matters:
-
-- Prevents unauthorized users from creating/running tasks.
-- Lets authorized users switch between projects from Telegram without duplicating the same user in each project.
-
-Important behavior: if no authorized users are configured, bot requests are blocked until users are added.
+1. Open **Channels → Connections**, choose **Add Channel** and select Telegram.
+2. Enter a name and the bot token. Choose **Save**. Under **Channels → Permissions → Access**, select your project, enable the bot and save.
+3. Open the saved card and choose **Test**. Check that there is only one active poller for this bot. Preserve its offset on reconnect.
+4. Under **Channels → Permissions → Inbound**, review the sender, private chat and group rules supported by this account. Verify numeric IDs and the Run as user where required. Choose **Access list** for restricted senders and save. Review the [permissions and assignments](channels-setup-and-recovery.md) for each receiving project.
 
 ## Message Settings
 
@@ -63,15 +38,11 @@ Turn Rich Messages V2 off only if you need the legacy edit-based Telegram format
 
 Users can send normal natural language messages (same idea as `/chat`).
 
-Optional slash commands shown in UI:
+Managed bots use saved project assignments. Review them in **Permissions → Access** before inviting senders.
 
-- `/start`
-- `/projects`
-- `/switch <project_id>`
+## Outbound messages
 
-## Outbound Targets
-
-Chat can send outbound Telegram messages through the `send_message` tool when you save Telegram destinations in `Channels` -> `Outbound Message Targets`. Outbound Message Targets are project-scoped and separate from system-level inbound Authorized Users. Save the chat ID, optionally add a topic/thread ID, and give it a friendly name such as `alerts` so Chat can target `telegram:#alerts` within the current project. These sends reuse the configured Telegram bot.
+Check **Channels → Permissions → Actions** and **Outbound** for the Telegram bot. Ask Chat to send to a numeric chat ID such as `telegram:-1001234567890`. For a topic, include its number in both the permission entry (`-1001234567890:42`) and the message destination (`telegram:-1001234567890:42`).
 
 ## Task Follow-Ups
 
@@ -80,6 +51,6 @@ Telegram-created work still belongs to the normal OpenVibely task flow. If an au
 ## Troubleshooting
 
 - `Connection failed: Bot is not running`: Save token again from the Telegram modal.
-- Bot receives messages but does nothing: verify the sender is in the system-level Telegram `Authorized Users` list.
-- Wrong project context: use `/projects` and `/switch` from Telegram.
+- Bot receives messages but does nothing: check the effective sender and chat rules in **Permissions → Inbound**.
+- Wrong project context: review all projects assigned to the bot.
 - Rich formatting looks wrong or unsupported: edit the Telegram channel and turn off `Telegram Rich Messages V2` to use the legacy formatting fallback.

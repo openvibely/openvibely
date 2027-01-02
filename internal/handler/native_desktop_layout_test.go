@@ -29,7 +29,7 @@ func TestNativeDesktopTaskListAlignment(t *testing.T) {
 	testDesktopTaskListAlignment(t, host, true)
 }
 
-func TestDesktopTaskListAlignmentInChrome(t *testing.T) {
+func TestBrowserComponent_DesktopTaskListAlignmentInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -148,6 +148,13 @@ const desktopAlignmentScenario = `<script>
     let expectedTabLeft=pageLeft;
     if(collapsed && platform==='darwin')expectedTabLeft=Math.max(expectedTabLeft,128);
     if(collapsed && inset>0)expectedTabLeft=Math.max(expectedTabLeft,inset+48);
+    const create=document.getElementById('task-list-new').getBoundingClientRect();
+    if(collapsed){
+     // New task stays beside the toggle, reserving a 32px button and a 4px gap.
+     expectedTabLeft+=36;
+     assert(create.width===32 && Math.abs(create.left-toggle.getBoundingClientRect().right-4)<1 && create.right<=expectedTabLeft,'collapsed New task misplaced');
+     assert(document.getElementById('task-list-new').contains(document.elementFromPoint(create.left+create.width/2,create.top+create.height/2)),'New task covered by another element');
+    }
     expectedTabLeft+=parseFloat(getComputedStyle(tabStrip).paddingLeft)||0;
     const firstTabLeft=tab.closest('.desktop-project-tab').getBoundingClientRect().left;
     assert(Math.abs(firstTabLeft-expectedTabLeft)<1,'first tab misaligned with page '+JSON.stringify({platform,inset,layout,tabs,collapsed,firstTabLeft,expectedTabLeft}));
@@ -176,7 +183,6 @@ const desktopAlignmentScenario = `<script>
     if(!collapsed){
      // The narrow macOS header uses display: contents on the actions wrapper.
      const search=document.getElementById('task-list-search-toggle').getBoundingClientRect();
-     const create=document.getElementById('task-list-new').getBoundingClientRect();
      const list=panel.getBoundingClientRect();
      assert(search.width>0 && create.width>0 && search.left>=list.left && search.right<=create.left && Math.abs(create.right-list.right)<1,'header actions moved outside task list '+label);
     }

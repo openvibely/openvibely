@@ -3,11 +3,12 @@ package pages
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"net/url"
 )
-
 func nativeName(p string) string {
 	switch p {
 	case "telegram":
@@ -25,26 +26,37 @@ func nativeName(p string) string {
 
 templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 	{{ c := a.Connection }}
+	{{ collection := view.CurrentProjectID == models.AllProjectsID && a.GitHub == nil }}
 	{{ data, _ := json.Marshal(a.GitHub) }}
-	{{ name := nativeName(c.Provider) + " " + c.DisplayName }}
+	{{ name := nativeName(c.Provider) + " " + channel.BotLabel(c.DisplayName, c.BotUsername) }}
 	<div
 		class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
+		style="overflow-wrap:anywhere"
+		id={ "connection-" + c.ID }
 		data-channel-type={ c.Provider }
 		data-card-sort-name={ name }
+		if view.NativeAvailable || collection || a.GitHub!=nil {
+			data-card-select-id={ fmt.Sprintf("channel:account:%d:%s", c.Revision, c.ID) }
+			data-card-select-eligible="true"
+			data-card-select-label={ name }
+		}
 		data-search-card
 		if a.GitHub!=nil {
 			data-github={ string(data) }
 		}
 		data-search-text={ name }
 		hidden?={ !channelCardMatchesFilters(view,c.Provider,true,a.Running,name) }
-		data-modal={ "account-" + c.ID }
-		onclick="if (!event.target.closest('button, a, summary, details')) openNativeCard(this)"
+        data-modal={ "account-" + c.ID }
+        onclick="if (!event.target.closest('button, a, summary, details, input, label, [data-card-selection-gutter]')) openNativeCard(this)"
 	>
 		<div class="card-body relative">
 			<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 				@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + name}) {
-					<li><button type="button" onclick="openNativeCard(this)">Edit</button></li>
-					<li><a href={ "/channels/permissions?project_id=" + url.QueryEscape(view.CurrentProjectID) }>Permissions</a></li>
+                    <li><button type="button" onclick="openNativeCard(this)">Edit</button></li>
+					<li><a href={ "/channels/permissions?view=access&project_id=" + url.QueryEscape(view.CurrentProjectID) }>Permissions</a></li>
+					if a.GitHub!=nil {
+						<li><button type="button" class="text-error" data-github-delete>Delete</button></li>
+					}
 				}
 			</div>
 			<div class="pr-12">
@@ -66,7 +78,7 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 					}
 					{ nativeName(c.Provider) }
 				</h3>
-				<p class="text-sm opacity-60">{ c.DisplayName }</p>
+				<p class="text-sm opacity-60">{ channel.BotLabel(c.DisplayName, c.BotUsername) }</p>
 				if a.Bot!=nil {
 					if a.Bot.Team!="" {
 						<p class="text-sm opacity-60">Workspace: { a.Bot.Team }</p>
@@ -74,21 +86,15 @@ templ nativeCard(view ChannelsSettingsView, a service.NativeAccount) {
 					<p class="text-xs opacity-60">{ c.Account }</p>
 				}
 				<div class="mt-3 flex flex-wrap items-center gap-2">
-					if a.Assignment.Active {
-						<span class="badge badge-sm badge-outline">{ view.CurrentProjectName }</span>
-					} else {
-						<span class="badge badge-sm badge-outline">Unassigned</span>
-					}
-					if a.GitHub!=nil && a.GitHub.Default || a.GitHub==nil && a.Assignment.Default {
-						<span class="badge badge-sm badge-primary">Default</span>
-					}
 					if !c.Enabled {
 						<span class="badge badge-sm badge-ghost">Disabled</span>
+					} else if a.Status == "Authentication failed" || a.Status == "Credentials unavailable" {
+						<span class="badge badge-sm badge-error">{ a.Status }</span>
 					} else if a.Status != "" {
 						<span class="badge badge-sm badge-warning">{ a.Status }</span>
 					} else if a.Running {
 						<span class="badge badge-sm badge-success">Connected</span>
-					} else if a.Assignment.Active || c.Provider != "email" {
+					} else {
 						<span class="badge badge-sm badge-warning">Configured</span>
 					}
 				</div>
@@ -110,12 +116,15 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 		{{ id = "add-" + provider }}
 	}
 	<dialog class="modal" id={ id } onclose="this.querySelector('form').reset();this.querySelector('select')?.dispatchEvent(new Event('change'));this.querySelector('output').textContent=''">
-		<div class="modal-box">
+		<div class="modal-box" style="overflow-wrap:anywhere">
 			<button type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" aria-label="Close" onclick="this.closest('dialog').close()">✕</button>
-			<h3 class="font-bold text-lg mb-4 pr-10">{ nativeName(provider) } { c.DisplayName }</h3>
-			<form class="grid gap-3" hx-post={ "/channels/account?project_id=" + url.QueryEscape(project) } onsubmit="if(event.submitter?.value==='disconnect' && !confirm('Disconnect this account for all assigned projects?')){event.preventDefault();event.stopImmediatePropagation()}" hx-target="find output" hx-swap="innerHTML" hx-on::response-error="this.querySelector('output').textContent=event.detail.xhr.status===422?event.detail.xhr.responseText:event.detail.xhr.status===409?'Connection changed. Refresh and try again.':'Check the account, project access and credentials.'">
+			<h3 class="font-bold text-lg mb-4 pr-10">{ nativeName(provider) } { channel.BotLabel(c.DisplayName, c.BotUsername) }</h3>
+			<form class="grid gap-3" style="grid-template-columns:minmax(0,1fr)" hx-post={ "/channels/account?project_id=" + url.QueryEscape(project) } onsubmit="if(event.submitter?.value==='disconnect' && !confirm('Disconnect this account for all assigned projects?')){event.preventDefault();event.stopImmediatePropagation()}" hx-target="find output" hx-swap="innerHTML"
+				hx-on::before-request="const out=this.querySelector('output');out.textContent='';out.className='text-sm text-success'"
+				hx-on::response-error="const out=this.querySelector('output'),xhr=event.detail.xhr,warning=xhr.status===429||xhr.status===503;out.className=warning?'text-sm text-warning':'text-sm text-error';out.textContent=xhr.status===422||warning?xhr.responseText:xhr.status===409?'Connection changed. Refresh and try again.':'Check the account, project access and credentials.'"
+			>
 				<input type="hidden" name="provider" value={ provider }/><input type="hidden" name="connection" value={ c.ID }/>
-				<input type="hidden" name="revision" value={ fmt.Sprint(c.Revision) }/><input type="hidden" name="assignment" value={ fmt.Sprint(a.Assignment.Revision) }/>
+				<input type="hidden" name="revision" value={ fmt.Sprint(c.Revision) }/>
 				if provider=="slack"||provider=="discord"||provider=="telegram" {
 					@botControls(id, provider, a.Bot)
 				}
@@ -147,14 +156,16 @@ templ nativeDialog(project, provider string, a service.NativeAccount) {
 							<p class="text-xs opacity-70">Leave blank to keep the password. Re-enter it if either server host changes.</p>
 						}
 						<label class="form-control">Poll interval (seconds)<input class="input input-bordered" type="number" name="poll_seconds" min="5" step="1" value={ fmt.Sprint(mail.PollSeconds) } required/></label>
+						<input type="hidden" name="intake_present" value="1"/>
+						<label class="flex items-center gap-2"><input class="checkbox checkbox-sm" type="checkbox" name="skip_attachments" checked?={ mail.SkipAttachments }/>Skip incoming attachments</label>
+						<label class="flex items-center gap-2"><input class="checkbox checkbox-sm" type="checkbox" name="mark_existing_seen_on_start" checked?={ mail.MarkExistingSeenOnStart } aria-describedby={ id+"-seen-hint" }/>Mark existing unread messages as seen on start</label>
+						<p class="text-xs opacity-70" id={ id+"-seen-hint" }>When polling starts, all unread inbox messages will be marked as read for everyone using this mailbox. No project will process those messages.</p>
 						<input type="hidden" name="responses_present" value="1"/>
 						<label class="flex items-center gap-2"><input class="checkbox checkbox-sm" type="checkbox" name="send_responses" checked?={ mail.SendResponses }/>Send task completion/failure replies by email</label>
 					} else {
 						<p class="text-sm">{ service.ErrMailboxSettingsUnreadable.Error() }</p>
 					}
 				}
-				<label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" name="assigned" checked?={ c.ID=="" || a.Assignment.Active }/>Assign to current project</label>
-				<label class="flex items-center gap-2"><input type="checkbox" class="checkbox checkbox-sm" name="default" checked?={ a.Assignment.Default }/>Project default</label>
 				<output role="status" class="text-sm"></output>
 				<div class="modal-action flex-wrap gap-2">
 					<button type="submit" style="order: 1" class="btn btn-sm btn-primary" name="operation" value="save">Save</button>
@@ -411,4 +422,5 @@ templ botControls(id, provider string, bot *service.BotFields) {
 			</label>
 		</div>
 	}
+	<input type="hidden" name="original_name" value={ bot.Name }/>
 }

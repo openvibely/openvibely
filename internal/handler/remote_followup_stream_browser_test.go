@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRemoteFollowupStreamBrowser(t *testing.T) {
+func TestBrowserFunctional_RemoteFollowupStreamBrowser(t *testing.T) {
 	for _, mode := range []string{"web", "desktop", "queuedWithAttachment", "reconnectBeforeSend", "reconnectWhileQueued"} {
 		t.Run(mode, func(t *testing.T) { testRemoteFollowupStream(t, mode) })
 	}

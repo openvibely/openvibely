@@ -6,6 +6,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
@@ -18,6 +19,9 @@ func guardGitHubRuntimeActions(handlers map[string]chatcontrol.RuntimeActionHand
 	}
 	for name, handler := range handlers {
 		permission := authz.Manage
+		if githubContributorTool(name) {
+			permission = authz.Edit
+		}
 		switch name {
 		case "github_get_issue", "github_get_project_inbox", "github_is_actor_authorized", "github_list_existing_automation_issues":
 			permission = authz.View
@@ -75,8 +79,13 @@ func authorizeGitHubRuntime(ctx context.Context, opts githubIssueRuntimeOptions,
 		if task == nil || task.ProjectID != projectID {
 			return ctx, authz.ErrDenied
 		}
+		if worker.llmSvc != nil && worker.llmSvc.threadInputRepo != nil {
+			if err := CheckSteeringParticipants(ctx, worker.llmSvc.threadInputRepo, executionID); err != nil {
+				return ctx, err
+			}
+		}
 		if !worker.runAuthOff && authz.VerifiedChannelOrigin(task.CreatedVia) {
-			if err := worker.runIdentities.RequireChannelTaskProvenance(ctx, task.ID); err != nil {
+			if err := worker.runIdentities.RequireChannelTaskProvenance(persistence.WithFollowupCheck(ctx, persistence.FollowupCheck{ExecutionID: executionID, AllowWeb: true}), task.ID); err != nil {
 				return ctx, err
 			}
 		}

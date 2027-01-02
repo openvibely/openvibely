@@ -17,8 +17,10 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestProjectQuestionPickerInChrome(t *testing.T) { testProjectQuestionPickerInChrome(t, false) }
-func TestAllProjectsChatQuestionPickerInChrome(t *testing.T) {
+func TestBrowserFunctional_ProjectQuestionPickerInChrome(t *testing.T) {
+	testProjectQuestionPickerInChrome(t, false)
+}
+func TestBrowserFunctional_AllProjectsChatQuestionPickerInChrome(t *testing.T) {
 	testProjectQuestionPickerInChrome(t, true)
 }
 func testProjectQuestionPickerInChrome(t *testing.T, all bool) {
@@ -53,8 +55,9 @@ func testProjectQuestionPickerInChrome(t *testing.T, all bool) {
  const wait=async f=>{for(let i=0;i<200;i++){if(f())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout')};
  const check=(v,m)=>{if(!v)throw Error(m)};
  try{
- await wait(()=>document.querySelector('[data-chat-input-request-id="%s"]'));
- const card=document.querySelector('[data-chat-input-request-id="%s"]');
+ const request='[data-chat-input-request-id="%s"]';
+ await wait(()=>document.querySelector(request));
+ const card=document.querySelector(request);
  await wait(()=>card.isConnected&&card.checkVisibility({visibilityProperty:true})&&!card.closest('[hidden],[inert]'));
  card.querySelector('[data-chat-input-nav="recommended"]').click();
  const group=card.querySelector('[data-chat-input-question-id="scope"]');
@@ -62,31 +65,33 @@ func testProjectQuestionPickerInChrome(t *testing.T, all bool) {
  check(!group.dataset.selectedLabel,'recommended selected project scope');
  check(!group.querySelector('[data-chat-input-custom-option]'),'unexpected text alternative');
  group.querySelector('[data-option-label="Specific projects"]').click();
- const picker=group.querySelector('[data-project-picker]'),search=group.querySelector('[data-project-search]'),list=group.querySelector('[data-project-results]');
+ const search=group.querySelector('[data-project-search]'),list=group.querySelector('[data-project-results]');
+ check(group.querySelector('[data-project-picker]'),'project picker missing');
+ const filter=value=>{search.value=value;search.dispatchEvent(new Event('input',{bubbles:true}))};
+ const dismiss=()=>{
+  search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  check(list.classList.contains('hidden'),'Escape did not dismiss project results');
+ };
  await wait(()=>search.checkVisibility({visibilityProperty:true})&&!search.closest('[hidden],[inert]'));
  const choices=Array.from(group.querySelectorAll('[data-project-choice]'));
- choices[0].click(); check(!list.classList.contains('hidden'),'picker closed after selection');
- choices[1].click(); check(!list.classList.contains('hidden'),'picker closed after second selection');
+ for(const choice of choices.slice(0,2)){
+  choice.click();check(!list.classList.contains('hidden'),'picker closed after selection');
+ }
  check(group.querySelectorAll('[data-project-remove]').length===2,'missing selection chips');
- search.value='website';search.dispatchEvent(new Event('input',{bubbles:true}));
+ filter('website');
  check(!choices[0].checkVisibility()&&choices[1].checkVisibility(),'search failed');
- // Escape dismisses results before navigation; outside clicks only dismiss.
- search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
- check(list.classList.contains('hidden'),'Escape did not dismiss project results');
+ dismiss();
  card.querySelector('[data-chat-input-nav="previous"]').click();
  card.querySelector('[data-chat-input-nav="next"]').click();
  check(group.querySelectorAll('[data-project-choice][aria-pressed="true"]').length===2,'previous lost picks');
  group.querySelector('[data-project-remove]').click();
  check(group.querySelectorAll('[data-project-choice][aria-pressed="true"]').length===1,'remove failed');
- search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));
- choices[0].click();
- search.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
- check(list.classList.contains('hidden'),'results remained open before Submit');
+ filter('');choices[0].click();dismiss();
  card.querySelector('[data-chat-input-nav="submit"]').click();
  await wait(()=>!card.isConnected);
  await fetch('/browser-result',{method:'POST',headers:{'X-Browser-Status':'pass'},body:'picker flow passed'});
  }catch(e){await fetch('/browser-result',{method:'POST',headers:{'X-Browser-Status':'fail'},body:String(e.stack||e)})}
- })()</script>`, pending.ID, pending.ID)
+ })()</script>`, pending.ID)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return

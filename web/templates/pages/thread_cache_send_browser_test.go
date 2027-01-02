@@ -16,11 +16,17 @@ import (
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
+var sharedThreadPage func(*testing.T, string, string, func(*composerFocusCDP))
+
+func threadChromeCommand(chrome string) *exec.Cmd {
+	return exec.Command(chrome, "--headless=new", "--disable-backgrounding-occluded-windows", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--no-first-run")
+}
+
 // Use real HTMX requests and page swaps, with small deterministic thread shells.
 func runThreadSendNavigation(t *testing.T, script string) {
 	t.Helper()
 	chrome := chatNavigationChromePath(t)
-	controller := renderTerminalBrowserComponent(t, components.ThreadControllerScript())
+	controller := renderBrowserComponent(t, components.ThreadControllerScript())
 	result := make(chan string, 1)
 	var revision atomic.Int32
 	release := make(chan struct{})
@@ -107,6 +113,25 @@ func runThreadSendNavigation(t *testing.T, script string) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	wait := func(diagnostic func() string) {
+		t.Helper()
+		select {
+		case status := <-result:
+			if !strings.HasPrefix(status, "pass") {
+				t.Fatal(status)
+			}
+			t.Log(status)
+		case <-ctx.Done():
+			t.Fatal("timeout: " + diagnostic())
+		}
+	}
+	if sharedThreadPage != nil && !strings.HasPrefix(t.Name(), "TestBrowserPerformance_") {
+		sharedThreadPage(t, chrome, server.URL+"/tasks/a", func(b *composerFocusCDP) {
+			wait(b.eventDiagnostic)
+		})
+		return
+	}
+	// Keep the dedicated launch for performance measurements and native builds.
 	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--user-data-dir="+t.TempDir(), "--disable-backgrounding-occluded-windows", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--no-first-run", server.URL+"/tasks/a")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -114,15 +139,7 @@ func runThreadSendNavigation(t *testing.T, script string) {
 		t.Fatal(err)
 	}
 	defer stopBrowserProcess(cmd)
-	select {
-	case status := <-result:
-		if !strings.HasPrefix(status, "pass") {
-			t.Fatal(status)
-		}
-		t.Log(status)
-	case <-ctx.Done():
-		t.Fatal("timeout: " + stderr.String())
-	}
+	wait(stderr.String)
 }
 
 func TestBrowserFunctional_ThreadSendInvalidation(t *testing.T) {

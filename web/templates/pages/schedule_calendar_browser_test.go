@@ -39,28 +39,16 @@ func TestBrowserFunctional_ScheduleCalendarMixedProjectPauses(t *testing.T) {
 }
 
 // Regression for #1981: held activation keys must not toggle headings repeatedly.
-func TestBrowserFunctional_ScheduleCalendarRepeatedHeadingKeys(t *testing.T) {
+func TestBrowserComponent_ScheduleCalendarRepeatedHeadingKeys(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "calendar-key-repeat", Name: "Calendar"}
 	week := 8
 	for start := getStartOfWeek(week); start.AddDate(0, 0, 7).Sub(start) != 7*24*time.Hour; start = getStartOfWeek(week) {
 		week++
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path != "/schedule" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := Schedule([]models.Project{project}, &project, nil, week, nil, nil, models.ScheduleCalendarState{}).Render(r.Context(), w); err != nil {
-			t.Error(err)
-		}
-	}))
+	server := fragmentFixture(t, ScheduleContent(&project, nil, week, nil, nil, models.ScheduleCalendarState{}), http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, fmt.Sprintf("%s/schedule?project_id=%s&week=%d", server.URL, project.ID, week), "schedule-key-repeat", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, fmt.Sprintf("%s/?project_id=%s&week=%d", server.URL, project.ID, week), "schedule-key-repeat", func(b *composerFocusCDP) {
 		b.waitFor("calendar controls", `String(!!window.updateScheduleSelection)`, "true")
 		if got := b.evaluateAwait(`(async function() {
  const root=document.getElementById('schedule-content');
@@ -231,7 +219,7 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    check(!root.querySelector('#schedule-paused-status'),'no redundant paused header status');
    check(pageHeader.contains(menu),'calendar menu belongs beside New');
    check(menu.querySelector('button svg.h-5.w-5 path'),'standard SVG kebab');
-   (function(){var kebab=menu.querySelector("button"),add=root.querySelector("[aria-label=\"New Scheduled Task\"]"),k=getComputedStyle(kebab),a=getComputedStyle(add),kr=kebab.getBoundingClientRect(),ar=add.getBoundingClientRect();check(kr.width===32&&kr.height===32&&kr.width===ar.width&&kr.top===ar.top&&k.borderTopLeftRadius===a.borderTopLeftRadius&&k.opacity==="1"&&a.opacity==="1"&&k.color===a.color&&kr.left-ar.right===2,"kebab matches New button: "+kr.width+"x"+kr.height+" r="+k.borderTopLeftRadius+" op="+k.opacity+"/"+a.opacity+" gap="+(kr.left-ar.right));})();
+   (function(){var kebab=menu.querySelector("button"),add=root.querySelector("[aria-label=\"New Scheduled Task\"]"),k=getComputedStyle(kebab),a=getComputedStyle(add),kr=kebab.getBoundingClientRect(),ar=add.getBoundingClientRect();check(kr.width===32&&kr.height===32&&kr.width===ar.width&&kr.top===ar.top&&k.borderTopLeftRadius===a.borderTopLeftRadius&&k.opacity==="0.75"&&a.opacity==="0.75"&&k.color===a.color&&kr.left-ar.right===2,"kebab matches New button: "+kr.width+"x"+kr.height+" r="+k.borderTopLeftRadius+" op="+k.opacity+"/"+a.opacity+" gap="+(kr.left-ar.right));})();
    check(!menu.hidden,'calendar menu stays visible');
    if (JSON.parse(root.querySelector('#schedule-calendar-controls').dataset.state).paused) {
     var pausedContext=root.querySelector('#schedule-context-menu');
@@ -354,10 +342,12 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    selectionMenu.querySelector('[data-calendar-action="skip"]').click();await tick();
    var hourRequest=requests.pop();
    check(hourRequest.action==='skip' && hourRequest.skips.length===14,'two hours send fourteen exact windows');
-   hourRequest.skips.forEach(function(run){
+   const remaining=new Set(Array.from(root.querySelectorAll('.drop-zone[data-hour="9"],.drop-zone[data-hour="14"]'),zone=>zone.dataset.start+':'+zone.dataset.end));
+   for(const run of hourRequest.skips){
     check(run.schedule_id==='' && run.end_at>run.start_at,'hour windows apply project-wide');
-    check(Array.from(root.querySelectorAll('.drop-zone')).some(zone=>['9','14'].includes(zone.dataset.hour) && Number(zone.dataset.start)===run.start_at && Number(zone.dataset.end)===run.end_at),'request uses server-local cell bounds');
-   });
+    check(remaining.delete(run.start_at+':'+run.end_at),'duplicate or incorrect server-local cell bounds');
+   }
+   check(!remaining.size,'hour selection missed a displayed date');
    root.querySelector('[data-calendar-action="undo"]').click();await tick();
    var hourUndo=requests.pop();
    check(hourUndo.action==='restore' && JSON.stringify(hourUndo.skips)===JSON.stringify(hourRequest.skips),'hour undo sends the returned inverse with exact windows');
@@ -468,6 +458,35 @@ func testScheduleCalendarHeader(t *testing.T, paused, mobile, mixed bool) {
    up();
    check(getComputedStyle(toolbar).visibility==='visible','selection panel returns after drag');
    var target=root.querySelector('.drop-zone[data-date="'+zone.dataset.date+'"][data-hour="10"]');
+   var beforeRequests=requests.length, beforeUndo=window._scheduleCalendarUndo;
+   var navigate=window.openVibelyNavigate, navigations=0, stopScroll=window.stopPointerAutoScroll, stops=0;
+   window.openVibelyNavigate=function(){navigations++;};
+   window.stopPointerAutoScroll=function(){stops++;return stopScroll.apply(this,arguments);};
+   try {
+    for(var grouped of [false,true]) {
+     clearScheduleSelection(); selectScheduleContextCard(a);
+     if(grouped)b.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
+     var source=a.getBoundingClientRect(), destination=target.getBoundingClientRect();
+     var parentA=a.parentElement,parentB=b.parentElement;
+     var send=function(type,x,y){a.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerType:'mouse',button:0,pointerId:19,clientX:x,clientY:y,detail:type==='click'?1:0}));};
+     send('pointerdown',source.left+5,source.top+5);send('pointermove',destination.left+10,destination.top+10);
+     check(a.classList.contains('dragging')&&(!grouped||b.classList.contains('dragging')),'cancel fixture starts card drag');
+     var motions=window._schedulePointerDrag.motions.slice(), lastDrop=window._schedulePointerDrag.dropZone, stopsBefore=stops;
+     check(lastDrop===target,'cancel fixture has valid drop target');
+     document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+     check(!window._schedulePointerDrag && selectedScheduleCards.size===0 && !a.classList.contains('dragging') && !b.classList.contains('dragging'),'Escape clears active drag and selection immediately');
+     check(!document.documentElement.classList.contains('drag-cursor-active')&&!document.body.classList.contains('drag-cursor-active')&&stops>stopsBefore && !lastDrop.style.outline && !lastDrop.style.backgroundColor,'Escape clears drag cursor, target feedback and autoscroll');
+     check(a.parentElement===parentA && b.parentElement===parentB && motions.every(m=>!m.placeholder.isConnected),'Escape restores original cards and placeholders');
+     await tick();send('pointermove',destination.left+10,destination.top+10);send('pointerup',destination.left+10,destination.top+10);await tick();send('click',destination.left+10,destination.top+10);
+     check(requests.length===beforeRequests && navigations===0 && window._scheduleCalendarUndo===beforeUndo,'cancelled release and delayed click do not move or navigate');
+    }
+    var fresh=a.getBoundingClientRect();
+    a.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerType:'mouse',button:0,pointerId:19,clientX:fresh.left+5,clientY:fresh.top+5}));
+    a.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:19,clientX:fresh.left+5,clientY:fresh.top+5}));await tick();
+    a.dispatchEvent(new PointerEvent('click',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:19,detail:1}));
+    check(navigations===1 && requests.length===beforeRequests,'fresh same-pointer click works after Escape');
+   } finally {window.openVibelyNavigate=navigate;window.stopPointerAutoScroll=stopScroll;}
+   selectScheduleContextCard(a);b.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
    ar=a.getBoundingClientRect();var tr=target.getBoundingClientRect();
    a.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerType:'mouse',button:0,pointerId:9,clientX:ar.left+5,clientY:ar.top+5}));
    a.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,cancelable:true,pointerType:'mouse',pointerId:9,clientX:tr.left+10,clientY:tr.top+10}));
@@ -641,7 +660,7 @@ func reloadScheduleCalendar(b *composerFocusCDP) {
 	b.reload()
 }
 
-func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T) {
+func TestBrowserComponent_ScheduleCalendarAggregateEmptyIntervals(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, mode := range []string{"day", "hour", "partial", "exception"} {
 		t.Run(mode, func(t *testing.T) {
@@ -684,10 +703,7 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 				}
 			}
 			requests := make(chan models.ScheduleCalendarAction, 2)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if static.ServeAsset(w, r) {
-					return
-				}
+			server := fragmentFixture(t, ScheduleContent(&project, tasks, 0, nil, nil, state), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/schedule/calendar-action" {
 					var action models.ScheduleCalendarAction
 					if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
@@ -699,20 +715,10 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 					_, _ = w.Write([]byte(`{"undo":{"action":"skip","skips":[]}}`))
 					return
 				}
-				if r.URL.Path != "/schedule" {
-					http.NotFound(w, r)
-					return
-				}
-				var out bytes.Buffer
-				if err := Schedule([]models.Project{project}, &project, tasks, 0, nil, nil, state).Render(r.Context(), &out); err != nil {
-					t.Error(err)
-					return
-				}
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				_, _ = w.Write(out.Bytes())
+				http.NotFound(w, r)
 			}))
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+"/schedule?project_id="+project.ID, "calendar-aggregate-"+mode, func(b *composerFocusCDP) {
+			runFragmentCDP(t, chrome, server.URL+"/?project_id="+project.ID, "calendar-aggregate-"+mode, func(b *composerFocusCDP) {
 				// Reload so selection cannot depend on an in-memory Undo action.
 				reloadScheduleCalendar(b)
 				b.waitFor("calendar loaded", `String(!window.calendarBeforeReload && document.readyState==='complete' && !!document.querySelector('#schedule-calendar-controls') && typeof updateScheduleSelection==='function')`, "true")
@@ -752,7 +758,7 @@ func TestBrowserFunctional_ScheduleCalendarAggregateEmptyIntervals(t *testing.T)
 }
 
 // Regression for #2113: a modified press on empty grid space must refresh the toolbar when it clears the selection.
-func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *testing.T) {
+func TestBrowserComponent_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "calendar-empty-press", Name: "Calendar"}
 	week := 8
@@ -760,22 +766,7 @@ func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *te
 		week++
 	}
 	monday := getStartOfWeek(week)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path != "/schedule" {
-			http.NotFound(w, r)
-			return
-		}
-		var out bytes.Buffer
-		if err := Schedule([]models.Project{project}, &project, nil, week, nil, nil, models.ScheduleCalendarState{}).Render(r.Context(), &out); err != nil {
-			t.Error(err)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(out.Bytes())
-	}))
+	server := fragmentFixture(t, ScheduleContent(&project, nil, week, nil, nil, models.ScheduleCalendarState{}), http.NotFoundHandler())
 	defer server.Close()
 
 	for _, modifier := range []string{"ctrlKey", "metaKey"} {
@@ -783,7 +774,7 @@ func TestBrowserFunctional_ScheduleCalendarModifiedEmptyPressClearsToolbar(t *te
 			for _, move := range []float64{0, 2} {
 				name := fmt.Sprintf("%s-%s-move%g", modifier, target, move)
 				t.Run(name, func(t *testing.T) {
-					runComposerFocusCDP(t, chrome, server.URL+"/schedule?project_id="+project.ID, "calendar-empty-press-"+name, func(b *composerFocusCDP) {
+					runFragmentCDP(t, chrome, server.URL+"/?project_id="+project.ID, "calendar-empty-press-"+name, func(b *composerFocusCDP) {
 						reloadScheduleCalendar(b)
 						b.waitFor("calendar loaded", `String(!window.calendarBeforeReload && document.readyState==='complete' && !!document.querySelector('#schedule-calendar-controls') && typeof updateScheduleSelection==='function')`, "true")
 						selector := fmt.Sprintf(`[data-calendar-day="%s"]`, monday.Format("2006-01-02"))

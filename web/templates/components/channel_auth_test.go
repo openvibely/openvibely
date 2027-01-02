@@ -62,18 +62,6 @@ func TestChannelAuthorizationListWrappersPreserveHTMXContracts(t *testing.T) {
 			emptyList:     TelegramAuthorizedUsersList(nil, projectID),
 			populatedList: TelegramAuthorizedUsersList([]models.TelegramAuthorizedUser{{ID: "telegram-row", ProjectID: projectID, TelegramUserID: 987654321, TelegramUsername: "telegram_user", DisplayName: "Telegram User"}}, projectID),
 		},
-		{
-			name:          "Email",
-			containerID:   "email-authorized-senders",
-			addEndpoint:   "/channels/email/authorized-senders",
-			deleteRoute:   "/channels/email/authorized-senders/email-row",
-			inputName:     "authorized_email_address",
-			inputType:     "email",
-			emptyState:    "No authorized senders configured. Access is denied until senders are added.",
-			confirmation:  "Remove this authorized sender?",
-			emptyList:     EmailAuthorizedSendersList(nil, projectID),
-			populatedList: EmailAuthorizedSendersList([]models.EmailAuthorizedSender{{ID: "email-row", ProjectID: projectID, EmailAddress: "person@example.com", DisplayName: "Email Sender"}}, projectID),
-		},
 	}
 
 	for _, tc := range tests {

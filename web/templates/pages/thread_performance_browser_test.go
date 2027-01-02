@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,18 +17,14 @@ import (
 
 func TestBrowserFunctional_ThreadCacheAndVirtualRowsInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	htmx, err := os.ReadFile(filepath.Join("..", "components", "testdata", "htmx-2.0.11.min.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var deleted atomic.Bool
 	var version atomic.Int32
 	version.Store(1)
+	var rows strings.Builder
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&rows, `<div class="stream-tool" data-row="%d"><button>Tool %d</button><pre>%s</pre></div>`, i, i, strings.Repeat("tool output\n", 4))
+	}
 	fragment := func(name string) string {
-		var rows strings.Builder
-		for i := 0; i < 200; i++ {
-			fmt.Fprintf(&rows, `<div class="stream-tool" data-row="%d"><button>Tool %d</button><pre>%s</pre></div>`, i, i, strings.Repeat("tool output\n", 4))
-		}
 		return fmt.Sprintf(`<section data-page="%s"><span data-openvibely-page-title="%s" hidden></span><div id="task-thread-view" data-task-id="%s" data-thread-revision="v%d"><span id="version">%d</span><div data-chat-transcript id="task-thread-messages"><div id="exec-%s" data-execution-pair="true" data-exec-id="exec-%s" data-exec-status="completed" data-execution-revision="stable">%s</div><div data-execution-pair="true" data-exec-status="running"><div class="stream-tool" id="live-row">live output</div></div></div><form id="task-thread-form"><textarea id="draft"></textarea></form></div></section><script>window.refreshVirtualChatRows(document.getElementById('task-thread-messages'));</script>`, name, name, name, version.Load(), version.Load(), name, name, rows.String())
 	}
 	runner := `<script>
@@ -146,9 +140,6 @@ window.addEventListener('DOMContentLoaded', function() {
 			return
 		}
 		switch r.URL.Path {
-		case "/htmx.js":
-			w.Header().Set("Content-Type", "text/javascript")
-			_, _ = w.Write(htmx)
 		case "/delete":
 			deleted.Store(true)
 			w.WriteHeader(204)
@@ -179,7 +170,7 @@ window.addEventListener('DOMContentLoaded', function() {
 				_, _ = w.Write([]byte(fragment(name)))
 				return
 			}
-			_, _ = fmt.Fprintf(w, `<!doctype html><html><head><script src="/htmx.js"></script><script src="%s"></script><script src="%s"></script><script src="%s"></script><style>#task-thread-messages{height:400px;overflow:auto}.stream-tool{padding:8px;margin:12px 0;border:1px solid}pre{margin:0}button{height:24px}</style>%s</head><body><main id="main-content" hx-history-elt>%s</main></body></html>`, static.URL("thread-navigation.js"), static.URL("chat-virtual-list.js"), static.URL("page-navigation.js"), runner, fragment(name))
+			_, _ = fmt.Fprintf(w, `<!doctype html><html><head><script src="%s"></script><script src="%s"></script><script src="%s"></script><script src="%s"></script><style>#task-thread-messages{height:400px;overflow:auto}.stream-tool{padding:8px;margin:12px 0;border:1px solid}pre{margin:0}button{height:24px}</style>%s</head><body><main id="main-content" hx-history-elt>%s</main></body></html>`, static.URL("vendor/htmx.min.js"), static.URL("thread-navigation.js"), static.URL("chat-virtual-list.js"), static.URL("page-navigation.js"), runner, fragment(name))
 		}
 	}))
 	defer server.Close()
@@ -207,23 +198,16 @@ window.addEventListener('DOMContentLoaded', function() {
 // when navigating away or preparing a history snapshot.
 func TestBrowserFunctional_VirtualRowsNavigationLayoutsInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	htmx, err := os.ReadFile(filepath.Join("..", "components", "testdata", "htmx-2.0.11.min.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
 		switch r.URL.Path {
-		case "/htmx.js":
-			w.Header().Set("Content-Type", "text/javascript")
-			_, _ = w.Write(htmx)
 		case "/next":
 			_, _ = w.Write([]byte(`<div id="next">Next page</div>`))
 		default:
 			w.Header().Set("Content-Type", "text/html")
-			_, _ = fmt.Fprintf(w, `<!doctype html><html><head><script src="/htmx.js"></script><script src="%s"></script>
+			_, _ = fmt.Fprintf(w, `<!doctype html><html><head><script src="%s"></script><script src="%s"></script>
 <style>#task-thread-messages{height:400px;overflow:auto}.stream-tool{padding:8px;margin:12px 0;border:1px solid}pre{height:60px;width:400px;overflow:auto;margin:0}</style></head><body>
 <button id="leave" hx-get="/next" hx-target="#main-content" hx-push-url="true">Leave</button>
 <main id="main-content" hx-history-elt><div data-chat-transcript id="task-thread-messages"><div id="pair" data-execution-pair="true" data-exec-status="completed"></div></div></main>
@@ -232,7 +216,7 @@ const pair=document.getElementById('pair');
 for(let i=0;i<400;i++){const row=document.createElement('div');row.className='stream-tool';const pre=document.createElement('pre');pre.textContent=('tool output '.repeat(15)+'\n').repeat(8);row.append(pre);pair.append(row)}
 document.querySelectorAll('pre').forEach(pre=>{pre.scrollTop=16;pre.scrollLeft=24});
 refreshVirtualChatRows(document.getElementById('task-thread-messages'));
-</script></body></html>`, static.URL("chat-virtual-list.js"))
+</script></body></html>`, static.URL("vendor/htmx.min.js"), static.URL("chat-virtual-list.js"))
 		}
 	}))
 	defer server.Close()
@@ -255,6 +239,12 @@ refreshVirtualChatRows(document.getElementById('task-thread-messages'));
 			t.Fatal("Chrome did not report layout count")
 			return 0
 		}
+		checkLayouts := func(stage string, before float64) {
+			t.Helper()
+			if layouts := layoutCount() - before; layouts > 10 {
+				t.Fatalf("%s forced %.0f layouts, want at most 10", stage, layouts)
+			}
+		}
 		before := layoutCount()
 		got := browser.evaluate(`(function(){
 materializeVirtualChatRows(document.getElementById('task-thread-messages'));
@@ -264,18 +254,14 @@ return String(rows.length===400 && rows.every(row=>row.scrollTop===16 && row.scr
 		if got != "true" {
 			t.Fatal("materialization lost tool output or its scroll position")
 		}
-		if layouts := layoutCount() - before; layouts > 10 {
-			t.Fatalf("restoring offscreen rows forced %.0f layouts; expected batched restoration", layouts)
-		}
+		checkLayouts("restoring offscreen rows", before)
 		browser.waitFor("rows windowed again", `String(document.querySelectorAll('[data-virtual-chat-row]').length>300)`, "true")
 		before = layoutCount()
 		browser.evaluateAwait(`new Promise(resolve=>{
 document.addEventListener('htmx:afterSwap',function done(event){if(event.detail.target.id==='main-content'){document.removeEventListener('htmx:afterSwap',done);resolve('swapped')}});
 document.getElementById('leave').click();
 })`)
-		if layouts := layoutCount() - before; layouts > 10 {
-			t.Fatalf("leaving a virtualized thread forced %.0f layouts", layouts)
-		}
+		checkLayouts("leaving a virtualized thread", before)
 		if got := browser.evaluate(`(function(){const saved=JSON.parse(sessionStorage.getItem('htmx-history-cache')||'[]').find(item=>item.url==='/');if(!saved)return 'missing history';const clone=document.createElement('template');clone.innerHTML=saved.content;return String(!!document.getElementById('next') && clone.content.querySelectorAll('pre').length===400 && !clone.content.querySelector('[data-virtual-chat-row]'));})()`); got != "true" {
 			t.Fatalf("navigation did not retain all offscreen output in history: %s", got)
 		}

@@ -179,17 +179,14 @@ type AutomationStore interface {
 	SetAutomationLifecycle(ctx context.Context, projectID string, automationID string, state models.AutomationLifecycleState) error
 }
 
-// ChannelTargetStore persists saved outbound channel targets.
+// ChannelTargetStore lists permitted outbound destinations and records sends.
 type ChannelTargetStore interface {
-	FindByName(ctx context.Context, projectID string, platform string, name string) (*models.ChannelTarget, error)
-	FindByTarget(ctx context.Context, projectID string, platform string, targetID string, threadID string) (*models.ChannelTarget, error)
-	FindByTargetAndKind(ctx context.Context, projectID string, platform string, targetID string, threadID string, targetKind string) (*models.ChannelTarget, error)
-	FindHome(ctx context.Context, projectID string, platform string) (*models.ChannelTarget, error)
-	GetByID(ctx context.Context, id string) (*models.ChannelTarget, error)
+	// ListByProject returns destinations supported by Publish to Channel.
 	ListByProject(ctx context.Context, projectID string) ([]models.ChannelTarget, error)
+	// ListByProjectPage and SummarizeByProject include Chat-only destinations such as X DMs.
 	ListByProjectPage(ctx context.Context, projectID string, limit int, offset int) ([]models.ChannelTarget, error)
+	ListAllowAllAccounts(ctx context.Context, projectID string, limit, offset int) ([]models.ChannelSendingAccount, error)
 	RecordSend(ctx context.Context, send models.ChannelMessageSend) error
-	ReplaceProjectTargets(ctx context.Context, projectID string, targets []models.ChannelTarget) error
 	SummarizeByProject(ctx context.Context, projectID string) (ChannelTargetProjectSummary, error)
 }
 
@@ -373,7 +370,9 @@ type GitHubAuthStore interface {
 	GetProjectInbox(ctx context.Context, projectID string) (*models.GitHubProjectInbox, error)
 	IsActorAuthorized(ctx context.Context, githubLogin string) (bool, error)
 	ListAuthorizedActors(ctx context.Context) ([]models.GitHubAuthorizedActor, error)
-	ListAuthorizedInboxAssignees(ctx context.Context) ([]models.GitHubAuthorizedActor, error)
+	ResolveInboxAssignee(ctx context.Context, projectID, githubLogin string) (userID int64, host string, allowed bool, err error)
+	IsProjectActorAuthorized(ctx context.Context, projectID, githubLogin string) (bool, error)
+	ListAuthorizedInboxAssignees(ctx context.Context, projectID string) ([]models.GitHubAuthorizedActor, error)
 	UpsertAuthorizedActor(ctx context.Context, actor *models.GitHubAuthorizedActor) error
 	UpsertProjectInbox(ctx context.Context, inbox *models.GitHubProjectInbox) error
 }

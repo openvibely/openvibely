@@ -17,7 +17,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestChatInputRequestBrowserRendersSubmitsRetriesAndDisablesControls(t *testing.T) {
+func TestBrowserFunctional_ChatInputRequestBrowserRendersSubmitsRetriesAndDisablesControls(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -271,7 +271,7 @@ func TestChatInputRequestBrowserRendersSubmitsRetriesAndDisablesControls(t *test
 	require.Equal(t, int32(2), answerAttempts.Load())
 }
 
-func TestChatInputRequestBrowserRefreshRestoresPendingControls(t *testing.T) {
+func TestBrowserFunctional_ChatInputRequestBrowserRefreshRestoresPendingControls(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

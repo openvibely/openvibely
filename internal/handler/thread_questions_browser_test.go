@@ -68,7 +68,7 @@ func seedThreadQuestions(t *testing.T, h *Handler, project, agent string, n int,
 // Set OV_QUESTION_RUNS to repeat measurements after a warm-up. Set OV_QUESTION_BASELINE=1
 // for comparison against a checkout with the old per-execution loader. The fixture uses
 // the real HTTP thread response and card loader, without output hydration.
-func TestThreadQuestionLoadingInChrome(t *testing.T) {
+func TestBrowserPerformance_ThreadQuestionLoadingInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

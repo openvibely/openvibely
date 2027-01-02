@@ -228,7 +228,7 @@ func (s *SwarmService) CreateSwarmParent(ctx context.Context, parent *models.Tas
 	return parent, nil
 }
 
-// Webhook-origin tasks require Manage permission for each execution, including child runs.
+// Preserve the webhook origin on child runs.
 func swarmChildOrigin(parent *models.Task) string {
 	if parent.CreatedVia == models.TaskOriginWebhook {
 		return parent.CreatedVia

@@ -147,7 +147,12 @@ func bindBotProof(ctx context.Context, q sqlExecutor, project string, a channel.
 	if !channel.HasBotProof(ctx, channel.BotProof{Connection: a.ID, Field: field, ID: m.ID, Revision: a.Revision}) {
 		return nil
 	}
-	return channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members SELECT project_id,connection_id,?,?,?,?,grant_revision FROM channel_assignments WHERE project_id=? AND connection_id=? AND active=1 ON CONFLICT DO UPDATE SET revision=excluded.revision,grant_revision=excluded.grant_revision,run_as=excluded.run_as`, field, m.ID, m.RunAs, a.Revision, project, a.ID))
+	return recordPermissionMember(ctx, q, project, a, field, m)
+}
+
+func recordPermissionMember(ctx context.Context, q sqlExecutor, project string, a channel.AccountPolicy, field string, m channel.Member) error {
+	name := channel.DestinationNames(ctx)[channel.BotProof{Connection: a.ID, Field: field, ID: m.ID, Revision: a.Revision}]
+	return channelChange(q.ExecContext(ctx, `INSERT INTO channel_verified_members(project_id,connection_id,field,native_id,run_as,revision,grant_revision,destination_name) SELECT project_id,connection_id,?,?,?,?,grant_revision,? FROM channel_assignments WHERE project_id=? AND connection_id=? AND active=1 ON CONFLICT DO UPDATE SET revision=excluded.revision,grant_revision=excluded.grant_revision,run_as=excluded.run_as,destination_name=excluded.destination_name`, field, m.ID, m.RunAs, a.Revision, name, project, a.ID))
 }
 
 func requireBotDelegation(ctx context.Context, q sqlExecutor, o channel.Origin) error {
@@ -156,20 +161,48 @@ func requireBotDelegation(ctx context.Context, q sqlExecutor, o channel.Origin) 
 		return persistence.ErrProjectDenied
 	}
 	live, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
-	o, ok = o.WithCurrentRevision(live)
-	if err != nil || !ok {
+	if err == nil {
+		o, ok = o.WithCurrentRevision(live)
+		if !ok {
+			return persistence.ErrProjectDenied
+		}
+		_, err = checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: o.TargetKind, Target: o.AdmissionTarget})
+	}
+	// Only a confirmed denial should cancel a turn. Preserve failed lookups.
+	if err == channel.ErrUnavailable || err == channel.ErrReview {
 		return persistence.ErrProjectDenied
 	}
-	if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: o.TargetKind, Target: o.AdmissionTarget}); err != nil {
-		return persistence.ErrProjectDenied
+	return err
+}
+
+// BotExecutionOrigin uses the same managed/legacy distinction as CheckExecutionGoal.
+// A task's origin cannot stand in for a missing execution origin.
+func (s *ChannelStore) BotExecutionOrigin(ctx context.Context, execution string) (channel.Origin, bool, error) {
+	o, err := readChannelOrigin(ctx, s.db, "execution", execution)
+	if err != nil {
+		return channel.Origin{}, false, err
 	}
-	return nil
+	if !channel.IsBot(o.Provider) || o.ConnectionID == "" {
+		return channel.Origin{}, false, channel.ErrUnavailable
+	}
+	managed, err := lookupManagedBotOrigin(ctx, s.db, o)
+	return o, managed, err
+}
+
+func lookupManagedBotOrigin(ctx context.Context, q sqlExecutor, o channel.Origin) (bool, error) {
+	var ref string
+	err := q.QueryRowContext(ctx, `SELECT credential_ref FROM channel_connections WHERE id=?`, o.ConnectionID).Scan(&ref)
+	// Missing and deleted bots must still revalidate their grants. Older adapters keep their own checks.
+	if err == sql.ErrNoRows {
+		return true, nil
+	}
+	return ref == "channel_bots" || ref == "native:deleted", err
 }
 
 func managedBotOrigin(ctx context.Context, q sqlExecutor, o channel.Origin) bool {
-	var ref string
-	// Missing records must fail revalidation. Older registered adapters keep their own checks.
-	return q.QueryRowContext(ctx, `SELECT credential_ref FROM channel_connections WHERE id=?`, o.ConnectionID).Scan(&ref) != nil || ref == "channel_bots"
+	managed, err := lookupManagedBotOrigin(ctx, q, o)
+	// A failed lookup must never fall back to legacy authorization.
+	return err != nil || managed
 }
 
 // QueueBotNotice records a command response in the same transaction as its

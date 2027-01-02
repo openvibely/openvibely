@@ -39,6 +39,15 @@ func (ws *WorktreeService) standaloneGit(ctx context.Context, t *models.Task) (b
 	return true, nil
 }
 
+// A goal, model call or repository lock can defer publication beyond the
+// originating execution. Recheck its participants when the action runs.
+func (ws *WorktreeService) checkGitParticipants(ctx context.Context, executionID string) error {
+	if executionID != "" && ws.llmSvc != nil && ws.llmSvc.threadInputRepo != nil && CheckSteeringParticipants(ctx, ws.llmSvc.threadInputRepo, executionID) != nil {
+		return errors.New("Could not verify Git permissions for execution participants.")
+	}
+	return nil
+}
+
 // FinalizeGit is the single automatic Git boundary. The caller owns terminal
 // execution reporting. A pending goal is recorded by the success transaction.
 func (ws *WorktreeService) FinalizeGit(ctx context.Context, id string, e *models.Execution, commitErr error) error {
@@ -126,7 +135,7 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 		if ws.gitWorker != nil && (deferred || !trigger.goalTriggered) {
 			principalCtx, err := ws.gitWorker.executionPrincipalContext(ctx, *t, e.ID)
 			if errors.Is(err, persistence.ErrProjectDenied) {
-				return errors.New("Git automation requires Manage permission on this project.")
+				return errors.New("Git automation requires Edit permission on this project.")
 			}
 			if err != nil {
 				return errors.New("Check Git automation permissions.")
@@ -139,10 +148,13 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 				return errors.New("Task goal changed during Git finalization.")
 			}
 			if err = ws.taskGoalSvc.authorizeGoalRun(ctx, goal); err != nil {
-				return errors.New("Goal-triggered Git automation requires Manage permission for both the goal owner and the task runner.")
+				return errors.New("Goal-triggered Git automation requires Edit permission for both the goal owner and the task runner.")
 			}
 		}
 		if t.GitAutoAction == models.GitMerge {
+			if err := ws.checkGitParticipants(ctx, e.ID); err != nil {
+				return err
+			}
 			return ws.autoMergeTask(ctx, id, trigger)
 		}
 		p, err := ws.projectRepo.GetByID(ctx, t.ProjectID)
@@ -153,6 +165,9 @@ func (ws *WorktreeService) finalizeGit(ctx context.Context, id string, e *models
 		// then repeat publication checks before using the generated content.
 		var draft prDraft
 		publish := func() error {
+			if err := ws.checkGitParticipants(ctx, e.ID); err != nil {
+				return err
+			}
 			fresh, err := ws.taskRepo.GetByID(ctx, id)
 			if err != nil || fresh == nil || fresh.Status != models.StatusRunning || fresh.GitAutoRun != e.ID || fresh.ProjectID != t.ProjectID || fresh.WorktreeBranch != t.WorktreeBranch || fresh.WorktreePath != t.WorktreePath || fresh.MergeTargetBranch != t.MergeTargetBranch || issue == nil && (fresh.GitAutoAction != t.GitAutoAction || fresh.GitAutoTrigger != t.GitAutoTrigger) {
 				return errors.New("Task or publication settings changed.")
@@ -477,7 +492,7 @@ func (e *gitPublicationError) Error() string {
 	case errors.Is(e.cause, context.DeadlineExceeded):
 		return e.message + " The operation timed out."
 	case errors.Is(e.cause, persistence.ErrProjectDenied):
-		return e.message + " OpenVibely denied access. Check that the task runner has Manage permission on this project."
+		return e.message + " OpenVibely denied access. Check that the task runner has Edit permission on this project."
 	case errors.As(e.cause, &response):
 		message := fmt.Sprintf("%s GitHub returned HTTP %d.", e.message, response.StatusCode)
 		switch response.StatusCode {

@@ -73,52 +73,19 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		queued := `getComputedStyle(document.querySelector('.kanban-queue')).display !== 'none'`
 
 		check("Archive sits between search and Add Task", `!!document.querySelector('[data-kanban-search] + [aria-label="Archive"] + [aria-label="Add Task"]')`)
-		check("collapsed header stays 48px tall", `document.querySelector('[data-page-header]').getBoundingClientRect().height === 48`)
 		check("collapsed by default", search+`.dataset.open === 'false' && `+width(search)+` <= 33`)
 		check("Active count has refresh hook", count("active")+` === '2'`)
 		addTask := `document.querySelector('[aria-label="Add Task"]')`
-		park := func() {
-			var px, py int
-			if _, err := fmt.Sscan(b.evaluate(`(() => { for (let y = innerHeight - 5; y > 0; y -= 20) for (let x = 5; x < innerWidth; x += 20) { const el = document.elementFromPoint(x, y); if (el && !el.closest('button, a, input, [data-kanban-search], .sidebar-toggle-btn')) return x + ' ' + y } return '' })()`), &px, &py); err != nil {
-				t.Fatalf("no empty spot to park the pointer: %v", err)
-			}
-			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": px, "y": py}, nil)
-		}
-		park()
-		b.waitFor("buttons at rest", `getComputedStyle(`+toggle+`).backgroundColor === "rgba(0, 0, 0, 0)" && getComputedStyle(`+addTask+`).backgroundColor === "rgba(0, 0, 0, 0)" ? 'rest' : 'hover'`, "rest")
-		for _, btn := range []string{toggle, addTask} {
-			check("action button matches panel toggle at full strength", `(() => { const s = getComputedStyle(`+btn+`), r = `+btn+`.getBoundingClientRect(); return `+btn+`.classList.contains('sidebar-toggle-btn') && r.width === 32 && r.height === 32 && s.borderTopLeftRadius === '8px' && s.opacity === "1" && `+btn+`.querySelector('svg').getBoundingClientRect().width === 20 })()`)
-		}
-		for _, sel := range []string{`[data-kanban-search-toggle]`, `[aria-label="Add Task"]`} {
-			b.evaluate(`(window.__r = document.querySelector('` + sel + `').getBoundingClientRect(), "ok")`)
-			var x, y int
-			fmt.Sscan(b.evaluate(`String(Math.round(window.__r.left + 16))`), &x)
-			fmt.Sscan(b.evaluate(`String(Math.round(window.__r.top + 16))`), &y)
-			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": y}, nil)
-			b.waitFor("hover shows grey", `(() => { const s = getComputedStyle(document.querySelector('`+sel+`')); return s.opacity === '1' && s.backgroundColor !== 'rgba(0, 0, 0, 0)' ? 'hover' : 'rest' })()`, "hover")
-			park()
-		}
-		check("hover styles only on mouse devices", `(() => { const hovers = []; for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules } catch (e) { continue } const walk = (rs, media) => { for (const r of rs) { if (r.cssRules && r.media) walk(r.cssRules, r.media.mediaText); else if (r.selectorText && /(sidebar-toggle-btn|kanban-search-clear):hover/.test(r.selectorText) && !/opened|data-open/.test(r.selectorText)) hovers.push(media) } }; walk(rules, "") } return hovers.length >= 2 && hovers.every(m => m.includes("hover: hover")) })()`)
-		check("collapsed box has rounded corners", `getComputedStyle(`+search+`).borderTopLeftRadius === '8px'`)
-		archive := search + `.nextElementSibling`
-		check("Archive and Add Task 2px apart", `Math.round(`+addTask+`.getBoundingClientRect().left - `+archive+`.getBoundingClientRect().right) === 2`)
-		check("search and Archive 2px apart", `Math.round(`+archive+`.getBoundingClientRect().left - `+search+`.getBoundingClientRect().right) === 2`)
-
 		b.evaluate(`(window.__iconColor = getComputedStyle(` + toggle + `).color, 'ok')`)
 		b.click(`[data-kanban-search-toggle]`)
 		check("click opens and focuses input", search+`.dataset.open === 'true' && document.activeElement === `+input)
-		check("expanded search uses card corners", `getComputedStyle(`+search+`).borderTopLeftRadius === getComputedStyle(document.querySelector("#kanban-board .card")).borderTopLeftRadius`)
 		check("clear button hidden while empty", `document.querySelector('[data-kanban-search-clear]').getClientRects().length === 0`)
 		b.waitFor("open animation", `String(`+width(search)+` > 100)`, "true")
 		check("open box stays inside header", search+`.getBoundingClientRect().left >= document.querySelector('[data-page-header] h2').getBoundingClientRect().right`)
 		b.waitFor("open animation settles", `String(`+search+`.getAnimations().length === 0)`, "true")
-		check("expanded search fits 48px header", `(() => { const h = document.querySelector('[data-page-header]').getBoundingClientRect(), r = `+search+`.getBoundingClientRect(); return h.height === 48 && r.height === 38 && r.top - h.top === 5 && h.bottom - r.bottom === 5 })()`)
 
 		if b.evaluate(`String(window.innerWidth < 640)`) == "true" {
 			check("phone input uses 16px text so iOS does not zoom", `getComputedStyle(`+input+`).fontSize === '16px'`)
-			check("phone box fills free header space", `document.querySelector('[data-page-header] h2').getBoundingClientRect().right + 12 + 1 >= `+search+`.getBoundingClientRect().left`)
-		} else {
-			check("desktop box is 16rem", width(search)+` === 256`)
 		}
 		check("Add Task stays on screen", addTask+`.getBoundingClientRect().right <= window.innerWidth`)
 
@@ -239,6 +206,73 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		b.waitFor("nothing running, queued hidden", visible, "beta")
 		check("In Progress shows no results when nothing is running", noResults("active"))
 		check("In Progress drop hint hidden", `Array.from(document.querySelectorAll('[data-kanban-category="active"] [data-kanban-drop-hint]')).every(h => h.hidden)`)
+	})
+}
+
+// Exercise the responsive header separately from history restoration.
+func TestBrowserComponent_KanbanHeaderLayout(t *testing.T) {
+	project := models.Project{ID: "layout", Name: "Header"}
+	tasks := []models.Task{{ID: "example", Title: "Example", ProjectID: project.ID, Category: models.CategoryBacklog, Status: models.StatusPending}}
+	server := kanbanBoardFragment(t, &project, tasks)
+	defer server.Close()
+	runFragmentCDP(t, chatNavigationChromePath(t), server.URL, "board-header", func(b *composerFocusCDP) {
+		// Otherwise mobile emulation uses the default 980px layout viewport.
+		b.evaluate(`const viewport=document.createElement('meta');viewport.name='viewport';viewport.content='width=device-width';document.head.append(viewport);'ready'`)
+		for _, viewport := range []int{1280, 390} {
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": viewport, "height": 900, "deviceScaleFactor": 1, "mobile": viewport < 640}, nil)
+			check := func(label, expression string) {
+				t.Helper()
+				if got := b.evaluate(`String(` + expression + `)`); got != "true" {
+					t.Fatalf("%s: %s evaluated to %s", label, expression, got)
+				}
+			}
+			const (
+				search = `document.querySelector('[data-kanban-search]')`
+				toggle = `document.querySelector('[data-kanban-search-toggle]')`
+			)
+
+			addTask := `document.querySelector('[aria-label="Add Task"]')`
+			width := func(expr string) string { return expr + `.getBoundingClientRect().width` }
+			check("collapsed header stays 48px tall", `document.querySelector('[data-page-header]').getBoundingClientRect().height === 48`)
+			park := func() {
+				var px, py int
+				if _, err := fmt.Sscan(b.evaluate(`(() => { for (let y = innerHeight - 5; y > 0; y -= 20) for (let x = 5; x < innerWidth; x += 20) { const el = document.elementFromPoint(x, y); if (el && !el.closest('button, a, input, [data-kanban-search], .sidebar-toggle-btn')) return x + ' ' + y } return '' })()`), &px, &py); err != nil {
+					t.Fatalf("no empty spot to park the pointer: %v", err)
+				}
+				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": px, "y": py}, nil)
+			}
+			park()
+			b.waitFor("buttons at rest", `getComputedStyle(`+toggle+`).backgroundColor === "rgba(0, 0, 0, 0)" && getComputedStyle(`+addTask+`).backgroundColor === "rgba(0, 0, 0, 0)" ? 'rest' : 'hover'`, "rest")
+			for _, btn := range []string{toggle, addTask} {
+				check("action button uses resting icon opacity", `(() => { const s = getComputedStyle(`+btn+`), r = `+btn+`.getBoundingClientRect(); return `+btn+`.classList.contains('sidebar-toggle-btn') && r.width === 32 && r.height === 32 && s.borderTopLeftRadius === '8px' && s.opacity === "0.75" && s.transitionDuration === "0s" && `+btn+`.querySelector('svg').getBoundingClientRect().width === 20 })()`)
+			}
+			for _, sel := range []string{`[data-kanban-search-toggle]`, `[aria-label="Add Task"]`} {
+				b.evaluate(`(window.__r = document.querySelector('` + sel + `').getBoundingClientRect(), "ok")`)
+				var x, y int
+				fmt.Sscan(b.evaluate(`String(Math.round(window.__r.left + 16))`), &x)
+				fmt.Sscan(b.evaluate(`String(Math.round(window.__r.top + 16))`), &y)
+				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": y}, nil)
+				b.waitFor("hover shows grey", `(() => { const s = getComputedStyle(document.querySelector('`+sel+`')); return s.opacity === '1' && s.backgroundColor !== 'rgba(0, 0, 0, 0)' ? 'hover' : 'rest' })()`, "hover")
+				park()
+			}
+			check("hover styles only on mouse devices", `(() => { const hovers = []; for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules } catch (e) { continue } const walk = (rs, media) => { for (const r of rs) { if (r.cssRules && r.media) walk(r.cssRules, r.media.mediaText); else if (r.selectorText && /(sidebar-toggle-btn|kanban-search-clear):hover/.test(r.selectorText) && !/opened|data-open/.test(r.selectorText)) hovers.push(media) } }; walk(rules, "") } return hovers.length >= 2 && hovers.every(m => m.includes("hover: hover")) })()`)
+			check("collapsed box has rounded corners", `getComputedStyle(`+search+`).borderTopLeftRadius === '8px'`)
+			archive := search + `.nextElementSibling`
+			check("Archive and Add Task 2px apart", `Math.round(`+addTask+`.getBoundingClientRect().left - `+archive+`.getBoundingClientRect().right) === 2`)
+			check("search and Archive 2px apart", `Math.round(`+archive+`.getBoundingClientRect().left - `+search+`.getBoundingClientRect().right) === 2`)
+
+			b.click(`[data-kanban-search-toggle]`)
+			b.waitFor("search opened", `String(`+width(search)+`>100 && `+search+`.getAnimations().length===0)`, "true")
+			check("expanded search uses card corners", `getComputedStyle(`+search+`).borderTopLeftRadius === getComputedStyle(document.querySelector("#kanban-board .card")).borderTopLeftRadius`)
+			check("expanded search fits 48px header", `(() => { const h = document.querySelector('[data-page-header]').getBoundingClientRect(), r = `+search+`.getBoundingClientRect(); return h.height === 48 && r.height === 38 && r.top - h.top === 5 && h.bottom - r.bottom === 5 })()`)
+			if viewport < 640 {
+				check("phone box fills free header space", `document.querySelector('[data-page-header] h2').getBoundingClientRect().right + 12 + 1 >= `+search+`.getBoundingClientRect().left`)
+			} else {
+				check("desktop box is 16rem", width(search)+` === 256`)
+			}
+			b.click(`[data-kanban-search-toggle]`)
+			b.waitFor("search collapsed", `String(`+width(search)+`<=33 && `+search+`.getAnimations().length===0)`, "true")
+		}
 	})
 }
 

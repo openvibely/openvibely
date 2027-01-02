@@ -65,6 +65,18 @@ func TestXRefreshFailureClassification(t *testing.T) {
 			saved, e := x.db.XLoad(ctx, g.C.ID)
 			require.NoError(t, e)
 			require.Equal(t, g.Token, saved.Token)
+			projects, e := x.db.AssignedProjects(ctx, g.C.ID, false)
+			require.NoError(t, e)
+			require.Len(t, projects, 1)
+			alerts, e := x.alerts.alertRepo.ListByProject(ctx, projects[0], 10)
+			require.NoError(t, e)
+			if tc.name == "revoked" {
+				require.Len(t, alerts, 1)
+				require.Equal(t, xReconnect, alerts[0].Source)
+				require.Equal(t, models.AlertScopeOrganization, alerts[0].Scope)
+			} else {
+				require.Empty(t, alerts)
+			}
 			api.Hook = nil
 			restart := OpenXAccounts(t.Context(), x.db, x.base, xfixture.Redirect, xfixture.LoadKey, api)
 			switch tc.name {

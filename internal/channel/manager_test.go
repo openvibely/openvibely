@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -91,6 +92,9 @@ func TestChannelHundredRuntimes(t *testing.T) {
 	require.Empty(t, m.Status("2", 0).Warning)
 	require.True(t, stale.Pulse())
 	require.Empty(t, m.Status("1", 0).Warning)
+	all[1].BotUsername = "renamed_bot"
+	require.NoError(t, m.Reload(all))
+	require.True(t, stale.Pulse(), "learning a username must not restart the listener")
 	all[1].Revision++
 	all[1].CredentialRef = "rotated"
 	require.NoError(t, m.Reload(all))
@@ -177,6 +181,109 @@ func TestChannelManagerTerminalAndLimits(t *testing.T) {
 	})
 	require.False(t, stopped.OK)
 	require.True(t, stopped.SafeToRetry)
+}
+
+type throttledBot struct {
+	Connection
+	fail chan error
+}
+
+func (b *throttledBot) Identity() (string, string) { return b.Scope, b.Account }
+func (b *throttledBot) Close()                     {}
+func (b *throttledBot) Send(context.Context, Action) Result {
+	return Result{SafeToRetry: true, RetryAfter: 5 * time.Minute}
+}
+
+func (b *throttledBot) Run(ctx context.Context, _ Generation) error {
+	select {
+	case err := <-b.fail:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestChannelManagerRecoverDuringSendLimit(t *testing.T) {
+	for _, provider := range []string{"slack", "discord", "telegram"} {
+		t.Run(provider, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := NewManager(1, nil)
+				defer m.Shutdown(t.Context())
+				c := Connection{ID: "bot", Provider: provider, Scope: provider, Account: "41", Enabled: true, CredentialRef: "channel_bots", Revision: 1}
+				fail := make(chan error)
+				m.Register(provider, func(context.Context, Connection) (Runtime, error) {
+					return &throttledBot{c, fail}, nil
+				})
+				require.NoError(t, m.Reload([]Connection{c}))
+				ready := func() bool { return m.Status(c.ID, 0).State == "ready" }
+				require.Eventually(t, ready, time.Second, time.Millisecond)
+				a := Action{Origin: Origin{Provider: provider, ConnectionID: c.ID, Scope: c.Scope, Account: c.Account, Revision: c.Revision}, Operation: "send", Kind: "user", Target: "42"}
+				if provider == "telegram" {
+					a.Kind = "chat"
+				}
+				result := m.Send(t.Context(), a, func(context.Context, Action) error { return nil })
+				require.Equal(t, 5*time.Minute, result.RetryAfter)
+				until := time.Now().Add(result.RetryAfter)
+				for _, err := range []error{ErrAuthentication, ErrTerminal} {
+					fail <- err
+					synctest.Wait()
+					require.False(t, ready())
+					time.Sleep(time.Minute)
+					m.ReconnectFailed(c)
+					require.Eventually(t, ready, time.Second, time.Millisecond)
+					require.True(t, m.Status(c.ID, 0).RateLimited)
+				}
+				time.Sleep(time.Until(until))
+				require.False(t, m.Status(c.ID, 0).RateLimited)
+			})
+		})
+	}
+}
+
+type pollingFake struct{ *fake }
+
+func (*pollingFake) ReadyOnPulse() bool { return true }
+
+func TestChannelManagerAuthenticationSignals(t *testing.T) {
+	m := NewManager(1, nil)
+	defer m.Shutdown(t.Context())
+	c := Connection{ID: "mailbox", Provider: "email", Account: "test", Enabled: true, CredentialRef: "fixture"}
+	generations := make(chan Generation, 2)
+	var active, recoveries atomic.Int32
+	m.Register(c.Provider, func(_ context.Context, c Connection) (Runtime, error) {
+		active.Add(1)
+		return &pollingFake{&fake{c, &active, generations}}, nil
+	})
+	m.SetAuthenticationHandler(func(_ context.Context, conn Connection, failed bool) {
+		if failed || conn != c {
+			t.Error("unexpected authentication failure or account")
+		}
+		recoveries.Add(1)
+	})
+	start := func() Generation {
+		t.Helper()
+		select {
+		case g := <-generations:
+			return g
+		case <-time.After(time.Second):
+			t.Fatal("listener did not start")
+			return Generation{}
+		}
+	}
+	require.NoError(t, m.Reload([]Connection{c}))
+	first := start()
+	require.Zero(t, recoveries.Load())
+	m.ReconnectFailed(c) // Still waiting for the first poll.
+	require.True(t, first.Pulse())
+	m.ReconnectFailed(c) // Already healthy.
+	require.True(t, first.PulseWithWarning("poll notice"))
+	require.Equal(t, int32(1), recoveries.Load())
+	require.NoError(t, m.Reconnect(c.ID))
+	second := start()
+	require.False(t, first.Pulse())
+	require.Equal(t, int32(1), recoveries.Load())
+	require.True(t, second.Pulse())
+	require.Equal(t, int32(2), recoveries.Load())
 }
 
 type intermittentRuntime struct {
@@ -280,6 +387,10 @@ func TestChannelDiscordThreadParent(t *testing.T) {
 	require.True(t, m.Send(ctx, a, allow).Blocked)
 	f.parent, f.lookupErr = a.Target, ErrUnavailable
 	require.True(t, m.Send(ctx, a, allow).Blocked)
+	require.False(t, m.Status(c.ID, 0).RateLimited)
+	f.lookupErr = RetryAfter{Delay: 5 * time.Minute}
+	require.Equal(t, Result{SafeToRetry: true, RetryAfter: 5 * time.Minute}, m.Send(ctx, a, allow))
+	require.True(t, m.Status(c.ID, 0).RateLimited)
 	require.Zero(t, f.writes)
 	f.lookupErr = nil
 	require.True(t, m.Send(ctx, a, allow).OK)
@@ -313,9 +424,10 @@ func TestChannelDiscordThreadParent(t *testing.T) {
 
 type discordDestinationFixture struct {
 	*fake
-	recipient string
-	err       error
-	writes    []Action
+	recipient  string
+	err        error
+	writes     []Action
+	retryAfter time.Duration
 }
 
 func (f *discordDestinationFixture) DiscordDMRecipient(context.Context, string) (string, error) {
@@ -323,6 +435,9 @@ func (f *discordDestinationFixture) DiscordDMRecipient(context.Context, string) 
 }
 func (f *discordDestinationFixture) Send(_ context.Context, a Action) Result {
 	f.writes = append(f.writes, a)
+	if f.retryAfter > 0 {
+		return Result{SafeToRetry: true, RetryAfter: f.retryAfter}
+	}
 	return Result{OK: true}
 }
 func TestChannelDiscordDestination(t *testing.T) {
@@ -356,6 +471,11 @@ func TestChannelDiscordDestination(t *testing.T) {
 	require.False(t, m.Send(ctx, a, check).OK)
 	f.recipient, f.err = "", ErrUnavailable
 	require.True(t, m.Send(ctx, a, check).Blocked)
+	require.False(t, m.Status(c.ID, 0).RateLimited)
+	f.err = RetryAfter{Delay: 100 * time.Millisecond}
+	require.Equal(t, Result{SafeToRetry: true, RetryAfter: 100 * time.Millisecond}, m.Send(ctx, a, check))
+	require.True(t, m.Status(c.ID, 0).RateLimited)
+	require.Eventually(t, func() bool { return !m.Status(c.ID, 0).RateLimited }, time.Second, 5*time.Millisecond)
 	require.Empty(t, f.writes)
 	f.recipient, f.err = "333", nil
 	require.True(t, m.Send(ctx, a, check).OK)
@@ -364,6 +484,12 @@ func TestChannelDiscordDestination(t *testing.T) {
 	f.recipient = ""
 	require.True(t, m.Send(ctx, a, check).OK)
 	require.Equal(t, a, f.writes[1])
+
+	// A listening bot can be healthy and have a temporary send limit.
+	f.retryAfter = 100 * time.Millisecond
+	require.Equal(t, f.retryAfter, m.Send(ctx, a, check).RetryAfter)
+	require.True(t, m.Status(c.ID, 0).RateLimited)
+	require.Eventually(t, func() bool { return !m.Status(c.ID, 0).RateLimited }, time.Second, time.Millisecond*5)
 }
 
 func TestChannelTemporaryRefreshOutlastsStartupRetries(t *testing.T) {

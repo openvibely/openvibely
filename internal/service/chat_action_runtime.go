@@ -390,7 +390,7 @@ type channelUtilityActionHandlerOptions struct {
 	XAccounts                 *XAccounts
 	EmailStatus               func(context.Context, string) EmailConnectionStatus
 	WebhookRepo               persistence.WebhookStore
-	ChannelTargets            channelTargetStore
+	ChannelRouter             *ChannelMessageRouter
 	PrepareImplementationTask func(context.Context, *models.AlertImplementationTaskInput) error
 	UnavailableAgentsText     string
 }
@@ -625,6 +625,15 @@ func buildChannelGoalActionHandlers(opts channelGoalActionHandlerOptions) map[st
 }
 
 func buildChannelThreadActionHandlers(opts channelThreadActionHandlerOptions) map[string]chatcontrol.RuntimeActionHandler {
+	// Bot tools can be built with only the task ID. Bind the active turn on
+	// a per-call copy for both follow-up provenance and delivery rechecks.
+	routerForCall := func(ctx context.Context) *ChannelMessageRouter {
+		router := opts.ChannelMessageRouter.WithAuditContext(string(opts.Surface), opts.ActorID)
+		if execution := steeredToolExecution(ctx); router != nil && execution != "" {
+			router.execution = execution
+		}
+		return router
+	}
 	handlers := map[string]chatcontrol.RuntimeActionHandler{
 		"view_task_thread": func(ctx context.Context, input json.RawMessage) (string, error) {
 			var req ViewThreadRequest
@@ -638,7 +647,9 @@ func buildChannelThreadActionHandlers(opts channelThreadActionHandlerOptions) ma
 			if err := chatcontrol.DecodeRuntimeToolInput(input, &req); err != nil {
 				return "", err
 			}
-			result, err := runChannelSendToTaskAction(ctx, opts, req)
+			call := opts
+			call.ChannelMessageRouter = routerForCall(ctx)
+			result, err := runChannelSendToTaskAction(ctx, call, req)
 			if err != nil {
 				return "", err
 			}
@@ -648,10 +659,11 @@ func buildChannelThreadActionHandlers(opts channelThreadActionHandlerOptions) ma
 			return result, nil
 		},
 		"send_message": func(ctx context.Context, input json.RawMessage) (string, error) {
-			if opts.ChannelMessageRouter == nil {
+			router := routerForCall(ctx)
+			if router == nil {
 				return "", fmt.Errorf("channel message router unavailable")
 			}
-			return ExecuteSendMessageTool(ctx, opts.ChannelMessageRouter.WithAuditContext(string(opts.Surface), opts.ActorID), opts.ProjectID, input)
+			return ExecuteSendMessageTool(ctx, router, opts.ProjectID, input)
 		},
 		"list_capabilities": func(_ context.Context, _ json.RawMessage) (string, error) {
 			return formatChannelCapabilities(chatcontrol.ListForContext(models.ChatModeOrchestrate, opts.Surface)), nil
@@ -972,6 +984,8 @@ type channelGitHubStatusActionSummary struct {
 }
 
 type channelSlackStatusActionSummary struct {
+	Accounts []ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Connected           bool   `json:"connected"`
 	Running             bool   `json:"running"`
@@ -985,6 +999,8 @@ type channelSlackStatusActionSummary struct {
 }
 
 type channelTelegramStatusActionSummary struct {
+	Accounts []ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Running             bool   `json:"running"`
 	Status              string `json:"status"`
@@ -994,6 +1010,8 @@ type channelTelegramStatusActionSummary struct {
 }
 
 type channelDiscordStatusActionSummary struct {
+	Accounts []ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Connected           bool   `json:"connected"`
 	Running             bool   `json:"running"`
@@ -1005,6 +1023,8 @@ type channelDiscordStatusActionSummary struct {
 }
 
 type channelXStatusActionSummary struct {
+	Accounts []ReplyAccountStatus `json:"accounts,omitempty"`
+
 	Configured          bool   `json:"configured"`
 	Connected           bool   `json:"connected"`
 	Running             bool   `json:"running"`
@@ -1029,10 +1049,9 @@ type OutboundTargetStatusSummary struct {
 }
 
 type OutboundTargetPlatformSummary struct {
-	Total  int            `json:"total"`
-	Home   int            `json:"home"`
-	Named  int            `json:"named"`
-	ByKind map[string]int `json:"by_kind"`
+	Total         int            `json:"total"`
+	ByKind        map[string]int `json:"by_kind"`
+	AllowAllKinds []string       `json:"allow_all_kinds,omitempty"`
 }
 
 func OutboundTargetStatusSummaryFromRepoSummary(summary persistence.ChannelTargetProjectSummary) OutboundTargetStatusSummary {
@@ -1043,10 +1062,9 @@ func OutboundTargetStatusSummaryFromRepoSummary(summary persistence.ChannelTarge
 	}
 	for platform, platformSummary := range summary.ByPlatform {
 		out.ByPlatform[platform] = OutboundTargetPlatformSummary{
-			Total:  platformSummary.Total,
-			Home:   platformSummary.Home,
-			Named:  platformSummary.Named,
-			ByKind: platformSummary.ByKind,
+			Total:         platformSummary.Total,
+			ByKind:        platformSummary.ByKind,
+			AllowAllKinds: platformSummary.AllowAllKinds,
 		}
 	}
 	return out
@@ -1084,9 +1102,8 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 	projectID := strings.TrimSpace(opts.ProjectID)
 	input := ChannelStatusPreparationInput{
 		ProjectID:                  projectID,
-		Settings:                   LoadChannelStatusSettings(ctx, opts.SettingsRepo, projectID),
+		Settings:                   LoadChannelStatusSettings(ctx, opts.SettingsRepo),
 		GitHubUsePersistedSettings: true,
-		Discord:                    DiscordConnectionStatus{SendResponses: true},
 	}
 	if provider, ok := opts.GitHubConnection.(automationGitHubConnectionProvider); ok && provider != nil {
 		status, err := ProjectGitHubStatus(ctx, provider, projectID)
@@ -1099,17 +1116,20 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 	var webhooks []models.WebhookEndpoint
 
 	if projectID != "" {
-		if opts.SlackStatus != nil {
-			if status, err := opts.SlackStatus(ctx); err == nil {
-				input.Slack = status
+		input.ManagedBots = opts.ChannelRouter.ProjectBotStatus(ctx, projectID)
+		if input.ManagedBots == nil {
+			if opts.SlackStatus != nil {
+				if status, err := opts.SlackStatus(ctx); err == nil {
+					input.Slack = status
+				}
 			}
-		}
-		if opts.TelegramRunning != nil {
-			input.TelegramRunning = opts.TelegramRunning()
-		}
-		if opts.DiscordStatus != nil {
-			if status, err := opts.DiscordStatus(ctx); err == nil {
-				input.Discord = status
+			if opts.TelegramRunning != nil {
+				input.TelegramRunning = opts.TelegramRunning()
+			}
+			if opts.DiscordStatus != nil {
+				if status, err := opts.DiscordStatus(ctx); err == nil {
+					input.Discord = status
+				}
 			}
 		}
 		input.X = opts.XAccounts.ProjectStatus(ctx, projectID)
@@ -1142,12 +1162,13 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 				webhooks = listed
 			}
 		}
-		if summaryStore, ok := opts.ChannelTargets.(channelTargetSummaryStore); ok {
+		targets := channelTargetsFromRouter(opts.ChannelRouter)
+		if summaryStore, ok := targets.(channelTargetSummaryStore); ok {
 			if summary, err := summaryStore.SummarizeByProject(ctx, projectID); err == nil {
 				input.OutboundTargets = OutboundTargetStatusSummaryFromRepoSummary(summary)
 			}
-		} else if opts.ChannelTargets != nil {
-			if targets, err := opts.ChannelTargets.ListByProject(ctx, projectID); err == nil {
+		} else if targets != nil {
+			if targets, err := targets.ListByProject(ctx, projectID); err == nil {
 				input.OutboundTargets = OutboundTargetStatusSummaryFromTargets(targets)
 			}
 		}
@@ -1172,6 +1193,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 			PATConfigured: snapshot.GitHub.PATConfigured,
 		},
 		Slack: channelSlackStatusActionSummary{
+			Accounts:            snapshot.Slack.Accounts,
 			Configured:          snapshot.Slack.Configured,
 			Connected:           snapshot.Slack.Connected,
 			Running:             snapshot.Slack.Running,
@@ -1184,6 +1206,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 			AuthorizedUserCount: snapshot.Slack.AuthorizedUserCount,
 		},
 		Telegram: channelTelegramStatusActionSummary{
+			Accounts:            snapshot.Telegram.Accounts,
 			Configured:          snapshot.Telegram.Configured,
 			Running:             snapshot.Telegram.Running,
 			Status:              snapshot.Telegram.Status,
@@ -1192,6 +1215,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 			AuthorizedUserCount: snapshot.Telegram.AuthorizedUserCount,
 		},
 		Discord: channelDiscordStatusActionSummary{
+			Accounts:            snapshot.Discord.Accounts,
 			Configured:          snapshot.Discord.Configured,
 			Connected:           snapshot.Discord.Connected,
 			Running:             snapshot.Discord.Running,
@@ -1202,6 +1226,7 @@ func channelListChannelsResult(ctx context.Context, opts channelUtilityActionHan
 			AuthorizedUserCount: snapshot.Discord.AuthorizedUserCount,
 		},
 		X: channelXStatusActionSummary{
+			Accounts:            snapshot.X.Accounts,
 			Configured:          snapshot.X.Configured,
 			Connected:           snapshot.X.Connected,
 			Running:             snapshot.X.Running,

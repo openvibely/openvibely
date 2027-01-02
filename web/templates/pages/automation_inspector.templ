@@ -61,8 +61,27 @@ templ automationInspectorScript() {
   function makeChevron(){var el=make('span','inspector-chevron');el.setAttribute('aria-hidden','true');el.innerHTML='<svg class="inspector-chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>';return el;}
   function setField(source,value){if(source.type==='checkbox')source.checked=value;else source.value=value;source.dispatchEvent(new Event('input',{bubbles:true}));source.dispatchEvent(new Event('change',{bubbles:true}));}
   function fieldText(field){if(field.tagName==='SELECT')return field.selectedOptions[0]?field.selectedOptions[0].textContent:'Not set';if(field.name.endsWith('_priority'))return ['Low','Normal','High','Urgent'][Number(field.value)-1]||field.value;return field.value||'Not set';}
-  function refreshRows(){sections.concat([connections]).forEach(function(section){section.querySelectorAll('[data-inspector-property]').forEach(function(row){var source=row._source;row.dataset.value=source.value;row.querySelector('[data-property-label]').textContent=fieldText(source);});section.querySelectorAll('[data-inspector-text]').forEach(function(button){var lbl=button.querySelector('[data-property-label]');if(lbl)lbl.textContent=textRowValue(button.dataset.inspectorText,button._source.value);else button.textContent=button._source.value?'Edit':'+';});refreshSchedule(section);});}
-  function openPicker(field,row){pickerField=field;pickerRow=row;var list=picker.querySelector('[data-options]');list.replaceChildren();var options=field.tagName==='SELECT'?Array.from(field.options).map(function(o){return {value:o.value,label:o.textContent,disabled:o.disabled};}):['Low','Normal','High','Urgent'].map(function(label,i){return {value:String(i+1),label:label};});options.forEach(function(o){var b=make('button','ov-menu-option w-full',o.label);b.type='button';b.dataset.value=o.value;b.disabled=!!o.disabled;list.append(b);});picker.setAttribute('aria-label','Choose '+displayLabel(field));pickerUI.open(row);}
+  function renderChoice(label, text, option) {
+   label.textContent=text;
+   const status=option?.dataset.connectionStatus;
+   if(status)label.append(make('span',option.disabled?'block text-xs text-error':'block text-xs text-warning',status));
+  }
+  function refreshRows(){sections.concat([connections]).forEach(function(section){section.querySelectorAll('[data-inspector-property]').forEach(function(row){var source=row._source;row.dataset.value=source.value;renderChoice(row.querySelector('[data-property-label]'),fieldText(source),source.selectedOptions?.[0]);});section.querySelectorAll('[data-inspector-text]').forEach(function(button){var lbl=button.querySelector('[data-property-label]');if(lbl)lbl.textContent=textRowValue(button.dataset.inspectorText,button._source.value);else button.textContent=button._source.value?'Edit':'+';});refreshSchedule(section);});}
+  function openPicker(field,row){
+   pickerField=field;pickerRow=row;
+   var list=picker.querySelector('[data-options]');list.replaceChildren();
+   var options=field.tagName==='SELECT'?Array.from(field.options):['Low','Normal','High','Urgent'].map(function(label,i){return {value:String(i+1),textContent:label};});
+   options.forEach(function(o){
+    var b=make('button','ov-menu-option w-full');b.type='button';b.dataset.value=o.value;b.disabled=!!o.disabled;
+    if(o.dataset?.connectionStatus){
+     const label=make('span','min-w-0 break-words');
+     renderChoice(label,o.textContent,o);b.append(label);
+     if(b.disabled)b.classList.add('opacity-60','cursor-not-allowed');
+    }else b.textContent=o.textContent;
+    list.append(b);
+   });
+   picker.setAttribute('aria-label','Choose '+displayLabel(field));pickerUI.open(row);
+  }
   if(picker)picker.addEventListener('input',function(event){event.stopPropagation();});
   if(picker)picker.addEventListener('click',function(event){var option=event.target.closest('button[data-value]');if(!option||option.disabled)return;setField(pickerField,option.dataset.value);refreshRows();pickerUI.close();pickerUI.returnFocus(pickerRow);});
   function openEditor(source,trigger){

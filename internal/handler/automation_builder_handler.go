@@ -498,8 +498,18 @@ func applyAutomationDraftFormValues(c echo.Context, candidate *models.Automation
 			}
 			if node.Config["destination_mode"] == "matching" {
 				delete(node.Config, "destination")
-			} else if v, ok := automationDraftFormValue(c, prefix+"destination"); ok {
-				node.Config["destination"] = v
+				delete(node.Config, "thread_id")
+			} else {
+				if v, ok := automationDraftFormValue(c, prefix+"destination"); ok {
+					node.Config["destination"] = v
+				}
+				if v, ok := automationDraftFormValue(c, prefix+"thread_id"); ok {
+					if strings.TrimSpace(v) == "" {
+						delete(node.Config, "thread_id")
+					} else {
+						node.Config["thread_id"] = strings.TrimSpace(v)
+					}
+				}
 			}
 		}
 		_, hasNotificationType := node.Config["notification_type"]
@@ -921,6 +931,7 @@ func (h *Handler) renderAutomationBuilder(c echo.Context, page models.Automation
 	projectID, _ := h.automationBuilderProjectID(c)
 	if h.channelTargetRepo != nil && !models.IsAggregateProject(projectID) {
 		page.OutboundTargets, _ = h.channelTargetRepo.ListByProject(c.Request().Context(), projectID)
+		h.channelMessageRouter.AnnotateDestinations(c.Request().Context(), page.OutboundTargets)
 	}
 	if !page.YAMLProvided && page.YAML == "" {
 		encodedYAML, err := service.EncodeAutomationDraftYAML(page.Result.Candidate)

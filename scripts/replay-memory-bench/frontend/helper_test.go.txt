@@ -37,8 +37,18 @@ func runFrontendMemoryBrowser(t *testing.T, script string) json.RawMessage {
 	source := base.String()
 	start := strings.Index(source, "window.configureChatMarked = function()")
 	end := strings.Index(source, "// Listen for system theme changes")
-	if start < 0 || end < start {
-		t.Fatal("missing production markdown helpers")
+	var renderer string
+	if start >= 0 && end > start {
+		// Older revisions shipped these helpers inline in Base.
+		renderer = source[start:end]
+	} else {
+		for _, asset := range []string{"conversation-renderer.js", "code-copy.js"} {
+			data, err := os.ReadFile("../../static/dist/" + asset)
+			if err != nil {
+				t.Fatal(err)
+			}
+			renderer += string(data)
+		}
 	}
 	// Extract the production SSE coalescer, rather than duplicating its scheduling.
 	var bubble bytes.Buffer
@@ -75,7 +85,7 @@ func runFrontendMemoryBrowser(t *testing.T, script string) json.RawMessage {
 	const OriginalStreamWorker = window.Worker;
 	window.Worker = class extends OriginalStreamWorker { constructor(...args) {super(...args); this.addEventListener('message', event=>{window.streamWorkerReplies++; window.streamRenderMS += event.data.streamRenderMS || 0;});} };
 	`
-	baseJS := strings.ReplaceAll(source[start:end], "new Blob([workerSource]", "new Blob([workerSource + window.streamWorkerProbe]")
+	baseJS := strings.ReplaceAll(renderer, "new Blob([workerSource]", "new Blob([workerSource + window.streamWorkerProbe]")
 	sharedJS := shared.String()
 	sharedJS = strings.Replace(sharedJS, "function renderPreparedSegments() {", "preparationPhases = preparationPhases.map(window.measureStreamTime);\nfunction renderPreparedSegments() {", 1)
 	sharedJS = strings.Replace(sharedJS, "function fillLargeToolOutputChunks(done, fail) {", "renderSegment = window.measureStreamTime(renderSegment); finishRender = window.measureStreamTime(finishRender);\nfunction fillLargeToolOutputChunks(done, fail) {", 1)

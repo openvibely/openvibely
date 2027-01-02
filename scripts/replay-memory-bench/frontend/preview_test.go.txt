@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestFrontendBenchmarkPreview(t *testing.T) {
+func TestBrowserPerformance_FrontendBenchmarkPreview(t *testing.T) {
 	for _, mode := range []string{"compact", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			script := `

@@ -2,7 +2,7 @@ package components
 
 import "testing"
 
-func TestBrowserFunctional_TranscriptLayoutReleasesRemovedViews(t *testing.T) {
+func TestBrowserComponent_TranscriptLayoutReleasesRemovedViews(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const NativeResizeObserver = window.ResizeObserver;
  const NativeMutationObserver = window.MutationObserver;

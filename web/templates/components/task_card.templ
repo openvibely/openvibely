@@ -404,7 +404,7 @@ templ TaskCard(task models.Task, projectID string, viewingCategory string, llmMo
 						class="task-card-title-link font-medium cursor-pointer inline-flex items-start gap-2 min-w-0 max-w-full leading-snug"
 					>
 						@TaskStateIcon(task)
-						<span data-task-title class="min-w-0 flex-1 break-words sm:truncate">{ task.Title }</span>
+						<ov-task-title data-task-title class="min-w-0 flex-1 break-words sm:truncate">{ task.Title }</ov-task-title>
 					</a>
                     if task.Prompt != "" {
 						<p data-task-prompt class="text-sm opacity-60 mt-1 line-clamp-3 sm:line-clamp-2 break-words">{ taskmention.Readable(task.Prompt) }</p>
@@ -510,7 +510,9 @@ templ SwarmDetails(task models.Task) {
 			for _, child := range task.SwarmChildren {
 				<div class="task-card-swarm-row" onclick="event.stopPropagation()">
 					@taskstate.Icon(child)
-					<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="task-card-swarm-title">{ swarmChildDisplayTitle(child) }</a>
+					<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="task-card-swarm-title">
+						<ov-task-title class="block truncate">{ swarmChildDisplayTitle(child) }</ov-task-title>
+					</a>
 					if !child.SharedWorker() && child.WorktreeBranch != "" && (child.Status == models.StatusRunning || child.Status == models.StatusCompleted || child.Status == models.StatusFailed || child.Status == models.StatusBlocked) {
 						<div class="task-card-swarm-actions">
 							<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=changes&from=swarm-diff", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=changes&from=swarm-diff", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="task-card-swarm-diff link link-primary">Diff</a>

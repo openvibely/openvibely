@@ -9,7 +9,7 @@ confidence: high
 title: Integrations and Channels
 ---
 
-OpenVibely integrates with GitHub, Slack, Telegram, Discord, Email, X, generic inbound webhooks, and outbound message targets. UIs distinguish discovery/add from management, show explicit configured/running/connected state, and use confirmed deletion. Outbound Target cards remain separate from provider selection.
+OpenVibely integrates with GitHub, Slack, Telegram, Discord, Email, X, and generic inbound webhooks. UIs distinguish discovery/add from management, show explicit configured/running/connected state, and use confirmed deletion. Outbound destinations come from project permissions.
 
 - Shared inbound Chat ingress handles attachments, compact model selection, queueing, first-turn task/execution creation, replies, broadcasts, history, execution, and queued promotion across Slack, Discord, Telegram, Email, and X. Channel-specific handlers override generic runtime actions by name. Inbound model lookup uses compact rows and hydrates only the selected full config.
 - Channels expose prompt-safe status, never credentials. Tool-incapable provider/auth paths receive no channel tools or bracket-marker fallback. Email/Slack receipts use atomic deduplication and durable execution/queue handoff. Project deletion selectively evicts live Slack/Discord/Telegram selection caches only after commit.

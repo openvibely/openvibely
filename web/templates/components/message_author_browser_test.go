@@ -3,11 +3,11 @@ package components
 import (
 	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	templateui "github.com/openvibely/openvibely/web/templates"
@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBrowserFunctional_MessageAuthorVisibility(t *testing.T) {
+func TestBrowserComponent_MessageAuthorVisibility(t *testing.T) {
 	chrome := testChromePath(t)
 	ctx := templateui.WithMessageAuthors(t.Context(), true)
 	var base, page bytes.Buffer
@@ -44,12 +44,12 @@ func TestBrowserFunctional_MessageAuthorVisibility(t *testing.T) {
    const visible = headers.filter(h=>h.offsetHeight && h.offsetWidth).map(h=>h.firstChild.nodeType === Node.TEXT_NODE ? h.firstChild.textContent.trim() : '').filter(Boolean);
    document.body.setAttribute('data-'+width,visible.join(','));
  }
+ document.body.dataset.testResult = 'pass';
  </script>`)
 	path := filepath.Join(t.TempDir(), "chat.html")
 	require.NoError(t, os.WriteFile(path, page.Bytes(), 0600))
-	output, err := exec.CommandContext(t.Context(), chrome, "--headless", "--no-sandbox", "--user-data-dir="+t.TempDir(), "--dump-dom", "file://"+path).Output()
-	require.NoError(t, err)
-	_, body, _ := strings.Cut(string(output), "<body")
+	output := runHeadlessChromeFixture(t, chrome, "file://"+path, "message author visibility", 1000, 30*time.Second)
+	_, body, _ := strings.Cut(output, "<body")
 	attrs, _, _ := strings.Cut(body, ">")
 	require.Contains(t, attrs, `data-opacity="0.75,0.75"`)
 	require.Contains(t, attrs, `data-focused="alice,bob@example.com"`)

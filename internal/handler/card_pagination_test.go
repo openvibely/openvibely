@@ -63,7 +63,7 @@ func TestEveryCollectionBulkRouteRejectsMalformedPayload(t *testing.T) {
 
 	malformedBodies := []string{`{}`, `{`, `{"ids":["a"],"extra":true}`, `{"ids":["a"]} {}`, `{"ids":[]}`, `{"skills":[]}`}
 	for _, path := range []string{
-		"/alerts/bulk", "/automations/bulk", "/agents/bulk", "/skills/bulk", "/models/bulk", "/channels/bulk", "/channels/webhooks/bulk",
+		"/alerts/bulk", "/automations/bulk", "/agents/bulk", "/skills/bulk", "/models/bulk", "/channels/bulk", "/channels/github/bulk", "/channels/webhooks/bulk",
 	} {
 		t.Run(path, func(t *testing.T) {
 			for _, body := range malformedBodies {
@@ -102,13 +102,13 @@ func TestBulkHandlersPreflightWithoutPartialDeletion(t *testing.T) {
 		foreign := &models.WebhookEndpoint{ProjectID: secondProject.ID, Name: "Foreign mixed webhook", Enabled: true}
 		require.NoError(t, repo.Create(targetOwnerContext(t), own))
 		require.NoError(t, repo.Create(targetOwnerContext(t), foreign))
-		require.NoError(t, tc.settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingPAT, "preserve-on-preflight-failure"))
+		require.NoError(t, tc.settingsRepo.Set(targetOwnerContext(t), service.SlackSettingClientID, "preserve-on-preflight-failure"))
 
-		rec := serveBulkDeleteRequest(t, tc.echo, "/channels/bulk?project_id="+firstProject.ID, bulkIDsRequest{IDs: []string{"channel:github", own.ID, foreign.ID}})
+		rec := serveBulkDeleteRequest(t, tc.echo, "/channels/bulk?project_id="+firstProject.ID, bulkIDsRequest{IDs: []string{"channel:slack", own.ID, foreign.ID}})
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-		pat, err := tc.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingPAT)
+		clientID, err := tc.settingsRepo.Get(targetOwnerContext(t), service.SlackSettingClientID)
 		require.NoError(t, err)
-		require.Equal(t, "preserve-on-preflight-failure", pat)
+		require.Equal(t, "preserve-on-preflight-failure", clientID)
 		for _, id := range []string{own.ID, foreign.ID} {
 			endpoint, err := repo.GetByID(targetOwnerContext(t), id)
 			require.NoError(t, err)
@@ -123,14 +123,14 @@ func TestBulkHandlersPreflightWithoutPartialDeletion(t *testing.T) {
 		project := tc.CreateProject().WithName("Bulk channels success").Build()
 		webhook := &models.WebhookEndpoint{ProjectID: project.ID, Name: "Mixed webhook", Enabled: true}
 		require.NoError(t, repo.Create(targetOwnerContext(t), webhook))
-		require.NoError(t, tc.settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingPAT, "remove-with-webhook"))
+		require.NoError(t, tc.settingsRepo.Set(targetOwnerContext(t), service.SlackSettingClientID, "remove-with-webhook"))
 
-		rec := serveBulkDeleteRequest(t, tc.echo, "/channels/bulk?project_id="+project.ID, bulkIDsRequest{IDs: []string{"channel:github", webhook.ID}})
+		rec := serveBulkDeleteRequest(t, tc.echo, "/channels/bulk?project_id="+project.ID, bulkIDsRequest{IDs: []string{"channel:slack", webhook.ID}})
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		require.JSONEq(t, `{"deleted":2}`, rec.Body.String())
-		pat, err := tc.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingPAT)
+		clientID, err := tc.settingsRepo.Get(targetOwnerContext(t), service.SlackSettingClientID)
 		require.NoError(t, err)
-		require.Empty(t, pat)
+		require.Empty(t, clientID)
 		removed, err := repo.GetByID(targetOwnerContext(t), webhook.ID)
 		require.NoError(t, err)
 		require.Nil(t, removed)
@@ -138,12 +138,12 @@ func TestBulkHandlersPreflightWithoutPartialDeletion(t *testing.T) {
 
 	t.Run("channels reject unsupported provider", func(t *testing.T) {
 		tc := NewStoreTestContext(t)
-		require.NoError(t, tc.settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingPAT, "preserve-on-invalid-provider"))
-		rec := serveBulkDeleteRequest(t, tc.echo, "/channels/bulk", bulkIDsRequest{IDs: []string{"channel:github", "channel:unknown"}})
+		require.NoError(t, tc.settingsRepo.Set(targetOwnerContext(t), service.SlackSettingClientID, "preserve-on-invalid-provider"))
+		rec := serveBulkDeleteRequest(t, tc.echo, "/channels/bulk", bulkIDsRequest{IDs: []string{"channel:slack", "channel:unknown"}})
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-		pat, err := tc.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingPAT)
+		clientID, err := tc.settingsRepo.Get(targetOwnerContext(t), service.SlackSettingClientID)
 		require.NoError(t, err)
-		require.Equal(t, "preserve-on-invalid-provider", pat)
+		require.Equal(t, "preserve-on-invalid-provider", clientID)
 	})
 
 	t.Run("webhooks", func(t *testing.T) {
@@ -375,8 +375,8 @@ func TestCollectionSortMenusUseConsistentDefaultsAndOptions(t *testing.T) {
 
 func channelSortXAccounts() []pages.XAccountCard {
 	return []pages.XAccountCard{
-		{Selection: pages.XAccountSelection("support", 1), Status: service.XConnectionStatus{Configured: true, Connected: true, Username: "support"}},
-		{Selection: pages.XAccountSelection("company", 1), Status: service.XConnectionStatus{Configured: true, Connected: true, Username: "company"}},
+		{Selection: pages.XAccountSelection("support", 1, "scope1"), Status: service.XConnectionStatus{Configured: true, Connected: true, Username: "support"}},
+		{Selection: pages.XAccountSelection("company", 1, "scope2"), Status: service.XConnectionStatus{Configured: true, Connected: true, Username: "company"}},
 	}
 }
 
@@ -388,9 +388,6 @@ func TestChannelsSortContractOrdersMixedVisibleCardsByName(t *testing.T) {
 		HasXChannel:      true,
 		XAccounts:        channelSortXAccounts(),
 		NativeAccounts:   []service.NativeAccount{{Connection: channel.Connection{ID: "mail", Provider: "email", DisplayName: "inbox"}}},
-		ChannelTargets: []models.ChannelTarget{
-			{ID: "outbound-target", Name: "Team destination", Platform: "slack", TargetID: "channel-1"},
-		},
 		Webhooks: []models.WebhookEndpoint{
 			{ID: "zulu-hook", Name: "Zulu webhook", Enabled: true},
 			{ID: "alpha-hook", Name: "Alpha webhook", Enabled: true},
@@ -403,8 +400,8 @@ func TestChannelsSortContractOrdersMixedVisibleCardsByName(t *testing.T) {
 		sort     string
 		expected []string
 	}{
-		{name: "ascending", sort: "name_asc", expected: []string{"Outbound Message Targets", "Alpha webhook", "Email inbox", "GitHub", "Slack", "X @company", "X @support", "Zulu webhook", "Äz webhook", "äa webhook"}},
-		{name: "descending", sort: "name_desc", expected: []string{"Outbound Message Targets", "äa webhook", "Äz webhook", "Zulu webhook", "X @support", "X @company", "Slack", "GitHub", "Email inbox", "Alpha webhook"}},
+		{name: "ascending", sort: "name_asc", expected: []string{"Alpha webhook", "Email inbox", "GitHub", "Slack", "X @company", "X @support", "Zulu webhook", "Äz webhook", "äa webhook"}},
+		{name: "descending", sort: "name_desc", expected: []string{"äa webhook", "Äz webhook", "Zulu webhook", "X @support", "X @company", "Slack", "GitHub", "Email inbox", "Alpha webhook"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			view := baseView
@@ -590,7 +587,7 @@ func TestEveryCollectionPageAcceptsAndRejectsItsFilterAndSortValues(t *testing.T
 			"enabled": {"true", "false"}, "scope": {"global", "project"}, "always_use": {"true", "false"}, "archived": {"true", "false"}, "source": {"global", "project"},
 		}, sorts: []string{"name_asc", "name_desc", "scope", "source"}, fallback: "name_asc"},
 		"channels": {path: "/channels?project_id=" + project.ID, filters: map[string][]string{
-			"type": {"github", "slack", "telegram", "discord", "x", "email", "webhook", "outbound_targets"}, "connection_state": {"connected", "configured", "disconnected"}, "webhook_enabled": {"true", "false"},
+			"type": {"github", "slack", "telegram", "discord", "x", "email", "webhook"}, "connection_state": {"connected", "configured", "disconnected"}, "webhook_enabled": {"true", "false"},
 		}, sorts: []string{"name_asc", "name_desc"}, fallback: "name_asc"},
 	}
 
@@ -645,7 +642,7 @@ func TestCollectionFilterAndSortAllowlists(t *testing.T) {
 		{"archived", "", []string{"true", "false"}}, {"source", "", []string{"global", "project"}},
 		{"provider", "", []string{"openai", "anthropic", "ollama", "openai_compatible", "mixture"}},
 		{"auth_status", "", []string{"connected", "not_connected", "not_required"}}, {"kind", "", []string{"direct", "mixture"}},
-		{"type", "", []string{"github", "slack", "telegram", "discord", "x", "email", "webhook", "outbound_targets"}},
+		{"type", "", []string{"github", "slack", "telegram", "discord", "x", "email", "webhook"}},
 		{"connection_state", "", []string{"connected", "configured", "disconnected"}}, {"webhook_enabled", "", []string{"true", "false"}},
 		{"sort", "name_asc", []string{"name_asc", "name_desc", "updated_desc", "created_desc"}},
 	}
@@ -979,7 +976,7 @@ func TestCardPaginationAlertsAndWebhooksStayProjectScoped(t *testing.T) {
 	require.NotContains(t, webhooks.Body.String(), "Foreign webhook")
 }
 
-func TestCardPaginationProductionBrowserLoadsSequentialPagesAndResetsSearch(t *testing.T) {
+func TestBrowserComponent_CardPaginationProductionBrowserLoadsSequentialPagesAndResetsSearch(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -1139,7 +1136,7 @@ func TestCardPaginationProductionBrowserLoadsSequentialPagesAndResetsSearch(t *t
 	require.Equal(t, int32(1), searchRequests.Load())
 }
 
-func TestCardPaginationProductionBrowserDoesNotRestoreClearedURLSearchAfterRefresh(t *testing.T) {
+func TestBrowserComponent_CardPaginationProductionBrowserDoesNotRestoreClearedURLSearchAfterRefresh(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -1287,7 +1284,7 @@ func TestCardPaginationProductionBrowserDoesNotRestoreClearedURLSearchAfterRefre
 	require.Equal(t, int32(1), clearedSearchRequests.Load())
 }
 
-func TestCardPaginationProductionBrowserRestoresFocusFromFixedChannelCard(t *testing.T) {
+func TestBrowserComponent_CardPaginationProductionBrowserRestoresFocusFromFixedChannelCard(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -1300,18 +1297,19 @@ func TestCardPaginationProductionBrowserRestoresFocusFromFixedChannelCard(t *tes
 		var buf bytes.Buffer
 		require.NoError(t, pages.SettingsContent(pages.ChannelsSettingsView{
 			CurrentProjectID: "channels-focus-project",
-			HasGitHubChannel: true,
-			GitHubStatus: service.GitHubConnectionStatus{
-				Configured:     true,
-				Connected:      connected,
-				AuthMode:       service.GitHubAuthModeApp,
-				InstallationID: "12345",
-			},
+			HasSlackChannel:  true,
+			SlackStatus:      service.SlackConnectionStatus{Configured: true, Connected: connected},
+			NativeAvailable:  true,
+			NativeAccounts: []service.NativeAccount{{
+				Connection: channel.Connection{ID: "work", Provider: "github", DisplayName: "Work", Revision: 1, Enabled: true},
+				GitHub:     &service.GitHubChannel{ID: "work", Name: "Work", Mode: service.GitHubAuthModeApp},
+				Running:    connected,
+			}},
 		}).Render(context.Background(), &buf))
 		return buf.String()
 	}
-	initialHTML := render(true)
-	replacementHTMLJSON, err := json.Marshal(render(false))
+	initialHTML := render(false)
+	replacementHTMLJSON, err := json.Marshal(render(true))
 	require.NoError(t, err)
 
 	var base bytes.Buffer
@@ -1346,29 +1344,29 @@ func TestCardPaginationProductionBrowserRestoresFocusFromFixedChannelCard(t *tes
   }
   function waitForInitial() {
     var root = document.getElementById('channels-container');
-    var card = root && root.querySelector('[data-channel-type="github"]');
-    if (!root || !root._openVibelyCardPaginationState || !card) return setTimeout(waitForInitial, 30);
-    var disconnect = null;
-    var buttons = card.querySelectorAll('button');
-    for (var i = 0; i < buttons.length; i++) if (buttons[i].textContent.trim() === 'Disconnect') disconnect = buttons[i];
-    if (!disconnect) return fail('fixed GitHub Disconnect action was not rendered');
-    disconnect.focus();
-    if (document.activeElement !== disconnect || !visibleEnabled(disconnect)) return fail('fixed GitHub Disconnect action could not be focused');
+    if (!root || !root._openVibelyCardPaginationState) return setTimeout(waitForInitial, 30);
+    var connect = root.querySelector('[data-channel-type="slack"] a[href="/channels/slack/connect"]');
+    try {
+      swapAndCheck(connect, 'slack');
+      swapAndCheck(document.querySelector('[data-channel-type="github"] [data-menu-dropdown] > button'), 'github');
+    } catch (err) { return fail(err); }
+    result('pass', 'fixed Channel focus restored without changing webhook offset');
+  }
+  function swapAndCheck(control, provider) {
+    var root = document.getElementById('channels-container');
+    control.focus();
+    if (document.activeElement !== control || !visibleEnabled(control)) throw Error('could not focus ' + provider);
     document.body.dispatchEvent(new CustomEvent('htmx:beforeSwap', {detail: {target: root}}));
     root.outerHTML = `+string(replacementHTMLJSON)+`;
     var replacement = document.getElementById('channels-container');
     document.body.dispatchEvent(new CustomEvent('htmx:afterSettle', {detail: {elt: replacement}}));
-    setTimeout(checkRestoredFocus, 30);
-  }
-  function checkRestoredFocus() {
-    var root = document.getElementById('channels-container');
+    root = replacement;
     var focused = document.activeElement;
     var card = focused && focused.closest ? focused.closest('[data-channel-type]') : null;
-    if (!root || !card || !root.contains(card) || !visibleEnabled(focused)) return fail('fixed Channel refresh did not focus a visible surviving card');
-    if (menuVisible(card)) return fail('fixed Channel refresh reopened a surviving dropdown');
+    if (!root || !card || card.dataset.channelType !== provider || !root.contains(card) || !visibleEnabled(focused)) throw Error('fixed Channel refresh did not restore focus for ' + provider);
+    if (menuVisible(card)) throw Error('fixed Channel refresh reopened a surviving dropdown');
     var state = root._openVibelyCardPaginationState;
-    if (!state || state.nextOffset !== 0) return fail('fixed Channel cards changed the empty webhook offset');
-    result('pass', 'fixed Channel focus restored without changing webhook offset');
+    if (!state || state.nextOffset !== 0) throw Error('fixed Channel cards changed the empty webhook offset');
   }
   window.addEventListener('load', function() { setTimeout(waitForInitial, 50); });
   setTimeout(function() {
@@ -1410,7 +1408,7 @@ func TestCardPaginationProductionBrowserRestoresFocusFromFixedChannelCard(t *tes
 	}
 }
 
-func TestCardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCursor(t *testing.T) {
+func TestBrowserComponent_CardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCursor(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -1656,7 +1654,7 @@ func TestCardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCur
 	require.Zero(t, wrongCursors.Load())
 }
 
-func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(t *testing.T) {
+func TestBrowserComponent_CardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}

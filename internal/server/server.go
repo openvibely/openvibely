@@ -378,6 +378,11 @@ func requestLoggerConfig(output io.Writer) middleware.RequestLoggerConfig {
 			if !failed && (values.Latency < time.Second || streaming) {
 				return nil
 			}
+			// The path token can authorize webhook delivery. Mask it even on a
+			// routing error, when Echo has no matched route template.
+			if strings.HasPrefix(values.URIPath, "/webhooks/inbound/") {
+				values.URIPath = "/webhooks/inbound/:pathToken"
+			}
 			_, err := fmt.Fprintf(output, "%s method=%s path=%s status=%d failed=%t latency=%s request_id=%s\n",
 				time.Now().Format(time.RFC3339), values.Method, values.URIPath, values.Status, failed, values.Latency, values.RequestID)
 			return err
@@ -972,9 +977,18 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	channelMessageRouter := service.NewChannelMessageRouter(channelTargetRepo, settingsRepo)
 	githubSvc.SetChannelMessageRouter(channelMessageRouter)
 	channelManager := channel.NewManager(8, stores.ChannelConnections)
+	for _, repo := range []any{localStores.Tasks, localStores.ThreadInputs} {
+		if aware, ok := repo.(interface {
+			SetSteeringReplies(func(channel.Origin) (bool, bool))
+		}); ok {
+			aware.SetSteeringReplies(channelManager.AutomaticReplies)
+		}
+	}
 	channelMessageRouter.ConfigureConnections(stores.ChannelConnections, channelManager, stores.ChannelConnections.Authorize)
 	channelMessageRouter.SetIssueAutomations(automationRepo)
 	alertSvc.SetChannelMessageRouter(channelMessageRouter)
+	channelMessageRouter.SetAlertService(alertSvc)
+	channelMessageRouter.SetSteeringInputs(stores.ThreadInputs)
 	channelMessageRouter.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
 	inventory, inventoryErr := stores.ChannelConnections.Desired(persistence.WithServerMaintenance(ctx))
 	existingMail := inventoryErr != nil
@@ -1004,6 +1018,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	emailSvc.SetChatBroadcaster(chatBroadcaster)
 	emailSvc.SetExecutionStreamHub(executionStreamHub)
 	emailSvc.SetThreadInputRepo(stores.ThreadInputs)
+	emailSvc.SetAlertService(alertSvc)
 	emailSvc.SetEmailInboundReceiptRepo(stores.EmailInboundReceipts)
 	emailSvc.SetAgentRepo(agentRepo)
 	discordSvc := service.NewDiscordService(
@@ -1355,7 +1370,6 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetTelegramAuthRepo(telegramAuthRepo)
 	h.SetTelegramUserProjectRepo(telegramUserProjectRepo)
 	h.SetSlackAuthRepo(slackAuthRepo)
-	h.SetEmailAuthRepo(emailAuthRepo)
 	h.SetEmailTaskContextRepo(emailTaskContextRepo)
 	h.SetSlackTaskContextRepo(slackTaskContextRepo)
 	h.SetDiscordAuthRepo(discordAuthRepo)

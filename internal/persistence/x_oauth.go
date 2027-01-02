@@ -37,6 +37,13 @@ type XGrant struct {
 	Problem, Subscription                                  string
 }
 
+// XDisconnect pins the authorized assignment and the grant prepared for provider cleanup.
+type XDisconnect struct {
+	Project, Connection   string
+	AssignmentSetRevision string
+	Revision, Version     int64
+}
+
 // XWrite identifies one outbound attempt.
 type XWrite struct {
 	ID, Fingerprint, Project, Operation string
@@ -55,7 +62,15 @@ type XMention struct {
 	Sealed          []byte
 }
 
+// XConnectionHealth contains only the grant and rate-limit signals used by account lists.
+type XConnectionHealth struct {
+	Reconnect bool
+	Limited   map[string]bool
+}
+
 type XStore interface {
+	XProjectStatus(context.Context, string) ([]XGrant, error)
+	XHealth(context.Context, []string) (map[string]XConnectionHealth, error)
 	XKeyProbe(context.Context) (*XGrant, error)
 	XSavePoll(context.Context, channel.Connection, string, string, string) error
 	XAdvanceCheckpoint(context.Context, channel.Connection, string, string) error
@@ -77,6 +92,8 @@ type XStore interface {
 	XLoad(context.Context, string) (XGrant, error)
 	XCommit(context.Context, string, XGrant, bool, bool) error
 	XSwitch(context.Context, string, string, int64, string) error
+	XAssignmentSetRevision(context.Context, string) (string, error)
+	XDisconnect(context.Context, XDisconnect) error
 	XRotate(context.Context, XGrant, []byte) error
 	XReserve(context.Context, XGrant, int64) error
 	XResumeAt(context.Context, XGrant) (int64, error)
@@ -85,7 +102,6 @@ type XStore interface {
 	XGap(context.Context, channel.Connection) error
 	XLimit(context.Context, string, string, string, int64) error
 	XLimits(context.Context, string, string) (map[string]int64, error)
-	XAssignedProjects(context.Context, string) ([]string, error)
 	XProblem(context.Context, XGrant, string) error
 	XReserveWrite(context.Context, channel.Connection, XWrite) error
 	XFinishWrite(context.Context, string, XWrite, string) error

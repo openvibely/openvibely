@@ -483,6 +483,188 @@ func TestNewMCPManager_WarmPersistentRepeatedAcquisition(t *testing.T) {
 	}
 }
 
+func TestServerConfigKeyIgnoresSchemeAndHostnameCase(t *testing.T) {
+	first := whoamiConfig("HTTPS://Example.COM:8443/TeamA?workspace=Docs")
+	second := whoamiConfig("https://example.com:8443/TeamA?workspace=Docs")
+	if serverConfigKey(first) != serverConfigKey(second) {
+		t.Fatal("scheme and hostname case should not prevent server reuse")
+	}
+}
+
+// URLs that differ only in path or query case address different workspaces and
+// must not share one running server.
+func TestNewMCPManager_CaseDistinctURLsDoNotShareServer(t *testing.T) {
+	resetSharedStateForTests()
+	t.Cleanup(resetSharedStateForTests)
+	var starts atomic.Int32
+	withStartServerFn(t, func(ctx context.Context, cfg models.MCPServerConfig, _ string) (*MCPServer, error) {
+		starts.Add(1)
+		return &MCPServer{name: cfg.Name, url: cfg.URL, tools: []MCPTool{{ServerName: cfg.Name, Name: "t", PrefixName: cfg.Name + "__t"}}}, nil
+	})
+	first := models.MCPServerConfig{Name: "docs", Type: "http", URL: "https://example.invalid/TeamA"}
+	second := models.MCPServerConfig{Name: "docs", Type: "http", URL: "https://example.invalid/teama"}
+
+	m1, err := NewMCPManager(context.Background(), []models.MCPServerConfig{first}, ".")
+	if err != nil {
+		t.Fatalf("first NewMCPManager: %v", err)
+	}
+	defer m1.Close()
+	m2, err := NewMCPManager(context.Background(), []models.MCPServerConfig{second}, ".")
+	if err != nil {
+		t.Fatalf("second NewMCPManager: %v", err)
+	}
+	defer m2.Close()
+
+	if got := starts.Load(); got != 2 {
+		t.Fatalf("starts = %d, want 2 (one per distinct URL)", got)
+	}
+	if got := m2.servers[0].srv.url; got != second.URL {
+		t.Fatalf("second manager server url = %q, want %q", got, second.URL)
+	}
+}
+
+// caseRouteServer is an MCP-over-HTTP server with case-sensitive routes. It
+// counts requests per "<method> <request URI>" and answers tools/call with the
+// request URI, so a test can see which endpoint served each call.
+type caseRouteServer struct {
+	srv   *httptest.Server
+	mu    sync.Mutex
+	calls map[string]int
+}
+
+func newCaseRouteServer(t *testing.T) *caseRouteServer {
+	t.Helper()
+	cs := &caseRouteServer{calls: map[string]int{}}
+	cs.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req jsonRPCRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode JSON-RPC request: %v", err)
+			return
+		}
+		uri := r.URL.RequestURI()
+		cs.mu.Lock()
+		cs.calls[req.Method+" "+uri]++
+		cs.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "initialize":
+			_ = json.NewEncoder(w).Encode(jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(`{"capabilities":{}}`)})
+		case "tools/list":
+			_ = json.NewEncoder(w).Encode(jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(`{"tools":[{"name":"whoami","description":"returns request URI","inputSchema":{"type":"object"}}]}`)})
+		case "tools/call":
+			out, _ := json.Marshal(map[string]interface{}{"content": []map[string]string{{"type": "text", "text": uri}}})
+			_ = json.NewEncoder(w).Encode(jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(out)})
+		default:
+			_ = json.NewEncoder(w).Encode(jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Error: &jsonRPCError{Code: -32601, Message: "method not found"}})
+		}
+	}))
+	t.Cleanup(cs.srv.Close)
+	return cs
+}
+
+func (cs *caseRouteServer) count(method, uri string) int {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	return cs.calls[method+" "+uri]
+}
+
+func whoamiConfig(url string) models.MCPServerConfig {
+	return models.MCPServerConfig{Name: "docs", Type: "http", URL: url}
+}
+
+func callWhoami(t *testing.T, m *MCPManager) string {
+	t.Helper()
+	out, isErr, err := m.ExecuteTool(context.Background(), "docs__whoami", map[string]interface{}{})
+	if err != nil || isErr {
+		t.Fatalf("whoami call: out=%q isErr=%v err=%v", out, isErr, err)
+	}
+	return out
+}
+
+func TestNewMCPManager_CaseDistinctEndpointsServeTheirOwnURI(t *testing.T) {
+	cases := []struct{ name, a, b string }{
+		{"path", "/TeamA", "/teama"},
+		{"query", "/mcp?workspace=TeamA", "/mcp?workspace=teama"},
+	}
+	for _, tc := range cases {
+		for _, persistFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/persistent=%v", tc.name, persistFirst), func(t *testing.T) {
+				resetSharedStateForTests()
+				t.Cleanup(resetSharedStateForTests)
+				cs := newCaseRouteServer(t)
+				ctx := context.Background()
+				first := whoamiConfig(cs.srv.URL + tc.a)
+				second := whoamiConfig(cs.srv.URL + tc.b)
+				if persistFirst {
+					if err := EnsurePersistentServers(ctx, []models.MCPServerConfig{first}, "."); err != nil {
+						t.Fatalf("EnsurePersistentServers: %v", err)
+					}
+				}
+				m1, err := NewMCPManager(ctx, []models.MCPServerConfig{first}, ".")
+				if err != nil {
+					t.Fatalf("first NewMCPManager: %v", err)
+				}
+				m2, err := NewMCPManager(ctx, []models.MCPServerConfig{second}, ".")
+				if err != nil {
+					t.Fatalf("second NewMCPManager: %v", err)
+				}
+				for _, uri := range []string{tc.a, tc.b} {
+					if n := cs.count("initialize", uri); n != 1 {
+						t.Fatalf("initialize %s = %d, want 1", uri, n)
+					}
+					if n := cs.count("tools/list", uri); n != 1 {
+						t.Fatalf("tools/list %s = %d, want 1", uri, n)
+					}
+				}
+				if got := callWhoami(t, m1); got != tc.a {
+					t.Fatalf("first manager call = %q, want %q", got, tc.a)
+				}
+				if got := callWhoami(t, m2); got != tc.b {
+					t.Fatalf("second manager call = %q, want %q", got, tc.b)
+				}
+				m1.Close()
+				if got := callWhoami(t, m2); got != tc.b {
+					t.Fatalf("second manager after first closed = %q, want %q", got, tc.b)
+				}
+				m2.Close()
+			})
+		}
+	}
+}
+
+func TestNewMCPManager_IdenticalEndpointsShareOneServer(t *testing.T) {
+	resetSharedStateForTests()
+	t.Cleanup(resetSharedStateForTests)
+	cs := newCaseRouteServer(t)
+	ctx := context.Background()
+	cfg := whoamiConfig(cs.srv.URL + "/TeamA")
+	m1, err := NewMCPManager(ctx, []models.MCPServerConfig{cfg}, ".")
+	if err != nil {
+		t.Fatalf("first NewMCPManager: %v", err)
+	}
+	m2, err := NewMCPManager(ctx, []models.MCPServerConfig{cfg}, ".")
+	if err != nil {
+		t.Fatalf("second NewMCPManager: %v", err)
+	}
+	if n := cs.count("initialize", "/TeamA"); n != 1 {
+		t.Fatalf("initialize = %d, want 1 shared start", n)
+	}
+	if refs, running, _ := sharedEntry(cfg); refs != 2 || !running {
+		t.Fatalf("refs=%d running=%v, want 2 running", refs, running)
+	}
+	m1.Close()
+	if refs, running, _ := sharedEntry(cfg); refs != 1 || !running {
+		t.Fatalf("after first close refs=%d running=%v, want 1 running", refs, running)
+	}
+	if got := callWhoami(t, m2); got != "/TeamA" {
+		t.Fatalf("remaining manager call = %q, want /TeamA", got)
+	}
+	m2.Close()
+	if refs, running, _ := sharedEntry(cfg); refs != 0 || running {
+		t.Fatalf("after both closed refs=%d running=%v, want 0 stopped", refs, running)
+	}
+}
+
 func TestNewMCPManager_CancelsHTTPStartup(t *testing.T) {
 	for _, method := range []string{"initialize", "tools/list"} {
 		t.Run(method, func(t *testing.T) {

@@ -47,7 +47,7 @@ You can configure a schedule before the first send. Existing tasks open directly
 
 The **Auto-merge** and **Auto-PR** buttons below the composer are off by default. Click either to enable it, click again to disable it, or select the other to switch actions. In **Details → Git**, choose a trigger and target branch. **Successful completion** runs after the agent finishes successfully and before the task completes. **Goal achieved** waits for the stored goal to be achieved. A task without a goal cannot fire that trigger.
 
-**Auto-merge** integrates the task branch into the local target. **Create PR** publishes to GitHub and opens a ready-for-review pull request. In **Details → Git**, set **Auto** to **Create PR** to see **Repository**. Choose **Project default** to follow the [project’s Auto-PR setting](project-setup-user-guide.md#open-automatic-pull-requests-upstream), **Project repository** to open the PR in the project itself, or **Upstream parent** to push to your fork and open the PR against its GitHub parent. A webhook task starts with the webhook’s choice. Changing it here affects only this task. You can change the automatic repository and branch even after a PR opens. The composer has its own settings for manual PRs.
+**Auto-merge** integrates the task branch into the local target. **Create PR** publishes to GitHub and opens a ready-for-review pull request. In **Details → Git**, set **Auto** to **Create PR** to see **Repository**. Choose **Project default** to follow the [project’s Auto-PR setting](project-setup-user-guide.md#open-automatic-pull-requests-upstream), **Project repository** to open the PR in the project itself, or **Upstream parent** to push to your fork and open the PR against its GitHub parent. Tasks created by channel rules start with the repository selected under **Channels → Routing**. Changing it here affects only this task. You can change the automatic repository and branch even after a PR opens. The composer has its own settings for manual PRs.
 
 Select a local target branch that also exists in the destination repository. Publishing reuses an open PR with the same source branch, destination repository, and base branch. If you select a different destination, earlier PRs stay open. PRs sharing the same source branch receive the same commits.
 
@@ -57,7 +57,7 @@ For GitHub SDLC tasks, the workflow follows the PR you create or reuse in the co
 
 Publication errors appear as toasts. If the remote PR branch changed since the last publication, Auto-PR stops. Review and incorporate the remote changes before manually publishing from the composer. Git status shows the local merge state. The task stays Running during a Git action. A failed Git action marks the task Failed. While waiting for a goal, intermediate runs can complete.
 
-Git automation requires project management permission. Swarms apply it to the parent after integration. GitHub SDLC implementation tasks use Create PR on successful completion with the connected Open Pull Request settings. Synchronizing a task with its local target branch never publishes by itself. Moving a task to another project resets its Git settings.
+Task Git automation requires Editor access or higher. Swarms apply it to the parent after integration. GitHub SDLC implementation tasks use Create PR on successful completion with the connected Open Pull Request settings. Synchronizing a task with its local target branch never publishes by itself. Moving a task to another project resets its Git settings.
 
 The task creation and edit APIs and tools accept `git_auto_action` (`off`, `merge`, `create_pr`), `git_auto_trigger` (`completion`, `goal_achieved`) and `merge_target_branch`. The legacy `auto_merge` and `auto_merge_on_goal_achieved` fields remain supported. If both were enabled, successful completion takes precedence.
 
@@ -169,7 +169,11 @@ To collect follow-ups while reading a thread, select text and open the sparkle m
 
 Send follow-up messages from the `Thread` tab to continue a task after its initial run. Follow-ups queue when task capacity is full and dispatch when a slot frees.
 
-When a follow-up is queued and the task thread shows a pending input row, a **Steer** button appears on that row. Steering from a task thread redirects the active turn rather than queuing behind it — use this when you want to correct or narrow a follow-up before the worker picks it up. You can also cancel a queued follow-up before it is applied. If the turn has already started, the steer may be rejected and you should send a new follow-up instead.
+On tasks created through managed Email, Slack, Discord, Telegram or X connections, your manual follow-up runs under your own project identity. This also applies when you queue it. OpenVibely keeps the result in the task thread and skips automatic channel replies, including on failure or cancellation. Other project members with access can still read the thread. Retrying a channel turn can still reply to its original conversation.
+
+For example, ask for an analysis of an incoming email, then ask for a draft. When you're ready, ask to reply to the original email with that draft. The send requires your own outbound permissions and any required approval. The task's Git worktree remains shared, so a later authorized merge or pull request can include earlier contributors' changes.
+
+**Steer** redirects a running turn, which can still send an automatic reply or perform a configured Git action. You can also steer a queued message from its pending input row. If OpenVibely can't verify the necessary permissions for the current turn, Steer is disabled. Choose **Queue** to run a separate follow-up under your own identity. A permission denial won't queue the instruction for you. You can cancel a queued follow-up before it is applied.
 
 Pending queued messages and steering instructions can be edited before delivery. Opening the editor holds the message so it cannot dispatch during editing; save or cancel to release it. Instructions already delivered to the provider are not editable.
 

@@ -335,8 +335,11 @@ func TestLiveBoardDeleteSkipsBoardRead(t *testing.T) {
 			require.Contains(t, rec.Header().Get("HX-Trigger"), task.ID)
 			patch := next()
 			require.False(t, patch.Snapshot)
-			require.Equal(t, []string{task.ID}, patch.Removed)
-			require.Empty(t, patch.Tasks)
+			require.Empty(t, patch.Removed)
+			stored, err := tc.taskRepo.GetByID(persistence.WithTaskInventory(targetOwnerContext(t)), task.ID)
+			require.NoError(t, err)
+			require.NotNil(t, stored.TrashedAt)
+			require.Equal(t, stored.TrashedAt.UTC().Format(time.RFC3339Nano), patch.Tasks[task.ID].TrashedExact)
 			require.Equal(t, before, reads.lists.Load())
 		})
 	}
@@ -489,7 +492,7 @@ func TestLiveBoardNavigationRequiresMatchingSnapshot(t *testing.T) {
 	}
 }
 
-func TestLiveTasksComposerSettingsInChrome(t *testing.T) {
+func TestBrowserFunctional_LiveTasksComposerSettingsInChrome(t *testing.T) {
 	for _, scenario := range []string{"switch and reset", "controls only", "pending local edit", "Details and Send recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			bus := events.NewBroadcaster()
@@ -571,7 +574,7 @@ func TestLiveTasksComposerSettingsInChrome(t *testing.T) {
 	}
 }
 
-func TestLiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
+func TestBrowserFunctional_LiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
 	bus := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
@@ -607,7 +610,7 @@ func TestLiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
 	runTaskModelScenario(t, e, path, setup+`checkAuto();`)
 }
 
-func TestLiveTasksDeletedModelReplacementInChrome(t *testing.T) {
+func TestBrowserFunctional_LiveTasksDeletedModelReplacementInChrome(t *testing.T) {
 	bus := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(bus))
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
@@ -656,7 +659,7 @@ func TestLiveTasksMentionPreview(t *testing.T) {
 	require.Equal(t, task.Prompt, stored.Prompt)
 }
 
-func TestBlockedSwarmGroupingInChrome(t *testing.T) {
+func TestBrowserFunctional_BlockedSwarmGroupingInChrome(t *testing.T) {
 	for _, category := range []models.TaskCategory{models.CategoryActive, models.CategoryBacklog} {
 		t.Run(string(category), func(t *testing.T) {
 			testBlockedSwarmGrouping(t, category)

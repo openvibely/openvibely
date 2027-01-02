@@ -85,7 +85,7 @@ func (s *GitHubService) managedOperation(caller *context.Context, repo *GitHubRe
 	if err != nil {
 		return true, err
 	}
-	a := channel.Action{Origin: o, Operation: op, Kind: "repository", Target: strings.ToLower(host + "/" + repo.FullName), Subject: method, Body: string(body)}
+	a := channel.Action{ExecutionID: steeredToolExecution(ctx), Origin: o, Operation: op, Kind: "repository", Target: strings.ToLower(host + "/" + repo.FullName), Subject: method, Body: string(body)}
 	if err := checkTaskGitGrant(ctx); err != nil {
 		return true, err
 	}
@@ -248,6 +248,9 @@ func (n *NativeAccounts) reviewGitHub(ctx context.Context, a channel.Action) cha
 		return denied
 	}
 	repo.APIBaseURL = b.API
+	// Recheck participants from the originating turn, even if the approver
+	// is acting from a different execution. Older reviews have no turn ID.
+	ctx = context.WithValue(ctx, steeredToolKey{}, a.ExecutionID)
 	raw := []byte(a.Body)
 	g := n.github
 	var result any

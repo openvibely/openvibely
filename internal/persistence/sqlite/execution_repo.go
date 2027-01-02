@@ -282,6 +282,10 @@ func (r *ExecutionRepo) CreateInTx(ctx context.Context, tx persistence.Tx, e *mo
 // Ordinary and channel-created executions retain their admitting user independently
 // of later task submissions. Queue promotion and schedules save their own snapshots.
 func createIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.Execution) error {
+	return admitIdentifiedExecution(ctx, exec, e, false)
+}
+
+func admitIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.Execution, manualWeb bool) error {
 	actor, identified := models.PrincipalFromContext(ctx)
 	if !identified {
 		if _, discord := models.DiscordIngressIdentityFromContext(ctx); discord {
@@ -301,17 +305,19 @@ func createIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.
 	}
 	// Restored channel permissions belong to the task, not the new message.
 	authorCtx := ctx
-	if _, captured := models.SlackIngressIdentityFromContext(ctx); !captured {
-		saved, _, err := slackTaskContext(ctx, exec, e.TaskID, actor.UserID)
-		if err != nil {
-			return err
+	if !manualWeb {
+		if _, captured := models.SlackIngressIdentityFromContext(ctx); !captured {
+			saved, _, err := slackTaskContext(ctx, exec, e.TaskID, actor.UserID)
+			if err != nil {
+				return err
+			}
+			ctx = saved
 		}
-		ctx = saved
-	}
-	var discordErr error
-	ctx, discordErr = discordExecutionAdmissionContext(ctx, exec, e.TaskID, actor.UserID)
-	if discordErr != nil {
-		return discordErr
+		var discordErr error
+		ctx, discordErr = discordExecutionAdmissionContext(ctx, exec, e.TaskID, actor.UserID)
+		if discordErr != nil {
+			return discordErr
+		}
 	}
 	projectID, err := authorizeExecutionActor(ctx, exec, e.TaskID, actor.UserID)
 	if err != nil {
@@ -320,7 +326,7 @@ func createIdentifiedExecution(ctx context.Context, exec sqlExecutor, e *models.
 	if err := createExecutionWithExecutor(authorCtx, exec, e); err != nil {
 		return err
 	}
-	if _, err := exec.ExecContext(ctx, `INSERT INTO execution_run_identities(execution_id,user_id) VALUES(?,?)`, e.ID, actor.UserID); err != nil {
+	if _, err := exec.ExecContext(ctx, `INSERT INTO execution_run_identities(execution_id,user_id,manual_web_followup) VALUES(?,?,?)`, e.ID, actor.UserID, manualWeb); err != nil {
 		return err
 	}
 	if err := snapshotDiscordExecution(ctx, exec, e.ID); err != nil {
@@ -336,21 +342,15 @@ func authorizeExecutionActor(ctx context.Context, exec sqlExecutor, taskID, user
 	if err := authorizeSlackTaskMutation(ctx, exec, taskID); err != nil {
 		return "", err
 	}
-	var projectID, origin string
-	var manage bool
-	if err := exec.QueryRowContext(ctx, `SELECT project_id,created_via,((auto_merge OR git_auto_action='create_pr') OR auto_merge_on_goal_achieved) FROM tasks WHERE id=?`, taskID).Scan(&projectID, &origin, &manage); err != nil {
+	var projectID string
+	if err := exec.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", persistence.ErrProjectDenied
 		}
 		return "", err
 	}
-	role, err := projectRole(ctx, exec, userID, projectID)
-	if err != nil {
+	if err := requireTaskRunRole(ctx, exec, userID, projectID); err != nil {
 		return "", err
-	}
-	manage = manage || origin == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(origin)
-	if role != "owner" && role != "maintainer" && (role != "editor" || manage) {
-		return "", persistence.ErrProjectDenied
 	}
 	return projectID, nil
 }
@@ -375,7 +375,7 @@ func createExecutionWithExecutor(ctx context.Context, exec sqlExecutor, e *model
 			return &persistence.ChatBusyError{}
 		}
 	}
-	if err := requireTaskEdit(ctx, exec, e.TaskID, false); err != nil {
+	if err := requireTaskEdit(ctx, exec, e.TaskID); err != nil {
 		return err
 	}
 	if err := requireOwnedModel(ctx, exec, &e.AgentConfigID); err != nil {
@@ -406,7 +406,7 @@ func createExecutionWithExecutor(ctx context.Context, exec sqlExecutor, e *model
 func (r *ExecutionRepo) CancelQueuedOrdinaryByTaskReturningIDs(ctx context.Context, taskID, message string) ([]string, error) {
 	var ids []string
 	err := withImmediateTx(ctx, r.db, func(conn sqlExecutor) error {
-		if err := requireTaskEdit(ctx, conn, taskID, false); err != nil {
+		if err := requireTaskEdit(ctx, conn, taskID); err != nil {
 			return err
 		}
 		rows, err := conn.QueryContext(ctx, `UPDATE executions SET status = 'cancelled', error_message = ?, completed_at = datetime('now')
@@ -453,7 +453,7 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 			if _, err := authorizeExecutionActor(ctx, tx, taskID, userID); err != nil {
 				return err
 			}
-		} else if err := requireTaskEdit(ctx, tx, taskID, false); err != nil {
+		} else if err := requireTaskEdit(ctx, tx, taskID); err != nil {
 			return err
 		}
 		// Validate the queued continuation's goal identity, not its status.
@@ -597,11 +597,25 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			return fmt.Errorf("reactivating task for direct follow-up: %w", err)
 		}
 		e.Status = models.ExecQueued
-		if err := createIdentifiedExecution(ctx, dbexec, e); err != nil {
-			return err
-		}
 		origin, err := followupChannelOrigin(ctx, dbexec, input, projectID, e.TaskID)
 		if err != nil {
+			return err
+		}
+		var web bool
+		if e.IsFollowup && origin.ConnectionID == "" {
+			candidate := *input
+			candidate.TaskID, candidate.Scope = e.TaskID, models.ThreadInputScopeTask
+			web, err = manualWebInput(ctx, dbexec, candidate)
+			if err != nil {
+				return err
+			}
+		}
+		if origin.Assignment != 0 && origin.Sender != "" && input.RetrySourceExecutionID != "" && isChatProvider(origin.Provider) {
+			if actor, ok := models.PrincipalFromContext(ctx); !ok || actor.UserID != origin.Principal {
+				return persistence.ErrProjectDenied
+			}
+		}
+		if err := admitIdentifiedExecution(ctx, dbexec, e, web); err != nil {
 			return err
 		}
 		if origin.ConnectionID != "" {
@@ -744,7 +758,7 @@ func requireExecutionEdit(ctx context.Context, tx sqlExecutor, id string) error 
 	if err := tx.QueryRowContext(ctx, `SELECT task_id FROM executions WHERE id=?`, id).Scan(&taskID); err != nil {
 		return err
 	}
-	return requireTaskEdit(ctx, tx, taskID, false)
+	return requireTaskEdit(ctx, tx, taskID)
 }
 
 func (r *ExecutionRepo) Complete(ctx context.Context, id string, status models.ExecutionStatus, output, errMsg string, tokensUsed int, durationMs int64) error {
@@ -838,7 +852,7 @@ func (r *ExecutionRepo) TaskExecutionHistoryCutoff(ctx context.Context, taskID s
 func (r *ExecutionRepo) CancelActiveByTaskThroughHistoryOrderReturningIDs(ctx context.Context, taskID string, cutoff int64) ([]string, error) {
 	var ids []string
 	err := withImmediateTx(ctx, r.db, func(conn sqlExecutor) error {
-		if err := requireTaskEdit(ctx, conn, taskID, false); err != nil {
+		if err := requireTaskEdit(ctx, conn, taskID); err != nil {
 			return err
 		}
 		rows, err := conn.QueryContext(ctx,
@@ -1574,7 +1588,7 @@ func saveLatestDiffOutput(ctx context.Context, tx sqlExecutor, id, diffOutput st
 func (r *ExecutionRepo) UpsertSwarmParentResult(ctx context.Context, parentTaskID, mergerExecutionID, output, diffOutput string, durationMs int64) error {
 	prompt := "Swarm merger final result from execution " + mergerExecutionID
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		if err := requireTaskEdit(ctx, tx, parentTaskID, false); err != nil {
+		if err := requireTaskEdit(ctx, tx, parentTaskID); err != nil {
 			return err
 		}
 		var id string

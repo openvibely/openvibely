@@ -44,6 +44,10 @@
   let bulkKey = '',
     listOp = '',
     defaultProvider = '';
+  let botDraft;
+  function botDraftID() {
+    return (botDraft ??= crypto.getRandomValues(new Uint32Array(4)).join('-'));
+  }
   let saved = [],
     data = [],
     changes = [],
@@ -152,6 +156,7 @@
         change = { provider: p.provider, version: p.version, edits: [] };
         next.push(change);
       }
+      if (isBot(p)) change.draft = botDraftID();
       change.edits.push(edit);
     }
     pendingChanges = next;
@@ -164,6 +169,7 @@
           p.changed_provider = false;
         }
         saved = data;
+        botDraft = undefined;
         changes = [];
         selected.clear();
       } else {
@@ -312,7 +318,7 @@
       v = a.values[k];
     const b = button('', () => editField(b, [row], k, false), 'cp-field');
     b.dataset.fieldId = JSON.stringify([p.provider, a.id, k]);
-    b.disabled = defaults && !p.can_edit_defaults;
+    b.disabled = defaults && (!p.can_edit_defaults || (p.own_senders_only && k === 'inbound.sender'));
     b.append(
       el('small', fieldName(k)),
       el('span', label(v.mode), a.id && !v.inherits_mode ? 'cp-custom' : ''),
@@ -403,6 +409,9 @@
       who.role = 'rowheader';
       who.append(el('strong', name));
       if (!defaults) who.append(el('div', label(r.p.provider), 'opacity-70 text-xs'));
+      const warning = !defaults && r.p.warnings?.[r.a.id];
+      if (warning?.connection_status)
+        who.append(el('div', warning.connection_status, warning.unavailable ? 'text-xs text-error' : 'text-xs text-warning'));
       const cells = el('div', null, 'cp-fields');
       cells.role = 'cell';
       cells.append(...r.keys.map((k) => fieldButton(r, k)));
@@ -469,6 +478,7 @@
       }),
     );
   }
+  const isBot = p => p.direct_members && ['slack', 'discord', 'telegram'].includes(p.provider);
   function editField(anchor, targets, key, multi, pick) {
     const { p, a } = targets[0],
       f = p.fields[key],
@@ -495,32 +505,68 @@
       ({ a }) => a.id && (!a.values[key].inherits_mode || (f.list && !a.values[key].inherits_list)),
     );
     const customLists = targets.filter((r) => r.a.id && f.list && !r.a.values[key].inherits_list);
-    const emailActors = key === 'inbound.sender' && targets.some((r) => r.p.require_run_as);
+    const senderActors = key === 'inbound.sender' && targets.some((r) => r.p.require_run_as);
+    const githubSenders = p.provider === 'github' && key === 'inbound.sender';
+    const managedX = p.provider === 'x' && p.direct_members;
+    const xAccount = managedX && (key === 'inbound.account' || key === 'outbound.account');
+    // X and GitHub require individual identities even under Allow all.
+    const usesSharedActor = (r) => r.p.require_run_as && !['github', 'x'].includes(r.p.provider);
+    const sharedActor = senderActors && targets.some(usesSharedActor);
     function actorPicker(name, current) {
       const select = el('select', null, 'select select-bordered select-sm');
       select.setAttribute('aria-label', name);
       select.add(new Option('Choose user', ''));
-      for (const user of $('[data-users]').content.querySelectorAll('[data-user]')) {
+      const directory = managedX && !sharedActor ? $('[data-x-users]') : $('[data-users]');
+      for (const user of directory.content.querySelectorAll('[data-user]')) {
         select.add(new Option(user.textContent, user.dataset.user));
       }
       if (current) select.value = current;
       select.required = true;
       return select;
     }
-    const defaultActor = emailActors && actorPicker('Run as for Allow all', multi ? '' : v.run_as);
+    const defaultActor = sharedActor && actorPicker('Run as for Allow all', multi ? '' : v.run_as);
     const original = multi ? [] : v.members || [];
     const members = original.map((m) => ({ ...m }));
     const rebind = new Set();
+    const refresh = new Map();
+    function validXActors() {
+      if (!managedX || !senderActors) return true;
+      for (const select of popup.querySelectorAll('select[aria-label^="Run as for "]')) {
+        if (!select.reportValidity()) return false;
+      }
+      return true;
+    }
     function listEdits() {
       // Leave unchanged members and their verified assignments untouched.
-      const before = new Set(original.map((m) => m.id));
-      const after = new Set(members.map((m) => m.id));
+      const before = new Map(original.map((m) => [m.id, m]));
+      const after = new Map(members.map((m) => [m.id, m]));
       const edits = [];
       for (const [operation, from, to] of [['remove', before, after], ['add', after, before]]) {
-        const delta = [...from].filter((id) => !to.has(id) || rebind.has(id)).map((id) =>
-          operation === 'add' && emailActors ? members.find((m) => m.id === id) : { id },
+        const delta = [...from.keys()].filter((id) => {
+          if (!to.has(id)) return true;
+          const saved = before.get(id);
+          const current = after.get(id);
+          // Compare the final selection independently of explicit sender rechecks.
+          if (senderActors && (saved.run_as || '') !== (current.run_as || '')) return true;
+          if (!rebind.has(id)) return false;
+          // GitHub already verified the login on Add. Replacing an identical
+          // binding would turn an inherited sender list into an account override.
+          if (githubSenders)
+            return saved.github_id !== current.github_id || saved.github_scope !== current.github_scope;
+          return !refresh.has(id) || operation === 'add';
+        }).map((id) =>
+          operation === 'add' && (senderActors || githubSenders) ? after.get(id) : { id },
         );
-        if (delta.length) edits.push({ p, edit: { ids: [a.id], field: key, op: operation, members: delta } });
+        if (delta.length) {
+          const edit = { ids: [a.id], field: key, op: operation, members: delta };
+          if (operation === 'add' && refresh.size) {
+            const ids = delta.map(m => m.id).filter(id => refresh.has(id));
+            // Reuse live Add lookups. Only cached IDs still need a provider refresh.
+            if (ids.some(id => refresh.get(id) === 'add')) edit.rebind = true;
+            edit.refresh_ids = ids.filter(id => refresh.get(id) === 'save');
+          }
+          edits.push({ p, edit });
+        }
       }
       return edits;
     }
@@ -565,16 +611,20 @@
         bulk.append(
           pick('Setting', options, '', (m) => {
             if (m === 'defaults') stage(m, {}, custom);
-            else if (m === 'all' && emailActors) {
+            else if (m === 'all' && sharedActor) {
               if (!defaultActor.reportValidity()) return;
               const groups = allowed(m);
               update(groups.map((r) => ({ p:r.p, edit:{ ids:[r.a.id], field:key, op:'mode', mode:m,
-                ...(r.p.require_run_as ? {run_as:defaultActor.value} : {}) } })));
+                ...(usesSharedActor(r) ? {run_as:defaultActor.value} : {}) } })));
             } else if (m) stage('mode', { mode: m }, allowed(m));
           }),
         );
       }
-      if (emailActors && !listOp) bulk.append('Run as for Allow all', defaultActor);
+      if (sharedActor && !listOp) {
+        defaultActor.title = 'Run as for Allow all';
+        defaultActor.options[0].text = 'Run as';
+        bulk.append(el('span', defaultActor.title, 'cp-actor-label'), defaultActor);
+      }
       return;
     }
     operation(f.list ? 'Use defaults' : `Use default (${label(base.mode)})`, custom, (t) =>
@@ -582,15 +632,16 @@
     );
     for (const mode of f.modes) {
       const b = operation(label(mode), targets, () => {
+        if (!validXActors()) return;
         const edits = listEdits();
-        if (emailActors && mode === 'all' && !defaultActor.reportValidity()) return;
+        if (sharedActor && mode === 'all' && !defaultActor.reportValidity()) return;
         edits.push({ p, edit: { ids: [a.id], field: key, op: 'mode', mode,
-          ...(emailActors && mode === 'all' ? {run_as:defaultActor.value} : {}) } });
+          ...(sharedActor && mode === 'all' ? {run_as:defaultActor.value} : {}) } });
         update(edits);
       }, mode === v.mode);
       if (mode === v.mode && a.id && !v.inherits_mode) b.classList.add('cp-custom');
     }
-    if (emailActors) {
+    if (sharedActor) {
       items.push(el('small', 'Run as for Allow all'), defaultActor,
         el('small', p.provider === 'email' ? 'Requires signed email (DKIM). Any verified sender can trigger work under this user with Allow all.' : 'Any eligible sender can trigger work under this user with Allow all.', 'block'));
     }
@@ -600,8 +651,22 @@
     } else show(anchor, ...items);
     function listEditor(op, subset, prefix, members = []) {
       const input = el('input', null, 'input input-sm input-bordered');
-      input.placeholder = p.provider === 'email' ? 'name@example.com' : p.provider === 'github' ? 'host/owner/repository' : 'External ID';
+      input.placeholder = p.provider === 'email' ? 'name@example.com' : key === 'outbound.repository' ? 'host/owner/repository' : 'External ID';
       input.setAttribute('aria-label', 'External ID');
+      const receivers = a.id ? subset.map((r) => r.a) : p.accounts;
+      // Labels never enter the submitted permission edits. Defaults may span workspaces.
+      const addedNames = new Map();
+      function destinationLabel(id) {
+        const names = new Set(receivers.filter(r => a.id || r.values[key]?.inherits_list)
+          .map(r => r.values[key]?.destination_names?.[id]).filter(Boolean));
+        const name = addedNames.has(id) ? addedNames.get(id) : names.size === 1 ? [...names][0] : '';
+        if (!name) return id;
+        return (key.endsWith('.channel') ? '#' : '') + name + ' · ' + id;
+      }
+      if (xAccount) {
+        input.readOnly = true;
+        input.value = key === 'outbound.account' ? 'me' : receivers.map((r) => r.x_account).join(', ');
+      }
       const line = el('div', null, 'cp-line'),
         entries = el('div');
       const heading = el(
@@ -655,17 +720,26 @@
         entries.replaceChildren();
         members.forEach((m, i) => {
           const row = el('div', null, 'cp-line');
-          row.append(el('span', m.id));
+          row.append(el('span', destinationLabel(m.id)));
           if (p.direct_members && !multi && !rebind.has(m.id) && v.unverified_ids?.includes(m.id)) {
             row.append(el('span', a.id ? 'Unverified · inactive' : 'Unverified on some accounts', 'text-warning'));
           }
-          if (emailActors && op !== 'remove') {
-            const actor = actorPicker('Run as for ' + m.id, m.run_as);
-            actor.onchange = () => {
-              m.run_as = actor.value;
-              if (!multi && original.some((old) => old.id === m.id)) rebind.add(m.id);
-            };
-            row.append('Run as', actor);
+          if (senderActors && op !== 'remove') {
+            const name = 'Run as for ' + m.id;
+            const actor = actorPicker(name, m.run_as);
+            if (githubSenders && p.own_senders_only && m.run_as && !actor.value) {
+              const binding = el('output', p.read_only_run_as?.[m.run_as] || 'Unavailable user');
+              binding.setAttribute('aria-label', name);
+              row.append('Run as', binding);
+            } else {
+              const savedX = managedX && !rebind.has(m.id) && original.find(old => old.id === m.id);
+              if (githubSenders || savedX) actor.required = false;
+              actor.onchange = () => {
+                if (managedX) actor.required = !savedX || !!savedX.run_as;
+                m.run_as = actor.value;
+              };
+              row.append('Run as', actor);
+            }
           }
           if (p.provider !== 'email' && !p.direct_members && key === 'inbound.sender' && op !== 'remove') {
             const unverified = !multi && !rebind.has(m.id) && v.unverified_ids?.includes(m.id);
@@ -685,23 +759,104 @@
         });
         filterEntries();
       }
-      function add() {
+      async function lookupX(id) {
+        const account = receivers.find((r) => r.enabled);
+        if (!account) throw Error('Enable the X connection before verifying users.');
+        const response = await fetch('/channels/x/accounts?project_id=' + encodeURIComponent(project.value), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ Operation: 'lookup_member', Connection: account.id, Revision: account.revision, Field: key, Handle: id }),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.id) throw Error(result.message || 'Could not verify this X user.');
+        return result;
+      }
+      async function add() {
+        if (input.disabled) return;
         let id = input.value.trim();
+        if (githubSenders && id) id = '@' + id.replace(/^@/, '').trim().toLowerCase();
         if (p.provider === 'email' && key === 'inbound.sender') id = id.toLowerCase();
         if (!id) return;
+        if (xAccount) {
+          const ids = key === 'outbound.account' ? ['me'] : receivers.map((r) => r.x_account);
+          for (const account of ids) {
+            if (!multi && v.unverified_ids?.includes(account)) rebind.add(account);
+            if (!members.some((m) => m.id === account)) members.push({ id: account });
+          }
+          draw();
+          return;
+        }
         if (!members.some((m) => m.id === id)) {
-          // Re-adding a stale sender must resolve the current binding, even if the ID is unchanged.
-          if (!multi && v.unverified_ids?.includes(id)) rebind.add(id);
-          members.push({ id });
+          // A legacy GitHub login may lack a numeric ID without being marked unverified.
+          const verifyBot = op !== 'remove' && isBot(p);
+          const previous = (githubSenders || verifyBot) && original.find((m) => m.id === id);
+          if (previous || (!multi && v.unverified_ids?.includes(id))) rebind.add(id);
+          const entry = { id };
+          if (verifyBot || (githubSenders && op !== 'remove') || (managedX && (op !== 'remove' || !/^\d+$/.test(id)))) {
+            popup.querySelector('[role=alert]')?.remove();
+            const controls = popup.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)');
+            controls.forEach((control) => control.disabled = true);
+            try {
+              if (verifyBot) {
+                const affected = a.id ? receivers : receivers.filter(r => r.values[key].inherits_list);
+                if (!affected.length) throw Error('At least one enabled connection must inherit this list.');
+                const connections = affected.map(r => r.id);
+                const verified = await request({ verify_user: { provider: p.provider, version: p.version, connections,
+                  draft: botDraftID(), field: key, id, refresh: !!previous } });
+                addedNames.set(id, verified.destination_name);
+                if (previous?.run_as) entry.run_as = previous.run_as;
+              } else if (managedX) {
+                const result = await lookupX(id);
+                if (!input.isConnected || !popup.matches(':popover-open')) return;
+                entry.id = result.id;
+                if (members.some((m) => m.id === entry.id)) {
+                  input.value = '';
+                  filterEntries();
+                  return;
+                }
+                if (senderActors && op !== 'remove' && result.run_as) entry.run_as = result.run_as;
+              } else if (githubSenders) {
+                const connections = subset.map(r => r.a.id);
+                const verified = await request({ verify_user: { provider: p.provider, version: p.version, connections, field: key, id } });
+                if (verified.id !== id || !verified.github_id || !verified.github_scope) throw Error('Check the GitHub username and account selection.');
+                entry.github_id = verified.github_id;
+                entry.github_scope = verified.github_scope;
+                if (previous?.github_id === entry.github_id && previous.github_scope === entry.github_scope && previous.run_as) entry.run_as = previous.run_as;
+              }
+              if (!input.isConnected || !popup.matches(':popover-open')) return;
+            } catch (e) {
+              if (!input.isConnected) return;
+              if (previous) {
+                // A failed refresh must not turn into a removal when Done is clicked.
+                rebind.delete(id);
+                members.splice(original.indexOf(previous), 0, { ...previous });
+                input.value = '';
+                draw();
+              }
+              const msg = el('div', e.message, 'text-error');
+              msg.role = 'alert';
+              line.after(msg);
+              return;
+            } finally {
+              controls.forEach((control) => control.disabled = false);
+              if (input.isConnected && popup.matches(':popover-open')) input.focus();
+            }
+          }
+          // Removing and re-adding a saved ID explicitly refreshes it. Editing Run as alone does not.
+          if (!multi && p.direct_members && !githubSenders && original.some((m) => m.id === entry.id)) {
+            rebind.add(entry.id);
+            const resolvedHandle = managedX && entry.id !== id;
+            refresh.set(entry.id, verifyBot || resolvedHandle ? 'add' : 'save');
+          }
+          members.push(entry);
         }
         input.value = '';
         draw();
         input.focus();
       }
       function filterEntries() {
-        const term = input.value.trim().toLowerCase();
-        Array.from(entries.children).forEach((row, i) => {
-          row.hidden = !members[i].id.toLowerCase().includes(term);
+        const term = xAccount ? '' : input.value.trim().toLowerCase();
+        Array.from(entries.children).forEach((row) => {
+          row.hidden = !row.firstChild.textContent.toLowerCase().includes(term);
         });
       }
       input.oninput = filterEntries;
@@ -716,9 +871,10 @@
       const done = button(
         'Done',
         async () => {
+          if (!validXActors()) return;
           if (!multi) {
             const edits = listEdits();
-            if (emailActors && v.mode === 'all' && defaultActor.value && defaultActor.value !== v.run_as) {
+            if (sharedActor && v.mode === 'all' && defaultActor.value && defaultActor.value !== v.run_as) {
               edits.push({p, edit:{ids:[a.id],field:key,op:'mode',mode:'all',run_as:defaultActor.value}});
             }
             if (edits.length) return update(edits);
@@ -738,6 +894,10 @@
             show(anchor, ...header, line, entries, done);
             if (!confirmed) return;
           }
+          if (xAccount && key === 'inbound.account') {
+            return update(subset.map(({a}) => ({p, edit: {ids: [a.id], field:key, op,
+              members: members.filter((m) => m.id === a.x_account), confirm:confirmReplace}})));
+          }
           stage(op, { members, confirm: confirmReplace }, subset);
         },
         'btn btn-sm btn-primary',
@@ -745,8 +905,11 @@
       show(anchor, ...header, line, entries, done);
     }
   }
+  const requested=new URLSearchParams(location.search).get('tab');
+  if(['inbound','outbound','actions'].includes(requested))category=requested;
   for (const b of $('.cp-tabs').children)
     b.onclick = () => {
+      if(b.textContent==='Access'){location.assign(url+'&view=access');return;}
       category = b.textContent.toLowerCase();
       resetView();
     };
@@ -765,6 +928,7 @@
   };
   $('[data-filters]').onclick = (e) => filters(e.currentTarget);
   $('[data-cancel]').onclick = () => {
+    botDraft = undefined;
     changes = [];
     data = saved;
     error.textContent = '';

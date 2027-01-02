@@ -232,6 +232,11 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				case base + "/changes/summary":
 					gets.Add(1)
 					comments := 1
+					// The reconnect during the held local POST must be distinguishable
+					// from both startup summaries, even if their content is identical.
+					if scenario == "local-missed-event" && posts.Load() != 0 {
+						comments = 3
+					}
 					// Hold one response, but retain the edit for subsequent refreshes.
 					hold := holdSummary.Swap(false)
 					if hold {
@@ -655,7 +660,13 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				}
 				b.waitFor("live action ready", `String(!!window._sidebarSSE && !!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
 				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
-				time.Sleep(650 * time.Millisecond)
+				// The initial live subscription schedules a second summary after the
+				// workspace's own GET. Let it finish before counting merge traffic.
+				// Connecting cases deliberately hold the handshake until the POST.
+				if !connecting {
+					b.waitFor("subscription summary", `String(performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.endsWith('/changes/summary')).length >= 2)`, "true")
+				}
+				b.evaluate(`window.mergeDeliveries=0;window._sidebarSSE.addEventListener('task_merged',()=>window.mergeDeliveries++);'observing'`)
 				if scenario == "auto-cleanup" {
 					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
 					b.waitFor("cleanup available", `String(!!document.querySelector('#worktree-info-panel [data-worktree-cleanup]:enabled:not([hidden])'))`, "true")
@@ -769,7 +780,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						b.evaluate(`window.lockedPanel=document.querySelector('#worktree-info-panel');
 
                             window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
-						b.waitFor("summary applied during merge", `String(performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.endsWith('/changes/summary')).length>1)`, "true")
+						b.waitFor("summary applied during merge", `document.querySelector('[data-change-comments]')?.textContent`, "3 comments")
 						if b.evaluate(`String(window.lockedPanel.isConnected)`) != "true" {
 							t.Error("replaced panel during merge")
 						}
@@ -1111,7 +1122,14 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				events <- event
 				b.waitFor("no stale merge action", `String(!document.querySelector('#composer-changes-action [data-changes-primary]'))`, "true")
 				b.waitFor("summary applied", `document.querySelector('[data-change-files]').textContent`, "2 files")
-				time.Sleep(500 * time.Millisecond)
+				// Count transport deliveries, including replays suppressed by the toast
+				// deduplicator. A header confirmation does not traverse the socket.
+				deliveries := 2
+				if scenario == "connecting-response-first" {
+					deliveries = 1
+				}
+				b.waitFor("merge deliveries drained", `String(window.mergeDeliveries)`, fmt.Sprint(deliveries))
+				b.advanceQuietWindow(500 * time.Millisecond)
 				if got := b.evaluate(`mergeToasts.join(',')+'|'+document.querySelector('#task-message-input').value`); got != want+"|keep draft" {
 					t.Errorf("toast and draft: %s", got)
 				}

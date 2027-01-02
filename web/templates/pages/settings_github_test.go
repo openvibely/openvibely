@@ -47,8 +47,8 @@ func TestSettingsContent_RendersGitHubStatusVariants(t *testing.T) {
 				return
 			}
 			assertRenderedChannelBadge(t, out, tt.expectLabel, tt.expectClass)
-			if !strings.Contains(out, "Delete") {
-				t.Fatal("expected GitHub kebab delete action for existing channel")
+			if strings.Contains(out, `data-card-select-id="channel:github"`) || !strings.Contains(out, `name="github_named" value="1"`) {
+				t.Fatal("expected only named GitHub edits")
 			}
 			if !strings.Contains(out, `onclick="togglePasswordVisibility('github_pat', this)"`) {
 				t.Fatal("expected GitHub PAT visibility toggle")

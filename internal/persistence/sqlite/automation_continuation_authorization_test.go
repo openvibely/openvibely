@@ -91,9 +91,9 @@ func TestAutomationContinuationAuthorRoleAtAdmissionPromotionAndRecovery(t *test
 	var count int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM thread_inputs WHERE task_id=?`, task.ID).Scan(&count))
 	require.Zero(t, count)
-	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, fixture.ProjectID, "continuation-author", "maintainer"))
-	require.NoError(t, inputs.CreateQueuedWithAutomationContext(author, &input, binding, "continue"))
 	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, fixture.ProjectID, "continuation-author", "editor"))
+	require.NoError(t, inputs.CreateQueuedWithAutomationContext(author, &input, binding, "continue"))
+	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, fixture.ProjectID, "continuation-author", "viewer"))
 	execution := models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true}
 	require.ErrorIs(t, inputs.ClaimQueuedForTaskExecution(owner, input.ID, &execution), persistence.ErrProjectDenied, "owner caller cannot substitute for downgraded author")
 	pending, err := inputs.GetByID(persistence.WithMaintenanceOrg(ctx, models.DefaultOrgID), input.ID)
@@ -101,10 +101,10 @@ func TestAutomationContinuationAuthorRoleAtAdmissionPromotionAndRecovery(t *test
 	require.Equal(t, models.ThreadInputPending, pending.InputStatus)
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM executions WHERE task_id=?`, task.ID).Scan(&count))
 	require.Zero(t, count)
-	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, fixture.ProjectID, "continuation-author", "maintainer"))
+	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, fixture.ProjectID, "continuation-author", "editor"))
 	require.NoError(t, inputs.ClaimQueuedForTaskExecution(author, input.ID, &execution))
 	require.NoError(t, NewRunIdentityRepo(db).CheckExecutionGoal(ctx, execution.ID, task.ID))
-	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, fixture.ProjectID, "continuation-author", "editor"))
+	require.NoError(t, access.SetMember(ctx, models.BootstrapUserID, fixture.ProjectID, "continuation-author", "viewer"))
 	require.ErrorIs(t, NewRunIdentityRepo(db).CheckExecutionGoal(owner, execution.ID, task.ID), persistence.ErrProjectDenied)
 	require.ErrorIs(t, NewExecutionRepo(db).MarkRunning(owner, execution.ID), persistence.ErrProjectDenied)
 }

@@ -251,7 +251,7 @@ func (r *ScheduleRepo) Create(ctx context.Context, s *models.Schedule) error {
 	run, preserve := persistence.PendingRunForSchedule(ctx, s.TaskID)
 	var admission *persistence.ActiveLaneTaskAdmission
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
-		if err := requireTaskEdit(ctx, exec, s.TaskID, false); err != nil {
+		if err := requireTaskEdit(ctx, exec, s.TaskID); err != nil {
 			return err
 		}
 		if err := authorizeSlackTaskMutation(ctx, exec, s.TaskID); err != nil {

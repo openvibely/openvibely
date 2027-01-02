@@ -42,6 +42,15 @@ func (s *GitHubService) namedStore() nativeStore {
 	return s.channelRouter.native.db
 }
 
+// DeleteNamedChannels uses account ownership, independent of the project open in Settings.
+func (s *GitHubService) DeleteNamedChannels(ctx context.Context, accounts []channel.Connection) error {
+	db := s.namedStore()
+	if db == nil {
+		return channel.ErrUnavailable
+	}
+	return db.RemoveNativeChannels(s.personalContext(ctx), "", accounts, nil, nil, false)
+}
+
 func (s *GitHubService) namedCredential(ctx context.Context, id string) (*namedGitHub, error) {
 	db := s.namedStore()
 	if db == nil {
@@ -195,6 +204,7 @@ func (s *GitHubService) SaveGitHubChannel(ctx context.Context, f GitHubChannel, 
 	if n.Secret == "" {
 		return errors.New("Enter GitHub credentials")
 	}
+	checkCtx := withManualConnectionTest(ctx)
 	if f.Mode == GitHubAuthModeApp {
 		id, err := strconv.ParseUint(f.Installation, 10, 63)
 		if err != nil || id == 0 || strconv.FormatUint(id, 10) != f.Installation || f.AppID == "" || f.AppSlug == "" {
@@ -204,7 +214,12 @@ func (s *GitHubService) SaveGitHubChannel(ctx context.Context, f GitHubChannel, 
 		n.AppSlug = f.AppSlug
 		n.Installation = f.Installation
 		n.Connection.Account = "app:" + f.Installation
-		n.Login, _, err = s.fetchInstallationAccountMetadataAt(context.WithValue(ctx, namedGitHubKey{}, n), api, f.Installation)
+		n.Login, _, err = s.fetchInstallationAccountMetadataAt(context.WithValue(checkCtx, namedGitHubKey{}, n), api, f.Installation)
+		if err != nil {
+			if failure := githubTestError(err); failure != channel.ErrUnavailable {
+				return failure
+			}
+		}
 		if err != nil || n.Login == "" {
 			return errors.New("Could not verify the GitHub App installation")
 		}
@@ -218,7 +233,11 @@ func (s *GitHubService) SaveGitHubChannel(ctx context.Context, f GitHubChannel, 
 				return errors.New("Invalid commit email")
 			}
 		}
-		identity, err := s.LookupPersonalGitHubIdentity(ctx, n.Secret, api)
+		identity, err := s.LookupPersonalGitHubIdentity(checkCtx, n.Secret, api)
+		var retry channel.RetryAfter
+		if errors.As(err, &retry) || err == channel.ErrAuthentication || err == ErrConnectionTestNetwork || err == ErrConnectionTestTemporary {
+			return err
+		}
 		if err != nil || identity.Login == "" {
 			return errors.New("Could not verify the GitHub token")
 		}
@@ -304,7 +323,7 @@ func (s *GitHubService) SelectLocalGitHubChannel(ctx context.Context, project, p
 	if originalID == "" {
 		return s.SelectGitHubChannel(ctx, project, "", "", "")
 	}
-	previous, err := s.checkGitHubSelection(ctx, project, originalID)
+	previous, err := s.checkGitHubSelection(ctx, project, id, originalID)
 	if err != nil {
 		return ctx, err
 	}
@@ -322,13 +341,17 @@ func (s *GitHubService) SelectLocalGitHubChannel(ctx context.Context, project, p
 	return persistence.WithGitHubChoice(ctx, persistence.GitHubChoice{Project: project, Previous: originalID}), nil
 }
 
-func (s *GitHubService) checkGitHubSelection(ctx context.Context, project, originalID string) (string, error) {
+func (s *GitHubService) checkGitHubSelection(ctx context.Context, project, id, originalID string) (string, error) {
 	db := s.namedStore()
 	if db == nil {
 		return "", channel.ErrUnavailable
 	}
 	ctx = s.personalContext(ctx)
-	current, err := db.SelectedGitHub(ctx, project)
+	selection := db.SelectedGitHub
+	if id != "" {
+		selection = db.GitHubSelectionForReplacement
+	}
+	current, err := selection(ctx, project)
 	if err != nil {
 		return "", err
 	}
@@ -350,7 +373,7 @@ func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoUR
 		if project == "" || s.namedStore() == nil {
 			return ctx, nil
 		}
-		if _, err := s.checkGitHubSelection(ctx, project, ""); err != nil {
+		if _, err := s.checkGitHubSelection(ctx, project, id, ""); err != nil {
 			return ctx, err
 		}
 		// Carry the expected absence of a selection into the project transaction.
@@ -363,7 +386,7 @@ func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoUR
 	if err = s.namedStore().CheckNativeOwner(s.personalContext(ctx), project, n.Connection); err != nil {
 		return ctx, err
 	}
-	previous, err := s.checkGitHubSelection(ctx, project, originalID)
+	previous, err := s.checkGitHubSelection(ctx, project, id, originalID)
 	if err != nil {
 		return ctx, err
 	}
@@ -381,8 +404,19 @@ func (s *GitHubService) SelectGitHubChannel(ctx context.Context, project, repoUR
 		if err != nil {
 			return ctx, channel.ErrUnavailable
 		}
-		if _, err = s.publicationRepository(ctx, token, &repo); err != nil {
+		details, err := s.publicationRepository(ctx, token, &repo)
+		if err != nil {
 			return ctx, errors.New("The selected GitHub connection cannot access this repository")
+		}
+		// A successful lookup must not silently select a different repository.
+		if details.FullName != "" && !strings.EqualFold(details.FullName, repo.FullName) {
+			return ctx, errors.New("The GitHub repository name has changed. Check the project URL")
+		}
+		if details.URL != "" {
+			canonical, err := SameHostGitHubRepo(details.URL, &repo)
+			if err != nil || !strings.EqualFold(canonical.FullName, repo.FullName) {
+				return ctx, errors.New("The GitHub repository URL has changed. Check the project URL")
+			}
 		}
 	}
 	return ctx, nil

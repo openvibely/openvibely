@@ -1730,7 +1730,7 @@ func TestTelegramService_ProcessSendToTask(t *testing.T) {
 
 func TestTelegramService_ProcessSendToTask_QueuesWhenTaskActive(t *testing.T) {
 	svc, projectRepo, taskRepo := newTestTelegramService(t)
-	ctx := testOrgContext(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
 	project := &models.Project{Name: "Test Project", RepoPath: "/tmp/test", IsDefault: true}
 	require.NoError(t, projectRepo.Create(ctx, project))
 	agents, err := svc.llmConfigRepo.List(ctx)
@@ -4320,22 +4320,72 @@ func TestTelegramService_GoalTools_MarkAchievedReportBlocked(t *testing.T) {
 
 func TestTelegramService_SendOutboundMessage_AppliesThreadIDAndSplits(t *testing.T) {
 	svc := &TelegramService{}
-	var sent []tgbotapi.Params
+	var sent []string
 	svc.makeRequestFunc = func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
 		require.Equal(t, "sendMessage", endpoint)
-		sent = append(sent, params)
-		return &tgbotapi.APIResponse{Ok: true}, nil
-	}
-	res := svc.SendOutboundMessage(context.Background(), -100123, 42, strings.Repeat("a", maxMessageLength-1)+"*"+"Hello_!")
-	require.True(t, res.OK)
-	require.Len(t, sent, 2)
-	for _, params := range sent {
 		require.Equal(t, "42", params["message_thread_id"])
 		require.Equal(t, "-100123", params["chat_id"])
 		require.Equal(t, "MarkdownV2", params["parse_mode"])
+		sent = append(sent, params["text"])
+		if strings.TrimSpace(params["text"]) == "" {
+			return nil, &tgbotapi.Error{Code: http.StatusBadRequest, Message: "message text is empty"}
+		}
+		return &tgbotapi.APIResponse{Ok: true}, nil
 	}
-	require.Equal(t, strings.Repeat("a", maxMessageLength-1)+`\*`, sent[0]["text"])
-	require.Equal(t, `Hello\_\!`, sent[1]["text"])
+	prefix := strings.Repeat("a", maxMessageLength-1)
+	res := svc.SendOutboundMessage(t.Context(), -100123, 42, prefix+"*Hello_!")
+	require.True(t, res.OK)
+	require.Equal(t, []string{prefix + `\*`, `Hello\_\!`}, sent)
+
+	sent = nil
+	first, second := strings.Repeat("a", maxMessageLength), strings.Repeat("b", maxMessageLength)
+	res = svc.SendOutboundMessage(t.Context(), -100123, 42, first+"\n \n"+second+"\nEND")
+	require.True(t, res.OK, res.Error)
+	require.Equal(t, []string{first, second, "END"}, sent)
+}
+
+func TestTelegramService_SendOutboundMessage_SkipsBlankOversizedLineRemainder(t *testing.T) {
+	var sent []string
+	svc := &TelegramService{
+		settingsRepo: &telegramTestSettings{values: map[string]string{TelegramSettingRichMessagesV2: "false"}},
+		sendConfigFunc: func(c tgbotapi.Chattable) (tgbotapi.Message, error) {
+			msg := c.(tgbotapi.MessageConfig)
+			sent = append(sent, msg.Text)
+			return tgbotapi.Message{}, nil
+		},
+	}
+	first := strings.Repeat("a", maxMessageLength)
+	for _, last := range []string{"END", "  结束 🚀  "} {
+		sent = nil
+		res := svc.SendOutboundMessage(t.Context(), 123, 0, first+"  \n"+last)
+		require.True(t, res.OK, res.Error)
+		require.Equal(t, []string{first, last}, sent)
+	}
+
+	sent = nil
+	res := svc.SendOutboundMessage(t.Context(), 123, 0, " \t\n ")
+	require.False(t, res.OK)
+	require.True(t, res.SafeToRetry)
+	require.Equal(t, "message is required", res.Error)
+	require.Empty(t, sent)
+}
+
+func TestTelegramService_SendOutboundMessage_StopsOnChunkError(t *testing.T) {
+	first, second := strings.Repeat("a", maxMessageLength), strings.Repeat("b", maxMessageLength)
+	var sent []string
+	svc := &TelegramService{}
+	svc.makeRequestFunc = func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
+		sent = append(sent, params["text"])
+		if params["text"] == second {
+			return nil, &tgbotapi.Error{Code: http.StatusForbidden, Message: "forbidden"}
+		}
+		return &tgbotapi.APIResponse{Ok: true}, nil
+	}
+	res := svc.SendOutboundMessage(t.Context(), -100123, 42, first+"\n\t\n"+second+"\nEND")
+	require.False(t, res.OK)
+	require.False(t, res.SafeToRetry)
+	require.Equal(t, "forbidden", res.Error)
+	require.Equal(t, []string{first, second}, sent)
 }
 
 func TestTelegramService_RuntimeSwitchProject_PersistsToRepo(t *testing.T) {

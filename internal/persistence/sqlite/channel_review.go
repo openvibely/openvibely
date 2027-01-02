@@ -14,13 +14,33 @@ import (
 	"github.com/openvibely/openvibely/pkg/attachment"
 )
 
+// A task-bound reply can be requested by a different editor. Compare every
+// saved routing field independently of that editor and of credential rotations.
+// Joining tasks also invalidates outstanding reviews after deletion or a move.
+func originalReplyMatches(ctx context.Context, q sqlExecutor, a channel.Action) bool {
+	o := a.Origin
+	if !a.IsOriginalReply() || o.Assignment == 0 || o.Sender == "" || o.Conversation == "" || a.Kind != o.TargetKind || a.Target != o.Conversation || a.DiscordConversation != "" || len(a.Media) != 0 {
+		return false
+	}
+	var raw []byte
+	var saved channel.Origin
+	err := q.QueryRowContext(ctx, `SELECT c.origin FROM channel_origins c JOIN tasks t ON t.id=c.resource_id AND t.project_id=c.project_id
+		WHERE c.kind='task' AND c.resource_id=? AND c.project_id=? AND c.connection_id=? AND t.trashed_at IS NULL`, a.OriginalTaskID, o.Project, o.ConnectionID).Scan(&raw)
+	if err != nil || json.Unmarshal(raw, &saved) != nil || saved.Principal == "" || saved.Revision <= 0 {
+		return false
+	}
+	current, ok := saved.WithCurrentRevision(o)
+	want := current.OriginalReply(a.OriginalTaskID, o.Principal, a.Body)
+	return ok && want.Origin == o && want.Operation == a.Operation && want.Target == a.Target && want.Thread == a.Thread && want.Subject == a.Subject
+}
+
 func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (int64, error) {
 	o := a.Origin
-	// Bot intake freezes denials, including a zero-project admission. An
-	// inconclusive database read must instead abort intake or retry replay.
-	botIngest := a.Operation == "ingest" && channel.IsBot(o.Provider)
+	// A failed lookup during intake or queue promotion is retryable. Only
+	// explicit denials should cause a message to be discarded.
+	ingest := a.Operation == "ingest" && isChatProvider(o.Provider)
 	denied := func(err error) error {
-		if botIngest && err != nil && err != sql.ErrNoRows && err != channel.ErrInvalidPolicy {
+		if ingest && err != nil && err != sql.ErrNoRows && err != channel.ErrInvalidPolicy {
 			return err
 		}
 		return channel.ErrUnavailable
@@ -29,10 +49,13 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	if err != nil || !live.Matches(o) {
 		return 0, denied(err)
 	}
+	if a.OriginalTaskID != "" && !originalReplyMatches(ctx, q, a) {
+		return 0, channel.ErrUnavailable
+	}
 	if o.Assignment == 0 {
 		return 0, nil
 	} // legacy router retains its original checks
-	if allowed, err := channelRoleAllows(ctx, q, o.Project, o.Principal, o.Provider == "webhook" || o.Provider == "github" && a.Operation != "read"); err != nil || !allowed {
+	if allowed, err := channelRoleAllows(ctx, q, o.Project, o.Principal, o.Provider == "webhook" || o.Provider == "github" && a.Operation == "forward_feedback"); err != nil || !allowed {
 		return 0, denied(err)
 	}
 	var eligible bool
@@ -42,7 +65,7 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	}
 	if o.Provider == "webhook" && ref == "webhook_endpoints:"+o.Account {
 		var ok bool
-		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM webhook_endpoints WHERE id=? AND project_id=? AND enabled=1 AND coalesce(nullif(run_as_user_id,''),?)=?)`, o.Account, o.Project, models.BootstrapUserID, o.Principal).Scan(&ok); err != nil || !ok || a.Target != o.Account || o.Sender != o.Account {
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM webhook_endpoints w JOIN channel_assignments a ON a.connection_id='legacy:webhook:'||w.id WHERE w.id=? AND a.project_id=? AND a.active AND w.enabled=1 AND a.webhook_actor<>'' AND a.webhook_actor=?)`, o.Account, o.Project, o.Principal).Scan(&ok); err != nil || !ok || a.Target != o.Account || o.Sender != o.Account {
 			return 0, channel.ErrUnavailable
 		}
 	}
@@ -58,9 +81,18 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 		memberErr = err
 		return err == nil && live == m
 	}
+	d, rev, err := readRules(ctx, q, o.Project, o.Provider)
+	if err != nil {
+		return 0, err
+	}
+	// The original sender identifies the destination. It does not grant
+	// Run as authority to the editor requesting an explicit reply.
+	if a.IsOriginalReply() {
+		return rev, d.Evaluate(a, verify)
+	}
 	if o.Provider == "email" && ref == "channel_mailboxes" {
 		if !channel.ValidAddress(a.Target) || o.Sender != "" && (!o.EmailVerified && o.Principal != models.BootstrapUserID || !verify("inbound.sender", channel.Member{ID: o.Sender})) {
-			return 0, channel.ErrUnavailable
+			return 0, denied(memberErr)
 		}
 	} else if ref == "channel_bots" && o.Sender != "" {
 		if o.Principal == "" {
@@ -69,12 +101,10 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 	} else if o.Sender != "" && o.Provider != "webhook" && !verify("inbound.sender", channel.Member{ID: o.Sender, RunAs: o.Principal}) {
 		return 0, denied(memberErr)
 	}
-	if o.Provider == "x" && o.Sender != "" && !validXSender(ctx, q, o, o.Sender, o.Principal) {
-		return 0, channel.ErrUnavailable
-	}
-	d, rev, err := readRules(ctx, q, o.Project, o.Provider)
-	if err != nil {
-		return 0, err
+	if o.Provider == "x" && o.Sender != "" {
+		if valid, err := lookupXSender(ctx, q, o, o.Sender, o.Principal); err != nil || !valid {
+			return 0, denied(err)
+		}
 	}
 	if o.Provider == "email" && o.EmailVerified && o.Sender != "" && d.EmailActor(o.ConnectionID, o.Sender) != o.Principal {
 		return 0, channel.ErrEmailSenderDenied
@@ -86,7 +116,7 @@ func checkChannelAction(ctx context.Context, q sqlExecutor, a channel.Action) (i
 		}
 	}
 	decision := d.Evaluate(a, verify)
-	if botIngest && memberErr != nil {
+	if ingest && memberErr != nil {
 		return rev, denied(memberErr)
 	}
 	return rev, decision
@@ -140,7 +170,7 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 	if a.Origin.Provider == "email" && a.Origin.Sender != "" && !s.emailAuthOff && !a.Origin.EmailVerified {
 		return channel.ErrUnavailable
 	}
-	if channel.IsBot(a.Origin.Provider) && a.Origin.Assignment != 0 && a.Origin.Sender != "" && managedBotOrigin(ctx, s.db, a.Origin) {
+	if !a.IsOriginalReply() && channel.IsBot(a.Origin.Provider) && a.Origin.Assignment != 0 && a.Origin.Sender != "" && managedBotOrigin(ctx, s.db, a.Origin) {
 		if _, err := s.BotActor(ctx, a.Origin); err != nil {
 			if a.Operation == "ingest" {
 				return err
@@ -184,6 +214,10 @@ func (s *ChannelStore) Authorize(ctx context.Context, a channel.Action) error {
 		var media attachment.Prepared
 		reviewID := persistence.ChannelReview(ctx)
 		if a.ReviewedMedia != nil && (reviewID == "" || len(a.Media) != 1 || attachment.ReviewDigest(a.ReviewedMedia) != a.Media[0]) {
+			return channel.ErrUnavailable
+		}
+		// A new approval for the full message would replay its delivered prefix.
+		if a.Progress.NextPart > 0 && decision == channel.ErrReview && reviewID == "" {
 			return channel.ErrUnavailable
 		}
 		if decision == channel.ErrReview && o.Provider == "x" && a.Operation == "media" && reviewID == "" {
@@ -331,11 +365,15 @@ func (s *ChannelStore) FinishReview(ctx context.Context, id string, result chann
 	state := "unknown"
 	if result.OK {
 		state = "sent"
-	} else if result.MessageID == "" && (result.Blocked || result.SafeToRetry) {
+	} else if result.MessageID == "" && (result.Blocked || result.SafeToRetry || result.RejectedBy != "") {
 		state = "blocked"
 	}
 	message := "Channel delivery outcome: " + state
-	if len(result.Thread) > 0 {
+	if rejection := result.RejectionMessage(); rejection != "" {
+		message = rejection
+	} else if result.NextPart > 0 {
+		message = result.Progress().Report(state, result.RetryAfter > 0)
+	} else if len(result.Thread) > 0 {
 		state, message = result.ThreadReport()
 	} else if result.MediaUploadFailed {
 		message = channel.MediaUploadFailureMessage

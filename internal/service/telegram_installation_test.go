@@ -93,7 +93,9 @@ func TestTelegramInstallationsVerifyRotateAndReply(t *testing.T) {
 	require.NoError(t, err)
 	b, err := proto.NewInstallation(ctx, second)
 	require.NoError(t, err)
-	scope, account, err := a.VerifyInstallation(ctx)
+	var profile channel.IdentityProfile
+	scope, account, err := a.VerifyInstallation(channel.WithIdentityProfile(ctx, &profile))
+	require.Equal(t, "same", profile.Username)
 	require.NoError(t, err)
 	require.Equal(t, "telegram", scope)
 	require.Equal(t, "41", account)
@@ -233,7 +235,7 @@ func TestTelegramInstallationNativeMembersAndAttachments(t *testing.T) {
 			if r.Form.Get("chat_id") == "71" {
 				return telegramTestResponse(`{"ok":true,"result":{"id":71,"type":"private"}}`), nil
 			}
-			return telegramTestResponse(`{"ok":true,"result":{"id":-900,"type":"supergroup","is_forum":true}}`), nil
+			return telegramTestResponse(`{"ok":true,"result":{"id":-900,"type":"supergroup","title":"Engineering Team","is_forum":true}}`), nil
 		case "getChatMember":
 			return telegramTestResponse(`{"ok":true,"result":{"user":{"id":41},"status":"member"}}`), nil
 		case "getFile":
@@ -253,7 +255,9 @@ func TestTelegramInstallationNativeMembersAndAttachments(t *testing.T) {
 		require.Error(t, a.ValidateMember(ctx, field, "72"))
 	}
 	for _, field := range []string{"inbound.chat", "outbound.chat"} {
-		require.NoError(t, a.ValidateMember(ctx, field, "-900:7"))
+		var profile channel.IdentityProfile
+		require.NoError(t, a.ValidateMember(channel.WithIdentityProfile(ctx, &profile), field, "-900:7"))
+		require.Equal(t, "Engineering Team", profile.DisplayName)
 		require.Error(t, b.ValidateMember(ctx, field, "-900:7"))
 	}
 	for _, id := range []string{"@same", "71", "0", "+71", "-0900", "-900:0", "-900:07", "-900:", "-900:1:2"} {
@@ -399,6 +403,9 @@ func TestTelegramInstallationRateLimitAndPartialWrite(t *testing.T) {
 		if method == "sendRichMessage" {
 			return telegramTestResponse(`{"ok":false,"error_code":404}`), nil
 		}
+		if strings.HasPrefix(r.Form.Get("text"), "y") {
+			return botLimitedResponse("", ""), nil
+		}
 		if len(r.Form.Get("text")) == maxMessageLength {
 			return telegramTestResponse(`{"ok":true,"result":{"message_id":9}}`), nil
 		}
@@ -415,6 +422,23 @@ func TestTelegramInstallationRateLimitAndPartialWrite(t *testing.T) {
 	require.False(t, errors.As(err, &retry))
 	require.NotErrorIs(t, err, channel.ErrUnavailable)
 	require.Equal(t, []string{"sendRichMessage", "sendMessage", "sendRichMessage", "sendMessage", "sendMessage"}, methods)
+
+	// A 429 on the first chunk is safe to retry, but never replay an accepted chunk.
+	methods = nil
+	a.Body = strings.Repeat("y", maxMessageLength+1)
+	require.ErrorIs(t, svc.DeliverInstallation(ctx, a), channel.RetryAfter{Delay: time.Minute})
+	require.Equal(t, []string{"sendRichMessage", "sendMessage"}, methods)
+	a.Body = strings.Repeat("x", maxMessageLength) + "y"
+	err = svc.DeliverInstallation(ctx, a)
+	require.Error(t, err)
+	require.False(t, errors.As(err, &retry))
+	require.Equal(t, []string{"sendRichMessage", "sendMessage", "sendRichMessage", "sendMessage", "sendMessage"}, methods)
+
+	// A discarded whitespace chunk cannot have reached the chat.
+	methods = nil
+	a.Body = strings.Repeat(" ", maxMessageLength) + "\nshort"
+	require.ErrorIs(t, svc.DeliverInstallation(ctx, a), channel.RetryAfter{Delay: 30 * time.Second})
+	require.Equal(t, []string{"sendRichMessage", "sendMessage"}, methods)
 }
 
 type telegramMissingModel struct{ persistence.LLMConfigStore }

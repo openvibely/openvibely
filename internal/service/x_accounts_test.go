@@ -376,6 +376,7 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	} {
 		result := replyRouter.Send(ctx, p.ID, SendMessageRequest{Target: "x:reply:" + tc.post, Message: tc.text})
 		require.Equal(t, tc.want, result.Error)
+		require.Equal(t, "x:reply:"+tc.post, result.Target)
 		sends, err := env.Fixtures.ChannelMessageSends(ctx, p.ID)
 		require.NoError(t, err)
 		var matches []models.ChannelMessageSend
@@ -455,7 +456,9 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.NoError(t, router.RunDeliveryPass(ctx))
 	deliveryState(queuedPost.DeliveryID, "sent")
 	require.Contains(t, api.Writes, "11:scheduled")
-	require.True(t, send(first, "original").OK)
+	publicPost := send(first, "original")
+	require.True(t, publicPost.OK)
+	require.Equal(t, "x:me", publicPost.Target)
 	require.True(t, send(second, "original").OK)
 	unknown := scheduled("uncertain")
 	require.False(t, unknown.Queued)
@@ -469,7 +472,10 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.True(t, send(second, " UNCERTAIN ").OK)
 	req := SendMessageRequest{Target: "x:me", ConnectionID: first, Message: "rejected", OperationID: "retry-1"}
 	rejectNext.Store(true)
-	require.False(t, router.Send(ctx, p.ID, req).OK)
+	postRejection := router.Send(ctx, p.ID, req)
+	require.False(t, postRejection.OK || postRejection.Queued)
+	require.True(t, postRejection.SafeToRetry)
+	require.Equal(t, "Message rejected by X.", postRejection.Error)
 	require.True(t, router.Send(ctx, p.ID, req).OK)
 	require.True(t, router.Send(ctx, p.ID, req).OK)
 	require.Len(t, api.Writes, 10)
@@ -549,6 +555,10 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	require.Equal(t, []string{"11:lost media post response"}, api.Writes[beforeUpload+1:])
 
 	thanks := channel.Action{Origin: a, Kind: "account", Operation: "reply", Target: a.Conversation, Thread: a.Parent, Body: "Thanks"}
+	rejectNext.Store(true)
+	require.True(t, router.sendBound(ctx, thanks, nil).PendingReview)
+	approveWithMessage("Message rejected by X.")
+	require.False(t, rejectNext.Load())
 	losePostResponse.Store(true)
 	require.True(t, router.sendBound(ctx, thanks, nil).PendingReview)
 	approveWithMessage("Channel delivery outcome: unknown")
@@ -569,11 +579,23 @@ func TestXAccountsDurableRouting(t *testing.T) {
 	approve()
 	dm := SendMessageRequest{ConnectionID: first, Target: "x:user:77", Message: strings.Repeat("界", 10_000)}
 	require.Contains(t, send(first, strings.Repeat("a", 281)).Error, "280 weighted characters")
-	require.Equal(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, dm).Error)
+	firstDM := router.Send(ctx, p.ID, dm)
+	require.Equal(t, channel.ErrReview.Error(), firstDM.Error)
+	require.Equal(t, dm.Target, firstDM.Target)
+	require.Equal(t, first, firstDM.ConnectionID)
+	approve()
+	followUp := router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: firstDM.ConnectionID, Target: firstDM.Target, Message: "follow-up"})
+	require.Equal(t, channel.ErrReview.Error(), followUp.Error)
+	require.Equal(t, dm.Target, followUp.Target)
 	approve()
 	dm.Message += "!"
 	require.Contains(t, router.Send(ctx, p.ID, dm).Error, "10,000 characters")
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "timeline"}).OK)
+	quote, err := json.Marshal(XAction{Connection: first, Operation: "quote", Text: "quote", Post: "101", User: "77"})
+	require.NoError(t, err)
+	rejectNext.Store(true)
+	_, err = ExecuteXTool(ctx, router, p.ID, "x_post_action", quote)
+	require.EqualError(t, err, "Message rejected by X.")
 	require.True(t, router.XAction(ctx, p.ID, XAction{Connection: first, Operation: "quote", Text: "quote", Post: "101", User: "77"}).OK)
 	require.NotEqual(t, channel.ErrReview.Error(), router.Send(ctx, p.ID, SendMessageRequest{ConnectionID: first, Target: "x:user:88", Message: "no opt-in"}).Error)
 	setSendMode := func(mode string) {
@@ -1755,7 +1777,8 @@ func (x xDelayedProject) XCheck(ctx context.Context, a channel.Action) error {
 	return x.XStore.XCheck(ctx, a)
 }
 
-func TestXSharedMention(t *testing.T) {
+func setupSharedXMention(t *testing.T) (context.Context, *xRuntime, persistence.XGrant, channel.Origin, *models.Project) {
+	t.Helper()
 	ctx, r, _, g := setupXPoll(t)
 	db := r.db
 	o, err := db.Inbound(ctx, g.C.ID, "99", g.C.Account)
@@ -1768,6 +1791,74 @@ func TestXSharedMention(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.RecordMember(ctx, ob, "inbound.sender", channel.Member{ID: "77", RunAs: models.BootstrapUserID}, false))
 	nativePolicy(t, ctx, db, dest.ID, "x", nativeMode("inbound.account", "all"), nativeMode("inbound.sender", "all"))
+	return ctx, r, g, o, dest
+}
+
+func TestXEditorMentionCreatesAutoPRTask(t *testing.T) {
+	env := teststores.New(t)
+	owner, base, _, _, project, _ := setupXServiceTestWithStores(t, env)
+	editor := discordTestMember(t, env, "x-editor")
+	require.NoError(t, env.ProjectAccess.SetMember(owner, models.BootstrapUserID, project.ID, editor, "editor"))
+	ctx, r, _, _ := setupXReceiver(t, env, base, project.ID, editor)
+	r.lease = "poll"
+	base.taskSvc = NewTaskService(env.Tasks, nil, nil)
+	base.channelMessageRouter.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
+	store := r.db.(projectChannels)
+	rows, err := store.ProjectChannels(ctx, project.ID, nil, true)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	upstream := "https://github.com/maintainer/original"
+	rows[0].Routes = []models.ChannelRule{{Destination: "task", Auto: models.GitCreatePR, Branch: "develop", Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog, AutoPRTargetURL: &upstream}}}
+	_, err = store.ProjectChannels(ctx, project.ID, rows, true)
+	require.NoError(t, err)
+	require.NoError(t, r.stageMention(ctx, xActivity{Payload: XTweet{ID: "110", AuthorID: "77", Text: "Fix the bug"}}))
+	require.NoError(t, r.processNextMention(ctx))
+	created, err := env.Tasks.ListByProject(ctx, project.ID, "")
+	require.NoError(t, err)
+	require.Len(t, created, 1)
+	require.Equal(t, models.GitCreatePR, created[0].GitAutoAction)
+	require.Equal(t, "develop", created[0].MergeTargetBranch)
+	require.Equal(t, &upstream, created[0].AutoPRTargetURL)
+	user, err := env.RunIdentities.TaskUser(ctx, created[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, editor, user)
+}
+
+func TestXSharedMentionTaskRejection(t *testing.T) {
+	ctx, r, g, o, dest := setupSharedXMention(t)
+	r.lease = "poll"
+	r.base.taskSvc = NewTaskService(r.base.taskRepo, nil, nil)
+	setTestMessageRule(t, ctx, r.db, o.Project, g.C.ID, "task")
+	// An assigned agent disappears after a route was configured in project B.
+	store := r.db.(projectChannels)
+	rows, err := store.ProjectChannels(ctx, dest.ID, nil, true)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	rows[0].Routes = []models.ChannelRule{{Destination: "task", Agent: "removed-agent", Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}}}
+	_, err = store.ProjectChannels(ctx, dest.ID, rows, true)
+	require.NoError(t, err)
+	deliver := func(id string) {
+		require.NoError(t, r.stageMention(ctx, xActivity{Payload: XTweet{ID: id, AuthorID: "77", Text: "message " + id}}))
+		require.NoError(t, r.processNextMention(ctx))
+		m, err := r.db.XNextMention(ctx, g.C.ID, r.lease)
+		require.NoError(t, err)
+		require.Zero(t, m.Seq)
+	}
+	deliver("110")
+	setTestMessageRule(t, ctx, r.db, dest.ID, g.C.ID, "task")
+	deliver("111")
+	first, err := r.base.taskRepo.ListByProject(ctx, o.Project, "")
+	require.NoError(t, err)
+	require.Len(t, first, 2)
+	second, err := r.base.taskRepo.ListByProject(ctx, dest.ID, "")
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	require.Equal(t, "Handle message 111", second[0].Prompt)
+}
+
+func TestXSharedMention(t *testing.T) {
+	ctx, r, g, o, dest := setupSharedXMention(t)
+	db := r.db
 	require.NoError(t, r.base.llmConfigRepo.Create(ctx, &models.LLMConfig{Name: "X", Provider: models.ProviderTest, Model: "test", IsDefault: true}))
 	r.base.channelChatRunner = func(context.Context, ChannelChatRunRequest) {}
 	r.lease = "poll"

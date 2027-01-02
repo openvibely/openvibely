@@ -232,7 +232,20 @@ func (s *AlertService) CountUnread(ctx context.Context, projectID string) (int, 
 	return s.alertRepo.CountUnread(ctx, projectID)
 }
 
+func (s *AlertService) notifyOrganizationReceipt(ctx context.Context) {
+	if p, ok := models.PrincipalFromContext(ctx); ok && s.broadcaster != nil && p.UserID != "" {
+		s.broadcaster.PublishOrganizationAlertsChanged(p.OrgID, p.UserID)
+	}
+}
+
 func (s *AlertService) MarkRead(ctx context.Context, projectID, id string) error {
+	if strings.HasPrefix(id, "org-") {
+		if err := s.alertRepo.MarkRead(ctx, projectID, id); err != nil {
+			return err
+		}
+		s.notifyOrganizationReceipt(ctx)
+		return nil
+	}
 	owners, err := s.alertChangeOwners(ctx, projectID, []string{id})
 	if err != nil {
 		return err
@@ -271,6 +284,7 @@ func (s *AlertService) MarkAllRead(ctx context.Context, projectID string) error 
 	if err := s.alertRepo.MarkAllRead(ctx, projectID); err != nil {
 		return err
 	}
+	s.notifyOrganizationReceipt(ctx)
 	for _, owner := range owners {
 		s.publishProjectAlert(owner, "")
 	}
@@ -409,6 +423,20 @@ func (s *AlertService) createOperationalAlert(ctx context.Context, a *models.Ale
 		s.broadcaster.Publish(events.TaskEvent{Type: events.AlertCreated, ProjectID: a.ProjectID, AlertID: a.ID, AlertSource: source, AlertTitle: a.Title, AlertSeverity: string(a.Severity), AlertURL: link})
 	}
 	return nil
+}
+
+func (s *AlertService) clearOperationalAlert(ctx context.Context, project, key, source string) error {
+	a, err := s.alertRepo.GetByIdempotencyKey(ctx, project, key)
+	if errors.Is(err, persistence.ErrAlertNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if a == nil || a.Source != source {
+		return nil
+	}
+	return s.Delete(ctx, project, a.ID)
 }
 
 // Capture owners before deletion so individual project subscribers also refresh.

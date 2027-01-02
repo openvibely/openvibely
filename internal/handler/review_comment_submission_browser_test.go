@@ -12,7 +12,7 @@ import (
 )
 
 // Exercise the real Changes editor, persistence, live feed and review submission.
-func TestLiveWebSocketBrowserReviewCommentSubmission(t *testing.T) {
+func TestBrowserFunctional_LiveWebSocketBrowserReviewCommentSubmission(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

@@ -15,6 +15,7 @@ type Health struct {
 	Generation             uint64
 	LastSuccess, NextRetry time.Time
 	Retries                int
+	RateLimited            bool
 }
 type Manager struct {
 	mu         sync.Mutex
@@ -27,6 +28,8 @@ type Manager struct {
 	backoff    time.Duration
 	limits     map[string]Limit
 	deliveries chan struct{}
+
+	onAuthentication func(ctx context.Context, c Connection, failed bool)
 }
 type slot struct {
 	conn       Connection
@@ -38,6 +41,12 @@ type slot struct {
 	attemptCtx context.Context
 	inflight   sync.WaitGroup
 	lease      string
+
+	// A rename updates future alerts without mutating the running connection.
+	displayName string
+
+	// A bot may still receive events while its provider is throttling sends.
+	sendLimitedUntil time.Time
 }
 type Generation struct {
 	manager *Manager
@@ -52,19 +61,32 @@ func (g Generation) Pulse() bool { return g.PulseWithWarning("") }
 func (g Generation) PulseWithWarning(warning string) bool {
 	m, s := g.manager, g.slot
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.slots[s.conn.ID] != s || s.ctx.Err() != nil || s.health.Generation != g.attempt || s.runtime == nil || s.attemptCtx.Err() != nil {
+		m.mu.Unlock()
 		return false
 	}
+	first, notify := s.health.State != "ready", m.onAuthentication
 	s.health.State = "ready"
 	s.health.Warning = warning
 	s.health.LastSuccess = time.Now()
 	// Opening alone does not prove the listener can process events.
 	s.health.Retries = 0
+	m.mu.Unlock()
+	if first && notify != nil {
+		notify(s.ctx, s.conn, false)
+	}
 	return true
 }
 func NewManager(limit int, owner Ownership) *Manager {
 	return &Manager{limits: map[string]Limit{}, deliveries: make(chan struct{}, max(1, limit)), pool: make(chan struct{}, max(1, limit)), owner: owner, slots: map[string]*slot{}, factories: map[string]Factory{}, backoff: time.Second}
+}
+
+// SetAuthenticationHandler reports credential rejection and the first ready
+// signal of each attempt. Callbacks run outside the manager lock.
+func (m *Manager) SetAuthenticationHandler(handler func(context.Context, Connection, bool)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onAuthentication = handler
 }
 
 // Limit applies shared provider/app budgets and independent account windows.
@@ -111,7 +133,13 @@ func (m *Manager) Status(id string, stall time.Duration) Health {
 	h := s.health
 	if s.ctx.Err() != nil {
 		h.State = "stopped"
-	} else if h.State == "ready" && stall > 0 && time.Since(h.LastSuccess) > stall {
+		h.RateLimited = false
+		return h
+	}
+	if time.Now().Before(s.sendLimitedUntil) {
+		h.RateLimited = true
+	}
+	if h.State == "ready" && stall > 0 && time.Since(h.LastSuccess) > stall {
 		h.State = "stalled"
 	}
 	return h
@@ -175,20 +203,53 @@ func (m *Manager) Reconnect(id string) error {
 	if m.closed || s == nil || !s.conn.Enabled || s.ctx.Err() != nil {
 		return ErrUnavailable
 	}
-	m.start(s.conn, true)
+	m.reconnectLocked(s)
 	return nil
 }
+
+// ReconnectFailed resumes an unchanged connection only if its listener has
+// stopped retrying. Check the revision and health together so a concurrent
+// save cannot restart a newer listener or interrupt a scheduled retry.
+func (m *Manager) ReconnectFailed(c Connection) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.slots[c.ID]
+	if m.closed || !c.Enabled || s == nil || !s.conn.Enabled || s.ctx.Err() != nil || s.conn.Revision != c.Revision {
+		return
+	}
+	// A listener with a scheduled retry is in backoff. An outbound limit
+	// is independent and must not prevent recovery of a stopped listener.
+	switch s.health.State {
+	case "authentication_failed", "disconnected":
+		m.reconnectLocked(s)
+	}
+}
+
+func (m *Manager) reconnectLocked(s *slot) {
+	c := s.conn
+	c.DisplayName = s.displayName
+	m.start(c, true)
+	m.slots[c.ID].sendLimitedUntil = s.sendLimitedUntil
+}
+
 func (m *Manager) start(c Connection, force bool) {
 	var wait chan struct{}
 	if old := m.slots[c.ID]; old != nil {
-		if old.conn == c && !force && old.ctx.Err() == nil {
+		// Changing bot labels leaves the running listener and its lease intact.
+		previous := old.conn
+		previous.BotUsername = c.BotUsername
+		if c.CredentialRef == "channel_bots" {
+			previous.DisplayName = c.DisplayName
+		}
+		if previous == c && !force && old.ctx.Err() == nil {
+			old.displayName = c.DisplayName
 			return
 		}
 		old.stop()
 		wait = old.done
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &slot{conn: c, ctx: ctx, stop: cancel, done: make(chan struct{}), health: Health{State: "starting"}}
+	s := &slot{conn: c, displayName: c.DisplayName, ctx: ctx, stop: cancel, done: make(chan struct{}), health: Health{State: "starting"}}
 	m.slots[c.ID] = s
 	f := m.factories[c.Provider]
 	go func() {
@@ -269,6 +330,7 @@ func (m *Manager) loop(s *slot, f Factory) {
 		s.health.Generation = m.seq
 		s.health.State = "starting"
 		s.health.NextRetry = time.Time{}
+		s.health.RateLimited = false
 		m.mu.Unlock()
 		err := m.attempt(s, f)
 		if s.ctx.Err() != nil {
@@ -277,7 +339,13 @@ func (m *Manager) loop(s *slot, f Factory) {
 		m.mu.Lock()
 		if errors.Is(err, ErrAuthentication) {
 			s.health.State = "authentication_failed"
+			notify := m.onAuthentication
+			c := s.conn
+			c.DisplayName = s.displayName
 			m.mu.Unlock()
+			if notify != nil {
+				notify(s.ctx, c, true)
+			}
 			return
 		}
 		// Idle grant recovery can outlast the normal startup retry window.
@@ -290,6 +358,7 @@ func (m *Manager) loop(s *slot, f Factory) {
 		delay = base + time.Duration(randv2.Int64N(int64(base)))
 		var retry RetryAfter
 		if errors.As(err, &retry) {
+			s.health.RateLimited = IsBot(s.conn.Provider)
 			delay = max(delay, retry.Delay)
 		}
 		s.health.Retries++
@@ -348,7 +417,11 @@ func (m *Manager) attempt(s *slot, f Factory) error {
 		s.health.LastSuccess = time.Now()
 	}
 	g := Generation{m, s, token, s.health.Generation}
+	notify := m.onAuthentication
 	m.mu.Unlock()
+	if !waitForPulse && notify != nil {
+		notify(s.ctx, s.conn, false)
+	}
 	err = r.Run(ctx, g)
 	cancel()
 	m.mu.Lock()
@@ -375,6 +448,14 @@ func (m *Manager) Send(ctx context.Context, a Action, authorize Policy) Result {
 	return m.prepareDelivery(ctx, a, authorize, nil)
 }
 
+func discordLookupFailure(err error) Result {
+	var retry RetryAfter
+	if errors.As(err, &retry) {
+		return Result{SafeToRetry: true, RetryAfter: retry.Delay}
+	}
+	return Result{Blocked: true}
+}
+
 func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Policy, lookupOnly *string) Result {
 	fail := Result{SafeToRetry: true}
 	o := a.Origin
@@ -393,7 +474,7 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 	m.mu.Unlock()
 	defer s.inflight.Done()
 	// Suppress disabled replies before policy evaluation can request a review.
-	if replies, ok := r.(interface{ AutomaticRepliesEnabled() bool }); ok && a.Operation == "reply" && !replies.AutomaticRepliesEnabled() {
+	if replies, ok := r.(interface{ AutomaticRepliesEnabled() bool }); ok && a.Operation == "reply" && !a.IsOriginalReply() && !replies.AutomaticRepliesEnabled() {
 		return Result{Blocked: true}
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -431,7 +512,10 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 			return Result{Blocked: true}
 		}
 		parent, err := resolver.DiscordThreadParent(ctx, thread)
-		if err != nil || parent != expectedParent {
+		if err != nil {
+			return m.trackSendLimit(s, discordLookupFailure(err))
+		}
+		if parent != expectedParent {
 			return Result{Blocked: true}
 		}
 	} else if o.Provider == "discord" && a.Kind == "channel" {
@@ -441,7 +525,7 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 		}
 		recipient, err := resolver.DiscordDMRecipient(ctx, a.Target)
 		if err != nil {
-			return Result{Blocked: true}
+			return m.trackSendLimit(s, discordLookupFailure(err))
 		}
 		if recipient != "" {
 			// Replies and acknowledgements must match their immutable origin.
@@ -464,7 +548,21 @@ func (m *Manager) prepareDelivery(ctx context.Context, a Action, authorize Polic
 	if attempt.Err() != nil || ctx.Err() != nil {
 		return fail
 	}
-	return r.Send(ctx, a)
+	return m.trackSendLimit(s, r.Send(ctx, a))
+}
+
+// Destination checks and sends can both be rate limited. This timestamp is
+// display only. X tracks limits per endpoint separately.
+func (m *Manager) trackSendLimit(s *slot, result Result) Result {
+	if result.RetryAfter > 0 && IsBot(s.conn.Provider) {
+		until := time.Now().Add(result.RetryAfter)
+		m.mu.Lock()
+		if until.After(s.sendLimitedUntil) {
+			s.sendLimitedUntil = until
+		}
+		m.mu.Unlock()
+	}
+	return result
 }
 func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()

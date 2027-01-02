@@ -2,7 +2,10 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"time"
@@ -14,6 +17,18 @@ import (
 
 func xAdmin(ctx context.Context, q sqlExecutor, project, id string) (string, error) {
 	org := activeOrg(ctx)
+	if project == models.AllProjectsID {
+		if err := authorizeChannelOwner(ctx, q, "organization", org, ""); err != nil {
+			return "", err
+		}
+		if id != "" {
+			var valid bool
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_connections WHERE id=? AND provider='x' AND owner_kind='organization' AND owner_id=? AND org_id=? AND credential_ref='x_grants' AND NOT legacy)`, id, org, org).Scan(&valid); err != nil || !valid {
+				return "", channel.ErrUnavailable
+			}
+		}
+		return org, nil
+	}
 	if project == "" || authorizeChannelOwner(ctx, q, "organization", org, project) != nil {
 		return "", persistence.ErrProjectDenied
 	}
@@ -105,6 +120,36 @@ func (s *ChannelStore) XRotateApp(ctx context.Context, project string, g persist
 	})
 }
 
+// XProjectStatus loads the grant fields needed for connection health without
+// retrieving app credentials or tokens. Management still requires XAdmin.
+func (s *ChannelStore) XProjectStatus(ctx context.Context, project string) ([]persistence.XGrant, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.id,c.scope,c.account,c.display_name,c.enabled,c.revision,c.config,
+ g.problem,a.cap,g.cap,g.estimate,
+ coalesce((SELECT sum(amount) FROM x_cost WHERE connection=c.id AND at>unixepoch()-86400),0),
+ coalesce((SELECT sum(amount) FROM x_cost WHERE client=a.client AND at>unixepoch()-86400),0)
+ FROM channel_assignments p JOIN channel_connections c ON c.id=p.connection_id
+ JOIN project_organizations o ON o.project_id=p.project_id AND o.org_id=c.org_id
+ JOIN x_grants g ON g.connection=c.id AND g.client=c.scope
+ JOIN x_apps a ON a.client=g.client AND a.owner=c.owner_id
+ WHERE `+analyticsProjectPredicate(ctx, "p.project_id", project)+` AND p.active=1
+ AND c.provider='x' AND c.legacy=0 AND c.credential_ref='x_grants' AND c.owner_kind='organization'
+ AND c.owner_id=o.org_id AND length(g.sealed)>0 AND g.problem<>'disconnected' ORDER BY c.id`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var grants []persistence.XGrant
+	for rows.Next() {
+		var g persistence.XGrant
+		c := &g.C
+		if err := rows.Scan(&c.ID, &c.Scope, &c.Account, &c.DisplayName, &c.Enabled, &c.Revision, &c.Config, &g.Problem, &g.AppCap, &g.Cap, &g.Estimate, &g.Used, &g.AppUsed); err != nil {
+			return nil, err
+		}
+		grants = append(grants, g)
+	}
+	return grants, rows.Err()
+}
+
 func (s *ChannelStore) XLoad(ctx context.Context, id string) (g persistence.XGrant, err error) {
 	c := &g.C
 	c.ID = id
@@ -116,6 +161,9 @@ func (s *ChannelStore) XLoad(ctx context.Context, id string) (g persistence.XGra
 	return
 }
 func applyXProjectSettings(ctx context.Context, q sqlExecutor, files *staleFiles, project, id string, settings *persistence.XSettings) error {
+	if project == models.AllProjectsID && (len(settings.Assignments) > 0 || len(settings.AddAuthors) > 0 || len(settings.RemoveAuthors) > 0) {
+		return channel.ErrInvalidPolicy
+	}
 	seen := map[string]bool{}
 	for _, a := range settings.Assignments {
 		if seen[a.Project] || a.Project == "" || (!a.Active && (a.Project == project || a.Default || a.Revision == 0)) || (a.Project != project && a.Default) {
@@ -200,22 +248,23 @@ func (s *ChannelStore) XCommit(ctx context.Context, project string, g persistenc
 			if err = channelChange(q.ExecContext(ctx, `INSERT INTO channel_connections(org_id,id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled) VALUES(?,?,'x',?,?,'organization',?,'x_grants',?,?,1)`, org, c.ID, c.Scope, c.Account, org, c.Config, c.DisplayName)); err != nil {
 				return err
 			}
-			if err = assignChannel(ctx, q, files, project, c.ID, true, def, 0); err != nil {
-				return err
+			if project != models.AllProjectsID {
+				if err = assignChannel(ctx, q, files, project, c.ID, true, def, 0); err != nil {
+					return err
+				}
+			} else if def || migrate {
+				return channel.ErrInvalidPolicy
 			}
 			if migrate {
 				// Never retire a shared legacy listener from one project.
 				var shared bool
-				if err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id<>?1 UNION ALL SELECT 1 FROM channel_targets WHERE project_id<>?1 AND platform='x' AND connection_id IN ('','legacy:x'))`, project).Scan(&shared); err != nil || shared {
+				if err = q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM x_authorized_users WHERE project_id<>?1)`, project).Scan(&shared); err != nil || shared {
 					return channel.ErrConflict
 				}
 				if org != "default" {
 					return channel.ErrUnavailable
 				}
 				if err = channelChange(q.ExecContext(ctx, `INSERT INTO channel_runtime(connection_id,checkpoint) SELECT ?,coalesce((SELECT value FROM app_settings WHERE key='x_mentions_since_id'),'') FROM app_settings WHERE key='x_account_id' AND value=?`, c.ID, c.Account)); err != nil {
-					return err
-				}
-				if _, err = q.ExecContext(ctx, `UPDATE channel_targets SET connection_id=? WHERE platform='x' AND project_id=? AND connection_id IN ('','legacy:x') AND target_id='me' AND NOT EXISTS(SELECT 1 FROM channel_connections WHERE id='legacy:x' AND account<>?)`, c.ID, project, c.Account); err != nil {
 					return err
 				}
 				if _, err = q.ExecContext(ctx, `INSERT OR IGNORE INTO channel_receipts SELECT ?1,'mention',r.tweet_id,r.project_id,r.task_id FROM x_inbound_receipts r JOIN x_task_context t ON t.task_id=r.task_id WHERE t.account_id=?2 AND r.project_id=?3 AND r.status='completed' AND r.tweet_id=t.reply_to_tweet_id`, c.ID, c.Account, project); err != nil {
@@ -270,6 +319,45 @@ func preserveXVerification(ctx context.Context, q sqlExecutor, id string, rev in
    OR (field='inbound.sender' AND EXISTS (SELECT 1 FROM x_authorized_users u
      WHERE u.project_id=v.project_id AND u.x_user_id=v.native_id AND u.application_user_id=v.run_as AND u.verified_by<>'')))`, id, rev)
 	return err
+}
+
+// A disconnect affects every assigned project. Track the assignment set separately
+// from the runtime revision so project edits don't restart the listener.
+func xAssignmentSetRevision(ctx context.Context, q sqlExecutor, id string) (string, error) {
+	var assignments string
+	if err := q.QueryRowContext(ctx, `SELECT json_group_array(json_array(project_id,active,revision) ORDER BY project_id)
+ FROM channel_assignments WHERE connection_id=?`, id).Scan(&assignments); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(assignments))), nil
+}
+
+func (s *ChannelStore) XAssignmentSetRevision(ctx context.Context, id string) (string, error) {
+	return xAssignmentSetRevision(ctx, s.db, id)
+}
+
+func (s *ChannelStore) XDisconnect(ctx context.Context, d persistence.XDisconnect) error {
+	return s.withReviewTx(ctx, func(q sqlExecutor, files *staleFiles) error {
+		return disconnectX(ctx, q, files, d)
+	})
+}
+
+func disconnectX(ctx context.Context, q sqlExecutor, files *staleFiles, d persistence.XDisconnect) error {
+	if _, err := xAdmin(ctx, q, d.Project, d.Connection); err != nil {
+		return err
+	}
+	assignments, err := xAssignmentSetRevision(ctx, q, d.Connection)
+	if err != nil {
+		return err
+	}
+	if assignments != d.AssignmentSetRevision {
+		return channel.ErrConflict
+	}
+	var version int64
+	if err := q.QueryRowContext(ctx, `SELECT version FROM x_grants WHERE connection=?`, d.Connection).Scan(&version); err != nil || version != d.Version {
+		return channel.ErrConflict
+	}
+	return switchX(ctx, q, files, d.Connection, d.Revision, "disconnect")
 }
 
 func (s *ChannelStore) XSwitch(ctx context.Context, project, id string, rev int64, op string) error {
@@ -338,6 +426,41 @@ func (s *ChannelStore) XLimit(ctx context.Context, client, account, endpoint str
  ON CONFLICT(client,account,endpoint) DO UPDATE SET until=max(until,excluded.until)`, client, account, endpoint, until))
 }
 
+// XHealth reads only the requested connections, without loading token material.
+func (s *ChannelStore) XHealth(ctx context.Context, ids []string) (map[string]persistence.XConnectionHealth, error) {
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT c.id, g.problem='reauthorize', coalesce(l.endpoint,'')
+ FROM channel_connections c JOIN x_grants g ON g.connection=c.id
+ LEFT JOIN x_rate_limits l ON l.client=g.client AND l.account IN ('',c.account) AND l.until>unixepoch()
+ WHERE c.id IN (SELECT value FROM json_each(?)) AND c.enabled AND c.provider='x' AND length(g.sealed)>0
+ AND c.org_id=`+readOrgSQL(ctx), string(data))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]persistence.XConnectionHealth)
+	for rows.Next() {
+		var id, endpoint string
+		var reconnect bool
+		if err := rows.Scan(&id, &reconnect, &endpoint); err != nil {
+			return nil, err
+		}
+		h := out[id]
+		h.Reconnect = reconnect
+		if endpoint != "" {
+			if h.Limited == nil {
+				h.Limited = make(map[string]bool)
+			}
+			h.Limited[endpoint] = true
+		}
+		out[id] = h
+	}
+	return out, rows.Err()
+}
+
 // Return the later reset when both the user and app have exhausted a bucket.
 func (s *ChannelStore) XLimits(ctx context.Context, client, account string) (map[string]int64, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT endpoint,max(until) FROM x_rate_limits WHERE client=? AND account IN ('',?) AND until>unixepoch() GROUP BY endpoint`, client, account)
@@ -355,23 +478,6 @@ func (s *ChannelStore) XLimits(ctx context.Context, client, account string) (map
 		limits[endpoint] = until
 	}
 	return limits, rows.Err()
-}
-
-func (s *ChannelStore) XAssignedProjects(ctx context.Context, id string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT project_id FROM channel_assignments WHERE connection_id=? AND active=1`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var projects []string
-	for rows.Next() {
-		var project string
-		if err := rows.Scan(&project); err != nil {
-			return nil, err
-		}
-		projects = append(projects, project)
-	}
-	return projects, rows.Err()
 }
 
 func (s *ChannelStore) XProblem(ctx context.Context, g persistence.XGrant, msg string) error {

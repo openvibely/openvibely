@@ -9,6 +9,7 @@ import (
 
 // ChannelsSettingsView contains all channel state rendered by the Channels settings page and fragment.
 type ChannelsSettingsView struct {
+	GlobalWebhooks         bool
 	ManageInbound          bool
 	Inbound                []channel.InboundSummary
 	ManagedBots            bool
@@ -20,56 +21,48 @@ type ChannelsSettingsView struct {
 	AuthorizedUsers        []models.TelegramAuthorizedUser
 	SlackAuthorizedUsers   []models.SlackAuthorizedUser
 	DiscordAuthorizedUsers []models.DiscordAuthorizedUser
-	XAuthorizedUsers       []models.XAuthorizedUser
-	XAuthorOptions         []models.Principal
 	XAccounts              []XAccountCard
 	CurrentProjectID       string
 	CurrentProjectName     string
 	// WebhookBaseURL overrides the browser origin for remote projects and native windows.
-	WebhookBaseURL             string
-	WebhookServerURLs          map[string]string
-	SendResponses              bool
-	RichMessagesV2             bool
-	GitHubStatus               service.GitHubConnectionStatus
-	GitHubAuthMode             string
-	GitHubAppID                string
-	GitHubAppSlug              string
-	GitHubPersonal             bool
-	GitHubRevision             string
-	GitHubAuthorName           string
-	GitHubAuthorEmail          string
-	GitHubAPIEndpoint          string
-	GitHubHasPrivateKey        bool
-	GitHubHasPAT               bool
-	SlackStatus                service.SlackConnectionStatus
-	SlackClientID              string
-	SlackClientSecret          string
-	SlackAppToken              string
-	SlackBotToken              string
-	SlackBotTokenMode          string
-	SlackHasClientID           bool
-	SlackHasClientSecret       bool
-	SlackHasAppToken           bool
-	SlackHasBotToken           bool
-	SlackSendResponses         bool
-	DiscordStatus              service.DiscordConnectionStatus
-	DiscordBotToken            string
-	DiscordSendResponses       bool
-	HasTelegramChannel         bool
-	HasGitHubChannel           bool
-	HasSlackChannel            bool
-	HasDiscordChannel          bool
-	HasXChannel                bool
-	Webhooks                   []models.WebhookEndpoint
-	WebhooksPageOffset         int
-	WebhooksSearch             string
-	ChannelTypeFilter          string
-	ConnectionStateFilter      string
-	WebhookEnabledFilter       string
-	Sort                       string
-	WebhooksHasMore            bool
-	ChannelTargets             []models.ChannelTarget
-	SendMessageExplicitTargets bool
+	WebhookBaseURL        string
+	WebhookServerURLs     map[string]string
+	SendResponses         bool
+	RichMessagesV2        bool
+	GitHubStatus          service.GitHubConnectionStatus
+	GitHubAuthMode        string
+	GitHubAppID           string
+	GitHubAppSlug         string
+	GitHubAPIEndpoint     string
+	GitHubHasPrivateKey   bool
+	GitHubHasPAT          bool
+	SlackStatus           service.SlackConnectionStatus
+	SlackClientID         string
+	SlackClientSecret     string
+	SlackAppToken         string
+	SlackBotToken         string
+	SlackBotTokenMode     string
+	SlackHasClientID      bool
+	SlackHasClientSecret  bool
+	SlackHasAppToken      bool
+	SlackHasBotToken      bool
+	SlackSendResponses    bool
+	DiscordStatus         service.DiscordConnectionStatus
+	DiscordBotToken       string
+	DiscordSendResponses  bool
+	HasTelegramChannel    bool
+	HasGitHubChannel      bool
+	HasSlackChannel       bool
+	HasDiscordChannel     bool
+	HasXChannel           bool
+	Webhooks              []models.WebhookEndpoint
+	WebhooksPageOffset    int
+	WebhooksSearch        string
+	ChannelTypeFilter     string
+	ConnectionStateFilter string
+	WebhookEnabledFilter  string
+	Sort                  string
+	WebhooksHasMore       bool
 }
 
 func (v ChannelsSettingsView) webhookProjectBase(projectID string) string {

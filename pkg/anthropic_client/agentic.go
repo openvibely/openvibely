@@ -28,6 +28,7 @@ import (
 	"github.com/openvibely/openvibely/internal/transcript"
 	"github.com/openvibely/openvibely/pkg/attachment"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 	"github.com/openvibely/openvibely/pkg/managedcontext"
 )
 
@@ -707,6 +708,8 @@ func (c *Client) SendAgentic(ctx context.Context, prompt string, opts *AgenticOp
 		messages = managedcontext.Ensure(ctx, messages, readContext, makeWireContext)
 		replay = attachmentcontext.SeedReplay(ctx, messages, replay, readContext, makeReplayContext)
 		messages = attachmentcontext.Ensure(ctx, messages, readContext, makeWireContext)
+		replay = channelcontext.SeedReplay(ctx, messages, replay, readContext, makeReplayContext)
+		messages = channelcontext.Ensure(ctx, messages, readContext, makeWireContext)
 		if len(replay) != beforeContext {
 			exchange.ReplaceTail(max(0, beforeContext-1), replay[max(0, beforeContext-1):]...)
 		}

@@ -19,7 +19,7 @@ import (
 // A data-only cache must finish its visible window before showing the transcript.
 // Checking the final scroll position alone misses the empty shell and height jumps
 // readers see during the frames preceding it.
-func TestTaskInitiallyHiddenFirstPaintInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskInitiallyHiddenFirstPaintInChrome(t *testing.T) {
 	testTaskFirstPaint(t, true)
 }
 

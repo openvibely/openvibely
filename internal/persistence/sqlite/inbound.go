@@ -91,7 +91,9 @@ func (s *ChannelStore) FailInbound(ctx context.Context, e channel.Event, now int
 
 func safeInboundReason(s string) string {
 	switch s {
-	case "model selection failed", "attachment download failed", "attachment deleted", "attachment too large", "attachment storage failed", "command handoff failed", "chat handoff failed", "original access revoked", "invalid original admission", "invalid payload", "handoff outcome unknown", "provider unavailable":
+	case "model selection failed", "attachment download failed", "attachment deleted", "attachment too large", "attachment storage failed", "command handoff failed", "chat handoff failed",
+		"access denied for the project or a configured resource", "invalid task settings", "task creation failed", "configured model is unavailable",
+		"original access revoked", "invalid original admission", "invalid payload", "handoff outcome unknown", "provider unavailable":
 		return s
 	default:
 		return "message processing failed"
@@ -198,7 +200,7 @@ func (s *ChannelStore) revokeInbound(ctx context.Context, q sqlExecutor, project
 	return nil
 }
 
-const revokeInboundSQL = `UPDATE channel_inbound_events SET status='failed',retryable=0,reason='original access revoked',claim='',lease='',updated=unixepoch(),version=version+1 WHERE project_id=? AND status IN ('pending','processing','failed') AND retryable`
+const revokeInboundSQL = `UPDATE channel_inbound_events SET status='failed',retryable=0,reason='original access revoked',claim='',lease='',updated=unixepoch(),version=version+1 WHERE status IN ('pending','processing','failed') AND retryable AND project_id=?`
 
 func revokeInboundIfDenied(ctx context.Context, q sqlExecutor, project, user string) error {
 	allowed, err := channelRoleAllows(ctx, q, project, user, false)

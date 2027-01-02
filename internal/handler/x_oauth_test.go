@@ -27,13 +27,19 @@ func TestXOAuthAccountsHTTP(t *testing.T) {
 		t.Run(origin, func(t *testing.T) { testXHTTP(t, origin, "GET /2/activity/stream") })
 	}
 }
+func TestBrowserFunctional_XPermissionSenderBrowser(t *testing.T) {
+	testXHTTP(t, "http://127.0.0.1:9111", "permissions browser")
+}
+func TestXOAuthInheritedSenderFailure(t *testing.T) {
+	testXHTTP(t, "http://127.0.0.1:9111", "sender verification")
+}
 func TestXSettingsAssignments(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "settings")
 }
 func TestXOAuthBrowserReloadFailure(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "reload failed")
 }
-func TestXOutboundTargetAccounts(t *testing.T) {
+func TestXExplicitAccountDelivery(t *testing.T) {
 	testXHTTP(t, "http://127.0.0.1:9111", "targets")
 }
 func TestXPostingOnlyReconnectHTTP(t *testing.T) {
@@ -60,13 +66,6 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	h, e, _, env := setupTestHandlerWithStores(t)
 	p := createProject(t, h, "Accounts")
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, Role: "owner", OrgID: models.DefaultOrgID})
-	// Seed the legacy target before connecting either account.
-	var legacyTargetID string
-	if failure == "targets" {
-		legacyTargetID = persistence.NewID()
-		old := models.ChannelTarget{ID: legacyTargetID, ProjectID: p.ID, Platform: "x", TargetKind: "account", TargetID: "me", Name: "news"}
-		require.NoError(t, env.ChannelTargets.ReplaceProjectTargets(ctx, p.ID, []models.ChannelTarget{old}))
-	}
 	db := env.ChannelConnections.(persistence.XStore)
 	m := channel.NewManager(3, db)
 	defer m.Shutdown(ctx)
@@ -89,8 +88,17 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}
 	var polls, refreshed, unsubscribed, revoked sync.Map
 	var rotated atomic.Bool
-	var newStreams atomic.Int32
+	var newStreams, handleLookups, idLookups atomic.Int32
 	api.Hook = func(req *http.Request) (int, string) {
+		switch req.URL.Path {
+		case "/2/users/by/username/jimbob":
+			handleLookups.Add(1)
+		case "/2/users/77":
+			idLookups.Add(1)
+		}
+		if failure == "sender verification" && req.URL.Path == "/2/users/77" && req.Header.Get("Authorization") == "Bearer access-22" {
+			return 404, `{}`
+		}
 		if req.URL.Path == "/2/media/upload/initialize" {
 			return 400, `{}`
 		}
@@ -159,7 +167,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		}
 		req := httptest.NewRequest(method, origin+"/channels/x/"+path, strings.NewReader(body)).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/json")
-		if (failure == "settings" || failure == "reload failed") && strings.HasPrefix(path, "oauth/callback") && status == 200 {
+		if (failure == "settings" || failure == "reload failed" || failure == "sender verification") && strings.HasPrefix(path, "oauth/callback") && status == 200 {
 			req.Header.Set("Accept", "text/html")
 		}
 		if cookie != nil {
@@ -181,6 +189,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	connect := func(id, existing string, scopes []string) {
 		t.Helper()
 		options := `"Intake":true`
+		if failure == "targets" && id == "11" {
+			options += `,"Responses":true,"WrittenApproval":true`
+		}
 		if failure == "revoked" {
 			options = `"Intake":false`
 		}
@@ -207,6 +218,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 			require.NoError(t, m.Shutdown(ctx))
 		}
 		callback := call(cb, "", cookie, 200)
+		if failure == "sender verification" && id == "22" {
+			require.Contains(t, callback.Body.String(), `"status":"sender_verification_failed"`)
+		}
 		if failure == "reload failed" {
 			accounts, err := h.xAccounts.List(ctx, p.ID)
 			require.NoError(t, err)
@@ -225,15 +239,102 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}
 	requested := []string{"tweet.write", "media"}
 	connect("11", "", requested)
-	if failure == "reload failed" {
+	if failure == "sender verification" {
+		changes := []channel.Changes{{Provider: "x"}}
+		rows, err := router.Permissions(ctx, p.ID, changes, false)
+		require.NoError(t, err)
+		changes[0].Version = rows[0].Version
+		changes[0].Edits = []channel.Edit{
+			{IDs: []string{""}, Field: "inbound.account", Op: "mode", Mode: "all"},
+			{IDs: []string{""}, Field: "inbound.sender", Op: "mode", Mode: "list"},
+			{IDs: []string{""}, Field: "inbound.sender", Op: "add", Members: []channel.Member{{ID: "77", RunAs: models.BootstrapUserID}}},
+		}
+		// An older connection can have a binding without a shared identity.
+		a := rows[0].Accounts[0]
+		proof := channel.BotProof{Connection: a.ID, Field: "inbound.sender", ID: "77", Revision: a.Revision}
+		_, err = env.ChannelConnections.Permissions(channel.WithBotProofs(ctx, map[channel.BotProof]bool{proof: true}), p.ID, changes, true)
+		require.NoError(t, err)
+		connect("22", "", requested)
+		accounts, err := h.xAccounts.List(ctx, p.ID)
+		require.NoError(t, err)
+		require.Len(t, accounts, 2)
+		for _, a := range accounts {
+			listening, err := db.XListening(ctx, a.Connection.ID)
+			require.NoError(t, err)
+			require.Equal(t, a.Connection.Account == "11", listening)
+		}
 		return
 	}
-	if failure == "targets" {
-		h.SetChannelTargetRepo(env.ChannelTargets)
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest("GET", "/channels/outbound-targets"+query, nil).WithContext(ctx)
-		require.NoError(t, h.handleOutboundTargetsFragment(e.NewContext(req, rec)))
-		require.Contains(t, rec.Body.String(), `selected>@user11</option>`)
+	if failure == "permissions browser" {
+		chrome := findChromeForBrowserTest(t)
+		if chrome == "" || testing.Short() {
+			t.Skip("requires Chrome")
+		}
+		access := service.NewProjectAccessService(env.ProjectAccess)
+		h.SetOrganizationService(service.NewOrganizationService(env.Organizations, "test"))
+		h.SetProjectAccessService(access)
+		router.SetProjectAuthorization(access, false)
+		actor, _ := models.PrincipalFromContext(ctx)
+		checkPermissionsBrowser(t, chrome, e, actor, p.ID, permissionBrowserCommon+`
+   const field=key=>Array.from(root.querySelectorAll('.cp-field')).find(f=>JSON.parse(f.dataset.fieldId)[2]===key);
+   const send=async()=>{
+    field('inbound.sender').click();
+    assert(!q('[aria-label="Run as for Allow all"]'),'shared user');
+    q('.cp-popup input').value='@jimbob';click('Add');
+    await wait(()=>q('[aria-label="Run as for 77"]'));
+    assert(!q('[aria-label="Run as for 77"]').value,'unexpected mapping');
+    pick('Run as for 77','local-owner');click('Access list');
+    await wait(()=>!q('[data-save]').hidden);
+   };
+   await send(); q('[data-cancel]').click();
+   await wait(()=>q('[data-save]').hidden);
+   await send(); click('Save changes');await wait(()=>q('[data-save]').hidden);
+   field('inbound.sender').click();assert(q('[aria-label="Run as for 77"]').value==='local-owner','lost mapping');click('Done');
+   for(const [key,id] of [['inbound.account','11'],['outbound.account','me'],['outbound.user','77'],['outbound.public','77']]){
+    if(key==='outbound.account')click('Outbound');
+    field(key).click(); const input=q('.cp-popup input');
+    if(key.endsWith('account'))assert(input.value===id && input.readOnly,'OAuth subject');
+    else input.value=key==='outbound.user'?'77':'@jimbob';
+    click('Add');await wait(()=>q('[aria-label="Remove '+id+'"]'));
+    click('Access list');await wait(()=>!q('[data-save]').hidden);
+    click('Save changes');await wait(()=>q('[data-save]').hidden);
+   }
+   click('Inbound');click('Defaults');field('inbound.sender').click();
+   q('.cp-popup input').value='@jimbob';click('Add');
+   await wait(()=>q('[aria-label="Run as for 77"]'));
+   click('Access list');await wait(()=>!q('[data-save]').hidden);
+   click('Save changes');await wait(()=>q('[data-save]').hidden);
+   field('inbound.sender').click();
+   assert(q('[aria-label="Run as for 77"]').value==='local-owner','default sender missing');
+   assert(!q('.cp-popup .text-warning'),'unused defaults marked unverified');
+   q('[aria-label="Remove 77"]').click();
+   q('.cp-popup input').value='@jimbob';click('Add');
+   await wait(()=>q('[aria-label="Run as for 77"]'));
+   assert(q('[aria-label="Run as for 77"]').value==='local-owner','refresh lost mapping');
+   click('Done');await wait(()=>!q('[data-save]').hidden);
+   click('Save changes');await wait(()=>q('[data-save]').hidden);
+   click('Accounts');assert(field('inbound.sender').getAttribute('aria-description').includes('List overridden'),'missing X sender override');
+   field('inbound.sender').click();click('Reset list to default (1)');await wait(()=>!q('[data-save]').hidden);
+   click('Save changes');await wait(()=>q('[data-save]').hidden);
+   field('inbound.sender').click();assert(q('[aria-label="Run as for 77"]').value==='local-owner','missing inherited sender');
+   pick('Run as for 77','');pick('Run as for 77','local-owner');click('Done');await wait(()=>!root.inert);
+   assert(q('[data-save]').hidden,'reverted X Run as staged an account override');
+  `)
+		require.EqualValues(t, 5, handleLookups.Load(), "each handle entry must resolve live, including after Cancel")
+		require.Zero(t, idLookups.Load(), "the verified ID must be reused on Save and across lists")
+		snap, err := db.Permissions(ctx, p.ID, []channel.Changes{{Provider: "x"}}, false)
+		require.NoError(t, err)
+		require.Len(t, snap[0].Defaults["inbound.sender"].Members, 1)
+		require.True(t, snap[0].Accounts[0].Values["inbound.sender"].InheritsList)
+		for _, key := range []string{"inbound.sender", "inbound.account", "outbound.account", "outbound.user", "outbound.public"} {
+			v := snap[0].Accounts[0].Values[key]
+			require.Equal(t, "list", v.Mode, key)
+			require.Len(t, v.Members, 1, key)
+		}
+		return
+	}
+	if failure == "reload failed" {
+		return
 	}
 	connect("22", "", requested)
 	_, errList := h.xAccounts.List(ctx, p.ID)
@@ -241,6 +342,11 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	var accounts []service.XStatus
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	require.Len(t, accounts, 2)
+	if failure == "all projects deletion" || failure == "all projects cleanup failure" {
+		failRevoke.Store(failure == "all projects cleanup failure")
+		checkAllProjectsChannelBulkDelete(t, h, e, env, p.ID, accounts, &revoked, failRevoke.Load())
+		return
+	}
 	if failure == "settings" {
 		other := createProject(t, h, "Assigned project")
 		// No accounts are assigned here yet. Only the organization app limit is shared.
@@ -269,14 +375,18 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		rec := httptest.NewRecorder()
 		require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
 		body := rec.Body.String()
-		_, authorHTML, found := strings.Cut(body, `data-x-authors`)
+		require.NotContains(t, body, "data-x-authors")
+		require.NotContains(t, body, "data-x-verify")
+		rec = httptest.NewRecorder()
+		require.NoError(t, h.channelPermissions(e.NewContext(httptest.NewRequest("GET", "/channels/permissions"+query, nil).WithContext(ctx), rec)))
+		_, authorHTML, found := strings.Cut(rec.Body.String(), `<template data-x-users>`)
 		require.True(t, found)
-		options, _, _ := strings.Cut(authorHTML, "</select>")
+		options, _, _ := strings.Cut(authorHTML, "</template>")
 		for _, id := range []string{models.BootstrapUserID, "admin", "maintainer", "editor"} {
-			require.Contains(t, options, `value="`+id+`"`)
+			require.Contains(t, options, `data-user="`+id+`"`)
 		}
-		require.NotContains(t, options, `value="viewer"`)
-		require.NotContains(t, options, `value="outside"`)
+		require.NotContains(t, options, `data-user="viewer"`)
+		require.NotContains(t, options, `data-user="outside"`)
 		require.Contains(t, body, `value="viewer"`, "other channels retain organization options")
 		disabled := models.ChannelSenderOptions{Actor: models.Principal{Role: "owner"}, Users: []models.OrgUser{
 			{Principal: models.Principal{UserID: "editor"}, Disabled: true},
@@ -288,7 +398,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.Equal(t, 1, strings.Count(body, `data-x-form class=`))
 		require.Contains(t, body, `onclick="openXConfigModal()"`)
 		for _, a := range accounts {
-			require.Contains(t, body, `data-card-select-id="channel:x:1:`+a.Connection.ID+`"`)
+			require.Contains(t, body, `data-card-select-id="channel:x:1:`+a.Connection.ID+":"+a.AssignmentSetRevision+`"`)
 		}
 		op := service.XManage{Operation: "assignment", Project: other.ID, Connection: accounts[0].Connection.ID, Revision: 1}
 		apply := func(status int) {
@@ -305,6 +415,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.NoError(t, err)
 		require.Len(t, list, 1)
 		require.Equal(t, op.Connection, list[0].Connection.ID)
+		sharedRevision := list[0].AssignmentSetRevision
 		op.Settings.Assignments[0] = persistence.XAssignmentEdit{Project: other.ID, Revision: list[0].Assignment.Revision}
 		apply(200)
 		list, err = h.xAccounts.List(ctx, other.ID)
@@ -313,6 +424,9 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		list, err = h.xAccounts.List(ctx, p.ID)
 		require.NoError(t, err)
 		require.Len(t, list, 2)
+		for _, revision := range []string{accounts[0].AssignmentSetRevision, sharedRevision} {
+			call("accounts"+query, `{"Operation":"disconnect","Connection":"`+op.Connection+`","Revision":1,"AssignmentSetRevision":"`+revision+`"}`, nil, 409)
+		}
 		// A stale destination must roll back the default and shared cap too.
 		before, err := db.XLoad(ctx, op.Connection)
 		require.NoError(t, err)
@@ -398,17 +512,19 @@ func testXHTTP(t *testing.T, origin, failure string) {
 		require.Contains(t, rows[0].Title, "@user11")
 		select {
 		case ev := <-sub:
-			require.Equal(t, "x_reauthorize", ev.AlertSource)
-			require.Equal(t, "warning", ev.AlertSeverity)
+			require.Equal(t, events.AlertCreated, ev.Type)
+			require.Equal(t, models.DefaultOrgID, ev.AudienceOrgID)
+			require.Empty(t, ev.AlertTitle)
 		case <-time.After(time.Second):
-			t.Fatal("missing reconnect toast")
+			t.Fatal("missing reconnect invalidation")
 		}
 		require.Empty(t, sub)
 		req := httptest.NewRequest("GET", "/channels"+query, nil).WithContext(ctx)
 		req.Header.Set("HX-Request", "true")
 		rec := httptest.NewRecorder()
 		require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
-		require.Equal(t, 1, strings.Count(rec.Body.String(), `badge badge-warning">Reconnect required`))
+		require.Equal(t, 1, strings.Count(rec.Body.String(), `badge badge-error">Reconnect required`))
+		require.Contains(t, rec.Body.String(), `id="connection-`+id+`"`)
 		require.Contains(t, saved, "offline.access")
 		connect("11", id, saved)
 		call("oauth/start"+query, `{"Client":"app","Cap":100,"Estimate":1,"AutomationConsent":true,"Scopes":["offline.access","unsupported"]}`, nil, 403)
@@ -456,63 +572,25 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	}, 3*time.Second, 10*time.Millisecond)
 	require.NoError(t, json.Unmarshal(call("accounts"+query, "", nil, 200).Body.Bytes(), &accounts))
 	if failure == "targets" {
-		form := url.Values{
-			"project_id": {p.ID}, "target_row_id": {legacyTargetID, ""}, "target_platform": {"x", "x"},
-			"target_name": {"news", "support"}, "target_target_id": {"me", "me"},
-			"target_thread_id": {"", ""}, "target_is_home": {"true", "false"}, "target_default_subject": {"", ""},
+		var summary channelStatusToolResponse
+		require.NoError(t, json.Unmarshal([]byte(h.executeListChannels(ctx, p.ID)), &summary))
+		require.True(t, summary.X.SendResponses)
+		require.Len(t, summary.X.Accounts, 2)
+		for _, account := range accounts {
+			c := account.Connection
+			require.Contains(t, summary.X.Accounts, service.ReplyAccountStatus{ConnectionID: c.ID, Name: c.DisplayName, Enabled: true, SendResponses: new(c.Account == "11")})
 		}
-		save := func(first, second string, success bool) string {
-			t.Helper()
-			form["target_connection_id"] = []string{first, second}
-			req := httptest.NewRequest("POST", "/channels/send-message-explicit-targets", strings.NewReader(form.Encode())).WithContext(ctx)
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			rec := httptest.NewRecorder()
-			require.NoError(t, h.handleSendMessageExplicitTargets(e.NewContext(req, rec)))
-			require.Equal(t, success, rec.Header().Get("HX-Trigger") == "outbound-targets-card-refresh", rec.Body.String())
-			return rec.Body.String()
+		for i, account := range accounts {
+			c := account.Connection
+			res := router.Send(ctx, p.ID, service.SendMessageRequest{ConnectionID: c.ID, Target: "x:me", Message: "news"})
+			require.True(t, res.OK, res.Error)
+			require.Equal(t, c.Account+":news", api.Writes[i])
 		}
-		a, b := accounts[0].Connection, accounts[1].Connection
-		save(a.ID, "", false)
-		save(a.ID, "other-project", false)
-		save(a.ID, a.ID, false)
-		body := save(a.ID, b.ID, true)
-		require.NotContains(t, body, `selected>@user`)
-		for i, name := range form["target_name"] {
-			c := accounts[i].Connection
-			require.Contains(t, body, `name="target_connection_id" value="`+c.ID+`"`)
-			saved, err := env.ChannelTargets.FindByName(ctx, p.ID, "x", name)
-			require.NoError(t, err)
-			require.Equal(t, c.ID, saved.ConnectionID)
-			form["target_row_id"][i] = saved.ID
-			if i == 0 {
-				require.Equal(t, legacyTargetID, saved.ID)
-			}
-			result := router.Send(ctx, p.ID, service.SendMessageRequest{Target: "x:#" + name, Message: name})
-			require.True(t, result.OK, result.Error)
-			require.Equal(t, c.Account+":"+name, api.Writes[i])
-		}
-		draft := url.Values{"project_id": {p.ID}, "target_platform": {"x"}, "target_target_id": {"me"}, "target_connection_id": {b.ID}}
-		req := httptest.NewRequest("POST", "/channels/outbound-targets/test-draft", strings.NewReader(draft.Encode())).WithContext(ctx)
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		rec := httptest.NewRecorder()
-		require.NoError(t, h.handleOutboundTargetDraftTest(e.NewContext(req, rec)))
-		require.Contains(t, rec.Body.String(), "Test sent")
-		require.Equal(t, b.Account+":Test message from OpenVibely", api.Writes[2])
-		save(b.ID, a.ID, true)
-		save(a.ID, a.ID, false) // A duplicate must leave the swapped bindings intact.
-		for i, name := range form["target_name"] {
-			saved, err := env.ChannelTargets.FindByName(ctx, p.ID, "x", name)
-			require.NoError(t, err)
-			require.Equal(t, form["target_row_id"][i], saved.ID)
-			require.Equal(t, i == 0, saved.Home)
-			result := router.Send(ctx, p.ID, service.SendMessageRequest{Target: "x:#" + name, Message: "after swap"})
-			require.True(t, result.OK, result.Error)
-			require.Equal(t, accounts[1-i].Connection.Account+":after swap", api.Writes[3+i])
-		}
+		b := accounts[1].Connection
 		call("accounts"+query, `{"Operation":"disable","Connection":"`+b.ID+`","Revision":1}`, nil, 200)
-		res := router.Send(ctx, p.ID, service.SendMessageRequest{Target: "x:#news", Message: "should not send"})
+		res := router.Send(ctx, p.ID, service.SendMessageRequest{ConnectionID: b.ID, Target: "x:me", Message: "should not send"})
 		require.False(t, res.OK)
-		require.Len(t, api.Writes, 5)
+		require.Len(t, api.Writes, 2)
 		return
 	}
 	for _, v := range accounts {
@@ -694,18 +772,19 @@ func testXHTTP(t *testing.T, origin, failure string) {
 			require.NoError(t, h.handleChannels(e.NewContext(req, rec)))
 			return rec.Body.String()
 		}
-		selection := "channel:x:1:" + id
-		other := "channel:x:1:" + accounts[1].Connection.ID
+		selection := "channel:x:1:" + id + ":" + accounts[0].AssignmentSetRevision
+		other := "channel:x:1:" + accounts[1].Connection.ID + ":" + accounts[1].AssignmentSetRevision
 		cards := renderCards()
 		require.True(t, strings.Contains(cards, `data-card-select-id="`+selection+`"`) && strings.Contains(cards, `data-card-select-id="`+other+`"`))
-		require.True(t, strings.Contains(cards, "selection="+url.QueryEscape(selection)))
+		require.Equal(t, 2, strings.Count(cards, `data-x-delete`))
+		require.NotContains(t, cards, `data-channel-delete-url="/channels/x/remove?`)
 		require.False(t, strings.Contains(cards, `data-card-select-id="channel:x"`))
 		bulk := func(ids ...string) error {
 			body, _ := json.Marshal(map[string][]string{"ids": ids})
 			req := httptest.NewRequest("DELETE", "/channels/bulk"+query, strings.NewReader(string(body))).WithContext(ctx)
 			return h.handleChannelsBulkDelete(e.NewContext(req, httptest.NewRecorder()))
 		}
-		require.Error(t, bulk(selection, "channel:x:2:"+accounts[1].Connection.ID))
+		require.Error(t, bulk(selection, strings.Replace(other, "channel:x:1:", "channel:x:2:", 1)))
 		require.True(t, strings.Contains(renderCards(), selection))
 		if bearer == "" {
 			require.NoError(t, bulk(selection))
@@ -738,7 +817,7 @@ func testXHTTP(t *testing.T, origin, failure string) {
 	require.Equal(t, other, o.ConnectionID)
 	if failure == "GET /2/activity/stream" && bearer != "" {
 		failRevoke.Store(true)
-		req := httptest.NewRequest("POST", "/channels/x/remove"+query+"&selection=channel:x:1:"+other, nil).WithContext(ctx)
+		req := httptest.NewRequest("POST", "/channels/x/remove"+query+"&selection="+url.QueryEscape("channel:x:1:"+other+":"+accounts[1].AssignmentSetRevision), nil).WithContext(ctx)
 		err := h.handleXRemove(e.NewContext(req, httptest.NewRecorder()))
 		require.ErrorContains(t, err, "disconnected locally")
 		grant, err := db.XLoad(ctx, other)

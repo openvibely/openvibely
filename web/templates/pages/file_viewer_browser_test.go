@@ -432,7 +432,7 @@ window.renderChatMarkdownAsync=function(text){
 }
 
 // Every supported format uses worksheet coordinates, even when row 1 is data.
-func TestBrowserFunctional_SpreadsheetFirstRow(t *testing.T) {
+func TestBrowserComponent_SpreadsheetFirstRow(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -462,6 +462,9 @@ console.log(JSON.stringify(fixtures));`).Output()
 	if err := json.Unmarshal(output, &fixtures); err != nil {
 		t.Fatal(err)
 	}
+	viewer := fragmentDocument(t, viewerFragment(t))
+	fixtures["counts.csv"] = []byte("TABLE_NAME,ROW_COUNT\norders,42\ncustomers,17\n")
+	fixtures["counts.tsv"] = []byte("TABLE_NAME\tROW_COUNT\norders\t42\ncustomers\t17\n")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -495,10 +498,10 @@ console.log(JSON.stringify(fixtures));`).Output()
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		_ = layout.Base("Sheets", []models.Project{{ID: "p", Name: "P"}}, "p").Render(r.Context(), w)
+		w.Write(viewer)
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/sheets", "spreadsheet-first-row", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/sheets", "spreadsheet-first-row", func(b *composerFocusCDP) {
 		b.waitFor("viewer ready", `String(!!window.OVFileViewer)`, "true")
 		for _, format := range []string{"xlsx", "xls", "xlsb", "ods", "csv", "tsv"} {
 			t.Logf("checking %s worksheet coordinates and copy", format)
@@ -515,6 +518,56 @@ console.log(JSON.stringify(fixtures));`).Output()
 			b.evaluate(`document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true})); 'ok'`)
 			b.click("[data-sheet-copy]")
 			b.waitFor(format+" copy all includes first row", `window.__copiedText`, "Alice\t42\nBob\t55")
+			if format == "csv" {
+				var points [2]struct{ X, Y float64 }
+				if err := json.Unmarshal([]byte(b.evaluate(`JSON.stringify(['A1','B2'].map(label=>{const r=document.querySelector('[data-sheet-grid] [aria-label="'+label+'"]').getBoundingClientRect();return {X:r.left+r.width/2,Y:r.top+r.height/2}}))`)), &points); err != nil {
+					t.Fatal(err)
+				}
+				press := func() {
+					b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": points[0].X, "y": points[0].Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
+				}
+				move := func() {
+					b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": points[1].X, "y": points[1].Y, "buttons": 1}, nil)
+				}
+				release := func() {
+					b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": points[1].X, "y": points[1].Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
+				}
+				cleared := `String(!document.querySelector('[data-sheet-grid] [aria-selected=true]') && document.querySelector('[data-sheet-address]').hidden && document.querySelector('[data-sheet-copy]').hidden)`
+				for _, extend := range []bool{false, true} {
+					b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('ready'))))`)
+					press()
+					if extend {
+						move()
+						b.waitFor("active range", `String(document.querySelectorAll('[data-sheet-grid] [aria-selected=true]').length)`, "4")
+					}
+					b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
+					b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
+					b.waitFor("Escape clears selection", cleared, "true")
+					move()
+					b.waitFor("moving after Escape stays cleared", cleared, "true")
+					release()
+					b.waitFor("releasing after Escape stays cleared", cleared, "true")
+					b.click("[data-sheet-grid] [aria-label=B2]")
+					b.waitFor("fresh click selects B2", `document.querySelector('[data-sheet-address]').textContent`, "B2")
+					b.click("[data-sheet-copy]")
+					b.waitFor("fresh click copies B2", `window.__copiedText`, "55")
+				}
+				press()
+				move()
+				release()
+				b.click("[data-sheet-copy]")
+				b.waitFor("fresh drag copies whole range", `window.__copiedText`, "Alice\t42\nBob\t55")
+			}
+			b.click("[data-file-close]")
+		}
+		for _, format := range []string{"csv", "tsv"} {
+			b.evaluate(fmt.Sprintf(`window.__copiedText=''; window.OVFileViewer.open('/fixture/data.counts.%s'); 'ok'`, format))
+			b.waitFor(format+" export dimensions", `document.querySelector('[data-sheet-status]')?.textContent || ""`, "3 of 3 rows, 2 of 2 columns")
+			b.waitFor(format+" export A1", `document.querySelector('[data-sheet-grid] [aria-label=A1]')?.textContent || ""`, "TABLE_NAME")
+			b.click("[data-sheet-grid] [aria-label=B3]")
+			b.waitFor(format+" selected export cell", `document.querySelector('[data-sheet-address]').textContent`, "B3")
+			b.click("[data-sheet-copy]")
+			b.waitFor(format+" export copy B3", `window.__copiedText`, "17")
 			b.click("[data-file-close]")
 		}
 		b.evaluate(`window.OVFileViewer.open('/fixture/data.errors.xlsx'); 'ok'`)
@@ -556,12 +609,13 @@ console.log(JSON.stringify(fixtures));`).Output()
 }
 
 // A grid that grows after its first render must draw the rows it now shows.
-func TestBrowserFunctional_SpreadsheetGridGrowsWithHeight(t *testing.T) {
+func TestBrowserComponent_SpreadsheetGridGrowsWithHeight(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var csv strings.Builder
 	for i := 1; i <= 100; i++ {
 		fmt.Fprintf(&csv, "row%d\n", i)
 	}
+	viewer := fragmentDocument(t, viewerFragment(t))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -578,10 +632,10 @@ func TestBrowserFunctional_SpreadsheetGridGrowsWithHeight(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		_ = layout.Base("Sheets", []models.Project{{ID: "p", Name: "P"}}, "p").Render(r.Context(), w)
+		w.Write(viewer)
 	}))
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL+"/sheets", "spreadsheet-grid-growth", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/sheets", "spreadsheet-grid-growth", func(b *composerFocusCDP) {
 		b.waitFor("viewer ready", `String(!!window.OVFileViewer)`, "true")
 		b.evaluate(`const style=document.createElement('style');style.id='sheet-height-fixture';style.textContent='[data-sheet-grid]{max-height:140px!important}#image-gallery,#image-gallery .image-gallery-shell{max-height:none!important;height:auto!important}[data-sheet-grid]{flex:none!important;box-sizing:content-box!important}';document.head.append(style);window.OVFileViewer.open('/fixture/long.csv');'ok'`)
 		b.waitFor("short grid rendered", `String(!!document.querySelector('[data-sheet-grid] [aria-label=A1]'))`, "true")
@@ -597,7 +651,8 @@ func TestBrowserFunctional_SpreadsheetGridGrowsWithHeight(t *testing.T) {
 }
 
 // pdfZoomRepaintServer serves a two-page landscape PDF on a page with a file preview.
-func pdfZoomRepaintServer() *httptest.Server {
+func pdfZoomRepaintServer(t *testing.T) *httptest.Server {
+	viewer := fragmentDocument(t, templ.Join(templ.Raw(`<main><a href="/fixture/landscape.pdf" data-file-preview>landscape</a></main>`), viewerFragment(t)))
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -616,11 +671,7 @@ func pdfZoomRepaintServer() *httptest.Server {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-			_, err := io.WriteString(w, `<main><a href="/fixture/landscape.pdf" data-file-preview>landscape</a></main>`)
-			return err
-		})
-		_ = layout.Base("PDF zoom", []models.Project{{ID: "p", Name: "P"}}, "p").Render(templ.WithChildren(r.Context(), child), w)
+		w.Write(viewer)
 	}))
 }
 
@@ -629,12 +680,12 @@ func pdfSlotVisibleJS(slot int) string {
 	return fmt.Sprintf(`(()=>{const v=document.querySelector('[data-pdf-viewer]').getBoundingClientRect(),s=document.querySelector('[data-pdf-slot="%d"]');if(!s)return 'false';const r=s.getBoundingClientRect();return String(r.bottom>v.top+1&&r.top<v.bottom-1&&!!s.querySelector('canvas'))})()`, slot)
 }
 
-func TestBrowserFunctional_PDFZoomRepaintsVisibleNeighbor(t *testing.T) {
+func TestBrowserComponent_PDFZoomRepaintsVisibleNeighbor(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := pdfZoomRepaintServer()
+	server := pdfZoomRepaintServer(t)
 	defer server.Close()
 
-	runComposerFocusCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-zoom-visible-neighbor", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-zoom-visible-neighbor", func(b *composerFocusCDP) {
 		b.waitFor("PDF viewer API ready", `String(!!window.OVFileViewer&&!!window.OVFilesPDF)`, "true")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.evaluate(`window.OVFileViewer.open('/fixture/landscape.pdf');'opened'`)
@@ -647,12 +698,12 @@ func TestBrowserFunctional_PDFZoomRepaintsVisibleNeighbor(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_PDFWidthChangeRepaintsVisibleNeighbor(t *testing.T) {
+func TestBrowserComponent_PDFWidthChangeRepaintsVisibleNeighbor(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := pdfZoomRepaintServer()
+	server := pdfZoomRepaintServer(t)
 	defer server.Close()
 
-	runComposerFocusCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-width-visible-neighbor", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-width-visible-neighbor", func(b *composerFocusCDP) {
 		b.waitFor("PDF viewer API ready", `String(!!window.OVFileViewer&&!!window.OVFilesPDF)`, "true")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.evaluate(`window.OVFileViewer.open('/fixture/landscape.pdf');'opened'`)
@@ -667,12 +718,12 @@ func TestBrowserFunctional_PDFWidthChangeRepaintsVisibleNeighbor(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_PDFRapidZoomKeepsLatestScaleVisible(t *testing.T) {
+func TestBrowserComponent_PDFRapidZoomKeepsLatestScaleVisible(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := pdfZoomRepaintServer()
+	server := pdfZoomRepaintServer(t)
 	defer server.Close()
 
-	runComposerFocusCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-rapid-zoom-latest-scale", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-rapid-zoom-latest-scale", func(b *composerFocusCDP) {
 		b.waitFor("PDF viewer API ready", `String(!!window.OVFileViewer&&!!window.OVFilesPDF)`, "true")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.evaluate(`window.OVFileViewer.open('/fixture/landscape.pdf');'opened'`)

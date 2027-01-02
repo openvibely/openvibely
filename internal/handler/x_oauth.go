@@ -50,6 +50,9 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		return echo.NewHTTPError(503, problem)
 	}
 	project := c.QueryParam("project_id")
+	if c.QueryParam("global") == "1" {
+		project = models.AllProjectsID
+	}
 	decode := func(v any) bool {
 		if !strings.HasPrefix(req.Header.Get("Content-Type"), "application/json") {
 			return false
@@ -138,7 +141,9 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
 		status := "connected"
 		if err != nil {
 			status = "authorization_failed"
-			if id != "" {
+			if errors.Is(err, service.ErrXSenderVerification) {
+				status = "sender_verification_failed"
+			} else if id != "" {
 				// The grant was committed before ReloadConnections failed.
 				status = "reload_failed"
 			}
@@ -161,6 +166,9 @@ func (h *Handler) xAccountsAPI(c echo.Context) error {
    if(query!==null)sessionStorage.setItem('ov-x-result',JSON.stringify({...`+string(data)+`,query}));
    location.replace('/channels?'+new URLSearchParams(query||''));
    </script><a href="/channels">Return to Channels</a>`)
+		}
+		if errors.Is(err, service.ErrXSenderVerification) {
+			return c.JSON(200, map[string]string{"connection_id": id, "status": status})
 		}
 		result = map[string]string{"connection_id": id}
 	case "/channels/x/accounts":

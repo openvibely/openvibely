@@ -14,6 +14,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/repokey"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/stretchr/testify/require"
 )
@@ -102,6 +103,55 @@ func setRepoURL(t *testing.T, h *Handler, id, repoURL string) {
 	require.NoError(t, h.projectSvc.Update(ctx, p))
 }
 
+func checkSettingsSelection(t *testing.T, get func(string) *httptest.ResponseRecorder, scope, want string) {
+	t.Helper()
+	for _, path := range []string{"/settings/computer", "/channels/permissions", "/channels/routing"} {
+		query := url.Values{}
+		if path == "/channels/permissions" {
+			query.Set("view", "access")
+		}
+		if scope != "" {
+			query.Set("project_id", scope)
+		}
+		rec := get(path + "?" + query.Encode())
+		require.Equal(t, http.StatusOK, rec.Code, "%s: %s", path, rec.Body.String())
+		_, tail, found := strings.Cut(rec.Body.String(), `-settings-project"`)
+		require.True(t, found, path)
+		picker, _, _ := strings.Cut(tail, "</select>")
+		if want == "" {
+			require.Contains(t, picker, `value="" disabled selected`, path)
+		} else {
+			require.Contains(t, picker, `value="`+want+`" selected`, path)
+		}
+	}
+}
+
+func TestSettingsDefaultToActiveProject(t *testing.T) {
+	h, e := setupHubHandler(t)
+	h.computerSvc = service.NewProjectComputerService(h.projectRepo, handlerComputerProvisioner{})
+	first := createProject(t, h, "First")
+	active := createProject(t, h, "Selected")
+	get := func(target string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, serversRequest(http.MethodGet, target, nil))
+		return rec
+	}
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, active.ID))
+	checkSettingsSelection(t, get, "", active.ID)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/settings/computer", url.Values{}))
+	require.Equal(t, http.StatusBadRequest, rec.Code, "saving still needs an explicit project")
+	checkSettingsSelection(t, get, first.ID, first.ID)
+	checkSettingsSelection(t, get, models.AllProjectsID, "")
+	for _, id := range []string{first.ID, active.ID} {
+		setRepoURL(t, h, id, "https://github.com/acme/foo.git")
+	}
+	checkSettingsSelection(t, get, models.SharedProjectID("github.com/acme/foo"), "")
+	checkSettingsSelection(t, get, active.ID, active.ID)
+	require.NoError(t, h.settingsRepo.Set(targetOwnerContext(t), uiPreferenceSelectedProjectIDKey, models.AllProjectsID))
+	checkSettingsSelection(t, get, "", "")
+}
+
 func TestSharedProjectAcrossMachines(t *testing.T) {
 	h, e := setupHubHandler(t)
 	srv, _, owner := fakeRemoteOV(t, "secret")
@@ -134,6 +184,9 @@ func TestSharedProjectAcrossMachines(t *testing.T) {
 		e.ServeHTTP(rec, signedIn(httptest.NewRequest(http.MethodGet, target, nil)))
 		return rec
 	}
+
+	h.computerSvc = service.NewProjectComputerService(h.projectRepo, handlerComputerProvisioner{})
+	checkSettingsSelection(t, get, shared.ID, localProject.ID)
 
 	list := get("/tasks?project_id=" + shared.ID)
 	require.Equal(t, http.StatusOK, list.Code, list.Body.String())

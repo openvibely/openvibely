@@ -21,7 +21,7 @@ import (
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
-func TestSkillsDeleteBrowserPreservesFilteredScrollAnchor(t *testing.T) {
+func TestBrowserComponent_SkillsDeleteBrowserPreservesFilteredScrollAnchor(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -244,6 +244,9 @@ func renderSkillsContentForBrowserTest(t *testing.T, skills []pages.SkillCard) s
 
 func findChromeForBrowserTest(t *testing.T) string {
 	t.Helper()
+	if os.Getenv("OPENVIBELY_SKIP_BROWSER_TESTS") == "1" {
+		t.Skip("browser tests run in an isolated CI step")
+	}
 	if env := os.Getenv("CHROME_BIN"); env != "" {
 		if _, err := os.Stat(env); err == nil {
 			return env

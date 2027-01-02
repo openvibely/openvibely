@@ -35,9 +35,8 @@ func TestSharedDefinitionHTTPRequiresCurrentOrgAdmin(t *testing.T) {
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project.ID, user.UserID, "maintainer"))
 	routes := []struct{ method, path string }{
 		{"DELETE", "/channels/bulk"},
-		{"POST", "/channels/x/authorized-users"}, {"DELETE", "/channels/x/authorized-users/:id"},
 		{"POST", "/channels/telegram"}, {"POST", "/channels/telegram/test"}, {"POST", "/channels/telegram/remove"}, {"POST", "/channels/telegram/send-responses"},
-		{"POST", "/channels/github/configure"}, {"GET", "/channels/github/connect"}, {"POST", "/channels/github/disconnect"}, {"POST", "/channels/github/remove"},
+		{"POST", "/channels/github/configure"}, {"GET", "/channels/github/connect"},
 		{"POST", "/channels/slack/configure"}, {"GET", "/channels/slack/connect"}, {"POST", "/channels/slack/disconnect"}, {"POST", "/channels/slack/remove"}, {"POST", "/channels/slack/test"},
 		{"POST", "/channels/discord/configure"}, {"POST", "/channels/discord/remove"}, {"POST", "/channels/discord/test"},
 		{"POST", "/channels/x/remove"},

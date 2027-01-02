@@ -152,16 +152,18 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 		return nil, nil, err
 	}
 	defer finishImmediate()
-	if err := authorizeDiscordTask(ctx, conn, models.Task{ProjectID: in.ProjectID, AutoMerge: true}); err != nil {
+	if err := authorizeDiscordProject(ctx, conn, in.ProjectID); err != nil {
 		return nil, nil, err
 	}
 	actor, identified := models.PrincipalFromContext(ctx)
+	editorPublish := false
 	if identified {
 		role, err := projectRole(ctx, conn, actor.UserID, in.ProjectID)
 		if err != nil {
 			return nil, nil, err
 		}
-		if role != "maintainer" && role != "owner" {
+		editorPublish = role == "editor"
+		if !canEditProject(role) {
 			return nil, nil, persistence.ErrProjectDenied
 		}
 	}
@@ -420,6 +422,13 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 					return nil, nil, fmt.Errorf("clearing previous goal for inbox %q: %w", write.NodeKey, err)
 				}
 			}
+			// SubmitSavedAutomationTask recovers its principal from the owned task.
+			// Publishing a new version must not borrow the previous publisher's identity.
+			if editorPublish && !createdTasks[taskID] {
+				if err := bindPublishedTask(ctx, conn, in.ProjectID, taskID, actor.UserID); err != nil {
+					return nil, nil, err
+				}
+			}
 		}
 		if nodeID := nodeIDs[write.NodeKey]; nodeID != "" {
 			if _, err := conn.ExecContext(ctx, `INSERT INTO automation_definition_resources
@@ -465,27 +474,14 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 				return nil, nil, err
 			}
 		}
-		if scheduleID == "" {
+		newSchedule := scheduleID == ""
+		if newSchedule {
 			nextRun := write.RunAt
 			if err := conn.QueryRowContext(ctx, `INSERT INTO schedules
 				(id, task_id, run_at, timezone, local_time, monthly_day, repeat_type, repeat_interval, enabled, clear_context_on_start, next_run)
 				VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				RETURNING id`, taskID, write.RunAt, write.Timezone, write.LocalTime, write.MonthlyDay, write.RepeatType, write.RepeatInterval, enabled, write.ClearContextOnStart, nextRun).Scan(&scheduleID); err != nil {
 				return nil, nil, fmt.Errorf("creating schedule for node %q: %w", write.NodeKey, err)
-			}
-			if identified {
-				if _, err := conn.ExecContext(ctx, `INSERT INTO schedule_run_identities(schedule_id,user_id) VALUES(?,?)`, scheduleID, actor.UserID); err != nil {
-					return nil, nil, err
-				}
-				if err := authorizeSlackTaskMutation(ctx, conn, taskID); err != nil {
-					return nil, nil, err
-				}
-				if err := snapshotSlackSchedule(ctx, conn, scheduleID); err != nil {
-					return nil, nil, err
-				}
-				if err := snapshotDiscordSchedule(ctx, conn, scheduleID); err != nil {
-					return nil, nil, err
-				}
 			}
 		} else {
 			if write.PreserveTiming {
@@ -519,6 +515,16 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 				if err := restoreScheduleMoves(ctx, conn, scheduleID, write.RunAt, write.OccurrenceMoves); err != nil {
 					return nil, nil, err
 				}
+			}
+		}
+		// Keep the configured identity on administrative edits. An Editor may only
+		// publish work that runs with their own permissions.
+		if identified && (newSchedule || editorPublish) {
+			if err := authorizeSlackTaskMutation(ctx, conn, taskID); err != nil {
+				return nil, nil, err
+			}
+			if err := bindPublishedSchedule(ctx, conn, scheduleID, actor.UserID); err != nil {
+				return nil, nil, err
 			}
 		}
 		nodeID := nodeIDs[write.NodeKey]
@@ -683,4 +689,59 @@ func backfillLegacyGitHubIssueTaskOrigins(ctx context.Context, exec sqlExecutor,
 		return fmt.Errorf("backfilling legacy Automation GitHub issue task origins: %w", err)
 	}
 	return nil
+}
+
+// Keep the channel evidence for future runs tied to the publisher of this version.
+func bindPublishedTask(ctx context.Context, tx sqlExecutor, projectID, taskID, userID string) error {
+	if err := authorizeSlackTaskMutation(ctx, tx, taskID); err != nil {
+		return err
+	}
+	if err := authorizeTelegramTask(ctx, tx, models.Task{ProjectID: projectID}); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM telegram_task_provenance WHERE task_id=?`, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM discord_task_provenance WHERE task_id=?`, taskID); err != nil {
+		return err
+	}
+	if err := saveTelegramTaskProvenance(ctx, tx, taskID); err != nil {
+		return err
+	}
+	if err := saveDiscordTaskProvenance(ctx, tx, taskID); err != nil {
+		return err
+	}
+	if err := saveTaskRunIdentity(ctx, tx, projectID, taskID, userID); err != nil {
+		return err
+	}
+	// Unchanged goals keep their progress, but continuations must use the new publisher.
+	goal, err := scanTaskGoal(tx.QueryRowContext(ctx, `UPDATE task_goals
+		SET run_as_user_id=?, updated_at=datetime('now')
+		WHERE task_id=? AND run_as_user_id<>? AND status IN ('active','paused','blocked')
+		RETURNING `+taskGoalSelectColumns, userID, taskID, userID))
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return auditTaskGoalIdentity(ctx, tx, goal)
+}
+
+// Store the schedule executor and its channel evidence together.
+func bindPublishedSchedule(ctx context.Context, tx sqlExecutor, scheduleID, userID string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schedule_run_identities(schedule_id,user_id) VALUES(?,?)
+        ON CONFLICT(schedule_id) DO UPDATE SET user_id=excluded.user_id`, scheduleID, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM slack_schedule_provenance WHERE schedule_id=?`, scheduleID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM discord_schedule_provenance WHERE schedule_id=?`, scheduleID); err != nil {
+		return err
+	}
+	if err := snapshotSlackSchedule(ctx, tx, scheduleID); err != nil {
+		return err
+	}
+	return snapshotDiscordSchedule(ctx, tx, scheduleID)
 }

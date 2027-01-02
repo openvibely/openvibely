@@ -743,21 +743,15 @@ func (r *ScheduleRepo) ClaimCalendarOccurrence(ctx context.Context, schedule mod
 		ctx = savedContext
 		runAsUserID := ""
 		if p, ok := models.PrincipalFromContext(ctx); ok {
-			var savedUser, projectID, createdVia string
-			var mergeRequired bool
-			if err := exec.QueryRowContext(ctx, `SELECT COALESCE(r.user_id,''),t.project_id,((t.auto_merge OR t.git_auto_action='create_pr') OR t.auto_merge_on_goal_achieved),t.created_via FROM schedules s JOIN tasks t ON t.id=s.task_id LEFT JOIN schedule_run_identities r ON r.schedule_id=s.id WHERE s.id=? AND s.task_id=?`, schedule.ID, schedule.TaskID).Scan(&savedUser, &projectID, &mergeRequired, &createdVia); err != nil {
+			var savedUser, projectID string
+			if err := exec.QueryRowContext(ctx, `SELECT COALESCE(r.user_id,''),t.project_id FROM schedules s JOIN tasks t ON t.id=s.task_id LEFT JOIN schedule_run_identities r ON r.schedule_id=s.id WHERE s.id=? AND s.task_id=?`, schedule.ID, schedule.TaskID).Scan(&savedUser, &projectID); err != nil {
 				return err
 			}
-			mergeRequired = mergeRequired || createdVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(createdVia)
 			if (savedUser != "" && savedUser != p.UserID) || (savedUser == "" && p.UserID != models.BootstrapUserID) {
 				return persistence.ErrProjectDenied
 			}
-			role, err := projectRole(ctx, exec, p.UserID, projectID)
-			if err != nil {
+			if err := requireTaskRunRole(ctx, exec, p.UserID, projectID); err != nil {
 				return err
-			}
-			if role != "owner" && role != "maintainer" && (role != "editor" || mergeRequired) {
-				return persistence.ErrProjectDenied
 			}
 			runAsUserID = p.UserID
 		}

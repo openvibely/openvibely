@@ -2,7 +2,9 @@ package openaiclient
 
 import (
 	"context"
+
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 	"github.com/openvibely/openvibely/pkg/executionenv"
 	"github.com/openvibely/openvibely/pkg/managedcontext"
 )
@@ -67,28 +69,38 @@ func ensureCompletionsHistoryEnvironment(items []CompletionsHistoryMessage, dir 
 	})
 }
 
+func readResponsesContext(item any) (string, string) {
+	m, _ := item.(map[string]any)
+	role, _ := m["role"].(string)
+	if role != "user" {
+		return role, ""
+	}
+	return role, openAIInputItemContentText(m["content"])
+}
+
+// The simple client history is separate from the native replay tracker. Use
+// the visible window so restored native checkpoints participate in comparison.
+func channelHistoryUpdate(ctx context.Context, items []any) []Message {
+	start, end := postCompactionContextWindow(items)
+	return channelcontext.SeedReplay(ctx, items[start:end], []Message(nil), readResponsesContext, func(text string) Message {
+		return Message{Role: "user", Content: text}
+	})
+}
+
 // Restore references after the last opaque compaction item; older visible
 // messages may no longer be available to the model.
 func ensureAttachmentContext(ctx context.Context, items []any) []any {
 	start, end := postCompactionContextWindow(items)
-	restored := managedcontext.Ensure(ctx, items[start:end], func(item any) (string, string) {
-		m, ok := item.(map[string]any)
-		if !ok {
-			return "", ""
-		}
+	read := func(item any) (string, string) {
+		m, _ := item.(map[string]any)
 		role, _ := m["role"].(string)
 		text, _ := m["content"].(string)
 		return role, text
-	}, func(text string) any { return map[string]any{"type": "message", "role": "user", "content": text} })
-	restored = attachmentcontext.Ensure(ctx, restored, func(item any) (string, string) {
-		m, ok := item.(map[string]any)
-		if !ok {
-			return "", ""
-		}
-		role, _ := m["role"].(string)
-		text, _ := m["content"].(string)
-		return role, text
-	}, func(text string) any { return map[string]any{"type": "message", "role": "user", "content": text} })
+	}
+	makeMessage := func(text string) any { return map[string]any{"type": "message", "role": "user", "content": text} }
+	restored := managedcontext.Ensure(ctx, items[start:end], read, makeMessage)
+	restored = attachmentcontext.Ensure(ctx, restored, read, makeMessage)
+	restored = channelcontext.Ensure(ctx, restored, readResponsesContext, makeMessage)
 	if len(restored) == end-start {
 		return items
 	}

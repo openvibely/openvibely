@@ -64,12 +64,7 @@ var actTaskProperty = defineAction("task.property", taskPropertyOwner, updateTas
 var actTaskPropertyChecked = defineAction("task.property.checked", taskPropertyOwner, updateTaskProperty)
 
 func taskPropertyOwner(h *Handler, ctx context.Context, a taskPropertyArgs) (string, authz.Permission, error) {
-	id, permission, err := a.TaskRef.owner(h, ctx)
-	switch a.Field {
-	case "git_auto_action", "git_auto_trigger", "auto_pr_target", "merge_target_branch", "auto_merge", "auto_merge_on_goal_achieved":
-		permission = authz.Manage
-	}
-	return id, permission, err
+	return a.TaskRef.owner(h, ctx)
 }
 
 func updateTaskProperty(h *Handler, ctx context.Context, a taskPropertyArgs) (*models.Task, error) {

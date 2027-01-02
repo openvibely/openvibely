@@ -52,7 +52,7 @@ func (s *ChannelStore) Save(ctx context.Context, c channel.Connection, expected 
 		if expected == 0 {
 			return channelChange(q.ExecContext(ctx, `INSERT INTO channel_connections(org_id,id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled) VALUES(`+memberOrgSQL(ctx)+`,?,?,?,?,?,?,?,?,?,?)`, c.ID, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef, c.Config, c.DisplayName, c.Enabled))
 		}
-		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET credential_ref=?,config=?,display_name=?,enabled=?,revision=revision+1 WHERE id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND org_id=`+memberOrgSQL(ctx)+` AND legacy=0`, c.CredentialRef, c.Config, c.DisplayName, c.Enabled, c.ID, expected, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID)); err != nil {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET credential_ref=?,config=?,display_name=?,enabled=?,revision=revision+1 WHERE credential_ref<>'native:deleted' AND id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND org_id=`+memberOrgSQL(ctx)+` AND legacy=0`, c.CredentialRef, c.Config, c.DisplayName, c.Enabled, c.ID, expected, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID)); err != nil {
 			return err
 		}
 		// Fence the old generation in the same transaction as credential rotation.
@@ -62,7 +62,7 @@ func (s *ChannelStore) Save(ctx context.Context, c channel.Connection, expected 
 }
 
 func (s *ChannelStore) Desired(ctx context.Context) ([]channel.Connection, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled,revision,legacy FROM channel_connections WHERE `+channelVisibility(ctx)+` ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,bot_username,enabled,revision,legacy FROM channel_connections WHERE `+channelVisibility(ctx)+` ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -70,12 +70,56 @@ func (s *ChannelStore) Desired(ctx context.Context) ([]channel.Connection, error
 	var all []channel.Connection
 	for rows.Next() {
 		var c channel.Connection
-		if err := rows.Scan(&c.ID, &c.Provider, &c.Scope, &c.Account, &c.OwnerKind, &c.OwnerID, &c.CredentialRef, &c.Config, &c.DisplayName, &c.Enabled, &c.Revision, &c.Legacy); err != nil {
+		if err := rows.Scan(&c.ID, &c.Provider, &c.Scope, &c.Account, &c.OwnerKind, &c.OwnerID, &c.CredentialRef, &c.Config, &c.DisplayName, &c.BotUsername, &c.Enabled, &c.Revision, &c.Legacy); err != nil {
 			return nil, err
 		}
 		all = append(all, c)
 	}
 	return all, rows.Err()
+}
+
+// ProjectBotConnections loads health identities and sealed settings in a single project-scoped read.
+func (s *ChannelStore) ProjectBotConnections(ctx context.Context, project string) ([]persistence.ProjectBotConnection, error) {
+	p, _ := models.PrincipalFromContext(ctx)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.id,c.provider,c.enabled,c.display_name,c.bot_username,c.scope,c.account,m.sealed
+		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+		JOIN project_organizations o ON o.project_id=a.project_id AND o.org_id=c.org_id
+		LEFT JOIN channel_mailboxes m ON m.connection_id=c.id
+		WHERE `+analyticsProjectPredicate(ctx, "a.project_id", project)+` AND a.active=1
+		AND c.legacy=0 AND c.credential_ref='channel_bots'
+		AND (c.owner_kind='organization' OR (c.owner_kind='user' AND c.owner_id=?))
+		AND coalesce(json_extract(nullif(c.config,''),'$.disconnected'),0)=0 ORDER BY c.display_name,c.id`, project, p.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var bots []persistence.ProjectBotConnection
+	for rows.Next() {
+		var c persistence.ProjectBotConnection
+		if err := rows.Scan(&c.ID, &c.Provider, &c.Enabled, &c.DisplayName, &c.BotUsername, &c.Scope, &c.Account, &c.Sealed); err != nil {
+			return nil, err
+		}
+		bots = append(bots, c)
+	}
+	return bots, rows.Err()
+}
+
+func (s *ChannelStore) AssignedProjects(ctx context.Context, id string, enabledOnly bool) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.project_id FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+        WHERE a.connection_id=? AND a.active AND (NOT ? OR c.enabled)`, id, enabledOnly)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var projects []string
+	for rows.Next() {
+		var project string
+		if err := rows.Scan(&project); err != nil {
+			return nil, err
+		}
+		projects = append(projects, project)
+	}
+	return projects, rows.Err()
 }
 
 // Assignment also returns inactive rows so an owner can restore access safely.
@@ -112,11 +156,23 @@ func (s *ChannelStore) Assign(ctx context.Context, project, id string, active, d
 
 func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, project, id string, active, def bool, expected int64) error {
 	var ownerKind, ownerID, provider string
-	if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id,provider FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID, &provider); err != nil {
+	var enabled bool
+	if err := q.QueryRowContext(ctx, `SELECT owner_kind,owner_id,provider,enabled FROM channel_connections WHERE credential_ref<>'native:deleted' AND org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0`, id).Scan(&ownerKind, &ownerID, &provider, &enabled); err != nil {
 		return err
 	}
 	if err := authorizeChannelOwner(ctx, q, ownerKind, ownerID, project); err != nil {
 		return err
+	}
+	// A paused connection can keep or lose an existing grant or default,
+	// but cannot acquire either through Access or a provider-specific save.
+	if !enabled && active {
+		var existing bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_assignments WHERE project_id=? AND connection_id=? AND active AND (NOT ? OR is_default))`, project, id, def).Scan(&existing); err != nil {
+			return err
+		}
+		if !existing {
+			return channel.ErrConflict
+		}
 	}
 	if active && def && (provider == "x" || provider == "email" || provider == "github" || channel.IsBot(provider)) {
 		// Move the default within this transaction without revoking the previous account's grant.
@@ -125,16 +181,22 @@ func assignChannel(ctx context.Context, q sqlExecutor, files *staleFiles, projec
 			return err
 		}
 	}
+	var webhookActor string
+	if provider == "webhook" && active {
+		principal, _ := models.PrincipalFromContext(ctx) // Checked by authorizeChannelOwner.
+		webhookActor = principal.UserID
+	}
 	if expected == 0 {
-		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default) SELECT ?,id,provider,?,? FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0
-			ON CONFLICT(project_id,connection_id) DO NOTHING`, project, active, def, id))
+		return channelChange(q.ExecContext(ctx, `INSERT INTO channel_assignments(project_id,connection_id,provider,active,is_default,webhook_actor) SELECT ?,id,provider,?,?,? FROM channel_connections WHERE org_id=`+memberOrgSQL(ctx)+` AND id=? AND legacy=0
+			ON CONFLICT(project_id,connection_id) DO NOTHING`, project, active, def, webhookActor, id))
 	}
 	// Fence stale edits on every save, but only invalidate work when access changes.
 	if err := channelChange(q.ExecContext(ctx, `UPDATE channel_assignments
 			SET active=?1, is_default=?2, revision=revision+1,
+			    webhook_actor=CASE WHEN active<>?1 THEN ?6 ELSE webhook_actor END,
 			    grant_revision=CASE WHEN active<>?1 THEN revision+1 ELSE grant_revision END
 			WHERE project_id=?3 AND connection_id=?4 AND revision=?5
-			AND connection_id IN (SELECT id FROM channel_connections WHERE legacy=0)`, active, def, project, id, expected)); err != nil {
+			AND connection_id IN (SELECT id FROM channel_connections WHERE legacy=0)`, active, def, project, id, expected, webhookActor)); err != nil {
 		return err
 	}
 	if !active && channel.IsBot(provider) {
@@ -166,11 +228,16 @@ func (s *ChannelStore) Bind(ctx context.Context, project, id, kind, native strin
 func (s *ChannelStore) Resolve(ctx context.Context, project, provider, id string) (channel.Origin, error) {
 	return resolveChannel(ctx, s.db, project, provider, id)
 }
+
+func isChatProvider(provider string) bool {
+	return channel.IsBot(provider) || provider == "email" || provider == "x"
+}
+
 func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id string) (channel.Origin, error) {
 	o := channel.Origin{Project: project, Provider: provider}
 	var org string
 	if err := q.QueryRowContext(ctx, `SELECT org_id FROM project_organizations WHERE project_id=? AND `+accessibleProjectPredicate(ctx, "project_id", false), project).Scan(&org); err != nil {
-		if channel.IsBot(provider) && err != sql.ErrNoRows {
+		if err != sql.ErrNoRows && isChatProvider(provider) {
 			return channel.Origin{}, err
 		}
 		return channel.Origin{}, channel.ErrUnavailable
@@ -178,12 +245,13 @@ func resolveChannel(ctx context.Context, q sqlExecutor, project, provider, id st
 	var enabled, active, def bool
 	var count int
 	// Keep disabled and revoked rows in the result so an empty eligible set
-	// cannot fall through to the legacy sender.
+	// cannot fall through to the legacy sender. Select an assigned default
+	// before checking availability. Pausing it must not switch identities.
 	err := q.QueryRowContext(ctx, `SELECT c.id,c.account,c.scope,c.revision,a.grant_revision,c.enabled,a.active,a.is_default,
 		count(*) FILTER (WHERE a.active=1 AND c.enabled=1) OVER ()
 		FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
 		WHERE c.org_id=`+textLiteral(org)+` AND a.project_id=? AND a.provider=? AND c.legacy=0 AND (?='' OR c.id=?)
-		ORDER BY a.active DESC, CASE WHEN a.provider IN ('telegram','discord','slack') THEN a.is_default END DESC, c.enabled DESC, a.is_default DESC LIMIT 1`, project, provider, id, id).Scan(&o.ConnectionID, &o.Account, &o.Scope, &o.Revision, &o.Assignment, &enabled, &active, &def, &count)
+		ORDER BY a.active DESC, a.is_default DESC, c.enabled DESC LIMIT 1`, project, provider, id, id).Scan(&o.ConnectionID, &o.Account, &o.Scope, &o.Revision, &o.Assignment, &enabled, &active, &def, &count)
 	if err == nil {
 		if !enabled || !active || count > 1 && !def {
 			return channel.Origin{}, channel.ErrUnavailable
@@ -343,80 +411,98 @@ func rememberChannel(ctx context.Context, q sqlExecutor, kind, id string, o chan
 // Accept performs no network I/O. The adapter writes work using the supplied
 // transaction so redelivery cannot duplicate the effect after a crash.
 func (s *ChannelStore) Accept(ctx context.Context, e channel.Event, work func(persistence.Tx) (string, error)) (bool, error) {
+	accepted := false
+	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error { return s.acceptEvent(ctx, q, e, work, &accepted) })
+	return accepted && err == nil, err
+}
+func (s *ChannelStore) acceptEvent(ctx context.Context, q sqlExecutor, e channel.Event, work func(persistence.Tx) (string, error), accepted *bool) error {
 	o := e.Origin
 	if o.Provider == "email" && !s.emailAuthOff {
 		actor, _ := models.PrincipalFromContext(ctx)
 		if !o.EmailVerified || o.Principal != actor.UserID {
-			return false, channel.ErrUnavailable
+			return channel.ErrUnavailable
 		}
 	}
 	if e.Lease == "" || e.ID == "" || e.Kind == "" || o.Sender == "" || o.Principal == "" || work == nil {
-		return false, channel.ErrUnavailable
+		return channel.ErrUnavailable
 	}
-	accepted := false
-	err := withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
-		current, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
-		if err != nil || o.Assignment == 0 || !current.Matches(o) {
+
+	current, err := resolveChannel(ctx, q, o.Project, o.Provider, o.ConnectionID)
+	if err != nil || o.Assignment == 0 || !current.Matches(o) {
+		return channel.ErrConflict
+	}
+	if e.WorkKind == "skip" {
+		rule, _, err := readRoute(ctx, q, o)
+		if err != nil || rule.Destination != "off" {
 			return channel.ErrConflict
 		}
-		// Recheck inside the receipt transaction if a policy has been saved since
-		// the adapter verified the event. Legacy projects have no policy document.
-		var configured bool
-		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_permissions WHERE project_id=? AND provider=?)`, o.Project, o.Provider).Scan(&configured); err != nil {
+	}
+	// Recheck inside the receipt transaction if a policy has been saved since
+	// the adapter verified the event. Legacy projects have no policy document.
+	var configured bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM channel_permissions WHERE project_id=? AND provider=?)`, o.Project, o.Provider).Scan(&configured); err != nil {
+		return err
+	}
+	if configured || o.Provider == "email" {
+		if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: o.AdmissionTarget}); err != nil {
 			return err
 		}
-		if configured || o.Provider == "email" {
-			if _, err := checkChannelAction(ctx, q, channel.Action{Origin: o, Operation: "ingest", Kind: e.TargetKind, Target: o.AdmissionTarget}); err != nil {
-				return err
-			}
-		}
-		res, err := q.ExecContext(ctx, `INSERT INTO channel_receipts(connection_id,kind,event_id,project_id,work_id) VALUES(?,?,?,?,'') ON CONFLICT DO NOTHING`, o.ConnectionID, e.Kind, e.ID, o.Project)
-		if err != nil {
+	}
+	res, err := q.ExecContext(ctx, `INSERT INTO channel_receipts(connection_id,kind,event_id,project_id,work_id) VALUES(?,?,?,?,'') ON CONFLICT DO NOTHING`, o.ConnectionID, e.Kind, e.ID, o.Project)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	if o.Provider == "x" && e.Kind == "mention" {
+		if err := channelChange(q.ExecContext(ctx, xAdvanceCheckpoint, e.Checkpoint, o.ConnectionID, e.Lease, o.Revision, e.Pagination)); err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
+	} else if channel.IsBot(o.Provider) {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET pagination=pagination WHERE connection_id=? AND lease=? AND expires>unixepoch()`, o.ConnectionID, e.Lease)); err != nil {
 			return err
 		}
-		if o.Provider == "x" && e.Kind == "mention" {
-			if err := channelChange(q.ExecContext(ctx, xAdvanceCheckpoint, e.Checkpoint, o.ConnectionID, e.Lease, o.Revision, e.Pagination)); err != nil {
-				return err
-			}
-		} else if channel.IsBot(o.Provider) {
-			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET pagination=pagination WHERE connection_id=? AND lease=? AND expires>unixepoch()`, o.ConnectionID, e.Lease)); err != nil {
-				return err
-			}
-		} else if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint=?,pagination=? WHERE connection_id=? AND lease=? AND expires>unixepoch()`, e.Checkpoint, e.Pagination, o.ConnectionID, e.Lease)); err != nil {
+	} else if err := channelChange(q.ExecContext(ctx, `UPDATE channel_runtime SET checkpoint=?,pagination=? WHERE connection_id=? AND lease=? AND expires>unixepoch()`, e.Checkpoint, e.Pagination, o.ConnectionID, e.Lease)); err != nil {
+		return err
+	}
+	if o.Provider != "email" && o.Conversation != "" {
+		if _, err := q.ExecContext(ctx, `INSERT INTO channel_routes(connection_id,kind,native_id,project_id) VALUES(?,'conversation',?,?) ON CONFLICT DO NOTHING`, o.ConnectionID, o.Conversation, o.Project); err != nil {
 			return err
 		}
-		if o.Provider != "email" && o.Conversation != "" {
-			if _, err := q.ExecContext(ctx, `INSERT INTO channel_routes(connection_id,kind,native_id,project_id) VALUES(?,'conversation',?,?) ON CONFLICT DO NOTHING`, o.ConnectionID, o.Conversation, o.Project); err != nil {
-				return err
-			}
-		}
-		// Fence stale claims before invoking the work callback. A callback error
-		// rolls this state change back together with the provisional receipt.
-		if e.Claim != "" {
-			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_inbound_events SET status='accepted',payload=NULL,reason='',claim='',lease='',updated=unixepoch(),version=version+1 WHERE connection_id=? AND event_id=? AND project_id=? AND status='processing' AND claim=? AND lease=?`, o.ConnectionID, e.ID, o.Project, e.Claim, e.Lease)); err != nil {
-				return err
-			}
-		}
-		id, err := work(storeTx(q))
-		if err != nil {
+	}
+	// Fence stale claims before invoking the work callback. A callback error
+	// rolls this state change back together with the provisional receipt.
+	if e.Claim != "" {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_inbound_events SET status='accepted',payload=NULL,reason='',claim='',lease='',updated=unixepoch(),version=version+1 WHERE connection_id=? AND event_id=? AND project_id=? AND status='processing' AND claim=? AND lease=?`, o.ConnectionID, e.ID, o.Project, e.Claim, e.Lease)); err != nil {
 			return err
 		}
-		if e.WorkKind == "input" {
-			if err := channelChange(q.ExecContext(ctx, `UPDATE thread_inputs SET channel_connection_id=? WHERE id=? AND project_id=? AND channel_connection_id IN ('',?)`, o.ConnectionID, id, o.Project, o.ConnectionID)); err != nil {
-				return err
-			}
+	}
+	id, err := work(storeTx(q))
+	if err != nil {
+		return err
+	}
+	if e.WorkKind == "input" {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE thread_inputs SET channel_connection_id=? WHERE id=? AND project_id=? AND channel_connection_id IN ('',?)`, o.ConnectionID, id, o.Project, o.ConnectionID)); err != nil {
+			return err
 		}
+	}
+	if e.WorkKind != "skip" {
 		if err := rememberChannel(ctx, q, e.WorkKind, id, o); err != nil {
 			return err
 		}
-		accepted = true
-		return channelChange(q.ExecContext(ctx, `UPDATE channel_receipts SET work_id=? WHERE connection_id=? AND kind=? AND event_id=? AND project_id=?`, id, o.ConnectionID, e.Kind, e.ID, o.Project))
-	})
-	return accepted && err == nil, err
+	}
+	*accepted = true
+	return channelChange(q.ExecContext(ctx, `UPDATE channel_receipts SET work_id=? WHERE connection_id=? AND kind=? AND event_id=? AND project_id=?`, id, o.ConnectionID, e.Kind, e.ID, o.Project))
 }
+
+// The original action remains intact for permission and approval checks.
+// Old jobs have no Resume field and start at the first part.
+type queuedDelivery struct {
+	channel.Action
+	Resume *channel.DeliveryProgress `json:",omitempty"`
+}
+
 func (s *ChannelStore) Queue(ctx context.Context, id string, a channel.Action, due time.Time) error {
 	if id == "" || a.Origin.Assignment == 0 || a.Origin.Principal == "" || !channel.Supports(a.Origin.Provider, a.Operation, a.Kind) {
 		return channel.ErrUnavailable
@@ -431,11 +517,44 @@ func (s *ChannelStore) Queue(ctx context.Context, id string, a channel.Action, d
 	if role != "editor" && role != "maintainer" && role != "owner" {
 		return persistence.ErrProjectDenied
 	}
-	data, err := json.Marshal(a)
+	job := queuedDelivery{Action: a}
+	var review string
+	var publication *models.Alert
+	state, attempts := "queued", 0
+	if a.Progress.NextPart > 0 {
+		state, attempts = "retry", 1
+		job.Resume = &a.Progress
+		review = persistence.ChannelReview(ctx)
+		publication = persistence.ChannelPublication(ctx)
+		if publication != nil {
+			job.Resume.PublicationID, job.Resume.PublicationClaim = publication.ID, publication.Claimant
+		}
+	}
+	data, err := json.Marshal(job)
 	if err != nil {
 		return err
 	}
-	return channelChange(execBoundSQLite(ctx, s.db, `INSERT INTO channel_deliveries(id,project_id,connection_id,action,state,due) VALUES(?,?,?,?,'queued',?)`, id, a.Origin.Project, a.Origin.ConnectionID, string(data), due.Unix()))
+	const insert = `INSERT INTO channel_deliveries(id,project_id,connection_id,action,state,due,review_id,attempts) VALUES(?,?,?,?,?,?,?,?)`
+	args := []any{id, a.Origin.Project, a.Origin.ConnectionID, string(data), state, due.Unix(), review, attempts}
+	if review == "" && publication == nil {
+		return channelChange(execBoundSQLite(ctx, s.db, insert, args...))
+	}
+	// A synchronous approved send consumed the review before its first part.
+	// Return it to the queue only together with the confirmed continuation.
+	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
+		if err := channelChange(q.ExecContext(ctx, insert, args...)); err != nil {
+			return err
+		}
+		if publication != nil {
+			return queuePublicationClaim(ctx, q, publication, due, a.Progress)
+		}
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_reviews SET outcome='approved' WHERE alert_id=? AND outcome='unknown' AND expires>unixepoch()`, review)); err != nil {
+			return err
+		}
+		message := a.Progress.Report("retry", true)
+		_, err := q.ExecContext(ctx, `UPDATE alerts SET message=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, message, review)
+		return err
+	})
 }
 
 // Due also returns expired claims so Claim can quarantine them without resending.
@@ -476,7 +595,7 @@ func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, st
 		if n, err := res.RowsAffected(); err != nil {
 			return err
 		} else if n > 0 {
-			return finishDeliveryAudit(ctx, q, id)
+			return finishDeliveryAudit(ctx, q, id, channel.Result{})
 		}
 		err = q.QueryRowContext(ctx, `UPDATE channel_deliveries SET state='sending',attempts=attempts+1,claim=?,expires=unixepoch()+? WHERE id=? AND state IN ('queued','retry') AND due<=unixepoch() RETURNING action,review_id`, claim, deliveryLeaseSeconds, id).Scan(&data, &review)
 		if err != nil && err != sql.ErrNoRows {
@@ -490,9 +609,13 @@ func (s *ChannelStore) Claim(ctx context.Context, id string) (channel.Action, st
 	if len(data) == 0 {
 		return a, "", channel.ErrUnavailable
 	}
-	err = json.Unmarshal(data, &a)
-	a.DeliveryReview = review
-	return a, claim, err
+	var job queuedDelivery
+	err = json.Unmarshal(data, &job)
+	job.DeliveryReview = review
+	if job.Resume != nil {
+		job.Progress = *job.Resume
+	}
+	return job.Action, claim, err
 }
 
 // Heartbeats only maintain ownership. A send may already be in flight.
@@ -533,35 +656,58 @@ func (s *ChannelStore) Finish(ctx context.Context, id, claim string, result chan
 	state := "unknown"
 	if result.OK {
 		state = "sent"
-	} else if result.Blocked && result.MessageID == "" {
+	} else if (result.Blocked || result.RejectedBy != "") && result.MessageID == "" {
 		state = "blocked"
-	} else if result.SafeToRetry && result.MessageID == "" {
+	} else if result.CanRetryDelivery() {
 		state = "retry"
 		if due.IsZero() {
 			state = "blocked"
 		}
 	}
 	return withImmediateTx(ctx, s.db, func(q sqlExecutor) error {
-		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_deliveries SET state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, state, state, due.Unix(), id, claim)); err != nil {
+		if err := channelChange(q.ExecContext(ctx, `UPDATE channel_deliveries SET
+			action=CASE WHEN ?>0 THEN json_set(action,'$.Resume.NextPart',?,'$.Resume.TotalParts',?) ELSE action END,
+			state=CASE WHEN attempts>=5 AND ?='retry' THEN 'blocked' ELSE ? END,due=?,claim='',expires=0 WHERE id=? AND state='sending' AND claim=? AND expires>unixepoch()`, result.NextPart, result.NextPart, result.TotalParts, state, state, due.Unix(), id, claim)); err != nil {
 			return err
 		}
-		return finishDeliveryAudit(ctx, q, id)
+		return finishDeliveryAudit(ctx, q, id, result)
 	})
 }
 
-// Only a confirmed unsent retry may reuse an approval. Preserve its original
+// Only a confirmed unsent part may reuse an approval. Preserve its original
 // expiry, reviewer and payload so Authorize rechecks them on every attempt.
-func finishDeliveryAudit(ctx context.Context, q sqlExecutor, id string) error {
+func finishDeliveryAudit(ctx context.Context, q sqlExecutor, id string, result channel.Result) error {
 	if err := syncDeliveryAudit(ctx, q, id); err != nil {
 		return err
 	}
-	var review, state string
-	if err := q.QueryRowContext(ctx, `SELECT review_id,state FROM channel_deliveries WHERE id=?`, id).Scan(&review, &state); err != nil || review == "" {
+	var review, state, project, publication, claim string
+	var progress channel.DeliveryProgress
+	if err := q.QueryRowContext(ctx, `SELECT review_id,state,project_id,
+		coalesce(json_extract(action,'$.Resume.PublicationID'),''),coalesce(json_extract(action,'$.Resume.PublicationClaim'),''),
+		coalesce(json_extract(action,'$.Resume.NextPart'),0),coalesce(json_extract(action,'$.Resume.TotalParts'),0)
+		FROM channel_deliveries WHERE id=?`, id).Scan(&review, &state, &project, &publication, &claim, &progress.NextPart, &progress.TotalParts); err != nil {
 		return err
 	}
+	if review == "" && publication == "" {
+		return nil
+	}
 	message := "Channel delivery outcome: " + state
+	if rejection := result.RejectionMessage(); rejection != "" {
+		message = rejection
+	} else if progress.NextPart > 0 {
+		report := state
+		if state == "blocked" && result.CanRetryDelivery() {
+			report = "exhausted"
+		}
+		message = progress.Report(report, result.RetryAfter > 0)
+	} else if state == "retry" {
+		message = "Queued for automatic retry"
+	}
+	if publication != "" {
+		return finishQueuedPublication(ctx, q, project, publication, claim, state, message, progress)
+	}
 	if state == "retry" {
-		state, message = "approved", "Queued for automatic retry"
+		state = "approved"
 	}
 	if _, err := q.ExecContext(ctx, `UPDATE channel_reviews SET outcome=? WHERE alert_id=? AND outcome IN ('approved','unknown','pending')`, state, review); err != nil {
 		return err
@@ -592,7 +738,7 @@ func authorizeChannelOwner(ctx context.Context, q sqlExecutor, kind, owner, proj
 	if kind == "endpoint" && project != "" {
 		var exists bool
 		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM webhook_endpoints w JOIN project_organizations p USING(project_id) WHERE w.id=? AND project_id=? AND org_id=?)`, owner, project, activeOrg(ctx)).Scan(&exists); err != nil || !exists {
-			return persistence.ErrProjectDenied
+			return authorizeChannelOwner(ctx, q, "organization", activeOrg(ctx), project)
 		}
 		return nil
 	}
@@ -646,7 +792,7 @@ func channelVisibility(ctx context.Context) string {
 	if persistence.ServerMaintenance(ctx) {
 		return "1=1"
 	}
-	scope := `org_id=` + readOrgSQL(ctx)
+	scope := `credential_ref<>'native:deleted' AND org_id=` + readOrgSQL(ctx)
 	if p, ok := models.PrincipalFromContext(ctx); ok {
 		scope += ` AND (owner_kind!='user' OR owner_id=` + textLiteral(p.UserID) + `)`
 	}

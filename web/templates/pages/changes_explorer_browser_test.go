@@ -3,8 +3,6 @@ package pages
 import (
 	"errors"
 	"fmt"
-	"github.com/a-h/templ"
-	"github.com/openvibely/openvibely/web/templates/layout"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -13,9 +11,11 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func TestBrowserFunctional_ChangesExplorer(t *testing.T) {
@@ -34,47 +34,41 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		task.WorktreeBranch = ""
 		task.MergeStatus = models.MergeStatusMerged
 	}
-	diff := ""
+	// Keep both inline chunks per file and the full pagination boundaries.
+	var patch strings.Builder
 	for _, path := range []string{"src/first.go", "src/nested/second.go"} {
-		diff += fmt.Sprintf("diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1,160 +1,160 @@\n", path, path, path, path)
+		fmt.Fprintf(&patch, "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n@@ -1,160 +1,160 @@\n", path, path, path, path)
 		for line := 0; line < 160; line++ {
-			diff += fmt.Sprintf("-old %d\n+%s line %d\n", line, path, line)
+			fmt.Fprintf(&patch, "-old %d\n+%s line %d\n", line, path, line)
 		}
 	}
-	var returnFailures atomic.Int32
-	var cleared atomic.Bool
-	var edited atomic.Bool
+	diff := patch.String()
+	editedDiff := strings.ReplaceAll(diff, "+src/nested/second.go line 0", "+updated second file")
+	emptyDiff := ""
+	// Both endpoints read the same immutable revision, including on a late chunk request.
 	var explorerDiff atomic.Pointer[string]
+	explorerDiff.Store(&diff)
+	var returnFailures atomic.Int32
 	var metadataChanged atomic.Bool
 	fileBlock := func(name string) string {
 		return fmt.Sprintf("diff --git a/%[1]s b/%[1]s\n--- a/%[1]s\n+++ b/%[1]s\n@@ -0,0 +1 @@\n+extra file %[1]s\n", name)
 	}
-	largeDiff := diff
 	for i := 0; i < 350; i++ {
-		largeDiff += fileBlock(fmt.Sprintf("zextra%03d.txt", i))
+		patch.WriteString(fileBlock(fmt.Sprintf("zextra%03d.txt", i)))
 	}
+	largeDiff := patch.String()
 	renamedDiff := strings.ReplaceAll(largeDiff, "zextra010.txt", "zextra010a.txt")
 	removedDiff := strings.Replace(renamedDiff, fileBlock("zextra328.txt"), "", 1)
-	boundaryDiff := renamedDiff
-	for i := 0; i < 99; i++ {
-		boundaryDiff += fileBlock(fmt.Sprintf("inserted%03d.txt", i))
+	patch.Reset()
+	patch.WriteString(renamedDiff)
+	for i := range 99 {
+		patch.WriteString(fileBlock(fmt.Sprintf("inserted%03d.txt", i)))
 	}
-	expandedDiff := boundaryDiff
+	boundaryDiff := patch.String()
 	for i := 99; i < 125; i++ {
-		expandedDiff += fileBlock(fmt.Sprintf("inserted%03d.txt", i))
+		patch.WriteString(fileBlock(fmt.Sprintf("inserted%03d.txt", i)))
 	}
-	currentDiff := func() string {
-		if cleared.Load() {
-			return ""
-		}
-		if snapshot := explorerDiff.Load(); snapshot != nil {
-			return *snapshot
-		}
-		if edited.Load() {
-			return strings.ReplaceAll(diff, "+src/nested/second.go line 0", "+updated second file")
-		}
-		return diff
-	}
+	expandedDiff := patch.String()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -133,7 +127,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 				t.Error(err)
 			}
 		case "/tasks/explorer-task/changes":
-			current := currentDiff()
+			current := *explorerDiff.Load()
 			responseTask := *task
 			var pr *models.TaskPullRequest
 			if metadataChanged.Load() {
@@ -150,7 +144,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			}
 		case "/tasks/explorer-task/changes/file":
 			index, _ := strconv.Atoi(r.URL.Query().Get("file_index"))
-			files := components.ParseDiffOutput(currentDiff())
+			files := components.ParseDiffOutput(*explorerDiff.Load())
 			if index < 0 || index >= len(files) {
 				http.Error(w, "changed", 409)
 				return
@@ -271,7 +265,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			b.evaluate(`document.getElementById('tab-changes').scrollTop=0;'restore scroll'`)
 		}
 		b.evaluate(`openInlineCommentForm(document.querySelector('#diff-file-0 tr.diff-review-line'));document.querySelector('.review-comment-form textarea').value='Keep review draft';'open draft'`)
-		edited.Store(true)
+		explorerDiff.Store(&editedDiff)
 		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('final');document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('final');'final update during draft'`)
 		b.waitFor("final update retained without disturbing draft", `String(document.getElementById('changes-content')._diffRefreshState.dirty && !document.getElementById('changes-content')._diffRefreshState.pending && document.getElementById('diff-viewer').dataset.diffRevision===window.beforeDiffRevision && document.querySelector('.review-comment-form textarea').value==='Keep review draft')`, "true")
 		for _, back := range []string{"Settings Back", "browser Back"} {
@@ -290,7 +284,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("unchanged body preserved", `String(document.getElementById('diff-body-0')===window.retainedDiffBody)`, "true")
 		// Hold a response while a draft opens, then save it without another live event.
 		b.evaluate(`window.beforeDiffRevision=document.getElementById('diff-viewer').dataset.diffRevision;window.originalDiffFetch=window.fetch;window.fetch=function(url,opts){if(url.split('?')[0]==='/tasks/explorer-task/changes'){window.fetch=window.originalDiffFetch;return window.originalDiffFetch(url,opts).then(resp=>new Promise(resolve=>{window.releaseDiffResponse=()=>resolve(resp);}));}return window.originalDiffFetch(url,opts);};'hold next response'`)
-		edited.Store(false)
+		explorerDiff.Store(&diff)
 		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('final');'request final diff'`)
 		b.waitFor("response held", `String(typeof window.releaseDiffResponse==='function')`, "true")
 		b.evaluate(`openInlineCommentForm(document.querySelector('#diff-file-0 tr.diff-review-line'));document.querySelector('.review-comment-form textarea').value='Save review draft';window.releaseDiffResponse();'draft opened during fetch'`)
@@ -300,7 +294,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		// A final event during an ordinary in-flight refresh must also be replayed.
 		b.evaluate(`window.beforeDiffRevision=document.getElementById('diff-viewer').dataset.diffRevision;delete window.releaseDiffResponse;window.fetch=function(url,opts){if(url.split('?')[0]==='/tasks/explorer-task/changes'){window.fetch=window.originalDiffFetch;return window.originalDiffFetch(url,opts).then(resp=>new Promise(resolve=>{window.releaseDiffResponse=()=>resolve(resp);}));}return window.originalDiffFetch(url,opts);};document.getElementById('task-detail-content')._taskPageAdapter.updateDiff();'hold unchanged response'`)
 		b.waitFor("unchanged response held", `String(typeof window.releaseDiffResponse==='function')`, "true")
-		edited.Store(true)
+		explorerDiff.Store(&editedDiff)
 		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('final');window.releaseDiffResponse();'final event during fetch'`)
 		b.waitFor("in-flight final event resumes", `String(document.getElementById('diff-viewer').dataset.diffRevision!==window.beforeDiffRevision && !document.getElementById('changes-content')._diffRefreshState.pending)`, "true")
 
@@ -447,10 +441,10 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("mobile explorer", `String(!!document.querySelector('#changes-explorer-mobile .changes-explorer') && document.getElementById('changes-explorer-mobile').getBoundingClientRect().height>0)`, "true")
 		b.evaluate(`search=document.querySelector('.explorer-search');search.value='';search.dispatchEvent(new Event('input'));'clear filter'`)
 		b.waitFor("files before refresh", `String(document.querySelectorAll('[data-explorer-path]').length===2)`, "true")
-		cleared.Store(true)
+		explorerDiff.Store(&emptyDiff)
 		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'refresh empty'`)
 		b.waitFor("live refresh clears explorer", `String(!document.querySelector('#tab-changes #diff-viewer') && document.querySelectorAll('[data-explorer-path]').length===0 && document.querySelector('.explorer-empty').textContent==='No changed files.')`, "true")
-		cleared.Store(false)
+		explorerDiff.Store(&editedDiff)
 		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'refresh files'`)
 		b.waitFor("live refresh repopulates explorer", `String(document.querySelectorAll('[data-explorer-path]').length===2 && !document.getElementById('diff-file-0').hidden && !document.getElementById('diff-file-1').hidden)`, "true")
 		explorerDiff.Store(&largeDiff)
@@ -653,7 +647,19 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		explorerDiff.Store(&withoutClicked)
 		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'remove explicitly selected file'`)
 		b.waitFor("deleted selection falls back to last file", `String(!document.querySelector('[data-explorer-path="zextra348.txt"]') && document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
-		b.evaluate(`toggleAllDiffFiles(false);switchDiffView('inline',false);'collapse across layouts'`)
+		if got := b.evaluate(`(() => {
+            const rects = Element.prototype.getClientRects;
+            let measured = 0;
+            Element.prototype.getClientRects = function() {
+                if (this.id.startsWith('diff-file-')) measured++;
+                return rects.call(this);
+            };
+            try { toggleAllDiffFiles(false); } finally { Element.prototype.getClientRects = rects; }
+            switchDiffView('inline',false);
+            return measured <= 2 ? 'bounded' : String(measured);
+        })()`); got != "bounded" {
+			t.Fatalf("collapse all measured %s file cards, expected at most one per layout", got)
+		}
 		b.waitFor("unvisited files remain collapsed", `String(document.getElementById('diff-file-200').hasAttribute('data-collapsed') && !document.querySelector('#diff-file-200 .diff-line-content'))`, "true")
 
 	})

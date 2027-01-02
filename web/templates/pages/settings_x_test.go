@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 )
 
@@ -32,7 +31,6 @@ func TestSettingsContentRendersXConfigurationWithoutSecrets(t *testing.T) {
 	view := defaultChannelsSettingsView("project-1")
 	view.HasXChannel = true
 	view.XAccounts = []XAccountCard{{Selection: "channel:x:1:acct", Status: service.XConnectionStatus{Configured: true, Connected: true, Running: true, Username: "openvibely"}}}
-	view.XAuthorizedUsers = []models.XAuthorizedUser{{ID: "authorization-1", ProjectID: "project-1", XUserID: "12345", Username: "alice"}}
 
 	if err := SettingsContent(view).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render failed: %v", err)
@@ -42,22 +40,15 @@ func TestSettingsContentRendersXConfigurationWithoutSecrets(t *testing.T) {
 		`data-channel-type="x"`,
 		`id="x_config_modal"`,
 		`OAuth 2.0 with PKCE`,
-		`data-x-authorized-user-id="authorization-1"`,
-		`data-x-authorized-project-id="project-1"`,
-		`data-x-user-id="12345"`,
-		`data-x-username="alice"`,
 		`type="password"`,
 		`value="project-1"`,
-		`ID 12345`,
-		`@alice`,
 		`value="x"`,
-		`targetInput.value = 'me'`,
 	} {
 		if !strings.Contains(output, expected) {
 			t.Fatalf("expected X settings output to contain %q", expected)
 		}
 	}
-	for _, secret := range []string{"consumer-secret-value", "access-token-value", "access-token-secret-value"} {
+	for _, secret := range []string{"data-x-authors", "data-x-verify", "consumer-secret-value", "access-token-value", "access-token-secret-value"} {
 		if strings.Contains(output, secret) {
 			t.Fatalf("X settings must not render saved secret %q", secret)
 		}

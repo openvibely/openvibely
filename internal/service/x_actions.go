@@ -64,7 +64,7 @@ func (r *ChannelMessageRouter) XAction(ctx context.Context, project string, in X
 		}
 		o = saved
 	}
-	a := channel.Action{Origin: o, OperationID: in.OperationID, Operation: in.Operation, Kind: "account", Target: "me", Body: in.Text}
+	a := channel.Action{ExecutionID: r.execution, Origin: o, OperationID: in.OperationID, Operation: in.Operation, Kind: "account", Target: "me", Body: in.Text}
 	switch in.Operation {
 	case "timeline", "search", "bookmarks":
 	case "bookmark", "unbookmark", "quote", "repost", "follow", "unfollow":
@@ -104,6 +104,9 @@ func ExecuteXTool(ctx context.Context, r *ChannelMessageRouter, project, name st
 		if len(result.Thread) > 0 {
 			_, report := result.ThreadReport()
 			return "", errors.New(report)
+		}
+		if message := result.RejectionMessage(); message != "" {
+			return "", errors.New(message)
 		}
 		return "", errors.New("X operation blocked or unconfirmed. Check X before repeating a write")
 	}
@@ -203,7 +206,7 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			return fail
 		}
 	case "reply":
-		if !r.opts.WrittenApproval || !r.opts.Responses || !slices.Contains(r.opts.ReplyOptIn, o.Sender) || !xNumeric.MatchString(o.Sender) || a.Target != o.Conversation || a.Thread != o.Parent {
+		if !r.opts.WrittenApproval || !a.IsOriginalReply() && !r.opts.Responses || !slices.Contains(r.opts.ReplyOptIn, o.Sender) || !xNumeric.MatchString(o.Sender) || a.Target != o.Conversation || a.Thread != o.Parent {
 			return fail
 		}
 		parts = splitXReply(a.Body)
@@ -354,7 +357,13 @@ func (r *xRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 			} else if r.db.XFinishWrite(context.WithoutCancel(ctx), r.c.ID, w, "") != nil {
 				result.Blocked = false
 			} else if len(result.Thread) == 0 {
-				return xSendFailure(ctx, a, err)
+				failure := xSendFailure(ctx, a, err)
+				// Only a refused post gets a rejection message. Keep throttles on their existing retry path.
+				var retry channel.RetryAfter
+				if attempted && path == "/tweets" && !errors.As(err, &retry) {
+					failure.RejectedBy = "x"
+				}
+				return failure
 			}
 			return result
 		}

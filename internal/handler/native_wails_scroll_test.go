@@ -18,7 +18,7 @@ func TestTaskNativeWheelPagingInWails(t *testing.T) {
 	runner := buildNativeChatHost(t)
 	t.Setenv("CHROME_BIN", runner)
 	t.Setenv("OPENVIBELY_NATIVE_TEST_HOST", runner)
-	t.Run("ordinary-page-scroll-range", TestOrdinaryPagesKeepViewportScrollAndBottomInsetInChrome)
+	t.Run("ordinary-page-scroll-range", TestBrowserFunctional_OrdinaryPagesKeepViewportScrollAndBottomInsetInChrome)
 	// Run sequentially: each scenario owns a native window and input stream.
 	for _, scenario := range []struct{ name, mode string }{
 		{"during-wheel", "native-wheel"},

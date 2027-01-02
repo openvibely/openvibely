@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/textproto"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,76 @@ func nativeMode(field, value string) channel.Edit {
 func nativeList(id, field, entry string) channel.Edit {
 	return channel.Edit{IDs: []string{id}, Field: field, Op: "add", Members: []channel.Member{{ID: entry}}}
 }
+func TestManualMailboxConnectionTest(t *testing.T) {
+	ctx, env, _, _, _, _, _, project, r, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	m := channel.NewManager(1, nil)
+	defer m.Shutdown(ctx)
+	r.ConfigureConnections(env.ChannelConnections, m, env.ChannelConnections.Authorize)
+	mail := &EmailService{connectIMAP: func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) {
+		return newFakeEmailIMAPClient(), nil
+	}, verifySMTP: func(context.Context, EmailRuntimeConfig) error { return nil }}
+	r.OpenNative(mail, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	cfg := EmailRuntimeConfig{Address: "bot@example.org", Password: "original", IMAPHost: "imap.example.org", SMTPHost: "smtp.example.org", IMAPPort: 993, SMTPPort: 587}
+	require.NoError(t, r.ManageNative(ctx, project.ID, NativeChange{Global: true, Provider: "email", Operation: "save", Email: cfg}))
+	accounts := r.NativeAccounts(ctx, project.ID)
+	require.Len(t, accounts, 1)
+	c := accounts[0].Connection
+	for _, tc := range []struct {
+		name             string
+		imap, smtp, want error
+	}{
+		{"IMAP limit", errors.New("Login failed: too many login attempts"), nil, channel.RetryAfter{}},
+		{"IMAP auth", channel.ErrAuthentication, nil, channel.ErrAuthentication},
+		{"IMAP timeout", context.DeadlineExceeded, nil, ErrConnectionTestNetwork},
+		{"SMTP limit", nil, &textproto.Error{Code: 421, Msg: "Too many requests"}, channel.RetryAfter{}},
+		{"SMTP unavailable", nil, &textproto.Error{Code: 454, Msg: "Temporary authentication failure"}, ErrConnectionTestTemporary},
+		{"SMTP rejected", nil, &textproto.Error{Code: 535, Msg: "Rejected"}, channel.ErrAuthentication},
+		{"success", nil, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			imapCalls, smtpCalls := 0, 0
+			mail.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) {
+				imapCalls++
+				if tc.imap != nil {
+					return nil, tc.imap
+				}
+				return newFakeEmailIMAPClient(), nil
+			}
+			mail.verifySMTP = func(context.Context, EmailRuntimeConfig) error { smtpCalls++; return tc.smtp }
+			op := NativeChange{Global: true, ID: c.ID, Revision: c.Revision, Provider: "email", Operation: "test"}
+			verify := func() {
+				t.Helper()
+				imapCalls, smtpCalls = 0, 0
+				require.ErrorIs(t, r.ManageNative(ctx, project.ID, op), tc.want)
+				require.Equal(t, 1, imapCalls)
+				if tc.imap == nil {
+					require.Equal(t, 1, smtpCalls)
+				} else {
+					require.Zero(t, smtpCalls)
+				}
+			}
+			verify()
+			if tc.want != nil {
+				op.Operation = "save"
+				op.Email.Password = "replacement"
+				verify()
+				op.ID, op.Revision, op.Email = "", 0, cfg
+				op.Email.Address = "new@example.org"
+				verify()
+			}
+		})
+	}
+	accounts = r.NativeAccounts(ctx, project.ID)
+	require.Len(t, accounts, 1)
+	require.Equal(t, c.Revision, accounts[0].Connection.Revision)
+	sealed, err := r.native.db.Mailbox(ctx, c)
+	require.NoError(t, err)
+	current, err := r.native.decrypt(c, sealed)
+	require.NoError(t, err)
+	require.Equal(t, cfg.Password, current.Password)
+}
+
 func TestNativeChannelMailboxes(t *testing.T) {
 	h := newEmailPollReceiptTestHarness(t)
 	ctx := models.WithPrincipal(h.ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
@@ -60,6 +131,12 @@ func TestNativeChannelMailboxes(t *testing.T) {
 	}
 	var delivered []string
 	h.svc.sendMail = func(_ context.Context, c EmailRuntimeConfig, to, subject, body, id, parent, refs string) error {
+		switch body {
+		case "rejected":
+			return &textproto.Error{Code: 550, Msg: "private recipient details"}
+		case "timeout":
+			return context.DeadlineExceeded
+		}
 		delivered = append(delivered, c.Address+"/"+to+"/"+parent+"/"+subject)
 		return nil
 	}
@@ -111,6 +188,17 @@ func TestNativeChannelMailboxes(t *testing.T) {
 		{ConnectionID: a.ID, Name: a.DisplayName, Address: a.Account, Provider: EmailProviderCustom, Status: "connected", SendResponses: true, InboundSenders: "allow_all"},
 		{ConnectionID: b.ID, Name: b.DisplayName, Address: b.Account, Provider: EmailProviderCustom, Status: "connected", SendResponses: true, InboundSenders: "access_list"},
 	}, summary.Email.Accounts)
+	uid := discordTestMember(t, h.env, "mail-reader")
+	require.NoError(t, h.env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project, uid, "editor"))
+	reader := models.WithPrincipal(t.Context(), models.Principal{UserID: uid, OrgID: models.DefaultOrgID})
+	memberOutput, err := channelListChannelsResult(reader, channelUtilityActionHandlerOptions{ProjectID: project, SettingsRepo: h.env.Settings, EmailStatus: r.EmailProjectStatus})
+	require.NoError(t, err)
+	var memberSummary channelStatusActionResponse
+	require.NoError(t, json.Unmarshal([]byte(memberOutput), &memberSummary))
+	require.ElementsMatch(t, summary.Email.Accounts, memberSummary.Email.Accounts)
+	for _, private := range []string{sender, "secret-", "imap.example.com", "smtp.example.com"} {
+		require.NotContains(t, memberOutput, private)
+	}
 	override.Mode = "list"
 	nativePolicy(t, ctx, db, project, "email", override)
 	send := func(id, target string) bool {
@@ -122,6 +210,15 @@ func TestNativeChannelMailboxes(t *testing.T) {
 	require.False(t, send(b.ID, "extra@example.com"))
 	require.True(t, send(a.ID, "extra@example.com"))
 	require.Len(t, delivered, 3)
+	for _, body := range []string{"rejected", "timeout"} {
+		result := r.Send(ctx, project, SendMessageRequest{ConnectionID: a.ID, Target: "email:" + sender, Message: body})
+		require.False(t, result.OK || result.Queued || result.SafeToRetry)
+		if body == "rejected" {
+			require.Equal(t, "Email rejected by the mail server.", result.Error)
+		} else {
+			require.NotContains(t, result.Error, "rejected")
+		}
+	}
 	sessions := map[string]bool{}
 	for _, c := range []channel.Connection{a, b} {
 		msg := EmailInboundMessage{FromAddress: sender, MessageID: "<same@example.com>", Body: "hello", Subject: "shared"}
@@ -305,8 +402,14 @@ func TestNativeChannelGitHubHealth(t *testing.T) {
 	g.SetChannelMessageRouter(r)
 	r.OpenNative(nil, g, "")
 	code := 200
+	var failureCalls int
+	var failureHeader http.Header
 	g.retryPolicy.After = func(time.Duration) <-chan time.Time { return time.After(0) }
 	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if code != 200 {
+			failureCalls++
+			return &http.Response{StatusCode: code, Header: failureHeader, Body: io.NopCloser(strings.NewReader(`{"message":"private detail"}`))}, nil
+		}
 		body := `{"number":3}`
 		switch req.URL.Path {
 		case "/user":
@@ -359,6 +462,26 @@ func TestNativeChannelGitHubHealth(t *testing.T) {
 	require.NoError(t, err)
 	check("Authentication failed")
 	change.Operation = "test"
+	for _, tc := range []struct {
+		code   int
+		header http.Header
+		want   error
+	}{
+		{429, http.Header{"Retry-After": {"300"}}, channel.RetryAfter{Delay: 5 * time.Minute}},
+		{403, http.Header{"X-Ratelimit-Remaining": {"0"}}, channel.RetryAfter{}},
+		{403, nil, channel.ErrUnavailable},
+		{401, nil, channel.ErrAuthentication},
+		{503, nil, ErrConnectionTestTemporary},
+	} {
+		for _, operation := range []string{"test", "save"} {
+			op := change
+			op.Operation = operation
+			code, failureHeader, failureCalls = tc.code, tc.header, 0
+			require.ErrorIs(t, r.ManageNative(ctx, project.ID, op), tc.want)
+			require.Equal(t, 1, failureCalls)
+		}
+	}
+	code, failureHeader = 200, nil
 	require.NoError(t, r.ManageNative(ctx, project.ID, change))
 	check("")
 	code = 403
@@ -441,6 +564,19 @@ func TestNativeChannelGitHubInstallations(t *testing.T) {
 		require.Equal(t, "Bearer "+strings.TrimPrefix(a.Connection.Account, "app:"), calls[len(calls)-1])
 	}
 	require.Len(t, calls, 2)
+
+	card := r.NativeAccounts(ctx, p.ID)[0].Connection
+	checks := 0
+	g.httpClient.Transport = githubRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		checks++
+		return botLimitedResponse("120", ""), nil
+	})
+	err = r.ManageNative(ctx, p.ID, NativeChange{Provider: "github", ID: card.ID, Revision: card.Revision, Operation: "test"})
+	require.ErrorIs(t, err, channel.RetryAfter{Delay: 2 * time.Minute})
+	require.Equal(t, 1, checks)
+	err = r.ManageNative(ctx, p.ID, NativeChange{Provider: "github", Installation: "13", Operation: "save"})
+	require.ErrorIs(t, err, channel.RetryAfter{Delay: 2 * time.Minute})
+	require.Equal(t, 2, checks)
 
 	// Rendering cards should only consult local configuration.
 	g.httpClient.Transport = githubRoundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -584,6 +720,8 @@ func TestNativeChannelMailboxPollingRequiresAssignment(t *testing.T) {
 	first := nextPoll()
 	change(project, "disable", true)
 	require.Equal(t, "stopped", m.Status(id, 0).State)
+	change(project, "save", true)
+	require.Equal(t, "stopped", m.Status(id, 0).State)
 	require.Eventually(t, func() bool { return first.Err() != nil }, time.Second, time.Millisecond)
 	change(project, "enable", true)
 	nextPoll()
@@ -593,6 +731,8 @@ func TestNativeChannelMailboxPollingRequiresAssignment(t *testing.T) {
 	active := nextPoll()
 	require.NoError(t, active.Err())
 	change(other.ID, "save", false)
+	require.Equal(t, "stopped", m.Status(id, 0).State)
+	change(other.ID, "save", false) // An unassigned mailbox stays stopped on an unchanged save.
 	require.Equal(t, "stopped", m.Status(id, 0).State)
 	require.Eventually(t, func() bool { return active.Err() != nil }, time.Second, time.Millisecond)
 	require.NoError(t, r.ReloadConnections(ctx))
@@ -615,6 +755,7 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 	r := NewChannelMessageRouter(h.env.ChannelTargets, h.env.Settings)
 	r.SetProjectAuthorization(NewProjectAccessService(h.env.ProjectAccess), true)
 	r.ConfigureConnections(db, m, db.Authorize)
+	r.SetAlertService(NewAlertService(h.env.Alerts, nil))
 	h.svc.SetChannelMessageRouter(r)
 	r.OpenNative(h.svc, nil, base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	results := make(chan error, 1)
@@ -648,10 +789,21 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 		require.Equal(t, label, cards[0].Status)
 		require.Equal(t, state == "ready", cards[0].Running)
 		require.Equal(t, state == "ready", r.EmailProjectStatus(ctx, project).Running)
+		if state == "starting" {
+			label = ""
+		}
+		want := models.ConnectionWarning{Status: label, Unavailable: state == "authentication_failed"}
+		require.Equal(t, want, r.ConnectionWarnings(ctx, map[string]string{id: "email"})[id])
+		targets := []models.ChannelTarget{{Platform: "email", ConnectionID: id}}
+		r.AnnotateDestinations(ctx, targets)
+		require.Equal(t, want, targets[0].Warning)
 	}
 	check("starting", "Connecting")
 	results <- emailLoginError(io.ErrUnexpectedEOF)
 	check("backoff", "Reconnecting")
+	rows, err := h.env.Alerts.ListByProject(ctx, project, 10)
+	require.NoError(t, err)
+	require.Empty(t, rows)
 	require.True(t, m.Status(id, 0).LastSuccess.IsZero())
 	results <- nil // An empty inbox is a successful poll.
 	check("ready", "")
@@ -665,10 +817,24 @@ func TestNativeChannelMailboxPollHealth(t *testing.T) {
 	results <- emailLoginError(errors.New("Invalid credentials"))
 	require.NoError(t, m.Reconnect(id))
 	check("authentication_failed", "Authentication failed")
+	require.Eventually(t, func() bool {
+		rows, err := h.env.Alerts.ListByProject(ctx, project, 10)
+		return err == nil && len(rows) == 1 && rows[0].Scope == models.AlertScopeOrganization && strings.Contains(rows[0].Title, cfg.Address)
+	}, time.Second, time.Millisecond)
 	require.True(t, m.Status(id, 0).LastSuccess.IsZero())
+	save := NativeChange{Global: true, ID: id, Revision: cards[0].Connection.Revision, Provider: "email", Operation: "save", Email: cfg}
+	test := save
+	test.Operation = "test"
+	require.NoError(t, r.ManageNative(ctx, project, test))
+	check("authentication_failed", "Authentication failed")
+	require.NoError(t, r.ManageNative(ctx, project, save))
+	require.Equal(t, save.Revision, r.NativeAccounts(ctx, project)[0].Connection.Revision)
 	results <- nil
-	require.NoError(t, m.Reconnect(id))
 	check("ready", "")
+	require.Eventually(t, func() bool {
+		rows, err := h.env.Alerts.ListByProject(ctx, project, 10)
+		return err == nil && len(rows) == 0
+	}, time.Second, time.Millisecond)
 }
 
 func TestNativeChannelMailboxDisconnectRequiresOriginalKey(t *testing.T) {
@@ -804,4 +970,39 @@ func TestNativeChannelGitHubAutomation(t *testing.T) {
 	p = &models.Project{Name: "Unmanaged", RepoURL: p.RepoURL}
 	require.NoError(t, env.Projects.Create(ctx, p))
 	check("")
+}
+
+func TestGitHubEditorChannelActions(t *testing.T) {
+	ctx, env, _, _, _, _, _, p, _, _, _, _, _ := setupChannelMessageRouterTest(t)
+	ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	db := env.ChannelConnections
+	c := channel.Connection{ID: "11", Provider: "github", Scope: "github.com", OwnerKind: "organization", OwnerID: models.DefaultOrgID, Account: "app:11", CredentialRef: "native:app", Enabled: true}
+	require.NoError(t, db.Save(ctx, c, 0))
+	require.NoError(t, db.Assign(ctx, p.ID, c.ID, true, false, 0))
+	uid := discordTestMember(t, env, "contributor")
+	caller := models.WithPrincipal(ctx, models.Principal{UserID: uid, OrgID: models.DefaultOrgID})
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "editor"))
+	operations := []string{"create_issue", "comment", "labels", "close", "publish_pr", "publish_branch", "replace_branch"}
+	edits := []channel.Edit{nativeList("", "outbound.repository", "github.com/acme/repo"), nativeMode("actions.read", "allow"), nativeMode("actions.forward_feedback", "allow")}
+	for _, op := range operations {
+		edits = append(edits, nativeMode("actions."+op, "allow"))
+	}
+	nativePolicy(t, ctx, db, p.ID, "github", edits...)
+	origin, err := db.Resolve(caller, p.ID, "github", c.ID)
+	require.NoError(t, err)
+	origin.Principal = uid
+	check := func(op, target string) error {
+		return db.Authorize(caller, channel.Action{Origin: origin, Operation: op, Kind: "repository", Target: target, Body: `{}`})
+	}
+	const repo = "github.com/acme/repo"
+	for _, op := range operations {
+		require.NoError(t, check(op, repo), op)
+		require.ErrorIs(t, check(op, "github.com/acme/other"), channel.ErrUnavailable, op)
+	}
+	require.ErrorIs(t, check("forward_feedback", repo), channel.ErrUnavailable)
+	nativePolicy(t, ctx, db, p.ID, "github", nativeMode("actions.replace_branch", "off"), nativeMode("actions.comment", "ask"))
+	require.ErrorIs(t, check("replace_branch", repo), channel.ErrUnavailable)
+	require.ErrorIs(t, check("comment", repo), channel.ErrReview)
+	require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "viewer"))
+	require.ErrorIs(t, check("publish_branch", repo), channel.ErrUnavailable)
 }

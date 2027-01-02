@@ -38,6 +38,7 @@ import (
 	anthropicclient "github.com/openvibely/openvibely/pkg/anthropic_client"
 	"github.com/openvibely/openvibely/pkg/attachment"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 	"github.com/openvibely/openvibely/pkg/executionenv"
 	"github.com/openvibely/openvibely/pkg/managedcontext"
 	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
@@ -770,6 +771,7 @@ func estimateModelVisibleRequestTokens(req llmcontracts.AgentRequest) int {
 		total += estimateNativeStateTokens(req) + estimateHistoryTokensContext(req.Ctx, req.Agent.Provider, req.ChatHistory)
 	}
 	total += estimatedUTF8Tokens(attachmentcontext.Text(req.Ctx))
+	total += estimatedUTF8Tokens(channelcontext.Text(req.Ctx))
 	total += estimatedUTF8Tokens(managedcontext.Text(req.Ctx))
 	total += estimateProviderSystemPromptTokens(req)
 	if !req.RawDirectPrompt && !req.LifecycleHookCall {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
@@ -16,7 +17,7 @@ import (
 // Run the production transport in Chromium with controlled network completions
 // and clocks. The native proxy deliberately ignores aborts to exercise both a
 // stalled response and a late response after another attempt has succeeded.
-func TestLiveWebSocketBrowserByteReplayAndNativeTicketRecovery(t *testing.T) {
+func TestBrowserComponent_LiveWebSocketBrowserByteReplayAndNativeTicketRecovery(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -317,6 +318,16 @@ assert(sockets.length===2 && timers.size===0,'reconciliation created a socket or
 		{name: "stalled_native_headers", native: true},
 		{name: "stalled_native_body", native: true},
 	}
+
+	// Share the process only within this group. Each case replaces window timers
+	// and WebSocket, so withLivePage gives it a fresh context and target.
+	browser := &testutil.FixtureBrowser{
+		Command: func(chrome string) *exec.Cmd {
+			return exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage")
+		},
+		Stop: func(cmd *exec.Cmd) { stopHandlerBrowserProcess(t, cmd) },
+	}
+	t.Cleanup(func() { require.NoError(t, browser.Close()) })
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			nativeAttr := "false"
@@ -406,15 +417,14 @@ window.addEventListener('load', async function() {
 				fmt.Fprint(w, page)
 			}))
 			defer server.Close()
-			cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", server.URL)
-			require.NoError(t, startHandlerBrowserProcess(t, cmd))
-			defer stopHandlerBrowserProcess(t, cmd)
-			select {
-			case got := <-result:
-				require.Equal(t, "pass", strings.TrimSpace(got))
-			case <-time.After(30 * time.Second):
-				t.Fatal("transport browser regression timed out")
-			}
+			withLivePage(t, browser, chrome, server.URL, func() {
+				select {
+				case got := <-result:
+					require.Equal(t, "pass", strings.TrimSpace(got))
+				case <-time.After(30 * time.Second):
+					t.Fatal("transport browser regression timed out")
+				}
+			})
 		})
 	}
 }

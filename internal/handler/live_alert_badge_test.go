@@ -50,7 +50,7 @@ func TestLiveAlertBadge(t *testing.T) {
 	want(0)
 }
 
-func TestLiveAlertBadgeInChrome(t *testing.T) {
+func TestBrowserFunctional_LiveAlertBadgeInChrome(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("Chrome regression")
@@ -136,7 +136,7 @@ func TestLiveAlertBadgeGrouped(t *testing.T) {
 	}
 }
 
-func TestLiveMentionToastInChrome(t *testing.T) {
+func TestBrowserFunctional_LiveMentionToastInChrome(t *testing.T) {
 	chrome := findChromeForBrowserTest(t)
 	if chrome == "" || testing.Short() {
 		t.Skip("Chrome regression")

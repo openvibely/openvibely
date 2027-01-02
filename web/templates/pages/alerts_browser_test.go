@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 )
@@ -185,7 +186,24 @@ func TestBrowserFunctional_AlertsTaskLinkedCardsSupportNativeKeyboardNavigationI
 	})
 }
 
-func TestBrowserFunctional_AlertsInspectCopyFeedbackInChrome(t *testing.T) {
+const alertMarkdownBody = "# Heading\r\n\r\n**emphasis** with `getJSON`\r\n\r\n- first\r\n- second\r\n\r\n[external](https://example.test/link) [internal](/tasks/internal)\r\n\r\n```go\r\nline 1\r\nline 2\r\n```\r\n\r\n<img src=x onerror=alert(1)>\rbare carriage return café"
+const alertMarkedScript = `window.marked = {
+  setOptions: function(options) { this.options = options; },
+  parse: function(value) {
+    window.__markedInput = value;
+    if (value.indexOf('&lt;img src=x onerror=alert(1)>') === -1) throw new Error('raw HTML was not escaped before parsing');
+    return '<h1>Heading</h1>' +
+      '<p><strong>emphasis</strong> with <code data-case="inline-code">getJSON</code></p>' +
+      '<ul><li>first</li><li>second</li></ul>' +
+      '<p><a data-case="external" href="https://example.test/link">external</a> <a data-case="internal" href="/tasks/internal">internal</a></p>' +
+      '<pre><code class="language-go">line 1\nline 2</code></pre>' +
+      '<p class="raw-html-example">&lt;img src=x onerror=alert(1)&gt;</p>' +
+      '<script>alert(1)</script>' +
+      '<a data-case="unsafe" href="javascript:alert(1)" onclick="alert(1)">unsafe</a>';
+  }
+};`
+
+func TestBrowserComponent_AlertsInspectCopyFeedbackInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	createdAt := time.Date(2026, time.August, 4, 9, 8, 7, 0, time.UTC)
 	implementationTaskID := "implementation-task-1"
@@ -196,7 +214,7 @@ func TestBrowserFunctional_AlertsInspectCopyFeedbackInChrome(t *testing.T) {
 			ProcessingState: models.AlertProcessingNotApplicable, CreatedAt: createdAt, UpdatedAt: createdAt,
 		},
 		{
-			ID: "notification-1", Title: "Review change", Body: "Check the patch.", Type: models.AlertCustom,
+			ID: "notification-1", Title: "Review change", Body: alertMarkdownBody, Type: models.AlertCustom,
 			Severity: models.SeverityWarning, Source: "review-agent", DecisionState: models.AlertDecisionPending,
 			ProcessingState: models.AlertProcessingFailed, ProcessingError: "worker unavailable",
 			ImplementationTaskID: &implementationTaskID, Metadata: map[string]any{"attempt": float64(2)},
@@ -225,104 +243,94 @@ func TestBrowserFunctional_AlertsInspectCopyFeedbackInChrome(t *testing.T) {
 		rendered.WriteString(`</div>`)
 	}
 
-	runner := `<style>
-		.hidden { display: none; }
-		details > div { position: relative; margin-top: 0.75rem; padding-right: 2rem; }
-		[data-alert-copy] { position: absolute; right: 0; top: 0; width: 1.5rem; height: 1.5rem; }
-		.min-h-6 { min-height: 1.5rem; }
-		</style><script>
-		window.addEventListener('DOMContentLoaded', function() {
-		  function report(status, message) { return fetch('/browser-result?status=' + encodeURIComponent(status) + '&message=' + encodeURIComponent(message || ''), {method:'POST'}); }
-		  function fail(message) { throw new Error(message); }
-		  function wait(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); }
-		  window.addEventListener('error', function(event) { report('fail', String(event.error && event.error.stack || event.message)); });
-		  (async function() {
-		    await report('progress', 'dom-ready');
-		    var copied = [];
-		    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function(text) { copied.push(text); return Promise.resolve(); }}});
-		    var operational = document.querySelector('#alert-operational-1 [data-alert-copy]');
-		    var notification = document.querySelector('#alert-notification-1 [data-alert-copy]');
-		    var emptyBody = document.querySelector('#alert-empty-body-1 [data-alert-copy]');
-		    if (!operational || !notification) fail('missing inspect copy buttons');
-		    if (emptyBody) fail('body-less alert exposed a copy button');
-		    await report('progress', 'buttons-ready');
-		    operational.click();
-		    await wait(0);
-		    if (operational.textContent.trim() !== 'Copied') fail('success feedback was not shown');
-		    if (copied[0] !== 'Compiler diagnostics\nline 2') fail('operational alert copied more than its body: ' + copied[0]);
-		    await report('progress', 'success-feedback-ready');
-		    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function() { return Promise.reject(new Error('denied')); }}});
-		    notification.click();
-		    await wait(0);
-		    if (notification.textContent.trim() !== 'Copy failed') fail('failure feedback was not shown');
-		    await report('progress', 'failure-feedback-ready');
-		    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function(text) { copied.push(text); return Promise.resolve(); }}});
-		    notification.click();
-		    await wait(0);
-		    if (copied[1] !== 'Check the patch.') fail('notification copied more than its body: ' + copied[1]);
-	    report('pass', '');
-	  })().catch(function(error) { report('fail', String(error && error.stack || error)); });
-	});
-	</script>`
-	page := "<!doctype html><html><head>" + runner + "</head><body>" + rendered.String() + "</body></html>"
-
-	browserResult := make(chan string, 4)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path == "/browser-result" {
-			browserResult <- r.URL.Query().Get("status") + ":" + r.URL.Query().Get("message")
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(page))
-	}))
-	defer server.Close()
-
-	stderrPath := filepath.Join(t.TempDir(), "alerts-copy-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
+	loader, err := conversationLoader()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stderrFile.Close()
+	server := fragmentFixture(t, templ.Raw(loader+rendered.String()), http.NotFoundHandler())
+	defer server.Close()
+	runFragmentCDP(t, chrome, server.URL, "alert-copy", func(b *composerFocusCDP) {
+		if got := b.evaluateAwait(`(async()=>{
+  function fail(message){throw Error(message)}
+  await window.ensureConversationRenderer();
+  ` + alertMarkedScript + `
+  const detail = document.getElementById('alert-notification-1');
+  await hydrateAlertMarkdown(detail);
+  const markdown = detail.querySelector('[data-alert-markdown]');
+  function renderFallback(text, label) {
+    var host = document.createElement('div');
+    host.innerHTML = window.renderChatMarkdown(text);
+    var fallback = host.querySelector('[data-chat-markdown-fallback="true"]');
+    if (!fallback) fail(label + ' did not use the shared fallback');
+    if (fallback.textContent !== text) fail(label + ' changed fallback text');
+    if (host.querySelector('img,script,iframe')) fail(label + ' left dangerous HTML active');
+  }
+  function rgbChannels(value) {
+    var match = String(value || '').match(/[\d.]+/g);
+    if (!match || match.length < 3) fail('could not parse computed color: ' + value);
+    return match.slice(0, 3).map(Number);
+  }
+  function luminance(rgb) {
+    var channels = rgb.map(function(value) {
+      value /= 255;
+      return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  }
+  function contrast(foreground, background) {
+    var first = luminance(rgbChannels(foreground));
+    var second = luminance(rgbChannels(background));
+    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+  }
+    if (!markdown.querySelector('strong') || markdown.querySelector('strong').textContent !== 'emphasis') fail('emphasis did not render');
+    document.documentElement.setAttribute('data-theme', 'light');
+    var inlineCode = markdown.querySelector('code[data-case="inline-code"]');
+    if (!inlineCode || inlineCode.textContent !== 'getJSON') fail('inline code did not render');
+    var inlineStyle = getComputedStyle(inlineCode);
+    var inlineContrast = contrast(inlineStyle.color, inlineStyle.backgroundColor);
+    if (inlineContrast < 4.5) fail('light-mode inline code contrast was ' + inlineContrast.toFixed(2) + ': ' + inlineStyle.color + ' on ' + inlineStyle.backgroundColor);
+    if (markdown.querySelectorAll('ul > li').length !== 2) fail('list did not render');
+    var code = markdown.querySelector('pre code');
+    if (!code || code.textContent !== 'line 1\nline 2') fail('fenced multiline code changed');
+    if (!markdown.querySelector('pre .code-copy-btn')) fail('rendered code block did not receive shared code-copy control');
+  var copied = [];
+  Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function(text) { copied.push(text); return Promise.resolve(); }}});
+  var operational = document.querySelector('#alert-operational-1 [data-alert-copy]');
+  var notification = document.querySelector('#alert-notification-1 [data-alert-copy]');
+  var emptyBody = document.querySelector('#alert-empty-body-1 [data-alert-copy]');
+  if (!operational || !notification) fail('missing inspect copy buttons');
+  if (emptyBody) fail('body-less alert exposed a copy button');
+  operational.click();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  if (operational.textContent.trim() !== 'Copied') fail('success feedback was not shown');
+  if (copied[0] !== 'Compiler diagnostics\nline 2') fail('operational alert copied more than its body: ' + copied[0]);
+  Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function() { return Promise.reject(new Error('denied')); }}});
+  notification.click();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  if (notification.textContent.trim() !== 'Copy failed') fail('failure feedback was not shown');
+  Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText:function(text) { copied.push(text); return Promise.resolve(); }}});
+  notification.click();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  if (copied[1] !== ` + fmt.Sprintf("%q", alertMarkdownBody) + `) fail('notification copied more than its body: ' + copied[1]);
+    var parser = window.marked;
+    parser.parse = function() { throw new Error('malformed Markdown'); };
+    renderFallback('malformed <img src=x onerror=alert(1)>', 'parse failure fallback');
+    parser.parse = function(value) { return '<p>' + value + '</p>'; };
+    parser.setOptions = function() { throw new Error('Markdown configuration failed'); };
+    window._chatMarkedConfiguredFor = null;
+    renderFallback('configuration failure <img src=x onerror=alert(1)>', 'configuration failure fallback');
 
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome, lastProgress string
-	deadline := time.After(20 * time.Second)
-	for outcome == "" {
-		select {
-		case result := <-browserResult:
-			if strings.HasPrefix(result, "progress:") {
-				lastProgress = strings.TrimPrefix(result, "progress:")
-				continue
-			}
-			outcome = result
-		case <-deadline:
-			outcome = "fail:timed out waiting for browser result; last progress=" + lastProgress
+  return 'pass';
+})()`); got != "pass" {
+			t.Fatal(got)
 		}
-	}
-	stopBrowserProcess(cmd)
-	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
-		t.Fatalf("Alerts inspect copy browser regression failed: %s\nLast browser progress: %s\nChrome stderr:\n%s", outcome, lastProgress, stderr)
-	}
+	})
 }
 
 func TestBrowserFunctional_AlertsInspectMarkdownAndHTMXDetailLoadingInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	projectID := "project-alerts-markdown"
-	body := "# Heading\r\n\r\n**emphasis** with `getJSON`\r\n\r\n- first\r\n- second\r\n\r\n[external](https://example.test/link) [internal](/tasks/internal)\r\n\r\n```go\r\nline 1\r\nline 2\r\n```\r\n\r\n<img src=x onerror=alert(1)>\rbare carriage return café"
+	body := alertMarkdownBody
 	emptyAlert := models.AlertSummary{
 		ID: "empty-detail-1", ProjectID: projectID, Title: "Empty detail", Message: "No extra content",
 		Type: models.AlertCustom, Severity: models.SeverityInfo, DecisionState: models.AlertDecisionNotRequired,
@@ -359,21 +367,7 @@ func TestBrowserFunctional_AlertsInspectMarkdownAndHTMXDetailLoadingInChrome(t *
 	if err != nil {
 		t.Fatalf("marshal expected Markdown body: %v", err)
 	}
-	markedScript := `window.marked = {
-  setOptions: function(options) { this.options = options; },
-  parse: function(value) {
-    window.__markedInput = value;
-    if (value.indexOf('&lt;img src=x onerror=alert(1)>') === -1) throw new Error('raw HTML was not escaped before parsing');
-    return '<h1>Heading</h1>' +
-      '<p><strong>emphasis</strong> with <code data-case="inline-code">getJSON</code></p>' +
-      '<ul><li>first</li><li>second</li></ul>' +
-      '<p><a data-case="external" href="https://example.test/link">external</a> <a data-case="internal" href="/tasks/internal">internal</a></p>' +
-      '<pre><code class="language-go">line 1\nline 2</code></pre>' +
-      '<p class="raw-html-example">&lt;img src=x onerror=alert(1)&gt;</p>' +
-      '<script>alert(1)</script>' +
-      '<a data-case="unsafe" href="javascript:alert(1)" onclick="alert(1)">unsafe</a>';
-  }
-};`
+
 	runner := `<script>
 window.addEventListener('DOMContentLoaded', function() {
   function report(status, message) { return fetch('/browser-result?status=' + encodeURIComponent(status) + '&message=' + encodeURIComponent(message || ''), {method:'POST'}).catch(function() {}); }
@@ -397,31 +391,6 @@ window.addEventListener('DOMContentLoaded', function() {
     details.open = true;
     details.dispatchEvent(new Event('toggle'));
     return details;
-  }
-  function renderFallback(text, label) {
-    var host = document.createElement('div');
-    host.innerHTML = window.renderChatMarkdown(text);
-    var fallback = host.querySelector('[data-chat-markdown-fallback="true"]');
-    if (!fallback) fail(label + ' did not use the shared fallback');
-    if (fallback.textContent !== text) fail(label + ' changed fallback text');
-    if (host.querySelector('img,script,iframe')) fail(label + ' left dangerous HTML active');
-  }
-  function rgbChannels(value) {
-    var match = String(value || '').match(/[\d.]+/g);
-    if (!match || match.length < 3) fail('could not parse computed color: ' + value);
-    return match.slice(0, 3).map(Number);
-  }
-  function luminance(rgb) {
-    var channels = rgb.map(function(value) {
-      value /= 255;
-      return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
-    });
-    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
-  }
-  function contrast(foreground, background) {
-    var first = luminance(rgbChannels(foreground));
-    var second = luminance(rgbChannels(background));
-    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
   }
   window.addEventListener('error', function(event) { report('fail', String(event.error && event.error.stack || event.message)); });
   (async function() {
@@ -447,21 +416,10 @@ window.addEventListener('DOMContentLoaded', function() {
     var markdown = row.querySelector('[data-alert-markdown]');
     if (!markdown.classList.contains('chat-markdown')) fail('detail body did not use chat Markdown styling');
     if (!markdown.querySelector('h1') || markdown.querySelector('h1').textContent !== 'Heading') fail('heading did not render');
-    if (!markdown.querySelector('strong') || markdown.querySelector('strong').textContent !== 'emphasis') fail('emphasis did not render');
-    document.documentElement.setAttribute('data-theme', 'light');
-    var inlineCode = markdown.querySelector('code[data-case="inline-code"]');
-    if (!inlineCode || inlineCode.textContent !== 'getJSON') fail('inline code did not render');
-    var inlineStyle = getComputedStyle(inlineCode);
-    var inlineContrast = contrast(inlineStyle.color, inlineStyle.backgroundColor);
-    if (inlineContrast < 4.5) fail('light-mode inline code contrast was ' + inlineContrast.toFixed(2) + ': ' + inlineStyle.color + ' on ' + inlineStyle.backgroundColor);
-    if (markdown.querySelectorAll('ul > li').length !== 2) fail('list did not render');
     var external = markdown.querySelector('a[data-case="external"]');
     if (!external || external.getAttribute('target') !== '_blank' || external.getAttribute('rel') !== 'noopener noreferrer' || external.getAttribute('data-openvibely-chat-external-link') !== 'true') fail('safe external link was not marked for outside-app opening');
     var internal = markdown.querySelector('a[data-case="internal"]');
     if (!internal || internal.hasAttribute('target') || internal.hasAttribute('rel') || internal.hasAttribute('data-openvibely-chat-external-link')) fail('internal link received external-link behavior');
-    var code = markdown.querySelector('pre code');
-    if (!code || code.textContent !== 'line 1\nline 2') fail('fenced multiline code changed');
-    if (!markdown.querySelector('pre .code-copy-btn')) fail('rendered code block did not receive shared code-copy control');
     if (markdown.querySelector('script, iframe, img')) fail('dangerous HTML survived detail sanitization');
     var unsafe = markdown.querySelector('a[data-case="unsafe"]');
     if (!unsafe || unsafe.hasAttribute('href') || unsafe.hasAttribute('onclick')) fail('dangerous URL or event handler survived sanitization');
@@ -480,18 +438,11 @@ window.addEventListener('DOMContentLoaded', function() {
     await waitFor(function() { return emptyRow.textContent.indexOf('No additional detail.') !== -1; }, 'empty detail');
     if (emptyRow.querySelector('[data-alert-copy]')) fail('empty detail exposed a copy control');
 
-    var parser = window.marked;
-    parser.parse = function() { throw new Error('malformed Markdown'); };
-    renderFallback('malformed <img src=x onerror=alert(1)>', 'parse failure fallback');
-    parser.parse = function(value) { return '<p>' + value + '</p>'; };
-    parser.setOptions = function() { throw new Error('Markdown configuration failed'); };
-    window._chatMarkedConfiguredFor = null;
-    renderFallback('configuration failure <img src=x onerror=alert(1)>', 'configuration failure fallback');
     await report('pass', '');
   })().catch(function(error) { report('fail', String(error && error.stack || error)); });
 });
 </script>`
-	page = strings.Replace(page, "</head>", "<script>"+markedScript+"</script>"+runner+"</head>", 1)
+	page = strings.Replace(page, "</head>", "<script>"+alertMarkedScript+"</script>"+runner+"</head>", 1)
 
 	htmxJS, err := os.ReadFile(filepath.Join("..", "components", "testdata", "htmx-2.0.11.min.js"))
 	if err != nil {
@@ -513,7 +464,7 @@ window.addEventListener('DOMContentLoaded', function() {
 			w.Write([]byte(""))
 		case r.URL.Path == "/marked.min.js":
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-			_, _ = w.Write([]byte(markedScript))
+			_, _ = w.Write([]byte(alertMarkedScript))
 		case r.URL.Path == "/alerts" && r.Method == http.MethodGet && r.Header.Get("HX-Request") == "true":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(renderList()))
@@ -758,7 +709,7 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	alerts := make([]models.AlertSummary, 30)
 	for i := range alerts {
 		message := strings.Repeat("Long alert content ", 5)
-		if i == 2 || i == 5 || i == 8 || i == 11 || i == 14 || i == 17 || i == 20 || i == 24 || i == 27 {
+		if (i <= 20 && i%3 == 2) || i == 24 || i == 27 {
 			message += " filtered-focus"
 		}
 		alerts[i] = models.AlertSummary{
@@ -872,12 +823,13 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	    await nextPaint();
 	  }
 	  function row(id) { return document.querySelector('[data-alert-scroll-anchor="' + id + '"]'); }
-	  function remove(id) {
+	  async function removeAndSettle(id) {
 	    var button = row(id) && row(id).querySelector('[data-alert-delete]');
 	    if (!button) fail('missing delete control for ' + id);
 	    button.focus({preventScroll:true});
 	    button.click();
-	    return waitFor(function() { return !row(id); }, id + ' deletion');
+	    await waitFor(function() { return !row(id); }, id + ' deletion');
+      await waitForAlertsSettled(id+' deletion');
 	  }
 	  function assertNear(actual, expected, label) {
 	    if (Math.abs(actual - expected) > 3) fail(label + ' moved by ' + (actual - expected) + 'px');
@@ -926,7 +878,8 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 		    var originalScrollport = root;
 		    document.getElementById('main-content').scrollTop = row('item-15').offsetTop - root.offsetTop - 70;
 		    await wait(50);
-		    var liveAnchorTop = row('item-14').getBoundingClientRect().top;
+		    if (document.getElementById('main-content').scrollTop < 100) fail('missing scrollable alert fixture');
+            var liveAnchorTop = row('item-14').getBoundingClientRect().top;
 		    detectTransientTopJump = true;
 		    await fetch('/browser-add?kind=operational', {method:'POST'});
 		    htmx.trigger(document.body, 'alertUpdate');
@@ -972,11 +925,11 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 		    liveSearch.value = '';
 		    liveSearch.dispatchEvent(new Event('input', {bubbles:true}));
 		    await waitForCardSearchSettled('', 'search clear');
+		    await report('progress', 'live refreshes');
 
 	    var stableTop = row('item-14').getBoundingClientRect().top;
 	    detectTransientTopJump = true;
-	    await remove('item-15');
-	    await waitForAlertsSettled('item-15 deletion');
+	    await removeAndSettle('item-15');
 	    detectTransientTopJump = false;
 	    root = document.getElementById('alerts-container');
 	    if (root !== originalScrollport) fail('single delete replaced the Alerts scrollport');
@@ -987,26 +940,22 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	    if (performance.getEntriesByType('resource').some(r=>r.name.includes('/alerts/unread-count'))) fail('unexpected badge request');
 
 	    var repeatedTop = row('item-14').getBoundingClientRect().top;
-	    await remove('item-16');
-	    await waitForAlertsSettled('item-16 deletion');
+	    await removeAndSettle('item-16');
 	    assertNear(row('item-14').getBoundingClientRect().top, repeatedTop, 'repeated delete nearest surviving anchor');
 	    if (document.activeElement !== row('item-17').querySelector('[data-alert-delete]')) fail('repeated delete focus was not predictable');
 
 	    var visibleAnchor = row('item-17').getBoundingClientRect().top;
-	    await remove('item-01');
-	    await waitForAlertsSettled('item-01 deletion');
+	    await removeAndSettle('item-01');
 	    assertNear(row('item-17').getBoundingClientRect().top, visibleAnchor, 'deletion above viewport');
 	    var beforeBelow = row('item-17').getBoundingClientRect().top;
-	    await remove('item-29');
-	    await waitForAlertsSettled('item-29 deletion');
+	    await removeAndSettle('item-29');
 	    assertNear(row('item-17').getBoundingClientRect().top, beforeBelow, 'deletion below viewport');
 	    if (document.getElementById('main-content').scrollTop < 100) fail('off-viewport deletion reset the scrollport');
 
 	    root = document.getElementById('alerts-container');
 	    document.getElementById('main-content').scrollTop = document.getElementById('main-content').scrollHeight;
 	    await wait(50);
-	    await remove('item-28');
-	    await waitForAlertsSettled('item-28 deletion');
+	    await removeAndSettle('item-28');
 	    root = document.getElementById('alerts-container');
 	    if (Math.abs((document.getElementById('main-content').scrollHeight - document.getElementById('main-content').clientHeight) - document.getElementById('main-content').scrollTop) > 3) fail('deleting the last visible item did not preserve the end-of-list anchor');
 	    if (document.activeElement !== row('item-27').querySelector('[data-alert-delete]')) fail('deleting the last visible item did not focus the previous delete control');
@@ -1022,8 +971,7 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	    if (getComputedStyle(row('item-12')).display !== 'none') fail('card search did not hide the adjacent non-matching row');
 	    if (getComputedStyle(row('item-14')).display === 'none') fail('card search hid the expected focus fallback row');
 	    var filteredTop = row('item-08').getBoundingClientRect().top;
-	    await remove('item-11');
-	    await waitForAlertsSettled('item-11 deletion');
+	    await removeAndSettle('item-11');
 	    assertNear(row('item-08').getBoundingClientRect().top, filteredTop, 'filtered delete nearest surviving visible anchor');
 	    if (document.activeElement !== row('item-14').querySelector('[data-alert-delete]')) fail('filtered delete did not focus the next visible delete control');
 	    if (getComputedStyle(row('item-12')).display !== 'none') fail('persisted card search was not reapplied after deletion');
@@ -1031,6 +979,7 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	    search.value = '';
 	    search.dispatchEvent(new Event('input', {bubbles:true}));
 	    await waitForCardSearchSettled('', 'selection search clear');
+	    await report('progress', 'deletions');
 
 	    var staleSelection = row('item-09').querySelector('[data-card-selection-gutter] input');
 	    var survivingSelection = row('item-14').querySelector('[data-card-selection-gutter] input');
@@ -1184,11 +1133,14 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 	if err := startBrowserProcess(t, cmd); err != nil {
 		t.Fatalf("start Chrome: %v", err)
 	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
+	// Bound each phase independently so completed swaps don't consume the next phase's budget.
+	outcome := "progress:browser launch"
+	for strings.HasPrefix(outcome, "progress:") {
+		select {
+		case outcome = <-browserResult:
+		case <-time.After(30 * time.Second):
+			outcome = "fail:timed out after " + strings.TrimPrefix(outcome, "progress:")
+		}
 	}
 	stopBrowserProcess(cmd)
 	if !strings.HasPrefix(outcome, "pass:") {

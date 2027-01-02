@@ -91,16 +91,19 @@ func (r *GitHubPRFeedbackRepo) RecordForwardedAndQueue(ctx context.Context, feed
 				ctx = models.WithSlackIngressIdentity(ctx, sender)
 			}
 		}
-		var reviewerAllowed bool
-		if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM github_authorized_actors WHERE lower(github_login)=?)`, persistence.NormalizeGitHubLogin(feedback.AuthorLogin)).Scan(&reviewerAllowed); err != nil {
+		sender, reviewerAllowed, err := githubSender(ctx, exec, projectID, feedback.AuthorLogin)
+		if err != nil {
 			return err
 		}
 		if !reviewerAllowed {
 			return persistence.ErrProjectDenied
 		}
+		if !matchesGitHubAccount(sender, feedback.ProviderHost, feedback.AuthorUserID) {
+			return persistence.ErrGitHubReviewerMismatch
+		}
 		var reviewer *models.GitHubReviewerIdentity
 		source, _ := models.GitHubFeedbackExecutionFromContext(ctx)
-		if source.RequireIdentity {
+		if source.RequireIdentity || models.RequiredReviewerIdentity(ctx) {
 			parsed, err := url.Parse(prURL)
 			if err != nil || parsed.Scheme != "https" || !strings.EqualFold(parsed.Host, feedback.ProviderHost) {
 				return persistence.ErrProjectDenied
@@ -122,7 +125,8 @@ func (r *GitHubPRFeedbackRepo) RecordForwardedAndQueue(ctx context.Context, feed
 		if err := threadInputRepo.createQueuedWithExecutor(ctx, exec, input); err != nil {
 			return err
 		}
-		if _, err := exec.ExecContext(ctx, `INSERT INTO github_reviewer_input_provenance(input_id,reviewer_login) VALUES(?,?)`, input.ID, persistence.NormalizeGitHubLogin(feedback.AuthorLogin)); err != nil {
+		if _, err := exec.ExecContext(ctx, `INSERT INTO github_reviewer_input_provenance(input_id,reviewer_login,host,external_user_id)
+ VALUES(?,?,?,?)`, input.ID, persistence.NormalizeGitHubLogin(feedback.AuthorLogin), strings.ToLower(feedback.ProviderHost), feedback.AuthorUserID); err != nil {
 			return err
 		}
 		if reviewer != nil {

@@ -21,15 +21,7 @@ func authorizeTelegramTask(ctx context.Context, tx sqlExecutor, task models.Task
 	if err := tx.QueryRowContext(ctx, `SELECT application_user_id FROM telegram_authorized_users WHERE telegram_user_id=? AND mapping_review=0`, identity.ExternalUserID).Scan(&mapped); err != nil || mapped != identity.UserID {
 		return persistence.ErrProjectDenied
 	}
-	role, err := projectRole(ctx, tx, mapped, task.ProjectID)
-	if err != nil {
-		return err
-	}
-	manage := task.HasGitAutomation() || task.CreatedVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(task.CreatedVia)
-	if role != "owner" && role != "maintainer" && (role != "editor" || manage) {
-		return persistence.ErrProjectDenied
-	}
-	return nil
+	return requireTaskRunRole(ctx, tx, mapped, task.ProjectID)
 }
 func saveTelegramTaskProvenance(ctx context.Context, tx sqlExecutor, taskID string) error {
 	identity, ok := models.TelegramIngressIdentityFromContext(ctx)
@@ -42,7 +34,7 @@ func saveTelegramTaskProvenance(ctx context.Context, tx sqlExecutor, taskID stri
 func requireTelegramTaskProvenance(ctx context.Context, tx sqlExecutor, taskID string) error {
 	var identity models.TelegramIngressIdentity
 	var task models.Task
-	err := tx.QueryRowContext(ctx, `SELECT p.external_user_id,p.user_id,t.project_id,t.created_via,(t.auto_merge OR t.git_auto_action='create_pr'),t.auto_merge_on_goal_achieved FROM telegram_task_provenance p JOIN tasks t ON t.id=p.task_id WHERE p.task_id=?`, taskID).Scan(&identity.ExternalUserID, &identity.UserID, &task.ProjectID, &task.CreatedVia, &task.AutoMerge, &task.AutoMergeOnGoalAchieved)
+	err := tx.QueryRowContext(ctx, `SELECT p.external_user_id,p.user_id,t.project_id,t.created_via FROM telegram_task_provenance p JOIN tasks t ON t.id=p.task_id WHERE p.task_id=?`, taskID).Scan(&identity.ExternalUserID, &identity.UserID, &task.ProjectID, &task.CreatedVia)
 	if err != nil {
 		return persistence.ErrProjectDenied
 	}

@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"sync"
@@ -20,7 +17,7 @@ import (
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestBrowserFunctional_TaskDetailLifecyclePaginationInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecyclePaginationInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 
 	task := &models.Task{
@@ -268,6 +265,7 @@ window.addEventListener('DOMContentLoaded', function() {
     var retry = list().querySelector('[data-lifecycle-retry="refresh"]');
     if (!retry) fail('initial lifecycle error did not expose retry');
     retry.click();
+    if (!list().querySelector('[data-lifecycle-loading] [role="status"]') || list().querySelector('.task-pane-loading')) fail('retry must show an inspector status without marking the conversation as loading');
     await waitFor(function() { return list().querySelector('[data-lifecycle-execution-id="event-4"]'); }, 'initial lifecycle page');
     if (!list().querySelector('[data-lifecycle-execution-id="event-3"]')) fail('initial lifecycle rows missing');
     var entry = list().querySelector('[data-lifecycle-execution-id="event-4"]');
@@ -401,37 +399,7 @@ window.addEventListener('DOMContentLoaded', function() {
 
 	// The page string is populated after the handler closure is created; requests
 	// cannot arrive before the browser is started below.
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-browser", browserResult)
 
 	mu.Lock()
 	gotInitialCalls, gotOlderCalls, gotNewerCalls := initialCalls, olderCalls, newerCalls
@@ -452,7 +420,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
-func TestBrowserFunctional_TaskDetailLifecyclePendingRefreshFailureInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecyclePendingRefreshFailureInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{
 		ID:        "task-lifecycle-refresh-failure-browser",
@@ -587,37 +555,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </script>`
 	page = "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;padding:0;}#task-detail-content{height:900px;}#lifecycle-activity-scroll{height:240px!important;max-height:240px!important;overflow-y:scroll!important;}#lifecycle-activity-list [data-lifecycle-execution-id]{min-height:140px;box-sizing:border-box;}.hidden{display:none!important;}</style></head><body>" + lifecycleBrowserShell(t) + fragment.String() + runner + "</body></html>"
 
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-refresh-failure.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-refresh-failure-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle refresh failure fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle refresh failure browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-refresh-failure-browser", browserResult)
 
 	mu.Lock()
 	gotInitialCalls, gotNewerCalls := initialCalls, newerCalls
@@ -631,7 +569,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
-func TestBrowserFunctional_TaskDetailLifecyclePendingFullRefreshFailureInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecyclePendingFullRefreshFailureInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{
 		ID:        "task-lifecycle-full-refresh-failure-browser",
@@ -777,37 +715,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </script>`
 	page = "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;padding:0;}#task-detail-content{height:900px;}#lifecycle-activity-scroll{height:240px!important;max-height:240px!important;overflow-y:scroll!important;}#lifecycle-activity-list [data-lifecycle-execution-id]{min-height:140px;box-sizing:border-box;}.hidden{display:none!important;}</style></head><body>" + lifecycleBrowserShell(t) + fragment.String() + runner + "</body></html>"
 
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-full-refresh-failure.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-full-refresh-failure-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle full refresh failure fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle full refresh failure browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-full-refresh-failure-browser", browserResult)
 
 	mu.Lock()
 	gotInitialCalls, gotProject, gotLimit := initialCalls, sawProject, sawLimit
@@ -820,7 +728,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
-func TestBrowserFunctional_TaskDetailLifecycleRefreshPreservesAnchorBeyondLatestWindowInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecycleRefreshPreservesAnchorBeyondLatestWindowInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{
 		ID:        "task-lifecycle-anchor-browser",
@@ -984,37 +892,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </script>`
 	page = "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;padding:0;}#task-detail-content{height:900px;}#lifecycle-activity-scroll{height:240px!important;max-height:240px!important;overflow-y:scroll!important;}#lifecycle-activity-list [data-lifecycle-execution-id]{min-height:140px;box-sizing:border-box;}.hidden{display:none!important;}</style></head><body>" + lifecycleBrowserShell(t) + fragment.String() + runner + "</body></html>"
 
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-anchor.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-anchor-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle anchor fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle anchor browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-anchor-browser", browserResult)
 
 	mu.Lock()
 	gotInitialCalls, gotNewerCalls := initialCalls, newerCalls
@@ -1028,7 +906,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
-func TestBrowserFunctional_TaskDetailLifecycleMixedLiveRefreshInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecycleMixedLiveRefreshInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{
 		ID:        "task-lifecycle-mixed-browser",
@@ -1158,37 +1036,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </script>`
 	page = "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;padding:0;}#task-detail-content{height:900px;}#lifecycle-activity-scroll{height:240px!important;max-height:240px!important;overflow-y:scroll!important;}#lifecycle-activity-list [data-lifecycle-execution-id]{min-height:140px;box-sizing:border-box;}.hidden{display:none!important;}</style></head><body>" + lifecycleBrowserShell(t) + fragment.String() + runner + "</body></html>"
 
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-mixed.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-mixed-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle mixed fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle mixed browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-mixed-browser", browserResult)
 
 	mu.Lock()
 	gotInitialCalls, gotNewerCalls := initialCalls, newerCalls
@@ -1205,7 +1053,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
-func TestBrowserFunctional_TaskDetailLifecycleFullInvalidationDuringNewerFailureInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecycleFullInvalidationDuringNewerFailureInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{
 		ID:        "task-lifecycle-mixed-failure-browser",
@@ -1362,37 +1210,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </script>`
 	page = "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;padding:0;}#task-detail-content{height:900px;}#lifecycle-activity-scroll{height:240px!important;max-height:240px!important;overflow-y:scroll!important;}#lifecycle-activity-list [data-lifecycle-execution-id]{min-height:140px;box-sizing:border-box;}.hidden{display:none!important;}</style></head><body>" + lifecycleBrowserShell(t) + fragment.String() + runner + "</body></html>"
 
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-mixed-failure.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-mixed-failure-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle mixed failure fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle mixed failure browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-mixed-failure-browser", browserResult)
 
 	mu.Lock()
 	gotInitialCalls, gotNewerCalls := initialCalls, newerCalls
@@ -1406,7 +1224,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
-func TestBrowserFunctional_TaskDetailLifecycleReconnectReconcilesInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecycleReconnectReconcilesInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{
 		ID:        "task-lifecycle-reconnect-browser",
@@ -1599,37 +1417,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </script>`
 	page = "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;padding:0;}#task-detail-content{height:900px;}#lifecycle-activity-scroll{height:240px!important;max-height:240px!important;overflow-y:scroll!important;}#lifecycle-activity-list [data-lifecycle-execution-id]{min-height:140px;box-sizing:border-box;}.hidden{display:none!important;}</style></head><body>" + lifecycleBrowserShell(t) + fragment.String() + runner + "</body></html>"
 
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-reconnect.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-reconnect-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle reconnect fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle reconnect browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-reconnect-browser", browserResult)
 
 	mu.Lock()
 	gotInitialCalls, gotNewerCalls := initialCalls, newerCalls
@@ -1648,7 +1436,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
-func TestBrowserFunctional_TaskDetailLifecycleFullInvalidationDuringOlderFailureInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecycleFullInvalidationDuringOlderFailureInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{
 		ID:        "task-lifecycle-older-failure-browser",
@@ -1800,37 +1588,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </script>`
 	page = "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;padding:0;}#task-detail-content{height:900px;}#lifecycle-activity-scroll{height:240px!important;max-height:240px!important;overflow-y:scroll!important;}#lifecycle-activity-list [data-lifecycle-execution-id]{min-height:140px;box-sizing:border-box;}.hidden{display:none!important;}</style></head><body>" + lifecycleBrowserShell(t) + fragment.String() + runner + "</body></html>"
 
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-older-failure.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-older-failure-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle older failure fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle older failure browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-older-failure-browser", browserResult)
 
 	mu.Lock()
 	gotInitialCalls := initialCalls
@@ -1844,7 +1602,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
-func TestBrowserFunctional_TaskDetailLifecycleHTMXSwapDuringRequestReconcilesOnReconnectInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecycleHTMXSwapDuringRequestReconcilesOnReconnectInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{
 		ID:        "task-lifecycle-htmx-swap-browser",
@@ -2000,9 +1758,12 @@ window.addEventListener('DOMContentLoaded', function() {
     if (document.querySelector('[data-lifecycle-execution-id="event-1"]')) fail('hidden lifecycle must not refresh');
     document.getElementById('tab-lifecycle').classList.remove('hidden');
     document.querySelector('[data-tab="lifecycle"]').click();
+    var loading = document.querySelector('#lifecycle-activity-list [data-lifecycle-loading][role="status"]');
+    if (!loading || !loading.textContent.trim()) fail('missing loading status after HTMX swap');
     await waitFor(function() {
       return !!document.querySelector('[data-lifecycle-execution-id="event-1"]');
     }, 'lifecycle reconnect recovery after HTMX swap', 4000);
+    if (loading.isConnected) fail('loading status remained after lifecycle recovery');
     await report('pass', '');
   }
   run().catch(function(error) { report('fail', String(error && error.stack || error)); });
@@ -2010,38 +1771,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </script>`
 	page = "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;padding:0;}#task-detail-content{height:900px;}#lifecycle-activity-scroll{height:240px!important;max-height:240px!important;overflow-y:scroll!important;}#lifecycle-activity-list [data-lifecycle-execution-id]{min-height:140px;box-sizing:border-box;}.hidden{display:none!important;}</style></head><body>" + lifecycleBrowserShell(t) + fragment.String() + runner + "</body></html>"
 
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-htmx-swap.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-htmx-swap-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle HTMX swap fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	releaseInitialRequest()
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle HTMX swap browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-htmx-swap-browser", browserResult)
 
 	mu.Lock()
 	gotInitialCalls := initialCalls
@@ -2055,7 +1785,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
-func TestBrowserFunctional_TaskDetailLifecycleHTMXSwapPreservesAnchorInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecycleHTMXSwapPreservesAnchorInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{
 		ID:        "task-lifecycle-htmx-anchor-browser",
@@ -2219,37 +1949,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </script>`
 	page = "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;padding:0;}#task-detail-content{height:900px;}#lifecycle-activity-scroll{height:240px!important;max-height:240px!important;overflow-y:scroll!important;}#lifecycle-activity-list [data-lifecycle-execution-id]{height:80px!important;min-height:80px!important;box-sizing:border-box;}#lifecycle-activity-list [data-lifecycle-execution-id=\"event-new\"]{height:240px!important;}#task-detail-content.replacement #lifecycle-activity-list [data-lifecycle-execution-id=\"event-4\"]{height:200px!important;} .hidden{display:none!important;}</style></head><body>" + lifecycleBrowserShell(t) + fragment.String() + runner + "</body></html>"
 
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-htmx-anchor.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-htmx-anchor-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle HTMX anchor fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle HTMX swap anchor browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-htmx-anchor-browser", browserResult)
 
 	mu.Lock()
 	gotInitialCalls := initialCalls
@@ -2263,7 +1963,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
-func TestBrowserFunctional_TaskDetailLifecycleRetainedRowFinalizationRehydratesInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecycleRetainedRowFinalizationRehydratesInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{
 		ID:        "task-lifecycle-retained-finalization-browser",
@@ -2447,37 +2147,7 @@ window.addEventListener('DOMContentLoaded', function() {
 </script>`
 	page = "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;padding:0;}#task-detail-content{height:900px;}#lifecycle-activity-scroll{height:240px!important;max-height:240px!important;overflow-y:scroll!important;}#lifecycle-activity-list [data-lifecycle-execution-id]{min-height:80px;box-sizing:border-box;}.hidden{display:none!important;}</style></head><body>" + lifecycleBrowserShell(t) + fragment.String() + runner + "</body></html>"
 
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-retained-finalization.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-retained-finalization-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle retained finalization fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle retained finalization browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-retained-finalization-browser", browserResult)
 
 	mu.Lock()
 	gotInitialCalls, gotTargetCalls, gotReconnectTargetCalls := initialCalls, targetCalls, reconnectTargetCalls
@@ -2491,7 +2161,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
-func TestBrowserFunctional_TaskDetailLifecycleFillsRemainingHeightInChrome(t *testing.T) {
+func TestBrowserComponent_TaskDetailLifecycleFillsRemainingHeightInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := &models.Task{
 		ID:        "task-lifecycle-fill-browser",
@@ -2592,37 +2262,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	// scrollbar on Linux otherwise reduces the fixed inspector viewport width.
 	page = "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;padding:0;height:100%;overflow:hidden;}#task-detail-content{height:900px;display:flex;flex-direction:column;box-sizing:border-box;}.flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1 1 0%}.flex-none{flex:none}.flex-shrink-0{flex-shrink:0}.min-h-0{min-height:0}.hidden{display:none!important}.card{display:flex;flex-direction:column}.card-body{display:flex;flex:1 1 auto;flex-direction:column;min-height:0;padding:32px;box-sizing:border-box}.card-body>p{flex-grow:1}.mb-6{margin-bottom:24px}.mb-3{margin-bottom:12px}#lifecycle-activity-scroll{overflow-y:auto}.space-y-2>[data-lifecycle-execution-id]{min-height:80px;margin-bottom:8px;box-sizing:border-box}</style></head><body>" + lifecycleBrowserShell(t) + fragment.String() + runner + "</body></html>"
 
-	stderrPath := filepath.Join(t.TempDir(), "task-detail-lifecycle-fill.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--window-size=1500,1100", "--no-first-run", "--no-default-browser-check",
-		server.URL+"/tasks/task-lifecycle-fill-browser",
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome lifecycle fill fixture: %v", err)
-	}
-
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail: timed out waiting for lifecycle browser result"
-	}
-	stopBrowserProcess(cmd)
-	if outcome != "pass:" {
-		stderr, _ := os.ReadFile(stderrPath)
-		if len(stderr) > 8000 {
-			stderr = stderr[len(stderr)-8000:]
-		}
-		t.Fatalf("Task Detail Lifecycle fill browser regression failed: %s\nChrome stderr tail:\n%s", outcome, stderr)
-	}
+	runLifecycleFragment(t, chrome, server.URL+"/tasks/task-lifecycle-fill-browser", browserResult)
 }
 
 // The inspector registers with the shell navigation controller before opening
@@ -2634,4 +2274,20 @@ func lifecycleBrowserShell(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return shell.String()
+}
+
+// The real inspector posts its result after the last assertion. Each run owns
+// its request counters and its isolated target, including on timeout.
+func runLifecycleFragment(t *testing.T, chrome, url string, result <-chan string) {
+	t.Helper()
+	runComposerFocusCDP(t, chrome, url, "lifecycle", func(b *composerFocusCDP) {
+		select {
+		case outcome := <-result:
+			if outcome != "pass:" {
+				t.Fatalf("lifecycle: %s; browser events: %s", outcome, b.eventDiagnostic())
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("lifecycle timeout; browser events: %s", b.eventDiagnostic())
+		}
+	})
 }

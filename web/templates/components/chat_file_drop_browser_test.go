@@ -13,7 +13,7 @@ import (
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestBrowserFunctional_ComposerFileDrops(t *testing.T) {
+func TestBrowserComponent_ComposerFileDrops(t *testing.T) {
 	chrome := testChromePath(t)
 	var form bytes.Buffer
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", PostEndpoint: "/chat/send", TargetID: "chat-messages"}).Render(context.Background(), &form); err != nil {

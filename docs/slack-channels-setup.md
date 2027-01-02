@@ -54,6 +54,10 @@ In Slack modal, `Bot Token Source` has two options:
    - Paste an `xoxb-...` token directly in `Bot Token Override`.
    - Useful when OAuth callback cannot be completed locally.
 
+## Assign the installation
+
+Choose a connection name and save. In **Channels → Permissions → Access**, select your project, enable the installation and save. Review **Channels → Permissions → Inbound** in each assigned project. Verify sender and channel IDs in the intended Slack workspace and check the Run as binding where required. Review reply and DM permissions separately. See [Channels setup and recovery](channels-setup-and-recovery.md) for inheritance and bulk changes.
+
 ## Updating an existing installation
 
 If Channels reports missing read scopes, add the listed scopes under **OAuth & Permissions → Bot Token Scopes** in the Slack app. Edit the existing connection in OpenVibely and choose **Reconnect Slack** to approve the expanded access. For a manual token, reinstall the app in the workspace and update the bot token in the existing connection. Keep the connection in place to preserve its assignments and permission lists.
@@ -97,12 +101,12 @@ If you DM the bot or mention it and nothing happens:
 
 Important: OpenVibely's `Test` button validates bot auth/token health. It does not fully prove Socket Mode event delivery by itself.
 
-## Outbound Targets
+## Outbound messages
 
-Save Slack destinations in **Channels → Outbound Message Targets** for use with `send_message`. Configure outbound access separately in **Channels → Permissions**. Saving a destination does not authorize sends.
+Configure **Channels → Permissions → Actions** and **Outbound** for the Slack connection. Use an explicit address when asking Chat to send a message.
 
-- **Channel** – paste the Slack channel ID (e.g. `C0123ABC`), optionally add a thread timestamp, and give it a friendly name such as `ops` so Chat can target `slack:#ops`.
-- **User DM** – paste a Slack user ID (e.g. `U0AQYLJR14Y`) to identify the recipient. To reference a saved user DM target explicitly, use `slack:user:<user_id>`.
+- **Channel** — Use `slack:C0123ABC` or append the thread timestamp, as in `slack:C0123ABC:1234567890.123456`.
+- **User DM** — Use `slack:user:U0AQYLJR14Y` with the recipient’s Slack user ID.
 
 These sends reuse the configured Slack bot token and permissions. The bot must have `im:write` to open DM channels when using User DM targets.
 

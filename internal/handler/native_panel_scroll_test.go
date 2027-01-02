@@ -111,8 +111,14 @@ func TestNativePanelScrollIsolationInWails(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, host, server.URL+"/fixture?project_id=project")
-	var output bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &output, &output
+	// WebKit helpers can inherit both streams. A file lets cmd.Wait return
+	// when the host exits even if a helper still has the log open.
+	hostLog, err := os.CreateTemp(t.TempDir(), "host-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hostLog.Close()
+	cmd.Stdout, cmd.Stderr = hostLog, hostLog
 	if err := startHandlerBrowserProcess(t, cmd); err != nil {
 		t.Fatal(err)
 	}
@@ -138,10 +144,13 @@ func TestNativePanelScrollIsolationInWails(t *testing.T) {
 	case <-ctx.Done():
 		result = "native host startup timeout"
 	}
-	// Stop before reading the output buffer; the host may still be writing logs.
 	stopHandlerBrowserProcess(t, cmd)
 	stopped = true
 	if result != "pass" {
-		t.Fatalf("%s\nNative host output:\n%s", result, output.String())
+		output, err := os.ReadFile(hostLog.Name())
+		if err != nil {
+			t.Fatalf("%s\nRead native host output: %v", result, err)
+		}
+		t.Fatalf("%s\nNative host output:\n%s", result, output)
 	}
 }

@@ -37,8 +37,9 @@ type MarkdownCodeRange struct {
 
 // MarkdownCodeRanges returns protected ranges for Markdown inline code spans
 // and fenced code blocks. LF, CRLF, and bare CR are treated as line endings.
-// Inline spans may cross line endings and close only on a backtick run exactly
-// matching the opener. Fences may use at least three backticks or tildes, may
+// Inline spans may cross soft line breaks but stop at blank lines. They close
+// only on a backtick run exactly matching the opener.
+// Fences may use at least three backticks or tildes, may
 // be indented by up to three spaces, and protect the rest of the message when
 // unclosed. Closing fences must use the same character and at least the opening
 // delimiter length.
@@ -63,6 +64,9 @@ func MarkdownCodeRanges(text string) []MarkdownCodeRange {
 				fenceStart = -1
 				plainStart = end
 			}
+		} else if lineEnd < len(text) && strings.Trim(line, " \t") == "" {
+			ranges = append(ranges, inlineCodeRanges(text[plainStart:lineStart], plainStart)...)
+			plainStart = nextLine
 		} else if char, runLen, ok := openingCodeFence(line); ok {
 			ranges = append(ranges, inlineCodeRanges(text[plainStart:lineStart], plainStart)...)
 			fenceStart = lineStart

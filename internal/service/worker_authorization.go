@@ -72,7 +72,11 @@ func (w *WorkerService) checkRunPermission(ctx context.Context, task models.Task
 		if w.runIdentities == nil {
 			return authz.ErrDenied
 		}
-		if err := w.runIdentities.RequireChannelTaskProvenance(ctx, task.ID); err != nil {
+		check := ctx
+		if executionID, _ := ctx.Value(runExecutionKey{}).(string); executionID != "" {
+			check = persistence.WithFollowupCheck(ctx, persistence.FollowupCheck{ExecutionID: executionID, AllowWeb: true})
+		}
+		if err := w.runIdentities.RequireChannelTaskProvenance(check, task.ID); err != nil {
 			return err
 		}
 	}
@@ -82,14 +86,7 @@ func (w *WorkerService) checkRunPermission(ctx context.Context, task models.Task
 			return err
 		}
 	}
-	permission := authz.Edit
-	if task.HasGitAutomation() || task.CreatedVia == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(task.CreatedVia) {
-		permission = authz.Manage
-	}
-	if automation, ok := AutomationContextFromContext(ctx); ok && (automation.OriginTask || len(automation.Bindings) > 0) {
-		permission = authz.Manage
-	}
-	return (&authz.Authorizer{Store: w.runAccess}).Require(ctx, task.ProjectID, permission)
+	return (&authz.Authorizer{Store: w.runAccess}).Require(ctx, task.ProjectID, authz.Edit)
 }
 
 func (w *WorkerService) submissionContext(ctx context.Context) (context.Context, error) {

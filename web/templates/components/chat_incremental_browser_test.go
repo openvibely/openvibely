@@ -169,6 +169,63 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 		_, _ = w.Write([]byte(fixture))
 	}))
 	defer server.Close()
+	waitForReport := func(outputPath string, profilerDone chan error) json.RawMessage {
+		// Leave time for diagnostics and browser cleanup before Go kills the package.
+		timeout := 150 * time.Second
+		if deadline, ok := t.Deadline(); ok {
+			timeout = min(timeout, time.Until(deadline)-10*time.Second)
+		}
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case result := <-reports:
+			if result.Error != "" {
+				t.Fatalf("%s; %s", result.Error, diagnosticsText())
+			}
+			if profilerDone != nil {
+				if err := <-profilerDone; err != nil {
+					t.Fatalf("profiler failed: %v", err)
+				}
+			}
+			return result.Report
+		case err := <-profilerDone:
+			if err != nil {
+				browserOutput, _ := os.ReadFile(outputPath)
+				t.Fatalf("profiler failed: %v\n%s", err, browserOutput)
+			}
+			// The profiler releases the page before exiting; wait for its final report.
+			select {
+			case result := <-reports:
+				if result.Error != "" {
+					t.Fatal(result.Error)
+				}
+				return result.Report
+			case <-timer.C:
+				t.Fatal("missing report after profiling")
+			}
+		case <-timer.C:
+			browserOutput, _ := os.ReadFile(outputPath)
+			t.Fatalf("incremental browser fixture timed out; %s\nChrome output:\n%s", diagnosticsText(), browserOutput)
+		}
+		return nil
+	}
+
+	// BEGIN shared incremental browser
+	// The frontend benchmark runner omits this block in both Git archives.
+	if profileDir == "" && strings.HasPrefix(t.Name(), "TestBrowserComponent_") {
+		var report json.RawMessage
+		withComponentPage(t, &incrementalBrowser, chrome, 150*time.Second, func(call func(string, any, any) bool, logPath string) {
+			var navigation struct{ ErrorText string }
+			call("Page.navigate", map[string]any{"url": server.URL}, &navigation)
+			if navigation.ErrorText != "" {
+				t.Fatalf("navigate incremental chat fixture: %s", navigation.ErrorText)
+			}
+			report = waitForReport(logPath, nil)
+		})
+		return report
+	}
+	// END shared incremental browser
+
 	// Startup infobars can shrink the viewport after output is pinned (and
 	// change its 52vh scroll box). Test mode suppresses those browser UI bars.
 	cmd := exec.Command(chrome, "--headless=new", "--test-type", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--no-first-run", server.URL)
@@ -209,47 +266,10 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 		profilerDone = make(chan error, 1)
 		go func() { profilerDone <- profiler.Wait(); close(profilerDone) }()
 	}
-	// Leave time for diagnostics and browser cleanup before Go kills the package.
-	timeout := 150 * time.Second
-	if deadline, ok := t.Deadline(); ok {
-		timeout = min(timeout, time.Until(deadline)-10*time.Second)
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case result := <-reports:
-		if result.Error != "" {
-			t.Fatalf("%s; %s", result.Error, diagnosticsText())
-		}
-		if profilerDone != nil {
-			if err := <-profilerDone; err != nil {
-				t.Fatalf("profiler failed: %v", err)
-			}
-		}
-		return result.Report
-	case err := <-profilerDone:
-		if err != nil {
-			browserOutput, _ := os.ReadFile(outputPath)
-			t.Fatalf("profiler failed: %v\n%s", err, browserOutput)
-		}
-		// The profiler releases the page before exiting; wait for its final report.
-		select {
-		case result := <-reports:
-			if result.Error != "" {
-				t.Fatal(result.Error)
-			}
-			return result.Report
-		case <-timer.C:
-			t.Fatal("missing report after profiling")
-		}
-	case <-timer.C:
-		browserOutput, _ := os.ReadFile(outputPath)
-		t.Fatalf("incremental browser fixture timed out; %s\nChrome output:\n%s", diagnosticsText(), browserOutput)
-	}
-	return nil
+	return waitForReport(outputPath, profilerDone)
 }
 
-func TestBrowserFunctional_IncrementalChatRendering(t *testing.T) {
+func TestBrowserComponent_IncrementalChatRendering(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const full = document.createElement('div'); document.body.appendChild(full);
  // Disclosure keys are scoped to their transcript. Compare both renderers
@@ -489,7 +509,7 @@ func TestIncrementalChatMetricsAcceptance(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_VirtualizedCompletedTranscript(t *testing.T) {
+func TestBrowserComponent_VirtualizedCompletedTranscript(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  document.getElementById('messages').setAttribute('data-chat-transcript','');document.getElementById('messages').id = 'chat-messages';
  const messages = document.getElementById('chat-messages');
@@ -528,7 +548,7 @@ func TestBrowserFunctional_VirtualizedCompletedTranscript(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_CachedToolButtons(t *testing.T) {
+func TestBrowserComponent_CachedToolButtons(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const pair = document.getElementById('pair'); pair.dataset.execStatus='completed';
  const content = document.createElement('div'); content.className='chat-stream-content'; stream.appendChild(content);
@@ -553,7 +573,7 @@ func TestBrowserFunctional_CachedToolButtons(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_VirtualRowsAfterPanelResize(t *testing.T) {
+func TestBrowserComponent_VirtualRowsAfterPanelResize(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='chat-messages';messages.setAttribute('data-chat-transcript','');
  messages.style.cssText='height:300px;overflow:auto;width:800px;font:16px monospace;line-height:20px';
@@ -570,7 +590,7 @@ func TestBrowserFunctional_VirtualRowsAfterPanelResize(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_TranscriptHydrationRevealsTogether(t *testing.T) {
+func TestBrowserComponent_TranscriptHydrationRevealsTogether(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');
  messages.setAttribute('data-transcript-hydrating','true');
@@ -625,7 +645,7 @@ func TestBrowserFunctional_TranscriptHydrationRevealsTogether(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_ReleasedTranscriptCancelsScrollRestoration(t *testing.T) {
+func TestBrowserComponent_ReleasedTranscriptCancelsScrollRestoration(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');
  for(const phase of ['render','image']) {
@@ -654,7 +674,7 @@ func TestBrowserFunctional_ReleasedTranscriptCancelsScrollRestoration(t *testing
  `)
 }
 
-func TestBrowserFunctional_RunningTranscriptRevealsAtFinalScrollPosition(t *testing.T) {
+func TestBrowserComponent_RunningTranscriptRevealsAtFinalScrollPosition(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  messages.setAttribute('data-transcript-hydrating','true');
@@ -678,7 +698,7 @@ func TestBrowserFunctional_RunningTranscriptRevealsAtFinalScrollPosition(t *test
  `)
 }
 
-func TestBrowserFunctional_LazyTranscriptFirstPaint(t *testing.T) {
+func TestBrowserPerformance_LazyTranscriptFirstPaint(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  messages.style.width='640px'; messages.setAttribute('data-transcript-hydrating','true');
@@ -735,7 +755,7 @@ func TestBrowserFunctional_LazyTranscriptFirstPaint(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_LazyTranscriptDefersLargeMarkdown(t *testing.T) {
+func TestBrowserComponent_LazyTranscriptDefersLargeMarkdown(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  messages.setAttribute('data-transcript-hydrating','true');
@@ -759,7 +779,7 @@ func TestBrowserFunctional_LazyTranscriptDefersLargeMarkdown(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_LazyTranscriptMatchesEagerRenderer(t *testing.T) {
+func TestBrowserComponent_LazyTranscriptMatchesEagerRenderer(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  messages.setAttribute('data-transcript-hydrating','true');
@@ -783,7 +803,7 @@ func TestBrowserFunctional_LazyTranscriptMatchesEagerRenderer(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_LazyTranscriptUpdatesDuringFind(t *testing.T) {
+func TestBrowserComponent_LazyTranscriptUpdatesDuringFind(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  document.getElementById('pair').dataset.execStatus='completed';
@@ -815,7 +835,7 @@ func TestBrowserFunctional_LazyTranscriptUpdatesDuringFind(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_LazyTranscriptHiddenWorkspace(t *testing.T) {
+func TestBrowserComponent_LazyTranscriptHiddenWorkspace(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  messages.setAttribute('data-transcript-hydrating','true');
@@ -844,7 +864,7 @@ func TestBrowserFunctional_LazyTranscriptHiddenWorkspace(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_LazyTranscriptFindSkipsHiddenWorkspace(t *testing.T) {
+func TestBrowserComponent_LazyTranscriptFindSkipsHiddenWorkspace(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  messages.setAttribute('data-transcript-hydrating','true');
@@ -880,7 +900,7 @@ func TestBrowserFunctional_LazyTranscriptFindSkipsHiddenWorkspace(t *testing.T) 
  `)
 }
 
-func TestBrowserFunctional_HiddenTranscriptHydrationWaitsForViewport(t *testing.T) {
+func TestBrowserComponent_HiddenTranscriptHydrationWaitsForViewport(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  const workspace=document.createElement('section'); messages.before(workspace); workspace.append(messages);
@@ -911,7 +931,7 @@ func TestBrowserFunctional_HiddenTranscriptHydrationWaitsForViewport(t *testing.
  `)
 }
 
-func TestBrowserFunctional_VirtualScrollFillsVisibleRowsBeforePaint(t *testing.T) {
+func TestBrowserComponent_VirtualScrollFillsVisibleRowsBeforePaint(t *testing.T) {
 	report := runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  messages.style.width='640px'; messages.style.overflowAnchor='none';
@@ -951,7 +971,7 @@ func TestBrowserFunctional_VirtualScrollFillsVisibleRowsBeforePaint(t *testing.T
 	t.Logf("scroll frames: %s", report)
 }
 
-func TestBrowserFunctional_VirtualScrollOvertakesBackgroundPreparation(t *testing.T) {
+func TestBrowserComponent_VirtualScrollOvertakesBackgroundPreparation(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  messages.style.height='80px'; messages.style.overflowAnchor='none';
@@ -983,7 +1003,7 @@ func TestBrowserFunctional_VirtualScrollOvertakesBackgroundPreparation(t *testin
  `)
 }
 
-func TestBrowserFunctional_VirtualScrollSettlesEstimatedHeightsBeforePaint(t *testing.T) {
+func TestBrowserComponent_VirtualScrollSettlesEstimatedHeightsBeforePaint(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'); messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');
  messages.style.overflowAnchor='none';
@@ -1038,7 +1058,7 @@ func TestBrowserPerformance_VirtualScrollLargeRowYields(t *testing.T) {
 	t.Logf("large-row first frame: %s", report)
 }
 
-func TestBrowserFunctional_VirtualScrollKeepsLargePreparationPending(t *testing.T) {
+func TestBrowserComponent_VirtualScrollKeepsLargePreparationPending(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');messages.style.height='80px';messages.style.overflowAnchor='none';
  messages.setAttribute('data-transcript-hydrating','true');document.getElementById('pair').dataset.execStatus='completed';
@@ -1064,7 +1084,7 @@ func TestBrowserFunctional_VirtualScrollKeepsLargePreparationPending(t *testing.
  `)
 }
 
-func TestBrowserFunctional_VirtualScrollLargeThinkingGroupYields(t *testing.T) {
+func TestBrowserComponent_VirtualScrollLargeThinkingGroupYields(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');messages.style.width='640px';
  messages.setAttribute('data-transcript-hydrating','true');document.getElementById('pair').dataset.execStatus='completed';
@@ -1089,7 +1109,7 @@ func TestBrowserFunctional_VirtualScrollLargeThinkingGroupYields(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_HiddenVirtualAnchorResizesAndExpires(t *testing.T) {
+func TestBrowserComponent_HiddenVirtualAnchorResizesAndExpires(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');messages.style.height='80px';messages.style.width='640px';messages.style.overflowAnchor='none';
  messages.setAttribute('data-transcript-hydrating','true');document.getElementById('pair').dataset.execStatus='completed';
@@ -1128,7 +1148,7 @@ func TestBrowserFunctional_HiddenVirtualAnchorResizesAndExpires(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_VirtualScrollDoesNotRepinSettledBottom(t *testing.T) {
+func TestBrowserComponent_VirtualScrollDoesNotRepinSettledBottom(t *testing.T) {
 	report := runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');messages.style.width='640px';
  messages.setAttribute('data-transcript-hydrating','true');document.getElementById('pair').dataset.execStatus='completed';
@@ -1177,7 +1197,7 @@ func TestBrowserFunctional_VirtualScrollDoesNotRepinSettledBottom(t *testing.T) 
 	t.Logf("settled bottom: %s", report)
 }
 
-func TestBrowserFunctional_VirtualScrollDoesNotSnapNearBottom(t *testing.T) {
+func TestBrowserComponent_VirtualScrollDoesNotSnapNearBottom(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');messages.style.width='640px';
  messages.setAttribute('data-transcript-hydrating','true');document.getElementById('pair').dataset.execStatus='completed';
@@ -1212,7 +1232,7 @@ func TestBrowserFunctional_VirtualScrollDoesNotSnapNearBottom(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_FollowingSmoothStreamAfterDownwardInput(t *testing.T) {
+func TestBrowserComponent_FollowingSmoothStreamAfterDownwardInput(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');
  stream.innerHTML='<div style="height:3000px">history</div>';
@@ -1233,7 +1253,7 @@ func TestBrowserFunctional_FollowingSmoothStreamAfterDownwardInput(t *testing.T)
  `)
 }
 
-func TestBrowserFunctional_SmoothReturnWithLayoutObserver(t *testing.T) {
+func TestBrowserComponent_SmoothReturnWithLayoutObserver(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');
  stream.innerHTML='<div style="height:3000px">history</div>';
@@ -1255,7 +1275,7 @@ func TestBrowserFunctional_SmoothReturnWithLayoutObserver(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_TranscriptDisablesBoundaryBounce(t *testing.T) {
+func TestBrowserComponent_TranscriptDisablesBoundaryBounce(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');
  for(const id of ['chat-messages','task-thread-messages']){
@@ -1281,7 +1301,7 @@ func TestBrowserFunctional_TranscriptDisablesBoundaryBounce(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_VirtualSmallScrollBatchesAnchorCorrections(t *testing.T) {
+func TestBrowserPerformance_VirtualSmallScrollBatchesAnchorCorrections(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');messages.style.width='640px';
  messages.setAttribute('data-transcript-hydrating','true');document.getElementById('pair').dataset.execStatus='completed';
@@ -1308,7 +1328,7 @@ func TestBrowserFunctional_VirtualSmallScrollBatchesAnchorCorrections(t *testing
  `)
 }
 
-func TestBrowserFunctional_ColdThreadPreparesFirstUpwardScroll(t *testing.T) {
+func TestBrowserPerformance_ColdThreadPreparesFirstUpwardScroll(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages');messages.id='task-thread-messages';messages.setAttribute('data-chat-transcript','');messages.style.width='640px';
  messages.setAttribute('data-transcript-hydrating','true');document.getElementById('pair').dataset.execStatus='completed';
@@ -1335,7 +1355,7 @@ func TestBrowserFunctional_ColdThreadPreparesFirstUpwardScroll(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_ToolExpansionScheduling(t *testing.T) {
+func TestBrowserComponent_ToolExpansionScheduling(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  document.documentElement.dataset.outputDetail='full';
  const text=('0123456789'.repeat(8)+'\n').repeat(3000).trim();
@@ -1373,7 +1393,7 @@ func TestBrowserFunctional_ToolExpansionScheduling(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_TaskMarkersScanEachNodeOnce(t *testing.T) {
+func TestBrowserPerformance_TaskMarkersScanEachNodeOnce(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const scan=window.codeRanges;
  let scans=0;
@@ -1393,7 +1413,7 @@ func TestBrowserFunctional_TaskMarkersScanEachNodeOnce(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_PrependedTranscriptCodeRanges(t *testing.T) {
+func TestBrowserComponent_PrependedTranscriptCodeRanges(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const messages=document.getElementById('messages'),pair=document.getElementById('pair');
  messages.dataset.chatTranscript='true';pair.dataset.execStatus='completed';stream.dataset.outputWindow='1:rev';
@@ -1433,7 +1453,7 @@ func TestBrowserFunctional_PrependedTranscriptCodeRanges(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_TranscriptMutationObservers(t *testing.T) {
+func TestBrowserComponent_TranscriptMutationObservers(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const box=document.getElementById('messages'),pair=document.getElementById('pair');
  box.dataset.chatTranscript='true';pair.dataset.execStatus='completed';
@@ -1467,7 +1487,7 @@ func TestBrowserFunctional_TranscriptMutationObservers(t *testing.T) {
 
 // Use the real stream coalescer. An interrupted delta is only retried when the
 // buffer grows, so deliberately send no more bytes after starting hydration.
-func TestBrowserFunctional_IndependentTranscriptRenders(t *testing.T) {
+func TestBrowserComponent_IndependentTranscriptRenders(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const a=stream.closest('#messages');a.dataset.chatTranscript='';
  const b=document.createElement('div');b.dataset.chatTranscript='';document.body.append(b);
@@ -1501,7 +1521,7 @@ func TestBrowserFunctional_IndependentTranscriptRenders(t *testing.T) {
  `)
 }
 
-func TestBrowserFunctional_SelectiveThreadSnapshotInvalidation(t *testing.T) {
+func TestBrowserComponent_SelectiveThreadSnapshotInvalidation(t *testing.T) {
 	script := `
  let streamSource;
  window.openVibelyLive={execution(id,offset){return streamSource={offset,close(){},addEventListener(){}}}};

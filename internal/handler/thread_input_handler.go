@@ -152,6 +152,9 @@ func (h *Handler) steerOrSendQueuedInput(
 		} else {
 			var steering *models.ThreadInput
 			steering, err = h.threadInputRepo.ConvertQueuedToSteering(ctx, input.ID, active.ID, expectedTurnID)
+			if errors.Is(err, persistence.ErrProjectDenied) {
+				return nil, steeringForbidden()
+			}
 			if err == nil && steering != nil {
 				return steering, nil
 			}
@@ -195,7 +198,7 @@ func (h *Handler) ChatQueuedInputSteer(c echo.Context) error {
 	if steering.Published && c.Request().Header.Get("X-OpenVibely-Live-Save") == "chat" {
 		return c.NoContent(http.StatusNoContent)
 	}
-	return render(c, http.StatusOK, components.ChatSteeringInputRow(steering.ID, steering.Content, steering.AttachmentSessionID != "", steering.AuthorName))
+	return render(c, http.StatusOK, components.ChatSteeringInputRowForTask(steering.ID, steering.Content, steering.AttachmentSessionID != "", "", steering.IsAuthor, steering.AuthorName))
 }
 
 func (h *Handler) TaskThreadQueuedInputSteer(c echo.Context) error {
@@ -208,9 +211,9 @@ func (h *Handler) TaskThreadQueuedInputSteer(c echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	}
 	if steering.InputMode == models.ThreadInputModeQueued {
-		return render(c, http.StatusOK, components.ChatQueuedInputRowForTask(steering.ID, steering.Content, "", steering.AttachmentSessionID != "", a.TaskID, steering.RunExecutionID, steering.AuthorName))
+		return render(c, http.StatusOK, components.ChatQueuedInputRowForTask(steering.ID, steering.Content, "", steering.AttachmentSessionID != "", a.TaskID, steering.RunExecutionID, steering.IsAuthor, steering.AuthorName))
 	}
-	return render(c, http.StatusOK, components.ChatSteeringInputRowForTask(steering.ID, steering.Content, steering.AttachmentSessionID != "", a.TaskID, steering.AuthorName))
+	return render(c, http.StatusOK, components.ChatSteeringInputRowForTask(steering.ID, steering.Content, steering.AttachmentSessionID != "", a.TaskID, steering.IsAuthor, steering.AuthorName))
 }
 
 // Editing holds are renewed by the open editor and expire after disconnects.
@@ -351,6 +354,7 @@ var actQueuedTaskSteer = defineAction("thread.input.steer", ownQueuedSteer, func
 			ExecID:         steering.RunExecutionID,
 			Message:        steering.Content,
 			PendingInputID: steering.ID,
+			InputAuthorID:  steering.AuthorUserID,
 			HasAttachments: steering.AttachmentSessionID != "",
 		})
 	}

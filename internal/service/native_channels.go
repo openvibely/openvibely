@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
@@ -19,15 +20,22 @@ import (
 )
 
 type nativeStore interface {
+	BotExecutionOrigin(context.Context, string) (channel.Origin, bool, error)
+	ProjectMailboxes(context.Context, string) ([]persistence.ProjectMailbox, error)
+	ProjectBotConnections(context.Context, string) ([]persistence.ProjectBotConnection, error)
 	GitHubCredential(context.Context, string) (persistence.GitHubCredential, error)
 	SaveGitHubCredential(context.Context, persistence.GitHubCredential) error
 	PrivateGitHubOwner(context.Context, string, string) (string, error)
 	SelectedGitHub(context.Context, string) (string, error)
+	GitHubSelectionForReplacement(context.Context, string) (string, error)
 	GitHubTaskProject(context.Context, string) (string, error)
 	persistence.ChannelStore
 	CheckNativeOwner(context.Context, string, channel.Connection) error
+	RemoveNativeChannels(context.Context, string, []channel.Connection, map[string]string, []string, bool, ...persistence.XDisconnect) error
+	SaveBotLabels(context.Context, string, channel.Connection, channel.Assignment, string, []byte) (bool, error)
+	RefreshBotUsername(context.Context, channel.Connection) error
 	MarkBotDisconnected(context.Context, channel.Connection) error
-	ReconnectBot(context.Context, string, channel.Connection, channel.Assignment, []byte, func(context.Context, string, string) error) error
+	SaveBot(context.Context, string, channel.Connection, channel.Assignment, []byte, string, func(context.Context, string, string) error) error
 	SaveNative(context.Context, string, channel.Connection, channel.Assignment, []byte, bool) error
 	SaveMailbox(context.Context, string, channel.Connection, channel.Assignment, []byte, bool, string) error
 	MailboxAssigned(context.Context, channel.Connection) (bool, error)
@@ -38,19 +46,22 @@ type nativeStore interface {
 	GitHubCurrent(context.Context, channel.Action) error
 }
 type NativeAccounts struct {
-	bots   map[string]botFactory
-	db     nativeStore
-	mail   *EmailService
-	github *GitHubService
-	vault  cipher.AEAD
+	destinations destinationChecks
+	bots         map[string]botFactory
+	db           nativeStore
+	mail         *EmailService
+	github       *GitHubService
+	vault        cipher.AEAD
+	mailStarts   sync.Map // connection ID -> mailboxStartup, across transient reconnects
 }
 
 // MailboxSettings is the non-secret subset used by the account editor.
 type MailboxSettings struct {
-	Provider, IMAPHost, SMTPHost string
-	IMAPPort, SMTPPort           int
-	PollSeconds                  int64
-	SendResponses                bool
+	Provider, IMAPHost, SMTPHost             string
+	IMAPPort, SMTPPort                       int
+	PollSeconds                              int64
+	SendResponses                            bool
+	SkipAttachments, MarkExistingSeenOnStart bool
 }
 
 type NativeAccount struct {
@@ -72,12 +83,38 @@ func (r *ChannelMessageRouter) OpenNative(mail *EmailService, github *GitHubServ
 	db.SetEmailAuthOff(r.authOff)
 	n := &NativeAccounts{db: db, mail: mail, github: github}
 	r.native = n
+	if alerts := r.alerts; alerts != nil && r.manager != nil {
+		r.manager.SetAuthenticationHandler(func(ctx context.Context, c channel.Connection, failed bool) {
+			alerts.connectionAuthentication(ctx, c, failed)
+		})
+	}
 	if raw, err := base64.StdEncoding.DecodeString(key); err == nil && len(raw) == 32 && mail != nil && r.manager != nil {
 		block, _ := aes.NewCipher(raw)
 		n.vault, _ = cipher.NewGCMWithRandomNonce(block)
 		r.manager.Register("email", n.openMailbox)
 	}
 }
+
+// ConnectionHealthLabel leaves the normal connected and configured badges to the card.
+func ConnectionHealthLabel(health channel.Health) string {
+	switch health.State {
+	case "authentication_failed":
+		return "Authentication failed"
+	case "starting":
+		if health.Retries == 0 {
+			return "Connecting"
+		}
+		return "Reconnecting"
+	case "backoff":
+		return "Reconnecting"
+	case "stalled":
+		return "Stalled"
+	case "disconnected":
+		return "Disconnected"
+	}
+	return ""
+}
+
 func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project string) []NativeAccount {
 	if r == nil || r.native == nil {
 		return nil
@@ -93,7 +130,8 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		if c.Legacy || c.Provider != "email" && c.Provider != "github" && !channel.IsBot(c.Provider) {
 			continue
 		}
-		if !canManage && c.CredentialRef != "native:named" {
+		collection := project == models.AllProjectsID && (c.Provider == "email" || channel.IsBot(c.Provider))
+		if !canManage && !collection && c.CredentialRef != "native:named" {
 			continue
 		}
 		var a channel.Assignment
@@ -103,7 +141,7 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		}
 		if err == channel.ErrUnavailable {
 			ownerProject := project
-			if c.CredentialRef == "native:named" {
+			if collection || c.CredentialRef == "native:named" {
 				ownerProject = ""
 			}
 			err = r.native.db.CheckNativeOwner(ctx, ownerProject, c)
@@ -111,15 +149,9 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		if err != nil {
 			continue
 		}
-		running := c.Enabled && a.Active
+		running := c.Enabled && (a.Active || collection && r.manager != nil)
 		var status string
 		if channel.IsBot(c.Provider) {
-			var review struct{ Review int }
-			_ = json.Unmarshal([]byte(c.Config), &review)
-			var warning string
-			if review.Review > 0 {
-				warning = "Unresolved legacy mappings. Review assignments and Permissions."
-			}
 			b, err := r.native.botConfig(ctx, c)
 			var fields *BotFields
 			if err != nil {
@@ -134,13 +166,13 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 						fields.ScopeWarning = health.Warning
 					}
 					if !running {
-						status = health.State
+						status = ConnectionHealthLabel(health)
 					}
 				}
 			}
 			c.Config = ""
 			c.CredentialRef = ""
-			out = append(out, NativeAccount{Connection: c, Assignment: a, Bot: fields, Warning: warning, Running: running, Status: status})
+			out = append(out, NativeAccount{Connection: c, Assignment: a, Bot: fields, Running: running, Status: status})
 			continue
 		}
 		if c.CredentialRef == "native:named" {
@@ -180,27 +212,16 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 		if c.Provider == "email" && r.native.vault != nil {
 			if data, err := r.native.db.Mailbox(ctx, c); err == nil {
 				if cfg, err := r.native.decrypt(c, data); err == nil {
-					mailbox = &MailboxSettings{Provider: NormalizeEmailProvider(cfg.Provider), IMAPHost: cfg.IMAPHost, IMAPPort: cfg.IMAPPort, SMTPHost: cfg.SMTPHost, SMTPPort: cfg.SMTPPort, PollSeconds: int64(cfg.PollInterval / time.Second), SendResponses: cfg.SendResponses}
+					mailbox = &MailboxSettings{Provider: NormalizeEmailProvider(cfg.Provider), IMAPHost: cfg.IMAPHost, IMAPPort: cfg.IMAPPort, SMTPHost: cfg.SMTPHost, SMTPPort: cfg.SMTPPort, PollSeconds: int64(cfg.PollInterval / time.Second), SendResponses: cfg.SendResponses, SkipAttachments: cfg.SkipAttachments, MarkExistingSeenOnStart: cfg.MarkExistingSeenOnStart}
 				}
 			}
 		}
 		if c.Provider == "email" && running {
 			health := r.manager.Status(c.ID, 0)
 			running = health.State == "ready"
-			switch health.State {
-			case "ready":
+			status = ConnectionHealthLabel(health)
+			if running {
 				warning = health.Warning
-			case "authentication_failed":
-				status = "Authentication failed"
-			case "backoff":
-				status = "Reconnecting"
-			case "starting":
-				status = "Connecting"
-				if health.Retries > 0 {
-					status = "Reconnecting"
-				}
-			case "disconnected":
-				status = "Disconnected"
 			}
 		}
 		c.Config = ""
@@ -210,19 +231,11 @@ func (r *ChannelMessageRouter) NativeAccounts(ctx context.Context, project strin
 	return out
 }
 
-func SendingMailboxes(accounts []NativeAccount) []channel.Connection {
-	var mailboxes []channel.Connection
-	for _, a := range accounts {
-		if a.Connection.Provider == "email" && a.Assignment.Active && a.Connection.Enabled {
-			mailboxes = append(mailboxes, a.Connection)
-		}
-	}
-	return mailboxes
-}
-
 var ErrMailboxSettingsUnreadable = errors.New("Cannot decrypt mailbox settings. Restore the original mail-grant.key and restart OpenVibely before disconnecting. You can still disable this mailbox.")
 
 type NativeChange struct {
+	OriginalName                          *string // Bot name shown when the edit form opened.
+	Global                                bool
 	consent                               *SlackConsent
 	slackCallback                         bool
 	redirect                              string
@@ -232,10 +245,15 @@ type NativeChange struct {
 	Assignment                            channel.Assignment
 	Email                                 EmailRuntimeConfig
 	EmailSendResponses                    *bool
+	EmailIntakePresent                    bool
 }
 
 func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string, op NativeChange) error {
-	if r == nil || r.native == nil || project == "" || models.IsAggregateProject(project) || r.requireProject(ctx, project, authz.Manage) != nil {
+	if op.Global {
+		project = ""
+		op.Assignment = channel.Assignment{}
+	}
+	if r == nil || r.native == nil || !op.Global && (project == "" || models.IsAggregateProject(project) || r.requireProject(ctx, project, authz.Manage) != nil) {
 		return channel.ErrUnavailable
 	}
 	n := r.native
@@ -283,6 +301,9 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 	if c.Provider == "email" && n.mail == nil || c.Provider == "github" && n.github == nil {
 		return channel.ErrUnavailable
 	}
+	if op.Operation == "test" || op.Operation == "save" {
+		ctx = withManualConnectionTest(ctx)
+	}
 	if channel.IsBot(c.Provider) {
 		return r.manageBot(ctx, project, c, op)
 	}
@@ -327,7 +348,16 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 			if n.vault == nil {
 				return channel.ErrUnavailable
 			}
-			cfg, changed, checkServers, err := n.mailboxChange(c, sealed, op)
+			var current EmailRuntimeConfig
+			if c.Revision > 0 {
+				var err error
+				current, err = n.decrypt(c, sealed)
+				if err != nil {
+					return err
+				}
+				current.Provider = NormalizeEmailProvider(current.Provider)
+			}
+			cfg, changed, checkServers, err := mailboxChange(current, op)
 			if err != nil {
 				return err
 			}
@@ -338,11 +368,30 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 			if checkServers {
 				client, err := n.mail.connectIMAP(ctx, cfg)
 				if err != nil {
+					if manualConnectionTest(ctx) {
+						return mailboxTestError(err, channel.ErrUnavailable)
+					}
 					return channel.ErrUnavailable
 				}
 				logoutEmailIMAP(ctx, client)
 				if err := n.mail.verifySMTP(ctx, cfg); err != nil {
+					if manualConnectionTest(ctx) {
+						return mailboxTestError(err, ErrMailboxSMTP)
+					}
 					return ErrMailboxSMTP
+				}
+			}
+			// Leave the runtime lease and pending approvals intact on an unchanged save.
+			if op.Operation == "save" && c.Revision > 0 && cfg == current {
+				if op.Global {
+					return r.finishUnchangedSave(ctx, c, false)
+				}
+				assignment, err := n.db.Assignment(ctx, project, c.ID)
+				if err != nil && !errors.Is(err, channel.ErrUnavailable) {
+					return err
+				}
+				if assignment == op.Assignment {
+					return r.finishUnchangedSave(ctx, c, false)
 				}
 			}
 			raw, _ := json.Marshal(cfg)
@@ -367,9 +416,26 @@ func (r *ChannelMessageRouter) ManageNative(ctx context.Context, project string,
 	if err != nil {
 		return err
 	}
+	if !c.Enabled {
+		r.alerts.notifyConnectionAccess(ctx)
+	}
 	if c.Provider == "email" && n.mail.startAllowed() {
 		return r.ReloadConnections(ctx)
 	}
+	return nil
+}
+
+// A save that preserves the approval revision can still recover a failed listener.
+func (r *ChannelMessageRouter) finishUnchangedSave(ctx context.Context, c channel.Connection, labelsChanged bool) error {
+	if r.native.mail == nil || !r.native.mail.startAllowed() || r.manager == nil {
+		return nil
+	}
+	if labelsChanged {
+		if err := r.ReloadConnections(ctx); err != nil {
+			return err
+		}
+	}
+	r.manager.ReconnectFailed(c)
 	return nil
 }
 
@@ -398,6 +464,9 @@ func (n *NativeAccounts) verifyGitHub(ctx context.Context, c *channel.Connection
 			return err
 		}
 		identity, err := g.LookupPersonalGitHubIdentity(ctx, grant.PAT, api)
+		if err != nil && manualConnectionTest(ctx) {
+			return err
+		}
 		if err != nil || identity == nil || identity.Login == "" || grant.Login != "" && !strings.EqualFold(identity.Login, grant.Login) {
 			return channel.ErrUnavailable
 		}
@@ -422,6 +491,9 @@ func (n *NativeAccounts) verifyGitHub(ctx context.Context, c *channel.Connection
 			return err
 		}
 		login, _, err := g.fetchInstallationAccountMetadataAt(ctx, api, id)
+		if err != nil && manualConnectionTest(ctx) {
+			return githubTestError(err)
+		}
 		if err != nil || login == "" {
 			return channel.ErrUnavailable
 		}
@@ -479,4 +551,31 @@ func (n *NativeAccounts) personalGitHubStatus(ctx context.Context, c channel.Con
 		return "Unverified"
 	}
 	return status
+}
+
+// DeleteNativeChannels removes credentials and fences delivery before stopping
+// the listeners. Reloading the entire inventory could start unrelated accounts.
+func (r *ChannelMessageRouter) DeleteNativeChannels(ctx context.Context, project string, accounts []channel.Connection, resets map[string]string, webhooks []string, discord bool, xOps ...XManage) error {
+	if !r.NativeAvailable() || r.requireProject(ctx, project, authz.Manage) != nil {
+		return channel.ErrUnavailable
+	}
+	commit := func(disconnects []persistence.XDisconnect) error {
+		if err := r.native.db.RemoveNativeChannels(ctx, project, accounts, resets, webhooks, discord, disconnects...); err != nil {
+			return err
+		}
+		if len(accounts) > 0 {
+			r.alerts.notifyConnectionAccess(ctx)
+		}
+		for _, c := range accounts {
+			if r.manager != nil {
+				r.manager.Stop(c.ID)
+			}
+			r.native.mailStarts.Delete(c.ID)
+		}
+		return nil
+	}
+	if len(xOps) == 0 {
+		return commit(nil)
+	}
+	return r.xAccounts.disconnectSelection(ctx, xOps, commit)
 }

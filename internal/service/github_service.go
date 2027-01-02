@@ -107,6 +107,7 @@ type GitHubIssue struct {
 	State                         string
 	UserLogin                     string
 	Assignees                     []string
+	assigneeIDs                   map[string]int64 // Lowercase login to ID, only for local authorization.
 	Labels                        []string
 	CompleteForTaskCreation       bool `json:"complete_for_task_creation,omitempty"`
 	TaskCreationCompletenessKnown bool `json:"-"`
@@ -3012,6 +3013,7 @@ type githubIssueAPI struct {
 		Login string `json:"login"`
 	} `json:"user"`
 	Assignees []struct {
+		ID    int64  `json:"id"`
 		Login string `json:"login"`
 	} `json:"assignees"`
 	Labels []struct {
@@ -3066,6 +3068,12 @@ func (i githubIssueAPI) toIssue() GitHubIssue {
 	for _, assignee := range i.Assignees {
 		if login := strings.TrimSpace(assignee.Login); login != "" {
 			issue.Assignees = append(issue.Assignees, login)
+			if assignee.ID > 0 {
+				if issue.assigneeIDs == nil {
+					issue.assigneeIDs = make(map[string]int64, len(i.Assignees))
+				}
+				issue.assigneeIDs[strings.ToLower(login)] = assignee.ID
+			}
 		}
 	}
 	for _, label := range i.Labels {
@@ -3716,7 +3724,7 @@ func (s *GitHubService) doGitHubJSONResponse(req *http.Request, target any) (htt
 	}
 	health := s.personalRequestHealth(req)
 	policy := s.retryPolicy
-	policy.AllowReplay = githubRequestReplayable(req)
+	policy.AllowReplay = !manualConnectionTest(req.Context()) && githubRequestReplayable(req)
 	configuredOnRetry := policy.OnRetry
 	policy.OnRetry = func(event httpretry.RetryEvent) {
 		if configuredOnRetry != nil {

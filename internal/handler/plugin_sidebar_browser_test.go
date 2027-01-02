@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPluginSidebarLoadsEnabledPagesBrowser(t *testing.T) {
+func TestBrowserFunctional_PluginSidebarLoadsEnabledPagesBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

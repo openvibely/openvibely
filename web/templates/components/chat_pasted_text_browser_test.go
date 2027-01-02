@@ -13,7 +13,7 @@ import (
 	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestBrowserFunctional_ComposerPastedText(t *testing.T) {
+func TestBrowserComponent_ComposerPastedText(t *testing.T) {
 	chrome := testChromePath(t)
 	var markup bytes.Buffer
 	err := ChatInputForm(ChatInputFormConfig{FormID: "paste-form", InputID: "paste-input", PostEndpoint: "/send", SteerEndpoint: "/steer", TargetID: "messages"}).Render(context.Background(), &markup)

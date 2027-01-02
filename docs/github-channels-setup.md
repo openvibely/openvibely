@@ -11,9 +11,15 @@ Why this matters:
 - Lets OpenVibely use app-managed credentials for private repositories.
 - Enables authenticated Git operations and PR-related actions.
 - Keeps credentials centralized in one place.
-- Provides the generic GitHub runtime settings used by prompt-driven scheduled tasks.
+- Supports scheduled issue scans and forwarding PR feedback to tasks.
 
 GitHub URL project creation can still clone through your local `git` CLI when no PAT or GitHub App token is configured. That fallback supports public repositories and private repositories your local Git environment can already access. Configure this channel when you want OpenVibely-managed credentials or PR workflows.
+
+## Choose a connection for a project
+
+Give each PAT or App installation a distinct connection name, even for two PATs with the same owner. Check the API endpoint, token owner or installation and repository access. **Default for new projects** only preselects a connection for future projects. It leaves existing projects unchanged.
+
+In **Create Project** or **Edit Project**, check **GitHub Connection** and select the intended name explicitly. For a GitHub URL, verify access to the exact host and repository. If the canonical repository differs, confirm its current location before updating the URL. Check the same selection for Git, issues, PRs and automations. Review project **Channels → Permissions** for each supported action. A disabled selection needs attention before work can resume.
 
 ## Choose an Auth Mode
 
@@ -28,7 +34,7 @@ PAT is the fastest setup for local/self-hosted usage.
 
 1. Open `/channels`.
 2. Click `+ Add Channel` -> `GitHub`.
-3. Set auth mode to `Personal Access Token (Recommended)`.
+3. Enter a connection name and select `Personal Access Token (Recommended)`.
 4. Paste your token in `GitHub Personal Access Token`.
 5. Click `Save GitHub Settings`.
 
@@ -43,28 +49,40 @@ Why choose PAT:
 ## Option B: GitHub App (Advanced)
 
 1. Open `/channels` and add/open `GitHub`.
-2. Set auth mode to `GitHub App (Advanced)`.
-3. Fill:
+2. Enter a connection name and select `GitHub App (Advanced)`.
+3. Fill in these fields.
    - `GitHub App ID`
    - `GitHub App Slug`
    - `GitHub App Private Key (PEM)`
-4. Click `Save GitHub Settings`.
-5. Back on the GitHub card, click `Connect` to complete installation callback flow.
+4. Enter the **Installation ID** of the installation that has repository access. Click **Save GitHub Settings**.
+
+An existing deployment-wide App awaiting installation can still use **Connect** to complete its callback.
 
 Why choose GitHub App:
 
 - Better for centralized/cloud-style multi-user deployments.
 - Uses installation-based auth model instead of user PATs.
 
-## GitHub Runtime Settings
+## GitHub senders
 
-After configuring GitHub credentials, open the GitHub settings modal and use `GitHub Runtime Settings` for prompt-driven task workflows.
+Select a GitHub connection for the project. In **Channels → Permissions**, select the project and open **Inbound → GitHub → Senders**. Project owners and maintainers can manage senders for their own personal GitHub connections. They can select themselves under **Run as** or leave it blank. Only organization administrators can manage shared GitHub Apps, edit GitHub sender defaults or assign another user under **Run as**.
 
-- `Authorized Users` works like the Authorized Users list in other channels: GitHub users allowed for this channel.
-- Scheduled GitHub tasks can scan issues assigned to Authorized Users.
-- With PAT auth, scheduled tasks can also find open issues assigned to the PAT owner directly.
-- With GitHub App auth, add the real GitHub user or bot that should receive OpenVibely work to `Authorized Users`, then assign issues to that account.
-- User-facing GitHub logins can be entered as `alice` or `@alice`; OpenVibely stores the normalized plain login.
+1. Choose **Access list**. Enter `alice` or `@alice` in **External ID** and click **Add**. OpenVibely looks up the account using the connection’s configured GitHub server and credentials.
+2. To forward PR feedback with authentication enabled, choose the corresponding OpenVibely user under **Run as**. Check that the account belongs to that person before saving. The user needs permission to instruct the target task. Issue scanning alone needs no Run as selection.
+3. Click **Done**, then **Save changes**. Both steps check the username, numeric ID and GitHub server against the identity verified on **Add** without contacting GitHub again. **Cancel** discards pending permissions and keeps the verified identity.
+
+**Defaults** apply to GitHub connections in the selected project. **Accounts** lets you override the mode or list for a connection. **Use defaults** restores both. **Reset list to default** keeps the mode override. If you switch GitHub servers, verify senders on the new server by removing and re-adding them. OpenVibely groups verified user IDs by organization and GitHub server. Entering a username always triggers a fresh lookup because the account behind that name can change. Each project manages its own access and **Run as** mappings.
+
+- **Off** blocks sender-based scans and incoming PR feedback.
+- **Access list** permits only listed logins.
+- **Allow all** accepts other logins for explicit assignee queries. Scheduled discovery still enumerates the configured list. With authentication enabled, PR feedback still requires an individual Run as mapping. With authentication disabled, any eligible PR commenter can submit feedback when forwarding is enabled.
+
+Assigned-issue scans check the saved username and numeric ID together. If GitHub returns a different ID or omits it, the scan skips that issue. Older entries without a saved ID still use the username. Remove and re-add those senders to save their IDs.
+
+Existing Authorized Users become the initial list. Existing verified mappings apply only in their original project. The first saved sender change gives the project its own policy. Saving unrelated actions leaves the original list in effect. Upgrading never enables Allow all.
+
+GitHub Actions and Outbound repository permissions apply separately. PAT owners can still scan their own assigned issues directly. For an App, add the actual user or bot that receives assigned issues.
+
 - Ordinary non-Automation GitHub issue tools may accept `repo_url` for an explicitly named repository. Automation-bound GitHub tools ignore model-supplied `repo_url` overrides and use only the selected project's configured GitHub repository URL, falling back to a GitHub remote in that project's local checkout when the URL is blank.
 - Pull request tools remain tied to the current OpenVibely task/project because they publish task worktree branches through the configured GitHub token/API and persist task PR records.
 
@@ -72,12 +90,11 @@ For the visible scheduled-task pattern, see the [GitHub Autonomous SDLC User Gui
 
 ## Card Actions
 
-From the GitHub card menu:
+For a named connection, choose **Edit** to rotate credentials for the same identity or **Disconnect** to stop using it. Check affected projects first.
 
-- `Edit`
-- `Remove`
+In **Channels → Connections**, choose **Delete** from a named GitHub connection’s three-dot menu, or use **Select** to delete several together. You can remove your own personal connections. Only organization admins can remove shared GitHub App connections. If any selected GitHub connection has changed or you lack permission to remove it, the entire GitHub deletion is canceled.
 
-In App mode, card actions also include connect/disconnect state handling.
+Deletion removes the connection from OpenVibely across all assigned projects. It does not revoke the token or uninstall the App on GitHub. Select a replacement in **Edit Project** for each affected project. A global status card for an older installation has no edit or delete action.
 
 ## Status Badges
 
@@ -98,7 +115,7 @@ The card shows one of:
 
 - Save fails in PAT mode: token is required.
 - Save fails in App mode: App ID, slug, and private key are required.
-- App mode stays not connected: run `Connect` from the card and complete install callback.
+- For a disconnected App, open **Edit** and check the API endpoint, App ID, installation and private key. An older deployment-wide App awaiting installation can finish setup with **Connect**.
 
 ## Personal credentials and fork pull requests
 

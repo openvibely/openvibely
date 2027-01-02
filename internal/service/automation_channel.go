@@ -224,12 +224,20 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 			problem = "Delivery stopped before sending. The approved version, account or destination could not be verified. Review a fresh proposal."
 		default:
 			target := ChannelTarget{
-				ConnectionID: t.ConnectionID, ProjectID: project, Platform: t.Platform, TargetKind: t.TargetKind, Name: t.Name,
-				TargetID: t.TargetID, ThreadID: t.ThreadID, DefaultSubject: t.DefaultSubject, Home: t.Home,
+				ConnectionID: t.ConnectionID, ProjectID: project, Platform: t.Platform, TargetKind: t.TargetKind,
+				TargetID: t.TargetID, ThreadID: t.ThreadID,
 			}
 			result = router.WithAuditContext("automation", p.ApprovedBy).SendDirectTarget(persistence.WithPublication(ctx, a), project, target, SendMessageRequest{Message: a.Body, Subject: p.Subject})
+			if result.Queued {
+				// The queued attempt now includes the confirmed part count.
+				s.publishProjectAlert(project, id)
+				continue
+			}
 			if !result.OK {
-				if result.SafeToRetry && result.MessageID == "" {
+				if result.deliveryReport {
+					problem = result.Error
+					retryable = result.SafeToRetry && result.MessageID == ""
+				} else if result.SafeToRetry && result.MessageID == "" {
 					problem = "Nothing was sent. Check channel configuration and message requirements before retrying. Changes to the message or account require a fresh review."
 					retryable = true
 				} else {

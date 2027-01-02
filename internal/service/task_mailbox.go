@@ -70,7 +70,7 @@ func (d *taskMailDelivery) ack(ctx context.Context) error {
 }
 
 // WithTaskMailbox exposes mail to provider loops separately from user steering.
-func (s *LLMService) WithTaskMailbox(ctx context.Context, id string) (context.Context, error) {
+func (s *LLMService) WithTaskMailbox(ctx context.Context, id string, executionID ...string) (context.Context, error) {
 	box := persistence.MailboxFor(s.taskRepo)
 	if box == nil || id == "" {
 		return ctx, nil
@@ -81,7 +81,19 @@ func (s *LLMService) WithTaskMailbox(ctx context.Context, id string) (context.Co
 		if err := delivery.ack(c); err != nil {
 			return nil, err
 		}
-		items, err := box.TaskMail(c, id, 0, true)
+		var items []persistence.TaskMail
+		var err error
+		if len(executionID) > 0 {
+			bound, ok := box.(interface {
+				TaskMailForExecution(context.Context, string, string) ([]persistence.TaskMail, error)
+			})
+			if !ok || executionID[0] == "" {
+				return nil, persistence.ErrProjectDenied
+			}
+			items, err = bound.TaskMailForExecution(c, id, executionID[0])
+		} else {
+			items, err = box.TaskMail(c, id, 0, true)
+		}
 		if err != nil || len(items) == 0 {
 			return nil, err
 		}

@@ -76,22 +76,3 @@ func (h *Handler) discordAuthorizedUserCRUD() authorizedUserCRUD[models.DiscordA
 	}
 	return crud
 }
-
-// BindDiscordApplicationUser records explicit administrator attestation.
-func (h *Handler) BindDiscordApplicationUser(c echo.Context) error {
-	projectID := c.FormValue("project_id")
-	if err := h.prepareChannelSenderOptions(c, projectID, true); err != nil {
-		return err
-	}
-	if h.discordAuthRepo == nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Discord auth not configured")
-	}
-	userID := strings.TrimSpace(c.FormValue("application_user_id"))
-	if userID == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "Verify both identities and provide an application user ID")
-	}
-	if err := h.discordAuthRepo.BindApplicationUser(c.Request().Context(), projectID, c.Param("id"), userID); err != nil {
-		return err
-	}
-	return h.discordAuthorizedUserCRUD().reload(c, projectID)
-}

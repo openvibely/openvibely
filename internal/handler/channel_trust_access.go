@@ -14,9 +14,8 @@ func (h *Handler) authorizeChannelTrustResource(c echo.Context) error {
 	switch c.Path() {
 	case "/channels/github/authorized-actors/:id/identity", "/channels/github/authorized-actors", "/channels/github/authorized-actors/:id",
 		"/channels/telegram/authorized-users", "/channels/telegram/authorized-users/:id",
-		"/channels/slack/authorized-users", "/channels/slack/authorized-users/:id", "/channels/slack/authorized-users/:id/identity",
-		"/channels/discord/authorized-users/:id/identity", "/channels/discord/authorized-users", "/channels/discord/authorized-users/:id",
-		"/channels/email/authorized-senders", "/channels/email/authorized-senders/:id":
+		"/channels/slack/authorized-users", "/channels/slack/authorized-users/:id",
+		"/channels/discord/authorized-users", "/channels/discord/authorized-users/:id":
 	default:
 		return nil
 	}

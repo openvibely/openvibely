@@ -143,7 +143,7 @@ func serveBrowserLiveSnapshots(w http.ResponseWriter, r *http.Request, events <-
 
 // Prompt history adds a second live subscription after the sidebar mounts.
 // Neither subscribing nor unsubscribing it may steal the sidebar's events.
-func TestBrowserLiveFixtureMultipleSubscribers(t *testing.T) {
+func TestLiveFixtureMultipleSubscribers(t *testing.T) {
 	events := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		serveBrowserLiveFixture(w, r, events)

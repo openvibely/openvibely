@@ -25,12 +25,12 @@ func TestWebhookRunAsUsesProjectOrganization(t *testing.T) {
 	h.SetAuthMode(auth.AuthModeLocal)
 	endpoint := &models.WebhookEndpoint{ProjectID: project.ID, Name: "Org hook", Enabled: true, RunAsUserID: models.BootstrapUserID}
 	require.NoError(t, tc.webhookRepo.Create(owner, endpoint))
-	task, err := h.createWebhookTaskFromEndpoint(t.Context(), endpoint, "test", "signed", "{}")
+	task, err := h.createWebhookTaskFromEndpoint(t.Context(), endpoint, webhookEvent{eventType: "test", summary: "signed", raw: "{}"})
 	require.NoError(t, err)
 	require.NotNil(t, task)
 	endpoint.RunAsUserID = "revoked"
 	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: "first", Role: "owner"})
-	task, err = h.createWebhookTaskFromEndpoint(ctx, endpoint, "test", "revoked", "{}")
+	task, err = h.createWebhookTaskFromEndpoint(ctx, endpoint, webhookEvent{eventType: "test", summary: "revoked", raw: "{}"})
 	require.ErrorIs(t, err, authz.ErrDenied)
 	require.Nil(t, task)
 }
@@ -48,6 +48,7 @@ func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 	require.NoError(t, err)
 	userCtx := models.WithPrincipal(ctx, user.Principal)
 	endpoint := &models.WebhookEndpoint{ProjectID: "default", Name: "Owned hook", Enabled: true, DefaultPriority: 2, RunAsUserID: models.BootstrapUserID}
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
 	require.ErrorIs(t, tc.webhookRepo.Create(userCtx, endpoint), authz.ErrDenied, "editor cannot create privileged webhook")
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "maintainer"))
 	require.NoError(t, tc.webhookRepo.Create(userCtx, endpoint))
@@ -56,7 +57,7 @@ func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, user.UserID, loaded.RunAsUserID)
 	// A signed inbound request has no browser principal; restore the endpoint owner.
-	task, err := h.createWebhookTaskFromEndpoint(ctx, loaded, "test", "first", "{}")
+	task, err := h.createWebhookTaskFromEndpoint(ctx, loaded, webhookEvent{eventType: "test", summary: "first", raw: "{}"})
 	require.NoError(t, err)
 	saved, err := tc.stores.RunIdentities.TaskUser(ctx, task.ID)
 	require.NoError(t, err)
@@ -68,7 +69,7 @@ func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, user.UserID, loaded.RunAsUserID)
 	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, "default", user.UserID, "editor"))
-	denied, err := h.createWebhookTaskFromEndpoint(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID}), loaded, "test", "denied", "{}")
+	denied, err := h.createWebhookTaskFromEndpoint(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID}), loaded, webhookEvent{eventType: "test", summary: "denied", raw: "{}"})
 	require.ErrorIs(t, err, authz.ErrDenied)
 	require.Nil(t, denied, "test endpoint must not borrow the testing owner's access")
 	request := httptest.NewRequest(http.MethodPost, "/webhooks/inbound/"+loaded.PathToken, nil)
@@ -80,14 +81,61 @@ func TestWebhookSavedIdentityAndRevocation(t *testing.T) {
 	require.NoError(t, h.HandleWebhookInbound(inbound))
 	require.Equal(t, http.StatusForbidden, recorder.Code, "valid webhook secret cannot bypass revoked creator access")
 	loaded.RunAsUserID = ""
-	_, err = h.createWebhookTaskFromEndpoint(ctx, loaded, "test", "missing", "{}")
+	_, err = h.createWebhookTaskFromEndpoint(ctx, loaded, webhookEvent{eventType: "test", summary: "missing", raw: "{}"})
 	require.ErrorIs(t, err, authz.ErrDenied)
 	h.SetAuthMode(auth.AuthModeDisabled)
-	task, err = h.createWebhookTaskFromEndpoint(ctx, loaded, "test", "auth-off", "{}")
+	task, err = h.createWebhookTaskFromEndpoint(ctx, loaded, webhookEvent{eventType: "test", summary: "auth-off", raw: "{}"})
 	require.NoError(t, err)
 	saved, err = tc.stores.RunIdentities.TaskUser(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.BootstrapUserID, saved)
+}
+
+func TestWebhookRegrantUsesGrantingUser(t *testing.T) {
+	tc := newWebhookTestContext(t)
+	ctx := targetOwnerContext(t)
+	org := service.NewOrganizationService(tc.stores.Organizations, "secret")
+	invite, err := org.Invite(ctx, models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	creator, err := org.Accept(ctx, invite, "hook-creator", "long-password-value", "")
+	require.NoError(t, err)
+	project := "default"
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project, creator.UserID, "maintainer"))
+	hook := &models.WebhookEndpoint{ProjectID: project, Name: "Deployment", Enabled: true, DefaultPriority: 2, TaskDefaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}}
+	require.NoError(t, tc.webhookRepo.Create(models.WithPrincipal(t.Context(), creator.Principal), hook))
+	r := service.NewChannelMessageRouter(tc.stores.ChannelTargets, tc.stores.Settings)
+	db := tc.stores.ChannelConnections
+	r.ConfigureConnections(db, nil, db.Authorize)
+	tc.handler.SetChannelMessageRouter(r)
+	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	tc.handler.SetAuthMode(auth.AuthModeLocal)
+	send := func(status int) {
+		t.Helper()
+		res := tc.jsonRequest(http.MethodPost, "/webhooks/inbound/"+hook.PathToken, `{}`, map[string]string{"X-Webhook-Secret": hook.Secret})
+		require.Equal(t, status, res.Code, res.Body.String())
+	}
+	rows, _, err := r.ProjectChannels(ctx, project, nil, false)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	grant := func(active bool) {
+		t.Helper()
+		rows[0].Active = active
+		rows, _, err = r.ProjectChannels(ctx, project, rows, false)
+		require.NoError(t, err)
+	}
+	require.NoError(t, tc.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, project, creator.UserID, "editor"))
+	grant(true) // Saving without changing access must not transfer the identity.
+	send(http.StatusForbidden)
+	grant(false)
+	send(http.StatusForbidden)
+	grant(true)
+	send(http.StatusAccepted)
+	tasks, err := tc.taskRepo.ListByProject(ctx, project, "")
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	actor, err := tc.stores.RunIdentities.TaskUser(ctx, tasks[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, models.BootstrapUserID, actor)
 }
 
 func TestWebhookManagementBoundary(t *testing.T) {

@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -83,7 +84,14 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 	eventType := extractStringField(payload, "event_type", "type", "action", "event")
 	summary := extractStringField(payload, "summary", "description", "message", "text", "title")
 
-	task, err := h.createWebhookTaskFromEndpoint(c.Request().Context(), endpoint, eventType, summary, string(body))
+	targets := []*models.WebhookEndpoint{endpoint}
+	if repo := h.channelMessageRouter.WebhookConnections(); repo != nil {
+		targets, err = repo.Deliveries(persistence.WithServerMaintenance(c.Request().Context()), endpoint)
+		if err != nil {
+			return c.NoContent(500)
+		}
+	}
+	result, err := h.deliverWebhookTasks(c.Request().Context(), targets, webhookEvent{eventType: eventType, summary: summary, raw: string(body)})
 	if errors.Is(err, authz.ErrDenied) {
 		return c.JSON(http.StatusForbidden, map[string]string{"error": "endpoint access revoked"})
 	}
@@ -91,6 +99,10 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to create task"})
 	}
 
+	if len(targets) > 1 {
+		return c.JSON(http.StatusAccepted, map[string]int{"accepted": result.created, "failed": len(targets) - result.created})
+	}
+	task := result.task
 	return c.JSON(http.StatusAccepted, map[string]interface{}{
 		"task_id":     task.ID,
 		"title":       task.Title,
@@ -99,6 +111,69 @@ func (h *Handler) HandleWebhookInbound(c echo.Context) error {
 		"status":      task.Status,
 		"created_via": task.CreatedVia,
 	})
+}
+
+type webhookEvent struct {
+	eventType, summary, raw string
+	synthetic               bool // Only set by the Test buttons, never inferred from a request payload.
+}
+
+type webhookDeliveryResult struct {
+	task          *models.Task // Details for the single-project response.
+	created       int
+	failedToStart int // Already saved, so still counted as created.
+}
+
+// Each project commits independently. A failed delivery must not invite a
+// retry of tasks already created in other projects.
+func (h *Handler) deliverWebhookTasks(ctx context.Context, targets []*models.WebhookEndpoint, event webhookEvent) (webhookDeliveryResult, error) {
+	var result webhookDeliveryResult
+	failure := authz.ErrDenied
+	for _, target := range targets {
+		t, err := h.createWebhookTaskFromEndpoint(ctx, target, event)
+		if err != nil {
+			if !errors.Is(err, authz.ErrDenied) {
+				failure = err
+			}
+			if len(targets) > 1 && !errors.Is(err, service.ErrRouteModelUnavailable) {
+				h.reportWebhookFailure(ctx, target, err)
+			}
+			continue
+		}
+		result.task = t
+		result.created++
+		if t.Status == models.StatusFailed {
+			result.failedToStart++
+		}
+	}
+	if result.created == 0 {
+		return result, failure
+	}
+	return result, nil
+}
+
+func (h *Handler) reportWebhookFailure(ctx context.Context, target *models.WebhookEndpoint, cause error) {
+	// Keep request data and provider errors out of project alerts and logs.
+	reason := "Task creation failed. Check the task settings in Channels → Routing."
+	var httpErr *echo.HTTPError
+	switch {
+	case errors.Is(cause, authz.ErrDenied):
+		reason = "Access denied. Check the webhook's inbound permissions and Run as user."
+	case errors.As(cause, &httpErr) && target.AgentDefinitionID != nil:
+		reason = "Check that the selected agent is available to this project in Channels → Routing."
+	}
+	applog.Infof("[webhook] delivery failed endpoint=%s project=%s cause=%T reason=%s", target.ID, target.ProjectID, cause, reason)
+	if h.alertSvc == nil {
+		return
+	}
+	alert := &models.Alert{
+		ProjectID: target.ProjectID, Type: models.AlertCustom, Severity: models.SeverityError,
+		Source: "webhook", Title: "Webhook delivery failed",
+		Message: fmt.Sprintf("Webhook %q could not create a task. %s", target.Name, reason),
+	}
+	if err := h.alertSvc.Create(persistence.WithServerMaintenance(ctx), alert); err != nil {
+		applog.Infof("[webhook] could not save delivery alert endpoint=%s project=%s: %v", target.ID, target.ProjectID, err)
+	}
 }
 
 // webhookTaskPriority maps a stored webhook default priority onto the canonical
@@ -114,7 +189,7 @@ func webhookTaskPriority(defaultPriority int) int {
 	return defaultPriority
 }
 
-func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *models.WebhookEndpoint, eventType, summary, rawJSON string) (*models.Task, error) {
+func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *models.WebhookEndpoint, event webhookEvent) (*models.Task, error) {
 	if h.taskRepo == nil || h.taskSvc == nil {
 		return nil, fmt.Errorf("task repository not configured")
 	}
@@ -131,7 +206,11 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 			return nil, authz.ErrDenied
 		}
 		var scopeErr error
-		ctx, scopeErr = h.projectAccessSvc.ResourceActor(ctx, "webhook", endpoint.ID, endpoint.ProjectID, userID)
+		kind, id := "webhook", endpoint.ID
+		if endpoint.RouteRevision != 0 {
+			kind, id = "project", endpoint.ProjectID
+		}
+		ctx, scopeErr = h.projectAccessSvc.ResourceActor(ctx, kind, id, endpoint.ProjectID, userID)
 		if scopeErr != nil {
 			return nil, scopeErr
 		}
@@ -145,26 +224,35 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		return nil, authz.ErrDenied
 	}
 	defaults := endpoint.TaskDefaults
-	if err := h.validateWebhookModel(ctx, defaults.AgentID); err != nil {
+	account := models.ChannelAccess{Provider: "webhook", ID: endpoint.ID, Name: endpoint.Name}
+	if err := h.alertSvc.CheckRouteModelForDelivery(ctx, h.llmConfigRepo, endpoint.ProjectID, account, "", defaults.AgentID); err != nil {
+		if errors.Is(err, service.ErrRouteModelUnavailable) {
+			applog.Infof("[webhook] configured model unavailable endpoint=%s project=%s", endpoint.ID, endpoint.ProjectID)
+		}
 		return nil, err
 	}
 	if defaults.Category == "" {
 		defaults.Category = models.CategoryActive
 	}
 	goal := strings.TrimSpace(defaults.Goal)
-	if endpoint.GitAutoAction != models.GitOff && defaults.GitAutoTrigger == models.GitGoal && goal == "" {
+	// Keep the original endpoint intact for the transaction's route check.
+	action := endpoint.GitAutoAction
+	if event.synthetic {
+		action = models.GitOff
+	}
+	if action != models.GitOff && defaults.GitAutoTrigger == models.GitGoal && goal == "" {
 		return nil, errors.New("webhook goal is required for the goal achieved trigger")
 	}
 	task := &models.Task{
 		ProjectID:         endpoint.ProjectID,
-		Title:             buildWebhookTaskTitle(endpoint, eventType, summary),
+		Title:             buildWebhookTaskTitle(endpoint, event.eventType, event.summary),
 		Category:          defaults.Category,
 		Tag:               defaults.Tag,
 		Priority:          webhookTaskPriority(endpoint.DefaultPriority),
 		Status:            models.StatusPending,
-		Prompt:            buildWebhookTaskPrompt(endpoint, eventType, summary, rawJSON),
+		Prompt:            buildWebhookTaskPrompt(endpoint, event.eventType, event.summary, event.raw),
 		CreatedVia:        models.TaskOriginWebhook,
-		GitAutoAction:     endpoint.GitAutoAction,
+		GitAutoAction:     action,
 		GitAutoTrigger:    defaults.GitAutoTrigger,
 		MergeTargetBranch: endpoint.MergeTargetBranch,
 	}
@@ -586,6 +674,8 @@ func (h *Handler) HandleWebhookRotateSecret(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]string{"secret": newSecret})
 }
 
+const webhookTestStartupWarning = `<div class="text-error">Test task saved but failed to start. See the task for details.</div>`
+
 func (h *Handler) HandleWebhookTest(c echo.Context) error {
 	if h.webhookRepo == nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "webhook repository not configured")
@@ -603,7 +693,7 @@ func (h *Handler) HandleWebhookTest(c echo.Context) error {
 
 	if task.Status == models.StatusFailed {
 		if isHTMX(c) {
-			return c.HTML(http.StatusOK, `<div class="text-error">Test task saved but failed to start. See the task for details.</div>`)
+			return c.HTML(http.StatusOK, webhookTestStartupWarning)
 		}
 		return c.JSON(http.StatusAccepted, map[string]string{"task_id": task.ID, "status": string(task.Status)})
 	}
@@ -735,12 +825,9 @@ func (h *Handler) validateWebhookModel(ctx context.Context, id string) error {
 	if h.llmConfigRepo == nil {
 		return statusErr(http.StatusServiceUnavailable, "Model catalog unavailable.")
 	}
-	ok, err := h.llmConfigRepo.ExistsByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !ok {
+	_, err := service.RouteModel(ctx, h.llmConfigRepo, id)
+	if errors.Is(err, service.ErrRouteModelUnavailable) {
 		return statusErr(http.StatusBadRequest, "Unknown webhook model.")
 	}
-	return nil
+	return err
 }

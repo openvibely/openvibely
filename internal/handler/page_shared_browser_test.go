@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPageSharedHistoryAndSteeringBrowser(t *testing.T) {
+func TestBrowserFunctional_PageSharedHistoryAndSteeringBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -69,6 +69,7 @@ func TestPageSharedHistoryAndSteeringBrowser(t *testing.T) {
  document.querySelector('#pending-input-editor [data-cancel]').click();
  await wait(()=>!document.getElementById('pending-input-editor'),'editor did not close');
  await window.openVibelyPageChat.refresh();
+ await wait(()=>form.querySelector('[aria-label="Convert queued follow-up to steering"]:enabled'),'queued steering unavailable');
  form.querySelector('[aria-label="Convert queued follow-up to steering"]').click();
  await wait(()=>form.querySelector('[data-input-mode="steering"]'),'queued steer failed');
  if(!document.getElementById('chat-execution-OLDEST'))throw Error('steering refresh discarded history');

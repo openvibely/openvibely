@@ -55,6 +55,15 @@ func (r *GitHubConnectionRepo) GetOwn(ctx context.Context) (*models.GitHubConnec
 	return c, tx.Commit()
 }
 
+// A migrated card reads its token from personal settings. Invalidate stale
+// card edits and deletions in the same transaction as the credential change.
+func bumpMigratedGitHubRevision(ctx context.Context, tx sqlExecutor, user string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE channel_connections SET revision=revision+1
+		WHERE org_id=`+memberOrgSQL(ctx)+` AND provider='github' AND owner_kind='user' AND owner_id=?
+		AND EXISTS (SELECT 1 FROM github_channel_credentials WHERE connection_id=channel_connections.id AND original_pat)`, user)
+	return err
+}
+
 func (r *GitHubConnectionRepo) SaveOwn(ctx context.Context, c models.GitHubConnection, expected int64) (bool, error) {
 	changed := false
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
@@ -77,6 +86,9 @@ func (r *GitHubConnectionRepo) SaveOwn(ctx context.Context, c models.GitHubConne
 		}
 		changed = n == 1
 		if changed {
+			if err := bumpMigratedGitHubRevision(ctx, tx, id); err != nil {
+				return err
+			}
 			return projectAudit(ctx, tx, "", id, "github.connection.updated", id, `{}`)
 		}
 		return nil
@@ -102,6 +114,9 @@ func (r *GitHubConnectionRepo) DeleteOwn(ctx context.Context, expected int64) (b
 		}
 		changed = n == 1
 		if changed {
+			if err := bumpMigratedGitHubRevision(ctx, tx, id); err != nil {
+				return err
+			}
 			return projectAudit(ctx, tx, "", id, "github.connection.disconnected", id, `{}`)
 		}
 		return nil

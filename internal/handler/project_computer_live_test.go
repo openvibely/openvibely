@@ -37,7 +37,7 @@ func (p liveComputerFixture) Start(context.Context, string) (service.ComputerCon
 func (liveComputerFixture) Stop(context.Context, string) error { return nil }
 
 // Opt-in only: the endpoint must be a disposable test desktop, never a user's computer.
-func TestProjectComputerLiveViewer(t *testing.T) {
+func TestBrowserFunctional_ProjectComputerLiveViewer(t *testing.T) {
 	endpoint := os.Getenv("OPENVIBELY_TEST_COMPUTER")
 	if endpoint == "" {
 		t.Skip("set OPENVIBELY_TEST_COMPUTER to a disposable desktop")

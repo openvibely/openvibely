@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/internal/testutil/xfixture"
 	"github.com/stretchr/testify/require"
 )
@@ -274,6 +277,112 @@ func TestXDeleteNotFoundRequiresConfirmation(t *testing.T) {
 	alerts, err := x.alerts.ListByProject(ctx, o.Project, 10)
 	require.NoError(t, err)
 	require.Empty(t, alerts)
+}
+
+func TestXDisconnectSharedProjectAlerts(t *testing.T) {
+	for _, mode := range []string{"individual", "bulk", "subscription removal failed", "reauthorize"} {
+		t.Run(mode, func(t *testing.T) {
+			env := teststores.New(t)
+			_, base, _, _, first, second := setupXServiceTestWithStores(t, env)
+			ctx, x, api, g, _ := setupXGrant(t, env, base, first.ID, time.Hour)
+			require.NoError(t, x.db.Assign(ctx, second.ID, g.C.ID, true, false, 0))
+			require.NoError(t, x.db.XSubscription(ctx, g.C, "11"))
+			if mode == "reauthorize" {
+				require.NoError(t, x.db.XProblem(ctx, g, "reauthorize"))
+				x.reconnectAlert(ctx, g.C, true)
+				incidents, err := x.alerts.ListByProject(ctx, models.AllProjectsID, 10)
+				require.NoError(t, err)
+				require.Len(t, incidents, 1)
+				require.Equal(t, models.AlertScopeOrganization, incidents[0].Scope)
+			}
+			other := channel.Connection{ID: "other", Account: "22"}
+			projects := []string{first.ID, second.ID}
+			for _, project := range projects {
+				for _, source := range []string{xStreamAuth, xStreamBudget} {
+					require.NoError(t, x.alerts.xAccountAlert(ctx, project, g.C, source, true))
+				}
+				require.NoError(t, x.alerts.xAccountAlert(ctx, project, other, xStreamAuth, true))
+			}
+			failed := mode == "subscription removal failed"
+			api.Hook = func(req *http.Request) (int, string) {
+				if req.Method == http.MethodDelete {
+					if failed {
+						return 503, `{}`
+					}
+					return 200, `{"data":{"deleted":true}}`
+				}
+				return 0, ""
+			}
+			revision, err := x.db.XAssignmentSetRevision(ctx, g.C.ID)
+			require.NoError(t, err)
+			op := XManage{Operation: "disconnect", Project: first.ID, Connection: g.C.ID, Revision: g.C.Revision, AssignmentSetRevision: revision}
+			if mode == "bulk" {
+				err := x.disconnectSelection(ctx, []XManage{op}, func(ds []persistence.XDisconnect) error {
+					return x.db.(nativeStore).RemoveNativeChannels(ctx, first.ID, nil, nil, nil, false, ds...)
+				})
+				require.NoError(t, err)
+			} else {
+				result, err := x.Manage(ctx, first.ID, op)
+				require.NoError(t, err)
+				require.Equal(t, !failed, result.(map[string]bool)["unsubscribed"])
+			}
+			want := []string{xStreamAuth + ":" + other.ID}
+			if failed {
+				want = append(want, xStreamBudget+":"+g.C.ID)
+			}
+			for _, project := range projects {
+				alerts, err := x.alerts.ListByProject(ctx, project, 10)
+				require.NoError(t, err)
+				var keys []string
+				for _, alert := range alerts {
+					keys = append(keys, alert.IdempotencyKey)
+				}
+				require.ElementsMatch(t, want, keys, project)
+			}
+		})
+	}
+}
+
+func TestXDisconnectSurvivesBrowserClose(t *testing.T) {
+	for _, mode := range []string{"bulk after commit", "individual during unsubscribe"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, x, api, g, token := setupXRefresh(t, time.Hour)
+			o, err := x.db.Inbound(ctx, g.C.ID, "", g.C.Account)
+			require.NoError(t, err)
+			require.NoError(t, x.db.XSubscription(ctx, g.C, "11"))
+			request, closeTab := context.WithCancel(ctx)
+			defer closeTab()
+			var calls []string
+			api.Hook = func(req *http.Request) (int, string) {
+				calls = append(calls, req.Method+" "+req.URL.Path)
+				if req.Method == http.MethodDelete {
+					closeTab()
+					require.NoError(t, req.Context().Err())
+					return 200, `{"data":{"deleted":true}}`
+				}
+				require.NoError(t, req.Context().Err())
+				require.Equal(t, token.Refresh, req.PostFormValue("token"))
+				return 200, `{}`
+			}
+			assignments, err := x.db.XAssignmentSetRevision(ctx, g.C.ID)
+			require.NoError(t, err)
+			op := XManage{Operation: "disconnect", Project: o.Project, Connection: g.C.ID, Revision: g.C.Revision, AssignmentSetRevision: assignments}
+			if mode == "bulk after commit" {
+				err := x.disconnectSelection(request, []XManage{op}, func(ds []persistence.XDisconnect) error {
+					err := x.db.(nativeStore).RemoveNativeChannels(request, o.Project, nil, nil, nil, false, ds...)
+					closeTab()
+					return err
+				})
+				require.NoError(t, err)
+			} else {
+				result, err := x.Manage(request, o.Project, op)
+				require.NoError(t, err)
+				require.Equal(t, map[string]bool{"disconnected": true, "revoked": true, "unsubscribed": true}, result)
+			}
+			require.ErrorIs(t, request.Err(), context.Canceled)
+			require.Equal(t, []string{"DELETE /2/activity/subscriptions/11", "POST /2/oauth2/revoke"}, calls)
+		})
+	}
 }
 
 func TestXDisconnectExpiredGrant(t *testing.T) {

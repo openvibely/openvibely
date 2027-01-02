@@ -18,7 +18,7 @@ import (
 )
 
 // Exercise real chart instances against real HTTP handlers and two-project data.
-func TestAllProjectsEveryAnalyticsChartInChrome(t *testing.T) {
+func TestBrowserFunctional_AllProjectsEveryAnalyticsChartInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -86,31 +86,29 @@ func TestAllProjectsEveryAnalyticsChartInChrome(t *testing.T) {
  const chart=id=>window.Chart&&Chart.getChart&&Chart.getChart(document.getElementById(id));
  const sum=id=>chart(id).data.datasets.reduce((n,d)=>n+d.data.reduce((s,v)=>s+(typeof v==='number'?v:0),0),0);
  const inventory={
- overview:['projectOutcomeTrendChart'],
- outcomes:['successFailureChart','cycleDistributionChart','followupDistributionChart','hourlyTrendsChart','avgTimeTaskChart','failedPatternsChart'],
- agents:['agentComparisonChart','agentRunTimeChart','agentFollowupsChart'],
- models:['modelTaskTimeTrendChart','modelTimeChart','modelRunTimeTrendChart','modelRunTimeChart','modelTokenTrendChart','modelTokensChart','modelFollowupTrendChart','modelFollowupsChart','modelOutcomesChart','modelReliabilityChart'],
- automations:['automationComparisonChart'],
- learning:['skillUsageTrendChart','skillTopChart','skillFollowChart','skillAgentChart','skillOutcomeChart','skillEffectivenessChart'],
- usage:['usageRateChart','modelTokenBreakdownChart','usageRunHoursChart','usageRunModelsChart']};
- try {
- await wait(()=>chart('usageRunModelsChart'));
- for(const group of ['day','week','month']){
- for(const [view,ids] of Object.entries(inventory)) {
-  history.pushState({},'','/analytics?project_id=__all_projects__&range='+(group==='week'?'7d':'all')+'&group_by='+group+'&view='+view);dispatchEvent(new PopStateEvent('popstate'));
-  try {await wait(()=>ids.every(id=>chart(id)));} catch(e) {throw Error(view+': missing '+ids.filter(id=>!chart(id)).map(id=>id+' '+document.getElementById(id).parentElement.textContent).join('; '));}
-  for(const id of ids){const c=chart(id);assert(c.data.datasets.length>0,id+' has no datasets');assert(c.data.datasets.some(d=>d.data.length>0),id+' has no data');}
-  const expected={
    overview:{projectOutcomeTrendChart:1100/3},
-   outcomes:{cycleDistributionChart:6,followupDistributionChart:6,hourlyTrendsChart:18,avgTimeTaskChart:6,failedPatternsChart:6},
+   outcomes:{successFailureChart:null,cycleDistributionChart:6,followupDistributionChart:6,hourlyTrendsChart:18,avgTimeTaskChart:6,failedPatternsChart:6},
    agents:{agentComparisonChart:200,agentRunTimeChart:360000,agentFollowupsChart:4},
    models:{modelTaskTimeTrendChart:1080000,modelTimeChart:1080000,modelRunTimeTrendChart:18,modelRunTimeChart:18,modelTokenTrendChart:1800,modelTokensChart:1800,modelFollowupTrendChart:12,modelFollowupsChart:12,modelOutcomesChart:200,modelReliabilityChart:200},
    automations:{automationComparisonChart:6},
-   learning:{skillUsageTrendChart:36,skillTopChart:36,skillFollowChart:18,skillAgentChart:36,skillOutcomeChart:100},
+   learning:{skillUsageTrendChart:36,skillTopChart:36,skillFollowChart:18,skillAgentChart:36,skillOutcomeChart:100,skillEffectivenessChart:null},
    usage:{usageRateChart:1800,modelTokenBreakdownChart:1800,usageRunHoursChart:18,usageRunModelsChart:18}
   };
-  // SQLite timestamp arithmetic can truncate less than one millisecond per run.
-  for(const [id,value] of Object.entries(expected[view]))assert(Math.abs(sum(id)-value)<=(['agentRunTimeChart','modelTaskTimeTrendChart','modelTimeChart'].includes(id)?18:0.01),id+': expected '+value+', got '+sum(id));
+ try {
+ await wait(()=>chart('usageRunModelsChart'));
+ for(const group of ['day','week','month']){
+ for(const [view,totals] of Object.entries(inventory)) {
+  const ids=Object.keys(totals);
+  history.pushState({},'','/analytics?project_id=__all_projects__&range='+(group==='week'?'7d':'all')+'&group_by='+group+'&view='+view);dispatchEvent(new PopStateEvent('popstate'));
+  try {await wait(()=>ids.every(id=>chart(id)));} catch(e) {throw Error(view+': missing '+ids.filter(id=>!chart(id)).map(id=>id+' '+document.getElementById(id).parentElement.textContent).join('; '));}
+  // The run series and effectiveness scatter plot have their own checks below.
+  for(const [id,value] of Object.entries(totals)){
+   assert(chart(id).data.datasets.some(d=>d.data.length>0),id+' has no data');
+   if(value===null)continue;
+   // SQLite timestamp arithmetic can truncate less than one millisecond per run.
+   const actual=sum(id), tolerance=['agentRunTimeChart','modelTaskTimeTrendChart','modelTimeChart'].includes(id)?18:0.01;
+   assert(Math.abs(actual-value)<=tolerance,id+': expected '+value+', got '+actual);
+  }
   if(view==='outcomes'){
    const expected=[200/3,18,12,6,0];
    chart('successFailureChart').data.datasets.forEach((d,i)=>assert(Math.abs(d.data.reduce((n,v)=>n+v,0)-expected[i])<0.01,'run results series '+d.label));

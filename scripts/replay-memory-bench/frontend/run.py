@@ -69,6 +69,38 @@ def benchmark_cases(suite, mode, scenario="all", size_kib=None):
     return cases
 
 
+def benchmark_pattern(case):
+    # Retain historical case IDs in samples and profiles. Only the injected Go
+    # test names need the performance prefix for browser discovery and rendering.
+    test = case.replace("TestFrontendBenchmark", "TestBrowserPerformance_FrontendBenchmark", 1)
+    return "/".join("^" + part + "$" for part in test.split("/"))
+
+
+def install_browser_helper(suite, destination, source):
+    """Use identical dedicated Chrome and profiling hooks in both archives."""
+    if suite not in ("streaming", "all"):
+        return
+    original, current = destination.read_text(), source.read_text()
+    begin = "func runIncrementalChatBrowser("
+    # The adjacent test changed levels. Keep its revision-specific name and body.
+    def first_test(text):
+        for prefix in ("Component", "Functional"):
+            marker = f"func TestBrowser{prefix}_IncrementalChatRendering("
+            if marker in text:
+                return text.index(marker)
+        raise ValueError("missing incremental rendering test after browser helper")
+
+    helper = current[current.index(begin):first_test(current)]
+    # Even unreachable calls to the shared UI harness break older Go builds.
+    # Require explicit boundaries so a refactor cannot silently drop profiling.
+    start = "\t// BEGIN shared incremental browser\n"
+    stop = "\t// END shared incremental browser\n"
+    if helper.count(start) != 1 or helper.count(stop) != 1 or helper.index(stop) < helper.index(start):
+        raise ValueError("expected one shared incremental browser block in " + str(source))
+    dedicated = helper[:helper.index(start)] + helper[helper.index(stop) + len(stop):]
+    destination.write_text(original[:original.index(begin)] + dedicated + original[first_test(original):])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", default="main")
@@ -131,13 +163,7 @@ def main():
             for source in sources:
                 (root / "web/templates/components" / ("frontend_bench_" + source.name.removesuffix(".txt"))).write_bytes(source.read_bytes())
             (root / "web/templates/components" / streaming_fixture.name).write_bytes(streaming_fixture.read_bytes())
-            if args.suite in ("streaming", "all"):
-                # Apply identical streaming/profiling hooks without replacing revision-specific tests.
-                helper_path = root / "web/templates/components" / browser_helper.name
-                original, current = helper_path.read_text(), browser_helper.read_text()
-                begin = "func runIncrementalChatBrowser("
-                end = "func TestBrowserFunctional_IncrementalChatRendering("
-                helper_path.write_text(original[:original.index(begin)] + current[current.index(begin):current.index(end)] + original[original.index(end):])
+            install_browser_helper(args.suite, root / "web/templates/components" / browser_helper.name, browser_helper)
             with (output / (variant + "-build.log")).open("w") as log:
                 command(["go", "test", "-c", "-o", str(root / "benchmark.test"), "./web/templates/components"], cwd=root, stdout=log, stderr=subprocess.STDOUT)
             roots[variant] = root
@@ -148,7 +174,7 @@ def main():
                 for case in cases:
                     name = f"{variant}-{run}-{case.replace('/', '-')}"
                     print(name, flush=True)
-                    pattern = "/".join("^" + part + "$" for part in case.split("/"))
+                    pattern = benchmark_pattern(case)
                     env = dict(os.environ, OPENVIBELY_SKIP_BROWSER_TESTS="0")
                     if args.profile:
                         env.update(OV_FRONTEND_PROFILE_DIR=str(output / (name + ".profile")),

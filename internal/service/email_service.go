@@ -228,6 +228,7 @@ type EmailService struct {
 	workerSvc                  *WorkerService
 
 	emailTaskContextRepo     persistence.EmailTaskContextStore
+	alertSvc                 *AlertService
 	emailInboundReceiptStore emailInboundReceiptStore
 
 	threadInputRepo          persistence.ThreadInputStore
@@ -247,17 +248,18 @@ type EmailService struct {
 }
 
 type EmailRuntimeConfig struct {
-	InboxGeneration string `json:",omitempty"`
-	Provider        string
-	Address         string
-	Password        string
-	IMAPHost        string
-	IMAPPort        int
-	SMTPHost        string
-	SMTPPort        int
-	PollInterval    time.Duration
-	SendResponses   bool
-	SkipAttachments bool
+	InboxGeneration         string `json:",omitempty"`
+	Provider                string
+	Address                 string
+	Password                string
+	IMAPHost                string
+	IMAPPort                int
+	SMTPHost                string
+	SMTPPort                int
+	PollInterval            time.Duration
+	SendResponses           bool
+	SkipAttachments         bool
+	MarkExistingSeenOnStart bool
 }
 
 type EmailInboundMessage struct {
@@ -328,6 +330,7 @@ func (s *EmailService) SetChannelChatRunner(runner ChannelChatRunner) { s.channe
 func (s *EmailService) SetChannelMessageRouter(router *ChannelMessageRouter) {
 	s.channelMessageRouter = router
 }
+func (s *EmailService) SetAlertService(svc *AlertService) { s.alertSvc = svc }
 func (s *EmailService) SetEmailInboundReceiptRepo(repo persistence.EmailInboundReceiptStore) {
 	s.emailInboundReceiptStore = repo
 }
@@ -346,6 +349,55 @@ func (s *EmailService) SetUploadsDir(dir string) {
 
 func (cfg EmailRuntimeConfig) Configured() bool {
 	return strings.TrimSpace(cfg.Address) != "" && strings.TrimSpace(cfg.Password) != "" && strings.TrimSpace(cfg.IMAPHost) != "" && strings.TrimSpace(cfg.SMTPHost) != ""
+}
+
+// Remember the first unread snapshot across automatic reconnects. A failed
+// STORE must never extend the snapshot to mail that arrived during a retry.
+type mailboxStartup struct {
+	generation string
+	validity   uint32
+	pending    []uint32
+}
+
+// The manager serializes attempts for each connection. Drop the snapshot on
+// success, retaining only the generation until polling stops.
+func (n *NativeAccounts) markStartupMail(ctx context.Context, p mailboxPoll, generation string, client emailIMAPClient, validity uint32, unread []uint32) (bool, error) {
+	if p.lease == "" || ctx.Err() != nil {
+		return true, channel.ErrConflict
+	}
+	v, _ := n.mailStarts.Load(p.c.ID)
+	if old, found := v.(mailboxStartup); found && old.generation == generation {
+		if len(old.pending) == 0 {
+			return false, nil
+		}
+		if old.validity != validity {
+			return true, channel.ErrTerminal
+		}
+		unread = old.pending
+	}
+	state := mailboxStartup{generation: generation, validity: validity, pending: unread}
+	if len(unread) > 0 {
+		for _, uid := range unread {
+			if uid == 0 {
+				return true, channel.ErrTerminal
+			}
+		}
+		// Bound the command size even when the unread UIDs are sparse.
+		for len(state.pending) > 0 {
+			n.mailStarts.Store(p.c.ID, state)
+			if err := n.db.Renew(ctx, p.c, p.lease); err != nil {
+				return true, err
+			}
+			batch := min(len(state.pending), 500)
+			if err := storeSeen(client, state.pending[:batch]); err != nil {
+				return true, err
+			}
+			state.pending = state.pending[batch:]
+		}
+	}
+	state.pending = nil
+	n.mailStarts.Store(p.c.ID, state)
+	return true, nil
 }
 
 type emailPollStatus struct{ verificationDelayed bool }
@@ -387,6 +439,11 @@ func (s *EmailService) pollInbox(ctx context.Context, cfg EmailRuntimeConfig, st
 	if err != nil {
 		applog.Infof("[email] search unread failed: %v", err)
 		return err
+	}
+	if p, managed := ctx.Value(mailboxKey{}).(mailboxPoll); managed && cfg.MarkExistingSeenOnStart {
+		if startup, err := s.channelMessageRouter.native.markStartupMail(ctx, p, cfg.InboxGeneration, client, mailbox.UidValidity, uids); startup {
+			return err
+		}
 	}
 	if len(uids) == 0 {
 		return ctx.Err()
@@ -474,9 +531,17 @@ func (s *EmailService) pollInbox(ctx context.Context, cfg EmailRuntimeConfig, st
 					for _, o := range candidate.destinations {
 						destCtx := context.WithValue(ctx, mailDestinationKey{}, o)
 						outcome := s.processIncomingMessageWithNormalizedSelfAddress(destCtx, fetched.Message, mailboxIdentity, cfg.InboxGeneration+messageKey, selfAddress)
+						rejection := taskRouteRejection(outcome.taskRouteErr)
 						switch {
-						case outcome.denied:
-							if err := s.emailInboundReceiptStore.Record(ctx, mailboxIdentity, candidate.projectKey(o.Project, true)); err != nil {
+						case outcome.denied || rejection != "":
+							// Stop retrying only this destination. Leave the message unread
+							// if no project accepted it, as for other ignored mail.
+							key := candidate.projectKey(o.Project, true)
+							// Missing models already have one alert per rule.
+							if rejection != "" && !errors.Is(outcome.taskRouteErr, ErrRouteModelUnavailable) {
+								s.reportEmailTaskRejection(ctx, o, candidate.UID, mailboxIdentity, key, rejection)
+							}
+							if err := s.emailInboundReceiptStore.Record(ctx, mailboxIdentity, key); err != nil {
 								return err
 							}
 						case outcome.handled:
@@ -535,6 +600,24 @@ func (s *EmailService) pollInbox(ctx context.Context, cfg EmailRuntimeConfig, st
 	return pollErr
 }
 
+func (s *EmailService) reportEmailTaskRejection(ctx context.Context, o channel.Origin, uid uint32, mailbox, key, reason string) {
+	// Only use the shared classifier's safe reason. The receipt contains the
+	// sender and Message-ID, so use its digest for deduplication across retries.
+	applog.Infof("[email] task rejected connection=%s project=%s uid=%d reason=%s", o.ConnectionID, o.Project, uid, reason)
+	if s.alertSvc == nil {
+		return
+	}
+	alert := &models.Alert{
+		ProjectID: o.Project, Type: models.AlertCustom, Severity: models.SeverityError,
+		Source: "email", Title: "Email task creation rejected",
+		Message:        fmt.Sprintf("OpenVibely could not create a task from email UID %d (%s). Check the agent in Channels → Routing and the sender’s Run as permissions. After correcting the problem, send a new email to try again.", uid, reason),
+		IdempotencyKey: fmt.Sprintf("email-task-rejection:%x", sha256.Sum256([]byte(mailbox+"\x00"+key))),
+	}
+	if err := s.alertSvc.Create(ctx, alert); err != nil {
+		applog.Infof("[email] could not save rejection alert connection=%s project=%s uid=%d: %v", o.ConnectionID, o.Project, uid, err)
+	}
+}
+
 // Normal receipts cause IMAP acknowledgement. Ignored receipts must leave mail unread.
 // Include the sender so a denied sender cannot reserve another sender's Message-ID.
 func (c emailMessageCandidate) ignoredKey() string {
@@ -580,6 +663,18 @@ func (s *EmailService) admitMailboxHeaders(ctx context.Context, p mailboxPoll, i
 	if len(failed) > 0 {
 		return nil, channel.ErrUnavailable
 	}
+	// Email has one route per assignment. Check it once per batch so an Off
+	// route can be ignored without downloading the message or attachments.
+	routes, routed := s.channelMessageRouter.connections.(projectChannels)
+	routeOff := make(map[string]bool, len(origins))
+	if routed {
+		for _, o := range origins {
+			rule, _, err := routes.IncomingRule(inventory, o)
+			if err == nil {
+				routeOff[o.Project] = rule.Destination == "off"
+			}
+		}
+	}
 	allowed := candidates[:0]
 	for _, c := range candidates {
 		if c.MessageKey == "" {
@@ -593,24 +688,29 @@ func (s *EmailService) admitMailboxHeaders(ctx context.Context, p mailboxPoll, i
 				c.delivered = true
 				continue
 			}
+			off, known := routeOff[o.Project]
+			if routed && !known {
+				c.pending = true
+				continue
+			}
 			var err error
-			if s.requiresVerifiedEmailIdentity() {
+			if !off && s.requiresVerifiedEmailIdentity() {
 				var actor context.Context
 				actor, err = s.emailActor(ctx, o, c.Sender)
 				if err == nil {
 					principal, _ := models.PrincipalFromContext(actor)
 					o.Principal = principal.UserID
 				}
-			} else {
+			} else if !off {
 				_, err = s.mailEvent(context.WithValue(ctx, mailDestinationKey{}, o), p, EmailInboundMessage{FromAddress: c.Sender}, c.MessageKey)
 			}
 			switch {
-			case err == nil:
-				c.destinations = append(c.destinations, o)
-			case errors.Is(err, channel.ErrEmailSenderDenied):
+			case off || errors.Is(err, channel.ErrEmailSenderDenied):
 				if err := s.emailInboundReceiptStore.Record(ctx, identity, c.projectKey(o.Project, true)); err != nil {
 					return nil, err
 				}
+			case err == nil:
+				c.destinations = append(c.destinations, o)
 			default:
 				c.pending = true
 			}
@@ -792,6 +892,10 @@ func connectEmailIMAP(ctx context.Context, cfg EmailRuntimeConfig, config *tls.C
 	}
 	if err != nil {
 		closeConn()
+		if manualConnectionTest(ctx) {
+			// Keep the original rejection until the test can distinguish throttling from a bad password.
+			return nil, err
+		}
 		return nil, emailLoginError(err)
 	}
 	client.Timeout = emailIMAPCommandTimeout
@@ -1147,6 +1251,7 @@ func firstNonEmpty(a, b string) string {
 }
 
 type emailIncomingProcessResult struct {
+	taskRouteErr    error
 	denied          bool
 	handled         bool
 	receiptRecorded bool
@@ -1218,6 +1323,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	}
 	handedOff := false
 	denied := false
+	var taskRouteErr error
 	// The policy can change during attachment staging or before the transaction.
 	accept := func(ctx context.Context, kind string, id *string, fn func(persistence.Tx) error) (bool, error) {
 		ok, err := s.acceptMail(ctx, event, kind, id, fn)
@@ -1254,7 +1360,14 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		}
 	}
 	runChannelChatIngress(ctx, channelChatIngressOptions{
-		Router:           s.channelMessageRouter,
+		Router: s.channelMessageRouter, Event: event, RouteContext: func(ctx context.Context, tx persistence.Tx, id string) error {
+			if repo, ok := s.emailTaskContextRepo.(interface {
+				UpsertInTx(context.Context, persistence.Tx, *models.EmailTaskContext) error
+			}); ok {
+				return repo.UpsertInTx(ctx, tx, &models.EmailTaskContext{TaskID: id, EmailFrom: msg.FromAddress, EmailMessageID: msg.MessageID, EmailReferences: msg.References, EmailSubject: msg.Subject, EmailSessionKey: sessionKey})
+			}
+			return nil
+		},
 		PromoteQueued:    s.queuedTurnPromoter,
 		Platform:         "email",
 		ProjectID:        projectID,
@@ -1310,6 +1423,8 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		OnModelSelectionFailed:     func(context.Context, error) { applog.Infof("[email] model selection failed") },
 		OnActiveLookupFailed:       func(context.Context) { applog.Infof("[email] active chat check failed") },
 		OnDurableHandoff:           func() { handedOff = true },
+		OnRouteSkipped:             func() { denied = true }, // Routing changed to Off during the fetch.
+		OnTaskRouteError:           func(err error) { taskRouteErr = err },
 		FirstTurn: channelChatIngressFirstTurnOptions{
 			Task:                   &models.Task{Title: fmt.Sprintf("Email %s: %s", time.Now().Format("15:04:05.000"), util.Truncate(msg.Subject, 47)), CreatedVia: models.TaskOriginEmail},
 			CreateDurableFirstTurn: durable,
@@ -1346,7 +1461,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 			FilterChatHistory: filterEmailChatHistory,
 		},
 	})
-	return emailIncomingProcessResult{handled: handedOff, receiptRecorded: receiptRecorded, denied: denied}
+	return emailIncomingProcessResult{handled: handedOff, receiptRecorded: receiptRecorded, denied: denied, taskRouteErr: taskRouteErr}
 }
 
 // emailUploadsDir returns the configured uploads root, defaulting to "uploads"

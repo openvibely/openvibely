@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
@@ -127,13 +128,9 @@ func TestPublicationRetryRenewsOnlyExpiredManagedApproval(t *testing.T) {
 	require.Equal(t, expires, *a.DecidedAt)
 	require.False(t, publicationApprovalExpired(a, expires))
 
-	p.Target.ConnectionID = "legacy:email"
-	renewPublicationApproval(a, "alice", expires.Add(25*time.Hour))
-	require.Equal(t, "bob", p.ApprovedBy)
-	require.Equal(t, expires, *a.DecidedAt)
 }
 
-func TestPublicationLegacyAccountRequiresDefaultProject(t *testing.T) {
+func TestPublicationRequiresAssignedAccount(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	_, err := db.Exec(`INSERT INTO organizations VALUES('second','Second');
  INSERT INTO org_memberships VALUES('second','local-owner','owner');
@@ -147,14 +144,35 @@ func TestPublicationLegacyAccountRequiresDefaultProject(t *testing.T) {
 	ctx := persistence.WithServerMaintenance(t.Context())
 	for _, id := range []string{"", "legacy:slack"} {
 		p := models.AlertPublication{Target: models.ChannelTarget{ProjectID: "default", Platform: "slack", ConnectionID: id}}
-		require.NoError(t, loadPublicationAccount(ctx, db, &p))
-		require.Contains(t, p.Account, "default-team")
+		require.ErrorIs(t, loadPublicationAccount(ctx, db, &p), errReviewChanged)
+		require.Empty(t, p.Account)
 		p.Target.ProjectID = "p2"
 		p.Account = ""
-		require.ErrorIs(t, loadPublicationAccount(ctx, db, &p), persistence.ErrProjectDenied)
+		require.ErrorIs(t, loadPublicationAccount(ctx, db, &p), errReviewChanged)
 		require.Empty(t, p.Account)
 	}
 	managed := models.AlertPublication{Target: models.ChannelTarget{ProjectID: "p2", Platform: "slack", ConnectionID: "b"}}
 	require.NoError(t, loadPublicationAccount(ctx, db, &managed))
 	require.Contains(t, managed.Account, "second-team")
+}
+
+func TestPublicationWorkerFirstAfterApprovalExpiry(t *testing.T) {
+	ctx := persistence.WithServerMaintenance(t.Context())
+	db := testutil.NewTestDB(t)
+	project := createTestProject(t, NewProjectRepo(db))
+	repo := NewAlertRepo(db)
+	a := createApprovedClaimedAlertForTest(t, repo, project.ID, "delivery", "Draft")
+	data, err := json.Marshal(models.AlertPublication{Attempts: []models.PublicationAttempt{{ID: "delivery"}}})
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE alerts SET publication_json=?,decided_at=?,claim_expires_at=? WHERE id=?`, string(data), time.Now().UTC().Add(-25*time.Hour), time.Now().UTC().Add(-time.Hour), a.ID)
+	require.NoError(t, err)
+	progress := channel.DeliveryProgress{NextPart: 1, TotalParts: 3}
+	require.NoError(t, withImmediateTx(ctx, db, func(q sqlExecutor) error {
+		return finishQueuedPublication(ctx, q, project.ID, a.ID, "delivery", "blocked", progress.Report("blocked", false), progress)
+	}))
+	failed, err := repo.GetByIDForProject(ctx, project.ID, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.AlertProcessingFailed, failed.ProcessingState)
+	require.Contains(t, failed.ProcessingError, "1 of 3 parts delivered. Approval expired.")
+	require.False(t, failed.CanRetryPublication())
 }

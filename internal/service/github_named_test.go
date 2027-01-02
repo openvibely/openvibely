@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/pkg/gitidentity"
 	"github.com/stretchr/testify/require"
 )
@@ -272,6 +274,26 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	privateKey := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	t.Run("failed saves", func(t *testing.T) {
+		calls := 0
+		g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			return botLimitedResponse("300", `{"message":"private provider detail"}`), nil
+		})}
+		for _, mode := range []string{"pat", "app"} {
+			f := GitHubChannel{Name: "Company", Mode: mode}
+			token := "private-token"
+			if mode == "app" {
+				f.AppID, f.AppSlug, f.Installation = "7", "company", "55"
+				token = privateKey
+			}
+			err := g.SaveGitHubChannel(ctx, f, token, false)
+			require.ErrorIs(t, err, channel.RetryAfter{Delay: 5 * time.Minute})
+			require.NotContains(t, err.Error(), "private")
+		}
+		require.Equal(t, 2, calls)
+		require.Empty(t, g.GitHubChannels(ctx, p.ID))
+	})
 	g.httpClient = &http.Client{Transport: githubRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, "git.example.org", req.URL.Host)
 		body := `{"account":{"login":"company"}}`
@@ -280,6 +302,12 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 			body = `{"login":"sarah"}`
 		case "/api/v3/user/emails":
 			body = `[]`
+		case "/api/v3/users/sarah":
+			require.Equal(t, "Bearer sarah-token", req.Header.Get("Authorization"))
+			body = `{"login":"sarah","id":678}`
+		case "/api/v3/users/lee":
+			require.Equal(t, "Bearer installation-55", req.Header.Get("Authorization"))
+			body = `{"login":"lee","id":345}`
 		case "/api/v3/app/installations/55":
 		case "/api/v3/app/installations/55/access_tokens":
 			body = `{"token":"installation-55"}`
@@ -313,6 +341,20 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 	managed, configured := managedAutomationGitHub(ctx, g, repo)
 	require.True(t, managed && configured)
 
+	t.Run("Enterprise senders use the selected installation", func(t *testing.T) {
+		read, err := r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github"}}, false)
+		require.NoError(t, err)
+		edit := channel.Edit{Field: "inbound.sender", IDs: []string{""}, Op: "add", Members: []channel.Member{{ID: "lee", RunAs: models.BootstrapUserID}}}
+		mode := channel.Edit{Field: edit.Field, IDs: edit.IDs, Op: "mode", Mode: "list"}
+		_, err = r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github", Version: read[0].Version, Edits: []channel.Edit{edit, mode}}}, true)
+		require.NoError(t, err)
+		uid, err := env.GitHubAuth.ResolveReviewerIdentity(ctx, p.ID, "git.example.org", 345, "lee")
+		require.NoError(t, err)
+		require.Equal(t, models.BootstrapUserID, uid)
+		_, err = env.GitHubAuth.ResolveReviewerIdentity(ctx, p.ID, "github.com", 345, "lee")
+		require.Error(t, err)
+	})
+
 	t.Run("maintainer replaces organization app", func(t *testing.T) {
 		uid := discordTestMember(t, env, "sarah")
 		other := models.WithPrincipal(ctx, models.Principal{UserID: uid, OrgID: models.DefaultOrgID})
@@ -337,12 +379,69 @@ func TestGitHubNamedEnterpriseApp(t *testing.T) {
 		require.True(t, admin[0].Enabled && admin[0].Selected)
 		_, err := g.SelectGitHubChannel(other, p.ID, p.RepoURL, original, original)
 		require.Error(t, err)
+		_, err = r.Permissions(other, p.ID, []channel.Changes{{Provider: "github"}}, false)
+		require.Error(t, err, "maintainers cannot manage the organization App")
+		// A default list can retain verified identities even while its mode is Off.
+		const field = "inbound.sender"
+		defaults, err := r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github"}}, false)
+		require.NoError(t, err)
+		_, err = r.Permissions(ctx, p.ID, []channel.Changes{{Provider: "github", Version: defaults[0].Version, Edits: []channel.Edit{
+			{Field: field, IDs: []string{""}, Op: "add", Members: []channel.Member{{ID: "lee", RunAs: models.BootstrapUserID}}},
+			{Field: field, IDs: []string{""}, Op: "mode", Mode: "off"},
+		}}}, true)
+		require.NoError(t, err)
 		change, err := g.SelectGitHubChannel(other, p.ID, p.RepoURL, own, original)
 		require.NoError(t, err)
 		require.NoError(t, env.Projects.UpdateSettings(change, p))
 		selected, err := g.namedStore().SelectedGitHub(other, p.ID)
 		require.NoError(t, err)
 		require.Equal(t, own, selected)
+		read, err := r.Permissions(other, p.ID, []channel.Changes{{Provider: "github"}}, false)
+		require.NoError(t, err)
+		require.Contains(t, read[0].Fields, field)
+		apply := func(save bool, edits ...channel.Edit) ([]channel.Snapshot, error) {
+			return r.Permissions(other, p.ID, []channel.Changes{{Provider: "github", Version: read[0].Version, Edits: edits}}, save)
+		}
+		lookup := channel.BotUserLookup{Provider: "github", Field: field, Version: read[0].Version, Connections: []string{""}, ID: "@sarah"}
+		_, err = r.VerifyGitHubSender(other, p.ID, lookup)
+		require.ErrorIs(t, err, persistence.ErrProjectDenied)
+		lookup.Connections = []string{own}
+		verified, err := r.VerifyGitHubSender(other, p.ID, lookup)
+		require.NoError(t, err)
+		verified.RunAs = uid
+		add := channel.Edit{Field: field, IDs: lookup.Connections, Op: "add", Members: []channel.Member{verified}}
+		mode := channel.Edit{Field: field, IDs: add.IDs, Op: "mode", Mode: "list"}
+		_, err = apply(true, mode)
+		require.ErrorIs(t, err, persistence.ErrProjectDenied, "cannot enable a disabled delegation to someone else")
+		remove := channel.Edit{Field: field, IDs: add.IDs, Op: "remove", Members: []channel.Member{{ID: "lee"}}}
+		preview, err := apply(false, remove, add, mode)
+		require.NoError(t, err)
+		require.Contains(t, preview[0].Accounts[0].Values[field].Members, channel.Member{ID: "@sarah", GitHubID: 678, GitHubScope: "git.example.org", RunAs: uid})
+		for _, target := range []string{"", all[0].ID} {
+			_, err = apply(true, add, channel.Edit{Field: field, IDs: []string{target}, Op: "mode", Mode: "all"})
+			require.Error(t, err, "private edits cannot change project defaults or the App")
+		}
+		for _, op := range []string{"add", "replace"} {
+			_, err = apply(true, channel.Edit{Field: field, IDs: add.IDs, Op: op, Members: []channel.Member{{ID: "sarah", GitHubID: verified.GitHubID, GitHubScope: verified.GitHubScope, RunAs: models.BootstrapUserID}}})
+			require.ErrorIs(t, err, persistence.ErrProjectDenied, "maintainers cannot delegate to another user")
+		}
+		allowed, err := env.GitHubAuth.IsProjectActorAuthorized(other, p.ID, "sarah")
+		require.NoError(t, err)
+		require.False(t, allowed)
+		saved, err := apply(true, remove, add, mode)
+		require.NoError(t, err)
+		require.Equal(t, read[0].Defaults[field], saved[0].Defaults[field])
+		user, err := env.GitHubAuth.ResolveReviewerIdentity(other, p.ID, "git.example.org", 678, "sarah")
+		require.NoError(t, err)
+		require.Equal(t, uid, user)
+		read = saved
+		_, err = apply(false, channel.Edit{Field: field, IDs: add.IDs, Op: "reset_list"})
+		require.ErrorIs(t, err, persistence.ErrProjectDenied, "reset must not activate the dormant default mapping")
+		mode.Mode = "off"
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "editor"))
+		_, err = apply(true, mode)
+		require.Error(t, err, "losing project management access must block pending saves")
+		require.NoError(t, env.ProjectAccess.SetMember(ctx, models.BootstrapUserID, p.ID, uid, "maintainer"))
 		_, err = g.SelectGitHubChannel(other, p.ID, p.RepoURL, own, original)
 		require.ErrorContains(t, err, "Reopen Project Settings")
 	})

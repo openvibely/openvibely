@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -66,6 +67,9 @@ func (m *mailboxRuntime) Run(ctx context.Context, g channel.Generation) error {
 		ctx = models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID, OrgID: m.c.OwnerID})
 	}
 	ctx = context.WithValue(ctx, mailboxKey{}, mailboxPoll{m.c, g.Lease})
+	if !m.cfg.MarkExistingSeenOnStart {
+		m.base.channelMessageRouter.native.mailStarts.Delete(m.c.ID)
+	}
 	ticker := time.NewTicker(m.cfg.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -98,6 +102,14 @@ func (m *mailboxRuntime) Run(ctx context.Context, g channel.Generation) error {
 		}
 	}
 }
+func mailboxDeliveryResult(err error) channel.Result {
+	var reply *textproto.Error
+	if errors.As(err, &reply) && reply.Code >= 400 && reply.Code < 600 {
+		return channel.Result{RejectedBy: "email"}
+	}
+	return channel.Result{OK: err == nil}
+}
+
 func (m *mailboxRuntime) Send(ctx context.Context, a channel.Action) channel.Result {
 	o := a.Origin
 	if o.ConnectionID != m.c.ID || o.Account != m.cfg.Address || o.Scope != m.cfg.IMAPHost || !channel.ValidAddress(a.Target) || containsEmailHeaderControl(a.Subject) || strings.TrimSpace(a.Body) == "" {
@@ -108,12 +120,12 @@ func (m *mailboxRuntime) Send(ctx context.Context, a channel.Action) channel.Res
 		if a.Thread != "" {
 			return channel.Result{Blocked: true}
 		}
-		return channel.Result{OK: m.base.sendMail(ctx, m.cfg, a.Target, defaultOutboundEmailSubject(a.Subject), a.Body, "", "", "") == nil}
+		return mailboxDeliveryResult(m.base.sendMail(ctx, m.cfg, a.Target, defaultOutboundEmailSubject(a.Subject), a.Body, "", "", ""))
 	case "reply":
-		if !m.AutomaticRepliesEnabled() || o.Sender != a.Target || o.Parent != a.Thread || !strings.HasPrefix(o.EmailSession, "mail:"+m.c.ID+":") {
+		if !a.IsOriginalReply() && !m.AutomaticRepliesEnabled() || o.Sender != a.Target || o.Parent != a.Thread || !strings.HasPrefix(o.EmailSession, "mail:"+m.c.ID+":") {
 			return channel.Result{Blocked: true}
 		}
-		return channel.Result{OK: m.base.sendReply(ctx, m.cfg, a.Target, o.EmailSubject, a.Body, o.Parent, appendEmailReference(o.EmailReferences, o.Parent), o.Project, o.EmailSession) == nil}
+		return mailboxDeliveryResult(m.base.sendReply(ctx, m.cfg, a.Target, o.EmailSubject, a.Body, o.Parent, appendEmailReference(o.EmailReferences, o.Parent), o.Project, o.EmailSession))
 	}
 	return channel.Result{Blocked: true}
 }
@@ -182,46 +194,46 @@ func (r *ChannelMessageRouter) EmailInputTools(ctx context.Context, input models
 // EmailProjectStatus lists only mailboxes assigned to the current project.
 func (r *ChannelMessageRouter) EmailProjectStatus(ctx context.Context, project string) EmailConnectionStatus {
 	var status EmailConnectionStatus
-	modes := map[string]string{}
-	if snapshots, err := r.Permissions(ctx, project, []channel.Changes{{Provider: "email"}}, false); err == nil {
-		for _, snapshot := range snapshots {
-			for _, account := range snapshot.Accounts {
-				switch account.Values["inbound.sender"].Mode {
-				case "list":
-					modes[account.ID] = "access_list"
-				case "all":
-					modes[account.ID] = "allow_all"
-				case "off":
-					modes[account.ID] = "off"
-				}
-			}
-		}
+	if r == nil || r.native == nil {
+		return status
 	}
-	for _, a := range r.NativeAccounts(ctx, project) {
-		c := a.Connection
-		if c.Provider != "email" || !a.Assignment.Active {
-			continue
-		}
-		m := EmailAccountStatus{ConnectionID: c.ID, Name: c.DisplayName, Address: c.Account, InboundSenders: modes[c.ID]}
-		if m.InboundSenders == "" {
+	mailboxes, err := r.native.db.ProjectMailboxes(r.projectContext(ctx), project)
+	if err != nil {
+		return status
+	}
+	for _, mailbox := range mailboxes {
+		c := mailbox.Connection
+		m := EmailAccountStatus{ConnectionID: c.ID, Name: c.DisplayName, Address: c.Account, Status: "disabled"}
+		switch mailbox.SenderMode {
+		case "list":
+			m.InboundSenders = "access_list"
+		case "all":
+			m.InboundSenders = "allow_all"
+		case "off":
+			m.InboundSenders = "off"
+		default:
 			m.InboundSenders = "unknown"
 		}
-		if a.Mailbox != nil {
-			m.Provider, m.SendResponses = a.Mailbox.Provider, a.Mailbox.SendResponses
+		if r.native.vault != nil {
+			if cfg, err := r.native.decrypt(c, mailbox.Sealed); err == nil {
+				m.Provider, m.SendResponses = NormalizeEmailProvider(cfg.Provider), cfg.SendResponses
+			}
 		}
-		switch {
-		case !c.Enabled:
-			m.Status = "disabled"
-		case a.Status != "":
-			m.Status = strings.ReplaceAll(strings.ToLower(a.Status), " ", "_")
-		case a.Running:
-			m.Status = "connected"
-		default:
-			m.Status = "configured"
+		if c.Enabled {
+			health := r.manager.Status(c.ID, 0)
+			label := ConnectionHealthLabel(health)
+			switch {
+			case health.State == "ready":
+				m.Status = "connected"
+				status.Running = true
+			case label != "":
+				m.Status = strings.ReplaceAll(strings.ToLower(label), " ", "_")
+			default:
+				m.Status = "configured"
+			}
 		}
 		status.Accounts = append(status.Accounts, m)
 		status.Configured = true
-		status.Running = status.Running || a.Running
 	}
 	return status
 }
@@ -234,18 +246,12 @@ var (
 
 // Build the candidate separately from the stored configuration. Never use
 // the old secret on a submitted host, including during Test or Enable.
-func (n *NativeAccounts) mailboxChange(c channel.Connection, sealed []byte, op NativeChange) (EmailRuntimeConfig, bool, bool, error) {
+func mailboxChange(cfg EmailRuntimeConfig, op NativeChange) (EmailRuntimeConfig, bool, bool, error) {
 	input := op.Email
-	cfg := EmailRuntimeConfig{Address: strings.ToLower(strings.TrimSpace(input.Address)), PollInterval: 15 * time.Second, SendResponses: true}
-	if c.Revision > 0 {
-		var err error
-		cfg, err = n.decrypt(c, sealed)
-		if err != nil {
-			return EmailRuntimeConfig{}, false, false, err
-		}
-		if input.Address != "" && strings.ToLower(strings.TrimSpace(input.Address)) != cfg.Address {
-			return EmailRuntimeConfig{}, false, false, channel.ErrUnavailable
-		}
+	if op.Revision == 0 {
+		cfg = EmailRuntimeConfig{Address: strings.ToLower(strings.TrimSpace(input.Address)), PollInterval: 15 * time.Second, SendResponses: true}
+	} else if input.Address != "" && strings.ToLower(strings.TrimSpace(input.Address)) != cfg.Address {
+		return EmailRuntimeConfig{}, false, false, channel.ErrUnavailable
 	}
 	old := cfg
 	if input.IMAPHost != "" || input.SMTPHost != "" || input.IMAPPort != 0 || input.SMTPPort != 0 || input.Provider != "" {
@@ -260,6 +266,10 @@ func (n *NativeAccounts) mailboxChange(c channel.Connection, sealed []byte, op N
 	if cfg.PollInterval < 5*time.Second || cfg.PollInterval%time.Second != 0 {
 		return EmailRuntimeConfig{}, false, false, ErrMailboxInterval
 	}
+	if op.EmailIntakePresent || op.Revision == 0 {
+		cfg.SkipAttachments = input.SkipAttachments
+		cfg.MarkExistingSeenOnStart = input.MarkExistingSeenOnStart
+	}
 	if op.EmailSendResponses != nil {
 		cfg.SendResponses = *op.EmailSendResponses
 	}
@@ -272,10 +282,10 @@ func (n *NativeAccounts) mailboxChange(c channel.Connection, sealed []byte, op N
 	if !channel.ValidAddress(cfg.Address) || !cfg.Configured() || strings.ContainsAny(cfg.IMAPHost+cfg.SMTPHost, " /\\@\r\n\t:") || cfg.IMAPPort < 1 || cfg.IMAPPort > 65535 || cfg.SMTPPort < 1 || cfg.SMTPPort > 65535 {
 		return EmailRuntimeConfig{}, false, false, channel.ErrUnavailable
 	}
-	reset := c.Revision > 0 && (old.IMAPHost != cfg.IMAPHost || old.IMAPPort != cfg.IMAPPort)
+	reset := op.Revision > 0 && (old.IMAPHost != cfg.IMAPHost || old.IMAPPort != cfg.IMAPPort)
 	if reset {
 		cfg.InboxGeneration = ":" + persistence.NewID() + ":"
 	}
-	verify := c.Revision == 0 || reset || old.SMTPHost != cfg.SMTPHost || old.SMTPPort != cfg.SMTPPort || old.Provider != cfg.Provider || password != "" || op.Operation == "test" || op.Operation == "enable"
+	verify := op.Revision == 0 || reset || old.SMTPHost != cfg.SMTPHost || old.SMTPPort != cfg.SMTPPort || old.Provider != cfg.Provider || password != "" || op.Operation == "test" || op.Operation == "enable"
 	return cfg, reset, verify, nil
 }

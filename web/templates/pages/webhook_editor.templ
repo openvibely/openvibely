@@ -129,6 +129,12 @@ templ webhookEditor(view ChannelsSettingsView) {
   }
   <form method="dialog" class="modal-backdrop"><button aria-label="Dismiss webhook editor">close</button></form>
  </dialog>
+ @webhookStyles()
+ @gitTargetsScript()
+ @webhookEditorScript()
+}
+
+templ webhookStyles() {
  <style>
  #webhook_modal { --wh-pad:26px; --inspector-label-width:84px; --inspector-col-gap:8px; }
  #webhook_modal .modal-box {width:min(548px,calc(100vw - 24px));max-width:none;height:min(716px,calc(100dvh - 32px));max-height:none;display:flex;flex-direction:column}
@@ -166,8 +172,6 @@ templ webhookEditor(view ChannelsSettingsView) {
  #webhook_form .modal-action .btn {height:38px;min-height:0}
  @media(max-width:767px){#webhook_modal{--wh-pad:24px}#webhook_form .webhook-identity{grid-template-columns:1fr}#webhook_modal_title{padding-block:14px}#webhook_modal .ov-modal-close{top:16px;right:14px}}
  </style>
- @gitTargetsScript()
- @webhookEditorScript()
 }
 
 templ webhookEditorScript() {
@@ -497,6 +501,96 @@ templ webhookEditorScript() {
   window.openWebhookCreateModal=event=>{event?.stopPropagation();open()};
   window.openWebhookEditModal=open;
   window.closeWebhookModal=()=>modal.close();
+ })();
+ </script>
+}
+
+templ globalWebhookEditor(view ChannelsSettingsView) {
+ <dialog id="webhook_modal" class="modal" data-webhook-base-url={ view.WebhookBaseURL } aria-labelledby="webhook_modal_title">
+  <div class="modal-box p-0 overflow-hidden">
+   <button data-tooltip-disabled type="button" class="btn btn-circle btn-ghost btn-xs ov-modal-close" onclick="closeWebhookModal()" aria-label="Close webhook configuration">
+    <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 18L18 6M6 6l12 12"></path></svg>
+   </button>
+   <h3 id="webhook_modal_title" class="font-bold text-lg">Add Webhook</h3>
+   <form id="webhook_form">
+    <div id="webhook-config" role="tabpanel">
+      <label><span class="label-text">Name</span><input id="webhook_name" name="name" class="input input-bordered w-full" placeholder="e.g. PagerDuty Alerts" required/></label>
+     @webhookCredential("URL","url")
+     @webhookCredential("Secret","secret")
+     <section id="webhook-curl" hidden>
+      <div class="flex items-center justify-between flex-wrap gap-1">
+       <strong class="text-sm">cURL examples</strong>
+       <div class="flex bg-base-300 rounded-lg p-1" role="group" aria-label="Authentication">
+        <button type="button" class="btn btn-ghost btn-xs" data-auth="direct" aria-pressed="true">Direct secret</button>
+        <button type="button" class="btn btn-ghost btn-xs" data-auth="hmac" aria-pressed="false">HMAC-SHA256</button>
+       </div>
+      </div>
+      <p class="text-xs opacity-70 mt-1">Run in Bash or Zsh. Each authorized project can create a task.</p>
+      <pre class="relative bg-base-300 rounded-lg mt-2"><code></code></pre>
+     </section>
+    </div>
+    <div class="modal-action mt-0 border-t border-base-300">
+     <input id="webhook_enabled" name="enabled" type="checkbox" class="toggle toggle-sm toggle-primary mr-auto" checked aria-label="Webhook enabled" title="Enable or disable webhook"/>
+     <button type="button" class="btn" onclick="closeWebhookModal()">Cancel</button>
+     <button type="submit" id="webhook_submit_button" class="btn btn-primary">Save Webhook</button>
+    </div>
+   </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button aria-label="Dismiss webhook editor">close</button></form>
+ </dialog>
+ @webhookStyles()
+ <script>
+ (()=>{
+ const modal=document.getElementById('webhook_modal'),form=modal.querySelector('#webhook_form');
+ const q=s=>form.querySelector(s),submit=q('[type=submit]'),secret=q('#webhook_secret_display'),rotate=q('#webhook_rotate_secret'),note=q('#webhook_rotation_status'),base='/channels/endpoints';
+ let current,version=0;
+  function randomHex(bytes) {
+   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  const curl=form.querySelector('#webhook-curl');
+  const authButtons=curl.querySelectorAll('[data-auth]');
+  function renderCurl() {
+   const url=form.querySelector('#webhook_url_display').value;
+   const code=curl.querySelector('code');
+   curl.hidden=!url;
+   if(!url){code.textContent='';return;}
+   const signed=curl.querySelector('[aria-pressed=true]').dataset.auth==='hmac';
+   const lines=['( printf "Webhook secret: "', '  read -rs secret || exit 1; echo', `  body='{"summary":"Test from curl"}'`];
+   if(signed) lines.push('  sig=$(printf %s "$body" | openssl dgst -sha256 \\',`    -hmac "$secret" | awk '{print $NF}')`);
+   const header=signed?'X-Hub-Signature-256: sha256=$sig':'X-Webhook-Secret: $secret';
+   lines.push(`  printf '%s\\n' "${header}" |`, '  curl -i \\', `    -H @- -H 'Content-Type: application/json' \\`,
+    '    --data-raw "$body" \\', `    '${url.replaceAll("'", "'\\''")}' )`);
+   code.textContent=lines.join('\n');
+  }
+  authButtons.forEach(button=>button.onclick=()=>{
+   authButtons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+   renderCurl();
+  });
+  function initCopy() {
+   form.querySelectorAll('[data-copy-field]').forEach(button=>{
+    window.bindCodeCopyButton(button,()=>form.querySelector('#webhook_'+button.dataset.copyField+'_display').value);
+   });
+   window.addCodeCopyButtons(curl);
+   curl.querySelector('.code-copy-btn').setAttribute('aria-label','Copy cURL command');
+  }
+  if(window.bindCodeCopyButton) initCopy();
+  else window.ensureCodeCopyButtons?.().then(initCopy).catch(()=>{});
+
+ async function open(id){
+ const own=++version;current=null;form.reset();secret.value='';q('#webhook_url_display').value='';note.textContent='';resetSecretInputVisibility('webhook_secret_display');
+ modal.querySelector('h3').textContent=id?'Edit Webhook':'Add Webhook';submit.disabled=true;q('#webhook-config').inert=true;renderCurl();modal.showModal();
+ try{let item={enabled:true,name:'',path_token:randomHex(16),secret:randomHex(32),revision:0};
+ if(id){const res=await fetch(base+'/'+encodeURIComponent(id));if(!res.ok)throw Error();item=await res.json()}
+ if(version!==own)return;
+ current={id,...item};q('#webhook_name').value=item.name;q('#webhook_enabled').checked=item.enabled;secret.value=item.secret;
+ q('#webhook_url_display').value=(modal.dataset.webhookBaseUrl||location.origin).replace(/\/$/,'')+'/webhooks/inbound/'+item.path_token;
+ q('#webhook_secret_row').hidden=q('#webhook_url_row').hidden=rotate.hidden=false;renderCurl();submit.disabled=false;q('#webhook-config').inert=false;
+ }catch{window.showToast?.('Unable to load webhook','failed');modal.close()}}
+ rotate.onclick=()=>{if(confirm('Replace the secret when you save?')){secret.value=randomHex(32);note.textContent='Save to apply the new secret.'}};
+ form.onsubmit=async e=>{e.preventDefault();if(!current)return;const own=version;submit.disabled=true;const body=new FormData(form);body.set('revision',current.revision);if(!current.id){body.set('path_token',current.path_token)}if(!current.id||secret.value!==current.secret)body.set('secret',secret.value);
+ try{const res=await fetch(base+(current.id?'/'+encodeURIComponent(current.id)+'/save':''),{method:'POST',body});if(!res.ok)throw Error();if(own===version){modal.close();location.reload()}}
+ catch{if(own===version){note.textContent='Could not save webhook. Check the name or reload Connections.';submit.disabled=false}}};
+ modal.onclose=()=>{version++;current=null;secret.value='';q('#webhook_url_display').value='';renderCurl()};window.openWebhookCreateModal=e=>{e?.stopPropagation();open()};window.openWebhookEditModal=open;window.closeWebhookModal=()=>modal.close();
  })();
  </script>
 }

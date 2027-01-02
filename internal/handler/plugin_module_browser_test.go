@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func TestPluginAsset_ModuleLoadsInSandbox(t *testing.T) {
+func TestBrowserFunctional_PluginAsset_ModuleLoadsInSandbox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser test")
 	}
@@ -43,7 +43,8 @@ func TestPluginAsset_ModuleLoadsInSandbox(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--user-data-dir="+t.TempDir(), "--dump-dom", "--virtual-time-budget=2000", server.URL+"/audit").CombinedOutput()
+	cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--dump-dom", "--virtual-time-budget=2000", server.URL+"/audit")
+	out, err := runHandlerBrowserProcess(t, cmd)
 	require.NoError(t, err, string(out))
 	require.Contains(t, string(out), `data-result="classicmodule-ran"`, string(out))
 }

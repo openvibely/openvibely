@@ -61,6 +61,10 @@ func (h *Handler) TaskArchive(c echo.Context) error {
 	if project == nil {
 		return echo.ErrNotFound
 	}
+	trash := c.FormValue("view") == "trash"
+	if fragment && id != "" && c.Request().Header.Get("X-OpenVibely-Live-Project") == id {
+		return render(c, http.StatusOK, pages.LiveTaskArchiveContent(project, trash))
+	}
 	tasks, err := h.taskSvc.ListHiddenTasks(ctx, id, false)
 	if err != nil {
 		return err
@@ -70,7 +74,6 @@ func (h *Handler) TaskArchive(c echo.Context) error {
 		return err
 	}
 	tasks = append(tasks, deleted...)
-	trash := c.FormValue("view") == "trash"
 	// Bulk actions send the workspace in the form instead of the query string.
 	if id == models.AllProjectsID {
 		c.SetRequest(c.Request().WithContext(layout.WithWorkspaceProject(ctx, id)))
@@ -224,18 +227,24 @@ func (h *Handler) taskLifecycle(action string, bulk bool) echo.HandlerFunc {
 				cleanupFailed++
 			}
 		}
-		if failed+cleanupFailed > 0 {
-			message := purgeOutcome(len(actions)-failed, failed, cleanupFailed)
-			trigger, _ := json.Marshal(map[string]map[string]string{
-				"taskUpdated":     {"target": "body"},
-				"openvibelyToast": {"target": "body", "status": "failed", "message": message},
-			})
-			c.Response().Header().Set("HX-Trigger", string(trigger))
-			return h.TaskArchive(c)
-		}
-		if bulk {
-			// Switching tabs can detach the submitting form before the response arrives.
-			c.Response().Header().Set("HX-Trigger", `{"taskUpdated":{"target":"body"}}`)
+		if bulk || failed+cleanupFailed > 0 {
+			live := project != "" && project == c.Request().Header.Get("X-OpenVibely-Live-Project")
+			triggers := map[string]map[string]string{}
+			// The live subscription already receives each committed change.
+			if !live || h.broadcaster == nil {
+				triggers["taskUpdated"] = map[string]string{"target": "body"}
+			}
+			if failed+cleanupFailed > 0 {
+				message := purgeOutcome(len(actions)-failed, failed, cleanupFailed)
+				triggers["openvibelyToast"] = map[string]string{"target": "body", "status": "failed", "message": message}
+			}
+			if len(triggers) > 0 {
+				trigger, _ := json.Marshal(triggers)
+				c.Response().Header().Set("HX-Trigger", string(trigger))
+			}
+			if live {
+				return c.NoContent(http.StatusNoContent)
+			}
 			return h.TaskArchive(c)
 		}
 		trigger, _ := json.Marshal(map[string]any{"taskUpdated": map[string]string{"project_id": actions[0].ProjectID, "task_id": ids[0]}})

@@ -125,6 +125,34 @@ func TestChannelSharedBots(t *testing.T) {
 					}
 				}
 				require.ElementsMatch(t, []string{"default", b.ID}, projects)
+				// Override one source in the second project only. Redelivery must not create another task.
+				rows, _, err := r.ProjectChannels(ctx, b.ID, nil, true)
+				require.NoError(t, err)
+				require.Len(t, rows, 1)
+				target := map[string]string{"telegram": "71", "discord": "123", "slack": "C1"}[provider]
+				rows[0].Routes = []models.ChannelRule{{Destination: "off"}, {Source: target, Destination: "task", Title: "Bug {{message}}", Prompt: "Fix {{message}}", Priority: 3, Defaults: models.WebhookTaskDefaults{Category: models.CategoryBacklog}, Auto: models.GitCreatePR, Branch: "develop"}}
+				_, _, err = r.ProjectChannels(ctx, b.ID, rows, true)
+				require.NoError(t, err)
+				if !authOff {
+					editor := models.WithPrincipal(ctx, models.Principal{UserID: actor, OrgID: models.DefaultOrgID})
+					_, _, err = r.ProjectChannels(editor, b.ID, rows, true)
+					require.ErrorIs(t, err, persistence.ErrProjectDenied)
+				}
+				require.True(t, send(4))
+				require.True(t, send(4))
+				created, err := env.Tasks.ListByProject(ctx, b.ID, string(models.CategoryBacklog))
+				require.NoError(t, err)
+				require.Len(t, created, 1)
+				require.Equal(t, "Bug hello", created[0].Title)
+				require.Equal(t, "Fix hello", created[0].Prompt)
+				require.Equal(t, "develop", created[0].MergeTargetBranch)
+				require.Equal(t, models.GitCreatePR, created[0].GitAutoAction)
+				user, err := env.RunIdentities.TaskUser(ctx, created[0].ID)
+				require.NoError(t, err)
+				require.Equal(t, actor, user)
+				origin, err := db.Origin(ctx, "task", created[0].ID)
+				require.NoError(t, err)
+				require.Equal(t, actor, origin.Principal)
 				nativePolicy(t, ctx, db, b.ID, provider, nativeMode("inbound.sender", "off"))
 				require.True(t, send(2))
 				require.True(t, send(2))
@@ -138,7 +166,7 @@ func TestChannelSharedBots(t *testing.T) {
 					if pid == b.ID {
 						require.Empty(t, pending)
 					} else {
-						require.Len(t, pending, 1)
+						require.Len(t, pending, 2)
 						require.Equal(t, c.ID, pending[0].ConnectionID)
 					}
 				}

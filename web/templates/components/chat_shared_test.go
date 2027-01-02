@@ -225,7 +225,7 @@ func TestLatestMessageButtonAndControllerContract(t *testing.T) {
 // A reader at the bottom who scrolls up a little while output streams must stay parked:
 // small trackpad steps stay within the near-bottom threshold, and a pin scheduled
 // before the scroll event is processed must not undo the user's scroll.
-func TestBrowserFunctional_ChatScrollTrackerSmallUpwardScrollSurvivesStreamingInChrome(t *testing.T) {
+func TestBrowserComponent_ChatScrollTrackerSmallUpwardScrollSurvivesStreamingInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	var chatScript bytes.Buffer
 	if err := ChatAutoScrollScript().Render(context.Background(), &chatScript); err != nil {
@@ -293,7 +293,7 @@ func TestBrowserFunctional_ChatScrollTrackerSmallUpwardScrollSurvivesStreamingIn
 	runHeadlessChromeFixture(t, chrome, server.URL+"/", "Chat small upward scroll during streaming", 3000, 20*time.Second)
 }
 
-func TestBrowserFunctional_LatestMessageButtonDynamicBehaviorInChrome(t *testing.T) {
+func TestBrowserComponent_LatestMessageButtonDynamicBehaviorInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	var chatButton, threadButton, chatScript bytes.Buffer
 	if err := ChatLatestMessageButton("chat-messages", "scrollTracker_chat-messages").Render(context.Background(), &chatButton); err != nil {
@@ -1150,7 +1150,7 @@ func TestCompletedErrorBubbleUsesSharedHydratorWithoutInlineScript(t *testing.T)
 	}
 }
 
-func TestBrowserFunctional_CompletedBubbleSharedHydrationInChrome(t *testing.T) {
+func TestBrowserComponent_CompletedBubbleSharedHydrationInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	var bubble bytes.Buffer
 	if err := ChatBubble("Assistant", "# Rendered\n\n```go\nfmt.Println(\"hi\")\n```").Render(context.Background(), &bubble); err != nil {
@@ -1245,7 +1245,7 @@ func TestBrowserFunctional_CompletedBubbleSharedHydrationInChrome(t *testing.T) 
 	}
 }
 
-func TestBrowserFunctional_FailedAssistantTerminalErrorOrderingAndSmartScrollInChrome(t *testing.T) {
+func TestBrowserComponent_FailedAssistantTerminalErrorOrderingAndSmartScrollInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	longOutput := strings.Repeat("partial generated line\n", 120)
 	var initial, liveBottom, liveReader, chatScript bytes.Buffer
@@ -3515,9 +3515,9 @@ func TestChatBubble_PreservesTaskIDMarkers(t *testing.T) {
 	}
 }
 
-// TestRenderStreamingContent_StripsProtocolArtifacts preserves tool output while
+// TestBrowserComponent_RenderStreamingContent_StripsProtocolArtifacts preserves tool output while
 // removing stray protocol text from surrounding prose.
-func TestRenderStreamingContent_StripsProtocolArtifacts(t *testing.T) {
+func TestBrowserComponent_RenderStreamingContent_StripsProtocolArtifacts(t *testing.T) {
 	runIncrementalChatBrowser(t, `
  const output = 'to=multi_tool_use.parallel literal log line';
  await renderStreamingContent(stream, 'to=multi_tool_use.parallel stray prose\n[Using tool: shell]\n[Tool shell done]\n'+output+'\n[/Tool]\nAnswer.', false);
@@ -5590,7 +5590,7 @@ func TestChatAutoScrollScript_EarlierLoaderUsesTopIntentWithoutDuplicateRebinds(
 	}
 }
 
-func TestBrowserFunctional_TranscriptScrollCoordinatorInChrome(t *testing.T) {
+func TestBrowserComponent_TranscriptScrollCoordinatorInChrome(t *testing.T) {
 	chrome := testChromePath(t)
 	var chatScript bytes.Buffer
 	if err := ChatAutoScrollScript().Render(context.Background(), &chatScript); err != nil {
@@ -6018,23 +6018,9 @@ func TestBrowserFunctional_TranscriptScrollCoordinatorInChrome(t *testing.T) {
 }
 
 func TestBrowserPerformance_LargeToolOutputHydrationIsLazyAndStatefulInChrome(t *testing.T) {
-	if os.Getenv("OPENVIBELY_SKIP_BROWSER_TESTS") == "1" {
-		t.Skip("browser tests run in an isolated CI step")
-	}
+	chrome := testChromePath(t)
 	if os.Getenv("OPENVIBELY_SKIP_BROWSER_PERF") == "1" {
 		t.Skip("browser performance fixture runs in an isolated CI step")
-	}
-	chrome := "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-	if _, err := os.Stat(chrome); err != nil {
-		for _, candidate := range []string{"google-chrome", "chromium", "chromium-browser"} {
-			if resolved, lookupErr := exec.LookPath(candidate); lookupErr == nil {
-				chrome = resolved
-				break
-			}
-		}
-		if _, err := os.Stat(chrome); err != nil {
-			t.Skip("Chrome or Chromium is required for integrated tool-output layout validation")
-		}
 	}
 
 	var baseHTML bytes.Buffer

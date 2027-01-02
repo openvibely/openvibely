@@ -8,12 +8,12 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"github.com/openvibely/openvibely/internal/channel"
 	"github.com/openvibely/openvibely/internal/models"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
-
 templ Automations(projects []models.Project, currentProjectID string, cards []models.AutomationCard) {
 	@layout.Base("Automations", projects, currentProjectID) {
 			@automationsContent(cards, currentProjectID, "", "", false, CardListState{ProjectID: currentProjectID})	}
@@ -959,11 +959,16 @@ func automationLiveNodeAria(node models.AutomationLiveNode) string { return node
 
 func publicationDestinationLabel(t models.ChannelTarget) string {
 	parts := []string{strings.Title(t.Platform)}
-	if name := strings.TrimSpace(t.Name); name != "" && name != t.TargetID {
-		parts = append(parts, name)
-	}
+	name := channel.BotLabel(strings.TrimSpace(t.ConnectionName), t.BotUsername)
+	if name != "" && t.Platform == "x" && t.TargetKind == "account" && t.TargetID == "me" { return "X · @" + strings.TrimPrefix(name, "@") }
+	if name == "" && !strings.HasPrefix(t.ConnectionID, "legacy:") { name = t.ConnectionID }
+	if name != "" { parts = append(parts, name) }
+
 	address := t.TargetID
-	if t.TargetKind != "" && t.TargetKind != t.Platform && !strings.HasPrefix(address, "#") && !strings.HasPrefix(address, "@") {
+	if name := strings.TrimSpace(t.DestinationName); name != "" {
+		if t.TargetKind == "channel" { name = "#" + strings.TrimPrefix(name, "#") }
+		address = name + " (" + address + ")"
+	} else if t.Platform == "slack" && strings.HasPrefix(address, "D") { address = "DM conversation " + address } else if t.TargetKind != "" && t.TargetKind != t.Platform && !strings.HasPrefix(address, "#") && !strings.HasPrefix(address, "@") {
 		address = strings.TrimSpace(strings.Title(t.TargetKind) + " " + address)
 	}
 	if address != "" { parts = append(parts, address) }
@@ -1001,13 +1006,14 @@ func automationLiveCardFields(graph models.AutomationLiveGraph, node models.Auto
 		default: encoded, err := json.Marshal(configured); if err == nil { value = string(encoded) }
 		}
 		label := strings.Title(strings.ReplaceAll(key, "_", " "))
+		if node.Role == "publish_to_channel" && key == "thread_id" { label = "Thread ID" }
 		if node.Role == "publish_to_channel" && key == "destination" {
 			if config["destination_mode"] == "matching" { continue }
 			id := value
 			value = "Unavailable destination"
 			for _, target := range graph.OutboundTargets {
 				if target.ID == id {
-					value = publicationDestinationLabel(target)
+					value = publicationDestinationSummary(target)
 					break
 				}
 			}
@@ -1167,13 +1173,17 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 								<label class="form-control mt-3">
 									<span class="label-text">Outbound destination</span>
 									<select class="select select-bordered w-full" name={ "node_" + node.Key + "_destination" }>
-										<option value="">Choose a saved target</option>
+										<option value="">Choose a destination</option>
 										for _, t := range page.OutboundTargets {
-											<option value={ t.ID } selected?={ node.Config["destination"] == t.ID }>{ publicationDestinationLabel(t) }</option>
+											<option value={ t.ID } { templ.Attributes{"disabled": t.Warning.Unavailable, "data-connection-status": t.Warning.Status}... } data-thread-channel?={ t.SupportsPublicationThread() } selected?={ node.Config["destination"] == t.ID }>{ publicationDestinationLabel(t) }</option>
 										}
 									</select>
 								</label>
-								<p class="mt-2 text-sm opacity-70">Fixed uses one saved target. Matching requires an exact saved recipient or thread. Other findings stay in Alerts for manual replies.</p>
+								<label class="form-control mt-3">
+									<span class="label-text">Thread ID or link (optional)</span>
+									<input class="input input-bordered" type="text" name={ "node_" + node.Key + "_thread_id" } maxlength="2048" placeholder="Leave blank to post to the channel" value={ automationDraftStringConfig(node, "thread_id") }/>
+								</label>
+								<p class="mt-2 text-sm opacity-70">Choose a destination from Permissions → Outbound. Matching requires an exact recipient or thread. Other findings stay in Alerts for manual replies.</p>
 							}
 							if automationDraftHasConfig(node, "notification_type") {
 								<div class="mt-3 grid grid-cols-1 gap-3"><label class="form-control"><span class="label-text">Notification type</span><input class="input input-bordered" name={ "node_" + node.Key + "_notification_type" } value={ automationDraftStringConfig(node, "notification_type") } maxlength="100"/></label><label class="form-control"><span class="label-text">What needs review</span><textarea class="textarea textarea-bordered h-24" name={ "node_" + node.Key + "_instructions" } maxlength="2000">{ automationDraftStringConfig(node, "instructions") }</textarea></label></div>
@@ -1902,7 +1912,17 @@ yamlViewport.scrollTop = 0;
 									yamlPendingSelectionStart = start;
 									yamlPendingSelectionEnd = end;
 									yamlPendingInputType = 'insertText';
-									yamlEditor.setRangeText('  ', start, end, 'end');
+									if (start === end) {
+										yamlEditor.setRangeText('  ', start, end, 'end');
+									} else {
+										var direction = yamlEditor.selectionDirection;
+										var blockStart = value.slice(0, start).lastIndexOf('\n') + 1;
+										// A selection ending at column zero excludes the following line.
+										var blockEnd = value.charAt(end - 1) === '\n' ? end - 1 : end;
+										var lines = value.slice(blockStart, blockEnd).split('\n');
+										yamlEditor.setRangeText('  ' + lines.join('\n  '), blockStart, blockEnd, 'end');
+										yamlEditor.setSelectionRange(start + 2, end + 2 * lines.length, direction);
+									}
 								}
 								yamlEditor.dispatchEvent(new Event('input', {bubbles: true}));
 							});
@@ -2330,7 +2350,11 @@ yamlViewport.scrollTop = 0;
 					});
                     function updateDestinationRow(section, node) {
                         var row = section.querySelector('[data-inspector-property="destination"]');
-                        if (row) row.hidden = node.config.destination_mode === 'matching';
+                        var matching = node.config.destination_mode === 'matching';
+                        if (row) row.hidden = matching;
+                        var thread = section.querySelector('[data-inspector-property="thread_id"]');
+                        var option = section.querySelector('select[name$="_destination"] option:checked');
+                        if (thread) thread.hidden = matching || !option?.hasAttribute('data-thread-channel');
                     }
                     builder.querySelectorAll('[data-automation-node-detail]').forEach(function(section) {
                         var node = nodeCandidate(section.dataset.automationNodeDetail);
@@ -2351,11 +2375,18 @@ yamlViewport.scrollTop = 0;
                                 node.config = node.config || {};
                                 if (property === 'priority' || property === 'repeat_interval') value = field.value !== '' && Number.isFinite(Number(value)) ? Number(value) : value;
                                 if (property === 'labels') value = value.split(/[,\n]/).map(function(label) { return label.trim(); }).filter(Boolean);
+                                var previous = node.config[property];
                                 node.config[property] = value;
-                                if (node.role === 'publish_to_channel' && property === 'destination_mode') {
-                                    if (value === 'matching') {
+                                if (node.role === 'publish_to_channel') {
+                                    if (property === 'thread_id' && !value.trim()) delete node.config.thread_id;
+                                    var matching = property === 'destination_mode' && value === 'matching';
+                                    if (matching) {
                                         delete node.config.destination;
                                         section.querySelector('[name="'+prefix+'destination"]').value = '';
+                                    }
+                                    if (matching || (property === 'destination' && previous !== value)) {
+                                        delete node.config.thread_id;
+                                        section.querySelector('[name="'+prefix+'thread_id"]').value = '';
                                     }
                                     updateDestinationRow(section, node);
                                 }
@@ -3013,4 +3044,11 @@ templ automationImportModal(currentProjectID string) {
 			});
 		})();
 	</script>
+}
+
+// The read-only details panel has no picker to show the status separately.
+func publicationDestinationSummary(t models.ChannelTarget) string {
+	label := publicationDestinationLabel(t)
+	if t.Warning.Status != "" { label += " · " + t.Warning.Status }
+	return label
 }

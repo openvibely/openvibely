@@ -13,7 +13,8 @@ import (
 )
 
 func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
+	runPage := isolatedFixturePages(t, chatNavigationChromePath(t), "empty-catalog")
+	var initialPages fixtureMarkup
 	for _, tc := range []struct {
 		name                                      string
 		all, concrete, multiple, local, soleLocal bool
@@ -85,12 +86,16 @@ func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
 					choices = nil
 				}
 				ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), choices), restored.Load() && tc.local)
-				if err := NewTask(choices, &workspace, nil, nil).Render(ctx, w); err != nil {
+				if r.Header.Get("HX-Request") != "true" {
+					initialPages.serve(t, w, fmt.Sprintf("%s/local=%t/choices=%v", workspace.ID, restored.Load() && tc.local, choices), ctx, NewTask(choices, &workspace, nil, nil))
+					return
+				}
+				if err := NewTaskContent(&workspace, nil, nil, choices...).Render(ctx, w); err != nil {
 					t.Error(err)
 				}
 			}))
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+workspace.ID, "empty-catalog", func(b *composerFocusCDP) {
+			runPage(t, server.URL+"/tasks/new?project_id="+workspace.ID, func(b *composerFocusCDP) {
 				b.waitFor("ready", `document.readyState`, "complete")
 				b.waitFor("initial catalog", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
 				if !tc.initiallyEmpty {
@@ -141,20 +146,16 @@ func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
 					if tc.multiple {
 						b.click("[data-composer-server]")
 						b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
-						b.click("#task-thread-form-project-select")
-					} else {
-						b.click("#task-thread-form-project-select")
 					}
-					b.click(fmt.Sprintf(`[data-composer-destination-picker] button[data-value="%s"]`, returningID))
 				} else if tc.multiple {
 					b.waitFor("multiple copies require choice", `document.getElementById('new-task-project').value`, "")
 					b.waitFor("server picker visible", `String(document.querySelector('#task-thread-form-project-select').getClientRects().length>0)`, "true")
+				}
+				if tc.all || tc.multiple {
 					b.click("#task-thread-form-project-select")
 					b.click(fmt.Sprintf(`[data-composer-destination-picker] button[data-value="%s"]`, returningID))
-				} else {
-					b.waitFor("sole project copy selected", `document.getElementById('new-task-project').value`, returningID)
 				}
-
+				b.waitFor("restored destination before send", `document.getElementById('new-task-project').value`, returningID)
 				b.waitFor("ready to send", `String(document.querySelector('#task-thread-form [type="submit"]').disabled)`, "false")
 				b.waitFor("recovery did not submit", `String(window.auditSends)`, "0")
 				b.evaluate(`document.getElementById('task-thread-form').requestSubmit();'send'`)

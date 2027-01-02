@@ -97,9 +97,16 @@ func TestBrowserFunctional_WorkspaceTabDropLeft(t *testing.T) {
 
 func TestBrowserFunctional_WorkspaceTabBar(t *testing.T) { runWorkspaceTabBar(t, "") }
 
+var workspaceWebLaunches = []struct{ mode, path string }{
+	{"web-project", "/tasks?project_id=p1"},
+	{"web-search", "/tasks?search=Review"},
+	{"web-filter", "/tasks?project_id=p1&filter_project=p1&search=Review"},
+	{"web-tab", "/tasks?project_id=p1&workspace_tab=task%3Aleft&workspace_task=right"},
+}
+
 func TestBrowserFunctional_WorkspaceTabWebLaunch(t *testing.T) {
-	for _, mode := range []string{"web-project", "web-search", "web-filter", "web-tab"} {
-		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
+	for _, launch := range workspaceWebLaunches {
+		t.Run(launch.mode, func(t *testing.T) { runWorkspaceTabBar(t, launch.mode) })
 	}
 }
 
@@ -109,7 +116,7 @@ func checkSplitLayout(t *testing.T, b *composerFocusCDP) {
 window.splitWidths=()=>Array.from(document.querySelectorAll('[data-task-pane]'),pane=>pane.querySelector('[name=message]').getBoundingClientRect().width);
 window.equalSplit=()=>{const [a,b]=splitWidths();return a>300 && Math.abs(a-b)<2};
 window.tabTextTop=el=>{const range=document.createRange();range.selectNodeContents(el);return range.getBoundingClientRect().top};'ready'`)
-	b.waitFor("split labels align with project labels", `String(document.querySelectorAll('.workspace-paired-tab span').length===2 && [...document.querySelectorAll('.workspace-paired-tab span')].every(span=>Math.abs(tabTextTop(span)-tabTextTop(document.querySelector('[data-project-tab]')))<2))`, "true")
+	b.waitFor("split labels align with project labels", `String(document.querySelectorAll('.workspace-paired-tab span').length===2 && [...document.querySelectorAll('.workspace-paired-tab span')].every(span=>Math.abs(tabTextTop(span)-tabTextTop(document.querySelector('[data-project-tab] > span')))<2))`, "true")
 	b.waitFor("equal composers before Details", `String(equalSplit())`, "true")
 	b.click(`[data-task-group-toggle]`)
 	b.waitFor("Details reserves space only once", `String(document.documentElement.hasAttribute('data-shell-frame') && !!document.querySelector('[data-side-panel]:not([hidden])') && equalSplit())`, "true")
@@ -342,6 +349,39 @@ func checkWorkspaceFollowupResume(b *composerFocusCDP) {
 	b.waitFor("terminal state without a second subscription", `String(replyStreams.length===1 && document.getElementById('chat-execution-followup')?.dataset.execStatus==='completed' && document.getElementById('streaming-dots-resume-followup')?.classList.contains('hidden'))`, "true")
 }
 
+// Start on the project so selecting a saved tab still creates real panes,
+// history entries and subscriptions. Use the fixture's actual task identities.
+func savedWorkspaceTaskTabs(t *testing.T, left, right models.Task, split bool) string {
+	t.Helper()
+	single := func(task models.Task) models.WorkspaceTab {
+		return models.WorkspaceTab{
+			ID: "task:" + task.ID, Kind: "task",
+			Tasks: []models.WorkspaceTaskRef{{TaskID: task.ID, ProjectID: task.ProjectID, Title: task.Title}},
+		}
+	}
+	first, second := single(left), single(right)
+	if split {
+		first.Kind, first.FocusedTaskID = "split", left.ID
+		first.Tasks = append(first.Tasks, second.Tasks...)
+	}
+	state := models.WorkspaceTabs{Version: 1, Selected: "project:p1", Tabs: []models.WorkspaceTab{
+		{ID: "project:p1", Kind: "project", ProjectID: "p1"},
+		{ID: "project:p2", Kind: "project", ProjectID: "p2"},
+		first,
+	}}
+	raw, err := json.Marshal(state)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+// The project shortcut targets the body. A retained task dispatches from its focused editor.
+func workspaceShortcut(target, code string) string {
+	return fmt.Sprintf(`(()=>{
+ const mac=/Mac|iPhone|iPad/.test(navigator.platform);
+ return String(!%s.dispatchEvent(new KeyboardEvent('keydown',{code:%q,shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true})));
+ })()`, target, code)
+}
+
 func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	taskMenu := strings.HasPrefix(deletedSide, "task-menu-")
 	resumeFollowup := deletedSide == "split-stream"
@@ -367,19 +407,15 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	desktop := strings.HasPrefix(deletedSide, "desktop-")
 	launch := desktop || strings.HasPrefix(deletedSide, "web-")
 	if launch {
-		switch deletedSide {
-		case "web-project":
-			startURL = "/tasks?project_id=p1"
-		case "web-search":
-			startURL = "/tasks?search=Review"
-		case "web-filter":
-			startURL = "/tasks?project_id=p1&filter_project=p1&search=Review"
-		case "web-tab":
-			startURL = "/tasks?project_id=p1&workspace_tab=task%3Aleft&workspace_task=right"
-		case "desktop-explicit-new":
-			startURL = "/tasks/new?project_id=p1"
-		default:
-			startURL = "/tasks/new"
+		startURL = "/tasks/new"
+		if deletedSide == "desktop-explicit-new" {
+			startURL += "?project_id=p1"
+		}
+		for _, entry := range workspaceWebLaunches {
+			if entry.mode == deletedSide {
+				startURL = entry.path
+				break
+			}
 		}
 		selected := "task:left"
 		if deletedSide == "desktop-project" || deletedSide == "web-tab" {
@@ -503,6 +539,14 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	}
 	deleteDuringSwitch := strings.HasPrefix(deletedSide, "delete-switch-")
 	moveDuringSwitch := strings.HasPrefix(deletedSide, "external-switch-")
+	shortcutDuringSwitch := deletedSide == "shortcut-switch"
+	// Only replace prerequisite drags. The other scenarios also exercise
+	// single-tab history, accessibility and the transition to a split.
+	seedLeft := deleteDuringSwitch || moveDuringSwitch
+	seedSplit := seedLeft && !strings.HasPrefix(deletedSide, "delete-switch-last")
+	if seedLeft {
+		saved = savedWorkspaceTaskTabs(t, tasks[0], tasks[1], seedSplit)
+	}
 	if deletedSide == "rapid-cycle" {
 		startURL = "/analytics?project_id=p1"
 		for _, id := range []string{"four", "five"} {
@@ -517,7 +561,6 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
             {"id":"task:five","kind":"task","tasks":[{"task_id":"five","project_id":"p1"}]}]}`
 	}
 	rapidSwitch := strings.HasPrefix(deletedSide, "rapid-")
-	shortcutDuringSwitch := deletedSide == "shortcut-switch"
 	releaseSwitch := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if (rapidSwitch || deleteDuringSwitch || moveDuringSwitch || shortcutDuringSwitch) && r.URL.Path == "/tasks" && r.URL.Query().Get("project_id") == "p2" {
@@ -886,7 +929,10 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+startURL, "workspace-tab-bar", func(b *composerFocusCDP) {
-		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1800, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
+		resize := func(width int) {
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
+		}
+		resize(1800)
 		b.waitFor("sidebar and typed strip ready", fmt.Sprintf(`String(!!window.openVibelyTaskTabs && document.querySelectorAll('[data-task-list-row]').length===%d)`, len(tasks)), "true")
 		if offline {
 			refresh := func(connected bool) {
@@ -1005,11 +1051,23 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 			b.waitFor("shared project split with a task mention", `String(document.getElementById('project-selector').value==='`+currentProject+`' && document.querySelectorAll('[data-task-pane]').length===2 && document.querySelector('[data-task-thread-view] [data-task-mention=right]')?.checkVisibility({visibilityProperty:true}))`, "true")
 			require.Equal(t, "false", b.evaluate(`String(openVibelyTaskTabs.openTaskLink('/tasks/right?project_id=p2'))`))
 			b.evaluate(`window.originalPanes=[...document.querySelectorAll('[data-task-pane]')];'ready'`)
-			b.click(`[data-task-thread-view] [data-task-mention=right]`)
+			// Cold transcripts mount their links before hydration reveals them.
+			const mention = `[data-task-thread-view] [data-task-mention=right]`
+			b.waitFor("visible mention after transcript hydration", `String(document.querySelector('`+mention+`')?.checkVisibility({visibilityProperty:true}))`, "true")
+			b.click(mention)
 			b.waitFor("mention focuses the other pane", `new URLSearchParams(location.search).get('workspace_task') || location.pathname`, "right")
 			require.Equal(t, "true", b.evaluate(`String(openVibelyTaskTabs.snapshot().selected==='task:left' && originalPanes.every(p=>p.offsetWidth>0) &&
 				openVibelyTaskWorkspaces.current()===taskWorkspaceFor(originalPanes.find(p=>p.dataset.taskId==='right')) &&
 				new URLSearchParams(location.search).get('project_id')==='`+currentProject+`')`))
+			// Opening a link in a new tab uses its href without running click handlers.
+			require.Equal(t, "true", b.evaluate(`originalPanes.every(p => {
+				const link = p.querySelector('[id^=task-back-btn]');
+				const rail = document.querySelector('a[data-nav-base="/tasks"]');
+				return link.href === rail.href && link.getAttribute('hx-get') === rail.getAttribute('hx-get');
+			}).toString()`))
+			b.click(`[data-task-pane][data-task-id=right] [id^=task-back-btn]`)
+			b.waitFor("Tasks breadcrumb opens the board", `String(!!document.querySelector('[data-project-page]') && !location.search.includes('workspace_tab'))`, "true")
+			require.Equal(t, currentProject, b.evaluate(`new URLSearchParams(location.search).get('project_id')`))
 			return
 		}
 		if rapidSwitch || deletedSide == "failed-switch" {
@@ -1453,7 +1511,13 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("task tab", tab, "true")
 			b.waitFor("tab transcript ready", `String(document.querySelector('[data-task-pane-slot=left] [data-chat-transcript]:not([data-transcript-hydrating])')?.innerText.includes('Answer for left'))`, "true")
-			b.evaluate(`window.answerTop=root=>{
+			// Capture the settled picker, then start observing and switch tabs in the same browser turn.
+			b.waitFor("tab model picker ready", `String((()=>{
+                const picker=document.querySelector('[data-task-pane-slot=left]:not([aria-busy=true]) .chat-model-select');
+                return !!picker && !picker.matches('[aria-busy=true],[data-picker-skeleton]') && !picker.getAnimations().length;
+            })())`, "true")
+			last := workspaceShortcut("document.body", "KeyL")
+			watch := `window.answerTop=root=>{
                 const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
                 while(walker.nextNode()){
                     if(!walker.currentNode.data.includes('Answer for left')) continue;
@@ -1495,9 +1559,8 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
                 if(pane===live && pane.innerText.includes('Answer for left') && pane.querySelector('textarea'))previewChecks.left=true;
                 if(document.querySelector('[data-task-pane-slot=third]:not([hidden]) [data-task-thread-view]')?.textContent.includes('Answer for third')) previewChecks.third=true;
                 if(document.querySelector('.task-pane-loading')) previewChecks.spinner=true;
-            }).observe(document.body,{childList:true,subtree:true});'watch'`)
-			last := `(()=>{const mac=/Mac|iPhone|iPad/.test(navigator.platform);return String(!document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true})))})()`
-			if b.evaluate(last) != "true" {
+            }).observe(document.body,{childList:true,subtree:true});`
+			if b.evaluate(watch+last) != "true" {
 				t.Fatal("task tab forgot the ordinary task")
 			}
 			b.waitFor("return to ordinary task", ordinary, "true")
@@ -1940,6 +2003,17 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 			return
 		}
 		if splitMenu {
+			before := b.evaluate(`JSON.stringify(openVibelyTaskTabs.snapshot())`)
+			for _, modifiers := range []int{0, 8} {
+				b.evaluate(`document.querySelector('.workspace-paired-tab').focus();'focused'`)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "F10", "code": "F10", "windowsVirtualKeyCode": 121, "modifiers": 8}, nil)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "F10", "code": "F10", "windowsVirtualKeyCode": 121, "modifiers": 8}, nil)
+				b.waitFor("keyboard opens split menu", `String(!!document.activeElement.closest('[data-menu-open]') && document.querySelector('.workspace-paired-tab').getAttribute('aria-expanded')==='true')`, "true")
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": modifiers}, nil)
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": modifiers}, nil)
+				b.waitFor("Tab dismisses split menu", `String(!document.querySelector('[data-menu-open]') && document.querySelector('.workspace-paired-tab').getAttribute('aria-expanded')==='false' && !document.activeElement.closest('[role=menu]'))`, "true")
+				require.Equal(t, before, b.evaluate(`JSON.stringify(openVibelyTaskTabs.snapshot())`))
+			}
 			b.evaluate(`window.editor=document.createElement('div');editor.dataset.automationYamlBuilder='';editor.hasUnsavedAutomationChanges=()=>true;document.getElementById('main-content').appendChild(editor);'ready'`)
 			choose := func(label string) {
 				t.Helper()
@@ -1962,7 +2036,11 @@ htmx.ajax('POST','/tasks/right/thread',{source:form,target:form,swap:'none'});'m
 		}
 		if deletedSide == "split-sidebar" {
 			b.evaluate(`window.sidebarRow=id=>document.querySelector('[data-task-list-row='+id+']');
-window.pairHighlighted=()=>{const color=id=>getComputedStyle(sidebarRow(id)).backgroundColor;return color('left')===color('right') && color('left')!==color('third')};'ready'`)
+window.pairHighlighted=(active=true)=>{
+ const color=id=>getComputedStyle(sidebarRow(id)).backgroundColor;
+ const left=color('left');
+ return left===color('right') && (left!==color('third'))===active;
+};'ready'`)
 			for _, id := range []string{"left", "right"} {
 				var center struct{ X, Y float64 }
 				require.NoError(t, json.Unmarshal([]byte(b.evaluate(`(()=>{const r=sidebarRow('`+id+`').getBoundingClientRect();return JSON.stringify({X:r.left+r.width/2,Y:r.top+r.height/2})})()`)), &center))
@@ -1970,7 +2048,7 @@ window.pairHighlighted=()=>{const color=id=>getComputedStyle(sidebarRow(id)).bac
 				b.waitFor("hover highlights both from "+id, `String(sidebarRow('`+id+`').matches(':hover') && pairHighlighted())`, "true")
 			}
 			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 0, "y": 0}, nil)
-			b.waitFor("leaving clears both highlights", `String(['left','right'].every(id=>getComputedStyle(sidebarRow(id)).backgroundColor===getComputedStyle(sidebarRow('third')).backgroundColor))`, "true")
+			b.waitFor("leaving clears both highlights", `String(pairHighlighted(false))`, "true")
 			b.click(`[data-workspace-tab="task:left"]`)
 			b.waitFor("split in project one", `String(document.querySelectorAll('[data-task-pane]').length===2)`, "true")
 			if resumeFollowup {
@@ -2079,6 +2157,11 @@ window.pairHighlighted=()=>{const color=id=>getComputedStyle(sidebarRow(id)).bac
 			b.waitFor("explicit project selection reopens tab", `String(!!document.querySelector('[data-project-tab=p1]'))`, "true")
 			return
 		}
+		openTaskSettings := func() {
+			t.Helper()
+			b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
+			b.waitFor("Settings over task", `String(location.pathname==='/themes' && !!document.querySelector('#settings-content #themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+		}
 		if fromSettings {
 			expected := "/analytics"
 			b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');'ready'`)
@@ -2090,8 +2173,7 @@ window.pairHighlighted=()=>{const color=id=>getComputedStyle(sidebarRow(id)).bac
 			b.waitFor("Settings before tab selection", `String(location.pathname==='/themes' && !!document.querySelector('#themes-container') && !document.querySelector('.htmx-settling'))`, "true")
 			b.evaluate(`document.querySelector('[data-workspace-tab]').click();'select'`)
 			b.waitFor("task from Settings", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && !document.querySelector('#themes-container') && !document.querySelector('.htmx-settling'))`, "true")
-			b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings again'`)
-			b.waitFor("Settings over last task", `String(location.pathname==='/themes' && !!document.querySelector('#settings-content #themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+			openTaskSettings()
 			b.evaluate(`window.settingsAddress=location.href;openVibelyTaskTabs.deleteTask({task_id:'left',project_id:'p1'});'deleted'`)
 			b.waitFor("delete stays in Settings", `String(location.href===settingsAddress && !document.querySelector('[data-workspace-tab]'))`, "true")
 			if destination := b.evaluate(`new URL(document.querySelector('[data-settings-back]').href).pathname`); destination != expected {
@@ -2104,7 +2186,13 @@ window.pairHighlighted=()=>{const color=id=>getComputedStyle(sidebarRow(id)).bac
 		if launch {
 			switch deletedSide {
 			case "web-project", "web-search", "web-filter":
-				b.waitFor("explicit Tasks links keep their list and filters", `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-workspace-tab]') && openVibelyTaskTabs.snapshot().selected==='project:p1' && !new URLSearchParams(location.search).has('workspace_tab') && [...new URLSearchParams(`+fmt.Sprintf("%q", strings.TrimPrefix(startURL, "/tasks?"))+`)].every(([key,value])=>new URLSearchParams(location.search).get(key)===value))`, "true")
+				b.waitFor("explicit Tasks links keep their list and filters", fmt.Sprintf(`String((()=>{
+ const query=new URLSearchParams(location.search);
+ const expected=new URL(%q,location.href).searchParams;
+ return !!document.querySelector('[data-project-page]') && !!document.querySelector('[data-workspace-tab]') &&
+        openVibelyTaskTabs.snapshot().selected==='project:p1' && !query.has('workspace_tab') &&
+        [...expected].every(([key,value])=>query.get(key)===value);
+})())`, startURL), "true")
 			case "desktop-split", "web-tab":
 				b.waitFor("restore selected split and focus", `String(document.querySelectorAll('[data-task-pane]').length===2 && new URLSearchParams(location.search).get('workspace_task')==='right')`, "true")
 				if deletedSide == "desktop-split" {
@@ -2144,6 +2232,12 @@ window.tabVisible=id=>{
 			b.waitFor("sidebar reveals selected tab", `String(openVibelyTaskTabs.snapshot().selected==='task:right' && tabVisible('right'))`, "true")
 			b.evaluate(`strip.scrollLeft=0;document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',metaKey:true,shiftKey:true,bubbles:true}));'next'`)
 			b.waitFor("shortcut reveals next tab without reordering", `String(openVibelyTaskTabs.snapshot().selected==='task:third' && tabVisible('third') && tabOrder()===originalOrder)`, "true")
+			b.evaluate(`window.wideStripWidth=strip.clientWidth;'ready'`)
+			resize(1100)
+			b.waitFor("shrinking keeps the selected tab visible", `String(strip.clientWidth < wideStripWidth && tabVisible('third'))`, "true")
+			b.evaluate(`strip.scrollLeft=0;'scroll away'`)
+			resize(1800)
+			require.Equal(t, "true", b.evaluateAwait(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(String(strip.clientWidth === wideStripWidth && strip.scrollLeft === 0)))))`))
 			return
 		}
 		point := func(selector string) (p struct{ X, Y float64 }) {
@@ -2390,15 +2484,25 @@ sessionStorage.setItem('openvibely-task-thread-attachments-` + movedID + `-paste
 			})();'pending'`)
 			b.waitFor("shortcut lookup started", `String(window.recentSignal?.aborted===false)`, "true")
 		}
-		if deleteDuringSwitch || moveDuringSwitch || shortcutDuringSwitch {
-			drag(`[data-task-list-row=left]`, `#main-content`)
-			b.waitFor("first task mounted", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && !document.querySelector('.htmx-settling'))`, "true")
-			if !strings.HasPrefix(deletedSide, "delete-switch-last") {
-				drag(`[data-task-list-row="`+rightID+`"]`, `#main-content`)
-				b.waitFor("split mounted", `String(document.querySelectorAll('[data-task-pane]').length===2 && !document.querySelector('.htmx-settling'))`, "true")
+		if seedLeft {
+			b.click(`[data-workspace-tab="task:left"]`)
+			b.waitFor("left conversation active", `String(new URLSearchParams(location.search).get('workspace_task')==='left' && !!document.querySelector('[data-task-pane][data-task-id=left]') && !!document.getElementById('task-thread-runtime-left')?._transcript && !document.querySelector('.htmx-settling'))`, "true")
+			if seedSplit {
+				// A real focus change establishes the previous conversation for
+				// the last-visited shortcut after a move.
+				b.waitFor("restored split mounted", `String(document.querySelectorAll('[data-task-pane]').length===2 && !document.querySelector('.htmx-settling') && !!document.getElementById('task-thread-runtime-`+rightID+`')?._transcript)`, "true")
+				b.evaluate(`document.querySelector('[data-task-list-row="` + rightID + `"]').click();'select right'`)
+				b.waitFor("right conversation active", `new URLSearchParams(location.search).get('workspace_task')`, rightID)
 			}
+		}
+		if deleteDuringSwitch || moveDuringSwitch || shortcutDuringSwitch {
 			recoverMove := strings.HasPrefix(deletedSide, "external-switch-recovery-")
 			if shortcutDuringSwitch {
+				// The pending shortcut depends on focus history from the real drops.
+				drag(`[data-task-list-row=left]`, `#main-content`)
+				b.waitFor("first task mounted", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && !document.querySelector('.htmx-settling'))`, "true")
+				drag(`[data-task-list-row="`+rightID+`"]`, `#main-content`)
+				b.waitFor("split mounted", `String(document.querySelectorAll('[data-task-pane]').length===2 && !document.querySelector('.htmx-settling'))`, "true")
 				delayNextTask()
 			}
 			if recoverMove {
@@ -2581,17 +2685,21 @@ openVibelyLive.computer=(project,task,...args)=>{
 			return
 		}
 		if deletedSide == "tasks-link" {
+			const tasksSelected = `String(document.querySelector('a[data-nav-base="/tasks"]').getAttribute("aria-current") === "page")`
 			drag(`[data-task-list-row=left]`, `#main-content`)
 			for _, count := range []string{"1", "2"} {
 				if count == "2" {
 					drag(`[data-task-list-row=right]`, `#main-content`)
 				}
 				b.waitFor("task panes mounted", `String(document.querySelectorAll('[data-task-pane]').length)`, count)
+				b.waitFor("Tasks deselected in task view", tasksSelected, "false")
 				b.evaluate(`document.querySelector('a[data-nav-base="/tasks"]').click();'return to list'`)
 				b.waitFor("Tasks opens the list", `String(!!document.querySelector('[data-project-page]') && !location.search.includes('workspace_tab') && !document.querySelector('[data-task-pane]'))`, "true")
+				b.waitFor("Tasks selected on the board", tasksSelected, "true")
 				b.waitFor("task tabs retained", `String(document.querySelectorAll('[data-close-workspace-task]').length)`, count)
 				b.evaluate(`document.querySelector('[data-workspace-tab]').click();'reopen tab'`)
 				b.waitFor("reopened conversations", `String(document.querySelectorAll('[data-task-pane]').length)`, count)
+				b.waitFor("Tasks deselected after reopening", tasksSelected, "false")
 			}
 			// Simulate a location saved by an older version for the other project.
 			b.evaluate(`sessionStorage.setItem('openvibely.project-location.p2','/tasks?project_id=p2&workspace_tab=task:left&workspace_task=left&task_project=p1');document.querySelector('[data-project-tab=p2]').click();'switch project'`)
@@ -2682,7 +2790,7 @@ openVibelyLive.computer=(project,task,...args)=>{
 			b.evaluate(`window.inputFor=id=>taskPaneElement(document.querySelector('[data-task-pane][data-task-id="'+id+'"]'),'task-message-input');window.firstInput=inputFor('left');'ready'`)
 			shortcut := func(code, from, to string) {
 				t.Helper()
-				b.evaluate(`(()=>{const input=inputFor('` + from + `');input.focus();const mac=/Mac|iPhone|iPad/.test(navigator.platform);input.dispatchEvent(new KeyboardEvent('keydown',{code:'` + code + `',shiftKey:true,metaKey:mac,ctrlKey:!mac,bubbles:true,cancelable:true}));})();'shortcut'`)
+				b.evaluate(`(()=>{const input=inputFor('` + from + `');input.focus();` + workspaceShortcut("input", code) + `})();'shortcut'`)
 				b.waitFor(code+" from "+from+" to "+to, `String(new URLSearchParams(location.search).get('workspace_task')==='`+to+`' && document.activeElement===inputFor('`+to+`') && inputFor('left')===firstInput)`, "true")
 				wantTitle := strings.ToUpper(to[:1]) + to[1:] + " conversation - OpenVibely"
 				if got := b.evaluate(`document.title`); got != wantTitle {
@@ -2856,8 +2964,7 @@ fillDraft(draftInput(oldTask),'source draft');window.expectedDraft='source draft
 			}
 			b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');document.querySelector('[data-task-list-row="` + rightID + `"]').click();'focus right'`)
 			b.waitFor("right selected", `new URLSearchParams(location.search).get('workspace_task')`, rightID)
-			b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
-			b.waitFor("Settings loaded", `String(location.pathname==='/themes' && !!document.querySelector('#settings-content #themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+			openTaskSettings()
 			b.evaluate(`window.settingsAddress=location.href;'saved'`)
 			expected := "left"
 			if settingsMove {
@@ -3033,9 +3140,6 @@ document.querySelector('a[data-nav-base="/tasks"]').click();'leave'`)
 		if deletedSide == "hidden" {
 			drag(`[data-task-list-row=third]`, `#desktop-project-tabs`)
 			b.waitFor("third task is selected", `String(!!document.querySelector('[data-task-pane][data-task-id=third][data-task-workspace-root]'))`, "true")
-			resize := func(width int) {
-				b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 1000, "deviceScaleFactor": 1, "mobile": false}, nil)
-			}
 			resize(1023)
 			b.waitFor("selector moved to sidebar", `String(!!document.querySelector('#web-project-selector-home + [data-project-selector]'))`, "true")
 			b.evaluate(`window.thirdRoot=document.querySelector('[data-task-pane][data-task-id=third]');window.taskPaneElement(document.querySelector('[data-task-pane][data-task-id=left]'),'delete-task-confirm-button').click();'delete hidden member'`)
@@ -3044,7 +3148,7 @@ document.querySelector('a[data-nav-base="/tasks"]').click();'leave'`)
 			b.evaluate(`openVibelyProjectTabsRender();'render'`)
 			b.waitFor("project redraw leaves selector in sidebar", `String(!!document.querySelector('#web-project-selector-home + [data-project-selector]'))`, "true")
 			resize(1800)
-			b.waitFor("selector returns after tabs", `String(!!document.querySelector('#desktop-project-tabs > [data-project-selector]:last-child') && document.querySelectorAll('#desktop-project-tabs [data-workspace-tab]').length===2)`, "true")
+			b.waitFor("selector returns after tabs", `String(!!document.querySelector('#desktop-project-tabs + [data-project-selector]') && document.querySelectorAll('#desktop-project-tabs [data-workspace-tab]').length===2)`, "true")
 			b.reload()
 			b.waitFor("hidden deletion persists without stealing selection", `String(!!document.querySelector('[data-task-pane][data-task-id=third]') && !window.openVibelyTaskTabs.snapshot().tabs.some(t=>t.tasks?.some(r=>r.task_id==='left')))`, "true")
 			return
@@ -3111,10 +3215,13 @@ document.querySelector('a[data-nav-base="/tasks"]').click();'leave'`)
 		}
 		b.waitFor("sidebar focuses a paired task without losing its tab URL", `String(new URLSearchParams(location.search).has('workspace_tab') && window.openVibelyTaskTabs.snapshot().tabs.find(t=>t.kind==='split').focused_task_id==='left')`, "true")
 		b.evaluate(`window.taskListStep=(id,code)=>{const apple=/Mac|iPhone|iPad/.test(navigator.platform);paneElement(id,'task-message-input').dispatchEvent(new KeyboardEvent('keydown',{code,key:code,bubbles:true,cancelable:true,shiftKey:true,metaKey:apple,ctrlKey:!apple}));};'keyboard helper'`)
-		b.evaluate(`paneElement('right','task-message-input').dispatchEvent(new FocusEvent('focusin',{bubbles:true}));'focus composer'`)
-		b.waitFor("composer focus updates task-list highlight", `String(document.querySelector('[data-task-list-row=right]').getAttribute('aria-current')==='page')`, "true")
-		b.evaluate(`paneElement('left','task-message-input').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));'focus left composer'`)
-		b.waitFor("focused task highlighted", `String(document.querySelector('[data-task-list-row=left]').getAttribute('aria-current')==='page')`, "true")
+		for _, step := range []struct{ id, event string }{
+			{"right", `new FocusEvent('focusin',{bubbles:true})`},
+			{"left", `new PointerEvent('pointerdown',{bubbles:true})`},
+		} {
+			b.evaluate(fmt.Sprintf(`paneElement(%q,'task-message-input').dispatchEvent(%s);'focus composer'`, step.id, step.event))
+			b.waitFor(step.id+" composer highlights its task", `document.querySelector('[data-task-list-row=`+step.id+`]').getAttribute('aria-current')`, "page")
+		}
 		require.Equal(t, "false", b.evaluate(`String(!!document.querySelector('[data-split-selected]'))`), "mixed-project split should only highlight the focused task")
 		b.evaluate(`taskListStep('left','ArrowDown');'next'`)
 		b.waitFor("composer shortcut selects existing paired member", `String(openVibelyTaskTabs.snapshot().tabs.find(t=>t.kind==='split').focused_task_id==='right' && document.querySelector('[data-task-list-row=right]').getAttribute('aria-current')==='page')`, "true")

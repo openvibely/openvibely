@@ -379,8 +379,38 @@ func TestXToggleAndReauthorizationPreserveRestrictedOutboundTargets(t *testing.T
 		return err
 	}
 	require.ErrorIs(t, check(o, "send", "user", "78"), channel.ErrReview)
-	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision, "disable"))
+	targets := NewChannelTargetRepo(db)
+	chatUsers := func(want ...string) {
+		t.Helper()
+		page, err := targets.ListByProjectPage(ctx, project, 10, 0)
+		require.NoError(t, err)
+		var users []string
+		for _, dest := range page {
+			if dest.TargetKind == "user" {
+				require.Equal(t, o.ConnectionID, dest.ConnectionID)
+				users = append(users, dest.TargetID)
+			}
+		}
+		require.Equal(t, want, users)
+		summary, err := targets.SummarizeByProject(ctx, project)
+		require.NoError(t, err)
+		require.Equal(t, len(want), summary.ByPlatform["x"].ByKind["user"])
+	}
+	chatUsers("77", "78")
+	picker, err := targets.ListByProject(ctx, project)
+	require.NoError(t, err)
+	require.Len(t, picker, 1)
+	require.Equal(t, "account", picker[0].TargetKind)
+	alert := &models.Alert{ProjectID: project, Metadata: map[string]any{"connection_id": o.ConnectionID, "platform": "x", "target_kind": "user", "target_id": "77", "thread_id": ""}}
+	_, err = matchingReplyTarget(ctx, db, alert)
+	require.ErrorIs(t, err, errNoReplyTarget)
 	edit([]channel.Edit{{IDs: ids, Field: "outbound.user", Op: "remove", Members: []channel.Member{removed}}})
+	chatUsers("77")
+	edit([]channel.Edit{{IDs: ids, Field: "actions.dm", Op: "mode", Mode: "off"}})
+	chatUsers()
+	edit([]channel.Edit{{IDs: ids, Field: "actions.dm", Op: "mode", Mode: "ask"}})
+	chatUsers("77")
+	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision, "disable"))
 	require.NoError(t, s.XSwitch(ctx, project, o.ConnectionID, o.Revision+1, "enable"))
 	checkTargets := func(stale channel.Origin) {
 		t.Helper()
@@ -410,6 +440,41 @@ func TestXToggleAndReauthorizationPreserveRestrictedOutboundTargets(t *testing.T
 	require.ErrorIs(t, check(live, "follow", "public", "77"), channel.ErrUnavailable)
 	_, err = verifiedMember(ctx, db, project, "receiver-22", "outbound.user", channel.Member{ID: "77"})
 	require.Error(t, err)
+
+	// A verified account remains on the permissions list across reauthorization,
+	// but only a grant that can post should appear in Chat or Publish to Channel.
+	original, err := targets.ListByProject(ctx, project)
+	require.NoError(t, err)
+	require.Len(t, original, 1)
+	require.Equal(t, o.ConnectionID, original[0].ConnectionID)
+	for _, tc := range []struct {
+		name, config string
+		canPost      bool
+	}{
+		{"read only", `{"AutomationConsent":true,"Scopes":["tweet.read","users.read","offline.access"]}`, false},
+		{"no consent", `{"AutomationConsent":false,"Scopes":["tweet.read","tweet.write"]}`, false},
+		{"posting restored", `{"AutomationConsent":true,"Scopes":["tweet.read","tweet.write"]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			grant, err := s.XLoad(ctx, o.ConnectionID)
+			require.NoError(t, err)
+			grant.C.Config = tc.config
+			require.NoError(t, s.XCommit(ctx, project, grant, false, false))
+			picker, err := targets.ListByProject(ctx, project)
+			require.NoError(t, err)
+			chat, err := targets.ListByProjectPage(ctx, project, 10, 0)
+			require.NoError(t, err)
+			require.Equal(t, picker, chat)
+			summary, err := targets.SummarizeByProject(ctx, project)
+			require.NoError(t, err)
+			require.Equal(t, len(picker), summary.Total)
+			if tc.canPost {
+				require.Equal(t, original, picker)
+			} else {
+				require.Empty(t, picker)
+			}
+		})
+	}
 }
 
 func TestXThreadProgressSurvivesRestart(t *testing.T) {
@@ -451,6 +516,42 @@ func TestXThreadProgressSurvivesRestart(t *testing.T) {
 	restart("X thread — 1 of 3 tweets confirmed\nTweet 1 — Published\nTweet 2 — Delivery unknown\nTweet 3 — Not attempted")
 	w.ID = "retry"
 	require.Error(t, s.XReserveWrite(ctx, c, w))
+}
+
+func TestXDisconnectRechecksAssignmentsAtCommit(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID, Role: "owner"})
+	project := createThreadInputProject(t, ctx, db).ID
+	other := createThreadInputProject(t, ctx, db).ID
+	s := NewChannelStore(db)
+	var batch []persistence.XDisconnect
+	for _, id := range []string{"11", "22"} {
+		c := channel.Connection{ID: id, Scope: "app", Account: id, OwnerID: models.DefaultOrgID, Config: `{}`}
+		g := persistence.XGrant{C: c, App: []byte("app"), Token: []byte("token"), AppCap: 5, Cap: 3, Estimate: 1}
+		require.NoError(t, s.XCommit(ctx, project, g, false, false))
+		g, err := s.XLoad(ctx, id)
+		require.NoError(t, err)
+		snapshot, err := s.XAssignmentSetRevision(ctx, id)
+		require.NoError(t, err)
+		batch = append(batch, persistence.XDisconnect{Project: project, Connection: id, Revision: g.C.Revision, Version: g.Version, AssignmentSetRevision: snapshot})
+	}
+	// The second account changes after both grants were prepared for deletion.
+	g, err := s.XLoad(ctx, "22")
+	require.NoError(t, err)
+	g.Settings = &persistence.XSettings{Assignments: []persistence.XAssignmentEdit{{Project: other, Active: true}}}
+	require.NoError(t, s.XSaveSettings(ctx, project, g))
+	require.ErrorIs(t, s.RemoveNativeChannels(ctx, models.AllProjectsID, nil, nil, nil, false, batch...), channel.ErrConflict)
+	require.ErrorIs(t, s.XDisconnect(ctx, batch[1]), channel.ErrConflict)
+	for _, d := range batch {
+		current, err := s.XLoad(ctx, d.Connection)
+		require.NoError(t, err)
+		require.Equal(t, d.Revision, current.C.Revision)
+		require.Equal(t, d.Version, current.Version)
+		require.Equal(t, []byte("token"), current.Token)
+	}
+	batch[1].AssignmentSetRevision, err = s.XAssignmentSetRevision(ctx, "22")
+	require.NoError(t, err)
+	require.NoError(t, s.RemoveNativeChannels(ctx, models.AllProjectsID, nil, nil, nil, false, batch...))
 }
 
 func TestXProjectDefaultSwitch(t *testing.T) {
@@ -534,12 +635,12 @@ func TestXPermissionsDisconnectedGrant(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.XSwitch(ctx, project, "22", g.C.Revision, "disable"))
 	paused := read()
-	require.Equal(t, 2, paused.Total)
-	require.False(t, paused.Accounts[1].Enabled)
-	require.Equal(t, 1, paused.Custom)
+	require.Equal(t, 1, paused.Total)
+	require.Equal(t, "11", paused.Accounts[0].ID)
+	require.Zero(t, paused.Custom)
 	preview(paused)
 
-	require.NoError(t, s.XSwitch(ctx, project, "22", paused.Accounts[1].Revision, "disconnect"))
+	require.NoError(t, s.XSwitch(ctx, project, "22", g.C.Revision+1, "disconnect"))
 	active := read()
 	preview(active)
 	require.Equal(t, 1, active.Total)

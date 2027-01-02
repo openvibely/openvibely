@@ -9,6 +9,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 )
 
 type TaskDeliveryMode string
@@ -93,4 +94,58 @@ func FollowupStartupStatus(ctx context.Context, execs persistence.ExecutionStore
 	default:
 		return "started", ""
 	}
+}
+
+type steeringAccessStore interface {
+	CheckSteeringAccess(context.Context, string) error
+	CheckQueuedSteeringAccess(context.Context, string, string) error
+	CheckSteeringParticipants(context.Context, string) error
+}
+
+func localSteeringStore(inputs persistence.ThreadInputStore, executionID string) (steeringAccessStore, error) {
+	if _, remote := remoteid.ServerOf(executionID); remote || executionID == "" {
+		return nil, persistence.ErrProjectDenied
+	}
+	if wrapper, ok := inputs.(interface {
+		Local() persistence.ThreadInputStore
+	}); ok {
+		inputs = wrapper.Local()
+	}
+	store, ok := inputs.(steeringAccessStore)
+	if !ok {
+		return nil, persistence.ErrProjectDenied
+	}
+	return store, nil
+}
+
+// CheckSteeringAccess uses the same policy as transactional admission. A remote
+// projection or a store without an authoritative check cannot grant steering.
+func CheckSteeringAccess(ctx context.Context, inputs persistence.ThreadInputStore, executionID string) error {
+	store, err := localSteeringStore(inputs, executionID)
+	if err != nil {
+		return err
+	}
+	return store.CheckSteeringAccess(ctx, executionID)
+}
+
+// CheckQueuedSteeringAccess checks both the converter and the message author.
+func CheckQueuedSteeringAccess(ctx context.Context, inputs persistence.ThreadInputStore, executionID, inputID string) error {
+	store, err := localSteeringStore(inputs, executionID)
+	if err != nil {
+		return err
+	}
+	if inputID == "" {
+		return persistence.ErrProjectDenied
+	}
+	return store.CheckQueuedSteeringAccess(ctx, executionID, inputID)
+}
+
+// CheckSteeringParticipants revalidates everyone whose instructions were
+// delivered to this execution, including when it has already finished.
+func CheckSteeringParticipants(ctx context.Context, inputs persistence.ThreadInputStore, executionID string) error {
+	store, err := localSteeringStore(inputs, executionID)
+	if err != nil {
+		return err
+	}
+	return store.CheckSteeringParticipants(ctx, executionID)
 }

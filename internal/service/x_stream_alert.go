@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -33,17 +32,24 @@ const (
 
 // Posting-only accounts can be assigned to projects without an inbound route.
 func (x *XAccounts) reconnectAlert(ctx context.Context, c channel.Connection, active bool) {
+	x.alerts.connectionAuthentication(ctx, c, active)
+}
+
+// Project assignments remain available after disconnect, even when inbound routes are disabled.
+func (x *XAccounts) assignedAlerts(ctx context.Context, c channel.Connection, active bool, sources ...string) {
 	if x.alerts == nil {
 		return
 	}
-	projects, err := x.db.XAssignedProjects(ctx, c.ID)
+	projects, err := x.db.AssignedProjects(ctx, c.ID, false)
 	if err != nil {
 		applog.Infof("[x] failed to load projects for connection %s: %v", c.ID, err)
 		return
 	}
 	for _, project := range projects {
-		if err := x.alerts.xAccountAlert(ctx, project, c, xReconnect, active); err != nil {
-			applog.Infof("[x] failed to update reconnect alert for connection %s: %v", c.ID, err)
+		for _, source := range sources {
+			if err := x.alerts.xAccountAlert(ctx, project, c, source, active); err != nil {
+				applog.Infof("[x] failed to update %s alert for connection %s: %v", source, c.ID, err)
+			}
 		}
 	}
 }
@@ -69,17 +75,7 @@ func (r *xRuntime) streamAlert(ctx context.Context, source string, active bool) 
 func (s *AlertService) xAccountAlert(ctx context.Context, project string, c channel.Connection, source string, active bool) error {
 	key := source + ":" + c.ID
 	if !active {
-		a, err := s.alertRepo.GetByIdempotencyKey(ctx, project, key)
-		if errors.Is(err, persistence.ErrAlertNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if a == nil || a.Source != source {
-			return nil
-		}
-		return s.Delete(ctx, project, a.ID)
+		return s.clearOperationalAlert(ctx, project, key, source)
 	}
 	name := "@" + c.DisplayName
 	if !xHandle.MatchString(c.DisplayName) {
@@ -88,10 +84,7 @@ func (s *AlertService) xAccountAlert(ctx context.Context, project string, c chan
 	a := &models.Alert{ProjectID: project, Source: source, IdempotencyKey: key, Severity: models.SeverityWarning,
 		Title:   "X denied streaming access for " + name + ". Mention polling may incur charges.",
 		Message: "OpenVibely switched to polling mentions every 60 seconds, subject to rate limits and spending caps. Check the app bearer token and X Activity permissions. Streaming will retry automatically."}
-	if source == xReconnect {
-		a.Title = "X account " + name + " requires reconnection."
-		a.Message = "X rejected this account’s authorization. Reconnect the account to resume posting and scheduled sends."
-	} else if source == xStreamBudget {
+	if source == xStreamBudget {
 		a.Title = "X charges may continue for " + name + ". Subscription removal failed."
 		a.Message = "Mention intake is paused, but X has not confirmed removal of the mention subscription. OpenVibely retries temporary failures automatically. If X rejects the request, check the app credentials and reconnect the account or remove the subscription directly in X."
 	}

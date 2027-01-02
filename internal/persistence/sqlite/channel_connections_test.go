@@ -133,9 +133,13 @@ func TestChannelSenderSelectionIgnoresDisabledAccounts(t *testing.T) {
 	store := NewChannelStore(db)
 	add := func(id string, enabled, def bool) {
 		t.Helper()
-		c := channel.Connection{ID: id, Provider: "x", Account: id, Scope: "app", OwnerKind: "organization", OwnerID: "default", CredentialRef: "fixture", Enabled: enabled}
+		c := channel.Connection{ID: id, Provider: "x", Account: id, Scope: "app", OwnerKind: "organization", OwnerID: "default", CredentialRef: "fixture", Enabled: true}
 		require.NoError(t, store.Save(ctx, c, 0))
 		require.NoError(t, store.Assign(ctx, project.ID, id, true, def, 0))
+		if !enabled {
+			c.Enabled = false
+			require.NoError(t, store.Save(ctx, c, 1))
+		}
 	}
 	check := func(requested, want string) {
 		t.Helper()
@@ -150,12 +154,17 @@ func TestChannelSenderSelectionIgnoresDisabledAccounts(t *testing.T) {
 	add("personal", false, true)
 	check("", "")
 	add("company", true, false)
+	// A paused project default still pins the identity of implicit sends.
+	check("", "")
+	check("company", "company")
+	check("personal", "")
+	// Clearing the default restores sole-enabled-account selection.
+	require.NoError(t, store.Assign(ctx, project.ID, "personal", true, false, 1))
 	check("", "company")
 	check("personal", "")
 	add("marketing", true, false)
 	check("", "")
 	check("marketing", "marketing")
-	require.NoError(t, store.Assign(ctx, project.ID, "personal", true, false, 1))
 	require.NoError(t, store.Assign(ctx, project.ID, "company", true, true, 1))
 	check("", "company")
 	check("personal", "")
@@ -193,6 +202,18 @@ func TestChannelQueuedChatPreservesTaskOrigin(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, origin, got, kind)
 	}
+	t.Run("connection lookup failure", func(t *testing.T) {
+		// Leave the execution origin readable, but make the credential lookup fail.
+		_, err := db.ExecContext(ctx, `CREATE TEMP TABLE channel_connections (id TEXT)`)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, err := db.ExecContext(ctx, `DROP TABLE temp.channel_connections`)
+			require.NoError(t, err)
+		})
+		_, _, err = store.BotExecutionOrigin(ctx, exec.ID)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, channel.ErrUnavailable)
+	})
 }
 
 func TestChannelDeliveryClaimOwnership(t *testing.T) {

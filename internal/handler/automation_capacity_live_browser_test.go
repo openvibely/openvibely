@@ -33,7 +33,7 @@ func bootstrapBrowserRequest(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *testing.T) {
+func TestBrowserFunctional_AutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -46,6 +46,15 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 		t.Fatalf("read pinned HTMX fixture: %v", err)
 	}
 
+	// Keep the live board's launch flags scoped to this pair of triggers.
+	browser := handlerBrowser("--no-default-browser-check", "--window-size=1280,900",
+		"--disable-software-rasterizer", "--disable-dev-shm-usage",
+		"--disable-background-networking", "--disable-background-timer-throttling")
+	t.Cleanup(func() {
+		if err := browser.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	for _, trigger := range []string{"scheduled", "manual"} {
 		t.Run(trigger, func(t *testing.T) {
 			broadcaster := events.NewBroadcaster()
@@ -235,36 +244,18 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 
 			server := httptest.NewServer(mux)
 			defer server.Close()
-			stderrPath := filepath.Join(t.TempDir(), "automation-live-board.stderr")
-			stderrFile, err := os.Create(stderrPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.Command(chrome,
-				"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer", "--disable-dev-shm-usage",
-				"--disable-background-networking", "--disable-background-timer-throttling", "--no-first-run", "--no-default-browser-check",
-				"--window-size=1280,900", server.URL+"/tasks?project_id="+project.ID,
-			)
-			cmd.Stderr = stderrFile
-			if err := startHandlerBrowserProcess(t, cmd); err != nil {
-				_ = stderrFile.Close()
-				t.Fatalf("start Chrome: %v", err)
-			}
-			var outcome string
-			select {
-			case outcome = <-browserResult:
-			// A saturated hosted runner can spend close to 20 seconds starting
-			// Chrome and establishing the shared SSE connection. The in-page
-			// waits retain tighter behavioral deadlines once the browser is ready.
-			case <-time.After(45 * time.Second):
-				outcome = "fail:timed out waiting for browser result"
-			}
-			stopHandlerBrowserProcess(t, cmd)
-			_ = stderrFile.Close()
-			if !strings.HasPrefix(outcome, "pass:") {
-				stderr, _ := os.ReadFile(stderrPath)
-				t.Fatalf("%s live-board browser regression failed: %s\nChrome:\n%s", trigger, outcome, strings.TrimSpace(string(stderr)))
-			}
+			withLivePage(t, browser, chrome, server.URL+"/tasks?project_id="+project.ID, func() {
+				select {
+				case outcome := <-browserResult:
+					if !strings.HasPrefix(outcome, "pass:") {
+						t.Fatalf("%s live-board browser regression failed: %s", trigger, outcome)
+					}
+				// Allow for a slow shared SSE connection on saturated hosted runners.
+				// The in-page waits retain tighter behavioral deadlines.
+				case <-time.After(45 * time.Second):
+					t.Fatalf("%s live-board browser regression failed: timed out waiting for browser result", trigger)
+				}
+			})
 			if boardRefreshes.Load() != 0 {
 				t.Fatalf("authoritative board refreshes = %d, want no HTTP refresh with the task stream", boardRefreshes.Load())
 			}
@@ -272,7 +263,7 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 	}
 }
 
-func TestAutomationRunNowSupersedesFailedLiveStateAcrossRefreshAndReloadInChrome(t *testing.T) {
+func TestBrowserFunctional_AutomationRunNowSupersedesFailedLiveStateAcrossRefreshAndReloadInChrome(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping browser regression in short mode")
 	}
@@ -654,7 +645,7 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       deleteButton.click();
       await waitFor(() => deleteStatus, 'board delete response');
       if (deleteStatus !== 204) fail('expected live delete acknowledgement, got '+deleteStatus);
-      await waitFor(() => !store.tasks.has(removed) && !document.getElementById('task-'+removed), 'selected task deletion');
+      await waitFor(() => store.tasks.get(removed)?.trashed_at && !document.getElementById('task-'+removed), 'selected task deletion');
       // Delete moves the parent to Trash. Only permanent deletion detaches its child.
       if (store.tasks.get(child)?.parent !== removed || !chained()) fail('Trash detached the child');
       const purge = await fetch('/purge-parent', {method:'POST'});
@@ -688,7 +679,7 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       sidebarDelete().click();
       await waitFor(() => sidebarStatus, 'sidebar delete response');
       if (sidebarStatus !== 204) fail('expected live sidebar delete acknowledgement, got '+sidebarStatus);
-      await waitFor(() => !store.tasks.has(sidebarID) && !sidebarRow() && !document.getElementById('task-'+sidebarID), 'sidebar and board removal');
+      await waitFor(() => store.tasks.get(sidebarID)?.trashed_at && !sidebarRow() && !document.getElementById('task-'+sidebarID), 'sidebar and board removal');
       if (!boardBeforeDelete.isConnected || !childRow()) fail('sidebar delete disturbed remaining tasks');
 
       const cancel = async (root, source) => {

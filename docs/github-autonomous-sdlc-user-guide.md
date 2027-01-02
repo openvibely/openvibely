@@ -15,13 +15,13 @@ Why this matters:
 - OpenVibely tasks, schedules, threads, and worktrees remain visible and inspectable; persisted goals are for implementation tasks or explicit goal-driven work, not the default recurrence mechanism for scheduled loops.
 - Humans keep control of approval, prioritization, review, merge, credentials, and release decisions.
 
-## Prerequisites
+## GitHub Runtime Settings and Prerequisites
 
 Before creating the loop:
 
 1. Create or select the OpenVibely project for the repository. Configure its GitHub repository URL, or ensure the project's local checkout has a GitHub remote; the explicit project URL takes precedence when both exist.
 2. Configure GitHub in `/channels` using a PAT or GitHub App.
-3. Add every GitHub user or bot account OpenVibely should scan or trust under `Authorized Users` in GitHub Runtime Settings.
+3. In **Channels → Permissions → Inbound**, open **Senders** for GitHub and add the users or bots whose assigned issues should be scanned. These are the Authorized Users referenced in the workflow below. For authenticated PR feedback, set **Run as** for each reviewer. See [GitHub senders](./github-channels-setup.md#github-senders).
 4. Assign GitHub issues to the PAT owner or any configured Authorized User when you want OpenVibely scheduled tasks to notice them.
 5. For GitHub App setups, do not assign issues to an organization installation account; assign them to a configured real user or bot.
 6. Ensure the scheduled task's model/provider supports runtime tool calls.
@@ -144,7 +144,7 @@ Never use labels beginning with `openvibely:`. OpenVibely rejects that prefix in
 
 ## Troubleshooting
 
-- Dev Inbox stops with missing GitHub account: configure a PAT, or add the GitHub App mailbox user/bot to Authorized Users.
+- Dev Inbox stops with missing GitHub account: configure a PAT, or add the GitHub App mailbox user or bot to the GitHub Senders access list.
 - Dev Inbox refuses work: make sure the issue is assigned to the PAT owner or configured Authorized Users, and remove any stale prompt text that also requires an existing PR or `approved` label.
 - Assigned issue is skipped: verify the Dev Inbox scheduled task prompt treats assignment as approval for the normal issue-to-task-to-PR flow and creates a distinct implementation task with an appropriate task-specific goal. Do not set a persisted goal on the Dev Inbox scheduled task itself.
 - PR creation fails: check that the task has a worktree branch and that GitHub credentials allow API-backed branch publication and PR creation.

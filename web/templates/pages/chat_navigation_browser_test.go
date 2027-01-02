@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
@@ -852,20 +853,7 @@ html, body, #main-content { height: 100%; margin: 0; }
 
 func chatNavigationChromePath(t *testing.T) string {
 	t.Helper()
-	if os.Getenv("OPENVIBELY_SKIP_BROWSER_TESTS") == "1" {
-		t.Skip("browser tests run in an isolated CI step")
-	}
-	chrome := "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-	if _, err := os.Stat(chrome); err == nil {
-		return chrome
-	}
-	for _, candidate := range []string{"google-chrome", "chromium", "chromium-browser"} {
-		if resolved, err := exec.LookPath(candidate); err == nil {
-			return resolved
-		}
-	}
-	t.Skip("Chrome or Chromium is required for real HTMX Chat navigation coverage")
-	return ""
+	return testutil.TemplateChromePath(t)
 }
 
 func containsInt(values []int, target int) bool {

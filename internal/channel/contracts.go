@@ -11,6 +11,7 @@ import (
 )
 
 var ErrUnavailable = errors.New("channel connection unavailable or ambiguous")
+var ErrAlreadyReceived = errors.New("channel event already accepted")
 var ErrConflict = errors.New("channel revision or ownership changed")
 var ErrConfigChanged = errors.New("channel configuration changed before dispatch")
 var ErrRefreshPending = errors.New("temporary OAuth refresh failure")
@@ -19,6 +20,7 @@ var ErrTerminal = errors.New("channel credentials revoked or configuration inval
 
 type Connection struct {
 	ID, Provider, Scope, Account, DisplayName string
+	BotUsername                               string `json:",omitempty"`
 	OwnerKind, OwnerID                        string `json:"-"`
 	CredentialRef, Config                     string `json:"-"`
 	Enabled, Legacy                           bool
@@ -40,9 +42,24 @@ type Origin struct {
 	TargetKind, Sender, Principal, Conversation, Parent string
 	Revision, Assignment                                int64
 }
+
+// DeliveryProgress belongs to a queue job, outside the immutable reviewed action.
+// NextPart counts confirmed chunks. Zero starts a new message.
+type DeliveryProgress struct {
+	NextPart                        int
+	TotalParts                      int    `json:",omitempty"` // Older jobs may not have a total.
+	PublicationID, PublicationClaim string `json:",omitempty"`
+}
+
 type Action struct {
+	Progress DeliveryProgress `json:"-"`
 	// DeliveryReview is populated only by the queue, never by an action payload.
 	DeliveryReview string `json:"-"`
+	// OriginalTaskID is set by the task runtime for an explicit reply. The
+	// store checks its saved conversation again at review and dispatch.
+	OriginalTaskID string `json:",omitempty"`
+	// ExecutionID survives approval and retry so consumed steering can be rechecked.
+	ExecutionID string `json:",omitempty"`
 	// ReviewedMedia is an in-memory snapshot only. Media carries its immutable digest.
 	ReviewedMedia                                  []byte `json:"-"`
 	OperationID                                    string `json:",omitempty"`
@@ -50,6 +67,28 @@ type Action struct {
 	Origin                                         Origin
 	Operation, Kind, Target, Thread, Subject, Body string
 	Media                                          []string `json:",omitempty"`
+}
+
+// OriginalReply builds the transport action from a verified task origin. The
+// caller supplies only the current actor and message, never routing fields.
+func (o Origin) OriginalReply(taskID, actor, body string) Action {
+	o.Principal = actor
+	a := Action{OriginalTaskID: taskID, Origin: o, Operation: "reply", Kind: o.TargetKind, Target: o.Conversation, Thread: o.Parent, Body: body}
+	if o.Provider == "email" {
+		a.Subject = o.EmailSubject
+	}
+	// X addresses one-to-one DMs by recipient, without a parent post ID.
+	if o.Provider == "x" && o.TargetKind == "user" {
+		a.Operation, a.Target, a.Thread = "send", o.Sender, ""
+	}
+	return a
+}
+
+// IsOriginalReply distinguishes an explicit send_message reply from a
+// completion response. A task reference alone never authorizes delivery.
+func (a Action) IsOriginalReply() bool {
+	return a.OriginalTaskID != "" && (a.Operation == "reply" ||
+		a.Origin.Provider == "x" && a.Operation == "send" && a.Kind == "user")
 }
 
 // For Discord thread replies the conversation is the thread and Parent is
@@ -78,9 +117,87 @@ type Result struct {
 	MediaUploadFailed bool   `json:",omitempty"`
 	PendingFollow     bool   `json:",omitempty"`
 	Blocked           bool   // Confirmed rejection before a provider write.
+	RejectedBy        string `json:",omitempty"` // Explicit provider refusal. Separate from retry eligibility.
 	Data              []byte // Typed JSON response from a managed request.
 	MessageID         string
-	RetryAfter        time.Duration // Provider delay for confirmed retryable failures.
+	RetryAfter        time.Duration // Also used for rate-limit warnings after partial delivery.
+	// Count confirmed parts even on an uncertain response. Only a confirmed
+	// throttle permits resuming at NextPart.
+	NextPart, TotalParts int `json:"-"`
+}
+
+// CanRetryDelivery is for the durable queue only. A partially delivered message
+// can resume at NextPart, but is never safe to retry from the beginning.
+func (r Result) CanRetryDelivery() bool {
+	return !r.OK && !r.Blocked && r.MessageID == "" && (r.SafeToRetry || r.NextPart > 0 && r.RetryAfter > 0)
+}
+
+func (r Result) Progress() DeliveryProgress {
+	return DeliveryProgress{NextPart: r.NextPart, TotalParts: r.TotalParts}
+}
+
+// RejectionMessage uses local labels only. Provider errors can contain private details.
+func (r Result) RejectionMessage() string {
+	var name string
+	switch r.RejectedBy {
+	case "email":
+		return "Email rejected by the mail server."
+	case "x":
+		name = "X"
+	case "slack":
+		name = "Slack"
+	case "discord":
+		name = "Discord"
+	case "telegram":
+		name = "Telegram"
+	default:
+		return ""
+	}
+	if r.NextPart > 0 {
+		return fmt.Sprintf("%s delivered. Part %d was rejected by %s. Check the destination before resending.", r.Progress().confirmedCount(), r.NextPart+1, name)
+	}
+	return "Message rejected by " + name + "."
+}
+
+func (p DeliveryProgress) confirmedCount() string {
+	confirmed, total := p.NextPart, p.TotalParts
+	count := fmt.Sprintf("%d parts", confirmed)
+	if total > 0 {
+		count = fmt.Sprintf("%d of %d parts", confirmed, total)
+	} else if confirmed == 1 {
+		count = "1 part"
+	}
+	return count
+}
+
+// Report describes a multipart delivery without implying an uncertain part is safe to resend.
+func (p DeliveryProgress) Report(state string, limited bool) string {
+	confirmed, total := p.NextPart, p.TotalParts
+	if state == "sent" {
+		if total == 0 {
+			return "All parts delivered."
+		}
+		return fmt.Sprintf("%d of %d parts delivered.", total, total)
+	}
+	count := p.confirmedCount()
+	switch state {
+	case "retry":
+		if limited {
+			return count + " delivered. Rate limited. Queued to resume automatically."
+		}
+		return count + " delivered. Queued to resume automatically."
+	case "blocked":
+		return count + " delivered. Further delivery was blocked. Check the destination before resending."
+	case "expired":
+		return count + " delivered. Approval expired. Check the destination before resending."
+	case "exhausted":
+		return count + " delivered. Retry limit reached. Check the destination before resending."
+	default:
+		if limited {
+			return count + " delivered. Rate limited. Could not queue the rest. Check the destination before resending."
+		}
+		return fmt.Sprintf("%s confirmed. Delivery of part %d is uncertain. Check the destination before resending.", count, confirmed+1)
+	}
 }
 
 // ThreadReport keeps confirmed progress visible even when a later response is lost.

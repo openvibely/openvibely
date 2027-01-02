@@ -50,7 +50,7 @@ func (s *TelegramService) NewInstallation(ctx context.Context, settings persiste
 	safe := telegramHTTPClient{client: client, token: token, managed: true}
 	bot, err := tgbotapi.NewBotAPIWithClient(token, tgbotapi.APIEndpoint, telegramPollClient{client: safe, ctx: ctx})
 	if err != nil {
-		return nil, telegramInstallationError(err)
+		return nil, telegramInstallationError(ctx, err)
 	}
 	if !bot.Self.IsBot || bot.Self.ID <= 0 || !strings.HasPrefix(token, strconv.FormatInt(bot.Self.ID, 10)+":") {
 		return nil, channel.ErrAuthentication
@@ -82,6 +82,7 @@ func (s *TelegramService) VerifyInstallation(ctx context.Context) (string, strin
 	if s.installation == nil || s.bot == nil {
 		return "", "", channel.ErrUnavailable
 	}
+	channel.CaptureProfile(ctx, s.bot.Self.UserName, "")
 	return "telegram", strconv.FormatInt(s.bot.Self.ID, 10), nil
 }
 
@@ -119,17 +120,17 @@ func (s *TelegramService) LastTelegramPoll() time.Time {
 	return s.installation.lastPoll
 }
 
-func telegramInstallationError(err error) error {
+func telegramInstallationError(ctx context.Context, err error) error {
 	var api *tgbotapi.Error
 	if errors.As(err, &api) {
 		switch api.Code {
 		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
 			return channel.ErrAuthentication
 		case http.StatusTooManyRequests:
-			return channel.RetryAfter{Delay: time.Duration(api.RetryAfter) * time.Second}
+			return botRequestRetryAfter(ctx, time.Duration(api.RetryAfter)*time.Second)
 		}
 	}
-	return channel.ErrUnavailable
+	return botLookupError(err)
 }
 
 func (s *TelegramService) telegramBotWithContext(ctx context.Context) *tgbotapi.BotAPI {
@@ -179,7 +180,7 @@ func (s *TelegramService) pollTelegramUpdates(ctx context.Context, offset int) e
 	for ctx.Err() == nil {
 		res, err := bot.MakeRequest("getUpdates", tgbotapi.Params{"offset": strconv.Itoa(offset), "timeout": "30", "allowed_updates": `["message"]`})
 		if err != nil {
-			return telegramInstallationError(err)
+			return telegramInstallationError(ctx, err)
 		}
 		var updates []telegramNativeUpdate
 		if json.Unmarshal(res.Result, &updates) != nil {
@@ -309,7 +310,7 @@ func (s *TelegramService) ValidateMember(ctx context.Context, field, id string) 
 	bot := s.telegramBotWithContext(ctx)
 	res, err := bot.MakeRequest("getChat", tgbotapi.Params{"chat_id": chat})
 	if err != nil {
-		return channel.ErrUnavailable
+		return botLookupError(err)
 	}
 	var info struct {
 		tgbotapi.Chat
@@ -319,6 +320,7 @@ func (s *TelegramService) ValidateMember(ctx context.Context, field, id string) 
 		return channel.ErrUnavailable
 	}
 	if info.Type == "private" && chatID > 0 {
+		channel.CaptureProfile(ctx, info.UserName, strings.TrimSpace(info.FirstName+" "+info.LastName))
 		return nil
 	}
 	if chatID > 0 || (info.Type != "group" && info.Type != "supergroup" && !(field == "outbound.chat" && info.Type == "channel")) || hasTopic && !info.Forum {
@@ -326,10 +328,11 @@ func (s *TelegramService) ValidateMember(ctx context.Context, field, id string) 
 	}
 	member, err := bot.GetChatMember(tgbotapi.GetChatMemberConfig{ChatConfigWithUser: tgbotapi.ChatConfigWithUser{ChatID: chatID, UserID: bot.Self.ID}})
 	if err != nil || member.User == nil || member.User.ID != bot.Self.ID {
-		return channel.ErrUnavailable
+		return botLookupError(err)
 	}
 	switch member.Status {
 	case "member", "administrator", "creator":
+		channel.CaptureProfile(ctx, "", info.Title)
 		return nil
 	}
 	return channel.ErrUnavailable
@@ -344,7 +347,7 @@ func (s *TelegramService) DeliverInstallation(ctx context.Context, a channel.Act
 	switch a.Operation {
 	case "send":
 	case "reply", "ack":
-		if a.Target != o.Conversation || a.Thread != o.Parent || a.Operation == "reply" && !s.IsSendResponsesEnabled(ctx) {
+		if a.Target != o.Conversation || a.Thread != o.Parent || a.Operation == "reply" && !a.IsOriginalReply() && !s.IsSendResponsesEnabled(ctx) {
 			return channel.ErrUnavailable
 		}
 	default:
@@ -356,30 +359,34 @@ func (s *TelegramService) DeliverInstallation(ctx context.Context, a channel.Act
 	}
 	// Bind cancellation to this delivery only, even when the poller is active.
 	sender := &TelegramService{bot: s.telegramBotWithContext(ctx), settingsRepo: s.settingsRepo}
-	sent, err := sender.sendRichMessageToTarget(ctx, chatID, thread, a.Body)
-	if sent {
-		return nil
+	// A resumed message already used the chunked fallback. Trying rich delivery
+	// again would send the entire original message, including accepted parts.
+	if a.Progress.NextPart == 0 {
+		var sent bool
+		sent, err = sender.sendRichMessageToTarget(ctx, chatID, thread, a.Body)
+		if sent {
+			return nil
+		}
 	}
+	var accepted, total int
 	if err == nil || isTelegramRichFallbackError(err) {
-		err = sender.sendLegacyMessage(ctx, chatID, thread, a.Body)
+		accepted, total, err = sender.sendLegacyChunks(ctx, chatID, thread, a.Body, a.Progress.NextPart)
 		if err == nil {
 			return nil
 		}
-		if len(splitMessage(a.Body, maxMessageLength)) > 1 {
-			// A previous chunk may have reached the chat. Never replay the whole message.
-			return errors.New("telegram delivery unconfirmed")
-		}
 	}
 	var api *tgbotapi.Error
+	status := 0
 	if errors.As(err, &api) {
-		if api.Code == http.StatusTooManyRequests {
-			return telegramInstallationError(err)
-		}
-		if api.Code >= 400 && api.Code < 500 {
-			return channel.ErrUnavailable
-		}
+		status = api.Code
 	}
-	return errors.New("telegram delivery unconfirmed")
+	if retry, ok := telegramInstallationError(ctx, err).(channel.RetryAfter); ok {
+		if accepted > 0 {
+			return partialBotDelivery{nextPart: accepted, totalParts: total, delay: retry.Delay}
+		}
+		return retry
+	}
+	return chunkedPostFailure(status, accepted, total)
 }
 
 func (s *TelegramService) installationCommand(ctx context.Context, command string) bool {
@@ -415,13 +422,22 @@ func (s *TelegramService) installationCommand(ctx context.Context, command strin
 	return false
 }
 
-// A temporary private draft cannot be mistaken for a completed delivery.
-// Keep the actual response in the durable queue, including after a restart.
-func (r *ChannelMessageRouter) previewTelegram(ctx context.Context, o channel.Origin, exec string) {
+// Drafts leave OpenVibely before the durable reply is authorized. Check
+// participants and the bot's current reply policy on every streamed update.
+func (r *ChannelMessageRouter) canPreviewTelegram(ctx context.Context, exec string, o channel.Origin, text string) bool {
 	db, ok := r.connections.(interface {
 		AllowBotDraft(context.Context, channel.Action) error
 	})
-	if !ok || r.manager == nil {
+	if !ok || r.steeringInputs != nil && CheckSteeringParticipants(ctx, r.steeringInputs, exec) != nil {
+		return false
+	}
+	return db.AllowBotDraft(ctx, channel.Action{Origin: o, ExecutionID: exec, Operation: "reply", Kind: "chat", Target: o.Conversation, Body: text}) == nil
+}
+
+// A temporary private draft cannot be mistaken for a completed delivery.
+// Keep the actual response in the durable queue, including after a restart.
+func (r *ChannelMessageRouter) previewTelegram(ctx context.Context, o channel.Origin, exec string) {
+	if r.manager == nil {
 		return
 	}
 	chat, err := strconv.ParseInt(o.Conversation, 10, 64)
@@ -444,7 +460,7 @@ func (r *ChannelMessageRouter) previewTelegram(ctx context.Context, o channel.Or
 		stream, stop := context.WithCancel(ctx)
 		defer stop()
 		s.streamTelegramExecutionOutput(stream, exec, nil, func(text string, terminal bool) bool {
-			if terminal || db.AllowBotDraft(stream, channel.Action{Origin: o, Operation: "reply", Kind: "chat", Target: o.Conversation, Body: text}) != nil {
+			if terminal || !r.canPreviewTelegram(stream, exec, o, text) {
 				stop()
 				return false
 			}

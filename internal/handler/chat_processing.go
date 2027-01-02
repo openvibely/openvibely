@@ -28,6 +28,7 @@ import (
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/internal/util"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
+	"github.com/openvibely/openvibely/pkg/channelcontext"
 )
 
 const (
@@ -836,6 +837,9 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 	if params.IsTaskFollowup && supportsRuntimeTools && h.computerSvc != nil && params.ChatMode != models.ChatModePlan {
 		ctx = llmcontracts.WithRuntimeTools(ctx, llmcontracts.CompositeRuntimeTools(llmcontracts.RuntimeToolsFromContext(ctx), h.computerSvc.RuntimeTools(llmcontracts.WithArtifactExecutionID(ctx, params.ExecID), params.ProjectID, params.TaskID)))
 	}
+	if tools := llmcontracts.RuntimeToolsFromContext(ctx); tools != nil {
+		ctx = llmcontracts.WithRuntimeTools(ctx, service.GuardSteeredTools(tools, h.threadInputRepo, params.ExecID))
+	}
 	// Lazy-load system context and work dir for task-thread
 	// follow-ups that set DeferHistoryLoad. TaskThreadSend sets this flag so
 	// the HTTP handler can return immediately. History was loaded above before
@@ -1014,6 +1018,7 @@ modelLoop:
 			})
 		}
 		requestCtx = params.withAttachmentContext(requestCtx)
+		requestCtx = channelcontext.With(requestCtx, h.channelMessageRouter.ForWork(params.TaskID, params.ExecID).ChannelContext(requestCtx, params.ProjectID))
 		requestCtx = llmcontracts.WithInitialSteeringCommit(requestCtx, nil)
 		if params.Agent.Provider == models.ProviderOpenAI && pendingSteering.count() > 0 {
 			batch := preparedSteeringBatch{inputs: append([]models.ThreadInput(nil), pendingSteering.inputs...), attachmentFinishes: pendingSteering.attachmentFinishes}
@@ -1041,7 +1046,7 @@ modelLoop:
 		}
 		prompt := render(params.Message)
 		if params.IsTaskFollowup {
-			requestCtx, err = h.llmSvc.WithTaskMailbox(requestCtx, params.TaskID)
+			requestCtx, err = h.llmSvc.WithTaskMailbox(requestCtx, params.TaskID, params.ExecID)
 			if err != nil {
 				break modelLoop
 			}
@@ -1682,6 +1687,7 @@ func (h *Handler) publishTaskInputQueued(input models.ThreadInput) {
 			ExecID:         input.RunExecutionID,
 			Message:        input.Content,
 			PendingInputID: input.ID,
+			InputAuthorID:  input.AuthorUserID,
 			HasAttachments: input.AttachmentSessionID != "",
 		})
 	}
@@ -1992,6 +1998,19 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 	h.startQueuedChatInput(ctx, *queued)
 }
 
+func (h *Handler) rejectUnauthorizedQueuedChat(ctx context.Context, input models.ThreadInput, cause error) error {
+	// Project access is checked before the claim, channel access inside it.
+	// Only a confirmed denial should discard a pending message.
+	if !deniedRun(cause) || !h.cancelUnstartableQueuedInput(persistence.WithServerMaintenance(ctx), input) {
+		return cause
+	}
+	if input.ProjectID != models.AllProjectsID {
+		// Restore the next sender independently and recheck that Chat is idle.
+		h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: input.ProjectID}, "")
+	}
+	return cause
+}
+
 func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadInput) error {
 	if h.projectAccessSvc != nil {
 		// Verify the queued sender before loading history or any provider context.
@@ -2010,14 +2029,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 			err = h.projectAccessSvc.ChatResourceAllowed(restored, "input", input.ID)
 		}
 		if err != nil {
-			if deniedRun(err) && h.cancelUnstartableQueuedInput(persistence.WithServerMaintenance(ctx), input) {
-				// Shared chats can have a different sender next. Let the dispatcher
-				// restore that sender and recheck whether the chat is still idle.
-				if input.ProjectID != models.AllProjectsID {
-					h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: input.ProjectID}, "")
-				}
-			}
-			return err
+			return h.rejectUnauthorizedQueuedChat(ctx, input, err)
 		}
 		ctx = restored
 	}
@@ -2105,7 +2117,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 		if err != persistence.ErrInputNotPending {
 			applog.Infof("[handler] startQueuedChatInput input=%s claim error: %v", input.ID, err)
 		}
-		return err
+		return h.rejectUnauthorizedQueuedChat(ctx, input, err)
 	}
 
 	input.Content = exec.PromptSent
@@ -2538,7 +2550,10 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 		}
 		restored, err := h.followupUserContext(scoped, userID)
 		if err == nil {
-			err = h.requireFollowupAccess(restored, streamingResponseParams{TaskID: input.TaskID, ProjectID: input.ProjectID})
+			err = h.requireFollowupAccess(restored, streamingResponseParams{
+				TaskID: input.TaskID, ProjectID: input.ProjectID, IsTaskFollowup: true, queueScopeInputID: input.ID,
+				InputOrigin: string(input.Source), InputOriginAgent: input.OriginAgent, RetrySourceExecutionID: input.RetrySourceExecutionID,
+			})
 		}
 		if err != nil {
 			return h.rejectUnauthorizedQueuedFollowup(ctx, input, err)
@@ -2614,7 +2629,8 @@ func (h *Handler) startQueuedTaskThreadInput(ctx context.Context, input models.T
 			if err != persistence.ErrInputNotPending {
 				applog.Infof("[handler] startQueuedTaskThreadInput input=%s claim error: %v", input.ID, err)
 			}
-			return err
+			// The claim rechecks channel access inside its transaction.
+			return h.rejectUnauthorizedQueuedFollowup(ctx, input, err)
 		}
 		break
 	}
@@ -3035,6 +3051,9 @@ func (h *Handler) sendChannelResponse(ctx context.Context, task *models.Task, re
 		return
 	}
 	if h.channelMessageRouter.ForWork(task.ID, execution...).HandleReply(ctx, task, reply, output, errMsg) {
+		return
+	}
+	if task.Category != models.CategoryChat && reply.Source == "" {
 		return
 	}
 	if reply.Source == models.TaskOriginTelegram && task.Category != models.CategoryChat && reply.TelegramChatID != 0 {
@@ -4803,6 +4822,7 @@ func (h *Handler) enqueueTaskMessage(ctx context.Context, taskID, message, origi
 			TaskName:       task.Title,
 			ExecID:         queued.RunExecutionID,
 			PendingInputID: queued.ID,
+			InputAuthorID:  queued.AuthorUserID,
 			Message:        message,
 		})
 		if originAgent == "goal" {

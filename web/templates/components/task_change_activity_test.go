@@ -36,22 +36,8 @@ func TestTaskChangeActivity_PreservesComposerHeightCSS(t *testing.T) {
 	}
 }
 
-func TestBrowserTaskChangeActivity_DoesNotExpandComposerHeight(t *testing.T) {
-	if os.Getenv("OPENVIBELY_SKIP_BROWSER_TESTS") == "1" {
-		t.Skip("browser tests run in an isolated CI step")
-	}
-	chrome := "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-	if _, err := os.Stat(chrome); err != nil {
-		for _, candidate := range []string{"google-chrome", "chromium", "chromium-browser"} {
-			if resolved, lookupErr := exec.LookPath(candidate); lookupErr == nil {
-				chrome = resolved
-				break
-			}
-		}
-		if _, err := os.Stat(chrome); err != nil {
-			t.Skip("Chrome or Chromium is required for composer height layout validation")
-		}
-	}
+func TestBrowserComponent_TaskChangeActivity_DoesNotExpandComposerHeight(t *testing.T) {
+	chrome := testChromePath(t)
 
 	var baseHTML bytes.Buffer
 	if err := layout.Base("Task composer height fixture", nil, "").Render(context.Background(), &baseHTML); err != nil {

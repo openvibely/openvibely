@@ -72,6 +72,7 @@ func (s *DiscordService) VerifyInstallation(ctx context.Context) (string, string
 	if s.httpClient != nil {
 		sess.Client = s.httpClient
 	}
+	sess.Client = managedBotClient(sess.Client)
 	sess.ShouldReconnectOnError = false
 	sess.ShouldRetryOnRateLimit = false
 	sess.MaxRestRetries = 0
@@ -96,6 +97,7 @@ func (s *DiscordService) VerifyInstallation(ctx context.Context) (string, string
 		return "", "", channel.ErrConflict
 	}
 	s.session = sess
+	channel.CaptureProfile(ctx, user.Username, "")
 	s.installation.account = user.ID
 	return "discord", user.ID, nil
 }
@@ -103,9 +105,9 @@ func (s *DiscordService) VerifyInstallation(ctx context.Context) (string, string
 func discordReadError(err error) error {
 	var limit *discordgo.RateLimitError
 	if errors.As(err, &limit) && limit.RateLimit != nil && limit.TooManyRequests != nil {
-		return channel.RetryAfter{Delay: limit.RetryAfter}
+		return botRetryAfter(limit.RetryAfter)
 	}
-	return channel.ErrUnavailable
+	return botLookupError(err)
 }
 
 // Only definitive provider denials should consume a receipt. A failed
@@ -115,13 +117,20 @@ func discordLookupError(err error) error {
 		return channel.ErrUnavailable
 	}
 	var rest *discordgo.RESTError
-	if errors.As(err, &rest) && rest.Response != nil && (rest.Response.StatusCode == http.StatusForbidden || rest.Response.StatusCode == http.StatusNotFound) {
-		return channel.ErrUnavailable
+	if errors.As(err, &rest) && rest.Response != nil {
+		switch rest.Response.StatusCode {
+		case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound:
+			return channel.ErrUnavailable
+		case http.StatusUnauthorized:
+			// Block sends until reconnect without discarding pending intake.
+			return channel.ErrAuthentication
+		}
 	}
 	if delay := discordReadError(err); delay != channel.ErrUnavailable {
 		return delay
 	}
-	return errors.New("Discord lookup failed")
+	// No message was sent. Use the queue default delay for transport errors.
+	return channel.RetryAfter{}
 }
 
 func (s *DiscordService) recordDiscordDenial(ctx context.Context, id string) {
@@ -290,6 +299,7 @@ func discordGuildMember(ctx context.Context, sess *discordgo.Session, guild, use
 	if err != nil || json.Unmarshal(raw, &m) != nil || m.User == nil || m.User.ID != user || m.User.Bot || m.Pending || m.GuildID != "" && m.GuildID != guild {
 		return discordLookupError(err)
 	}
+	channel.CaptureProfile(ctx, m.User.Username, m.User.GlobalName)
 	return nil
 }
 
@@ -309,6 +319,7 @@ func (s *DiscordService) ValidateMember(ctx context.Context, field, id string) e
 		if !discordGuildChannel(ch) {
 			return channel.ErrUnavailable
 		}
+		channel.CaptureProfile(ctx, "", ch.Name)
 		return nil
 	case "inbound.sender", "inbound.user", "outbound.user":
 		after := ""
@@ -402,7 +413,7 @@ func (s *DiscordService) discordDestination(ctx context.Context, sess *discordgo
 		}
 	}
 	if a.Operation == "reply" || a.Operation == "ack" {
-		if !s.IsSendResponsesEnabled(ctx) || o.Sender == "" || a.Kind != o.TargetKind || a.Target != o.Conversation || a.Thread != o.Parent || o.Parent != "" && !discordID(o.Parent) {
+		if !a.IsOriginalReply() && !s.IsSendResponsesEnabled(ctx) || o.Sender == "" || a.Kind != o.TargetKind || a.Target != o.Conversation || a.Thread != o.Parent || o.Parent != "" && !discordID(o.Parent) {
 			return "", "", channel.ErrUnavailable
 		}
 		return o.Conversation, o.Parent, nil
@@ -416,7 +427,10 @@ func (s *DiscordService) discordDestination(ctx context.Context, sess *discordgo
 			return a.Target, "", s.ValidateMember(ctx, "outbound.channel", a.Target)
 		}
 		parent, err := s.DiscordThreadParent(ctx, a.Thread)
-		if err != nil || parent != a.Target {
+		if err != nil {
+			return "", "", err
+		}
+		if parent != a.Target {
 			return "", "", channel.ErrUnavailable
 		}
 		return a.Thread, "", nil
@@ -433,6 +447,9 @@ func (s *DiscordService) discordDestination(ctx context.Context, sess *discordgo
 			ch, err = discordChannel(ctx, sess, a.DiscordConversation)
 		} else {
 			ch, err = sess.UserChannelCreate(a.Target, discordgo.WithContext(ctx))
+		}
+		if a.DiscordConversation != "" && err != nil {
+			return "", "", err
 		}
 		if err != nil || !discordDMMatches(ch, a.Target) {
 			return "", "", discordReadError(err)
@@ -455,12 +472,18 @@ func (s *DiscordService) DeliverInstallation(ctx context.Context, a channel.Acti
 		}
 		return channel.ErrUnavailable
 	}
-	for i, chunk := range splitDiscordMessage(a.Body) {
+	chunks := splitDiscordMessage(a.Body)
+	start := a.Progress.NextPart
+	if start < 0 || start >= len(chunks) {
+		return channel.ErrUnavailable
+	}
+	for i := start; i < len(chunks); i++ {
+		chunk := chunks[i]
 		if ctx.Err() != nil || s.discordSession() != sess {
 			if i == 0 {
 				return channel.ErrUnavailable
 			}
-			return errors.New("Discord delivery interrupted")
+			return partialBotDelivery{nextPart: i, totalParts: len(chunks)}
 		}
 		var sent *discordgo.Message
 		if reply != "" {
@@ -469,15 +492,18 @@ func (s *DiscordService) DeliverInstallation(ctx context.Context, a channel.Acti
 			sent, err = sess.ChannelMessageSend(dest, chunk, discordgo.WithContext(ctx))
 		}
 		if err != nil || sent == nil || !discordID(sent.ID) {
-			if i == 0 && err != nil {
-				var rejection *discordgo.RESTError
-				var limit *discordgo.RateLimitError
-				if errors.As(err, &limit) || errors.As(err, &rejection) && rejection.Response != nil && rejection.Response.StatusCode >= 400 && rejection.Response.StatusCode < 500 {
-					return discordReadError(err)
+			if retry, ok := discordReadError(err).(channel.RetryAfter); ok {
+				if i > 0 {
+					return partialBotDelivery{nextPart: i, totalParts: len(chunks), delay: retry.Delay}
 				}
+				return retry
 			}
-			// A timeout can follow a successful POST. Never replay partial messages.
-			return errors.New("Discord delivery uncertain")
+			var rejection *discordgo.RESTError
+			status := 0
+			if errors.As(err, &rejection) && rejection.Response != nil {
+				status = rejection.Response.StatusCode
+			}
+			return chunkedPostFailure(status, i, len(chunks))
 		}
 	}
 	return nil

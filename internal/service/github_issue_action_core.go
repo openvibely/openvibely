@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -44,9 +45,10 @@ type GitHubIssueActionProvider interface {
 }
 
 type GitHubIssueAuthorizationStore interface {
-	ListAuthorizedInboxAssignees(ctx context.Context) ([]models.GitHubAuthorizedActor, error)
+	ListAuthorizedInboxAssignees(ctx context.Context, projectID string) ([]models.GitHubAuthorizedActor, error)
 	GetEnabledProjectInbox(ctx context.Context, projectID string) (*models.GitHubProjectInbox, error)
-	IsActorAuthorized(ctx context.Context, githubLogin string) (bool, error)
+	ResolveInboxAssignee(ctx context.Context, projectID, githubLogin string) (userID int64, host string, allowed bool, err error)
+	IsProjectActorAuthorized(ctx context.Context, projectID, githubLogin string) (bool, error)
 }
 
 type GitHubIssueActionDecoder func(input json.RawMessage, dst any) error
@@ -105,7 +107,7 @@ func (c *GitHubIssueActionCore) ExecuteGetProjectInbox(ctx context.Context, _ js
 	if c.auth == nil {
 		return "", fmt.Errorf("github auth repository unavailable")
 	}
-	actors, err := c.auth.ListAuthorizedInboxAssignees(ctx)
+	actors, err := c.auth.ListAuthorizedInboxAssignees(ctx, c.projectID)
 	if err != nil {
 		return "", err
 	}
@@ -134,7 +136,7 @@ func (c *GitHubIssueActionCore) ExecuteIsActorAuthorized(ctx context.Context, in
 	if login == "" {
 		return "", fmt.Errorf("github_login is required")
 	}
-	authorized, err := c.auth.IsActorAuthorized(ctx, login)
+	authorized, err := c.auth.IsProjectActorAuthorized(ctx, c.projectID, login)
 	if err != nil {
 		return "", err
 	}
@@ -199,23 +201,12 @@ func (c *GitHubIssueActionCore) ExecuteListAssignedIssues(ctx context.Context, i
 	if err != nil {
 		return "", err
 	}
-	assignee := strings.TrimSpace(req.Assignee)
-	if assignee == "" {
-		return "", fmt.Errorf("assignee is required")
-	}
-	if err := c.requireAuthorizedAssignee(ctx, assignee); err != nil {
-		return "", err
-	}
-	repo, err := c.resolve(ctx, req.RepoURL)
-	if err != nil {
-		return "", err
-	}
-	issues, err := c.provider.ListAssignedIssues(ctx, repo, assignee)
+	_, issues, err := c.listAssignedIssues(ctx, req)
 	if err != nil {
 		return "", err
 	}
 	summaries, nextOffset := compactAssignedGitHubIssues(issues, limit, offset)
-	return githubIssueJSON(map[string]any{"ok": true, "assignee": persistence.NormalizeGitHubLogin(assignee), "issues": summaries, "returned": len(summaries), "total": len(issues), "offset": offset, "next_offset": nextOffset, "truncated": nextOffset > 0})
+	return githubIssueJSON(map[string]any{"ok": true, "assignee": persistence.NormalizeGitHubLogin(req.Assignee), "issues": summaries, "returned": len(summaries), "total": len(issues), "offset": offset, "next_offset": nextOffset, "truncated": nextOffset > 0})
 }
 
 func assignedIssueListPage(req GitHubIssueActionRequest) (int, int, error) {
@@ -326,18 +317,7 @@ func (c *GitHubIssueActionCore) ExecuteListAssignedIssuesWithPRs(ctx context.Con
 	if err != nil {
 		return "", err
 	}
-	assignee := strings.TrimSpace(req.Assignee)
-	if assignee == "" {
-		return "", fmt.Errorf("assignee is required")
-	}
-	if err := c.requireAuthorizedAssignee(ctx, assignee); err != nil {
-		return "", err
-	}
-	repo, err := c.resolve(ctx, req.RepoURL)
-	if err != nil {
-		return "", err
-	}
-	items, err := c.provider.ListAssignedIssuesWithPullRequests(ctx, repo, assignee)
+	_, items, err := c.listAssignedIssuesWithPRs(ctx, req)
 	if err != nil {
 		return "", err
 	}
@@ -349,18 +329,60 @@ func (c *GitHubIssueActionCore) ExecuteListAssignedIssuesWithPRs(ctx context.Con
 	})
 }
 
-func (c *GitHubIssueActionCore) requireAuthorizedAssignee(ctx context.Context, assignee string) error {
-	if c.auth == nil {
-		return fmt.Errorf("github auth repository unavailable")
+func (c *GitHubIssueActionCore) assignedRepo(ctx context.Context, req GitHubIssueActionRequest) (*GitHubRepoRef, string, int64, error) {
+	login := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(req.Assignee), "@"))
+	if login == "" {
+		return nil, "", 0, fmt.Errorf("assignee is required")
 	}
-	authorized, err := c.auth.IsActorAuthorized(ctx, assignee)
+	if c.auth == nil {
+		return nil, "", 0, fmt.Errorf("github auth repository unavailable")
+	}
+	id, host, authorized, err := c.auth.ResolveInboxAssignee(ctx, c.projectID, login)
 	if err != nil {
-		return err
+		return nil, "", 0, err
 	}
 	if !authorized {
-		return fmt.Errorf("GitHub assignee %s is not authorized", persistence.NormalizeGitHubLogin(assignee))
+		return nil, "", 0, fmt.Errorf("GitHub assignee %s is not authorized", persistence.NormalizeGitHubLogin(login))
 	}
-	return nil
+	repo, err := c.resolve(ctx, req.RepoURL)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if host != "" {
+		repoHost, err := githubRepositoryWebHost(repo)
+		if err != nil || !strings.EqualFold(host, repoHost) {
+			return nil, "", 0, fmt.Errorf("GitHub assignee %s is not authorized for this server", login)
+		}
+	}
+	return repo, login, id, nil
+}
+
+// GitHub filters by login. A saved ID must match that same assignee before
+// pagination or recording any issue as eligible for task creation.
+func (c *GitHubIssueActionCore) listAssignedIssues(ctx context.Context, req GitHubIssueActionRequest) (*GitHubRepoRef, []GitHubIssue, error) {
+	repo, login, id, err := c.assignedRepo(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	issues, err := c.provider.ListAssignedIssues(ctx, repo, login)
+	if id > 0 {
+		login = strings.ToLower(login)
+		issues = slices.DeleteFunc(issues, func(issue GitHubIssue) bool { return issue.assigneeIDs[login] != id })
+	}
+	return repo, issues, err
+}
+
+func (c *GitHubIssueActionCore) listAssignedIssuesWithPRs(ctx context.Context, req GitHubIssueActionRequest) (*GitHubRepoRef, []GitHubIssueWithPullRequest, error) {
+	repo, login, id, err := c.assignedRepo(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	items, err := c.provider.ListAssignedIssuesWithPullRequests(ctx, repo, login)
+	if id > 0 {
+		login = strings.ToLower(login)
+		items = slices.DeleteFunc(items, func(item GitHubIssueWithPullRequest) bool { return item.Issue.assigneeIDs[login] != id })
+	}
+	return repo, items, err
 }
 
 func (c *GitHubIssueActionCore) ExecuteCommentOnIssue(ctx context.Context, input json.RawMessage) (string, error) {

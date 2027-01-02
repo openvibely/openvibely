@@ -27,20 +27,8 @@ func (r *ThreadInputRepo) CommitLocalSteering(ctx context.Context, commit persis
 			return err
 		}
 		for _, id := range ids {
-			if err := requireInputProvenance(ctx, tx, id); err != nil {
+			if err := r.authorizeSteeringInput(ctx, tx, execID, id); err != nil {
 				return err
-			}
-			var userID, projectID string
-			if err := tx.QueryRowContext(ctx, `SELECT author_user_id,project_id FROM thread_inputs WHERE id=? AND run_execution_id=? AND input_mode='steering'`, id, execID).Scan(&userID, &projectID); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return fmt.Errorf("consume steering %s: %w", id, persistence.ErrInputNotPending)
-				}
-				return err
-			}
-			if userID != "" {
-				if err := authorizeSteeringSender(ctx, tx, execID, userID, projectID); err != nil {
-					return err
-				}
 			}
 			res, err := tx.ExecContext(ctx, `UPDATE thread_inputs SET input_status = 'applied', applied_at = COALESCE(applied_at, datetime('now')), updated_at = datetime('now') WHERE id = ? AND run_execution_id = ? AND edit_hold = 0 AND input_status IN ('pending', 'applied') AND input_mode = 'steering'`, id, execID)
 			if err != nil {
@@ -48,6 +36,9 @@ func (r *ThreadInputRepo) CommitLocalSteering(ctx context.Context, commit persis
 			}
 			n, err := res.RowsAffected()
 			if err != nil {
+				return err
+			}
+			if err := recordSteeringInput(ctx, tx, execID, id); err != nil {
 				return err
 			}
 			if err := copyDiscordConsumedInput(ctx, tx, id, execID); err != nil {
@@ -64,11 +55,13 @@ func (r *ThreadInputRepo) CommitLocalSteering(ctx context.Context, commit persis
 	})
 }
 
-// Steering may change a privileged run, so use the actual execution task's
-// required role rather than the editor floor for ordinary project messages.
-func authorizeSteeringSender(ctx context.Context, tx sqlExecutor, executionID, userID, inputProjectID string) error {
-	var taskID, dispatchID string
-	if err := tx.QueryRowContext(ctx, `SELECT task_id,COALESCE(dispatch_id,'') FROM executions WHERE id=?`, executionID).Scan(&taskID, &dispatchID); err != nil {
+// Steering changes a running execution without changing its principal. Keep the
+// management check for another user's webhook or automation run.
+func authorizeSteeringSender(ctx context.Context, tx sqlExecutor, executionID, userID, inputProjectID string, settings steeringReplies) error {
+	var taskID, dispatchID, origin, executor string
+	if err := tx.QueryRowContext(ctx, `SELECT e.task_id,COALESCE(e.dispatch_id,''),t.created_via,COALESCE(r.user_id,'')
+		FROM executions e JOIN tasks t ON t.id=e.task_id LEFT JOIN execution_run_identities r ON r.execution_id=e.id
+		WHERE e.id=?`, executionID).Scan(&taskID, &dispatchID, &origin, &executor); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return persistence.ErrProjectDenied
 		}
@@ -78,12 +71,25 @@ func authorizeSteeringSender(ctx context.Context, tx sqlExecutor, executionID, u
 	if err != nil {
 		return err
 	}
-	if projectID != inputProjectID {
+	if projectID != inputProjectID || executor == "" {
 		return persistence.ErrProjectDenied
 	}
+	if executor != userID && (dispatchID != "" || origin == models.TaskOriginWebhook || persistence.IsAutomationTaskCreatedVia(origin)) {
+		role, err := projectRole(ctx, tx, userID, projectID)
+		if err != nil {
+			return err
+		}
+		if role != "maintainer" && role != "owner" {
+			return persistence.ErrProjectDenied
+		}
+	}
+	if executor != userID {
+		if err := checkSteeringPrivileges(ctx, tx, executionID, taskID, projectID, origin, executor, userID, settings); err != nil {
+			return err
+		}
+	}
 	if dispatchID != "" {
-		// Shared tasks do not have a compiler origin. Their invocation still
-		// requires maintainer access from anyone steering the execution.
+		// Shared tasks must belong to the same project as the invocation.
 		var invocationProject string
 		if err := tx.QueryRowContext(ctx, `SELECT i.project_id FROM automation_dispatch_outbox d JOIN automation_invocations i ON i.id=d.invocation_id WHERE d.id=?`, dispatchID).Scan(&invocationProject); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -92,13 +98,6 @@ func authorizeSteeringSender(ctx context.Context, tx sqlExecutor, executionID, u
 			return err
 		}
 		if invocationProject != projectID {
-			return persistence.ErrProjectDenied
-		}
-		role, err := projectRole(ctx, tx, userID, projectID)
-		if err != nil {
-			return err
-		}
-		if role != "maintainer" && role != "owner" {
 			return persistence.ErrProjectDenied
 		}
 		return requireAutomationExecution(ctx, tx, executionID)
@@ -122,18 +121,19 @@ func (r *ThreadInputRepo) CheckSteeringDelivery(ctx context.Context, executionID
 				return err
 			}
 		}
+		if err := checkSteeringParticipants(ctx, tx, executionID, r.steeringReplies); err != nil {
+			return err
+		}
 		for _, id := range inputIDs {
-			var author, project string
-			if err := tx.QueryRowContext(ctx, `SELECT author_user_id,project_id FROM thread_inputs WHERE id=? AND run_execution_id=? AND input_mode='steering' AND input_status IN ('pending','applied') AND edit_hold=0`, id, executionID).Scan(&author, &project); err != nil {
-				return persistence.ErrProjectDenied
-			}
-			if err := requireInputProvenance(ctx, tx, id); err != nil {
+			var eligible bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE id=? AND run_execution_id=? AND input_mode='steering' AND input_status IN ('pending','applied') AND edit_hold=0)`, id, executionID).Scan(&eligible); err != nil {
 				return err
 			}
-			if author != "" {
-				if err := authorizeSteeringSender(ctx, tx, executionID, author, project); err != nil {
-					return err
-				}
+			if !eligible {
+				return persistence.ErrProjectDenied
+			}
+			if err := r.authorizeSteeringInput(ctx, tx, executionID, id); err != nil {
+				return err
 			}
 		}
 		return nil

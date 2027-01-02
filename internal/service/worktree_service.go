@@ -2497,7 +2497,7 @@ func GetWorktreeDiff(repoDir string, branchName string, targetBranch string) str
 		return ""
 	}
 	limiter := llmgitdiff.NewLimiter()
-	cmd := exec.Command("git", "diff", targetBranch+"..."+branchName)
+	cmd := exec.Command("git", "diff", "--no-color", targetBranch+"..."+branchName)
 	cmd.Dir = repoDir
 	if err := limiter.RunGit(cmd); err != nil {
 		applog.Infof("[worktree] error getting worktree diff repo=%s target=%s branch=%s: %v", repoDir, targetBranch, branchName, err)
@@ -2577,7 +2577,7 @@ func captureWorktreeDiffAgainstTarget(limiter *llmgitdiff.Limiter, worktreePath,
 	if mergeBase == "" {
 		return false
 	}
-	cmd := exec.Command("git", "diff", mergeBase)
+	cmd := exec.Command("git", "diff", "--no-color", mergeBase)
 	cmd.Dir = worktreePath
 	if err := limiter.RunGit(cmd); err != nil {
 		applog.Infof("[worktree] error getting live worktree diff path=%s target=%s: %v", worktreePath, targetBranch, err)
@@ -2700,7 +2700,7 @@ func captureTrackedDiffFile(ctx context.Context, worktreePath string, base strin
 	if len(pathspecs) == 0 {
 		return "", false
 	}
-	args := append([]string{"diff", base, "--"}, pathspecs...)
+	args := append([]string{"diff", "--no-color", base, "--"}, pathspecs...)
 	cmd := diffGitCommand(ctx, args...)
 	cmd.Dir = worktreePath
 	out, err := cmd.CombinedOutput()
@@ -2722,7 +2722,7 @@ func captureCommittedDiffFile(ctx context.Context, repoDir string, revision stri
 	if fileIndex < 0 || fileIndex >= len(targets) {
 		return "", false
 	}
-	args := append([]string{"diff", revision, "--"}, targets[fileIndex].Pathspecs...)
+	args := append([]string{"diff", "--no-color", revision, "--"}, targets[fileIndex].Pathspecs...)
 	cmd := diffGitCommand(ctx, args...)
 	cmd.Dir = repoDir
 	out, err := cmd.CombinedOutput()
@@ -3037,6 +3037,9 @@ func (ws *WorktreeService) ReconcileGoalAutoMerge(ctx context.Context, taskID st
 }
 
 func (ws *WorktreeService) validateAutomaticMerge(ctx context.Context, taskID string, project *models.Project, repoDir string, trigger automaticMergeTrigger, task *models.Task) error {
+	if err := ws.checkGitParticipants(ctx, trigger.executionID); err != nil {
+		return err
+	}
 	fresh, err := ws.taskRepo.GetByID(ctx, taskID)
 	if err != nil || fresh == nil {
 		return fmt.Errorf("%w: task could not be refreshed", ErrMergeEligibilityChanged)

@@ -29,6 +29,8 @@ type slackInstallationFixture struct {
 	posts           chan string
 	socket          string
 	checkScopes     bool
+	authTestError   string
+	limitedPath     string
 	fileLookupError string
 }
 
@@ -40,6 +42,10 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 	team := map[string]string{"a": "T1", "b": "T2", "rotated": "T1"}[token]
 	body := `{"ok":false,"error":"invalid_auth"}`
 	header := http.Header{"Content-Type": {"application/json"}}
+	if req.URL.Path == f.limitedPath {
+		header.Set("Retry-After", "300")
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: header, Body: http.NoBody, Request: req}, nil
+	}
 	switch req.URL.Path {
 	case "/api/oauth.v2.access":
 		body = `{"ok":true,"app_id":"A1","access_token":"rotated","bot_user_id":"U9","team":{"id":"T1","name":"Same"}}`
@@ -53,6 +59,10 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 			body = fmt.Sprintf(`{"ok":true,"url":%q}`, f.socket)
 		}
 	case "/api/auth.test":
+		if f.authTestError != "" {
+			body = fmt.Sprintf(`{"ok":false,"error":%q}`, f.authTestError)
+			break
+		}
 		if f.checkScopes {
 			scopes := "chat:write,channels:history,channels:read"
 			if token == "rotated" {
@@ -61,7 +71,7 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 			header.Set("X-OAuth-Scopes", scopes)
 		}
 		if team != "" {
-			body = fmt.Sprintf(`{"ok":true,"team":"Same","team_id":%q,"user_id":"U9","bot_id":"B9"}`, team)
+			body = fmt.Sprintf(`{"ok":true,"team":"Same","team_id":%q,"user":"helper","user_id":"U9","bot_id":"B9"}`, team)
 		}
 	case "/api/users.info":
 		body = `{"ok":true,"user":{"name":"Sam","id":"U1","team_id":"T1"}}`
@@ -69,9 +79,15 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 			body = `{"ok":false,"error":"missing_scope"}`
 		}
 	case "/api/conversations.info":
-		body = `{"ok":true,"channel":{"id":"C1","context_team_id":"T1","is_member":true}}`
+		body = `{"ok":true,"channel":{"id":"C1","name":"engineering","context_team_id":"T1","is_member":true}}`
+		if req.FormValue("channel") == "D2" {
+			body = `{"ok":true,"channel":{"id":"D2","is_im":true,"user":"U1","context_team_id":"T1"}}`
+		}
 		if req.FormValue("channel") == "C2" {
 			body = `{"ok":false,"error":"missing_scope"}`
+		}
+		if req.FormValue("channel") == "C4" {
+			body = `{"ok":false,"error":"ratelimited"}`
 		}
 	case "/api/conversations.open":
 		body = `{"ok":true,"channel":{"id":"D1","is_im":true,"user":"U1"}}`
@@ -81,6 +97,9 @@ func (f *slackInstallationFixture) RoundTrip(req *http.Request) (*http.Response,
 			return nil, io.ErrUnexpectedEOF
 		}
 		body = `{"ok":true,"channel":"C1","ts":"23.01"}`
+		if text := req.FormValue("text"); text == "not_in_channel" || text == "internal_error" || strings.HasPrefix(text, "restricted_action_") {
+			body = fmt.Sprintf(`{"ok":false,"error":%q}`, text)
+		}
 	case "/api/files.info":
 		if f.fileLookupError != "" {
 			body = fmt.Sprintf(`{"ok":false,"error":%q}`, f.fileLookupError)
@@ -113,12 +132,86 @@ func stagedSlack(t *testing.T, p *SlackService, id, token string, listen bool) *
 }
 func verifySlackFixture(t *testing.T, s *SlackService, team string) {
 	t.Helper()
-	scope, bot, err := s.VerifyInstallation(t.Context())
+	var profile channel.IdentityProfile
+	scope, bot, err := s.VerifyInstallation(channel.WithIdentityProfile(t.Context(), &profile))
+	require.Equal(t, "helper", profile.Username)
 	require.NoError(t, err)
 	require.Equal(t, team, scope)
 	require.Equal(t, "U9", bot)
 	require.False(t, s.IsRunning())
 }
+
+func TestSlackInstallationVerificationErrors(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		want error
+	}{
+		{"internal_error", channel.ErrUnavailable},
+		{"service_unavailable", channel.ErrUnavailable},
+		{"ratelimited", channel.RetryAfter{Delay: time.Minute}},
+		{"unknown_error", channel.ErrUnavailable},
+		{"missing_scope", channel.ErrUnavailable},
+		{"invalid_auth", channel.ErrAuthentication},
+		{"token_revoked", channel.ErrAuthentication},
+		{"token_expired", channel.ErrAuthentication},
+		{"not_authed", channel.ErrAuthentication},
+		{"account_inactive", channel.ErrAuthentication},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			p := &SlackService{}
+			newSlackInstallationFixture(t, p).authTestError = tc.code
+			bot := stagedSlack(t, p, "one", "a", false)
+			_, _, err := bot.VerifyInstallation(t.Context())
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+	require.ErrorIs(t, slackVerifyError(t.Context(), &slack.RateLimitedError{RetryAfter: time.Minute}), channel.RetryAfter{Delay: time.Minute})
+}
+
+func TestSlackInstallationDeliveryRateLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, target, endpoint, destination string
+	}{
+		{"channel", "channel", "C1", "conversations.info", "C1"},
+		{"existing DM", "user", "D2", "conversations.info", "D2"},
+		{"existing DM recipient", "user", "D2", "users.info", "D2"},
+		{"user", "user", "U1", "users.info", "D1"},
+		{"open DM", "user", "U1", "conversations.open", "D1"},
+		{"post", "channel", "C1", "chat.postMessage", "C1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			p := &SlackService{}
+			fixture := newSlackInstallationFixture(t, p)
+			bot := stagedSlack(t, p, "one", "a", false)
+			verifySlackFixture(t, bot, "T1")
+			c := channel.Connection{ID: "one", Provider: "slack", Account: "U9", Scope: "T1", Enabled: true, CredentialRef: "fixture", Revision: 1}
+			manager := channel.NewManager(1, nil)
+			defer manager.Shutdown(ctx)
+			manager.Register("slack", func(context.Context, channel.Connection) (channel.Runtime, error) {
+				return &botRuntime{botInstallation: bot, c: c, settings: bot.settingsRepo.(*botSettings)}, nil
+			})
+			require.NoError(t, manager.Reload([]channel.Connection{c}))
+			require.Eventually(t, func() bool { return manager.Status(c.ID, 0).State == "ready" }, time.Second, 5*time.Millisecond)
+			o := channel.Origin{Provider: c.Provider, ConnectionID: c.ID, Scope: c.Scope, Account: c.Account, Revision: c.Revision}
+			a := channel.Action{Origin: o, Operation: "send", Kind: tc.kind, Target: tc.target, Body: "hello"}
+			allow := func(context.Context, channel.Action) error { return nil }
+			fixture.limitedPath = "/api/" + tc.endpoint
+			result := manager.Send(ctx, a, allow)
+			require.Equal(t, channel.Result{SafeToRetry: true, RetryAfter: 5 * time.Minute}, result)
+			now := time.Now().Truncate(time.Second)
+			require.Equal(t, now.Add(5*time.Minute), deliveryRetryDue(now, result))
+			require.True(t, manager.Status(c.ID, 0).RateLimited)
+			require.Empty(t, fixture.posts)
+
+			fixture.limitedPath = ""
+			require.True(t, manager.Send(ctx, a, allow).OK)
+			require.Len(t, fixture.posts, 1)
+			require.Equal(t, "a/"+tc.destination+"//hello", <-fixture.posts)
+		})
+	}
+}
+
 func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 	ctx := t.Context()
 	p := &SlackService{}
@@ -139,7 +232,11 @@ func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 		require.Equal(t, "workspace "+s.installation.team, string(contents))
 	}
 	for field, id := range map[string]string{"inbound.sender": "U1", "inbound.user": "U1", "inbound.channel": "C1", "outbound.channel": "C1", "outbound.user": "U1"} {
-		require.NoError(t, a.ValidateMember(ctx, field, id))
+		var profile channel.IdentityProfile
+		require.NoError(t, a.ValidateMember(channel.WithIdentityProfile(ctx, &profile), field, id))
+		if id == "C1" {
+			require.Equal(t, "engineering", profile.DisplayName)
+		}
 		require.Error(t, b.ValidateMember(ctx, field, id))
 		require.Error(t, a.ValidateMember(ctx, field, "Sam"))
 	}
@@ -158,7 +255,12 @@ func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 	require.NoError(t, a.DeliverInstallation(ctx, existing))
 	require.Equal(t, "a/C2/11.02/first", <-f.posts)
 	existing.Target = "C3"
-	require.Error(t, a.DeliverInstallation(ctx, existing))
+	require.ErrorIs(t, a.DeliverInstallation(ctx, existing), channel.ErrUnavailable)
+	// Slack can also report throttling in a JSON response without a Retry-After header.
+	existing.Target = "C4"
+	require.ErrorIs(t, a.ValidateMember(ctx, "outbound.channel", existing.Target), channel.ErrUnavailable)
+	require.ErrorIs(t, a.DeliverInstallation(ctx, existing), channel.RetryAfter{Delay: time.Minute})
+	require.Empty(t, f.posts)
 	direct := reply
 	direct.Origin.ConnectionID, direct.Origin.Scope = "two", "T2"
 	direct.Kind, direct.Origin.TargetKind, direct.Target, direct.Origin.Conversation = "user", "user", "D1", "D1"
@@ -194,6 +296,27 @@ func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, channel.ErrUnavailable)
 	require.Len(t, f.posts, 1)
+	runtime := &botRuntime{botInstallation: manual}
+	for _, code := range []string{"not_in_channel", "internal_error", "unknown"} {
+		dm.Body = code
+		result := runtime.Send(ctx, dm)
+		require.False(t, result.OK || result.Blocked || result.CanRetryDelivery())
+		if code == "not_in_channel" {
+			require.Equal(t, "Message rejected by Slack.", result.RejectionMessage())
+		} else {
+			require.Empty(t, result.RejectionMessage())
+		}
+	}
+	for _, code := range []string{"restricted_action_thread_locked", "restricted_action_non_threadable_channel", "restricted_action_thread_only_channel"} {
+		post := reply
+		post.Operation, post.Body = "send", code
+		if code == "restricted_action_thread_only_channel" {
+			post.Thread = ""
+		}
+		result := runtime.Send(ctx, post)
+		require.False(t, result.OK || result.Blocked || result.CanRetryDelivery())
+		require.Equal(t, "Message rejected by Slack.", result.RejectionMessage(), code)
+	}
 	tools := manual.InstallationTools(o, "task")
 	require.NotNil(t, tools)
 	for _, d := range tools.Definitions {
@@ -203,7 +326,8 @@ func TestSlackInstallationIsolationAndDelivery(t *testing.T) {
 func TestSlackInstallationOAuthStaging(t *testing.T) {
 	ctx := t.Context()
 	p := &SlackService{}
-	newSlackInstallationFixture(t, p).checkScopes = true
+	fake := newSlackInstallationFixture(t, p)
+	fake.checkScopes = true
 	draft := stagedSlack(t, p, "one", "old", true)
 	require.NoError(t, draft.settingsRepo.SetMany(ctx, map[string]string{SlackSettingClientID: "id", SlackSettingClientSecret: "secret", SlackSettingTeamID: "T2", SlackSettingSendResponses: "false"}))
 	url, err := draft.ConnectURL(ctx, "https://local.invalid/callback")
@@ -211,6 +335,10 @@ func TestSlackInstallationOAuthStaging(t *testing.T) {
 	state := draft.getSetting(ctx, SlackSettingOAuthState)
 	require.NotEmpty(t, state)
 	require.Contains(t, url, state)
+	fake.limitedPath = "/api/oauth.v2.access"
+	require.ErrorIs(t, draft.HandleOAuthCallback(ctx, "code", state, "https://local.invalid/callback"), channel.RetryAfter{Delay: 5 * time.Minute})
+	require.Equal(t, "old", draft.resolveBotToken(ctx))
+	fake.limitedPath = ""
 	require.ErrorIs(t, draft.HandleOAuthCallback(ctx, "code", state, "https://local.invalid/callback"), channel.ErrAuthentication)
 	require.Equal(t, "old", draft.resolveBotToken(ctx))
 	require.NoError(t, draft.setSetting(ctx, SlackSettingTeamID, "T1"))

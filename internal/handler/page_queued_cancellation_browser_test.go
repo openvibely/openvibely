@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPageQueuedMessageLiveCancellationBrowser(t *testing.T) {
+func TestBrowserFunctional_PageQueuedMessageLiveCancellationBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")
 	}

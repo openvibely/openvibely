@@ -11,7 +11,7 @@ import (
 	templateui "github.com/openvibely/openvibely/web/templates"
 )
 
-func TestBrowserFunctional_ComposerDictationErrors(t *testing.T) {
+func TestBrowserComponent_ComposerDictationErrors(t *testing.T) {
 	chrome := testChromePath(t)
 	var form bytes.Buffer
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", PostEndpoint: "/chat/send", TargetID: "chat-messages"}).Render(context.Background(), &form); err != nil {
@@ -155,11 +155,38 @@ window.addEventListener('load', async () => {
 	}))
 	defer server.Close()
 	for _, query := range []string{"", "?unsupported", "?mac"} {
-		runHeadlessChromeFixture(t, chrome, server.URL+"/"+query, "dictation errors"+query, 8000, 20*time.Second)
+		url := server.URL + "/" + query
+		const timeout = 20 * time.Second
+		withComponentPage(t, &componentBrowser, chrome, timeout, func(call func(string, any, any) bool, _ string) {
+			// Pause before navigation so even the first countdown uses virtual time.
+			call("Emulation.setVirtualTimePolicy", map[string]any{"policy": "pause"}, nil)
+			call("Page.navigate", map[string]any{"url": url}, nil)
+			call("Emulation.setVirtualTimePolicy", map[string]any{"policy": "pauseIfNetworkFetchesPending", "budget": 8000}, nil)
+			for deadline := time.Now().Add(timeout); time.Now().Before(deadline); {
+				var state struct {
+					Result struct {
+						Value struct{ Status, Error string }
+					}
+				}
+				if call("Runtime.evaluate", map[string]any{
+					"expression":    `({status: document.body?.dataset.testResult, error: document.body?.dataset.testError})`,
+					"returnByValue": true,
+				}, &state) {
+					switch state.Result.Value.Status {
+					case "pass":
+						return
+					case "fail":
+						t.Fatalf("dictation errors %s: %s", url, state.Result.Value.Error)
+					}
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			t.Fatalf("dictation errors %s: timed out waiting for result", url)
+		})
 	}
 }
 
-func TestBrowserFunctional_ComposerDictationAutoSend(t *testing.T) {
+func TestBrowserComponent_ComposerDictationAutoSend(t *testing.T) {
 	chrome := testChromePath(t)
 	var form bytes.Buffer
 	if err := ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", PostEndpoint: "/chat/send", TargetID: "chat-messages"}).Render(context.Background(), &form); err != nil {

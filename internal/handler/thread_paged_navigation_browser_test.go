@@ -20,27 +20,27 @@ import (
 
 // Loading older history leaves the latest execution offscreen. A fast warm
 // response must not preserve its serialized placeholders before hydration finishes.
-func TestTaskPagedCachedNavigationInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskPagedCachedNavigationInChrome(t *testing.T) {
 	testTaskPagedCachedNavigation(t, "cache")
 }
 
-func TestTaskBoundedCachedHistoryInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskBoundedCachedHistoryInChrome(t *testing.T) {
 	testTaskPagedCachedNavigation(t, "bounded")
 }
 
-func TestTaskPagedScrollStabilityInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskPagedScrollStabilityInChrome(t *testing.T) {
 	testTaskPagedCachedNavigation(t, "scroll")
 }
 
-func TestTaskHiddenPagedScrollStabilityInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskHiddenPagedScrollStabilityInChrome(t *testing.T) {
 	testTaskPagedCachedNavigation(t, "hidden")
 }
 
-func TestTaskHiddenLargeRowScrollStabilityInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskHiddenLargeRowScrollStabilityInChrome(t *testing.T) {
 	testTaskPagedCachedNavigation(t, "hidden-row")
 }
 
-func TestTaskCompactPagingInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskCompactPagingInChrome(t *testing.T) {
 	for _, mode := range []string{"cache", "bounded", "scroll", "hidden", "hidden-row", "fold"} {
 		t.Run(mode, func(t *testing.T) { testTaskPagedCachedNavigation(t, mode, "compact") })
 	}
@@ -108,8 +108,15 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
 	}
 
 	if scrollStability {
+		// Preserve all four page loads. Each compact page needs offscreen
+		// rows for anchor restoration.
+		tools := 40
+		if outputMode == "compact" {
+			tools = 12
+		}
+		output := strings.Repeat("**Progress**\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", tools)
 		for i := range samples {
-			samples[i].Output = strings.Repeat("**Progress**\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 40)
+			samples[i].Output = output
 		}
 	}
 
@@ -196,9 +203,13 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
 
   if(scrollStability){
    const m=messages(), paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+   if(document.documentElement.dataset.outputDetail==='compact' && m.scrollHeight<2*m.clientHeight)throw Error('Paging fixture needs offscreen history');
    for(let page=0;page<4;page++){
     m.dispatchEvent(new WheelEvent('wheel',{deltaY:-200,bubbles:true}));
-    m.scrollTop=50;await window.renderVisibleChatRows(m);await paint();
+    // Deliver the simulated wheel's scroll before virtual rendering can outlast
+    // the scroll tracker's input window and leave the workspace following the bottom.
+    m.scrollTop=50;m.dispatchEvent(new Event('scroll'));
+    await window.renderVisibleChatRows(m);await paint();
     m.scrollTop=8;
     const anchor=m.querySelector(':scope > [data-execution-pair]'), before=anchor.getBoundingClientRect().top;
     const count=m.querySelectorAll(':scope > [data-execution-pair]').length;

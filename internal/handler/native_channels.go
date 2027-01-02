@@ -26,15 +26,15 @@ func (h *Handler) manageNativeChannel(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(400, "Invalid revision")
 	}
-	grant, err := strconv.ParseInt(c.FormValue("assignment"), 10, 64)
-	if err != nil {
-		return echo.NewHTTPError(400, "Invalid assignment revision")
-	}
-	op := service.NativeChange{Provider: c.FormValue("provider"), ID: c.FormValue("connection"), Revision: rev, Operation: c.FormValue("operation"), Installation: strings.TrimSpace(c.FormValue("installation")), Assignment: channel.Assignment{Revision: grant, Active: c.FormValue("assigned") == "on", Default: c.FormValue("default") == "on"}}
-	if !op.Assignment.Active {
-		op.Assignment.Default = false
-	}
+	op := service.NativeChange{Global: true, Provider: c.FormValue("provider"), ID: c.FormValue("connection"), Revision: rev, Operation: c.FormValue("operation"), Installation: strings.TrimSpace(c.FormValue("installation"))}
 	if channel.IsBot(op.Provider) {
+		if op.ID != "" && (op.Operation == "save" || op.Operation == "oauth") {
+			if !c.Request().PostForm.Has("original_name") {
+				return echo.NewHTTPError(http.StatusConflict, "Connection changed. Refresh and try again.")
+			}
+			original := c.Request().PostForm.Get("original_name")
+			op.OriginalName = &original
+		}
 		v := map[string]string{op.Provider + "_send_responses": strconv.FormatBool(c.FormValue(op.Provider+"_send_responses") == "true")}
 		op.BotValues = v
 		switch op.Provider {
@@ -90,18 +90,66 @@ func (h *Handler) manageNativeChannel(c echo.Context) error {
 		}
 	}
 	if err := h.channelMessageRouter.ManageNative(ctx, project, op); err != nil {
+		if errors.Is(err, service.ErrBotListVerification) {
+			setHTMXToastWithOptionsAndTriggers(c, err.Error(), "warning", "", "", "", "", "", map[string]any{channelsRefreshTrigger: true})
+			return c.NoContent(http.StatusOK)
+		}
 		if errors.Is(err, service.ErrMailboxPassword) || errors.Is(err, service.ErrMailboxInterval) || errors.Is(err, service.ErrMailboxSMTP) || errors.Is(err, service.ErrMailboxSettingsUnreadable) {
 			return c.String(http.StatusUnprocessableEntity, err.Error())
 		}
 		if errors.Is(err, channel.ErrConflict) {
 			return echo.NewHTTPError(409, "Connection changed. Refresh and try again.")
 		}
-		return echo.NewHTTPError(http.StatusBadRequest, "Check the account, project access and credentials.")
+		fallback := echo.NewHTTPError(http.StatusBadRequest, "Check the account, project access and credentials.")
+		switch op.Operation {
+		case "test":
+			return connectionVerificationFailure(c, err, nil)
+		case "save":
+			return connectionVerificationFailure(c, err, fallback)
+		}
+		return fallback
 	}
 	if op.Operation == "test" {
 		return c.String(200, "Connection verified")
 	}
 	return triggerChannelsRefresh(c)
+}
+
+// Only fixed messages and the numeric delay may reach the connection dialog.
+func connectionVerificationFailure(c echo.Context, err, fallback error) error {
+	var retry channel.RetryAfter
+	switch {
+	case errors.As(err, &retry):
+		message := "Rate limited. Try again later."
+		if retry.Delay > 0 {
+			seconds := 1 + int64((retry.Delay-1)/time.Second)
+			c.Response().Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+			n, unit := seconds, "second"
+			if seconds%60 == 0 {
+				n, unit = seconds/60, "minute"
+			}
+			if n != 1 {
+				unit += "s"
+			}
+			message = "Rate limited. Try again in " + strconv.FormatInt(n, 10) + " " + unit + "."
+		}
+		return c.String(http.StatusTooManyRequests, message)
+	case errors.Is(err, service.ErrSlackAppScope):
+		return c.String(http.StatusUnprocessableEntity, service.ErrSlackAppScope.Error())
+	case errors.Is(err, service.ErrSlackMissingScope):
+		return c.String(http.StatusUnprocessableEntity, service.ErrSlackMissingScope.Error())
+	case errors.Is(err, channel.ErrAuthentication):
+		return c.String(http.StatusUnprocessableEntity, "Authentication failed. Check your credentials.")
+	case errors.Is(err, service.ErrConnectionTestNetwork):
+		return c.String(http.StatusServiceUnavailable, "Unable to connect. Check your network and try again.")
+	case errors.Is(err, service.ErrConnectionTestTemporary):
+		return c.String(http.StatusServiceUnavailable, "Service temporarily unavailable. Try again later.")
+	default:
+		if fallback != nil {
+			return fallback
+		}
+		return c.String(http.StatusUnprocessableEntity, "Could not verify the connection. Check the account settings and access.")
+	}
 }
 
 func mailboxForm(c echo.Context, op *service.NativeChange) error {
@@ -118,6 +166,9 @@ func mailboxForm(c echo.Context, op *service.NativeChange) error {
 		}
 		cfg.PollInterval = time.Duration(seconds) * time.Second
 	}
+	op.EmailIntakePresent = fields.Has("intake_present") || fields.Has("skip_attachments") || fields.Has("mark_existing_seen_on_start")
+	cfg.SkipAttachments = fields.Get("skip_attachments") == "on"
+	cfg.MarkExistingSeenOnStart = fields.Get("mark_existing_seen_on_start") == "on"
 	if fields.Has("responses_present") || fields.Has("send_responses") {
 		enabled := fields.Get("send_responses") == "on"
 		op.EmailSendResponses = &enabled

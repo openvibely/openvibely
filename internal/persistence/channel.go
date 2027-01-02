@@ -13,13 +13,28 @@ type AlertUploads interface {
 	SweepAlertUploads(context.Context) error
 }
 
+// ProjectBotConnection keeps the encrypted settings paired with the assigned bot.
+type ProjectBotConnection struct {
+	channel.Connection
+	Sealed []byte `json:"-"`
+}
+
+// ProjectMailbox pairs the encrypted mailbox settings with only the effective sender mode.
+type ProjectMailbox struct {
+	channel.Connection
+	Sealed     []byte `json:"-"`
+	SenderMode string
+}
+
 // ChannelStore is internal. Mutations require the caller to enforce credential
 // ownership and organization authority. Never expose Desired to project clients.
 type ChannelStore interface {
 	channel.Ownership
 	ChannelPermissions
+	KnownChannelIdentities(context.Context, string, string, []string) (map[channel.IdentityKey]bool, error)
 	Save(context.Context, channel.Connection, int64) error
 	Desired(context.Context) ([]channel.Connection, error)
+	AssignedProjects(context.Context, string, bool) ([]string, error)
 	Assignment(context.Context, string, string) (channel.Assignment, error)
 	Assign(context.Context, string, string, bool, bool, int64) error
 	Bind(context.Context, string, string, string, string) error
@@ -31,6 +46,9 @@ type ChannelStore interface {
 	Accept(context.Context, channel.Event, func(Tx) (string, error)) (bool, error)
 	Checkpoint(context.Context, string) (string, string, error)
 	Origin(context.Context, string, string) (channel.Origin, error)
+	WorkOrigin(context.Context, string, string) (channel.Origin, error)
+	ConversationInfo(context.Context, channel.Origin) (connection, destination string, err error)
+	CanAutoReply(context.Context, channel.Origin) bool
 	Remember(context.Context, Tx, string, string, channel.Origin) error
 	Queue(context.Context, string, channel.Action, time.Time) error
 	Due(context.Context) ([]string, error)

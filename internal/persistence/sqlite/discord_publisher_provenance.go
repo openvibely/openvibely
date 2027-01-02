@@ -16,7 +16,7 @@ func snapshotDiscordPublisher(ctx context.Context, tx sqlExecutor, id string) er
 	if !ok {
 		return nil
 	}
-	if err := authorizeDiscordTask(ctx, tx, models.Task{ProjectID: identity.ProjectID, AutoMerge: true}); err != nil {
+	if err := authorizeDiscordProject(ctx, tx, identity.ProjectID); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO discord_publisher_provenance(version_id,project_id,external_user_id,user_id) VALUES(?,?,?,?)`, id, identity.ProjectID, identity.ExternalUserID, identity.UserID)
@@ -40,15 +40,5 @@ func requireDiscordPublisher(ctx context.Context, tx sqlExecutor, id string) err
 		return persistence.ErrProjectDenied
 	}
 	saved := models.WithDiscordIngressIdentity(models.WithPrincipal(ctx, models.Principal{UserID: userID}), identity)
-	if err := authorizeDiscordTask(saved, tx, models.Task{ProjectID: projectID, AutoMerge: true}); err != nil {
-		return err
-	}
-	role, err := projectRole(ctx, tx, userID, projectID)
-	if err != nil {
-		return err
-	}
-	if role != "owner" && role != "maintainer" {
-		return persistence.ErrProjectDenied
-	}
-	return nil
+	return authorizeDiscordProject(saved, tx, projectID)
 }

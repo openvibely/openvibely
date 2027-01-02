@@ -1,32 +1,28 @@
 package pages
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
+
+	"github.com/openvibely/openvibely/web/static"
 )
 
-func TestBrowserFunctional_TranscriptWheelAndPrependInChrome(t *testing.T) {
+func TestBrowserComponent_TranscriptWheelAndPrependInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	source, err := os.ReadFile("../../assets/chat-virtual-list.js")
-	if err != nil {
-		t.Fatal(err)
-	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/virtual.js" {
-			w.Header().Set("Content-Type", "text/javascript")
-			w.Write(source)
+		if static.ServeAsset(w, r) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html")
-		w.Write([]byte(`<!doctype html><div data-chat-transcript id="task-thread-messages" style="height:500px;width:600px;overflow:auto"><div id="spacer" style="height:10000px"></div><div id="tool" style="position:fixed;left:20px;top:20px;width:100px;height:100px;overflow:auto"><div style="height:2000px">nested</div></div></div><script src="/virtual.js"></script><script>
+		fmt.Fprintf(w, `<!doctype html><div data-chat-transcript id="task-thread-messages" style="height:500px;width:600px;overflow:auto"><div id="spacer" style="height:10000px"></div><div id="tool" style="position:fixed;left:20px;top:20px;width:100px;height:100px;overflow:auto"><div style="height:2000px">nested</div></div></div><script src="%s"></script><script>
  document.dispatchEvent(new Event('htmx:afterSwap'));
  const m=document.getElementById('task-thread-messages');m.scrollTop=1000;
  window.events=[];
  m.addEventListener('wheel',e=>events.push({trusted:e.isTrusted,cancelled:e.defaultPrevented,dy:e.deltaY,top:m.scrollTop}));
  window.ready=true;
- </script>`))
+ </script>`, static.URL("chat-virtual-list.js"))
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "transcript-wheel", func(c *composerFocusCDP) {
@@ -36,7 +32,7 @@ func TestBrowserFunctional_TranscriptWheelAndPrependInChrome(t *testing.T) {
 				c.evaluate(`document.getElementById('spacer').style.height='11000px';m.scrollTop+=1000;'ok'`)
 			}
 			c.wheel("#task-thread-messages", -2.4)
-			c.waitFor("synchronous trusted wheel", `String(events.length>0 && events.every(e=>e.trusted && e.cancelled))`, "true")
+			c.waitFor("synchronous trusted wheel", fmt.Sprintf(`String(events.length===%d && events.every(e=>e.trusted && e.cancelled))`, i+1), "true")
 		}
 		if got := c.evaluate(`String(Math.abs(m.scrollTop-(2000+events.reduce((n,e)=>n+e.dy,0)))<=1)`); got != "true" {
 			t.Fatalf("wheel movement lost across prepend: %s", c.evaluate(`JSON.stringify({top:m.scrollTop,events})`))

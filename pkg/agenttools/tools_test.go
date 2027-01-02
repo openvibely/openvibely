@@ -177,6 +177,49 @@ func TestProviderWrappersShareLocalToolBehavior(t *testing.T) {
 	}
 }
 
+func TestListFilesRecursiveSkipsOnlyDirectories(t *testing.T) {
+	for _, name := range []string{"node_modules", "vendor", "__pycache__"} {
+		for _, kind := range []string{"file", "symlink", "directory"} {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				dir := t.TempDir()
+				writeTestFile(t, filepath.Join(dir, "zebra.go"), "")
+				writeTestFile(t, filepath.Join(dir, "zoo", "child.go"), "")
+				path := filepath.Join(dir, name)
+				switch kind {
+				case "file":
+					writeTestFile(t, path, "")
+				case "symlink":
+					target := t.TempDir()
+					writeTestFile(t, filepath.Join(target, "ignored.go"), "")
+					if err := os.Symlink(target, path); err != nil {
+						t.Skipf("directory symlinks unavailable: %v", err)
+					}
+				case "directory":
+					writeTestFile(t, filepath.Join(path, "ignored.go"), "")
+				}
+
+				const siblings = "zebra.go\nzoo/\nzoo/child.go\n"
+				all := siblings
+				if kind != "directory" {
+					all = name + "\n" + siblings
+				}
+				for _, tc := range []struct{ input, want string }{
+					{`{"recursive":true}`, all},
+					{`{"recursive":true,"pattern":"*.go"}`, siblings},
+				} {
+					got, err := agenttools.Execute(t.Context(), dir, "list_files", json.RawMessage(tc.input))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if filepath.ToSlash(got) != tc.want {
+						t.Errorf("list_files(%s) = %q, want %q", tc.input, got, tc.want)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestNormalizeBashTimeout(t *testing.T) {
 	for _, tc := range []struct{ input, want int }{{0, 120}, {-1, 120}, {1, 1}, {120, 120}, {600, 600}, {999, 600}} {
 		if got := agenttools.NormalizeBashTimeout(tc.input); got != tc.want {

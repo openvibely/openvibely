@@ -4377,8 +4377,11 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	drafts := service.NewAutomationDraftService(tc.stores.Automations, registry)
 	drafts.SetPublicationTargets(tc.stores.ChannelTargets)
 	tc.handler.SetChannelTargetRepo(tc.stores.ChannelTargets)
-	target := models.ChannelTarget{ID: "newsletter", ProjectID: project.ID, Name: "newsletter", Platform: "email", TargetKind: "email", TargetID: "newsletter@example.org"}
-	require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{target}))
+	target := teststores.PermitOutbound(t, tc.stores, project.ID, "email", "email", "newsletter@example.org")[0]
+	revoke := func() {
+		t.Helper()
+		require.NoError(t, tc.stores.ChannelConnections.Assign(ctx, project.ID, target.ConnectionID, false, false, 1))
+	}
 	validator := service.NewAutomationSaveValidator(registry, drafts)
 	compiler := service.NewAutomationCompiler(tc.stores.Automations, tc.handler.taskSvc, tc.taskRepo, tc.scheduleRepo, validator)
 	tc.handler.SetAutomationServices(service.NewAutomationGraphService(tc.stores.Automations), nil)
@@ -4394,7 +4397,7 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		require.NotContains(t, opened.Body.String(), "Save did not apply")
 		blocked := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{"project_id": {project.ID}, "builder_source": {"blank"}, "automation_yaml": {doc}, "save_changes": {"true"}}).Execute()
 		require.Contains(t, blocked.Body.String(), "Save did not apply")
-		require.Contains(t, blocked.Body.String(), "Select a saved outbound destination.")
+		require.Contains(t, blocked.Body.String(), "Select an outbound destination.")
 		require.Zero(t, automationHandlerState(t, tc).Automations)
 	}
 	for _, node := range candidate.Nodes {
@@ -4424,7 +4427,7 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	require.NotEmpty(t, taskID)
 	source := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: project.ID, Bindings: []models.AutomationBinding{{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: nodeID}}})
 	runtime := service.BuildAlertRuntimeActionHandlers(service.AlertRuntimeOptions{ProjectID: project.ID, CallerTaskID: taskID, AlertSvc: tc.handler.alertSvc})
-	result, err := runtime["create_notification"](source, json.RawMessage(`{"type":"publication","title":"Review","body":"Original","message":"Private context","metadata":{"platform":"email","target_kind":"email","target_id":"newsletter@example.org","thread_id":""}}`))
+	result, err := runtime["create_notification"](source, json.RawMessage(`{"type":"publication","title":"Review","body":"Original","message":"Private context","metadata":{"connection_id":"`+target.ConnectionID+`","platform":"email","target_kind":"email","target_id":"newsletter@example.org","thread_id":""}}`))
 	require.NoError(t, err)
 	var created struct {
 		Notification models.Alert `json:"notification"`
@@ -4447,7 +4450,7 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		return rec.Body.String()
 	}
 	if change == "unchanged" {
-		const label = "Email · newsletter · newsletter@example.org"
+		label := "Email · " + target.ConnectionID + " · newsletter@example.org"
 		require.Contains(t, opened.Body.String(), label)
 		require.Contains(t, reviewHTML(), label)
 		live := tc.HTMX().Get("/automations/" + d.Automation.ID + "?project_id=" + project.ID).Execute()
@@ -4464,7 +4467,7 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		}
 	}
 	if change == "removed-match" {
-		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, nil))
+		revoke()
 		html := reviewHTML()
 		require.NotContains(t, html, `value="approve"`)
 		require.NotContains(t, html, `data-publication-editor`)
@@ -4476,8 +4479,8 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		return
 	}
 	if change == "changed-fixed" {
-		target.TargetID = "updated@example.org"
-		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{target}))
+		revoke()
+		require.NoError(t, tc.stores.ChannelConnections.Assign(ctx, project.ID, target.ConnectionID, true, false, 2))
 		html := reviewHTML()
 		require.NotContains(t, html, `value="approve"`)
 		require.Contains(t, html, `data-publication-editor`)
@@ -4491,7 +4494,7 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		return
 	}
 	if change == "missing-target" {
-		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, nil))
+		revoke()
 		checkRejectOnly()
 		for _, op := range []string{"approve", "edit", "regenerate"} {
 			require.Equal(t, http.StatusConflict, post(op, current.Publication.Revision))
@@ -4546,16 +4549,16 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	switch change {
 	case "recipient", "unchanged":
 		if change == "recipient" {
-			target.TargetID = "other@example.org"
+			revoke()
 		}
-		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{target}))
 		if change == "unchanged" {
 			require.Contains(t, detail(), `value="retry"`)
 			require.Equal(t, http.StatusOK, post("retry", pub.Revision))
 			return
 		}
 	case "account":
-		require.NoError(t, tc.stores.Settings.Set(ctx, "email_address", "other-sender@example.org"))
+		revoke()
+		require.NoError(t, tc.stores.ChannelConnections.Assign(ctx, project.ID, target.ConnectionID, true, false, 2))
 	case "delete":
 		require.NoError(t, tc.handler.automationLifecycleSvc.Delete(ctx, project.ID, pub.AutomationID))
 	case "replace":

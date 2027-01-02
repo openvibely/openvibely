@@ -90,22 +90,29 @@ func (r *ChannelMessageRouter) receiveBot(ctx context.Context, msg botMessage, v
 var botCommit sync.Mutex
 
 func (r *ChannelMessageRouter) acceptBot(ctx context.Context, e channel.Event, kind string, work func(persistence.Tx) (string, error)) (bool, error) {
-	if e.Lease != "" {
-		e.WorkKind = kind
-		accepted, err := r.connections.Accept(ctx, e, work)
-		return !accepted && err == nil, err
-	}
-	botCommit.Lock()
-	defer botCommit.Unlock()
-	o := e.Origin
-	c := channel.Connection{ID: o.ConnectionID, Provider: o.Provider, Account: o.Account, Scope: o.Scope, Revision: o.Revision}
-	e.WorkKind, e.Lease = kind, persistence.NewID()
-	if err := r.connections.Acquire(ctx, c, e.Lease); err != nil {
+	release, err := r.leaseBotEvent(ctx, &e)
+	if err != nil {
 		return false, err
 	}
-	defer r.connections.Release(context.WithoutCancel(ctx), c.ID, e.Lease)
+	defer release()
+	e.WorkKind = kind
 	accepted, err := r.connections.Accept(ctx, e, work)
 	return !accepted && err == nil, err
+}
+
+func (r *ChannelMessageRouter) leaseBotEvent(ctx context.Context, e *channel.Event) (func(), error) {
+	if e.Lease != "" {
+		return func() {}, nil
+	}
+	botCommit.Lock()
+	o := e.Origin
+	c := channel.Connection{ID: o.ConnectionID, Provider: o.Provider, Account: o.Account, Scope: o.Scope, Revision: o.Revision}
+	e.Lease = persistence.NewID()
+	if err := r.connections.Acquire(ctx, c, e.Lease); err != nil {
+		botCommit.Unlock()
+		return nil, err
+	}
+	return func() { defer botCommit.Unlock(); r.connections.Release(context.WithoutCancel(ctx), c.ID, e.Lease) }, nil
 }
 
 func prepareBotHandoff(opts *channelChatIngressOptions, e channel.Event) {

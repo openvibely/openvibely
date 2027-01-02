@@ -13,6 +13,41 @@ import (
 
 func (s *ChannelStore) SetEmailAuthOff(v bool) { s.emailAuthOff = v }
 
+// ProjectMailboxes reads assigned mailboxes without granting access to the
+// permissions editor, sender lists or delegated identities.
+func (s *ChannelStore) ProjectMailboxes(ctx context.Context, project string) ([]persistence.ProjectMailbox, error) {
+	p, _ := models.PrincipalFromContext(ctx)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.id,c.scope,c.account,c.display_name,c.enabled,m.sealed,
+  coalesce(nullif(json_extract(own.value,'$."inbound.sender".mode'),''),
+           json_extract(r.rules,'$.""."inbound.sender".mode'),'off')
+ FROM channel_assignments a JOIN channel_connections c ON c.id=a.connection_id
+ JOIN project_organizations o ON o.project_id=a.project_id AND o.org_id=c.org_id
+ LEFT JOIN channel_mailboxes m ON m.connection_id=c.id
+ LEFT JOIN channel_permissions r ON r.project_id=a.project_id AND r.provider='email'
+ LEFT JOIN json_each(r.rules) own ON own.key=c.id
+ WHERE `+analyticsProjectPredicate(ctx, "a.project_id", project)+` AND a.active=1
+ AND c.provider='email' AND c.legacy=0 AND c.credential_ref='channel_mailboxes'
+ AND (c.owner_kind='organization' OR (c.owner_kind='user' AND c.owner_id=?)) ORDER BY c.id`, project, p.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []persistence.ProjectMailbox
+	for rows.Next() {
+		var mailbox persistence.ProjectMailbox
+		if err := rows.Scan(&mailbox.ID, &mailbox.Scope, &mailbox.Account, &mailbox.DisplayName, &mailbox.Enabled, &mailbox.Sealed, &mailbox.SenderMode); err != nil {
+			return nil, err
+		}
+		// All Projects can include the same mailbox with different sender policies.
+		if n := len(out); n > 0 && out[n-1].ID == mailbox.ID {
+			out[n-1].SenderMode = "unknown"
+			continue
+		}
+		out = append(out, mailbox)
+	}
+	return out, rows.Err()
+}
+
 // CheckNativeOwner runs before a credential test. SaveNative repeats the
 // check under the write lock to cover concurrent role changes.
 func (s *ChannelStore) CheckNativeOwner(ctx context.Context, project string, c channel.Connection) error {
@@ -27,10 +62,10 @@ func (s *ChannelStore) SaveNative(ctx context.Context, project string, c channel
 // A changed IMAP endpoint must fence the old lease and cursor in the
 // same transaction as the new encrypted settings, even on a port-only edit.
 func (s *ChannelStore) SaveMailbox(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool, resetScope string) error {
-	return s.saveMailbox(ctx, project, c, a, sealed, disconnect, resetScope, nil)
+	return s.saveMailbox(ctx, project, c, a, sealed, disconnect, resetScope, nil, nil)
 }
 
-func (s *ChannelStore) saveMailbox(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool, resetScope string, afterAssign func(sqlExecutor) error) error {
+func (s *ChannelStore) saveMailbox(ctx context.Context, project string, c channel.Connection, a channel.Assignment, sealed []byte, disconnect bool, resetScope string, originalBotName *string, afterAssign func(sqlExecutor) error) error {
 	previousScope := c.Scope
 	if resetScope != "" {
 		if c.Provider != "email" || c.Revision == 0 || c.CredentialRef != "channel_mailboxes" {
@@ -45,12 +80,17 @@ func (s *ChannelStore) saveMailbox(ctx context.Context, project string, c channe
 		if err := authorizeChannelOwner(ctx, q, c.OwnerKind, c.OwnerID, project); err != nil {
 			return err
 		}
+		if originalBotName != nil && c.Revision != 0 {
+			if err := mergeBotName(ctx, q, &c, *originalBotName); err != nil {
+				return err
+			}
+		}
 		if c.Revision == 0 {
-			if err := channelChange(q.ExecContext(ctx, `INSERT INTO channel_connections(org_id,id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled) VALUES(`+memberOrgSQL(ctx)+`,?,?,?,?,?,?,?,?,?,?)`, c.ID, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef, c.Config, c.DisplayName, c.Enabled)); err != nil {
+			if err := channelChange(q.ExecContext(ctx, `INSERT INTO channel_connections(org_id,id,provider,scope,account,owner_kind,owner_id,credential_ref,config,display_name,enabled,bot_username) VALUES(`+memberOrgSQL(ctx)+`,?,?,?,?,?,?,?,?,?,?,?)`, c.ID, c.Provider, c.Scope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef, c.Config, c.DisplayName, c.Enabled, c.BotUsername)); err != nil {
 				return err
 			}
 		} else {
-			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET scope=?,config=?,display_name=?,enabled=?,revision=revision+1 WHERE id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND credential_ref=? AND org_id=`+memberOrgSQL(ctx)+` AND legacy=0`, c.Scope, c.Config, c.DisplayName, c.Enabled, c.ID, c.Revision, c.Provider, previousScope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef)); err != nil {
+			if err := channelChange(q.ExecContext(ctx, `UPDATE channel_connections SET scope=?,config=?,display_name=?,bot_username=?,enabled=?,revision=revision+1 WHERE id=? AND revision=? AND provider=? AND scope=? AND account=? AND owner_kind=? AND owner_id=? AND credential_ref=? AND org_id=`+memberOrgSQL(ctx)+` AND legacy=0`, c.Scope, c.Config, c.DisplayName, c.BotUsername, c.Enabled, c.ID, c.Revision, c.Provider, previousScope, c.Account, c.OwnerKind, c.OwnerID, c.CredentialRef)); err != nil {
 				return err
 			}
 			if channel.IsBot(c.Provider) {
@@ -202,6 +242,9 @@ func (s *ChannelStore) CheckWebhook(ctx context.Context, tx persistence.Tx, endp
 		return err
 	}
 	current, err := scanWebhookEndpoint(q.QueryRowContext(ctx, `SELECT `+webhookColumns+` FROM webhook_endpoints WHERE id=?`, endpoint.ID))
+	if err == nil && endpoint.RouteRevision != 0 {
+		current, err = routedEndpoint(ctx, q, current, endpoint.ProjectID)
+	}
 	if err != nil || !current.Enabled || !reflect.DeepEqual(current, endpoint) {
 		return channel.ErrUnavailable
 	}

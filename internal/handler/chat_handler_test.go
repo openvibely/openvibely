@@ -2045,7 +2045,7 @@ func TestHandler_ChatSteer_CreatesPendingSteeringInput(t *testing.T) {
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	activeExec := createExec(t, h, activeTask.ID, agent.ID, func(ex *models.Execution) {
+	activeExec := createOwnerExecution(t, h, activeTask.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active chat"
 		ex.Output = "partial wrong answer"
@@ -2090,7 +2090,7 @@ func TestHandler_ChatSteer_FailurePreservesAttachmentSessionForRetry(t *testing.
 		task.Status = models.StatusRunning
 		task.AgentID = &agent.ID
 	})
-	activeExec := createExec(t, h, activeTask.ID, agent.ID, func(exec *models.Execution) {
+	activeExec := createOwnerExecution(t, h, activeTask.ID, agent.ID, func(exec *models.Execution) {
 		exec.Status = models.ExecRunning
 		exec.PromptSent = "active turn"
 	})
@@ -2136,7 +2136,7 @@ func TestHandler_ClearChat_CancelsPendingChatInputs(t *testing.T) {
 		tk.Status = models.StatusRunning
 		tk.AgentID = &agent.ID
 	})
-	activeExec := createExec(t, h, activeTask.ID, agent.ID, func(ex *models.Execution) {
+	activeExec := createOwnerExecution(t, h, activeTask.ID, agent.ID, func(ex *models.Execution) {
 		ex.Status = models.ExecRunning
 		ex.PromptSent = "active"
 	})
@@ -5407,7 +5407,7 @@ func createChatStreamExecution(t *testing.T, tc *TestContext, execStatus models.
 	require.NoError(t, err)
 	require.NotNil(t, agent)
 	exec := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "stream"}
-	require.NoError(t, tc.execRepo.Create(ctx, exec))
+	require.NoError(t, tc.execRepo.Create(targetOwnerContext(t), exec))
 	if execStatus == models.ExecRunning {
 		if output != "" {
 			require.NoError(t, tc.execRepo.FinalizeOutput(ctx, exec.ID, output))

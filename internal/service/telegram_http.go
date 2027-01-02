@@ -52,6 +52,9 @@ func (c telegramHTTPClient) Do(req *http.Request) (*http.Response, error) {
 	var err error
 	if c.managed {
 		resp, err = c.client.Do(req)
+		if err == nil || manualConnectionTest(req.Context()) {
+			return botHTTPResponse(req.Context(), resp, err)
+		}
 	} else {
 		resp, err = httpretry.DoRequest(c.client, req)
 	}

@@ -237,6 +237,12 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.waitFor("YAML retains save and hides graph tools", `String(document.querySelector('[data-automation-graph-tool]').hidden&&document.querySelector('[data-automation-node-tool]').hidden&&document.querySelector('[data-automation-builder-save]').getBoundingClientRect().width>0)`, "true")
 		b.click("[data-automation-builder-actions] > button")
 		b.click("[data-automation-view-graph]")
+		// A YAML preview can replace the builder before the graph tools return.
+		b.waitFor("graph tools restored after YAML preview", `String((() => {
+			const button = document.querySelector('[data-automation-add-node-open]');
+			const rect = button?.getBoundingClientRect();
+			return rect?.width > 0 && rect.height > 0 && !document.querySelector('.htmx-swapping, .htmx-settling');
+		})())`, "true")
 		b.click("[data-automation-add-node-open]")
 		b.evaluate(`document.querySelector('[name="node_kind"]').value='task';document.querySelector('[name="node_name"]').value='Validate work';'named'`)
 		b.click("[data-automation-create-node]")
@@ -329,12 +335,21 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 	project := models.Project{ID: "publish-project", Name: "Publish"}
 	candidate := automationfixture.Publication()
 	for _, node := range candidate.Nodes {
+		if node.Role == "publish_to_channel" {
+			node.Config["destination"] = "unavailable"
+		}
 		if node.Role == "native_inbox" {
 			delete(node.Config, "prompt")
 			node.Config["model_config_id"] = "default"
 		}
 	}
-	page := models.AutomationBuilderPage{Source: "blank", OutboundTargets: []models.ChannelTarget{{ID: "saved-id", ProjectID: project.ID, Platform: "email", Name: "newsletter", TargetID: "news@example.org"}}}
+	page := models.AutomationBuilderPage{Source: "blank", OutboundTargets: []models.ChannelTarget{
+		{ID: "saved-id", ProjectID: project.ID, Platform: "email", Name: "newsletter", TargetID: "news@example.org"},
+		{ID: "unavailable", ProjectID: project.ID, ConnectionID: "x-internal", ConnectionName: "engineering", Platform: "x", TargetKind: "account", TargetID: "me", Warning: models.ConnectionWarning{Status: "Reconnect required", Unavailable: true}},
+		{ID: "support-room", ProjectID: project.ID, ConnectionID: "slack-internal-2", ConnectionName: "Support", BotUsername: "support_bot", DestinationName: "engineering", Platform: "slack", TargetKind: "channel", TargetID: "C12345678"},
+		{ID: "slack-room", ProjectID: project.ID, ConnectionID: "slack-internal-1", ConnectionName: "Support", BotUsername: "engineering_bot", DestinationName: "engineering", Platform: "slack", TargetKind: "channel", TargetID: "C12345678", Warning: models.ConnectionWarning{Status: "Rate limited"}},
+		{ID: "discord-room", ProjectID: project.ID, Platform: "discord", TargetKind: "channel", TargetID: "111"},
+	}}
 	candidate, err := service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
 	if err != nil {
 		t.Fatal(err)
@@ -388,14 +403,38 @@ func testPublicationInboxPanel(t *testing.T, implementation bool) {
 		}
 		b.evaluate(`document.querySelector('[data-node-key="publish"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination"]`)
-		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='newsletter';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
+		b.waitFor("existing destination retained", `String(document.querySelector('[name="node_publish_destination"]').value==='unavailable' && document.querySelector('[data-inspector-property="destination"] .text-error')?.textContent==='Reconnect required')`, "true")
+		b.waitFor("saved account name", `String(document.querySelector('#automation-property-picker button[data-value="unavailable"]')?.textContent.includes('X · @engineering'))`, "true")
+		b.waitFor("distinct senders for the same channel", `String(['slack-room','support-room'].every((id,i)=>document.querySelector('#automation-property-picker button[data-value="'+id+'"]')?.textContent.includes('Slack · Support (@'+['engineering_bot','support_bot'][i]+') · #engineering (C12345678)')))`, "true")
+		b.waitFor("unavailable choice disabled", `String(document.querySelector('#automation-property-picker button[data-value="unavailable"]:disabled .text-error')?.textContent==='Reconnect required')`, "true")
+		b.waitFor("temporary choice available", `String(document.querySelector('#automation-property-picker button[data-value="slack-room"]:enabled .text-warning')?.textContent==='Rate limited')`, "true")
+		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='Reconnect required';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'checked'`)
+		b.waitFor("search does not replace saved destination", `JSON.parse(document.querySelector('[data-candidate-json]').value).nodes.find(n=>n.key==='publish').config.destination`, "unavailable")
+		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='news@example.org';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
 		b.waitFor("saved outbound target", `document.querySelector('[name="node_publish_destination"]').value`, "saved-id")
 		b.waitFor("fixed target saved", `String(document.querySelector('[data-candidate-json]').value.includes('saved-id'))`, "true")
+		const threadRow = `[data-automation-node-detail="publish"] [data-inspector-property="thread_id"]`
+		const hidden = `String(document.querySelector('` + threadRow + `').hidden)`
+		const publishConfig = `JSON.parse(document.querySelector('[data-candidate-json]').value).nodes.find(n=>n.key==='publish').config`
+		b.waitFor("no thread for email", hidden, "true")
+		for _, tc := range []struct{ id, value string }{{"slack-room", "https://team.slack.com/archives/C12345678/p1734567890123456"}, {"discord-room", "222"}} {
+			b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination"]`)
+			b.evaluate(`document.querySelector('#automation-property-picker button[data-value="unavailable"]').click();'checked'`)
+			b.waitFor("cannot switch to a broken connection", `String(`+publishConfig+`.destination!=='unavailable')`, "true")
+			b.click(`#automation-property-picker button[data-value="` + tc.id + `"]`)
+			b.waitFor("channel thread field", hidden, "false")
+			b.waitFor("no previous thread", `String(!`+publishConfig+`.thread_id)`, "true")
+			b.click(threadRow)
+			b.evaluate(`document.querySelector('[data-inspector-editor-field="thread_id"]').value='` + tc.value + `';'typed'`)
+			b.click(`[data-inspector-editor-form] button[type="submit"]`)
+			b.waitFor("thread saved in draft", publishConfig+`.thread_id`, tc.value)
+		}
 		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination_mode"]`)
 		b.click(`#automation-property-picker button[data-value="matching"]`)
+		b.waitFor("matching hides thread field", hidden, "true")
 		b.waitFor("fixed picker hidden", `String(document.querySelector('[data-automation-node-detail="publish"] [data-inspector-property="destination"]').hidden)`, "true")
 		b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();'yaml'`)
-		b.waitFor("matching replaces fixed target in YAML", `String((v=>v.includes('matching')&&!v.includes('saved-id'))(document.querySelector('[data-automation-yaml-editor]').value))`, "true")
+		b.waitFor("matching replaces fixed target in YAML", `String((v=>v.includes('matching')&&!v.includes('discord-room')&&!v.includes('thread_id'))(document.querySelector('[data-automation-yaml-editor]').value))`, "true")
 	})
 }
 

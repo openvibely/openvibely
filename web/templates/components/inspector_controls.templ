@@ -94,7 +94,11 @@ templ InspectorSummaryLink(title, subtitle, href string) {
 
 templ inspectorSummaryContent(title, timing string, context *string, readOnly bool) {
  <span class="min-w-0">
-  <span class={ "block text-sm font-semibold", templ.KV("truncate", context == nil) } data-summary-title>{ title }</span>
+  if context == nil {
+   <ov-task-title class="block text-sm font-semibold truncate" data-summary-title>{ title }</ov-task-title>
+  } else {
+   <span class="block text-sm font-semibold" data-summary-title>{ title }</span>
+  }
   <span class="block text-sm opacity-60 mt-1" data-summary-timing>{ timing }</span>
   if context != nil {
    <span class="block text-sm opacity-60 mt-1" data-summary-context>{ *context }</span>

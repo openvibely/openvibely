@@ -84,7 +84,7 @@ func TestChannelsGitHubConnectRedirect(t *testing.T) {
 	}
 }
 
-func TestChannelsGitHubCallbackAndDisconnect(t *testing.T) {
+func TestChannelsGitHubCallbackAndRetiredDisconnect(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 
 	var callbackInstallationID string
@@ -116,179 +116,8 @@ func TestChannelsGitHubCallbackAndDisconnect(t *testing.T) {
 	disconnectRec := httptest.NewRecorder()
 	e.ServeHTTP(disconnectRec, disconnectReq)
 
-	if disconnectRec.Code != http.StatusOK {
-		t.Fatalf("expected disconnect status 200, got %d", disconnectRec.Code)
-	}
-	if !disconnectCalled {
-		t.Fatal("expected disconnect handler to be called")
-	}
-	assertChannelsRefreshTrigger(t, disconnectRec)
-}
-
-func TestChannelsGitHubConfigure(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
-
-	form := url.Values{}
-	form.Set("github_app_id", "123456")
-	form.Set("github_app_slug", "openvibely-app")
-	form.Set("github_app_private_key", "-----BEGIN RSA PRIVATE KEY-----\\nabc\\n-----END RSA PRIVATE KEY-----")
-
-	req := httptest.NewRequest(http.MethodPost, "/channels/github/configure", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("HX-Request", "true")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d (%s)", rec.Code, rec.Body.String())
-	}
-	assertChannelsRefreshTrigger(t, rec)
-
-	appID, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAppID)
-	if err != nil {
-		t.Fatalf("reading app id: %v", err)
-	}
-	if appID != "123456" {
-		t.Fatalf("expected app id saved, got %q", appID)
-	}
-	appSlug, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAppSlug)
-	if err != nil {
-		t.Fatalf("reading app slug: %v", err)
-	}
-	if appSlug != "openvibely-app" {
-		t.Fatalf("expected app slug saved, got %q", appSlug)
-	}
-	privateKey, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAppPrivateKey)
-	if err != nil {
-		t.Fatalf("reading private key: %v", err)
-	}
-	if privateKey == "" {
-		t.Fatal("expected private key saved")
-	}
-	authMode, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAuthMode)
-	if err != nil {
-		t.Fatalf("reading auth mode: %v", err)
-	}
-	if authMode != service.GitHubAuthModeApp {
-		t.Fatalf("expected app auth mode, got %q", authMode)
-	}
-}
-
-func TestChannelsGitHubConfigurePAT(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
-
-	form := url.Values{}
-	form.Set("github_auth_mode", service.GitHubAuthModePAT)
-	form.Set("github_pat", "ghp_test_token")
-
-	req := httptest.NewRequest(http.MethodPost, "/channels/github/configure", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("HX-Request", "true")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d (%s)", rec.Code, rec.Body.String())
-	}
-	assertChannelsRefreshTrigger(t, rec)
-
-	authMode, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAuthMode)
-	if err != nil {
-		t.Fatalf("reading auth mode: %v", err)
-	}
-	if authMode != service.GitHubAuthModePAT {
-		t.Fatalf("expected PAT auth mode, got %q", authMode)
-	}
-	pat, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingPAT)
-	if err != nil {
-		t.Fatalf("reading PAT: %v", err)
-	}
-	if pat != "ghp_test_token" {
-		t.Fatalf("expected PAT saved, got %q", pat)
-	}
-}
-
-func TestChannelsGitHubConfigure_FailedSaveLeavesAPIEndpointUnchanged(t *testing.T) {
-	const existingEndpoint = "https://api.github.com/"
-	const attemptedEndpoint = "https://ghe.example/api/v3"
-
-	t.Run("PAT mode missing token", func(t *testing.T) {
-		h, e, _ := setupTestHandler(t)
-		if err := h.settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingAPIEndpoint, existingEndpoint); err != nil {
-			t.Fatal(err)
-		}
-
-		form := url.Values{}
-		form.Set("github_auth_mode", service.GitHubAuthModePAT)
-		form.Set("github_api_endpoint", attemptedEndpoint)
-
-		rec := htmxPost(e, "/channels/github/configure", form)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("expected status 400, got %d (%s)", rec.Code, rec.Body.String())
-		}
-		if !strings.Contains(rec.Body.String(), "GitHub personal access token is required") {
-			t.Fatalf("expected PAT required error, got %s", rec.Body.String())
-		}
-		stored, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAPIEndpoint)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if stored != existingEndpoint {
-			t.Fatalf("endpoint after failed PAT save = %q, want %q", stored, existingEndpoint)
-		}
-	})
-
-	t.Run("App mode missing ID and slug", func(t *testing.T) {
-		h, e, _ := setupTestHandler(t)
-		if err := h.settingsRepo.Set(targetOwnerContext(t), service.GitHubSettingAPIEndpoint, existingEndpoint); err != nil {
-			t.Fatal(err)
-		}
-
-		form := url.Values{}
-		form.Set("github_auth_mode", service.GitHubAuthModeApp)
-		form.Set("github_api_endpoint", attemptedEndpoint)
-
-		rec := htmxPost(e, "/channels/github/configure", form)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("expected status 400, got %d (%s)", rec.Code, rec.Body.String())
-		}
-		if !strings.Contains(rec.Body.String(), "GitHub App ID and slug are required") {
-			t.Fatalf("expected App ID/slug required error, got %s", rec.Body.String())
-		}
-		stored, err := h.settingsRepo.Get(targetOwnerContext(t), service.GitHubSettingAPIEndpoint)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if stored != existingEndpoint {
-			t.Fatalf("endpoint after failed App save = %q, want %q", stored, existingEndpoint)
-		}
-	})
-}
-
-func TestChannelsGitHubRemove(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
-	_ = h.settingsRepo.Set(context.Background(), service.GitHubSettingAppID, "123")
-	_ = h.settingsRepo.Set(context.Background(), service.GitHubSettingAppSlug, "my-app")
-	_ = h.settingsRepo.Set(context.Background(), service.GitHubSettingAppPrivateKey, "secret")
-	_ = h.settingsRepo.Set(context.Background(), service.GitHubSettingPAT, "ghp_token")
-	_ = h.settingsRepo.Set(context.Background(), service.GitHubSettingAuthMode, service.GitHubAuthModePAT)
-
-	req := httptest.NewRequest(http.MethodPost, "/channels/github/remove", nil)
-	req.Header.Set("HX-Request", "true")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d (%s)", rec.Code, rec.Body.String())
-	}
-	assertChannelsRefreshTrigger(t, rec)
-	appID, _ := h.settingsRepo.Get(context.Background(), service.GitHubSettingAppID)
-	appSlug, _ := h.settingsRepo.Get(context.Background(), service.GitHubSettingAppSlug)
-	privateKey, _ := h.settingsRepo.Get(context.Background(), service.GitHubSettingAppPrivateKey)
-	pat, _ := h.settingsRepo.Get(context.Background(), service.GitHubSettingPAT)
-	authMode, _ := h.settingsRepo.Get(context.Background(), service.GitHubSettingAuthMode)
-	if appID != "" || appSlug != "" || privateKey != "" || pat != "" || authMode != "" {
-		t.Fatalf("expected github settings cleared, got id=%q slug=%q key=%q pat=%q mode=%q", appID, appSlug, privateKey, pat, authMode)
+	if disconnectRec.Code != http.StatusNotFound || disconnectCalled {
+		t.Fatalf("obsolete disconnect reached GitHub, status %d", disconnectRec.Code)
 	}
 }
 
@@ -509,7 +338,7 @@ func TestGitHubRuntimeSettingsRoutesPreflightErrors(t *testing.T) {
 	})
 }
 
-func TestChannelsPageRendersGitHubRuntimeSettingsLazyHook(t *testing.T) {
+func TestChannelsPageKeepsGitHubSenderSettingsOutOfConnectionModal(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	h.SetGitHubService(&fakeGitHubService{
 		statusFn: func(ctx context.Context) (service.GitHubConnectionStatus, error) {
@@ -524,20 +353,11 @@ func TestChannelsPageRendersGitHubRuntimeSettingsLazyHook(t *testing.T) {
 		t.Fatalf("expected status 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "/channels/github/runtime-settings?project_id=default") {
-		t.Fatalf("expected github runtime settings lazy endpoint in page")
+	if strings.Contains(body, "/channels/github/runtime-settings") || strings.Contains(body, "github-runtime-settings") || strings.Contains(body, "github-reviewer-binding-") {
+		t.Fatal("sender permissions belong in Inbound, outside the connection modal")
 	}
-	if !strings.Contains(body, "Loading GitHub runtime settings") {
-		t.Fatalf("expected github runtime settings loading placeholder")
-	}
-	runtimeIdx := strings.Index(body, `id="github-runtime-settings"`)
-	saveIdx := strings.Index(body, "Save GitHub Settings")
-	cancelIdx := strings.Index(body, `onclick="closeChannelConfigModal('github_config_modal')">Cancel`)
-	if runtimeIdx == -1 || saveIdx == -1 || cancelIdx == -1 {
-		t.Fatalf("expected github modal runtime settings plus cancel/save actions")
-	}
-	if runtimeIdx > saveIdx || runtimeIdx > cancelIdx {
-		t.Fatalf("expected github runtime settings to render before modal Cancel/Save actions so the footer stays last")
+	if !strings.Contains(body, "Save GitHub Settings") || !strings.Contains(body, `onclick="closeChannelConfigModal('github_config_modal')">Cancel`) {
+		t.Fatal("expected GitHub modal Cancel/Save actions")
 	}
 	if !strings.Contains(body, `modal-action sticky bottom-0`) {
 		t.Fatalf("expected github modal Cancel/Save actions to use the sticky modal footer placement")

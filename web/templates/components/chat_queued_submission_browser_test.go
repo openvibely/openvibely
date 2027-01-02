@@ -16,7 +16,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
-func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
+func TestBrowserComponent_ChatQueuedSubmissionSnapshots(t *testing.T) {
 	chrome := testChromePath(t)
 	for _, tc := range []struct {
 		name      string
@@ -186,7 +186,7 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 	}
 }
 
-func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
+func TestBrowserComponent_QueuedSteerUsesRowTurn(t *testing.T) {
 	chrome := testChromePath(t)
 	base, err := os.ReadFile("../layout/base.templ")
 	if err != nil {
@@ -211,6 +211,7 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 	bound.ID = "waiting-live"
 	lateRow := waiting
 	lateRow.ID = "late"
+	lateRow.IsAuthor = true
 	lateRow.RunExecutionID = "previous"
 	if err := ChatQueuedInputRowOOBForTask(lateRow.ID, "late message", TaskQueuedSteerEndpoint(lateRow), false, "task", lateRow.RunExecutionID).Render(context.Background(), &late); err != nil {
 		t.Fatal(err)

@@ -18,10 +18,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestThreadNavigationToListPagesInChrome(t *testing.T) {
+func TestBrowserFunctional_ThreadNavigationToListPagesInChrome(t *testing.T) {
 	testThreadNavigationToListPages(t, "full")
 }
-func TestCompactThreadNavigationToListPagesInChrome(t *testing.T) {
+func TestBrowserFunctional_CompactThreadNavigationToListPagesInChrome(t *testing.T) {
 	testThreadNavigationToListPages(t, "compact")
 }
 func testThreadNavigationToListPages(t *testing.T, outputMode string) {

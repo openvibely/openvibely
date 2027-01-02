@@ -80,7 +80,7 @@ func TestWorkspaceCleanupRequiresCompleteCatalog(t *testing.T) {
 	require.Contains(t, renderTabs(nil), cleanup, "successful empty catalog must still remove revoked tabs")
 }
 
-func TestWorkspaceIncompleteSelectorBrowser(t *testing.T) {
+func TestBrowserFunctional_WorkspaceIncompleteSelectorBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -141,7 +141,7 @@ func TestWorkspaceIncompleteSelectorBrowser(t *testing.T) {
 	}))
 }
 
-func TestWorkspaceTaskCatalogRecoveryBrowser(t *testing.T) {
+func TestBrowserFunctional_WorkspaceTaskCatalogRecoveryBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser test")
 	}

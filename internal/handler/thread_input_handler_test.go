@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -187,7 +189,7 @@ func TestCancelThreadInput_PreparedSteeringReturnsRemovedRow(t *testing.T) {
 
 func TestChatQueuedInputSteer_WithAttachmentsShowsSteeringAttachmentIndicator(t *testing.T) {
 	tc := NewStoreTestContext(t)
-	ctx := persistence.WithMaintenanceOrg(t.Context(), models.DefaultOrgID)
+	ctx := targetOwnerContext(t)
 	p := tc.CreateProject().Build()
 	task := tc.CreateTask(p.ID).WithCategory(models.CategoryChat).Build()
 	agent, _ := tc.llmConfigRepo.GetDefault(ctx)
@@ -418,6 +420,93 @@ func TestExpiredEditorResumesQueuedMessage(t *testing.T) {
 		execution, err := tc.execRepo.GetByID(ctx, stored.RunExecutionID)
 		return err == nil && execution != nil && execution.PromptSent == "last saved text" && execution.Status != models.ExecRunning
 	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestPendingEditOnlyByAuthor(t *testing.T) {
+	for _, scope := range []models.ThreadInputScope{models.ThreadInputScopeChat, models.ThreadInputScopeTask} {
+		t.Run(string(scope), func(t *testing.T) {
+			tc := NewStoreTestContext(t)
+			alice := models.WithPrincipal(t.Context(), steeringEditor(t, tc, "alice"))
+			bob := models.WithPrincipal(t.Context(), steeringEditor(t, tc, "bob"))
+			agent := createAgent(t, tc.llmConfigRepo)
+			task := &models.Task{ProjectID: "default", Title: "Shared task", Prompt: "test", AgentID: &agent.ID, Status: models.StatusRunning, Category: models.CategoryActive}
+			if scope == models.ThreadInputScopeChat {
+				task.Category = models.CategoryChat
+			}
+			require.NoError(t, tc.taskRepo.Create(alice, task))
+			run := createExecAs(t, alice, tc.handler, task.ID, agent.ID)
+			repo := tc.stores.ThreadInputs
+			in := &models.ThreadInput{Scope: scope, ProjectID: task.ProjectID, TaskID: task.ID, Content: "Bob's draft", RunExecutionID: run.ID, AgentConfigID: agent.ID}
+			require.NoError(t, repo.CreateQueued(bob, in))
+			base := "/tasks/" + task.ID + "/thread"
+			if scope == models.ThreadInputScopeChat {
+				base = "/chat"
+			}
+			request := func(ctx context.Context, method, path string, values url.Values, want int) string {
+				t.Helper()
+				req := httptest.NewRequest(method, path+"?project_id=default", strings.NewReader(values.Encode())).WithContext(ctx)
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Header.Set("HX-Request", "true")
+				rec := httptest.NewRecorder()
+				tc.echo.ServeHTTP(rec, req)
+				require.Equal(t, want, rec.Code, "%s %s", path, rec.Body.String())
+				return rec.Body.String()
+			}
+			path := "/thread-inputs/" + in.ID
+			hold := url.Values{"edit_token": {"session"}}
+			renew := url.Values{"edit_token": {"session"}, "renew": {"true"}}
+			release := url.Values{"edit_token": {"session"}, "hold": {"false"}}
+			edit := url.Values{"edit_token": {"session"}, "content": {"Revised"}}
+			const button = `aria-label="Edit message"`
+			for _, mode := range []models.ThreadInputMode{models.ThreadInputModeQueued, models.ThreadInputModeSteering} {
+				if mode == models.ThreadInputModeSteering {
+					// Conversion by a peer must leave editing with the original author.
+					result := request(alice, "POST", base+"/queued/"+in.ID+"/steer", url.Values{"expected_turn_id": {run.ID}}, 200)
+					require.Contains(t, result, "Steering pending")
+					require.NotContains(t, result, button)
+				}
+				request(alice, "POST", path+"/edit-hold", hold, 403)
+				require.Contains(t, request(bob, "GET", base+"/pending-inputs", nil, 200), button)
+				peer := request(alice, "GET", base+"/pending-inputs", nil, 200)
+				require.Contains(t, peer, in.ID)
+				require.NotContains(t, peer, button)
+				request(bob, "POST", path+"/edit-hold", hold, 200)
+				request(alice, "POST", path+"/edit-hold", renew, 403)
+				request(alice, "POST", path+"/edit-hold", release, 403)
+				request(alice, "POST", path+"/edit", edit, 403)
+				stored, err := repo.GetByID(bob, in.ID)
+				require.NoError(t, err)
+				require.Equal(t, in.Content, stored.Content)
+				request(bob, "POST", path+"/edit-hold", renew, 204)
+				if mode == models.ThreadInputModeQueued {
+					request(bob, "POST", path+"/edit-hold", release, 200)
+				} else {
+					request(bob, "POST", path+"/edit", edit, 200)
+				}
+			}
+			stored, err := repo.GetByID(bob, in.ID)
+			require.NoError(t, err)
+			require.Equal(t, "Revised", stored.Content)
+			require.Equal(t, in.AuthorUserID, stored.AuthorUserID)
+		})
+	}
+}
+
+func TestPendingEditLiveAuthor(t *testing.T) {
+	tc, server := liveTestServer(t)
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "live", ID: "live", ProjectID: "default"})
+	client.next(t, "live", "subscribed")
+	for _, author := range []string{models.BootstrapUserID, "other", ""} {
+		tc.handler.publishTaskInputQueued(models.ThreadInput{ProjectID: "default", TaskID: "task", ID: "row", AuthorUserID: author, InputMode: models.ThreadInputModeQueued})
+		frame := client.next(t, "live", string(events.TaskThreadInputQueued))
+		own, _ := frame.Data.(map[string]any)["own_pending_input"].(bool)
+		require.Equal(t, author == models.BootstrapUserID, own)
+	}
+	// A different editor may have converted the row to steering.
+	tc.handler.broadcaster.Publish(events.TaskEvent{ProjectID: "default", TaskID: "task", Type: events.TaskThreadInputSteered, PendingInputID: "row", ActorUserID: models.BootstrapUserID, InputAuthorID: "other"})
+	frame := client.next(t, "live", string(events.TaskThreadInputSteered))
+	require.NotContains(t, frame.Data, "own_pending_input")
 }
 
 func TestEditHoldOwnerRoutes(t *testing.T) {

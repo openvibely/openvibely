@@ -142,7 +142,7 @@ func authorizeTaskWrite(ctx context.Context, db sqlExecutor, t *models.Task, exi
 		if err != nil {
 			return err
 		}
-		if role != "owner" && role != "maintainer" && (role != "editor" || t.HasGitAutomation() || t.CreatedVia == models.TaskOriginWebhook) {
+		if !canEditProject(role) || (!existing && t.CreatedVia == models.TaskOriginWebhook && role == "editor") {
 			return persistence.ErrProjectDenied
 		}
 	}
@@ -199,7 +199,7 @@ func (r *LLMConfigRepo) OAuthOrganizations(ctx context.Context) ([]string, error
 }
 
 // Authorize against the stored parent, never a submitted project hint.
-func requireTaskEdit(ctx context.Context, tx sqlExecutor, id string, manage bool) error {
+func requireTaskEdit(ctx context.Context, tx sqlExecutor, id string) error {
 	if persistence.ServerMaintenance(ctx) {
 		return nil
 	}
@@ -220,14 +220,7 @@ func requireTaskEdit(ctx context.Context, tx sqlExecutor, id string, manage bool
 		// taskWriteOwner checked the maintenance organization.
 		return nil
 	}
-	role, err := projectRole(ctx, tx, p.UserID, project)
-	if err != nil {
-		return err
-	}
-	if role == "owner" || role == "maintainer" || (!manage && role == "editor") {
-		return nil
-	}
-	return persistence.ErrProjectDenied
+	return requireTaskRunRole(ctx, tx, p.UserID, project)
 }
 
 func executionReadScope(ctx context.Context) string {
@@ -245,11 +238,21 @@ func (r *RunIdentityRepo) RequireGitTask(ctx context.Context, task, execution st
 		return persistence.ErrProjectDenied
 	}
 	if execution != "" {
+		// A web turn can have a different author from its channel task. Never
+		// resolve a credential under the task sender for that execution.
+		var mismatch bool
+		if err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM execution_run_identities
+			WHERE execution_id=? AND manual_web_followup=1 AND user_id<>?)`, execution, actor.UserID).Scan(&mismatch); err != nil {
+			return err
+		}
+		if mismatch {
+			return persistence.ErrProjectDenied
+		}
 		if err := r.CheckExecutionGoal(ctx, execution, task); err != nil {
 			return err
 		}
 	}
-	if err := requireTaskEdit(ctx, r.db, task, false); err != nil {
+	if err := requireTaskEdit(ctx, r.db, task); err != nil {
 		return err
 	}
 	_, err := authorizeExecutionActor(ctx, r.db, task, actor.UserID)

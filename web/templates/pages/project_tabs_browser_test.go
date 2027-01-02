@@ -171,18 +171,26 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				if got := browser.evaluate(`String(document.querySelector('.drawer-content').getBoundingClientRect().bottom <= innerHeight + 1)`); got != "true" {
 					t.Fatal("shared page shell extends below viewport", got)
 				}
-				// These geometry and focus checks target the Classic frame and native dark theme.
 				browser.evaluate(`window.applyOpenVibelyTheme('openvibely-dark', false); 'ready'`)
-				browser.evaluate(`window.openVibelyDisplay.set('chrome','current'); window.originalDividerTabStyle=document.documentElement.getAttribute('data-tab-style'); 'ready'`)
+				browser.evaluate(`window.originalDividerTabStyle=document.documentElement.getAttribute('data-tab-style'); 'ready'`)
 				for _, style := range []string{"detached", "attached"} {
 					browser.evaluate(`document.documentElement.setAttribute('data-tab-style','` + style + `'); 'ready'`)
+					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 20, "y": 200}, nil)
+					browser.evaluate(`window.testLabel=document.querySelector('[data-project-tab="p01"] > span');testLabel.textContent='Long project name '.repeat(5);'ready'`)
+					browser.waitFor(style+" long title fades near the divider", `String(getComputedStyle(testLabel).maskImage.includes('18px') && testLabel.closest('.desktop-project-tab').getBoundingClientRect().right-testLabel.getBoundingClientRect().right===8)`, "true")
+					// The second tab can end exactly at the scrollport edge, clipping its divider.
+					browser.evaluate(`testLabel.parentElement.scrollIntoView({inline:"center",block:"nearest",behavior:"instant"});'ready'`)
+					browser.evaluate(`window.labelLeft=testLabel.getBoundingClientRect().left;testLabel.parentElement.focus();'ready'`)
+					const clearsClose = `String(testLabel.getBoundingClientRect().left===labelLeft && testLabel.parentElement.nextElementSibling.getBoundingClientRect().left-testLabel.getBoundingClientRect().right===2)`
+					browser.waitFor(style+" focused title clears close", clearsClose, "true")
+					browser.evaluate(`testLabel.parentElement.blur();'ready'`)
 					var divider struct{ X, Y, Gap float64 }
 					if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var tab=document.querySelector('[data-project-tab="p01"]').parentElement,r=tab.getBoundingClientRect(),next=tab.nextElementSibling.getBoundingClientRect();return {X:r.right,Y:r.top+r.height/2,Gap:next.left-r.right};})())`)), &divider); err != nil {
 						t.Fatal(err)
 					}
 					wantGap := float64(4)
 					if style == "detached" {
-						wantGap = 6
+						wantGap = 5
 					}
 					if divider.Gap != wantGap {
 						t.Fatalf("%s tab spacing changed: got %v, want %v", style, divider.Gap, wantGap)
@@ -191,6 +199,9 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 						browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": divider.X + offset, "y": divider.Y}, nil)
 						browser.waitFor(style+" divider highlights its tab", `String((function(){var tab=document.querySelector('[data-project-tab="p01"]');return tab.parentElement.matches(':hover') && getComputedStyle(tab).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(tab.parentElement,'::after').opacity === '0';})())`, "true")
 					}
+					browser.waitFor(style+" hovered title clears close", clearsClose, "true")
+					browser.evaluate(`testLabel.textContent='Project p01'`)
+					browser.waitFor(style+" short title has no fade", `getComputedStyle(testLabel).maskImage`, "none")
 					// Cross both rounded tab edges as well as the gap, in both directions.
 					// Do not wait for opacity to settle: a visible divider at any point is a flash.
 					for _, dy := range []float64{-10, 0, 10} {
@@ -209,9 +220,9 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					}
 					if style == "attached" {
 						browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": divider.X + 1, "y": divider.Y}, nil)
-						browser.waitFor("attached hover uses its own superellipse dimensions", `String((function(){var tab=document.querySelector('[data-project-tab="p01"]'),s=getComputedStyle(tab),points=s.clipPath.match(/[-\d.]+px [-\d.]+px/g);if(!points)return false;var xy=points.map(p=>p.split(' ').map(parseFloat));return s.borderRadius==='0px' && tab.offsetWidth===236 && tab.offsetHeight===35 && Math.max(...xy.map(p=>p[0]))===236 && Math.max(...xy.map(p=>p[1]))===35 && xy.some(p=>Math.abs(p[0]-233.3)<0.02 && Math.abs(p[1]-2.7)<0.02);})())`, "true")
+						browser.waitFor("attached hover uses its own superellipse dimensions", `String((function(){var tab=document.querySelector('[data-project-tab="p01"]'),s=getComputedStyle(tab),points=s.clipPath.match(/[-\d.]+px [-\d.]+px/g);if(!points)return false;var xy=points.map(p=>p.split(' ').map(parseFloat));return s.borderRadius==='0px' && tab.offsetWidth===236 && tab.offsetHeight===32 && Math.max(...xy.map(p=>p[0]))===236 && Math.max(...xy.map(p=>p[1]))===32 && xy.some(p=>Math.abs(p[0]-233.45)<0.02 && Math.abs(p[1]-2.55)<0.02);})())`, "true")
 					}
-					browser.waitFor(style+" highlight height and vertical alignment", `String((function(){var tab=document.querySelector('[data-project-tab="p01"]'),r=tab.getBoundingClientRect(),close=tab.parentElement.querySelector('[data-close-project]').getBoundingClientRect();return r.height===35 && Math.abs((r.top+r.bottom-close.top-close.bottom)/2)<0.1;})())`, "true")
+					browser.waitFor(style+" highlight height and vertical alignment", `String((function(){var tab=document.querySelector('[data-project-tab="p01"]'),r=tab.getBoundingClientRect(),close=tab.parentElement.querySelector('[data-close-project]').getBoundingClientRect();return r.height===32 && Math.abs((r.top+r.bottom-close.top-close.bottom)/2)<0.1;})())`, "true")
 					if got := browser.evaluate(`String(document.querySelector('[data-project-tab="p01"]').parentElement.getBoundingClientRect().width)`); got != "240" {
 						t.Fatal("tab width must stay unchanged", got)
 					}
@@ -278,9 +289,40 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					return
 				}
 				browser.waitFor("tabs controller", `String(typeof window.openVibelyProjectTabsSync === 'function')`, "true")
-				if got := browser.evaluate(`String(document.querySelectorAll('#new-project-btn').length === 1 && document.getElementById('desktop-project-tabs').lastElementChild.hasAttribute('data-project-selector') && document.getElementById('project-selector-trigger').querySelector('svg[aria-hidden="true"]') !== null && document.getElementById('project-selector-dialog').contains(document.getElementById('new-project-btn')) && !document.getElementById('project-pin-toggle'))`); got != "true" {
+				if got := browser.evaluate(`String(document.querySelectorAll('#new-project-btn').length === 1 && document.querySelector('#desktop-project-tabs + [data-project-selector]') && document.getElementById('project-selector-trigger').querySelector('svg[aria-hidden="true"]') !== null && document.getElementById('project-selector-dialog').contains(document.getElementById('new-project-btn')) && !document.getElementById('project-pin-toggle'))`); got != "true" {
 					t.Fatal("create must follow the last tab with no standalone pin control", got)
 				}
+				browser.waitFor("first overflowing tab keeps plus in place", `(() => {
+                    const strip = document.getElementById('desktop-project-tabs');
+                    const plus = document.getElementById('project-selector-trigger');
+                    const tabs = [...strip.children];
+                    const initial = strip.scrollLeft;
+                    const x = plus.getBoundingClientRect().left;
+                    strip.scrollLeft = 0;
+                    const edge = strip.getBoundingClientRect().right;
+                    const overflow = tabs.filter(tab => tab.getBoundingClientRect().right > edge + 0.5);
+                    overflow.forEach(tab => tab.style.display = 'none');
+                    const before = plus.getBoundingClientRect().left;
+                    overflow.forEach(tab => tab.style.removeProperty('display'));
+                    strip.scrollLeft = initial;
+                    return String(overflow.length > 0 && before === x);
+                })()`, "true")
+				browser.waitFor("plus stays clickable while tabs scroll", `(() => {
+                    const strip = document.getElementById('desktop-project-tabs');
+                    const plus = document.getElementById('project-selector-trigger');
+                    const initial = strip.scrollLeft;
+                    const x = plus.getBoundingClientRect().left;
+                    const visible = () => {
+                        const r = plus.getBoundingClientRect();
+                        return r.left === x && plus.contains(document.elementFromPoint(r.left+r.width/2, r.top+r.height/2));
+                    };
+                    strip.scrollLeft = 0;
+                    const start = visible();
+                    strip.scrollLeft = strip.scrollWidth;
+                    const end = strip.scrollLeft > 0 && visible();
+                    strip.scrollLeft = initial;
+                    return String(start && end);
+                })()`, "true")
 				// Simulate WebView startup assigning focus before any keyboard input.
 				if got := browser.evaluate(`(function(){var tab=document.querySelector('[data-project-tab]');tab.focus();return getComputedStyle(tab).outlineStyle;})()`); got != "none" {
 					t.Fatal("startup tab focus must not show a selection-like outline", got)
@@ -293,12 +335,17 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				if got := browser.evaluate(`(function(){var reference=document.createElement('span');reference.style.outline='1px solid oklch(var(--bc) / .5)';document.body.append(reference);var neutral=getComputedStyle(reference).outlineColor;reference.remove();var controls=Array.from(document.querySelectorAll('#desktop-project-titlebar button:not([data-project-tab]):not(#project-selector-trigger)')).filter(e=>e.getClientRects().length&&!e.disabled);return String(controls.length>0&&controls.every(e=>{e.focus({preventScroll:true});var s=getComputedStyle(e);return e.matches(':focus-visible')&&s.outlineWidth==='1px'&&s.outlineColor===neutral}));})()`); got != "true" {
 					t.Fatal("title-bar controls must have thin neutral keyboard focus", got)
 				}
-				// Selection happens on release; pressing must preserve the destination.
-				for _, id := range []string{"p01", "p00"} {
-					var point struct{ X, Y float64 }
-					if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="`+id+`"] ').getBoundingClientRect();return {X:r.x+80,Y:r.y+15};})())`)), &point); err != nil {
+				tabPoint := func(id string, offset int) (point struct{ X, Y float64 }) {
+					t.Helper()
+					expr := fmt.Sprintf(`(()=>{const r=document.querySelector('[data-project-tab="%s"]').getBoundingClientRect();return JSON.stringify({X:r.x+%d,Y:r.y+15})})()`, id, offset)
+					if err := json.Unmarshal([]byte(browser.evaluate(expr)), &point); err != nil {
 						t.Fatal(err)
 					}
+					return point
+				}
+				// Selection happens on release; pressing must preserve the destination.
+				for _, id := range []string{"p01", "p00"} {
+					point := tabPoint(id, 80)
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 					if got := browser.evaluate(`document.querySelector('[data-project-tab][aria-selected="true"]').dataset.projectTab`); got == id {
 						t.Fatal("press activated inactive project before release")
@@ -348,18 +395,18 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					t.Fatal("close button needs its own hover highlight", got, browser.evaluate(`JSON.stringify((function(){var b=document.querySelector('[data-close-project="p01"]'),r=b.getBoundingClientRect();return {hover:b.matches(':hover'),disabled:b.disabled,protected:window.openVibelyProtectedProjectID,rect:r.toJSON(),hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML};})())`))
 				}
 				// Reorder with real mouse input, in both directions, without navigation.
-				if got := browser.evaluate(`getComputedStyle(document.querySelector('[data-project-tab="p02"]').parentElement,'::after').width`); got != "2px" {
+				if got := browser.evaluate(`getComputedStyle(document.querySelector('[data-project-tab="p02"]').parentElement,'::after').width`); got != "1px" {
 					t.Fatal("missing background tab separator", got)
 				}
 				refreshDuringDrag := false
+				waitForTabMotion := func() {
+					browser.waitFor("tab motion settled", `String(document.querySelectorAll('.desktop-project-tab').length > 0 && Array.from(document.querySelectorAll('.desktop-project-tab')).every(t=>t.getAnimations().length===0))`, "true")
+				}
 				var beforeDrop func()
 				dragTab := func(id string, delta float64) {
 					previousProject := browser.evaluate(`document.getElementById('project-selector').value`)
-					browser.waitFor("tab motion settled", `String(document.querySelectorAll('.desktop-project-tab').length > 0 && Array.from(document.querySelectorAll('.desktop-project-tab')).every(t=>t.getAnimations().length===0))`, "true")
-					var p struct{ X, Y float64 }
-					if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="`+id+`"] ').getBoundingClientRect();return {X:r.x+80,Y:r.y+15};})())`)), &p); err != nil {
-						t.Fatal(err)
-					}
+					waitForTabMotion()
+					p := tabPoint(id, 80)
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": p.X, "y": p.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 					for i := 1; i <= 10; i++ {
 						if refreshDuringDrag && (i == 1 || i == 6) {
@@ -441,10 +488,7 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				browser.waitFor("restored pin navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p01' && !window.openVibelyProtectedProjectID)`, "true")
 				// Drag the last tab into the + section without releasing the mouse.
 				browser.evaluate(`document.getElementById('desktop-project-tabs').scrollLeft = 100000; 'ready'`)
-				var wall struct{ X, Y float64 }
-				if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="p23"]').getBoundingClientRect();return {X:r.x+80,Y:r.y+15};})())`)), &wall); err != nil {
-					t.Fatal(err)
-				}
+				wall := tabPoint("p23", 80)
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": wall.X, "y": wall.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1200, "y": wall.Y, "buttons": 1}, nil)
 				if got := browser.evaluate(`String(Math.abs(new DOMMatrix(getComputedStyle(document.querySelector('[data-project-tab="p23"]').parentElement).transform).m41) < 0.5)`); got != "true" {
@@ -454,14 +498,11 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				// Reordering p23 leaves the current project selected.
 				browser.waitFor("wall drag navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p01' && !window.openVibelyProtectedProjectID)`, "true")
 				browser.evaluate(`document.querySelector('[data-project-tab="p00"]').scrollIntoView({block:'nearest',inline:'start'}); 'ready'`)
-				browser.waitFor("wall drag settled", `String(Array.from(document.querySelectorAll(".desktop-project-tab")).every(t=>t.getAnimations().length===0))`, "true")
+				waitForTabMotion()
 				browser.click(`[data-project-tab="p00"]`)
 				// Finishing this navigation saves history, which closes open menus such as the context menu below.
 				browser.waitFor("wall drag project navigation", `new URLSearchParams(location.search).get('project_id')`, "p00")
-				var point struct{ X, Y float64 }
-				if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="p00"]').getBoundingClientRect();return {X:r.x+40,Y:r.y+15};})())`)), &point); err != nil {
-					t.Fatal(err)
-				}
+				point := tabPoint("p00", 40)
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 0, "y": point.Y, "buttons": 1}, nil)
 				if got := browser.evaluate(`String(Math.abs(new DOMMatrix(getComputedStyle(document.querySelector('[data-project-tab="p00"]').parentElement).transform).m41) < 0.5)`); got != "true" {
@@ -516,8 +557,8 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					t.Fatal("plus icon must be centered inside its hover circle", got)
 				}
 
-				if got := browser.evaluate(`(function(){var tab=document.querySelector('[data-project-tab]'),nav=document.querySelector('[data-nav-base="/tasks"]'),a=getComputedStyle(tab),b=getComputedStyle(nav),plus=document.getElementById('project-selector-trigger'),icon=plus.querySelector('svg'),container=plus.closest('[data-project-selector]');return String(a.fontFamily===b.fontFamily && a.fontSize===b.fontSize && a.lineHeight===b.lineHeight && icon.getBoundingClientRect().width===12 && Math.abs(icon.getBoundingClientRect().left-container.getBoundingClientRect().left-16)<0.5);})()`); got != "true" {
-					t.Fatal("tab typography must match sidebar and plus must use label inset with a compact icon", got)
+				if got := browser.evaluate(`(function(){var tab=document.querySelector('[data-project-tab]'),nav=document.querySelector('[data-nav-base="/tasks"]'),a=getComputedStyle(tab),b=getComputedStyle(nav),plus=document.getElementById('project-selector-trigger'),icon=plus.querySelector('svg'),container=plus.closest('[data-project-selector]');return String(a.fontFamily===b.fontFamily && a.fontSize==='13px' && a.lineHeight===b.lineHeight && icon.getBoundingClientRect().width===12 && Math.abs(icon.getBoundingClientRect().left-container.getBoundingClientRect().left-16)<0.5);})()`); got != "true" {
+					t.Fatal("tabs must use 13px labels with the sidebar font and line height, and a compact inset plus icon", got)
 				}
 
 				if got := browser.evaluate(`(function(){return String(Array.from(document.querySelectorAll('.desktop-project-tab')).filter(function(tab){return !tab.querySelector('[aria-selected="true"]') && tab.querySelector('[data-close-project]');}).every(function(tab){var separator=getComputedStyle(tab,'::after'),rect=tab.getBoundingClientRect(),close=tab.querySelector('[data-close-project]').getBoundingClientRect();return Math.abs(rect.top+parseFloat(separator.top)-(close.top+close.bottom)/2)<0.5;}));})()`); got != "true" {
@@ -643,6 +684,10 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					browser.evaluate(`(function(){var ids=Array.from(document.querySelectorAll('[data-close-project]')).map(button=>button.dataset.closeProject).filter(id=>id!=='p02');ids.forEach(id=>document.querySelector('[data-close-project="'+id+'"]').click());return 'closed';})()`)
 					browser.waitFor("last tab cannot close", `String(document.querySelectorAll('[data-project-tab]').length === 1 && document.querySelector('[data-close-project]').disabled)`, "true")
 					browser.waitFor("last tab does not overflow", `(function(){var list=document.getElementById('desktop-project-tabs');return String(list.scrollWidth===list.clientWidth && list.scrollHeight===list.clientHeight);})()`, "true")
+					browser.waitFor("plus follows the only tab", `(() => {
+                        const gap = document.getElementById('project-selector-trigger').getBoundingClientRect().left - document.querySelector('.desktop-project-tab').getBoundingClientRect().right;
+                        return String(gap >= 0 && gap < 16);
+                    })()`, "true")
 					browser.waitFor("tab strip suppresses native scrollbar chrome", `(function(){var style=getComputedStyle(document.getElementById('desktop-project-tabs'));return style.overflowY+':'+style.scrollbarWidth;})()`, "hidden:none")
 					browser.evaluate(`(function(){document.querySelector('[data-close-project]').click(); document.querySelector('[data-project-tab]').dispatchEvent(new KeyboardEvent('keydown', {key: 'Delete', bubbles: true}));return 'attempted';})()`)
 					browser.waitFor("last tab survives click and Delete", `String(document.querySelectorAll('[data-project-tab]').length === 1)`, "true")

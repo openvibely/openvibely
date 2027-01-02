@@ -85,7 +85,6 @@ func TestLegacySenderListsStayInDefaultOrganization(t *testing.T) {
 	h.SetTelegramAuthRepo(tc.stores.TelegramAuth)
 	h.SetSlackAuthRepo(tc.stores.SlackAuth)
 	h.SetDiscordAuthRepo(tc.stores.DiscordAuth)
-	h.SetEmailAuthRepo(tc.stores.EmailAuth)
 	telegram := &models.TelegramAuthorizedUser{TelegramUserID: 12345, DisplayName: "Legacy Telegram Sender"}
 	require.NoError(t, tc.stores.TelegramAuth.Create(defaultCtx, telegram))
 	require.NoError(t, tc.stores.SlackAuth.Create(defaultCtx, &models.SlackAuthorizedUser{SlackUserID: "U12345", DisplayName: "Legacy Slack Sender"}))
@@ -98,7 +97,6 @@ func TestLegacySenderListsStayInDefaultOrganization(t *testing.T) {
 	e.GET("/channels/telegram/authorized-users", h.ListTelegramAuthorizedUsers)
 	e.GET("/channels/slack/authorized-users", h.ListSlackAuthorizedUsers)
 	e.GET("/channels/discord/authorized-users", h.ListDiscordAuthorizedUsers)
-	e.GET("/channels/email/authorized-senders", h.ListEmailAuthorizedSenders)
 	e.DELETE("/channels/telegram/authorized-users/:id", h.RemoveTelegramAuthorizedUser)
 	e.POST("/channels/telegram/authorized-users", h.AddTelegramAuthorizedUser)
 	e.POST("/channels/:channel/senders/:id", h.BindChannelSender)
@@ -113,19 +111,13 @@ func TestLegacySenderListsStayInDefaultOrganization(t *testing.T) {
 		{"/channels/telegram/authorized-users", "Legacy Telegram Sender"},
 		{"/channels/slack/authorized-users", "Legacy Slack Sender"},
 		{"/channels/discord/authorized-users", "Legacy Discord Sender"},
-		{"/channels/email/authorized-senders", "Legacy Email Sender"},
 	} {
 		t.Run(provider.path, func(t *testing.T) {
 			for _, path := range []string{provider.path, "/channels"} {
 				allowed := call(owner, http.MethodGet, path+"?project_id=default", nil)
 				require.Equal(t, http.StatusOK, allowed.Code)
-				// The Channels page uses mailbox-specific email permissions. The
-				// legacy list remains available on its project endpoint only.
-				if path == "/channels" && provider.path == "/channels/email/authorized-senders" {
-					require.NotContains(t, allowed.Body.String(), provider.name)
-				} else {
-					require.Contains(t, allowed.Body.String(), provider.name)
-				}
+				require.Contains(t, allowed.Body.String(), provider.name)
+				require.NotContains(t, allowed.Body.String(), "Legacy Email Sender")
 				denied := call(otherOwner, http.MethodGet, path+"?project_id="+project.ID, nil)
 				require.Equal(t, http.StatusOK, denied.Code)
 				require.NotContains(t, denied.Body.String(), provider.name)

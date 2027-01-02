@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/channel"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
@@ -439,10 +440,21 @@ func (r *xRuntime) acceptProjectMention(ctx context.Context, lease string, t XTw
 	e := channel.Event{Origin: o, Route: r.c.Account, Lease: lease, Kind: "mention", ID: t.ID, Checkpoint: t.ID, TargetKind: "account"}
 	s := r.adapter(r.c, e)
 	handed, err := s.ingestMention(ctx, text)
-	if err == nil && !handed {
+	// Only known denials and validation errors are terminal. Returning nil
+	// lets acceptMention discard just this project's row. Leave unknown
+	// failures and stale claims pending for retry.
+	if err != nil {
+		reason := taskRouteRejection(err)
+		if reason == "" {
+			return err
+		}
+		applog.Infof("[x] skipped mention %s for project %s: %s", t.ID, o.Project, reason)
+		return nil
+	}
+	if !handed {
 		return channel.ErrConflict
 	}
-	return err
+	return nil
 }
 
 func (x *XAccounts) adapter(c channel.Connection, e channel.Event) *XService {
@@ -475,3 +487,5 @@ func (x *XAccounts) InputTools(ctx context.Context, task string, in models.Threa
 	svc := x.adapter(g.C, channel.Event{Origin: o})
 	return svc.RuntimeTools(task, o.Project, o.Account, o.Sender, o.Conversation, o.Parent, in.XUsername), true
 }
+
+func (r *xRuntime) AutomaticRepliesEnabled() bool { return r.opts.Responses }

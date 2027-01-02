@@ -112,7 +112,7 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 				if legacy {
 					// Emulate missing methods and an unrecognized pseudo-class, including CSS parsing.
 					html = legacyCSS.Replace(html)
-					html = strings.Replace(html, "<head>", `<head><script>delete HTMLElement.prototype.showPopover; delete HTMLElement.prototype.hidePopover;</script>`, 1)
+					html = strings.Replace(html, "<head>", "<head>"+legacyPopoverScript, 1)
 				}
 				w.Header().Set("Content-Type", "text/html")
 				fmt.Fprint(w, html)
@@ -126,6 +126,9 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 					}
 					b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point.X, "y": point.Y}, nil)
 				}
+				openSubmenu := func() {
+					b.evaluate(`document.querySelector('#generic-submenu-fixture [data-menu-content] > li:first-child > button').click(); 'ok'`)
+				}
 				// Initial composer autofocus runs on window load; interacting earlier lets it steal focus mid-test.
 				b.waitFor("generic menu ready", `String(document.readyState === 'complete' && !!document.querySelector('#generic-submenu-fixture [data-menu-dropdown] > button') && typeof positionMenuSubmenu === 'function')`, "true")
 				b.evaluate(`document.querySelector('#generic-submenu-fixture [data-menu-dropdown] > button').click(); 'ok'`)
@@ -133,13 +136,13 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 				b.waitFor("generic submenu opens with native hover", `String(!!document.querySelector('[data-menu-submenu-portaled="true"]'))`, "true")
 				hover(`#generic-submenu-fixture [data-menu-content] > li:last-child`)
 				b.waitFor("generic ordinary row dismisses submenu", `String(!!document.querySelector('[data-menu-submenu-portaled="true"]'))`, "false")
-				b.evaluate(`document.querySelector('#generic-submenu-fixture [data-menu-content] > li:first-child > button').click(); 'ok'`)
+				openSubmenu()
 				b.waitFor("generic submenu opens on click", `String(!!document.querySelector('[data-menu-submenu-portaled="true"]'))`, "true")
 				b.evaluate(`document.querySelector('[data-menu-submenu-portaled="true"] button').focus(); 'ok'`)
 				b.waitFor("generic child focus preserves submenu", `String(!!document.querySelector('[data-menu-submenu-portaled="true"]'))`, "true")
 				b.evaluate(`document.querySelector('#generic-submenu-fixture [data-menu-content] > li:last-child > button').focus(); 'ok'`)
 				b.waitFor("generic ordinary focus dismisses submenu", `String(!!document.querySelector('[data-menu-submenu-portaled="true"]'))`, "false")
-				b.evaluate(`document.querySelector('#generic-submenu-fixture [data-menu-content] > li:first-child > button').click(); 'ok'`)
+				openSubmenu()
 				b.waitFor("generic submenu reopens", `String(!!document.querySelector('[data-menu-submenu-portaled="true"]'))`, "true")
 				b.clickMenuBackdrop(`#generic-submenu-fixture [data-menu-dropdown] > button`)
 				b.waitFor("outside click dismisses generic submenu", `String(!!document.querySelector('[data-menu-submenu-portaled="true"]'))`, "false")
@@ -149,7 +152,7 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 				b.click(`#generic-submenu-fixture [data-menu-dropdown] > button`)
 				b.waitFor("click reopens dismissed menu", `getComputedStyle(document.querySelector('#generic-submenu-fixture [data-menu-content]')).visibility`, "visible")
 				for _, target := range []string{"[data-menu-content] > li:first-child", "[data-menu-content]"} {
-					b.evaluate(`document.querySelector('#generic-submenu-fixture [data-menu-content] > li:first-child > button').click(); 'ok'`)
+					openSubmenu()
 					b.waitFor("submenu before content swap", `String(!!document.querySelector('[data-menu-submenu-portaled="true"]'))`, "true")
 					b.evaluate(fmt.Sprintf(`var target=document.querySelector('#generic-submenu-fixture '+%q); htmx.swap(target,target.outerHTML,{swapStyle:'outerHTML',settleDelay:0}); 'ok'`, target))
 					b.waitFor("content swap removes submenu", `String(!!document.querySelector('[data-menu-submenu-portaled="true"]'))`, "false")
@@ -183,7 +186,7 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 
 					b.waitFor("task panel divider", `String(getComputedStyle(document.querySelector('#task-details-panel > [role="tablist"]')).boxShadow !== 'none')`, "true")
 					b.click(`#task-thread-form-agent-select`)
-					b.waitFor("composer menu surface", `String(getComputedStyle(document.getElementById('conversation-model-picker')).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(document.getElementById('conversation-model-picker')).borderTopWidth === '1px')`, "true")
+					checkModelMenuSurface(b)
 					b.waitFor("shared menu surfaces "+theme, `(function(){var model=getComputedStyle(document.getElementById('conversation-model-picker'));return String(['#project-selector-dialog','#project-tab-menu','#task-property-picker','#menu-style-fixture .dropdown-content'].every(function(selector){var s=getComputedStyle(document.querySelector(selector));return ['backgroundColor','borderTopWidth','borderTopColor','borderRadius','boxShadow','fontSize'].every(function(key){return s[key]===model[key]})}))})()`, "true")
 					b.waitFor("selected and destructive menu colors "+theme, `(function(){var normal=getComputedStyle(document.querySelector('.ov-mp-pick')).color;return String(getComputedStyle(document.querySelector('#menu-style-fixture .active')).color===normal && getComputedStyle(document.querySelector('#menu-style-fixture button.text-error')).color!==normal && getComputedStyle(document.querySelector('#menu-style-fixture a.text-error')).color===getComputedStyle(document.querySelector('#menu-style-fixture button.text-error')).color)})()`, "true")
 					b.waitFor("shared menu row spacing "+theme, `(function(){var model=getComputedStyle(document.querySelector('.ov-mp-pick'));return String(['#project-selector-dialog [data-searchable-selector-option]','#menu-style-fixture li button','#menu-style-fixture form button','#project-tab-settings-action','#task-property-picker button[data-value]'].every(function(selector){var s=getComputedStyle(document.querySelector(selector));return ['paddingTop','paddingBottom','paddingLeft','paddingRight','fontSize','borderRadius'].every(function(key){return s[key]===model[key]})}))})()`, "true")

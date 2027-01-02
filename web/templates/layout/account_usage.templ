@@ -143,9 +143,11 @@ templ AccountUsageRail() {
   width: 20px;
   height: 20px;
 }
+:is(#rail-more, #sidebar [data-plugin-nav-overflow] > button) { transition: none; }
 :is(#rail-more, #sidebar [data-plugin-nav-overflow] > button) svg {
   width: 20px;
   height: 20px;
+  color: var(--ov-text, oklch(var(--bc)));
   opacity: 0.75;
 }
 :is(#rail-more, #sidebar [data-plugin-nav-overflow] > button):is(:hover, :active, :focus-visible, [aria-expanded="true"]) svg {

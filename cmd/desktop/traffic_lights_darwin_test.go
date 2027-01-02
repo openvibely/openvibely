@@ -55,7 +55,7 @@ int main(void) {
   ovAttachTrafficLights(window);
   OVTrafficLights *controls = objc_getAssociatedObject(window, &ovTrafficLightsKey);
   if (!controls || controls.superview != window.contentView) return 19;
-  CGFloat expectedY = window.contentView.isFlipped ? (54.0 - NSHeight(controls.frame)) / 2.0 : NSHeight(window.contentView.bounds) - (54.0 + NSHeight(controls.frame)) / 2.0;
+  CGFloat expectedY = window.contentView.isFlipped ? (48.0 - NSHeight(controls.frame)) / 2.0 : NSHeight(window.contentView.bounds) - (48.0 + NSHeight(controls.frame)) / 2.0;
   if (NSMinX(controls.frame) != 16.0 || fabs(NSMinY(controls.frame) - expectedY) > 0.01) return 20;
   NSButton *button = controls.subviews[0];
   window.testKey = YES;
@@ -118,13 +118,6 @@ int main(void) {
   if (!controls.hidden) return 17;
   ovSetTrafficLightsHidden(0);
   if (controls.hidden) return 18;
-  ovSetTitlebarHeight(48.0);
-  ovAttachTrafficLights(window);
-  CGFloat expected48Y = window.contentView.isFlipped ? (48.0 - NSHeight(controls.frame)) / 2.0 : NSHeight(window.contentView.bounds) - (48.0 + NSHeight(controls.frame)) / 2.0;
-  if (fabs(NSMinY(controls.frame) - expected48Y) > 0.01) return 21;
-  ovSetTitlebarHeight(54.0);
-  ovAttachTrafficLights(window);
-  if (fabs(NSMinY(controls.frame) - expectedY) > 0.01) return 22;
   [window release];
  }
  return 0;

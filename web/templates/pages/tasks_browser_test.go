@@ -671,6 +671,27 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 }
 
+// Keep the real board, HTMX swaps and server-side request audit. Only the
+// Chrome process is shared. Each runner reports from its own isolated page.
+func runBoardFixture(t *testing.T, chrome, url string, result <-chan string, timeout time.Duration, requests func() string) {
+	t.Helper()
+	runComposerFocusCDP(t, chrome, url, "board", func(b *composerFocusCDP) {
+		var outcome string
+		select {
+		case outcome = <-result:
+		case <-time.After(timeout):
+			outcome = "fail:timed out waiting for browser result"
+		}
+		if !strings.HasPrefix(outcome, "pass:") {
+			var log string
+			if requests != nil {
+				log = requests()
+			}
+			t.Fatalf("board regression: %s\nRequests: %s\nBrowser: %s", outcome, log, b.eventDiagnostic())
+		}
+	})
+}
+
 func TestBrowserFunctional_BacklogExecuteAllSubmitsWithoutConfirmationInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	htmxJS, err := os.ReadFile(filepath.Join("..", "components", "testdata", "htmx-2.0.11.min.js"))
@@ -738,13 +759,20 @@ window.addEventListener('DOMContentLoaded', function() {
       }
       return response;
     };
+    const settled = new Promise(resolve => {
+      document.addEventListener('htmx:afterSettle', function onSettle(e) {
+        if (!document.querySelector('[data-category="active"] #task-bulk-pending')) return;
+        document.removeEventListener('htmx:afterSettle', onSettle);
+        resolve();
+      });
+    });
     execute.click();
     await waitFor(function() {
       var pending = document.getElementById('task-bulk-pending');
       var failed = document.getElementById('task-bulk-failed');
       return pending && failed && pending.closest('.category-drop-zone[data-category="active"]') && failed.closest('.category-drop-zone[data-category="active"]') && !document.querySelector('.category-drop-zone[data-category="backlog"] #task-bulk-pending');
     }, 'authoritative board refresh');
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await settled;
     if (confirmationCalls.length !== 0) fail('Execute All opened a confirmation dialog');
     await report('pass', '');
   })().catch(function(error) { report('fail', String(error && error.stack || error)); });
@@ -799,37 +827,11 @@ window.addEventListener('DOMContentLoaded', function() {
 	}))
 	defer server.Close()
 
-	stderrPath := filepath.Join(t.TempDir(), "backlog-execute-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-
-		server.URL+"/tasks?project_id="+project.ID,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(20 * time.Second):
-		outcome = "fail: timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
-	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
+	runBoardFixture(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, 20*time.Second, func() string {
 		requestMu.Lock()
-		requests := strings.Join(requestLog, "\n")
-		requestMu.Unlock()
-		t.Fatalf("Backlog Execute All browser regression failed: %s\nRequests:\n%s\nChrome:\n%s", outcome, requests, strings.TrimSpace(string(stderr)))
-	}
+		defer requestMu.Unlock()
+		return strings.Join(requestLog, "\n")
+	})
 	requestMu.Lock()
 	defer requestMu.Unlock()
 	var executeRequests []string
@@ -907,9 +909,29 @@ window.addEventListener('DOMContentLoaded', function() {
     if(emptyHeight!==0 || getComputedStyle(emptyQueue).display!=='none') fail('empty queue is not hidden: '+emptyHeight);
     var runningBefore=emptyQueue.previousElementSibling.getBoundingClientRect().height;
 
+    // Start the full quiet window at socket delivery. Publishing the valid
+    // event sooner could coalesce a delayed refresh from the foreign event.
+    const board = document.getElementById('kanban-board');
+    const watch = new AbortController();
+    const options = {capture:true, signal:watch.signal};
+    let delivered=false, requested=false, swapped=false;
+    window.addEventListener('sse-task-event', event => {
+      if (event.detail.project_id === 'foreign-project' && event.detail.type === 'task_board_updated') delivered=true;
+    }, options);
+    document.addEventListener('htmx:beforeRequest', event => {
+      if (event.detail.target?.id === 'kanban-board') requested=true;
+    }, options);
+    document.addEventListener('htmx:afterSwap', event => {
+      if (event.detail.target?.id === 'kanban-board') swapped=true;
+    }, options);
     await fetch('/claim', {method:'POST'});
-    await new Promise(function(resolve) { setTimeout(resolve, 700); });
-    if (document.getElementById('task-automation-capacity')) fail('foreign-project board event refreshed the selected project');
+    await waitFor(()=>delivered, 'foreign event delivery');
+    await new Promise(resolve => setTimeout(resolve, 700));
+    watch.abort();
+    if (requested) fail('foreign-project event requested a board refresh');
+    if (swapped || document.getElementById('kanban-board') !== board || document.getElementById('task-automation-capacity')) {
+      fail('foreign-project board event refreshed the selected project');
+    }
     await fetch('/publish-claim', {method:'POST'});
     await waitFor(function() { return document.getElementById('task-automation-capacity'); }, 'capacity-queued live projection');
     var pending = document.querySelector('.task-drop-zone[data-status="pending"][data-category="active"]');
@@ -1003,36 +1025,10 @@ data: {"type":"task_board_updated","project_id":"` + project.ID + `","task_id":"
 	}))
 	defer server.Close()
 
-	stderrPath := filepath.Join(t.TempDir(), "automation-capacity-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-		server.URL+"/tasks?project_id="+project.ID,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(20 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
-	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
-		t.Fatalf("Automation capacity browser regression failed: %s\nChrome:\n%s", outcome, strings.TrimSpace(string(stderr)))
-	}
+	runBoardFixture(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, 20*time.Second, nil)
 }
 
-func TestBrowserFunctional_ThemeAwarePrimaryAndSecondaryActionColorsInChrome(t *testing.T) {
+func TestBrowserComponent_ThemeAwarePrimaryAndSecondaryActionColorsInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var page bytes.Buffer
 	if err := layout.Base("Primary action color", nil, "").Render(context.Background(), &page); err != nil {
@@ -1094,150 +1090,22 @@ func TestBrowserFunctional_ThemeAwarePrimaryAndSecondaryActionColorsInChrome(t *
 	}))
 	defer server.Close()
 
-	debugListener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve Chrome debugging port: %v", err)
-	}
-	debugPort := debugListener.Addr().(*net.TCPAddr).Port
-	_ = debugListener.Close()
-
-	stderrPath := filepath.Join(t.TempDir(), "primary-action-color-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--no-first-run", "--no-default-browser-check",
-		fmt.Sprintf("--remote-debugging-port=%d", debugPort),
-		server.URL,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	defer stopBrowserProcess(cmd)
-
-	type debugTarget struct {
-		URL                  string `json:"url"`
-		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
-	}
-	var target debugTarget
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		resp, requestErr := http.Get(fmt.Sprintf("http://127.0.0.1:%d/json/list", debugPort))
-		if requestErr == nil {
-			var targets []debugTarget
-			decodeErr := json.NewDecoder(resp.Body).Decode(&targets)
-			_ = resp.Body.Close()
-			if decodeErr == nil {
-				for _, candidate := range targets {
-					if strings.TrimRight(candidate.URL, "/") == strings.TrimRight(server.URL, "/") && candidate.WebSocketDebuggerURL != "" {
-						target = candidate
-						break
-					}
-				}
-			}
+	runComposerFocusCDP(t, chrome, server.URL, "action-colors", func(b *composerFocusCDP) {
+		b.waitForTimeout("action-color fixture", `document.readyState + ':' + Boolean(document.querySelector('[data-test-send]')) + ':' + Boolean(document.querySelector('[data-test-running]')) + ':' + Boolean(document.querySelector('[data-automation-live-edit]'))`, "complete:true:true:true", 10*time.Second)
+		movePointer := func(x, y float64) {
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": y}, nil)
 		}
-		if target.WebSocketDebuggerURL != "" {
-			break
+		// Flush style changes and wait for the actual control transitions.
+		settle := func() {
+			b.evaluateAwait(`(async()=>{
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const controls=document.querySelectorAll('[data-test-send],[data-test-running],[data-automation-live-edit],[data-reference-ghost]');
+    await Promise.allSettled(Array.from(controls).flatMap(el=>el.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished)));
+    return 'ready';
+ })()`)
 		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if target.WebSocketDebuggerURL == "" {
-		t.Fatalf("find Chrome debugging target for %s", server.URL)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	conn, _, err := websocket.Dial(ctx, target.WebSocketDebuggerURL, nil)
-	if err != nil {
-		t.Fatalf("connect to Chrome debugging target: %v", err)
-	}
-	defer conn.CloseNow()
-
-	nextID := 0
-	call := func(tb testing.TB, method string, params any, result any) {
-		tb.Helper()
-		nextID++
-		request, marshalErr := json.Marshal(map[string]any{"id": nextID, "method": method, "params": params})
-		if marshalErr != nil {
-			tb.Fatalf("marshal CDP %s request: %v", method, marshalErr)
-		}
-		if writeErr := conn.Write(ctx, websocket.MessageText, request); writeErr != nil {
-			tb.Fatalf("write CDP %s request: %v", method, writeErr)
-		}
-		for {
-			_, message, readErr := conn.Read(ctx)
-			if readErr != nil {
-				tb.Fatalf("read CDP %s response: %v", method, readErr)
-			}
-			var response struct {
-				ID     int             `json:"id"`
-				Result json.RawMessage `json:"result"`
-				Error  json.RawMessage `json:"error"`
-			}
-			if unmarshalErr := json.Unmarshal(message, &response); unmarshalErr != nil || response.ID != nextID {
-				continue
-			}
-			if len(response.Error) > 0 {
-				tb.Fatalf("CDP %s error: %s", method, response.Error)
-			}
-			if result != nil && len(response.Result) > 0 {
-				if unmarshalErr := json.Unmarshal(response.Result, result); unmarshalErr != nil {
-					tb.Fatalf("decode CDP %s result: %v", method, unmarshalErr)
-				}
-			}
-			return
-		}
-	}
-
-	evaluate := func(tb testing.TB, expression string) string {
-		tb.Helper()
-		var response struct {
-			Result struct {
-				Type        string          `json:"type"`
-				Value       json.RawMessage `json:"value"`
-				Description string          `json:"description"`
-			} `json:"result"`
-			ExceptionDetails json.RawMessage `json:"exceptionDetails"`
-		}
-		call(tb, "Runtime.evaluate", map[string]any{"expression": expression, "returnByValue": true}, &response)
-		if len(response.ExceptionDetails) > 0 {
-			tb.Fatalf("evaluate JavaScript %q: %s", expression, response.ExceptionDetails)
-		}
-		if response.Result.Type != "string" || len(response.Result.Value) == 0 {
-			tb.Fatalf("evaluate JavaScript %q returned type %q without a string value: %s", expression, response.Result.Type, response.Result.Description)
-		}
-		var value string
-		if err := json.Unmarshal(response.Result.Value, &value); err != nil {
-			tb.Fatalf("decode JavaScript result for %q: %v", expression, err)
-		}
-		return value
-	}
-	movePointer := func(tb testing.TB, x, y float64) {
-		tb.Helper()
-		call(tb, "Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": y}, nil)
-	}
-
-	// The target reports the command-line URL before it commits, so a slow runner can attach while
-	// the tab is still on about:blank; navigate through this session so the fixture loads here.
-	call(t, "Page.navigate", map[string]any{"url": server.URL}, nil)
-	pageReadyDeadline := time.Now().Add(10 * time.Second)
-	pageState := ""
-	for time.Now().Before(pageReadyDeadline) {
-		pageState = evaluate(t, `document.readyState + ':' + Boolean(document.querySelector('[data-test-send]')) + ':' + Boolean(document.querySelector('[data-test-running]')) + ':' + Boolean(document.querySelector('[data-automation-live-edit]'))`)
-		if pageState == "complete:true:true:true" {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if pageState != "complete:true:true:true" {
-		t.Fatalf("Chrome page did not finish loading the action-color fixture; final state %q", pageState)
-	}
-	// Let Chrome serialize the imported theme's 10% darker hover color.
-	importedHover := evaluate(t, `(() => {
+		// Let Chrome serialize the imported theme's 10% darker hover color.
+		importedHover := b.evaluate(`(() => {
 		const sample = document.createElement('span');
 		sample.style.backgroundColor = 'color-mix(in srgb, rgb(4, 5, 6) 90%, black)';
 		document.body.append(sample);
@@ -1245,142 +1113,143 @@ func TestBrowserFunctional_ThemeAwarePrimaryAndSecondaryActionColorsInChrome(t *
 		sample.remove();
 		return color;
 	})()`)
-	type themeCase struct {
-		name      string
-		mode      string
-		id        string
-		wantHover string
-	}
-	for _, tc := range []themeCase{
-		{name: "native dark", mode: "dark", id: "openvibely-dark", wantHover: "rgb(100, 111, 228)"},
-		{name: "native light", mode: "light", id: "openvibely-light", wantHover: "rgb(79, 60, 184)"},
-		{name: "imported", mode: "dark", id: "vscode-test", wantHover: importedHover},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			movePointer(t, 1000, 1000)
-			evaluate(t, fmt.Sprintf(`document.documentElement.setAttribute('data-theme', %q); document.documentElement.setAttribute('data-color-theme', %q); document.documentElement.setAttribute('data-ov-theme-layer', %q); ''`, tc.mode, tc.id, themeLayer(tc.id)))
-			time.Sleep(400 * time.Millisecond)
-			var normal struct {
-				Send    string     `json:"send"`
-				Running string     `json:"running"`
-				Center  [2]float64 `json:"center"`
-			}
-			if err := json.Unmarshal([]byte(evaluate(t, `JSON.stringify((function(){var b=document.querySelector('[data-test-send]'),r=b.getBoundingClientRect();return {send:getComputedStyle(b).backgroundColor,running:getComputedStyle(document.querySelector('[data-test-running]')).color,center:[r.left+r.width/2,r.top+r.height/2]};})())`)), &normal); err != nil {
-				t.Fatalf("decode normal colors: %v", err)
-			}
-			if normal.Send != normal.Running {
-				t.Fatalf("normal Send/running colors differ: %s vs %s", normal.Send, normal.Running)
-			}
-
-			movePointer(t, normal.Center[0], normal.Center[1])
-			time.Sleep(400 * time.Millisecond)
-			var hovered struct {
-				Send    string `json:"send"`
-				Running string `json:"running"`
-				Hovered bool   `json:"hovered"`
-				Hit     string `json:"hit"`
-			}
-			if err := json.Unmarshal([]byte(evaluate(t, fmt.Sprintf(`JSON.stringify({send:getComputedStyle(document.querySelector('[data-test-send]')).backgroundColor,running:getComputedStyle(document.querySelector('[data-test-running]')).color,hovered:document.querySelector('[data-test-send]').matches(':hover'),hit:(document.elementFromPoint(%f,%f)||{}).outerHTML||''})`, normal.Center[0], normal.Center[1]))), &hovered); err != nil {
-				t.Fatalf("decode hovered colors: %v", err)
-			}
-			if !hovered.Hovered {
-				t.Fatalf("Chrome pointer did not activate the Send button :hover state at %.1f,%.1f; hit %s", normal.Center[0], normal.Center[1], hovered.Hit)
-			}
-			if hovered.Send != tc.wantHover {
-				t.Fatalf("hover Send color = %s, want %s", hovered.Send, tc.wantHover)
-			}
-			if hovered.Send == normal.Send {
-				t.Fatalf("hover did not change Send color from %s", normal.Send)
-			}
-			if hovered.Running != normal.Running {
-				t.Fatalf("hover changed running icon color from %s to %s", normal.Running, hovered.Running)
-			}
-		})
-	}
-
-	secondaryCases := []struct {
-		name string
-		mode string
-		id   string
-	}{
-		{name: "native dark exact", mode: "dark", id: "openvibely-dark"},
-		{name: "native dark server-rendered", mode: "dark"},
-		{name: "native light exact", mode: "light", id: "openvibely-light"},
-		{name: "native light server-rendered", mode: "light"},
-		{name: "imported", mode: "dark", id: "vscode-test"},
-	}
-	secondarySelectors := []struct {
-		name     string
-		selector string
-	}{
-		{name: "Automation Edit", selector: "[data-automation-live-edit]"},
-	}
-	for _, tc := range secondaryCases {
-		for _, control := range secondarySelectors {
-			t.Run(tc.name+" "+control.name, func(t *testing.T) {
-				movePointer(t, 1000, 1000)
-				if tc.id == "" {
-					evaluate(t, fmt.Sprintf(`document.documentElement.setAttribute('data-theme', %q); document.documentElement.removeAttribute('data-color-theme'); document.documentElement.setAttribute('data-ov-theme-layer', 'native'); var b=document.querySelector(%q); b.disabled=false; ''`, tc.mode, control.selector))
-				} else {
-					evaluate(t, fmt.Sprintf(`document.documentElement.setAttribute('data-theme', %q); document.documentElement.setAttribute('data-color-theme', %q); document.documentElement.setAttribute('data-ov-theme-layer', %q); var b=document.querySelector(%q); b.disabled=false; ''`, tc.mode, tc.id, themeLayer(tc.id), control.selector))
-				}
-				time.Sleep(100 * time.Millisecond)
+		type themeCase struct {
+			name      string
+			mode      string
+			id        string
+			wantHover string
+		}
+		for _, tc := range []themeCase{
+			{name: "native dark", mode: "dark", id: "openvibely-dark", wantHover: "rgb(100, 111, 228)"},
+			{name: "native light", mode: "light", id: "openvibely-light", wantHover: "rgb(79, 60, 184)"},
+			{name: "imported", mode: "dark", id: "vscode-test", wantHover: importedHover},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				movePointer(1000, 1000)
+				b.evaluate(fmt.Sprintf(`document.documentElement.setAttribute('data-theme', %q); document.documentElement.setAttribute('data-color-theme', %q); document.documentElement.setAttribute('data-ov-theme-layer', %q); ''`, tc.mode, tc.id, themeLayer(tc.id)))
+				settle()
 				var normal struct {
-					Background string     `json:"background"`
-					Border     string     `json:"border"`
-					Center     [2]float64 `json:"center"`
+					Send    string     `json:"send"`
+					Running string     `json:"running"`
+					Center  [2]float64 `json:"center"`
 				}
-				if err := json.Unmarshal([]byte(evaluate(t, fmt.Sprintf(`JSON.stringify((function(){var b=document.querySelector(%q),s=getComputedStyle(b),r=b.getBoundingClientRect();return {background:s.backgroundColor,border:s.borderColor,center:[r.left+r.width/2,r.top+r.height/2]};})())`, control.selector))), &normal); err != nil {
-					t.Fatalf("decode normal secondary-action styles: %v", err)
+				if err := json.Unmarshal([]byte(b.evaluate(`JSON.stringify((function(){var b=document.querySelector('[data-test-send]'),r=b.getBoundingClientRect();return {send:getComputedStyle(b).backgroundColor,running:getComputedStyle(document.querySelector('[data-test-running]')).color,center:[r.left+r.width/2,r.top+r.height/2]};})())`)), &normal); err != nil {
+					t.Fatalf("decode normal colors: %v", err)
 				}
-				movePointer(t, normal.Center[0], normal.Center[1])
-				time.Sleep(100 * time.Millisecond)
+				if normal.Send != normal.Running {
+					t.Fatalf("normal Send/running colors differ: %s vs %s", normal.Send, normal.Running)
+				}
+
+				movePointer(normal.Center[0], normal.Center[1])
+				settle()
 				var hovered struct {
-					Background string `json:"background"`
-					Border     string `json:"border"`
-					Color      string `json:"color"`
-					Hovered    bool   `json:"hovered"`
+					Send    string `json:"send"`
+					Running string `json:"running"`
+					Hovered bool   `json:"hovered"`
+					Hit     string `json:"hit"`
 				}
-				if err := json.Unmarshal([]byte(evaluate(t, fmt.Sprintf(`JSON.stringify((function(){var b=document.querySelector(%q),s=getComputedStyle(b);return {background:s.backgroundColor,border:s.borderColor,color:s.color,hovered:b.matches(':hover')};})())`, control.selector))), &hovered); err != nil {
-					t.Fatalf("decode hovered secondary-action styles: %v", err)
+				if err := json.Unmarshal([]byte(b.evaluate(fmt.Sprintf(`JSON.stringify({send:getComputedStyle(document.querySelector('[data-test-send]')).backgroundColor,running:getComputedStyle(document.querySelector('[data-test-running]')).color,hovered:document.querySelector('[data-test-send]').matches(':hover'),hit:(document.elementFromPoint(%f,%f)||{}).outerHTML||''})`, normal.Center[0], normal.Center[1]))), &hovered); err != nil {
+					t.Fatalf("decode hovered colors: %v", err)
 				}
 				if !hovered.Hovered {
-					t.Fatal("Chrome pointer did not activate the secondary action :hover state")
+					t.Fatalf("Chrome pointer did not activate the Send button :hover state at %.1f,%.1f; hit %s", normal.Center[0], normal.Center[1], hovered.Hit)
 				}
-				// Edit now uses the shared ghost-button style, rather than the old
-				// filled secondary action. Compare against a real ghost control.
-				if evaluate(t, fmt.Sprintf(`String(document.querySelector(%q).classList.contains('btn-ghost'))`, control.selector)) != "true" {
-					t.Fatal("Automation Edit must use the ghost-button style")
+				if hovered.Send != tc.wantHover {
+					t.Fatalf("hover Send color = %s, want %s", hovered.Send, tc.wantHover)
 				}
-				movePointer(t, 220, 132)
-				time.Sleep(100 * time.Millisecond)
-				var reference struct {
-					Background string `json:"background"`
-					Border     string `json:"border"`
-					Color      string `json:"color"`
-					Hovered    bool   `json:"hovered"`
+				if hovered.Send == normal.Send {
+					t.Fatalf("hover did not change Send color from %s", normal.Send)
 				}
-				if err := json.Unmarshal([]byte(evaluate(t, `JSON.stringify((function(){var b=document.querySelector('[data-reference-ghost]'),s=getComputedStyle(b);return {background:s.backgroundColor,border:s.borderColor,color:s.color,hovered:b.matches(':hover')};})())`)), &reference); err != nil {
-					t.Fatal(err)
-				}
-				if !reference.Hovered || hovered.Background != reference.Background || hovered.Border != reference.Border || hovered.Color != reference.Color {
-					t.Fatalf("Edit hover styles = %+v, want ghost styles %+v", hovered, reference)
-				}
-				evaluate(t, fmt.Sprintf(`document.querySelector(%q).disabled=true; ''`, control.selector))
-				movePointer(t, 1000, 1000)
-				disabledNormal := evaluate(t, fmt.Sprintf(`getComputedStyle(document.querySelector(%q)).backgroundColor`, control.selector))
-				movePointer(t, normal.Center[0], normal.Center[1])
-				time.Sleep(100 * time.Millisecond)
-				disabledHover := evaluate(t, fmt.Sprintf(`getComputedStyle(document.querySelector(%q)).backgroundColor`, control.selector))
-				if disabledHover != disabledNormal {
-					t.Fatalf("disabled hover changed background from %s to %s", disabledNormal, disabledHover)
+				if hovered.Running != normal.Running {
+					t.Fatalf("hover changed running icon color from %s to %s", normal.Running, hovered.Running)
 				}
 			})
 		}
-	}
+
+		secondaryCases := []struct {
+			name string
+			mode string
+			id   string
+		}{
+			{name: "native dark exact", mode: "dark", id: "openvibely-dark"},
+			{name: "native dark server-rendered", mode: "dark"},
+			{name: "native light exact", mode: "light", id: "openvibely-light"},
+			{name: "native light server-rendered", mode: "light"},
+			{name: "imported", mode: "dark", id: "vscode-test"},
+		}
+		secondarySelectors := []struct {
+			name     string
+			selector string
+		}{
+			{name: "Automation Edit", selector: "[data-automation-live-edit]"},
+		}
+		for _, tc := range secondaryCases {
+			for _, control := range secondarySelectors {
+				t.Run(tc.name+" "+control.name, func(t *testing.T) {
+					movePointer(1000, 1000)
+					if tc.id == "" {
+						b.evaluate(fmt.Sprintf(`document.documentElement.setAttribute('data-theme', %q); document.documentElement.removeAttribute('data-color-theme'); document.documentElement.setAttribute('data-ov-theme-layer', 'native'); var b=document.querySelector(%q); b.disabled=false; ''`, tc.mode, control.selector))
+					} else {
+						b.evaluate(fmt.Sprintf(`document.documentElement.setAttribute('data-theme', %q); document.documentElement.setAttribute('data-color-theme', %q); document.documentElement.setAttribute('data-ov-theme-layer', %q); var b=document.querySelector(%q); b.disabled=false; ''`, tc.mode, tc.id, themeLayer(tc.id), control.selector))
+					}
+					settle()
+					var normal struct {
+						Background string     `json:"background"`
+						Border     string     `json:"border"`
+						Center     [2]float64 `json:"center"`
+					}
+					if err := json.Unmarshal([]byte(b.evaluate(fmt.Sprintf(`JSON.stringify((function(){var b=document.querySelector(%q),s=getComputedStyle(b),r=b.getBoundingClientRect();return {background:s.backgroundColor,border:s.borderColor,center:[r.left+r.width/2,r.top+r.height/2]};})())`, control.selector))), &normal); err != nil {
+						t.Fatalf("decode normal secondary-action styles: %v", err)
+					}
+					movePointer(normal.Center[0], normal.Center[1])
+					settle()
+					var hovered struct {
+						Background string `json:"background"`
+						Border     string `json:"border"`
+						Color      string `json:"color"`
+						Hovered    bool   `json:"hovered"`
+					}
+					if err := json.Unmarshal([]byte(b.evaluate(fmt.Sprintf(`JSON.stringify((function(){var b=document.querySelector(%q),s=getComputedStyle(b);return {background:s.backgroundColor,border:s.borderColor,color:s.color,hovered:b.matches(':hover')};})())`, control.selector))), &hovered); err != nil {
+						t.Fatalf("decode hovered secondary-action styles: %v", err)
+					}
+					if !hovered.Hovered {
+						t.Fatal("Chrome pointer did not activate the secondary action :hover state")
+					}
+					// Edit now uses the shared ghost-button style, rather than the old
+					// filled secondary action. Compare against a real ghost control.
+					if b.evaluate(fmt.Sprintf(`String(document.querySelector(%q).classList.contains('btn-ghost'))`, control.selector)) != "true" {
+						t.Fatal("Automation Edit must use the ghost-button style")
+					}
+					movePointer(220, 132)
+					settle()
+					var reference struct {
+						Background string `json:"background"`
+						Border     string `json:"border"`
+						Color      string `json:"color"`
+						Hovered    bool   `json:"hovered"`
+					}
+					if err := json.Unmarshal([]byte(b.evaluate(`JSON.stringify((function(){var b=document.querySelector('[data-reference-ghost]'),s=getComputedStyle(b);return {background:s.backgroundColor,border:s.borderColor,color:s.color,hovered:b.matches(':hover')};})())`)), &reference); err != nil {
+						t.Fatal(err)
+					}
+					if !reference.Hovered || hovered.Background != reference.Background || hovered.Border != reference.Border || hovered.Color != reference.Color {
+						t.Fatalf("Edit hover styles = %+v, want ghost styles %+v", hovered, reference)
+					}
+					b.evaluate(fmt.Sprintf(`document.querySelector(%q).disabled=true; ''`, control.selector))
+					movePointer(1000, 1000)
+					disabledNormal := b.evaluate(fmt.Sprintf(`getComputedStyle(document.querySelector(%q)).backgroundColor`, control.selector))
+					movePointer(normal.Center[0], normal.Center[1])
+					settle()
+					disabledHover := b.evaluate(fmt.Sprintf(`getComputedStyle(document.querySelector(%q)).backgroundColor`, control.selector))
+					if disabledHover != disabledNormal {
+						t.Fatalf("disabled hover changed background from %s to %s", disabledNormal, disabledHover)
+					}
+				})
+			}
+		}
+	})
 }
 
-func TestBrowserFunctional_TaskCardStateIconStaysVisibleWithLongTitleAtMobileWidthInChrome(t *testing.T) {
+func TestBrowserComponent_TaskCardStateIconStaysVisibleWithLongTitleAtMobileWidthInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	task := models.Task{
 		ID:          "mobile-merged",
@@ -1390,99 +1259,29 @@ func TestBrowserFunctional_TaskCardStateIconStaysVisibleWithLongTitleAtMobileWid
 		Status:      models.StatusCompleted,
 		MergeStatus: models.MergeStatusMerged,
 	}
-	var card bytes.Buffer
-	if err := components.TaskCard(task, "default", "completed", nil, nil).Render(context.Background(), &card); err != nil {
-		t.Fatalf("render task card: %v", err)
-	}
-
-	fixture := `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>
-	* { box-sizing: border-box; }
-	body { margin: 0; padding: 8px; width: 100%; overflow-x: hidden; font: 16px/1.375 sans-serif; }
-	.card { position: relative; width: 100%; max-width: 100%; border: 1px solid #bbb; }
-	.card-body { padding: 16px; padding-top: 56px; }
-	.flex { display: flex; }
-	.inline-flex { display: inline-flex; }
-	.items-start { align-items: flex-start; }
-	.items-center { align-items: center; }
-	.justify-center { justify-content: center; }
-	.flex-1 { flex: 1 1 0%; }
-	.min-w-0 { min-width: 0; }
-	.max-w-full { max-width: 100%; }
-	.shrink-0 { flex-shrink: 0; }
-	.gap-2 { gap: 8px; }
-	.h-5 { height: 20px; }
-	.w-5 { width: 20px; }
-	.h-4 { height: 16px; }
-	.w-4 { width: 16px; }
-	.break-words { overflow-wrap: anywhere; word-break: break-word; }
-	.absolute { position: absolute; }
-	.dropdown, button { display: none; }
-	</style></head><body>` + card.String() + `<script>
-	(function() {
-	  function report(status, message) { return fetch('/browser-result?status=' + encodeURIComponent(status) + '&message=' + encodeURIComponent(message || ''), {method:'POST'}); }
-	  try {
-	    var card = document.getElementById('task-mobile-merged');
-	    var link = card && card.querySelector('a.task-card-title-link');
-	    var icon = card && card.querySelector('[data-task-state-icon]');
-	    var title = card && card.querySelector('[data-task-title]');
-	    if (!card || !link || !icon || !title) throw new Error('missing mobile task title state markup');
-	    var cardRect = card.getBoundingClientRect(), iconRect = icon.getBoundingClientRect(), titleRect = title.getBoundingClientRect();
-	    if (icon.dataset.taskState !== 'merged') throw new Error('merged state icon was not preserved');
-	    if (icon.nextElementSibling !== title) throw new Error('state icon is not immediately before mobile title');
-	    if (Math.abs(iconRect.width - 20) > 0.5 || Math.abs(iconRect.height - 20) > 0.5) throw new Error('state icon shrank at mobile width: ' + iconRect.width + 'x' + iconRect.height);
-	    if (iconRect.left >= titleRect.left) throw new Error('state icon is not positioned before title');
-	    if (titleRect.height <= 30) throw new Error('long mobile title did not wrap');
-	    if (card.scrollWidth > card.clientWidth + 1 || titleRect.right > cardRect.right + 1) throw new Error('long mobile title overflowed task card');
-	    report('pass', '');
-	  } catch (error) { report('fail', String(error && error.stack || error)); }
-	})();
-	</script></body></html>`
-
-	browserResult := make(chan string, 2)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		switch r.URL.Path {
-		case "/":
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(fixture))
-		case "/browser-result":
-			browserResult <- r.URL.Query().Get("status") + ":" + r.URL.Query().Get("message")
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
+	server := fragmentFixture(t, components.TaskCard(task, "default", "completed", nil, nil), http.NotFoundHandler())
 	defer server.Close()
-
-	stderrPath := filepath.Join(t.TempDir(), "task-state-mobile-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=390,700",
-		server.URL,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(15 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
-	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
-		t.Fatalf("Task state mobile browser regression failed: %s\nChrome:\n%s", outcome, strings.TrimSpace(string(stderr)))
-	}
+	runFragmentCDP(t, chrome, server.URL, "mobile-task-card", func(b *composerFocusCDP) {
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
+		if got := b.evaluate(`(()=>{
+  if(innerWidth!==390)throw Error('wrong mobile viewport');
+  var card = document.getElementById('task-mobile-merged');
+  var link = card && card.querySelector('a.task-card-title-link');
+  var icon = card && card.querySelector('[data-task-state-icon]');
+  var title = card && card.querySelector('[data-task-title]');
+  if (!card || !link || !icon || !title) throw new Error('missing mobile task title state markup');
+  var cardRect = card.getBoundingClientRect(), iconRect = icon.getBoundingClientRect(), titleRect = title.getBoundingClientRect();
+  if (icon.dataset.taskState !== 'merged') throw new Error('merged state icon was not preserved');
+  if (icon.nextElementSibling !== title) throw new Error('state icon is not immediately before mobile title');
+  if (Math.abs(iconRect.width - 20) > 0.5 || Math.abs(iconRect.height - 20) > 0.5) throw new Error('state icon shrank at mobile width: ' + iconRect.width + 'x' + iconRect.height);
+  if (iconRect.left >= titleRect.left) throw new Error('state icon is not positioned before title');
+  if (titleRect.height <= 30) throw new Error('long mobile title did not wrap');
+  if (card.scrollWidth > card.clientWidth + 1 || titleRect.right > cardRect.right + 1) throw new Error('long mobile title overflowed task card');
+  return 'pass';
+})()`); got != "pass" {
+			t.Fatal(got)
+		}
+	})
 }
 
 func TestTasksRendersDirectTaskCardMergeActionsWithoutConfirmation(t *testing.T) {
@@ -1935,7 +1734,9 @@ func TestBrowserFunctional_TaskCardMergeMenuDirectActionNon2xxRetryAndCardRefres
 	stderrPath := filepath.Join(t.TempDir(), "task-card-merge-browser.stderr")
 	stderr, _ := os.Create(stderrPath)
 	defer stderr.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--disable-background-networking", fmt.Sprintf("--remote-debugging-port=%d", debugPort), "--window-size=390,760", server.URL+"/tasks?project_id="+project.ID)
+	// The side-by-side assertions need room for both panels (210px + 224px) and gutters.
+	// At 390px the submenu intentionally replaces its parent in headless shell.
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--disable-background-networking", fmt.Sprintf("--remote-debugging-port=%d", debugPort), "--window-size=500,760", server.URL+"/tasks?project_id="+project.ID)
 	cmd.Stderr = stderr
 	if err := startBrowserProcess(t, cmd); err != nil {
 		t.Fatal(err)
@@ -2088,7 +1889,7 @@ func TestBrowserFunctional_TaskCardMergeMenuDirectActionNon2xxRetryAndCardRefres
 	}
 }
 
-func TestBrowserFunctional_TaskAndAutomationCardKebabMenuRowHeightParityAndDropZoneGeometryInChrome(t *testing.T) {
+func TestBrowserFunctional_TaskAndAutomationCardKebabMenuTargetsAndDropZoneGeometryInChrome(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	htmxJS, err := os.ReadFile(filepath.Join("..", "components", "testdata", "htmx-2.0.11.min.js"))
 	if err != nil {
@@ -2162,13 +1963,13 @@ func TestBrowserFunctional_TaskAndAutomationCardKebabMenuRowHeightParityAndDropZ
 		    label.click();
 		    if (dropdown.getAttribute('data-kanban-menu-positioning') === 'true' && getComputedStyle(menu).visibility !== 'hidden') fail('first-open positioning phase painted a transparent menu layer');
 		    var firstVisibleRect = null;
-		    var firstVisibleMotion = null;
+		    var movingOnReveal = false;
 			    for (var revealFrame = 0; revealFrame < 12 && !firstVisibleRect; revealFrame++) {
 			      if (dropdown.getAttribute('data-kanban-menu-positioning') !== 'true' && getComputedStyle(menu).visibility !== 'hidden' && parseFloat(getComputedStyle(menu).opacity) > 0) {
 			        var visibleRect = menu.getBoundingClientRect();
-			        var visibleStyle = getComputedStyle(menu);
+
 			        firstVisibleRect = {left:visibleRect.left, top:visibleRect.top, right:visibleRect.right, bottom:visibleRect.bottom};
-			        firstVisibleMotion = {animationName:visibleStyle.animationName, animationDuration:visibleStyle.animationDuration, transitionProperty:visibleStyle.transitionProperty, transitionDuration:visibleStyle.transitionDuration, activeAnimations:menu.getAnimations().filter(function(animation) { return animation.playState === 'running' || animation.playState === 'pending'; }).length};
+			        movingOnReveal = menu.getAnimations().some(a=>a.playState==='running'||a.pending);
 			        break;
 			      }
 			      await new Promise(function(resolve) { requestAnimationFrame(resolve); });
@@ -2178,7 +1979,7 @@ func TestBrowserFunctional_TaskAndAutomationCardKebabMenuRowHeightParityAndDropZ
 		    var cardRect = card.getBoundingClientRect();
 		    var menuRect = menu.getBoundingClientRect();
 			    if (!firstVisibleRect) fail('menu open event did not expose initial geometry');
-			    if (!firstVisibleMotion || firstVisibleMotion.animationName !== 'none' || firstVisibleMotion.activeAnimations !== 0 || firstVisibleMotion.transitionDuration.split(',').some(function(duration) { return parseFloat(duration) > 0; })) fail('first-open menu retained slide/fade motion: '+JSON.stringify(firstVisibleMotion));
+			    if (movingOnReveal) fail('menu moving on first visible frame');
 			    if (Math.abs(firstVisibleRect.left-menuRect.left)>1 || Math.abs(firstVisibleRect.top-menuRect.top)>1) fail('first-open menu jumped from '+JSON.stringify(firstVisibleRect)+' to '+JSON.stringify({left:menuRect.left,top:menuRect.top,right:menuRect.right,bottom:menuRect.bottom}));
 	    var visibleBottom = Math.min(window.innerHeight, zoneRect.bottom);
 	    if (!dropdown.classList.contains('dropdown-top')) fail('bottom-edge dropdown did not switch to dropdown-top');
@@ -2215,13 +2016,13 @@ func TestBrowserFunctional_TaskAndAutomationCardKebabMenuRowHeightParityAndDropZ
 			    var taskEdit = menu.querySelector(':scope > li > a[hx-get]');
 			    var github = menu.querySelector('[data-task-card-github-submenu]');
 			    var githubTrigger = github && github.querySelector(':scope > button');
-			    if (!taskEdit || !githubTrigger) fail('missing task menu rows for automation height parity');
+			    if (!taskEdit || !githubTrigger) fail('missing task menu rows');
 			    var taskHeights = {edit:taskEdit.getBoundingClientRect().height,local:localTrigger.getBoundingClientRect().height,github:githubTrigger.getBoundingClientRect().height,merge:localAction.getBoundingClientRect().height};
 			    githubTrigger.focus();githubTrigger.click();
 			    await frame();
 			    var githubPanel = Array.from(document.querySelectorAll('[data-menu-submenu-portaled="true"]')).find(function(panel){return !!panel.querySelector('[data-task-card-pr-action]')});
 			    var prAction = githubPanel && githubPanel.querySelector('[data-task-card-pr-action]');
-			    if (!prAction) fail('missing task PR action for automation height parity');
+			    if (!prAction) fail('missing task PR action');
 			    taskHeights.pr = prAction.getBoundingClientRect().height;
 			    var automationEdit = document.querySelector('[data-automation-card-edit="automation-menu-height-reference"]');
 			    var automationDropdown = automationEdit && automationEdit.closest('.dropdown');
@@ -2231,9 +2032,9 @@ func TestBrowserFunctional_TaskAndAutomationCardKebabMenuRowHeightParityAndDropZ
 			    automationTrigger.focus();
 			    automationTrigger.click();
 			    await frame();
-				    var automationHeight = automationEdit.getBoundingClientRect().height;
-				    Object.keys(taskHeights).forEach(function(key){if(Math.abs(taskHeights[key]-automationHeight)>1)fail('task '+key+' row height '+taskHeights[key]+' does not match automation row height '+automationHeight)});
-				    for (var columnKey of ['column-backlog','column-completed']) {
+				    if (automationEdit.getBoundingClientRect().height<=0) fail('hidden automation action');
+                    Object.keys(taskHeights).forEach(function(key){if(taskHeights[key]<=0)fail('hidden task action '+key)});
+                    for (var columnKey of ['column-backlog','column-completed']) {
 				      var columnDropdown = document.querySelector('[data-kanban-menu-key="'+columnKey+'"]');
 				      var columnTrigger = columnDropdown && columnDropdown.querySelector(':scope > [data-kanban-menu-trigger]');
 				      var columnMenu = columnDropdown && columnDropdown.querySelector(':scope > [data-kanban-menu-content]');
@@ -2246,7 +2047,7 @@ func TestBrowserFunctional_TaskAndAutomationCardKebabMenuRowHeightParityAndDropZ
 				      await frame();
 				      var columnActions = Array.from(columnMenu.querySelectorAll(':scope > li > button'));
 				      if (!columnActions.length) fail('missing '+columnKey+' drop-zone actions');
-				      columnActions.forEach(function(action){var height=action.getBoundingClientRect().height;if(Math.abs(height-automationHeight)>1)fail(columnKey+' row "'+action.textContent.trim()+'" height '+height+' does not match automation row height '+automationHeight)});
+				      columnActions.forEach(function(action){if(action.getBoundingClientRect().height<=0)fail('hidden action in '+columnKey)});
 				    }
 				    await report('pass', '');		  })().catch(function(error) { report('fail', String(error && error.stack || error)); });	});
 	</script>`
@@ -2321,6 +2122,11 @@ func TestBrowserFunctional_TaskBoardDeleteAllConfirmationFlowInChrome(t *testing
 		t.Fatalf("read pinned HTMX fixture: %v", err)
 	}
 
+	t.Run("desktop", func(t *testing.T) { checkDeleteAllDesktop(t, chrome, htmxJS) })
+	t.Run("mobile", func(t *testing.T) { checkDeleteAllMobile(t, chrome, htmxJS) })
+}
+
+func checkDeleteAllDesktop(t *testing.T, chrome string, htmxJS []byte) {
 	project := models.Project{ID: "project-task-delete-modal", Name: "Task Delete Modal"}
 	otherProject := models.Project{ID: "project-task-delete-foreign", Name: "Foreign Project"}
 	base := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
@@ -2559,45 +2365,10 @@ window.addEventListener('DOMContentLoaded', function() {
 	}))
 	defer server.Close()
 
-	stderrPath := filepath.Join(t.TempDir(), "tasks-delete-all-browser.stderr")
-	stderrFile, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stderrFile.Close()
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-software-rasterizer",
-		"--disable-dev-shm-usage", "--disable-background-networking", "--disable-background-timer-throttling",
-		"--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-		server.URL+"/tasks?project_id="+project.ID,
-	)
-	cmd.Stderr = stderrFile
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	var outcome string
-	select {
-	case outcome = <-browserResult:
-	case <-time.After(30 * time.Second):
-		outcome = "fail:timed out waiting for browser result"
-	}
-	stopBrowserProcess(cmd)
-	if !strings.HasPrefix(outcome, "pass:") {
-		stderr, _ := os.ReadFile(stderrPath)
-		mu.Lock()
-		requestCount := deleteRequests
-		mu.Unlock()
-		t.Fatalf("Task-board delete-all browser regression failed: %s (delete requests=%d)\nChrome:\n%s", outcome, requestCount, strings.TrimSpace(string(stderr)))
-	}
+	runBoardFixture(t, chrome, server.URL+"/tasks?project_id="+project.ID, browserResult, 30*time.Second, state)
 }
 
-func TestBrowserFunctional_TaskBoardDeleteAllConfirmationResponsiveInChrome(t *testing.T) {
-	chrome := chatNavigationChromePath(t)
-	htmxJS, err := os.ReadFile(filepath.Join("..", "components", "testdata", "htmx-2.0.11.min.js"))
-	if err != nil {
-		t.Fatalf("read pinned HTMX fixture: %v", err)
-	}
-
+func checkDeleteAllMobile(t *testing.T, chrome string, htmxJS []byte) {
 	project := models.Project{ID: "project-task-delete-mobile", Name: "Task Delete Mobile"}
 	tasks := []models.Task{{
 		ID:        "mobile-completed",

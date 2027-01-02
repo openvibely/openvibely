@@ -5,6 +5,7 @@ import "context"
 type channelSenderOptionsKey struct{}
 type ChannelSenderOptions struct {
 	Users         []OrgUser
+	XUsers        []Principal
 	Actor         Principal
 	Authenticated bool
 }

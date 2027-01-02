@@ -11,7 +11,7 @@ import (
 )
 
 type botImporter interface {
-	ImportBot(context.Context, channel.Connection, []byte, string) (int, error)
+	ImportBot(context.Context, channel.Connection, []byte, string) error
 }
 
 // UpgradeBots runs before starting listeners. Identity discovery never starts
@@ -97,11 +97,8 @@ func (r *ChannelMessageRouter) UpgradeBots(ctx context.Context, settings persist
 			continue
 		}
 		sealed := n.vault.Seal(nil, nil, raw, botLabel(c))
-		unresolved, err := n.db.(botImporter).ImportBot(ctx, c, sealed, v["telegram_offset"])
-		if err != nil {
-			warnings = append(warnings, provider+" upgrade pending installation review")
-		} else if unresolved > 0 {
-			warnings = append(warnings, provider+" has unresolved legacy senders. Review assignments and Permissions.")
+		if err := n.db.(botImporter).ImportBot(ctx, c, sealed, v["telegram_offset"]); err != nil {
+			warnings = append(warnings, provider+" could not save bot installation")
 		}
 	}
 	return warnings

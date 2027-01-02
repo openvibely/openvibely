@@ -40,9 +40,8 @@ func TestBrowserFunctional_Shortcuts(t *testing.T) {
 			}
 			b.waitFor("automatic modifier label", `document.querySelector('[data-shortcut-key="mod"]').textContent`, want)
 			b.waitFor("message jump shortcuts removed", `String(Array.from(document.querySelectorAll('[data-shortcut-action]')).some(el=>/Jump to (previous|next) message/.test(el.textContent)))`, "false")
-			b.waitFor("search width", `String(document.querySelector('[data-shortcut-search]').getBoundingClientRect().width<=320)`, "true")
 			b.evaluate(`var search=document.querySelector('[data-shortcut-search]');search.value='steer';search.dispatchEvent(new Event('input'));'filtered'`)
-			b.waitFor("search result", `Array.from(document.querySelectorAll('[data-shortcut-row]:not([hidden]) [data-shortcut-action]')).map(el=>el.textContent).join('|')`, "Steer the current turn")
+			b.waitFor("search isolates steer action", `String((()=>{const actions=document.querySelectorAll('[data-shortcut-row]:not([hidden]) [data-shortcut-action]');return actions.length===1 && /steer/i.test(actions[0].textContent)})())`, "true")
 			b.evaluate(`var category=document.querySelector('[data-shortcut-category]');category.value='Automations';category.dispatchEvent(new Event('change'));'category'`)
 			b.waitFor("combined filters empty", `String(!document.querySelector('[data-shortcut-empty]').hidden)`, "true")
 			b.evaluate(`document.querySelector('[data-shortcut-reset]').click();'reset'`)

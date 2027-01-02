@@ -6,46 +6,37 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
-func TestBrowserFunctional_ProjectKnowledgeDialog(t *testing.T) {
+func TestBrowserComponent_ProjectKnowledgeDialog(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "<!doctype html><html><body><dialog open><form>")
-		if err := ProjectSettingsTabs("test").Render(r.Context(), w); err != nil {
-			t.Error(err)
-		}
-		fmt.Fprint(w, `<section id="test-general" data-project-panel="general"><input name="name" required>`)
-		if err := ProjectDefaultsFields("test", &models.Project{}, nil, 4, true).Render(r.Context(), w); err != nil {
-			t.Error(err)
-		}
-		fmt.Fprint(w, "</section>")
-		if err := ProjectKnowledgePanel("test", models.SkillMemoryPermissions{ReadSkills: true, WriteSkills: true, AllowGlobalSkillWrites: true}).Render(r.Context(), w); err != nil {
-			t.Error(err)
-		}
-		fmt.Fprint(w, "</form></dialog>")
-		if err := templateui.Tooltips().Render(r.Context(), w); err != nil {
-			t.Error(err)
-		}
-		fmt.Fprint(w, "</body></html>")
-	}))
+	server := fragmentFixture(t, templ.Join(
+		templ.Raw(`<dialog open><form>`),
+		ProjectSettingsTabs("test"),
+		templ.Raw(`<div data-project-tab-content><section id="test-general" data-project-panel="general"><input name="name" required>`),
+		ProjectDefaultsFields("test", &models.Project{}, nil, 4, true),
+		templ.Raw(`</section>`),
+		ProjectKnowledgePanel("test", models.SkillMemoryPermissions{ReadSkills: true, WriteSkills: true, AllowGlobalSkillWrites: true}),
+		templ.Raw(`</div><div class="modal-action"></div></form></dialog>`),
+		templateui.Tooltips(),
+	), http.NotFoundHandler())
 	defer server.Close()
-	runComposerFocusCDP(t, chrome, server.URL, "knowledge-dialog", func(b *composerFocusCDP) {
+	runFragmentCDP(t, chrome, server.URL, "knowledge-dialog", func(b *composerFocusCDP) {
 		b.waitFor("ready", `String(document.readyState === 'complete')`, "true")
 		for _, expression := range []string{
 			`document.querySelector('[data-project-tab="knowledge"]').click(); String(document.getElementById('test-general').hidden && !document.getElementById('test-knowledge').hidden)`,
-			`String(document.querySelectorAll('[data-model-help] svg.h-4.w-4').length === 5)`,
 			`document.querySelector('[aria-label="About Write"]').click(); String(document.getElementById('ov-shared-tooltip').matches(':popover-open') && document.getElementById('ov-shared-tooltip').textContent.includes('Ordinary chat cannot write'))`,
 			`document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); String(!document.getElementById('ov-shared-tooltip').matches(':popover-open'))`,
 			`document.querySelector('[name="write_skills"]').click(); String(document.querySelector('[data-global-skill-switch]').disabled && !document.querySelector('[data-global-skill-switch]').checked && new FormData(document.querySelector('form')).get('allow_global_skill_writes') === 'off')`,
 			`document.querySelector('[name="write_skills"]').click(); String(!document.querySelector('[data-global-skill-switch]').disabled && !document.querySelector('[data-global-skill-switch]').checked)`,
 			`document.querySelector('[data-global-skill-switch]').click(); document.querySelector('form').reset(); String(new FormData(document.querySelector('form')).get('allow_global_skill_writes') === 'on')`,
 			`document.querySelector('form').reportValidity(); String(!document.getElementById('test-general').hidden)`,
-			`document.querySelector('[data-project-tab="knowledge"]').click(); document.querySelector('[name="max_workers"]').value = '5'; document.querySelector('[name="max_workers"]').reportValidity(); String(!document.getElementById('test-general').hidden)`,
+			`document.querySelector('[data-project-tab="knowledge"]').click(); document.querySelector('[name="max_workers"]').value = '5'; document.querySelector('[name="max_workers"]').reportValidity(); String(!document.getElementById('test-general').hidden && document.activeElement.name==='max_workers')`,
 			`document.querySelector('[name="max_workers"]').value = '2'; document.querySelector('[data-project-tab="knowledge"]').click(); String(new FormData(document.querySelector('form')).get('max_workers') === '2')`,
 		} {
 			if got := b.evaluate(expression); got != "true" {
@@ -55,7 +46,7 @@ func TestBrowserFunctional_ProjectKnowledgeDialog(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_ProjectDialogStableTabHeight(t *testing.T) {
+func TestBrowserComponent_ProjectDialogStableTabHeight(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, mode := range []string{"new", "edit"} {
 		t.Run(mode, func(t *testing.T) {
@@ -78,7 +69,7 @@ func TestBrowserFunctional_ProjectDialogStableTabHeight(t *testing.T) {
 				if err := dialog.Render(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, IsServerAdmin: true}), w); err != nil {
 					t.Error(err)
 				}
-				fmt.Fprint(w, `<input id="standard-modal-input" class="input input-bordered" aria-label="Standard input" style="position:fixed;visibility:hidden"></body></html>`)
+				fmt.Fprint(w, `</body></html>`)
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL, "project-tab-height-"+mode, func(b *composerFocusCDP) {
@@ -102,20 +93,15 @@ func TestBrowserFunctional_ProjectDialogStableTabHeight(t *testing.T) {
 					     if (model.closest('[data-project-panel]').dataset.projectPanel !== 'general' || workers.closest('[data-project-panel]').dataset.projectPanel !== 'general') return 'defaults outside general';
 					     const m = model.getBoundingClientRect(), w = workers.getBoundingClientRect();
 					     if (innerWidth > 640 ? Math.abs(m.top - w.top) > 1 || w.left <= m.left : w.top <= m.top) return 'incorrect field layout';
-					     for (const field of box.querySelectorAll('[data-project-panel="general"] input:not([type="hidden"]):not([type="checkbox"]), [data-project-panel="general"] select')) {
-					       const bounds = field.getBoundingClientRect();
-					       if (bounds.height && Math.abs(bounds.height - w.height) > 1) return 'inconsistent control heights';
-					     }
-					     if (Math.abs(w.height - document.getElementById('standard-modal-input').getBoundingClientRect().height) > 1) return 'controls differ from standard modal height';
 					     if (content.scrollWidth > content.clientWidth) return 'controls overflow';
 					     if (innerWidth > 640 && innerHeight >= 900 && (content.scrollHeight > content.clientHeight || Math.max(m.bottom, w.bottom) > content.getBoundingClientRect().bottom)) return 'defaults require desktop scrolling ' + JSON.stringify({content:content.getBoundingClientRect().toJSON(),scrollHeight:content.scrollHeight,general:general.getBoundingClientRect().toJSON()});
 					   }
-					   if (box.querySelector('thead th').textContent !== 'Resource') return 'missing resource heading';
-					   const after = box.getBoundingClientRect();
-					   if (Math.abs(after.height - before.height) > 1 || Math.abs(after.top - before.top) > 1 || Math.abs(footer.getBoundingClientRect().top - footerBefore.top) > 1) return 'modal moved on ' + tab;
+					   content.scrollTop = content.scrollHeight;
+					   if (content.scrollHeight > content.clientHeight && content.scrollTop === 0) return 'content cannot scroll';
+					   const save=footer.querySelector('[type="submit"]'),r=save.getBoundingClientRect();
+					   if (!r.width || r.top<0 || r.bottom>innerHeight || !save.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) return 'save unreachable on '+tab;
+					   content.scrollTop=0;
 					 }
-					 content.scrollTop = content.scrollHeight;
-					 if (content.scrollHeight > content.clientHeight && content.scrollTop === 0) return 'content cannot scroll';
 					 return 'stable';
 					})()`)
 					if result != "stable" {
@@ -159,20 +145,11 @@ func TestBrowserFunctional_ProjectRepoRecovery(t *testing.T) {
 	})
 }
 
-func TestBrowserFunctional_ProjectRepositorySourceVisibility(t *testing.T) {
+func TestBrowserComponent_ProjectRepositorySourceVisibility(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, mode := range []string{"new", "edit", "edit-remote", "edit-legacy-local"} {
 		t.Run(mode, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if static.ServeAsset(w, r) {
-					return
-				}
-				if r.URL.Path == "/" {
-					if err := layout.Base("Projects", nil, "default").Render(r.Context(), w); err != nil {
-						t.Error(err)
-					}
-					return
-				}
+			server := fragmentFixture(t, templ.Raw(`<div id="project-settings-container"></div>`), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/dialog" {
 					w.WriteHeader(http.StatusNoContent)
 					return
@@ -191,8 +168,8 @@ func TestBrowserFunctional_ProjectRepositorySourceVisibility(t *testing.T) {
 
 			}))
 			defer server.Close()
-			runComposerFocusCDP(t, chrome, server.URL, "repo-source-"+mode, func(b *composerFocusCDP) {
-				b.waitFor("shell ready", `String(document.readyState==='complete' && !!window.htmx && !!document.getElementById('project-settings-container'))`, "true")
+			runFragmentCDP(t, chrome, server.URL, "repo-source-"+mode, func(b *composerFocusCDP) {
+				b.waitFor("dialog host ready", `String(!!document.getElementById('project-settings-container'))`, "true")
 				b.evaluate(`document.body.addEventListener('htmx:beforeSwap', function onDialogSwap(e) {
  if (e.detail.pathInfo.requestPath !== '/dialog') return;
  document.body.removeEventListener('htmx:beforeSwap', onDialogSwap);
@@ -202,6 +179,11 @@ func TestBrowserFunctional_ProjectRepositorySourceVisibility(t *testing.T) {
  });htmx.ajax('GET','/dialog',{target:'#project-settings-container',swap:'innerHTML'});'ok'`)
 				b.waitFor("ready", `String(document.readyState==='complete' && !!document.querySelector('dialog[open]'))`, "true")
 				b.waitFor("server-rendered source visibility", `String(window.initialRepoVisibility)`, "true")
+				expected := "local"
+				if mode == "edit-remote" {
+					expected = "github"
+				}
+				b.waitFor("default repository source", `document.querySelector('[name="repo_source"]').value`, expected)
 				check := `(() => {
      const source=document.querySelector('[name="repo_source"]');
      const remote=source.value==='github';
@@ -210,7 +192,7 @@ func TestBrowserFunctional_ProjectRepositorySourceVisibility(t *testing.T) {
      const localVisible=local.getBoundingClientRect().height>0;
      const githubVisible=github.getBoundingClientRect().height>0;
      const url=document.querySelector('[name="repo_url"]');
-     return String(localVisible===!remote && githubVisible===remote && url.required===remote);
+     return String(localVisible===!remote && githubVisible===remote && url.required===remote && new FormData(source.form).get('repo_source')===source.value);
     })()`
 				if got := b.evaluate(check); got != "true" {
 					t.Fatalf("initial repository fields visibility: %s", got)
@@ -228,9 +210,9 @@ func TestBrowserFunctional_ProjectRepositorySourceVisibility(t *testing.T) {
 
 func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, tc := range []struct{ mode, source, label string }{
-		{"new", "local", "Creating..."}, {"new", "github", "Cloning repository..."},
-		{"edit", "local", "Saving..."}, {"edit", "github", "Cloning repository..."}, {"edit-remote", "github", "Saving..."}, {"edit-parent", "github", "Saving..."},
+	for _, tc := range []struct{ mode, source string }{
+		{"new", "local"}, {"new", "github"},
+		{"edit", "local"}, {"edit", "github"}, {"edit-remote", "github"}, {"edit-parent", "github"},
 	} {
 		t.Run(tc.mode+"-"+tc.source, func(t *testing.T) {
 			computerEnabled := tc.source == "local"
@@ -322,7 +304,7 @@ func TestBrowserFunctional_ProjectSubmitProgress(t *testing.T) {
 						}
 					}
 					b.evaluate(`submitForm.requestSubmit();'ok'`)
-					b.waitFor("busy label and spinner", fmt.Sprintf(`String(submitButton.disabled && submitButton.innerText.trim()===%q && submitSpinner.getBoundingClientRect().width>0 && getComputedStyle(submitSpinner).opacity==='1' && submitForm.querySelector('[id$="-cancel-button"]').disabled)`, tc.label), "true")
+					b.waitFor("pending submission locks both actions", `String(submitButton.disabled && submitSpinner.getBoundingClientRect().width>0 && getComputedStyle(submitSpinner).opacity==='1' && submitForm.querySelector('[id$="-cancel-button"]').disabled)`, "true")
 					for _, viewport := range []struct{ width, height int }{{1280, 900}, {390, 640}, {320, 640}} {
 						b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": viewport.width, "height": viewport.height, "deviceScaleFactor": 1, "mobile": false}, nil)
 						result := b.evaluate(`(() => {

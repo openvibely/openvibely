@@ -7,17 +7,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
@@ -25,29 +21,7 @@ import (
 
 func reconnectTestChrome(t *testing.T) string {
 	t.Helper()
-	if os.Getenv("OPENVIBELY_SKIP_BROWSER_TESTS") == "1" {
-		t.Skip("browser tests run in an isolated CI step")
-	}
-	chrome := "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-	if _, err := os.Stat(chrome); err == nil {
-		return chrome
-	}
-	for _, candidate := range []string{"google-chrome", "chromium", "chromium-browser"} {
-		if resolved, err := exec.LookPath(candidate); err == nil {
-			return resolved
-		}
-	}
-	t.Skip("Chrome or Chromium is required for reconnect DOM behavior validation")
-	return ""
-}
-
-func renderReconnectComponent(t *testing.T, component templ.Component) string {
-	t.Helper()
-	var buf bytes.Buffer
-	if err := component.Render(context.Background(), &buf); err != nil {
-		t.Fatalf("render reconnect fixture: %v", err)
-	}
-	return buf.String()
+	return testutil.TemplateChromePath(t)
 }
 
 func renderedTabVisibilityManager(t *testing.T) string {
@@ -184,83 +158,40 @@ window.__hiddenToVisible = function() {
 </script>`
 }
 
-func runReconnectChromeFixture(t *testing.T, body string) string {
+// The fixture supplies its own production fragments, mocks and completion
+// marker. Wait for that marker in an isolated target instead of starting a
+// separate Chrome and serializing the entire DOM for each scenario.
+func runReconnectChromeFixture(t *testing.T, body string) {
 	t.Helper()
 	chrome := reconnectTestChrome(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, assetReq *http.Request) {
-		if static.ServeAsset(w, assetReq) {
-			return
+	page := []byte(`<!doctype html><html><head><meta charset="utf-8"><script src="` + static.URL("panel-scroll.js") + `"></script><script src="` + static.URL("chat-input-requests.js") + `"></script></head><body>` + body + `</body></html>`)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !static.ServeAsset(w, r) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write(page)
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte("<!doctype html><html><head><meta charset=\"utf-8\"><script src=\"" + static.URL("panel-scroll.js") + "\"></script><script src=\"" + static.URL("chat-input-requests.js") + "\"></script></head><body>" + body + "</body></html>"))
 	}))
 	defer server.Close()
-
-	stdoutPath := filepath.Join(t.TempDir(), "chrome-stdout.html")
-	stderrPath := filepath.Join(t.TempDir(), "chrome-stderr.log")
-	stdout, err := os.Create(stdoutPath)
-	if err != nil {
-		t.Fatalf("create Chrome stdout: %v", err)
-	}
-	defer stdout.Close()
-	stderr, err := os.Create(stderrPath)
-	if err != nil {
-		t.Fatalf("create Chrome stderr: %v", err)
-	}
-	defer stderr.Close()
-
-	cmd := exec.Command(chrome,
-		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
-		"--disable-background-networking", "--no-first-run", "--no-default-browser-check",
-
-		"--virtual-time-budget=8000", "--dump-dom", server.URL,
-	)
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	if err := startBrowserProcess(t, cmd); err != nil {
-		t.Fatalf("start Chrome: %v", err)
-	}
-	deadline := time.Now().Add(20 * time.Second)
-	result := ""
-	for time.Now().Before(deadline) {
-		if output, readErr := os.ReadFile(stdoutPath); readErr == nil {
-			result = string(output)
-			if strings.Contains(result, `data-test-result="pass"`) || strings.Contains(result, `data-test-result="fail"`) {
-				break
-			}
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	stopBrowserProcess(cmd)
-	if !strings.Contains(result, `data-test-result="pass"`) {
-		resultState := ""
-		if start := strings.Index(result, `<main id="reconnect-result"`); start >= 0 {
-			if end := strings.Index(result[start:], ">"); end >= 0 {
-				resultState = result[start : start+end+1]
-			}
-		}
-		stderrOutput, _ := os.ReadFile(stderrPath)
-		if len(result) > 6000 {
-			result = result[len(result)-6000:]
-		}
-		if len(stderrOutput) > 3000 {
-			stderrOutput = stderrOutput[len(stderrOutput)-3000:]
-		}
-		t.Fatalf("reconnect browser fixture failed:\nResult: %s\nDOM: %s\nChrome: %s", resultState, result, stderrOutput)
-	}
-	return result
+	runComposerFocusCDP(t, chrome, server.URL, "fragment-result", func(b *composerFocusCDP) {
+		b.waitForTimeout("fixture result", `(() => {
+  const result=document.querySelector('[data-test-result="fail"]') || document.querySelector('[data-test-result]');
+  if (!result) return 'pending';
+  if (result.dataset.testResult==='fail') throw Error(result.dataset.testError || result.dataset.error || result.outerHTML);
+  return result.dataset.testResult;
+})()`, "pass", 20*time.Second)
+	})
 }
 
-func TestBrowserFunctional_ChatReconnectTransitionsPreserveCurrentDOMState(t *testing.T) {
+func TestBrowserComponent_ChatReconnectTransitionsPreserveCurrentDOMState(t *testing.T) {
 	completed := models.Execution{ID: "chat-done", Status: models.ExecCompleted, PromptSent: "old", Output: "stable"}
 	running := models.Execution{ID: "chat-live", Status: models.ExecRunning, PromptSent: "new", Output: "partial"}
 	terminal := running
 	terminal.Status = models.ExecCompleted
 	terminal.Output = "partial missed"
 
-	initialHTML := renderReconnectComponent(t, ChatContent(nil, []models.Execution{completed}, "project-focus", nil, nil, nil, false, false, 30))
-	runningHTML := renderReconnectComponent(t, ChatContent(nil, []models.Execution{completed, running}, "project-focus", nil, nil, nil, false, false, 30))
-	terminalHTML := renderReconnectComponent(t, ChatContent(nil, []models.Execution{completed, terminal}, "project-focus", nil, nil, nil, false, false, 30))
+	initialHTML := renderBrowserComponent(t, ChatContent(nil, []models.Execution{completed}, "project-focus", nil, nil, nil, false, false, 30))
+	runningHTML := renderBrowserComponent(t, ChatContent(nil, []models.Execution{completed, running}, "project-focus", nil, nil, nil, false, false, 30))
+	terminalHTML := renderBrowserComponent(t, ChatContent(nil, []models.Execution{completed, terminal}, "project-focus", nil, nil, nil, false, false, 30))
 	prelude := reconnectFixturePrelude(t, map[string]string{"initial": initialHTML, "running": runningHTML, "terminal": terminalHTML})
 	doneEvent := reconnectChatEventJSON(t, events.ChatEvent{Type: events.ChatResponseDone, ProjectID: "project-focus", ExecID: "chat-live", CompletedOutput: "partial missed", Status: string(models.ExecCompleted)})
 
@@ -355,11 +286,11 @@ window.addEventListener('DOMContentLoaded', async function() {
 	runReconnectChromeFixture(t, prelude+initialHTML+testScript)
 }
 
-func TestBrowserFunctional_ChatReconnectDiscoversMissedActiveExecutionAndAttachesStream(t *testing.T) {
+func TestBrowserComponent_ChatReconnectDiscoversMissedActiveExecutionAndAttachesStream(t *testing.T) {
 	running := models.Execution{ID: "chat-missed-active", Status: models.ExecRunning, PromptSent: "missed start", Output: "partial"}
-	initialHTML := renderReconnectComponent(t, ChatContent(nil, nil, "project-missed-active", nil, nil, nil, false, false, 30))
-	runningHTML := renderReconnectComponent(t, ChatContent(nil, []models.Execution{running}, "project-missed-active", nil, nil, nil, false, false, 30))
-	stopAction := renderReconnectComponent(t, components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id=project-missed-active", true, "missed-active-turn"))
+	initialHTML := renderBrowserComponent(t, ChatContent(nil, nil, "project-missed-active", nil, nil, nil, false, false, 30))
+	runningHTML := renderBrowserComponent(t, ChatContent(nil, []models.Execution{running}, "project-missed-active", nil, nil, nil, false, false, 30))
+	stopAction := renderBrowserComponent(t, components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id=project-missed-active", true, "missed-active-turn"))
 	stopActionJSON, err := json.Marshal(stopAction)
 	if err != nil {
 		t.Fatalf("marshal missed-active Chat composer action: %v", err)
@@ -424,11 +355,11 @@ func runChatExecutionStreamOnlyTerminalComposerCase(t *testing.T, terminalStatus
 	if terminalStatus == models.ExecFailed {
 		terminal.ErrorMessage = "provider failed"
 	}
-	initialHTML := renderReconnectComponent(t, ChatContent(nil, nil, "project-stream-only", nil, nil, nil, false, false, 30))
-	runningHTML := renderReconnectComponent(t, ChatContent(nil, []models.Execution{running}, "project-stream-only", nil, nil, nil, false, false, 30))
-	terminalHTML := renderReconnectComponent(t, ChatContent(nil, []models.Execution{terminal}, "project-stream-only", nil, nil, nil, false, false, 30))
-	stopAction := renderReconnectComponent(t, components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id=project-stream-only", true, "stream-only-turn"))
-	sendAction := renderReconnectComponent(t, components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id=project-stream-only", false, ""))
+	initialHTML := renderBrowserComponent(t, ChatContent(nil, nil, "project-stream-only", nil, nil, nil, false, false, 30))
+	runningHTML := renderBrowserComponent(t, ChatContent(nil, []models.Execution{running}, "project-stream-only", nil, nil, nil, false, false, 30))
+	terminalHTML := renderBrowserComponent(t, ChatContent(nil, []models.Execution{terminal}, "project-stream-only", nil, nil, nil, false, false, 30))
+	stopAction := renderBrowserComponent(t, components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id=project-stream-only", true, "stream-only-turn"))
+	sendAction := renderBrowserComponent(t, components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id=project-stream-only", false, ""))
 	stopActionJSON, err := json.Marshal(stopAction)
 	if err != nil {
 		t.Fatalf("marshal stream-only Stop action: %v", err)
@@ -500,7 +431,7 @@ window.addEventListener('DOMContentLoaded', async function() {
 	runReconnectChromeFixture(t, prelude+initialHTML+testScript)
 }
 
-func TestBrowserFunctional_ChatExecutionStreamOnlyTerminalRefreshesComposerAction(t *testing.T) {
+func TestBrowserComponent_ChatExecutionStreamOnlyTerminalRefreshesComposerAction(t *testing.T) {
 	for _, status := range []models.ExecutionStatus{models.ExecCompleted, models.ExecFailed, models.ExecCancelled} {
 		t.Run(string(status), func(t *testing.T) {
 			runChatExecutionStreamOnlyTerminalComposerCase(t, status)
@@ -508,13 +439,13 @@ func TestBrowserFunctional_ChatExecutionStreamOnlyTerminalRefreshesComposerActio
 	}
 }
 
-func TestBrowserFunctional_TaskThreadQueuedPromotionRefreshesComposerActionToStop(t *testing.T) {
+func TestBrowserComponent_TaskThreadQueuedPromotionRefreshesComposerActionToStop(t *testing.T) {
 	task := &models.Task{ID: "thread-promotion", ProjectID: "project-promotion", Status: models.StatusCompleted, Category: models.CategoryCompleted}
 	completed := models.Execution{ID: "thread-before-promotion", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "old", Output: "done"}
 	promoted := models.Execution{ID: "thread-promoted", TaskID: task.ID, Status: models.ExecRunning, PromptSent: "queued next", IsFollowup: true}
-	initialHTML := renderReconnectComponent(t, components.TaskThreadView(task, []models.Execution{completed}, nil, nil, nil, nil, false, 30))
-	promotedFragment := renderReconnectComponent(t, components.TaskThreadFollowupResponse(promoted.PromptSent, promoted.ID, nil, task.ProjectID))
-	stopAction := renderReconnectComponent(t, components.ChatComposerActionButtonOOB("task-thread-form-primary-action", "/tasks/thread-promotion/cancel?composer_stop=1", true, "thread-promotion-turn"))
+	initialHTML := renderBrowserComponent(t, components.TaskThreadView(task, []models.Execution{completed}, nil, nil, nil, nil, false, 30))
+	promotedFragment := renderBrowserComponent(t, components.TaskThreadFollowupResponse(promoted.PromptSent, promoted.ID, nil, task.ProjectID))
+	stopAction := renderBrowserComponent(t, components.ChatComposerActionButtonOOB("task-thread-form-primary-action", "/tasks/thread-promotion/cancel?composer_stop=1", true, "thread-promotion-turn"))
 	prelude := reconnectFixturePrelude(t, map[string]string{"initial": initialHTML})
 	promotedJSON, err := json.Marshal(promotedFragment)
 	if err != nil {
@@ -586,7 +517,7 @@ window.addEventListener('DOMContentLoaded', async function() {
 	runReconnectChromeFixture(t, prelude+initialHTML+testScript)
 }
 
-func TestBrowserFunctional_TaskThreadReconnectTransitionsPreserveCurrentDOMAndPendingAttachment(t *testing.T) {
+func TestBrowserComponent_TaskThreadReconnectTransitionsPreserveCurrentDOMAndPendingAttachment(t *testing.T) {
 	task := &models.Task{ID: "thread-focus", ProjectID: "project-focus", Status: models.StatusRunning, Category: models.CategoryActive}
 	completed := models.Execution{ID: "thread-done", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "old", Output: "stable"}
 	running := models.Execution{ID: "thread-live", TaskID: task.ID, Status: models.ExecRunning, PromptSent: "new", Output: "partial", IsFollowup: true}
@@ -597,8 +528,8 @@ func TestBrowserFunctional_TaskThreadReconnectTransitionsPreserveCurrentDOMAndPe
 	terminal.Status = models.ExecCompleted
 	terminal.Output = "partial missed"
 
-	initialHTML := renderReconnectComponent(t, components.TaskThreadView(task, []models.Execution{completed, running}, nil, nil, nil, nil, false, 30))
-	terminalHTML := renderReconnectComponent(t, components.TaskThreadView(&terminalTask, []models.Execution{completed, terminal}, nil, nil, nil, nil, false, 30))
+	initialHTML := renderBrowserComponent(t, components.TaskThreadView(task, []models.Execution{completed, running}, nil, nil, nil, nil, false, 30))
+	terminalHTML := renderBrowserComponent(t, components.TaskThreadView(&terminalTask, []models.Execution{completed, terminal}, nil, nil, nil, nil, false, 30))
 	prelude := reconnectFixturePrelude(t, map[string]string{"initial": initialHTML, "terminal": terminalHTML})
 	doneEvent := reconnectChatEventJSON(t, events.ChatEvent{Type: events.ChatResponseDone, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: "thread-live", CompletedOutput: "partial missed", Status: string(models.ExecCompleted), IsTaskFollowup: true})
 
@@ -708,9 +639,9 @@ func runChatTerminalOrderingReconnectCase(t *testing.T, terminalStatus models.Ex
 	if terminalStatus == models.ExecFailed {
 		terminal.ErrorMessage = "provider failed"
 	}
-	initialHTML := renderReconnectComponent(t, ChatContent(nil, nil, "project-terminal", nil, nil, nil, false, false, 30))
-	runningHTML := renderReconnectComponent(t, ChatContent(nil, []models.Execution{running}, "project-terminal", nil, nil, nil, false, false, 30))
-	terminalHTML := renderReconnectComponent(t, ChatContent(nil, []models.Execution{terminal}, "project-terminal", nil, nil, nil, false, false, 30))
+	initialHTML := renderBrowserComponent(t, ChatContent(nil, nil, "project-terminal", nil, nil, nil, false, false, 30))
+	runningHTML := renderBrowserComponent(t, ChatContent(nil, []models.Execution{running}, "project-terminal", nil, nil, nil, false, false, 30))
+	terminalHTML := renderBrowserComponent(t, ChatContent(nil, []models.Execution{terminal}, "project-terminal", nil, nil, nil, false, false, 30))
 	prelude := reconnectFixturePrelude(t, map[string]string{"initial": initialHTML, "running": runningHTML, "terminal": terminalHTML})
 	terminalEvent := reconnectChatEventJSON(t, events.ChatEvent{
 		Type:            events.ChatResponseDone,
@@ -803,7 +734,7 @@ window.addEventListener('DOMContentLoaded', async function() {
 	runReconnectChromeFixture(t, prelude+initialHTML+testScript)
 }
 
-func TestBrowserFunctional_ChatFailedAndCancelledTerminalOrderingKeepsNoOpRefocusStable(t *testing.T) {
+func TestBrowserComponent_ChatFailedAndCancelledTerminalOrderingKeepsNoOpRefocusStable(t *testing.T) {
 	for _, status := range []models.ExecutionStatus{models.ExecFailed, models.ExecCancelled} {
 		for _, sharedEventFirst := range []bool{false, true} {
 			order := "stream terminal before shared terminal"
@@ -833,8 +764,8 @@ func runTaskThreadTerminalOrderingReconnectCase(t *testing.T, terminalStatus mod
 		terminalTask.Status = models.StatusCancelled
 	}
 	terminalTask.Category = models.CategoryBacklog
-	initialHTML := renderReconnectComponent(t, components.TaskThreadView(task, []models.Execution{running}, nil, nil, nil, nil, false, 30))
-	terminalHTML := renderReconnectComponent(t, components.TaskThreadView(&terminalTask, []models.Execution{terminal}, nil, nil, nil, nil, false, 30))
+	initialHTML := renderBrowserComponent(t, components.TaskThreadView(task, []models.Execution{running}, nil, nil, nil, nil, false, 30))
+	terminalHTML := renderBrowserComponent(t, components.TaskThreadView(&terminalTask, []models.Execution{terminal}, nil, nil, nil, nil, false, 30))
 	prelude := reconnectFixturePrelude(t, map[string]string{"initial": initialHTML, "terminal": terminalHTML})
 	terminalEvent := reconnectChatEventJSON(t, events.ChatEvent{
 		Type:            events.ChatResponseDone,
@@ -911,7 +842,7 @@ window.addEventListener('DOMContentLoaded', async function() {
 	runReconnectChromeFixture(t, prelude+initialHTML+testScript)
 }
 
-func TestBrowserFunctional_TaskThreadFailedAndCancelledTerminalOrderingKeepsNoOpRefocusStable(t *testing.T) {
+func TestBrowserComponent_TaskThreadFailedAndCancelledTerminalOrderingKeepsNoOpRefocusStable(t *testing.T) {
 	for _, status := range []models.ExecutionStatus{models.ExecFailed, models.ExecCancelled} {
 		for _, sharedEventFirst := range []bool{false, true} {
 			order := "stream terminal before shared terminal"
